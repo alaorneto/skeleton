@@ -44,7 +44,7 @@ Devolve o livro padrão da organização, criando-o automaticamente na primeira 
 | Método | Autorização | Erros |
 |---|---|---|
 | `post_manual(*, actor, lines, date, description, idempotency_key, book_id=None) -> EntryInfo` | Gestão do livro | `NotFound`; `Forbidden`; `Conflict("period_locked")`; `Conflict("idempotency_conflict")`; `InvalidInput` (partidas que não fecham, apenas uma partida, conta-grupo, inativa ou de outro livro, ou data/chave inválida) |
-| `reverse(*, actor, entry_id, date, reason="", idempotency_key="") -> EntryInfo` | Gestão do livro do lançamento (ou ação da regra na origem, se houver origem); aceita `system_context` | `NotFound`; `Forbidden`; `Conflict("already_reversed")`; `Conflict("period_locked")`; `Conflict("idempotency_conflict")`; `InvalidInput` (estorno de estorno) |
+| `reverse(*, actor, entry_id, date, reason="", idempotency_key="") -> EntryInfo` | Gestão do livro do lançamento (ou ação da regra na origem, se houver origem); aceita `system_context` | `NotFound`; `Forbidden`; `Conflict("already_reversed")`; `Conflict("managed_by_title")` (lançamentos de reconhecimento ou baixa de título); `Conflict("period_locked")`; `Conflict("idempotency_conflict")`; `InvalidInput` (estorno de estorno) |
 | `entry(*, actor, entry_id) -> EntryInfo` | Leitura do livro | `NotFound` |
 | `entries(*, actor, start, end, book_id=None, cursor=None, page_size=25) -> Page[EntryInfo]` | Leitura do livro (janela de até 5 anos) | `NotFound`; `InvalidInput` |
 | `set_lock(*, actor, locked_until, expected_revision, book_id=None) -> BookInfo` | Gestão do livro | `NotFound`; `Forbidden`; `Conflict("stale_revision")`; `InvalidInput` |

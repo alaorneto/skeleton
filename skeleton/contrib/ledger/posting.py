@@ -47,6 +47,10 @@ class AlreadyReversed(Exception):
     """The entry already has a live reversal."""
 
 
+class ManagedByTitle(Exception):
+    """Accrual and settlement entries are reversed through their title or settlement."""
+
+
 def _invalid(field: str, message: str) -> ValidationError:
     return ValidationError({field: message})
 
@@ -243,10 +247,13 @@ def reverse_entry(
     actor_id: Any,
     idempotency_key: str = "",
     authorize_replay: Authorizer | None = None,
+    allow_title_managed: bool = False,
 ) -> Entry:
     """The inverse entry of ``entry`` (debits and credits swapped), once; a reversal is not reversible."""
     if entry.kind == Entry.Kind.REVERSAL:
         raise _invalid("entry_id", gettext("Um estorno não é estornável."))
+    if not allow_title_managed and entry.kind in {Entry.Kind.ACCRUAL, Entry.Kind.SETTLEMENT}:
+        raise ManagedByTitle()
     scope = entry_scope(
         book_id=entry.book_id,
         source_table=entry.source_table,

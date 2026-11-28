@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import calendar
 import datetime as dt
+import hashlib
 from typing import Any
 
 from django.core.exceptions import ValidationError
@@ -150,6 +151,20 @@ def settlement_lines(
     return tuple(line for line in candidates if line)
 
 
+def _settlement_entry_key(title_id: Any, idempotency_key: str) -> str:
+    """Build an entry idempotency key that always fits in 200 chars without colliding (#889)."""
+    if not idempotency_key:
+        return ""
+    if len(idempotency_key) > 200:
+        raise ValidationError({"idempotency_key": gettext("Use até 200 caracteres na chave de idempotência.")})
+    prefix = f"title:{title_id}:settlement:"
+    composed = prefix + idempotency_key
+    if len(composed) <= 200:
+        return composed
+    digest = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
+    return f"title:{title_id}:settlement-sha256:{digest}"
+
+
 def _status(title: Title) -> str:
     if title.amount_settled == 0:
         return Title.Status.OPEN
@@ -187,7 +202,7 @@ def settle(
         title, amount=amount, discount=discount, interest=interest, fee=fee, payment_account_id=payment_account.pk
     )
     with transaction.atomic(using=current_context().using):
-        settlement_key = f"title:{title.pk}:settlement:{idempotency_key}" if idempotency_key else ""
+        settlement_key = _settlement_entry_key(title.pk, idempotency_key)
         entry = create_entry(
             book=title.book,
             lines=lines,
@@ -225,7 +240,9 @@ def reverse_settlement(*, settlement: Settlement, title: Title, actor_id: Any, d
     if settlement.reversal_entry_id is not None:
         raise ValidationError({"settlement_id": gettext("A baixa já foi estornada.")})
     with transaction.atomic(using=current_context().using):
-        reversal = reverse_entry(entry=settlement.entry, date=date, reason=reason, actor_id=actor_id)
+        reversal = reverse_entry(
+            entry=settlement.entry, date=date, reason=reason, actor_id=actor_id, allow_title_managed=True
+        )
         settlement.reversal_entry = reversal
         settlement.save(update_fields={"reversal_entry"})
         title.amount_settled -= settlement.amount
@@ -242,7 +259,9 @@ def cancel(*, title: Title, actor_id: Any, date: dt.date, reason: str) -> Title:
         raise TitleHasSettlements()
     with transaction.atomic(using=current_context().using):
         if title.accrual_entry is not None:
-            reverse_entry(entry=title.accrual_entry, date=date, reason=reason, actor_id=actor_id)
+            reverse_entry(
+                entry=title.accrual_entry, date=date, reason=reason, actor_id=actor_id, allow_title_managed=True
+            )
         title.status = Title.Status.CANCELLED
         title.save(update_fields={"status"})
     return title
