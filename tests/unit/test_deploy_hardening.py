@@ -141,7 +141,14 @@ def test_deployment_doc_references_unit_files():
 
 def test_bootstrap_bounds_only_the_runtime_role():
     sql = (ROOT / "deploy" / "postgres" / "bootstrap.sql").read_text(encoding="utf-8")
+    assert "REVOKE CONNECT, TEMP ON DATABASE" in sql
+    assert "GRANT CONNECT ON DATABASE" in sql
+    assert "ALTER ROLE skeleton_owner SET search_path TO skeleton, public, pg_temp;" in sql
+    assert "ALTER ROLE skeleton_runtime SET search_path TO skeleton, public, pg_temp;" in sql
+    assert "ALTER ROLE skeleton_agent SET search_path TO skeleton_deploy, pg_temp;" in sql
     assert "ALTER ROLE skeleton_runtime SET lock_timeout = '10s';" in sql
     assert "ALTER ROLE skeleton_runtime SET idle_in_transaction_session_timeout = '60s';" in sql
+    assert "ALTER ROLE skeleton_agent SET lock_timeout = '10s';" in sql
+    assert "ALTER ROLE skeleton_agent SET idle_in_transaction_session_timeout = '60s';" in sql
     assert "statement_timeout" not in sql
     assert not re.search(r"ALTER ROLE skeleton_owner SET (lock|idle)", sql)
