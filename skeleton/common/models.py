@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import connections, models, router, transaction
+from django.db import DatabaseError, connections, models, router, transaction
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext, gettext_lazy
@@ -158,6 +158,8 @@ class SystemRecord(models.Model):
             raise RecordSealed("The parent record is sealed: its children cannot change.")
 
     def _ensure_snapshot(self, using: str) -> dict[str, Any]:
+        if "revision" in self.get_deferred_fields():
+            raise ConcurrentUpdate("Cannot save a record whose revision field was deferred.")
         tracked = {"sysid", "revision", "created_at", "created_by", *self.immutable_fields, *self._seal_tracked()}
         parent = self._parent_attname()
         if parent is not None:
@@ -541,16 +543,21 @@ class SecuredRecord(OrganizationRecord):
         if self.deleted_at is None and self.owner_id and self.organization_id:
             from skeleton.tenancy.models import Membership
 
-            if not Membership.all_objects.filter(
-                organization_id=self.organization_id,
-                user_id=self.owner_id,
-                is_active=True,
-                deleted_at__isnull=True,
-                user__is_active=True,
-                user__deleted_at__isnull=True,
-                organization__is_active=True,
-                organization__deleted_at__isnull=True,
-            ).exists():
+            using = self._state.db or "default"
+            if (
+                not Membership.all_objects.using(using)
+                .filter(
+                    organization_id=self.organization_id,
+                    user_id=self.owner_id,
+                    is_active=True,
+                    deleted_at__isnull=True,
+                    user__is_active=True,
+                    user__deleted_at__isnull=True,
+                    organization__is_active=True,
+                    organization__deleted_at__isnull=True,
+                )
+                .exists()
+            ):
                 raise ValidationError({"owner": gettext("O responsável precisa ter vínculo ativo na organização.")})
 
 
@@ -613,11 +620,12 @@ class OperationalRecord(models.Model):
     def save(self, *args: Any, **kwargs: Any) -> None:
         if args:
             raise TypeError("Use keyword arguments for record save().")
+        using = kwargs.get("using") or router.db_for_write(type(self), instance=self)
         if self._state.adding:
             self._validate_context()
             self.created_at = self.updated_at = timezone.now()
+            super().save(**kwargs)
         else:
-            using = kwargs.get("using") or router.db_for_write(type(self), instance=self)
             names = self._identity_names()
             loaded = getattr(self, "_loaded_values", {})
             # The identity read when the instance was loaded or saved; the database only without it (#341).
@@ -631,6 +639,13 @@ class OperationalRecord(models.Model):
             self.updated_at = timezone.now()
             if kwargs.get("update_fields") is not None:
                 kwargs["update_fields"] = set(kwargs["update_fields"]) | {"updated_at"}
-        super().save(**kwargs)
+            kwargs.setdefault("force_update", True)
+            try:
+                with transaction.atomic(using=using):
+                    super().save(**kwargs)
+            except DatabaseError as exc:
+                if "did not affect any rows" in str(exc):
+                    raise ConcurrentUpdate("The operational record no longer exists.") from None
+                raise
         identity = {name: getattr(self, name) for name in self._identity_names()}
         self._loaded_values = {**getattr(self, "_loaded_values", {}), **identity}

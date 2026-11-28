@@ -1,10 +1,10 @@
-from django.db import models, transaction
+from django.db import DatabaseError, models, transaction
 from django.db.models import F
 from django.db.models.lookups import IsNull
 from django.utils import timezone
 
 from .context import current_context, is_tenant_model
-from .exceptions import MissingTenantContext, UnsafeBulkMutation
+from .exceptions import MissingTenantContext, RecordSealed, UnsafeBulkMutation
 
 
 def context():
@@ -44,7 +44,15 @@ class RecordQuerySet(models.QuerySet):
             return 0
         with transaction.atomic(using=self.db):
             records = list(self.select_for_update())
+            if not records:
+                return 0
+            pks = []
+            per_row_non_expr: list[dict[str, object]] = []
+            expr_kwargs = {name: value for name, value in kwargs.items() if hasattr(value, "resolve_expression")}
+            non_expr_names = [name for name in kwargs if name not in expr_kwargs]
             for record in records:
+                pks.append(record.pk)
+                original = record._ensure_snapshot(self.db) if hasattr(record, "_ensure_snapshot") else None
                 for name, value in kwargs.items():
                     resolved = value
                     if hasattr(value, "resolve_expression"):
@@ -55,14 +63,32 @@ class RecordQuerySet(models.QuerySet):
                             .get()
                         )
                     setattr(record, name, resolved)
+                if original is not None:
+                    record._check_seal(original)
+                    record._check_sealed_parent(self.db, original)
                 record.full_clean()
-                for name, value in tuple(kwargs.items()):
-                    if not hasattr(value, "resolve_expression"):
-                        kwargs[name] = getattr(record, name)
-            kwargs["updated_at"] = timezone.now()
-            kwargs["updated_by"] = context().actor
-            kwargs["revision"] = F("revision") + 1
-            return models.QuerySet.update(self, **kwargs)
+                per_row_non_expr.append({name: getattr(record, name) for name in non_expr_names})
+            meta = {
+                "updated_at": timezone.now(),
+                "updated_by": context().actor,
+                "revision": F("revision") + 1,
+            }
+            all_same = all(row == per_row_non_expr[0] for row in per_row_non_expr[1:])
+            base = self.model.all_objects.using(self.db)
+            try:
+                if all_same:
+                    updates = {**expr_kwargs, **per_row_non_expr[0], **meta}
+                    return models.QuerySet.update(base.filter(pk__in=pks), **updates)
+                total = 0
+                for pk, row_values in zip(pks, per_row_non_expr, strict=True):
+                    updates = {**expr_kwargs, **row_values, **meta}
+                    total += models.QuerySet.update(base.filter(pk=pk), **updates)
+                return total
+            except DatabaseError as exc:
+                message = str(exc).lower()
+                if "sealed record" in message or "sealed parent" in message:
+                    raise RecordSealed("The record is sealed and cannot be changed.") from None
+                raise
 
     def bulk_create(
         self,

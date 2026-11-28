@@ -98,6 +98,8 @@ def seal_record(record: Any, *, user: Any, expected_revision: int, extra: Any = 
     model = type(record)
     if not isinstance(record, SealableMixin):
         raise TypeError(f"{model._meta.label} is not sealable.")
+    if type(expected_revision) is not int:
+        raise TypeError("expected_revision must be an int.")
     if record.deleted_at is not None:
         raise RecordSealed("A deleted record cannot be sealed.")
     from skeleton.access.derivation import is_authorizable
@@ -116,7 +118,8 @@ def seal_record(record: Any, *, user: Any, expected_revision: int, extra: Any = 
         raise RecordSealed("The record is already sealed.")
     if locked.revision != expected_revision:
         raise ConcurrentUpdate("The supplied revision does not match the record.")
-    locked.apply_seal(actor_id=user.pk, digest=digest(seal_payload(locked, extra=extra)), at=timezone.now())
+    resolved_extra = extra(locked) if callable(extra) else extra
+    locked.apply_seal(actor_id=user.pk, digest=digest(seal_payload(locked, extra=resolved_extra)), at=timezone.now())
     locked.save(update_fields=set(SEAL_FIELD_NAMES))
     return locked
 
@@ -128,4 +131,5 @@ def verify_seal(record: Any, *, extra: Any = None) -> bool:
     fresh = type(record).all_objects.filter(pk=record.pk).first()
     if fresh is None or fresh.sealed_at is None:
         return False
-    return digest(seal_payload(fresh, extra=extra)) == fresh.seal_digest
+    resolved_extra = extra(fresh) if callable(extra) else extra
+    return digest(seal_payload(fresh, extra=resolved_extra)) == fresh.seal_digest
