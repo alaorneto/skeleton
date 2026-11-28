@@ -270,7 +270,7 @@ class OrganizationsView(PlatformAPI):
             ORGANIZATION_PAGE,
             description=_scope_note(platform_scope)
             + " Filtros: updated_since, is_active, access_state, has_overdue, cursor, page_size (1 a 200). "
-            "`billing` só com `platform.billing:read`.",
+            "`billing`, `access_state` e `has_overdue` exigem `platform.billing:read`.",
         )
     }
 
@@ -280,6 +280,7 @@ class OrganizationsView(PlatformAPI):
         from skeleton.insights.models import OrganizationSnapshot
 
         _only(request, {"updated_since", "is_active", "access_state", "has_overdue", "cursor", "page_size"})
+        billing = self.has_scope(request, "platform.billing:read")
         rows = OrganizationSnapshot.objects.all()
         since = request.query_params.get("updated_since")
         if since is not None:
@@ -291,10 +292,20 @@ class OrganizationsView(PlatformAPI):
         if active is not None:
             rows = rows.filter(is_active=active)
         state = request.query_params.get("access_state")
+        overdue_raw = request.query_params.get("has_overdue")
+        if (state is not None or overdue_raw is not None) and not billing:
+            raise BoundaryError(
+                "insufficient_scope",
+                "Os filtros de cobrança exigem o escopo platform.billing:read.",
+                403,
+            )
         if state is not None:
             rows = rows.filter(billing__access_state=state)
-        if _flag(request.query_params.get("has_overdue"), "has_overdue"):
+        overdue = _flag(overdue_raw, "has_overdue")
+        if overdue is True:
             rows = rows.filter(billing__overdue_amount__gt=0)
+        elif overdue is False:
+            rows = rows.filter(Q(billing__overdue_amount=0) | Q(billing__overdue_amount__isnull=True))
         cursor = request.query_params.get("cursor")
         if cursor:
             moment, sysid = _decode_cursor(cursor)
@@ -303,7 +314,6 @@ class OrganizationsView(PlatformAPI):
         page = list(rows.order_by("updated_at", "sysid")[: size + 1])
         more = len(page) > size
         page = page[:size]
-        billing = self.has_scope(request, "platform.billing:read")
         return Response(
             {
                 "results": [organization_item(row, billing=billing) for row in page],
@@ -472,6 +482,8 @@ class OrganizationBillingAccountView(PlatformAPI):
         _snapshot(organization_id)
         with _billing_context(organization_id):
             account = organization_billing_account()
+        if account is None:
+            raise Http404
         token = getattr(request._request, "api_token", None)
         security_event(
             "platform_api.personal_data",
@@ -479,8 +491,6 @@ class OrganizationBillingAccountView(PlatformAPI):
             record_sysid=str(organization_id),
             source=token.audit_source if token is not None else "http:session",
         )
-        if account is None:
-            raise Http404
         return Response(account)
 
 

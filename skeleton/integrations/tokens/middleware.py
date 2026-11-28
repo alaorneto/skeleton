@@ -118,7 +118,7 @@ class ApiTokenMiddleware:
         )
 
     def _platform(self, request: ApiRequest, token: Any, match: ResolverMatch) -> JsonResponse | None:
-        """A ``platform`` token opens only the platform views, from its networks, with its scope (#709)."""
+        """A ``platform`` token opens only the platform views with its scope (#709)."""
         scope = getattr(_view_class(match), "platform_scope", "")
         if token.kind != "platform":
             if scope:
@@ -126,10 +126,6 @@ class ApiTokenMiddleware:
             return None
         if not scope:
             return self._not_allowed(request)
-        from .platform import address_allowed
-
-        if not address_allowed(client_ip(request), list(token.allowed_networks or ())):
-            return self._reject(request, "network")
         if scope not in set(token.scopes):
             security_event("api_token.rejected", reason_code="scope", source="http", request_id=request.request_id)
             return _error(403, "insufficient_scope", gettext("O token não tem o escopo deste recurso."))
@@ -158,6 +154,17 @@ class ApiTokenMiddleware:
         if token is None or token.kind == "feed":
             # A feed token only opens the feed views that check its scope, never /api/v1/.
             return self._reject(request, "invalid_token")
+        # Platform network allowlist runs before route/method/scope so disallowed networks always
+        # get 401 and count as IP failures without revealing token validity or scopes.
+        if token.kind == "platform":
+            from .platform import address_allowed
+
+            if not address_allowed(client_ip(request), list(token.allowed_networks or ())):
+                return self._reject(request, "network")
+        # Per-token rate limit runs before route/method/scope checks so 403/404 responses also count.
+        rate = hit(f"token:{token.pk}", limit=_limit("SKELETON_API_TOKEN_RATE_PER_MINUTE", 600), window_s=WINDOW_S)
+        if not rate.allowed:
+            return _too_many(request, "token", rate.retry_after)
         try:
             match = resolve(request.path_info)
         except Resolver404:
@@ -173,9 +180,6 @@ class ApiTokenMiddleware:
         organization_id = match.kwargs.get("organization_id")
         if token.bound_organization_id is not None and organization_id not in (None, token.bound_organization_id):
             return _error(404, "not_found", "Not found.")
-        rate = hit(f"token:{token.pk}", limit=_limit("SKELETON_API_TOKEN_RATE_PER_MINUTE", 600), window_s=WINDOW_S)
-        if not rate.allowed:
-            return _too_many(request, "token", rate.retry_after)
         if token.kind == "oidc":
             from .oidc import touch as touch_oidc
 

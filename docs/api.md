@@ -263,7 +263,7 @@ Os serviços ficam em `skeleton.integrations.tokens.services`: `issue_personal_t
 
 ## Autenticação por token
 
-Nas rotas de `/api/v1/`, o header `Authorization: Bearer skt_...` autentica a requisição como a pessoa ou conta de serviço dona do token. Rotas HTML ignoram esse cabeçalho.
+Nas rotas de `/api/v1/`, o header `Authorization: Bearer skt_...` autentica a requisição como a pessoa ou conta de serviço dona do token. Rotas HTML ignoram esse cabeçalho. A ordem de verificação no middleware é: validação do token → allowlist de rede (tokens `platform`, aceitando IPv4 mapeado em IPv6 e respondendo sempre 401 fora da rede) → limite de taxa por token (contabilizando também recusas 403/404) → método permitido, escopo e organização vinculada.
 
 | Situação | Resposta |
 |---|---|
