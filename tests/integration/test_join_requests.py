@@ -398,3 +398,25 @@ def test_policy_cas_audit_and_neutral_tables(orgs):
         reverse("web:admission", args=[a.pk]), {"join_requests_enabled": "on", "revision": record.revision}
     )
     assert stale.status_code == 409
+
+
+def test_decision_email_without_request_uses_skeleton_public_url(orgs, settings):
+    from django.core import mail
+
+    settings.SKELETON_PUBLIC_URL = "https://public.example.test/"
+    owner, a = orgs["owner_a"], orgs["a"]
+    open_requests(owner, a)
+    approved_user = identity("join-url-approve@example.test")
+    rejected_user = identity("join-url-reject@example.test")
+    req_approve = submit(approved_user, a)
+    req_reject = submit(rejected_user, a)
+
+    mail.outbox.clear()
+    decide(owner, a, req_approve, approve=True)
+    decide(owner, a, req_reject, approve=False)
+    by_recipient = {msg.to[0]: msg.body for msg in mail.outbox}
+    assert (
+        f"https://public.example.test{reverse('web:dashboard', kwargs={'organization_id': a.pk})}"
+        in by_recipient[approved_user.email]
+    )
+    assert f"https://public.example.test{reverse('web:home')}" in by_recipient[rejected_user.email]
