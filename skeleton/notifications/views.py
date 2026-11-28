@@ -5,6 +5,7 @@ from django.db import transaction
 from django.http import Http404
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext
 from django.views.decorators.http import require_POST
 from rest_framework.response import Response
@@ -76,10 +77,18 @@ def read_all(request, organization_id):
     return _back(request, organization_id)
 
 
+def _safe_local_redirect(url: str | None, organization_id):
+    if url is None:
+        return None
+    if not url_has_allowed_host_and_scheme(url, allowed_hosts=set()) or url.startswith("//") or "\\" in url:
+        return reverse("notifications:organization", kwargs={"organization_id": organization_id})
+    return url
+
+
 @tenant_page()
 @transaction.atomic
 def open_notification(request, organization_id, sysid):
-    url = inbox.open_target(request.user, sysid)
+    url = _safe_local_redirect(inbox.open_target(request.user, sysid), organization_id)
     if url is not None:
         return redirect(url)
     # Lost access or removed target: a generic page that reveals no title or snapshot.
@@ -94,7 +103,7 @@ def open_notification(request, organization_id, sysid):
 @transaction.atomic
 def open_item(request, organization_id, notification_id):
     """The ``{link}`` of a notification's text (#806): re-authorizes the person on every click."""
-    url = inbox.open_item(request.user, notification_id)
+    url = _safe_local_redirect(inbox.open_item(request.user, notification_id), organization_id)
     if url is not None:
         return redirect(url)
     return render(

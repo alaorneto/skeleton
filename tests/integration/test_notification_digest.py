@@ -205,3 +205,66 @@ def test_digest_with_only_unreadable_rows_is_skipped(targeted):
     assert mail.outbox == []
     [skipped] = digests(scenario.a)
     assert (skipped.state, skipped.error_code) == ("skipped", "empty_digest")
+
+
+def test_digest_skips_disabled_type_and_reapplies_kind_authorize(scenario):
+    from skeleton.notifications import organization_settings
+
+    allow = {"ok": True}
+    register_notification_type(
+        NotificationType(
+            "notes.guarded_digest",
+            "Aviso protegido",
+            payload_fields=("code",),
+            default_channels=("in_app", "email"),
+            context="organization",
+            authorize=lambda user, notification: allow["ok"],
+        )
+    )
+    prefer(scenario.member, "daily", type_code="notes.guarded_digest")
+    with scenario.acting(scenario.admin_a, scenario.a):
+        notify(
+            "notes.guarded_digest",
+            recipients=Recipients(users=(scenario.member.pk,)),
+            payload={"code": "G1"},
+        )
+    run_pending_jobs()
+    # Disable the type in the organization before digest runs: no digest is created.
+    with scenario.acting(scenario.admin_a, scenario.a):
+        setting = organization_settings.set_enabled(
+            actor=scenario.admin_a, type_code="notes.guarded_digest", enabled=False, expected_revision=None
+        )
+    assert digest(scenario.a, TUESDAY_NOON) == 0
+    # Re-enable the type, build the digest, then revoke kind.authorize before sending.
+    with scenario.acting(scenario.admin_a, scenario.a):
+        organization_settings.set_enabled(
+            actor=scenario.admin_a, type_code="notes.guarded_digest", enabled=True, expected_revision=setting.revision
+        )
+    assert digest(scenario.a, TUESDAY_NOON) == 1
+    allow["ok"] = False
+    run_pending_jobs()
+    assert mail.outbox == []
+    [skipped] = digests(scenario.a)
+    assert (skipped.state, skipped.error_code) == ("skipped", "empty_digest")
+
+
+def test_open_notification_and_open_item_fallback_to_inbox_for_external_url(scenario, monkeypatch):
+    from django.urls import reverse
+
+    from skeleton.notifications import inbox
+    from skeleton.testing.service_api import FIXTURE_PASSWORD
+    from tests import support
+
+    client = support.login(scenario.member, password=FIXTURE_PASSWORD)
+    inbox_url = reverse("notifications:organization", kwargs={"organization_id": scenario.a.pk})
+    for bad in ("https://evil.test/phish", "//evil.test/phish", "/\\evil.test"):
+        monkeypatch.setattr(inbox, "open_target", lambda user, sysid, url=bad: url)
+        resp = client.get(
+            reverse("notifications:open", kwargs={"organization_id": scenario.a.pk, "sysid": scenario.a.pk})
+        )
+        assert resp.status_code == 302 and resp["Location"] == inbox_url
+        monkeypatch.setattr(inbox, "open_item", lambda user, nid, url=bad: url)
+        resp2 = client.get(
+            reverse("notifications:item", kwargs={"organization_id": scenario.a.pk, "notification_id": scenario.a.pk})
+        )
+        assert resp2.status_code == 302 and resp2["Location"] == inbox_url

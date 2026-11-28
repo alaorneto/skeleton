@@ -149,3 +149,14 @@ def test_only_the_core_link_becomes_an_anchor_in_html():
     assert "&lt;b&gt;" in html and "<br>" in html
     assert "<a " not in plain_html(f"Veja {link}")  # Without the link argument, nothing is anchored.
     assert "<a " not in plain_html("javascript:alert(1)", link="javascript:alert(1)")  # Only http(s) or a path.
+    assert "<a " not in plain_html("//evil.test/x", link="//evil.test/x")
+
+
+def test_render_preserves_zero_and_false_and_announcements_measure_raw_length():
+    from skeleton.notifications.announcements import _text
+    from skeleton.notifications.texts import TITLE_MAX, render
+
+    assert render("n={n} flag={flag} empty={empty}", {"n": 0, "flag": False, "empty": None}) == "n=0 flag=False empty="
+    at_limit = "{" + "a" * (TITLE_MAX - 2) + "}"
+    assert len(at_limit) == TITLE_MAX
+    assert _text(at_limit, "corpo com {chaves}") == (at_limit, "corpo com {chaves}")

@@ -141,6 +141,26 @@ def target_readable(notification: Any, user: Any) -> bool:
     return True
 
 
+def can_deliver(item: Any, user: Any, kind: Any) -> bool:
+    """Re-check delivery enablement, target readability and ``kind.authorize`` before sending."""
+    from django.core.exceptions import PermissionDenied
+
+    from ..fanout import delivery_enabled
+
+    if kind is None or not delivery_enabled(kind.code):
+        return False
+    if not target_readable(item, user):
+        return False
+    if kind.authorize is not None:
+        subject = getattr(item, "notification", None) or item
+        try:
+            if not kind.authorize(user, subject):
+                return False
+        except PermissionDenied:
+            return False
+    return True
+
+
 def absolute(path: str, *, organization_id: Any = None) -> str:
     """Links in emails and pushes; ``SKELETON_PUBLIC_URL`` makes them absolute.
 

@@ -81,8 +81,7 @@ def _text(title: Any, body: Any) -> tuple[str, str]:
             errors[name] = ValidationError(gettext("Informe um texto."))
             continue
         try:
-            escaped = validate(value.replace("{", "{{").replace("}", "}}"), allowed=set(), kind=name)
-            clean[name] = escaped.replace("{{", "{").replace("}}", "}")
+            clean[name] = validate(value, allowed=set(), kind=name, parse_placeholders=False)
         except ValidationError as error:
             errors[name] = error
     if errors:

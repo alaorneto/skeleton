@@ -316,7 +316,7 @@ Quem escolhe `daily` ou `weekly` no canal `email` recebe um resumo consolidado e
 
 Os templates são `notifications/digest/subject.txt`, `body.txt` e `body.html` (com variantes por idioma), listando título e corpo de cada linha. Como o resumo lê da caixa in-app, um tipo com `in_app` desligado não gera linha e não entra no resumo. Uma pessoa presente em várias organizações recebe um resumo por organização.
 
-O job recebe a janela agendada (`window`), de modo que mesmo atrasado ainda envia o resumo referente àquela hora; ficam puladas apenas janelas nunca agendadas (agendador parado) ou horas locais inexistentes em mudanças de horário de verão, cujos itens seguem para o próximo resumo. No momento do envio, cada item é reautorizado exatamente como no email imediato: alvos que a pessoa deixou de ler são omitidos, e um resumo sem itens legíveis termina `skipped` (`empty_digest`).
+O job recebe a janela agendada (`window`), de modo que mesmo atrasado ainda envia o resumo referente àquela hora; ficam puladas apenas janelas nunca agendadas (agendador parado) ou horas locais inexistentes em mudanças de horário de verão, cujos itens seguem para o próximo resumo. Tanto na montagem quanto no envio do resumo, cada item reavalia se o tipo continua habilitado (na instância e na organização), se o alvo segue legível e se `NotificationType.authorize` continua autorizando a pessoa: tipos desabilitados ou itens cuja autorização foi revogada são omitidos, e um resumo sem itens elegíveis termina `skipped` (`empty_digest`).
 
 ## Web push
 

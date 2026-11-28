@@ -25,7 +25,6 @@ from .delivery import (
     item_url,
     open_url,
     preferences_url,
-    target_readable,
 )
 
 
@@ -164,7 +163,10 @@ def send_email(*, delivery_id: str) -> None:
         if notification is None or not _still_wanted(user, notification.type_code):
             finish(delivery, "skipped", error_code="opted_out")
             return
-        if not target_readable(notification, user):
+        from ..preferences import known_type
+        from .delivery import can_deliver
+
+        if not can_deliver(notification, user, known_type(notification.type_code)):
             finish(delivery, "skipped", error_code="target_unreadable")
             return
         message = build_message(
