@@ -53,3 +53,69 @@ def test_concurrent_allocations_are_consecutive(skeleton_db, monkeypatch, existi
     # RLS: the counter of A is invisible from B.
     with actor_tenant(fixture.bob, fixture.b):
         assert not SequenceCounter.objects.exists()
+
+
+def test_ten_concurrent_first_allocations_and_no_deadlock_with_organization_lock(skeleton_db, monkeypatch):
+    from skeleton.access import services as access_services
+    from skeleton.sequences.services import next_number
+
+    disposable_database_pair()
+    monkeypatch.setattr(registry, "_sequences", dict(registry._sequences))
+    register_sequence(SequenceSpec("example_notes.ten", template="T-{number:04d}"))
+    register_sequence(SequenceSpec("example_notes.seq_x", template="X-{number:04d}"))
+    register_sequence(SequenceSpec("example_notes.seq_y", template="Y-{number:04d}"))
+    fixture = build_security_fixture()
+
+    # Ten threads creating the first counter of a new period receive 1..10 without gaps.
+    barrier_ten = Barrier(10)
+
+    def alloc_ten(_idx: int) -> int:
+        connections.close_all()
+        try:
+            with actor_tenant(fixture.admin, fixture.a):
+                barrier_ten.wait(10)
+                return next_number("example_notes.ten", at=AT).number
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        numbers = sorted(pool.map(alloc_ten, range(10), timeout=60))
+    assert numbers == list(range(1, 11))
+
+    # T1 holds organization_lock then creates seq_x; T2 creates seq_y then creates seq_x: no deadlock.
+    barrier_pair = Barrier(2)
+
+    def tx_org_lock_first() -> int:
+        connections.close_all()
+        try:
+            with actor_tenant(fixture.admin, fixture.a):
+                with access_services.organization_lock(fixture.admin):
+                    barrier_pair.wait(10)
+                    return next_number("example_notes.seq_x", at=AT).number
+        finally:
+            connections.close_all()
+
+    def tx_counter_first() -> tuple[int, int]:
+        connections.close_all()
+        try:
+            with actor_tenant(fixture.alice, fixture.a):
+                first_y = next_number("example_notes.seq_y", at=AT).number
+                barrier_pair.wait(10)
+                first_x = next_number("example_notes.seq_x", at=AT).number
+                return first_y, first_x
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f1 = pool.submit(tx_org_lock_first)
+        f2 = pool.submit(tx_counter_first)
+        n1 = f1.result(timeout=30)
+        y_num, n2 = f2.result(timeout=30)
+    assert y_num == 1
+    assert sorted([n1, n2]) == [1, 2]
+
+    # next_number never calls organization_lock.
+    monkeypatch.setattr(access_services, "organization_lock", lambda *a, **kw: (_ for _ in ()).throw(AssertionError()))
+    register_sequence(SequenceSpec("example_notes.nolock", template="N-{number:04d}"))
+    with actor_tenant(fixture.admin, fixture.a):
+        assert next_number("example_notes.nolock", at=AT).number == 1

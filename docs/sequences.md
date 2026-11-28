@@ -46,7 +46,7 @@ Um consumidor de evento ou um job por organização pode numerar passando `actor
 ## Garantias
 
 - **Sem lacunas.** O contador de `(organização, chave, período)` é uma linha `SequenceCounter` bloqueada com `SELECT … FOR UPDATE` e incrementada **na transação do chamador**. Se a escrita de negócio sofrer rollback, o incremento é desfeito junto e a próxima alocação reutiliza o mesmo número.
-- **Sem duplicatas.** Alocações concorrentes na mesma sequência e período aguardam o bloqueio e recebem números consecutivos. A criação inicial do contador de um período serializa na linha da organização com `FOR NO KEY UPDATE` (que não conflita com inserções já realizadas na transação), impedindo que duas transações criem o mesmo contador.
+- **Sem duplicatas.** Alocações concorrentes na mesma sequência e período aguardam o bloqueio e recebem números consecutivos. A criação inicial do contador de um período usa um savepoint com tratamento do conflito único em `sk_sequences_counter_period` (sem adquirir `organization_lock`), evitando inversão de locks com chamadores que já seguram o bloqueio da organização.
 - **Isolamento.** Cada organização e período mantém seu próprio contador protegido por RLS de tenant: a organização B nunca visualiza nem avança o contador da organização A.
 - **Auditoria.** `SequenceCounter` é um `OrganizationRecord` com a infraestrutura padrão, registrando um evento de auditoria a cada incremento na mesma transação.
 
