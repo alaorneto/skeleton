@@ -24,6 +24,7 @@ from .environment import POSTGRESQL_ENGINE, postgresql_only_checks, shared_cache
 from .extensions import (
     extension_consistency_checks,
     guard_version_checks,
+    personal_fields_checks,
     undeclared_migration_dependencies,
     undeclared_relations,
 )
@@ -52,6 +53,7 @@ __all__ = [
     "guard_version_checks",
     "import_boundary_checks",
     "infrastructure_identifier_checks",
+    "personal_fields_checks",
     "postgresql_only_checks",
     "record_contract_checks",
     "service_api_checks",

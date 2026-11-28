@@ -111,6 +111,19 @@ def extension_consistency_checks(app_configs=None, **kwargs):
                     id="skeleton.W043",
                 )
             )
+    return errors
+
+
+@register()
+def personal_fields_checks(app_configs=None, **kwargs):
+    """E032: TableSpec.personal_fields matches frozen migration infrastructure for core and app models (#894)."""
+    frozen, _, _ = _frozen_operations(from_migrations=True)
+    errors = []
+    for spec in all_specs():
+        model = spec.model
+        operation = frozen.get(model._meta.label_lower)
+        if operation is None:
+            continue
         personal = set(operation.specification.get("personal_fields", ()))
         if personal != set(getattr(spec, "personal_fields", ()) or ()):
             errors.append(

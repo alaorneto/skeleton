@@ -160,9 +160,10 @@ def test_every_profile_but_development_and_test_refuses_the_variable(profile):
     assert str(error.value) == REFUSED
 
 
-def test_development_and_test_profiles_accept_the_variable():
-    assert profiles.development_settings(base_with(("/srv/acme",)))["DEBUG"] is True
-    assert profiles.test_settings(base_with(("/srv/acme",)))["DEBUG"] is True
+def test_development_and_test_profiles_accept_the_variable(tmp_path):
+    app = checkout(tmp_path)
+    assert profiles.development_settings(base_with((str(app),)))["DEBUG"] is True
+    assert profiles.test_settings(base_with((str(app),)))["DEBUG"] is True
 
 
 def test_an_empty_variable_changes_nothing():
