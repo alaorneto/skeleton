@@ -23,16 +23,16 @@ from urllib.parse import urlsplit
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.utils import timezone
-from django.utils.translation import gettext, gettext_lazy
+from django.utils.translation import gettext
 
 from .delivery import OPEN_STATES, active_recipient, failed_attempt, finish, open_url, target_readable
 
 DEFAULT_ALLOWED_HOSTS = (
     "fcm.googleapis.com",
     "updates.push.services.mozilla.com",
-    gettext_lazy("*.notify.windows.com"),
+    "*.notify.windows.com",
     "web.push.apple.com",
-    gettext_lazy("*.push.apple.com"),
+    "*.push.apple.com",
 )
 RECORD_SIZE = 4096
 TTL_SECONDS = 24 * 3600
@@ -92,7 +92,10 @@ def validate_subscription(endpoint: Any, p256dh: Any, auth: Any) -> None:
     if not endpoint_allowed(endpoint):
         raise ValidationError({"endpoint": gettext("Serviço de push não permitido.")}, code="push_endpoint_refused")
     try:
-        ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), b64url_decode(p256dh))
+        raw_key = b64url_decode(p256dh)
+        if len(raw_key) != 65 or raw_key[0] != 4:
+            raise ValueError("uncompressed P-256 point required")
+        ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), raw_key)
         secret = b64url_decode(auth)
     except (ValueError, TypeError):
         raise ValidationError({"keys": gettext("Chaves da assinatura inválidas.")}) from None

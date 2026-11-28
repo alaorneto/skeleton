@@ -324,7 +324,7 @@ Quando o push está configurado na instância, `/profile/notifications/` exibe a
 
 | Rota | O que faz |
 |---|---|
-| `POST /api/v1/me/push-subscriptions/` | `{"endpoint", "keys": {"p256dh", "auth"}}` registra o navegador da pessoa autenticada (201). Endpoints fora de `WEBPUSH_ALLOWED_HOSTS`, sem HTTPS, com porta ou com credenciais na URL retornam 400. Se o endpoint pertencia a outra conta no mesmo navegador, a assinatura antiga é excluída |
+| `POST /api/v1/me/push-subscriptions/` | `{"endpoint", "keys": {"p256dh", "auth"}}` registra o navegador da pessoa autenticada (201). Endpoints fora de `WEBPUSH_ALLOWED_HOSTS`, sem HTTPS, com porta ou com credenciais na URL e chaves `p256dh` que não sejam um ponto P-256 não comprimido (65 bytes, prefixo `0x04`) retornam 400. Se o endpoint pertencia a outra conta no mesmo navegador, a assinatura antiga é excluída |
 | `POST /api/v1/me/push-subscriptions/unsubscribe/` | `{"endpoint"}` exclui logicamente a assinatura da própria pessoa (204) |
 | `GET /sw.js` | Entrega o service worker apenas quando o push está configurado (404 caso contrário) |
 

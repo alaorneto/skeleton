@@ -47,14 +47,14 @@ def _clean_name(value: Any) -> str:
 
 
 def _clean_url(value: Any) -> str:
-    from skeleton.common.outbound_http import OutboundRequestRefused, validate_url
+    from skeleton.common.outbound_http import OutboundRequestFailed, OutboundRequestRefused, validate_url
 
     if not isinstance(value, str) or len(value) > 2000:
         raise ValidationError({"url": gettext("Informe uma URL HTTPS de até 2000 caracteres.")})
     try:
         validate_url(value)
-    except OutboundRequestRefused as exc:
-        raise ValidationError({"url": ValidationError(str(exc), code=exc.code)}) from None
+    except (OutboundRequestRefused, OutboundRequestFailed) as exc:
+        raise ValidationError({"url": ValidationError(str(exc), code=exc.code or "network_error")}) from None
     return value
 
 

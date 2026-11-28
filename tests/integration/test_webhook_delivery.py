@@ -240,6 +240,22 @@ def test_fifteen_consecutive_failures_disable_the_endpoint_and_notify(pipeline, 
     assert all(item.record_sysid != notes[15].pk for item in deliveries(fixture))
 
 
+def test_dns_timeout_schedules_retry_instead_of_immediate_failure(pipeline, monkeypatch):
+    from skeleton.common import outbound_http
+
+    fixture, _, _ = pipeline
+
+    def dns_timeout(*args, **kwargs):
+        raise outbound_http.OutboundRequestFailed("dns timeout", code="dns_timeout")
+
+    monkeypatch.setattr(outbound_http, "request", dns_timeout)
+    publish(fixture, fixture.shared)
+    drain()
+    [item] = deliveries(fixture)
+    assert (item.state, item.error_code) == ("retrying", "dns_timeout")
+    assert item.next_attempt_at is not None
+
+
 # --------------------------------------------------------------------------- log, resend, ping, retention (#65)
 
 
