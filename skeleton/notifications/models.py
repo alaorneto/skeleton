@@ -189,6 +189,8 @@ class NotificationDelivery(OperationalRecord):
     error_code = models.CharField(max_length=64, blank=True, default="")
     next_attempt_at = models.DateTimeField(null=True, blank=True)
     sent_at = models.DateTimeField(null=True, blank=True)
+    # Subscription UUIDs already handled (sent, gone, or permanently refused) across push batches/retries (#901).
+    delivered_subscriptions = models.JSONField(default=list, blank=True)
     immutable_fields = ("notification_id", "user_id", "channel", "dedupe_key", "items")
 
     class Meta(OperationalRecord.Meta):
