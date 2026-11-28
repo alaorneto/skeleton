@@ -257,21 +257,22 @@ def _add_agent_root(config_path: Path, agent_root: str | None) -> None:
     """An ``agent.json`` written before #772 gains ``agent_root`` only; nothing else ever changes."""
     import json
 
+    from .fs import atomic_write
+
     if agent_root is None:
         return
     values = json.loads(config_path.read_text(encoding="utf-8"))
     if not isinstance(values, dict) or "agent_root" in values:
         return
     values["agent_root"] = agent_root
-    temporary = config_path.with_name(".agent.json.new")
-    temporary.write_text(json.dumps(values, indent=2, sort_keys=True), encoding="utf-8")
-    os.chmod(temporary, 0o600)
-    os.replace(temporary, config_path)
+    atomic_write(config_path, json.dumps(values, indent=2, sort_keys=True), 0o600)
 
 
 def write_container_config(environ: Mapping[str, str]) -> Path:
     """Write the private configuration once; an existing ``agent.json`` only gains ``agent_root`` (#772)."""
     import json
+
+    from .fs import atomic_write
 
     values, files = container_config(environ)
     private = Path(values["runtime_env_file"]).parent
@@ -286,25 +287,22 @@ def write_container_config(environ: Mapping[str, str]) -> Path:
         token.parent.mkdir(parents=True, exist_ok=True)
         descriptor = os.open(token, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640)
         try:
+            if hasattr(os, "fchmod"):
+                os.fchmod(descriptor, 0o640)
             os.write(descriptor, secrets.token_hex(32).encode("ascii"))
+            os.fsync(descriptor)
         finally:
             os.close(descriptor)
     if config_path.exists():
         _add_agent_root(config_path, values.get("agent_root"))
         return config_path
     for name, content in files.items():
-        target = private / name
-        target.write_text(content, encoding="utf-8")
-        os.chmod(target, 0o600)
+        atomic_write(private / name, content, 0o600)
     lock = Path(values["requirements_lock"])
     if not lock.exists():
-        lock.write_text("", encoding="utf-8")  # The publisher's lock covers the core; no project pins.
-        os.chmod(lock, 0o600)
+        atomic_write(lock, "", 0o600)  # The publisher's lock covers the core; no project pins.
     Path(values["wheelhouse"]).mkdir(exist_ok=True)
-    temporary = private / ".agent.json.new"
-    temporary.write_text(json.dumps(values, indent=2, sort_keys=True), encoding="utf-8")
-    os.chmod(temporary, 0o600)
-    os.replace(temporary, config_path)
+    atomic_write(config_path, json.dumps(values, indent=2, sort_keys=True), 0o600)
     return config_path
 
 
@@ -356,12 +354,44 @@ def _release_package(
 
 def _discard_partial(releases_root: Path) -> None:
     """A first start that stopped half-way left a staging release: never reused, always removed."""
+    from .fs import make_writable_tree
+
     for path in releases_root.glob(f"{BOOTSTRAP_PREFIX}-*"):
         if path.is_dir() and not path.is_symlink():
-            for item in path.rglob("*"):
-                if item.is_dir() and not item.is_symlink():
-                    os.chmod(item, 0o700)
+            make_writable_tree(path)
             shutil.rmtree(path)
+
+
+def _recover_initial_active(service: DeploymentService, active: Path, releases_root: Path) -> JSON | None:
+    """Finish writing active.json if a prior bootstrap crashed between cutover and _write_active (#920)."""
+    from .storage import load_json
+
+    if not active.is_symlink():
+        return None
+    try:
+        target = active.resolve(strict=True)
+        resolved_root = releases_root.resolve(strict=True)
+    except OSError:
+        return None
+    if target.parent != resolved_root or not target.name.startswith(f"{BOOTSTRAP_PREFIX}-") or not target.is_dir():
+        return None
+    inventory_path = target / "inventory.json"
+    owned_path = target / "owned-files.json"
+    if not inventory_path.is_file() or not owned_path.is_file():
+        return None
+    try:
+        inventory = load_json(inventory_path)
+        owned = load_json(owned_path)
+    except AgentError:
+        return None
+    if inventory.get("generation") != 0 or owned_snapshot(target) != owned:
+        return None
+    service._write_active(target, inventory, owned)
+    return {
+        "state": "installed",
+        "generation": inventory["generation"],
+        "core": {key: inventory["core"][key] for key in ("version", "digest", "origin", "publisher")},
+    }
 
 
 def _build(service: DeploymentService, core_digest: str, release: Path) -> JSON:
@@ -388,9 +418,12 @@ def install_initial(
         if (service.store.root / "active.json").exists():
             return {"state": "installed", "generation": service.state()["inventory"]["generation"]}
         active = Path(service.config["active_link"])
-        if active.exists() or active.is_symlink():
-            raise AgentError("initial_active_pointer_conflict", 409)
         releases_root = Path(service.config["releases_root"])
+        if active.exists() or active.is_symlink():
+            recovered = _recover_initial_active(service, active, releases_root)
+            if recovered is not None:
+                return recovered
+            raise AgentError("initial_active_pointer_conflict", 409)
         releases_root.mkdir(parents=True, exist_ok=True)
         _discard_partial(releases_root)
         package = _release_package(service, release_file=release_file, version=version, source_id=source_id)

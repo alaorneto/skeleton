@@ -494,33 +494,48 @@ class Backend:
                 raise AgentError("backup_hash_conflict", 409)
         if metadata["database_kind"] not in ("postgres", "postgresql"):
             raise AgentError("unsupported_database", 409)  # Only pg_dump snapshots are restorable.
-        # Objects introduced after the snapshot are absent from its DROP list.
-        self.run(
-            [
-                self.config.get("psql", "/usr/bin/psql"),
-                "--no-psqlrc",
-                "--set",
-                "ON_ERROR_STOP=1",
-                "--command",
-                "DROP SCHEMA IF EXISTS skeleton CASCADE",
-            ],
-            env=self.pg_environment(release),
-            code="restore_reset_failed",
-        )
-        self.run(
-            [
-                self.config.get("pg_restore", "/usr/bin/pg_restore"),
-                "--clean",
-                "--if-exists",
-                "--exit-on-error",
-                "--no-owner",
-                "--dbname",
-                self.pg_environment(release)["PGDATABASE"],
-                database,
-            ],
-            env=self.pg_environment(release),
-            code="restore_failed",
-        )
+        # Combine schema reset and restore in ONE PostgreSQL transaction so an interrupted
+        # restore rolls back completely instead of leaving an empty schema (#920).
+        probe = self.store.root / "probe"
+        probe.mkdir(exist_ok=True, mode=0o700)
+        dump_sql = probe / f"restore-dump-{uuid4().hex}.sql"
+        script = probe / f"restore-{uuid4().hex}.sql"
+        try:
+            self.run(
+                [
+                    self.config.get("pg_restore", "/usr/bin/pg_restore"),
+                    "--no-owner",
+                    "--file",
+                    dump_sql,
+                    database,
+                ],
+                env=self.pg_environment(release),
+                code="restore_failed",
+            )
+            descriptor = os.open(script, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(descriptor, "wb") as output:
+                if hasattr(os, "fchmod"):
+                    os.fchmod(output.fileno(), 0o600)
+                output.write(b"DROP SCHEMA IF EXISTS skeleton CASCADE;\n")
+                if dump_sql.exists():
+                    with dump_sql.open("rb") as source_sql:
+                        shutil.copyfileobj(source_sql, output, 1024 * 1024)
+            self.run(
+                [
+                    self.config.get("psql", "/usr/bin/psql"),
+                    "--no-psqlrc",
+                    "--single-transaction",
+                    "--set",
+                    "ON_ERROR_STOP=1",
+                    "--file",
+                    script,
+                ],
+                env=self.pg_environment(release),
+                code="restore_failed",
+            )
+        finally:
+            dump_sql.unlink(missing_ok=True)
+            script.unlink(missing_ok=True)
         for resource in metadata["resources"]:
             source, target = Path(resource["snapshot"]), Path(resource["path"])
             if resource["directory"]:
