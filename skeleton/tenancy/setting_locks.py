@@ -104,7 +104,7 @@ def _forget() -> None:
             del cache[key]
 
 
-def locked_values(organization_id: UUID | None = None) -> dict[str, Any]:
+def locked_values(organization_id: UUID | None = None, *, fresh: bool = False) -> dict[str, Any]:
     """Key → locked value of the organization (the context's by default); memoized per request."""
     from .models import OrganizationSettingLock
 
@@ -113,7 +113,7 @@ def locked_values(organization_id: UUID | None = None) -> dict[str, Any]:
         return {}
     cache = request_cache()
     memo = (_MEMO, current_context().using, organization_id)
-    if cache is not None and memo in cache:
+    if not fresh and cache is not None and memo in cache:
         return dict(cache[memo])
     values = dict(
         OrganizationSettingLock.objects.filter(locked_organization_id=organization_id).values_list("key", "value")
@@ -141,7 +141,7 @@ def require_unlocked(changes: Mapping[str, Any], *, field_of: Mapping[str, str] 
     context = current_context()
     if context.system or context.organization_id is None:
         return
-    locked = locked_values(context.organization_id)
+    locked = locked_values(context.organization_id, fresh=True)
     errors: dict[str, list[ValidationError]] = {}
     for key, value in changes.items():
         if key in locked and not _same(locked[key], value):
@@ -158,7 +158,7 @@ def require_keys_unlocked(*keys: str, field: str) -> None:
     context = current_context()
     if context.system or context.organization_id is None:
         return
-    if set(keys) & set(locked_values(context.organization_id)):
+    if set(keys) & set(locked_values(context.organization_id, fresh=True)):
         raise locked_refusal(field)
 
 
@@ -193,7 +193,7 @@ def lock_setting(
     """
     from skeleton.accounts.platform import require_platform_context
 
-    from .models import OrganizationSettingLock
+    from .models import Organization, OrganizationSettingLock
 
     require_platform_context(actor)
     setting = _setting(key)
@@ -203,6 +203,7 @@ def lock_setting(
     if not organization.is_active or organization.deleted_at is not None:
         raise ValidationError({"organization": gettext("Organização indisponível.")})
     with system_context(reason=LOCK_REASON, organization_id=organization.pk):
+        Organization.objects.select_for_update(no_key=True).get(pk=organization.pk)
         value = setting.read() if setting.kind == "frozen" else setting.normalize(value)
         if setting.kind != "frozen":
             setting.apply(value)

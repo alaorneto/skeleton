@@ -43,7 +43,7 @@ A franquia de armazenamento e o valor por GB adicional são definidos no plano: 
 
 ## 7. Cadastro do cliente
 
-Ative `SKELETON_ORGANIZATION_SIGNUP_ENABLED` e, se necessário, ajuste `SKELETON_ORGANIZATION_SIGNUP_MAX_PER_PERSON` (padrão `1`).
+Ative `SKELETON_ORGANIZATION_SIGNUP_ENABLED` e, se necessário, ajuste `SKELETON_ORGANIZATION_SIGNUP_MAX_PER_PERSON` (padrão `1`; o limite por pessoa é verificado sob trava da linha de usuário para evitar ultrapassagem em cadastros simultâneos).
 
 Com o cadastro ligado, qualquer pessoa autenticada com e-mail verificado pode criar sua organização em `/organizations/new/`:
 - o campo do identificador verifica em tempo real se o valor já está em uso, e o servidor revalida na submissão;

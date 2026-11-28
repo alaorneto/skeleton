@@ -59,6 +59,6 @@ O local de armazenamento de cada organização é escolhido pela plataforma na c
 
 ## Segurança
 
-- A verificação das travas ocorre no servidor em todos os caminhos de escrita; o cliente nunca controla se um campo está travado.
+- A verificação das travas ocorre no servidor em todos os caminhos de escrita, sob o mesmo `organization_lock` usado pela gravação da configuração (e o próprio `lock_setting` trava a organização antes de aplicar o valor e gravar a trava); o cliente nunca controla se um campo está travado.
 - `system_context(reason="platform:setting-lock")` integra a lista fechada `PLATFORM_ADMIN_REASONS` e só pode ser aberto na requisição do administrador da plataforma (ou pelos jobs de aplicação da política), sempre uma organização por transação.
 - `OrganizationSettingLock` e `OrganizationProvisioningRule` são tabelas globais com infraestrutura congelada e auditoria por trigger. Nenhum campo travável armazena segredos.

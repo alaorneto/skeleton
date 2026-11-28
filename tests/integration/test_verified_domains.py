@@ -326,3 +326,40 @@ def test_member_of_a_enters_b_directly_by_auto_domain_while_former_member_reques
         access_services.leave_organization(former)
     with request_context(actor=former, request_id=uuid4(), source="test:domain-former-rejoin"):
         assert domains.apply_verified_email_admission(former, former.email) == "requested"
+
+
+def test_concurrent_domain_claim_returns_domain_unavailable_without_500(orgs):
+    import threading
+
+    from django.db import connections
+
+    from skeleton.tenancy.context import tenant_context
+
+    owner_a, a, owner_b, b = orgs["owner_a"], orgs["a"], orgs["owner_b"], orgs["b"]
+    enable(owner_a, a)
+    enable(owner_b, b)
+    rec_a = add(owner_a, a, "race-email.example.test")
+    rec_b = add(owner_b, b, "race-email.example.test")
+    dns = FakeDNS()
+    dns.records[domains.CHALLENGE_PREFIX + "race-email.example.test"] = [rec_a.challenge, rec_b.challenge]
+    barrier = threading.Barrier(2)
+    outcomes: list[str] = []
+
+    def worker(owner, org, rec) -> None:
+        try:
+            barrier.wait(timeout=5)
+            with tenant_context(organization_id=org.pk, actor=owner, source="test:domain-race"):
+                domains.verify_domain(actor=owner, domain_id=rec.pk, resolver=dns)
+            outcomes.append("verified")
+        except domains.DomainUnavailable:
+            outcomes.append("unavailable")
+        finally:
+            connections.close_all()
+
+    t1 = threading.Thread(target=worker, args=(owner_a, a, rec_a))
+    t2 = threading.Thread(target=worker, args=(owner_b, b, rec_b))
+    t1.start()
+    t2.start()
+    t1.join(timeout=15)
+    t2.join(timeout=15)
+    assert sorted(outcomes) == ["unavailable", "verified"]

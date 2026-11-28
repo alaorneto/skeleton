@@ -104,10 +104,10 @@ Quando o recurso está habilitado na instância, a seção "Endereço próprio" 
 1. Cadastre o domínio (`portal.cliente.com.br`), respeitando o limite de até 3 por organização.
 2. Publique o registro `TXT` em `_skeleton-site.<domínio>` com o valor indicado na tela.
 3. Aponte o domínio para a instalação via `CNAME` para o host do domínio principal (ou registros `A`/`AAAA` em domínios raiz).
-4. Clique em "Verificar agora". Após a confirmação, o domínio passa a atender em até 30 segundos.
+4. Clique em "Verificar agora". Após a confirmação, o domínio passa a atender imediatamente no processo que confirmou e em até 30 segundos nos demais processos (TTL do cache de hosts).
 5. O certificado TLS é emitido pelo operador da instalação.
 
-Se o registro `TXT` sair do ar, a reverificação diária (`manage.py verify_domains --recheck`) marca o domínio como falho após três falhas consecutivas e ele deixa de responder. Cada domínio pertence a no máximo uma organização, e a plataforma pode revogar posses disputadas em `/platform/domains/`.
+Se o registro `TXT` sair do ar, a reverificação diária (`manage.py verify_domains --recheck`) marca o domínio como falho após três falhas consecutivas e ele deixa de responder. Cada domínio pertence a no máximo uma organização, e a plataforma pode revogar posses disputadas em `/platform/domains/` (invalidando imediatamente o cache do processo que revogou e em até 30 segundos nos demais).
 
 ### Links já enviados
 

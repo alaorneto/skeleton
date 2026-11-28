@@ -116,11 +116,11 @@ def configure_policy(*, actor: Any, data: dict[str, Any], expected_revision: int
         values[name] = value
     from .setting_locks import require_unlocked
 
-    require_unlocked(
-        {f"admission.{name}": values[name] for name in POLICY_FLAGS},
-        field_of={f"admission.{name}": name for name in POLICY_FLAGS},
-    )
     with organization_lock(actor, capability=ADMISSION_CONFIGURE) as organization:
+        require_unlocked(
+            {f"admission.{name}": values[name] for name in POLICY_FLAGS},
+            field_of={f"admission.{name}": name for name in POLICY_FLAGS},
+        )
         values["request_default_role"] = _role(data.get("request_default_role"), organization.pk)
         record = (
             models.OrganizationAdmissionPolicy.objects.select_for_update().filter(organization=organization).first()

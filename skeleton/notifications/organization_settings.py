@@ -214,6 +214,8 @@ def _write_enabled(kind: Any, enabled: bool, expected_revision: Any, *, check: b
 
 def set_enabled(*, actor: Any, type_code: str, enabled: bool, expected_revision: int | None) -> Any:
     """Turn ``type_code`` on or off for every member of the organization."""
+    from skeleton.access.capabilities import NOTIFICATIONS_MANAGE
+    from skeleton.access.services import organization_lock
     from skeleton.tenancy.setting_locks import require_unlocked
 
     from .instance_settings import enabled_in_instance
@@ -229,8 +231,9 @@ def set_enabled(*, actor: Any, type_code: str, enabled: bool, expected_revision:
         raise _refuse("enabled", gettext("Um aviso obrigatório não pode ser desligado."), "mandatory")
     if enabled and not enabled_in_instance(kind):
         raise _refuse("enabled", gettext("A plataforma desligou este aviso."), "instance_disabled")
-    require_unlocked({enabled_key(kind.code): enabled}, field_of={enabled_key(kind.code): "enabled"})
-    return _write_enabled(kind, enabled, expected_revision)
+    with organization_lock(actor, capability=NOTIFICATIONS_MANAGE):
+        require_unlocked({enabled_key(kind.code): enabled}, field_of={enabled_key(kind.code): "enabled"})
+        return _write_enabled(kind, enabled, expected_revision)
 
 
 def _editable(kind: Any) -> None:
@@ -243,6 +246,8 @@ def _editable(kind: Any) -> None:
 
 
 def set_text(*, actor: Any, type_code: str, language: str, title: str, body: str, expected_revision: int | None) -> Any:
+    from skeleton.access.capabilities import NOTIFICATIONS_MANAGE
+    from skeleton.access.services import organization_lock
     from skeleton.tenancy.setting_locks import require_keys_unlocked
 
     from .instance_settings import languages, validate_text
@@ -254,9 +259,9 @@ def set_text(*, actor: Any, type_code: str, language: str, title: str, body: str
     code = str(language or "").lower()
     if code not in languages():
         raise _refuse("language", gettext("Idioma não disponível nesta instância."), "invalid")
-    require_keys_unlocked(text_key(kind.code), field="title")
     title, body = validate_text(kind, title, body)
-    with transaction.atomic():
+    with organization_lock(actor, capability=NOTIFICATIONS_MANAGE):
+        require_keys_unlocked(text_key(kind.code), field="title")
         record = (
             OrganizationNotificationText.objects.select_for_update().filter(type_code=kind.code, language=code).first()
         )
@@ -282,6 +287,8 @@ def set_text(*, actor: Any, type_code: str, language: str, title: str, body: str
 
 def clear_text(*, actor: Any, type_code: str, language: str, expected_revision: int) -> None:
     """Back to the platform's or the factory text in ``language``."""
+    from skeleton.access.capabilities import NOTIFICATIONS_MANAGE
+    from skeleton.access.services import organization_lock
     from skeleton.tenancy.setting_locks import require_keys_unlocked
 
     from .models import OrganizationNotificationText
@@ -289,8 +296,8 @@ def clear_text(*, actor: Any, type_code: str, language: str, expected_revision: 
     require_manager(actor)
     kind = kind_for_organization(type_code)
     _editable(kind)
-    require_keys_unlocked(text_key(kind.code), field="title")
-    with transaction.atomic():
+    with organization_lock(actor, capability=NOTIFICATIONS_MANAGE):
+        require_keys_unlocked(text_key(kind.code), field="title")
         record = (
             OrganizationNotificationText.objects.select_for_update()
             .filter(type_code=kind.code, language=str(language).lower())

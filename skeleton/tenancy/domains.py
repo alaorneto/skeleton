@@ -23,7 +23,7 @@ from typing import Any
 from uuid import UUID
 
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from skeleton.common.exceptions import ConcurrentUpdate
@@ -164,7 +164,13 @@ def verify_domain(*, actor: Any, domain_id: Any, resolver: Resolver | None = Non
                 record.save(update_fields=changed)
                 raise DomainUnavailable
             if claim is None:
-                models.DomainClaim(domain=record.domain, claiming_organization=organization).save()
+                try:
+                    with transaction.atomic():
+                        models.DomainClaim(domain=record.domain, claiming_organization=organization).save()
+                except IntegrityError:
+                    record.last_error_code = "unavailable"
+                    record.save(update_fields=changed)
+                    raise DomainUnavailable from None
             record.status = models.VerifiedDomain.Status.VERIFIED
             record.verified_at = record.verified_at or now
             record.failure_count = 0

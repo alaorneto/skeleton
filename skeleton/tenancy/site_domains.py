@@ -18,7 +18,7 @@ from uuid import UUID
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.utils.translation import gettext
 
@@ -132,11 +132,18 @@ def verify_site_domain(*, actor: Any, domain_id: Any, resolver: Resolver | None 
                 record.save(update_fields=changed)
                 raise DomainUnavailable
             if claim is None:
-                models.SiteDomainClaim(domain=record.domain, claiming_organization=organization).save()
+                try:
+                    with transaction.atomic():
+                        models.SiteDomainClaim(domain=record.domain, claiming_organization=organization).save()
+                except IntegrityError:
+                    record.last_error_code = "unavailable"
+                    record.save(update_fields=changed)
+                    raise DomainUnavailable from None
             record.status = models.SiteDomain.Status.VERIFIED
             record.verified_at = record.verified_at or now
             record.failure_count = 0
             changed |= {"status", "verified_at", "failure_count"}
+            transaction.on_commit(reset_custom_hosts_cache)
         record.save(update_fields=changed)
         return record
 
@@ -150,6 +157,7 @@ def _drop_claim(domain: str, organization_id: UUID) -> None:
     )
     if claim is not None:
         claim.delete()
+        transaction.on_commit(reset_custom_hosts_cache)
 
 
 def revoke_site_domain(*, actor: Any, domain_id: Any, expected_revision: Any) -> Any:
@@ -188,6 +196,7 @@ def revoke_site_claim(*, actor: Any, claim_id: Any, expected_revision: Any) -> A
         if type(expected_revision) is not int or claim.revision != expected_revision:
             raise ConcurrentUpdate("Site domain claim changed.")
         claim.delete()
+        transaction.on_commit(reset_custom_hosts_cache)
         return claim
 
 
