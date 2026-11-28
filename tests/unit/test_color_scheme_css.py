@@ -81,3 +81,10 @@ def test_the_output_still_passes_the_css_barrier(subtests):
 def test_an_unknown_scheme_is_refused():
     with pytest.raises(ValueError):
         force_color_scheme(DARK, "sepia")
+
+
+def test_cr_and_ff_are_normalized_before_masking():
+    css = "a{content:'x\r}@media (prefers-color-scheme: dark){:root{--x:#000}}"
+    forced = force_color_scheme(css, "dark")
+    assert "\r" not in forced
+    assert ALWAYS in forced

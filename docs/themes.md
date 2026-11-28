@@ -100,7 +100,7 @@ Todo CSS personalizado passa pela [barreira do CSS personalizado](appearance.md#
 
 - `<` é proibido **inclusive dentro de comentários**: `/* carregado depois do <style> */` é recusado. Escreva "depois do style da organização".
 - `url(` é proibido em qualquer posição: fontes devem ser declaradas em `fonts` e imagens em `images`, nunca no CSS. Regras `@font-face` com `src: local("Nome")` passam na validação, mas só surtem efeito se a fonte estiver instalada no dispositivo.
-- `@import`, `@charset`, `@namespace`, `expression(`, `javascript:`, `behavior` e `-moz-binding` são recusados, mesmo ofuscados com escapes CSS.
+- `@import`, `@charset`, `@namespace`, `image-set(`, `image(`, `src(`, `expression(`, `javascript:`, `behavior` e `-moz-binding` são recusados, mesmo ofuscados com escapes CSS ou quebras `\r`/`\f`.
 - O limite é de 32 KiB. Em caso de erro, a mensagem aponta a linha exata: `theme.css: Linha 3: o CSS não pode usar url(.`
 
 ## Fontes

@@ -64,7 +64,7 @@ O núcleo oferece cinco temas prontos em código, sem CSS livre: `cobalto` (padr
 
 `skeleton/appearance/css_validation.py` atua como defesa em profundidade para o texto livre: a CSP (`default-src 'self'`, `img-src 'self' data:`, `font-src 'self'`) já impede carregar recursos externos, e o CSS nunca é embutido no HTML, sendo servido apenas como `text/css` em `/brand/theme.css`.
 
-A validação rejeita, nesta ordem:
+A validação normaliza previamente quebras de linha conforme o CSS Syntax Level 3 (`\r\n`, `\r` e `\f` viram `\n`) e rejeita, nesta ordem:
 
 1. valores que não sejam texto;
 2. conteúdo acima de 32 768 bytes em UTF-8;
@@ -102,7 +102,7 @@ Apenas dentro de um [pacote de tema](#pacote-de-tema) o logo e o logo escuro pod
 - até 256 KiB em UTF-8 (com ou sem BOM), elemento raiz `svg` no namespace SVG com `viewBox` ou `width` e `height`, até 32 níveis de profundidade e até 5 000 elementos;
 - elementos permitidos: `svg`, `g`, `defs`, `title`, `desc`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `text`, `tspan`, `linearGradient`, `radialGradient`, `stop`, `clipPath`, `mask`, `pattern`, `symbol` e `use`. Qualquer outro é recusado, incluindo `script`, `style`, `foreignObject`, `image`, `a`, animações (`animate*`, `set`), filtros e elementos de editores (`sodipodi:*`, `inkscape:*`);
 - bloqueados antes do parse: `<!DOCTYPE`, `<!ENTITY`, `<![CDATA[` e instruções de processamento além da declaração `<?xml …?>` inicial (eliminando entidades e bombas de expansão);
-- atributos `on*` recusados; `href`/`xlink:href` permitidos apenas em `use`, gradientes e `pattern`, e exclusivamente com `#id`; proibidos valores com `javascript:`, `data:`, `vbscript:` ou `url(` diferente de `url(#id)`; `style` sem `@`, `expression`, `\` ou `<`; apenas atributos sem namespace ou `xlink:href`, `xml:space` e `xml:lang`;
+- atributos `on*` recusados; `href`/`xlink:href` permitidos apenas em `use`, gradientes e `pattern`, e exclusivamente com `#id`; referências `<use href="#id">` cíclicas ou cuja expansão transitiva ultrapasse 5 000 elementos geram `too_complex`; proibidos valores com `javascript:`, `data:`, `vbscript:` ou carregadores CSS (`url(` diferente de `url(#id)`, `image-set(`, `image(`, `src(`); `style` passa pelo pré-processamento e pela lista bloqueada de `css_validation.py` (permitindo apenas `url(#id)` local, sem `@`, `expression`, `\` ou `<`); apenas atributos sem namespace ou `xlink:href`, `xml:space` e `xml:lang`;
 - conteúdo textual permitido apenas em `title`, `desc`, `text` e `tspan`.
 
 Erros (`SvgProblem(code, item)`) indicam o elemento ou atributo problemático, nunca o valor.
@@ -210,12 +210,12 @@ Temas de pacote são exportados com o `theme.json` e os arquivos originais (mant
 
 | Rota | Resposta |
 |---|---|
-| `GET /brand/theme.css` | CSS do tema ativo, `text/css; charset=utf-8`, `nosniff`, `ETag` com a versão servida; `Cache-Control: public, max-age=300`, ou `public, max-age=31536000, immutable` quando `?v=` coincide com a versão atual; `If-None-Match` igual responde 304; sem tema ativo, 200 com corpo vazio |
+| `GET /brand/theme.css` | CSS do tema ativo, `text/css; charset=utf-8`, `nosniff`, `ETag` com a versão servida; sem `?v=`, `Cache-Control: public, max-age=300`; com `?v=` igual à versão atual, `public, max-age=31536000, immutable`; quando `?v=` diverge do snapshot local, o processo força uma releitura única do banco e, persistindo a divergência, responde `Cache-Control: no-store`; `If-None-Match` (ETags fortes ou fracas `W/"…"`) responde 304; sem tema ativo, 200 com corpo vazio |
 | `GET /brand/theme.css?safe=1` | Somente os tokens, sem o CSS personalizado (usado pelas páginas de aparência) |
 | `GET /brand/theme.css?…&scheme=light\|dark` | O mesmo CSS (com ou sem `safe=1`) com cada `(prefers-color-scheme: …)` nos prelúdios de `@media` substituído por literal fixo: `(min-width:0)` para o modo pedido e `(not (min-width:0))` para o oposto (`skeleton/appearance/color_scheme.py`). Comentários e strings ficam intactos, e a saída continua passando na [barreira do CSS](#css-personalizado). `ETag` leva o sufixo `-light` ou `-dark`, com o mesmo cache por `?v=`; valores inválidos de `scheme` respondem 400. Usado quando a pessoa força um modo |
 | `GET /brand/logo/`, `/brand/logo-dark/`, `/brand/icon/` | Bytes da imagem enviada pela instância (chave da linha única, tipo conferido novamente pelo conteúdo) ou, na ausência dela, do tema ativo de pacote; `nosniff`, CSP `sandbox`, `public, max-age=300`; 404 se ausente. Logos SVG saem com `image/svg+xml` e `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox` |
 | `GET /brand/manifest.webmanifest` | Manifesto PWA do domínio principal: nome do produto (ou "Skeleton"), `short_name` de até 12 caracteres, cor do tema ativo em `theme_color` e `background_color` e o ícone da instância (`/brand/icon/?v=…`, 512 × 512) ou o `favicon.svg` do núcleo; `application/manifest+json`, `public, max-age=300`. Em host de organização responde 404 (ali vale `/site/manifest.webmanifest`). Só é referenciado no HTML do domínio principal quando a instância define nome, ícone ou cor |
-| `GET /brand/fonts/<arquivo>.woff2` | Somente fontes declaradas no tema ativo (pelo nome do arquivo em `fonts/`); `font/woff2`, `nosniff`, `ETag`; `immutable` quando `?v=` bate com os 12 primeiros dígitos do SHA-256 do conteúdo; qualquer outro nome responde 404 |
+| `GET /brand/fonts/<arquivo>.woff2` | Somente fontes declaradas no tema ativo (pelo nome do arquivo em `fonts/`); `font/woff2`, `nosniff`, `ETag`; `immutable` quando `?v=` bate com os 12 primeiros dígitos do SHA-256 do conteúdo (com releitura única e `no-store` em caso de divergência); `If-None-Match` (forte ou `W/"…"`) responde 304; qualquer outro nome responde 404 |
 
 Essas rotas são públicas (sem autenticação), aceitam apenas GET/HEAD e nunca recebem parâmetros que escolham arquivos arbitrariamente: nomes de fontes são validados contra a lista do tema ativo e chaves de armazenamento nunca aparecem na URL. O CSS gerado declara cada fonte do pacote em `@font-face` apontando para `/brand/fonts/...` (inclusive no modo seguro, pois fontes não são CSS livre), e `tokens.font_family` posiciona a família no início de `--font-sans`; como `font-src 'self'` já cobre a origem, a CSP das páginas não muda.
 

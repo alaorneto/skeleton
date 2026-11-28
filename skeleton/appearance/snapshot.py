@@ -70,8 +70,8 @@ def cached_appearance() -> Appearance:
     return value if value is not None else DEFAULT
 
 
-def current_appearance() -> Appearance:
-    """The appearance of the instance, read at most every ``TTL_S`` seconds per process."""
+def current_appearance(*, force: bool = False) -> Appearance:
+    """The appearance of the instance, read at most every ``TTL_S`` seconds per process (or immediately when ``force=True``)."""
     if _CACHE["pinned"] is not None:
         return _CACHE["pinned"]
     from django.apps import apps
@@ -81,7 +81,7 @@ def current_appearance() -> Appearance:
     if not apps.ready or getattr(settings, "SKELETON_SETUP_MODE", False):
         return DEFAULT
     now = time.monotonic()
-    if _CACHE["value"] is not None and now - _CACHE["at"] < TTL_S:
+    if not force and _CACHE["value"] is not None and now - _CACHE["at"] < TTL_S:
         return _CACHE["value"]
     from django.db import DatabaseError
 
