@@ -31,10 +31,11 @@ from __future__ import annotations
 
 import json
 import os
+import posixpath
 import shutil
 import tarfile
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -341,14 +342,36 @@ def release_archive(service: Any, name: str) -> Path:
 
 
 def _safe_members(tar: tarfile.TarFile, name: str) -> list[tarfile.TarInfo]:
+    if not name or "/" in name or "\\" in name or name in (".", "..") or name.startswith("."):
+        raise AgentError("unsafe_release_archive", 409)
     members = []
+    saw_root_dir = False
     for member in tar.getmembers():
-        parts = Path(member.name).parts
-        if not parts or parts[0] != name or ".." in parts or member.name.startswith("/"):
+        raw_name = member.name
+        if not raw_name or raw_name.startswith("/") or "\\" in raw_name:
+            raise AgentError("unsafe_release_archive", 409)
+        parts = PurePosixPath(raw_name).parts
+        if not parts or parts[0] != name or ".." in parts or "." in parts:
             raise AgentError("unsafe_release_archive", 409)
         if not (member.isdir() or member.isreg() or member.issym()):
             raise AgentError("unsafe_release_archive", 409)
+        if parts == (name,):
+            if not member.isdir():
+                raise AgentError("unsafe_release_archive", 409)
+            saw_root_dir = True
+        elif member.issym():
+            # Symlinks are allowed only inside .venv/ and must resolve strictly within the release tree (#919).
+            if len(parts) < 3 or parts[1] != ".venv":
+                raise AgentError("unsafe_release_archive", 409)
+            target = member.linkname
+            if not target or target.startswith("/") or "\\" in target:
+                raise AgentError("unsafe_release_archive", 409)
+            resolved = posixpath.normpath(posixpath.join(*parts[:-1], target))
+            if resolved != name and not resolved.startswith(name + "/"):
+                raise AgentError("unsafe_release_archive", 409)
         members.append(member)
+    if not members or not saw_root_dir:
+        raise AgentError("unsafe_release_archive", 409)
     return members
 
 
@@ -381,8 +404,10 @@ def install_release(service: DeploymentService, name: str, release_digest: str) 
     incoming.mkdir(mode=0o755)
     try:
         with tarfile.open(archive, "r") as tar:
-            tar.extractall(incoming, members=_safe_members(tar, name), filter="tar")
+            tar.extractall(incoming, members=_safe_members(tar, name), filter="data")
         extracted = incoming / name
+        if extracted.is_symlink() or not extracted.is_dir():
+            raise AgentError("unsafe_release_archive", 409)
         # The primary's release is frozen (0555 directories): moving a directory to another parent
         # needs write permission on it, and so does removing a refused one. freeze() closes it again.
         for directory in (
