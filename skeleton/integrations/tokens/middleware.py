@@ -159,7 +159,7 @@ class ApiTokenMiddleware:
         if token.kind == "platform":
             from .platform import address_allowed
 
-            if not address_allowed(client_ip(request), list(token.allowed_networks or ())):
+            if not address_allowed(client_ip(request), list(getattr(token, "allowed_networks", None) or ())):
                 return self._reject(request, "network")
         # Per-token rate limit runs before route/method/scope checks so 403/404 responses also count.
         rate = hit(f"token:{token.pk}", limit=_limit("SKELETON_API_TOKEN_RATE_PER_MINUTE", 600), window_s=WINDOW_S)

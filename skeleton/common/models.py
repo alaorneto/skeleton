@@ -217,9 +217,10 @@ class SystemRecord(models.Model):
             cols = [q("deleted_at")]
             if has_organization:
                 cols.append(q("organization_id"))
+            pk_col = target._meta.pk.column or "sysid"
             with conn.cursor() as cursor:
                 cursor.execute(
-                    f"SELECT {', '.join(cols)} FROM {q(target._meta.db_table)} WHERE {q(target._meta.pk.column)} = %s FOR SHARE",  # noqa: S608 - identifiers quoted via quote_name
+                    f"SELECT {', '.join(cols)} FROM {q(target._meta.db_table)} WHERE {q(pk_col)} = %s FOR SHARE",  # noqa: S608 - identifiers quoted via quote_name
                     [pk],
                 )
                 row = cursor.fetchone()
