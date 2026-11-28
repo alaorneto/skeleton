@@ -32,7 +32,7 @@ Cria um calendário compartilhado de atendimento, com visibilidade **privada**, 
 
 Quando `source_app` é informado, o calendário nasce **gerenciado** pela app criadora: as telas da agenda exibem "gerenciado por <app>" e "abrir na origem" (`source_path` dentro de `apps/<source_app>/`), impedindo renomear, alterar compartilhamento ou excluir; o gateway da tabela também recusa alterações e exclusões. A app que espelha o acesso em regras próprias informa seu próprio label e passa a ser a única a gerenciar o calendário.
 - **Autorização:** `create` em `skeleton_calendar.calendar` **e** capacidade `access.manage`.
-- **Erros:** `Forbidden` se faltar uma das duas permissões; `InvalidInput` para nome ou fuso inválidos, dono que não seja membro ativo, grupo de outra organização, pessoa que não seja membro ativo, excesso de grupos e pessoas, chave inválida, app de origem desconhecida, inativa ou igual à própria agenda, ou caminho fora de `apps/<source_app>/`.
+- **Erros:** `Forbidden` se faltar uma das duas permissões; `InvalidInput` para nome inválido (incluindo quebras de linha ou caracteres de controle) ou fuso inválido, dono que não seja membro ativo, grupo de outra organização, pessoa que não seja membro ativo, excesso de grupos e pessoas, chave inválida, app de origem desconhecida, inativa ou igual à própria agenda, ou caminho fora de `apps/<source_app>/`.
 - **Efeitos:** cria o calendário e as concessões na transação do chamador. Repetir a mesma `idempotency_key` com o mesmo ator devolve o calendário já criado (o `sysid` é derivado da organização, do ator e da chave). O administrador continua impedido de escrever em calendários **pessoais** alheios.
 
 #### `claim_calendar(*, actor, calendar_id, source_app, source_path="", expected_revision) -> CalendarInfo`
@@ -56,7 +56,7 @@ Devolve as ocorrências legíveis no intervalo `[start, end)`, com janela máxim
 #### `create_event(*, actor, calendar_id, data, idempotency_key=None) -> EventInfo`
 Cria um evento tendo o ator como organizador. `data` aceita `title`, `description`, `location`, `all_day`, `starts_at`, `ends_at`, `start_date`, `end_date`, `tzid`, `is_private`, `status`, `rrule`, `rdates` e `exdates`.
 - **Autorização:** `update` no calendário; no calendário pessoal de outra pessoa, somente via delegação.
-- **Erros:** `NotFound` (calendário ilegível ou de outra organização); `Forbidden` (acesso somente leitura); `InvalidInput`, inclusive para `tzid` desconhecido, datas ou `UNTIL` fora do intervalo 1900–2200, regra sem nenhuma ocorrência válida ou `rdates`/`exdates` fora do formato ISO 8601.
+- **Erros:** `NotFound` (calendário ilegível ou de outra organização); `Forbidden` (acesso somente leitura); `InvalidInput`, inclusive para `tzid` desconhecido, datas ou `UNTIL` fora do intervalo 1900–2200, `BYSETPOS` fora de `±1..366`, regra sem nenhuma ocorrência válida ou `rdates`/`exdates` fora do formato ISO 8601.
 - **Efeitos:** grava o evento. Repetir a mesma `idempotency_key` com o mesmo ator devolve o evento já criado.
 
 #### `update_event(*, actor, event_id, data, expected_revision) -> EventInfo`

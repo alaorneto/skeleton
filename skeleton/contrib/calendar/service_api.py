@@ -150,6 +150,13 @@ class CalendarService(ServiceAPI):
 
         if not isinstance(idempotency_key, str) or not 1 <= len(idempotency_key) <= 200:
             raise InvalidInput({"idempotency_key": [gettext("Chave de 1 a 200 caracteres.")]})
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or len(name) > 150
+            or any(ord(char) < 32 or ord(char) == 127 for char in name)
+        ):
+            raise InvalidInput({"name": [gettext("Informe um nome sem quebras de linha nem caracteres de controle.")]})
         if not has_table_permission(Calendar, user=actor, action="create") or (
             "access.manage" not in AccessService().capabilities(actor=actor)
         ):

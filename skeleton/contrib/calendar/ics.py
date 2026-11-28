@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 from icalendar import Calendar as ICalendar
 from icalendar import Event as IEvent
-from icalendar import vRecur
+from icalendar import vRecur, vText
 
 from .policies import BUSY_TITLE, sees_details
 
@@ -75,7 +75,8 @@ def calendar_bytes(name: str, components: list[IEvent]) -> bytes:
     calendar = ICalendar()
     calendar.add("prodid", PRODID)
     calendar.add("version", "2.0")
-    calendar.add("x-wr-calname", name)
+    safe_name = "".join(" " if ord(char) < 32 or ord(char) == 127 else char for char in str(name or ""))
+    calendar.add("x-wr-calname", vText(safe_name))
     for component in components:
         calendar.add_component(component)
     calendar.add_missing_timezones()  # The VTIMEZONE of every TZID used (#293).
