@@ -309,7 +309,7 @@ def apply_verified_email_admission(user: Any, email: str) -> str:
         if open_request is not None:
             open_request.status = models.JoinRequest.Status.EXPIRED
             open_request.save(update_fields={"status"})
-        returning = Membership.all_objects.filter(user=user).exists()
+        returning = Membership.all_objects.filter(user=user, organization=organization).exists()
         if record.admission == record.Admission.AUTO and not returning:
             from skeleton.common.exceptions import QuotaLimitExceeded
             from skeleton.common.logging import security_event
