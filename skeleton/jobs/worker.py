@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import os
 import random
+import secrets
 import socket
 import time
 from collections.abc import Iterator
@@ -72,7 +73,7 @@ def maintenance_paused() -> bool:
 
 
 def default_worker_id() -> str:
-    return f"{socket.gethostname()}:{os.getpid()}"
+    return f"{socket.gethostname()}:{os.getpid()}:{secrets.token_hex(4)}"
 
 
 def heartbeat(worker_id: str, *, queues: tuple[str, ...], state: str = "running", using: str = "default") -> None:
@@ -89,7 +90,7 @@ def heartbeat(worker_id: str, *, queues: tuple[str, ...], state: str = "running"
 
 
 def reap_expired_leases(*, using: str = "default") -> int:
-    """Requeue jobs whose lease expired (their worker vanished or overran); out of attempts, they become dead."""
+    """Requeue jobs whose lease expired (with backoff + jitter); out of attempts, they become dead."""
     now = timezone.now()
     expired = Q(state=Job.State.RUNNING, locked_until__lt=now)
     with transaction.atomic(using=using):
@@ -104,11 +105,30 @@ def reap_expired_leases(*, using: str = "default") -> int:
                 last_error_code="lease_expired",
             )
         )
-        requeued = (
+        requeued = 0
+        due_requeue = list(
             Job.all_objects.using(using)
             .filter(expired)
-            .update(state=Job.State.QUEUED, locked_by="", locked_until=None, last_error_code="lease_expired")
+            .select_for_update(skip_locked=True)
+            .only("pk", "job_type", "attempts")
         )
+        for job in due_requeue:
+            try:
+                job_type = get_job_type(job.job_type)
+                delay = _retry_delay(job_type, job.attempts)
+            except KeyError:
+                delay = timedelta(seconds=30.0 * random.uniform(0.5, 1.5))  # noqa: S311 - jitter, not security
+            requeued += (
+                Job.all_objects.using(using)
+                .filter(pk=job.pk, state=Job.State.RUNNING, locked_until__lt=now)
+                .update(
+                    state=Job.State.QUEUED,
+                    locked_by="",
+                    locked_until=None,
+                    run_after=now + delay,
+                    last_error_code="lease_expired",
+                )
+            )
     return dead + requeued
 
 
@@ -156,8 +176,8 @@ def _retry_delay(job_type, attempts: int) -> timedelta:
     return timedelta(seconds=min(base, 86400) * random.uniform(0.5, 1.5))  # noqa: S311 - jitter, not security
 
 
-class JobTimeout(Exception):
-    """The handler ran past its ``timeout_s``; the job follows the normal failure path (#297)."""
+class JobTimeout(BaseException):
+    """The handler ran past its ``timeout_s``; inherits ``BaseException`` so handlers never swallow it (#297, #898)."""
 
     code = "timeout"
 
@@ -308,7 +328,7 @@ def _execute(job: Job, worker_id: str, *, using: str) -> Outcome:
         )
         _log("job.dead", job, level=logging.WARNING, reason_code="actor_unauthorized")
         return Outcome(job.pk, job.job_type, Job.State.DEAD, "PermissionDenied")
-    except Exception as error:  # noqa: BLE001 - every failure is recorded, none escapes the worker
+    except (Exception, JobTimeout) as error:  # noqa: BLE001 - every failure is recorded, none escapes the worker
         if isinstance(error, JobTimeout):
             # A query cut in the middle may leave the connection unusable: record on a new one.
             connections[using].close()

@@ -21,7 +21,7 @@ Este guia orienta quem opera uma instância distribuída em vários nós de apli
 
 | O quê | Onde fica | Por quê |
 |---|---|---|
-| Dados (usuários, negócio, auditoria, sessões, jobs) | PostgreSQL da instância | Fonte de verdade; o worker usa `SKIP LOCKED` e o agendador cria apenas um job por janela, permitindo que vários nós executem ambos simultaneamente ([jobs](jobs.md)) |
+| Dados (usuários, negócio, auditoria, sessões, jobs) | PostgreSQL da instância | Fonte de verdade; o worker usa `SKIP LOCKED` e `worker_id` com sufixo aleatório por processo (evitando colisões em containers reiniciados com PID 1, com limpeza de heartbeats abandonados pela retenção), e o agendador cria apenas um job por janela, permitindo que vários nós executem ambos simultaneamente ([jobs](jobs.md)) |
 | Rate limit, antirreuso de códigos TOTP e códigos de autorização OIDC | Redis da instância, com `SKELETON_CACHE_KEY_PREFIX` | Precisam ser compartilhados de forma consistente entre todos os nós |
 | Anexos, pacotes de tema e exportações CSV | S3 privado ou volume compartilhado declarado com `SKELETON_FILES_SHARED=true` | Qualquer nó precisa ler arquivos gravados por outro (`skeleton.E048`) |
 | Configuração da instância | Ambiente de cada nó, a partir do mesmo arquivo (modo cluster) | Um SQLite local por nó causaria divergência ([modo cluster](deployment.md#configuração-da-instância-143)) |

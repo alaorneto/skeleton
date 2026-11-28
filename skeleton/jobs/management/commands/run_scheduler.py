@@ -1,7 +1,7 @@
 """Enqueue periodic jobs window by window; safe to run on several hosts at once."""
 
 import signal
-import time
+import threading
 
 from django.core.management.base import BaseCommand
 
@@ -19,9 +19,11 @@ class Command(BaseCommand):
 
     def handle(self, *args, once, interval, database, **options):
         self.stopping = False
+        stop_event = threading.Event()
 
         def stop(*_):
             self.stopping = True
+            stop_event.set()
 
         for name in ("SIGTERM", "SIGINT"):
             if hasattr(signal, name):
@@ -33,5 +35,5 @@ class Command(BaseCommand):
                 total += schedule_due(using=database, seen=seen)
             if once:
                 break
-            time.sleep(interval)
+            stop_event.wait(interval)
         self.stdout.write(f"Jobs periódicos criados: {total}.")
