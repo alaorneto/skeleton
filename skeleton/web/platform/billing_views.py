@@ -200,6 +200,19 @@ def billing_price_flags(request, sysid):
     )
 
 
+def _parse_percent_bps(raw: object) -> int:
+    from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+
+    text = str(raw or "0").strip().replace(",", ".")
+    try:
+        parsed = Decimal(text)
+    except InvalidOperation as exc:
+        raise ValidationError({"value": gettext("Informe um percentual numérico válido.")}) from exc
+    if not parsed.is_finite():
+        raise ValidationError({"value": gettext("Informe um percentual numérico válido.")})
+    return int((parsed * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
 @platform_page(capability=CAPABILITY, writes=True)
 @require_POST
 def billing_voucher(request):
@@ -211,11 +224,7 @@ def billing_voucher(request):
         value = (
             money.parse(str(data.get("value", "")), currency)
             if kind == "fixed"
-            else (
-                int(round(float(str(data.get("value") or 0).replace(",", ".")) * 100))
-                if kind == "percent"
-                else _int(data, "value")
-            )
+            else (_parse_percent_bps(data.get("value")) if kind == "percent" else _int(data, "value"))
         )
         until = str(data.get("valid_until", "") or "").strip()
         operations.create_voucher(
