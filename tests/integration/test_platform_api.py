@@ -235,6 +235,66 @@ def test_metrics_and_app_collectors(setup):
     assert not any(code.startswith("billing.") for code, _ in values)  # Billing off: no billing metric.
 
 
+def test_metrics_reconcile_deactivated_org_and_isolate_failing_collectors(setup, caplog):
+    from skeleton.insights import collect
+    from skeleton.insights.models import InstanceMetric, OrganizationSnapshot
+    from skeleton.tenancy.services import update_organization
+
+    platform, org_a, _, org_b = setup
+
+    def broken(_organization_id):
+        raise RuntimeError("boom")
+
+    def noisy(_organization_id):
+        return {"ok": 3, "x" * 130: 99, "bad-key": 1}
+
+    collect._collectors.pop("broken_app", None)
+    collect._collectors.pop("noisy_app", None)
+    collect.register_instance_metric("broken_app", broken)
+    collect.register_instance_metric("noisy_app", noisy)
+    try:
+        with caplog.at_level("WARNING", logger="skeleton.security"):
+            refresh(org_a)
+            refresh(org_b)
+        events = [getattr(rec, "event", "") for rec in caplog.records]
+        assert "insights.collector_failed" in events
+        assert "insights.metric_invalid" in events
+
+        with system_context(reason="test:papi-seed-billing"):
+            OrganizationSnapshot.all_objects.filter(subject_organization=org_a).update(
+                billing={"currency": "BRL", "mrr": 1000, "open_amount": 200, "overdue_amount": 0}
+            )
+            OrganizationSnapshot.all_objects.filter(subject_organization=org_b).update(
+                billing={"currency": "BRL", "mrr": 2500, "open_amount": 0, "overdue_amount": 0}
+            )
+            today = timezone.now().date()
+            collect.refresh_metrics(today)
+            before = {(row.code, row.currency): row.value for row in InstanceMetric.all_objects.filter(day=today)}
+        assert before[("organizations.active", "")] == 2
+        assert before[("noisy_app.ok", "")] == 6
+        assert before[("billing.mrr", "BRL")] == 3500
+
+        as_platform(
+            platform,
+            lambda: update_organization(
+                org_a, actor=platform, data={"is_active": False}, expected_revision=org_a.revision
+            ),
+        )
+        with system_context(reason="test:papi-after-deactivate"):
+            collect.refresh_metrics(today)
+            after = {(row.code, row.currency): row.value for row in InstanceMetric.all_objects.filter(day=today)}
+            snap_a = OrganizationSnapshot.all_objects.get(subject_organization=org_a)
+        assert snap_a.is_active is False
+        assert after[("organizations.total", "")] == 2
+        assert after[("organizations.active", "")] == 1
+        assert after[("noisy_app.ok", "")] == 3
+        assert after[("billing.mrr", "BRL")] == 2500
+        assert after[("billing.open", "BRL")] == 200
+    finally:
+        collect._collectors.pop("broken_app", None)
+        collect._collectors.pop("noisy_app", None)
+
+
 def test_billing_reporting_mrr():
     from types import SimpleNamespace
 

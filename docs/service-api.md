@@ -199,7 +199,7 @@ Uma app só pode importar do núcleo os nomes listados abaixo. A coluna "Uso" re
 | Módulo | Uso |
 |---|---|
 | `skeleton.service_api` e submódulos | Base, erros, DTOs e serviços do núcleo |
-| `skeleton.service_api.insights` | `register_instance_metric`: métricas da app somadas aos números de gestão da instância ([API de gestão](platform-api.md#resumo-e-métricas-skeletoninsights)) |
+| `skeleton.service_api.insights` | `register_instance_metric`: métricas da app somadas aos números de gestão da instância; recusa prefixos do núcleo (`organizations`, `members`, `storage`, `apps`, `billing`), exige códigos `^[a-z0-9_.]{1,120}$` e isola falhas por coletor ([API de gestão](platform-api.md#resumo-e-métricas-skeletoninsights)) |
 | `skeleton.common.models` | Bases `SystemRecord`, `OrganizationRecord`, `SecuredRecord` e o `SealableMixin` dos registros selados |
 | `skeleton.common.money` | Dinheiro em inteiros da menor unidade: `parse`, `format_amount`, `scale`, `percent`, `exponent`, `validate_currency` e a tabela `CURRENCY_EXPONENTS` |
 | `skeleton.common.markdown` | Texto formatado em Markdown ([texto formatado](ui-design.md#texto-formatado-markdown)): `render_html` (HTML já escapado), `to_plain_text` (texto sem marcadores), `validate_features`, a lista `FEATURES`, o limite `MAX_SOURCE_LENGTH` e os erros `MarkdownError` e `MarkdownTooLong`; nos templates, os filtros `markdown` e `markdown_plain` de `{% load skeleton_markdown %}` |

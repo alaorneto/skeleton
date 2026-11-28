@@ -65,12 +65,12 @@ Os agendamentos e consumidores desse subsistema só são registrados quando `SKE
 | Job | Quando | O que faz |
 |---|---|---|
 | `insights.refresh_organization` | De hora em hora (periódico por organização) e após `membership.*`, `app.*` e eventos de cobrança (no máximo uma vez a cada 5 minutos por organização) | Lê a organização no contexto de sistema dela e regrava o resumo apenas se algum valor mudou |
-| `insights.metrics` | De hora em hora (global) | Recalcula as métricas do dia corrente a partir dos resumos |
+| `insights.metrics` | De hora em hora (global) | Reconcilia a situação de atividade (`is_active`) das organizações nos resumos e recalcula as métricas do dia corrente; organizações desativadas ou excluídas deixam de entrar em `organizations.active`, `members.total`, `apps.*`, métricas de apps e `billing.mrr`/`billing.subscriptions.*`/`billing.access.*` |
 | `insights.daily` | Às 00:20 UTC (global) | Fecha o dia anterior e remove métricas mais antigas que `SKELETON_INSIGHTS_RETENTION_DAYS` (padrão 800, mínimo 400) |
 
 O MRR soma os itens vivos ativos normalizados por mês (`unit_amount × quantity / interval_count` no ciclo mensal e `/ (12 × interval_count)` no anual, arredondado). Os dados de cobrança vêm de `skeleton/billing/reporting.py`; com a cobrança desligada, o resumo de cobrança fica vazio e nenhuma métrica `billing.*` é gerada.
 
-Apps podem contribuir com métricas próprias registrando um coletor em `ready()` via `skeleton.service_api.insights.register_instance_metric("<app_label>", coletor)`. O coletor recebe o identificador de cada organização, roda no contexto dela e devolve `{"<nome>": inteiro}`, consolidado como `<app_label>.<nome>`. Apenas contagens são permitidas — nunca dados pessoais.
+Apps podem contribuir com métricas próprias registrando um coletor em `ready()` via `skeleton.service_api.insights.register_instance_metric("<app_label>", coletor)`. O coletor recebe o identificador de cada organização, roda no contexto dela e devolve `{"<nome>": inteiro}`, consolidado como `<app_label>.<nome>`. Os prefixos do núcleo (`organizations`, `members`, `storage`, `apps` e `billing`) são reservados e recusados no registro; códigos finais devem seguir `^[a-z0-9_.]{1,120}$` (entradas inválidas e exceções de coletores são registradas em log estruturado sem interromper as métricas do núcleo nem das demais apps). Apenas contagens são permitidas — nunca dados pessoais.
 
 A página `/platform/insights/` (acessível ao administrador da plataforma e a papéis com `inventory.read`) apresenta os totais da instância, MRR, valores em aberto e vencidos por moeda, organizações com pendências vencidas e a distribuição de apps por quantidade de organizações.
 

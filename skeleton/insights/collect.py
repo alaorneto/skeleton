@@ -10,6 +10,7 @@ into ``InstanceMetric`` for one UTC day.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
@@ -18,23 +19,43 @@ from uuid import UUID
 from django.conf import settings
 from django.utils import timezone
 
+from skeleton.common.logging import security_event
+
 logger = logging.getLogger("skeleton.insights")
 
 DEFAULT_RETENTION_DAYS = 800
 MIN_RETENTION_DAYS = 400
+RESERVED_METRIC_PREFIXES = frozenset({"organizations", "members", "storage", "apps", "billing"})
+METRIC_PREFIX_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}\Z")
+METRIC_CODE_RE = re.compile(r"^[a-z0-9_.]{1,120}\Z")
 _collectors: dict[str, Callable[[UUID], dict[str, int]]] = {}
 
 
 def register_instance_metric(code_prefix: str, collector: Callable[[UUID], dict[str, int]]) -> None:
     """An app adds metrics ``<code_prefix>.<name>`` summed over the organizations (in each one's context)."""
-    import re
-
-    if not isinstance(code_prefix, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", code_prefix):
+    if not isinstance(code_prefix, str) or not METRIC_PREFIX_RE.fullmatch(code_prefix):
         raise ValueError(f"Invalid metric prefix: {code_prefix!r}.")
+    if code_prefix in RESERVED_METRIC_PREFIXES:
+        raise ValueError(f"Reserved metric prefix: {code_prefix!r}.")
     existing = _collectors.get(code_prefix)
     if existing is not None and existing is not collector:
         raise ValueError(f"Metrics of {code_prefix} are already registered.")
     _collectors[code_prefix] = collector
+
+
+def _metric_code(prefix: str, name: Any) -> str:
+    if not isinstance(name, str) or not name:
+        raise ValueError(f"Invalid metric name: {name!r}.")
+    code = name if name.startswith(prefix + ".") else f"{prefix}.{name}"
+    if not _is_valid_app_metric_code(code):
+        raise ValueError(f"Invalid metric code: {code!r}.")
+    return code
+
+
+def _is_valid_app_metric_code(code: Any) -> bool:
+    if not isinstance(code, str) or not METRIC_CODE_RE.fullmatch(code):
+        return False
+    return code.split(".", 1)[0] not in RESERVED_METRIC_PREFIXES
 
 
 def _day_bounds(day: date) -> tuple[datetime, datetime]:
@@ -61,13 +82,34 @@ def collect_organization(organization: Any, *, now: datetime | None = None) -> d
         daily[day.isoformat()] = day_totals(start=start, end=end)
     app_metrics: dict[str, int] = {}
     for prefix, collector in sorted(_collectors.items()):
-        for name, value in (collector(organization.pk) or {}).items():
-            code = name if name.startswith(prefix + ".") else f"{prefix}.{name}"
-            app_metrics[code] = int(value)
+        try:
+            items = list((collector(organization.pk) or {}).items())
+        except Exception as error:  # noqa: BLE001 - isolate failing app metric collector
+            security_event(
+                "insights.collector_failed",
+                level=logging.ERROR,
+                source=f"insights:{prefix}",
+                exc_info=error,
+                error_class=type(error).__name__[:128],
+            )
+            continue
+        for name, value in items:
+            try:
+                code = _metric_code(prefix, name)
+                amount = int(value)
+            except (TypeError, ValueError):
+                security_event(
+                    "insights.metric_invalid",
+                    level=logging.WARNING,
+                    source=f"insights:{prefix}",
+                    reason_code="invalid_metric",
+                )
+                continue
+            app_metrics[code] = amount
     return {
         "name": organization.name,
         "slug": organization.slug,
-        "is_active": organization.is_active,
+        "is_active": bool(organization.is_active and organization.deleted_at is None),
         "organization_created_at": organization.created_at,
         "members_active": memberships.filter(user__account_type=AccountType.HUMAN).count(),
         "members_limit": limit_status(MEMBERS).limit,
@@ -127,8 +169,15 @@ def refresh_organization(**_: Any) -> str:
 
 def refresh_metrics(day: date) -> int:
     """Sum the snapshots into the metrics of ``day`` (UTC); returns how many rows were written."""
+    from skeleton.tenancy.models import Organization
+
     from .models import InstanceMetric, OrganizationSnapshot
 
+    org_active = {
+        org_id: bool(is_active and deleted_at is None)
+        for org_id, is_active, deleted_at in Organization.all_objects.values_list("pk", "is_active", "deleted_at")
+    }
+    now = timezone.now()
     snapshots = list(OrganizationSnapshot.all_objects.all())
     _, end = _day_bounds(day)
     values: dict[tuple[str, str], int] = {}
@@ -137,29 +186,38 @@ def refresh_metrics(day: date) -> int:
         values[(code, currency)] = values.get((code, currency), 0) + int(amount)
 
     for row in snapshots:
+        currently_active = org_active.get(row.subject_organization_id, False)
+        if row.is_active != currently_active:
+            row.is_active = currently_active
+            row.refreshed_at = now
+            row.data_version += 1
+            row.save(update_fields={"is_active", "refreshed_at", "data_version"})
         if row.organization_created_at >= end:
             continue
         add("organizations.total", 1)
-        if row.is_active:
-            add("organizations.active", 1)
         if row.organization_created_at.astimezone(UTC).date() == day:
             add("organizations.created", 1)
-        add("members.total", row.members_active)
         add("storage.bytes", row.storage_bytes_used)
-        for label in row.apps_effective:
-            add(f"apps.{label}.organizations", 1)
-        for code, amount in (row.app_metrics or {}).items():
-            add(code, amount)
+        if row.is_active:
+            add("organizations.active", 1)
+            add("members.total", row.members_active)
+            for label in row.apps_effective:
+                add(f"apps.{label}.organizations", 1)
+            for code, amount in (row.app_metrics or {}).items():
+                if _is_valid_app_metric_code(code):
+                    add(code, amount)
         billing = row.billing or {}
         if billing:
             currency = billing.get("currency", "")
-            add("billing.mrr", billing.get("mrr", 0), currency)
+            if row.is_active:
+                add("billing.mrr", billing.get("mrr", 0), currency)
             add("billing.open", billing.get("open_amount", 0), currency)
             add("billing.overdue", billing.get("overdue_amount", 0), currency)
-            if billing.get("subscription_status"):
-                add(f"billing.subscriptions.{billing['subscription_status']}", 1)
-            if billing.get("access_state"):
-                add(f"billing.access.{billing['access_state']}", 1)
+            if row.is_active:
+                if billing.get("subscription_status"):
+                    add(f"billing.subscriptions.{billing['subscription_status']}", 1)
+                if billing.get("access_state"):
+                    add(f"billing.access.{billing['access_state']}", 1)
         for code, by_currency in ((row.daily or {}).get(day.isoformat()) or {}).items():
             for currency, amount in by_currency.items():
                 add(code, amount, currency)
@@ -175,8 +233,10 @@ def refresh_metrics(day: date) -> int:
             row.save(update_fields={"value"})
             written += 1
     for row in existing.values():
-        row.value = 0
-        row.save(update_fields={"value"})
+        if row.value != 0:
+            row.value = 0
+            row.save(update_fields={"value"})
+            written += 1
     return written
 
 
