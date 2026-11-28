@@ -85,20 +85,57 @@ class DeploymentService:
         coordinator.publish_release(state["release"], state["inventory"]["generation"], digest(state["owned_files"]))
 
     def cluster_restart(self) -> JSON:
-        """Restart every node with the same release, one at a time, in the background (#682)."""
+        """Restart every node with the same release, one at a time, in the background (#682, #918)."""
+        from contextlib import nullcontext
+
         from . import rollout
+        from .storage import deployment_lock
 
         coordinator = getattr(self, "coordinator", None)
         if coordinator is None:
             raise AgentError("cluster_not_configured")
         coordinator.assert_primary()
+        store = getattr(self, "store", None)
+        lock = deployment_lock(store.root) if store is not None else nullcontext()
         try:
-            self.ensure_available()
+            with lock:
+                try:
+                    self.ensure_available()
+                except AgentError as error:
+                    if error.code != "recovery_or_operation_pending":
+                        raise
+                    raise AgentError("cluster_busy", 409) from None  # An operation or a recovery is in flight.
+                operation_id = str(uuid4())
+                if store is not None:
+                    state = self.state()
+                    timestamp = now()
+                    generation = state["inventory"].get("generation")
+                    store.put(
+                        "operations",
+                        operation_id,
+                        {
+                            "id": operation_id,
+                            "operation": "cluster_restart",
+                            "action": "cluster_restart",
+                            "state": "queued",
+                            "stage": "queued",
+                            "generation": generation,
+                            "expected_generation": generation,
+                            "plan": {},
+                            "plan_digest": None,
+                            "backup": None,
+                            "release": state["release"],
+                            "error": None,
+                            "created_at": timestamp,
+                            "updated_at": timestamp,
+                            "traffic_released": True,
+                            "events": [{"stage": "queued", "at": timestamp}],
+                        },
+                    )
         except AgentError as error:
-            if error.code != "recovery_or_operation_pending":
-                raise
-            raise AgentError("cluster_busy", 409) from None  # An operation or a recovery is in flight.
-        operation_id = f"restart-{uuid4().hex}"
+            if error.code == "deployment_busy":
+                raise AgentError("cluster_busy", 409) from None
+            raise
         self.worker = threading.Thread(
             target=rollout.restart_cluster,
             args=(self,),

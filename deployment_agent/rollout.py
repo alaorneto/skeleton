@@ -222,29 +222,94 @@ def roll_local(service: Any, previous: Path, release: Path, operation_id: str, i
 
 
 def restart_cluster(service: Any, *, operation_id: str | None = None) -> JSON:
-    """``cluster restart`` (#682): the same release, node by node, to apply a new configuration."""
+    """``cluster restart`` (#682, #918): the same release, node by node, serialized by ``deployment_lock``."""
+    from contextlib import nullcontext
+
+    from .storage import deployment_lock, now
+
     coordinator = _coordinator(service)
     coordinator.assert_primary()
-    service.ensure_available()
-    state = service.state()
-    release = Path(state["release"])
-    operation_id = operation_id or f"restart-{uuid4().hex}"
-    record = {
-        "plan": {
-            "release": str(release),
-            "release_digest": digest(state["owned_files"]),
-            "generation": state["inventory"]["generation"],
-        },
-        "inventory": state["inventory"],
-    }
-    run = Rollout.begin(service, {"id": operation_id}, record, mode="rolling")
-    if run is None:
-        raise AgentError("cluster_not_configured")
-    roll_local(service, release, release, operation_id, state["inventory"])
-    for node in run.nodes:
-        run.wait_node("restart", node, timeout=CUTOVER_TIMEOUT_S, code="rolling_node_failed")
-    run.phase("done")
-    return {"state": "restarted", "operation_id": operation_id, "nodes": [coordinator.settings.node_id, *run.nodes]}
+    store = getattr(service, "store", None)
+    lock = deployment_lock(store.root) if store is not None else nullcontext()
+    try:
+        with lock:
+            operation: JSON | None = None
+            queued = False
+            if store is not None and operation_id is not None:
+                try:
+                    existing = store.get("operations", operation_id)
+                except AgentError:
+                    existing = None
+                if existing is not None and existing.get("action") == "cluster_restart":
+                    operation = existing
+                    queued = existing.get("state") == "queued"
+            if not queued:
+                try:
+                    service.ensure_available()
+                except AgentError as error:
+                    if error.code != "recovery_or_operation_pending":
+                        raise
+                    raise AgentError("cluster_busy", 409) from None
+            state = service.state()
+            release = Path(state["release"])
+            operation_id = operation_id or str(uuid4())
+            if store is not None:
+                if operation is None:
+                    timestamp = now()
+                    generation = state["inventory"].get("generation")
+                    operation = {
+                        "id": operation_id,
+                        "operation": "cluster_restart",
+                        "action": "cluster_restart",
+                        "state": "running",
+                        "stage": "restarting",
+                        "generation": generation,
+                        "expected_generation": generation,
+                        "plan": {},
+                        "plan_digest": None,
+                        "backup": None,
+                        "release": str(release),
+                        "error": None,
+                        "created_at": timestamp,
+                        "updated_at": timestamp,
+                        "traffic_released": True,
+                        "events": [{"stage": "restarting", "at": timestamp}],
+                    }
+                    store.put("operations", operation_id, operation)
+                else:
+                    service.stage(operation, "restarting", state="running")
+            record = {
+                "plan": {
+                    "release": str(release),
+                    "release_digest": digest(state["owned_files"]),
+                    "generation": state["inventory"]["generation"],
+                },
+                "inventory": state["inventory"],
+            }
+            try:
+                run = Rollout.begin(service, {"id": operation_id}, record, mode="rolling")
+                if run is None:
+                    raise AgentError("cluster_not_configured")
+                roll_local(service, release, release, operation_id, state["inventory"])
+                for node in run.nodes:
+                    run.wait_node("restart", node, timeout=CUTOVER_TIMEOUT_S, code="rolling_node_failed")
+                run.phase("done")
+            except Exception as error:
+                if operation is not None:
+                    code = error.code if isinstance(error, AgentError) else type(error).__name__
+                    service.stage(operation, "failed", state="failed", error=code)
+                raise
+            if operation is not None:
+                service.stage(operation, "ready", state="succeeded")
+            return {
+                "state": "restarted",
+                "operation_id": operation_id,
+                "nodes": [coordinator.settings.node_id, *run.nodes],
+            }
+    except AgentError as error:
+        if error.code == "deployment_busy":
+            raise AgentError("cluster_busy", 409) from None
+        raise
 
 
 # --------------------------------------------------------------------------- release transfer

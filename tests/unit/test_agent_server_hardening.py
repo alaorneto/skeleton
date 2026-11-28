@@ -66,6 +66,27 @@ def test_wrong_ascii_token_is_still_401(token_file):
             control_handler(token_file, value).authenticate()
 
 
+def test_agent_update_restarts_even_when_client_disconnects_on_response():
+    restarts = []
+    handler = ControlHandler.__new__(ControlHandler)
+    handler.restart_after_response = False
+    handler.close_connection = False
+    handler.server = SimpleNamespace(request_restart=lambda: restarts.append(True))
+
+    def fake_dispatch():
+        handler.restart_after_response = True
+        return {"state": "restarting", "version": "0.10.1"}
+
+    def broken_send(_payload, _status=200):
+        raise BrokenPipeError("client disconnected")
+
+    handler.dispatch = fake_dispatch
+    handler.send_json = broken_send
+    handler.handle_request()
+    assert restarts == [True]
+    assert handler.close_connection is True
+
+
 def status_handler(tmp_path, operation):
     handler = StatusHandler.__new__(StatusHandler)
     handler.path = f"/status/{OPERATION}?ticket=t"

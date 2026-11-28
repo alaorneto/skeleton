@@ -335,6 +335,7 @@ def update_cluster(
         import time
 
         deadline = time.monotonic() + CLUSTER_WAIT_S
+        converged = False
         while time.monotonic() < deadline:
             others = [
                 node
@@ -342,8 +343,12 @@ def update_cluster(
                 if node["alive"] and node["node_id"] != coordinator.settings.node_id
             ]
             if all(node["agent_version"] == version for node in others):
+                converged = True
                 break
             time.sleep(CLUSTER_POLL_S)
+        if not converged:
+            coordinator.problem = "agent_update_followers_timeout"
+            return
         with deployment_lock(service.store.root, blocking=True):
             directory = build_version(service.config, verified, target, root=root, run=run)
             previous = agent_version()
@@ -515,24 +520,29 @@ def install_from_file(
 
 def rollback(config: "Config | Mapping[str, Any]", *, root: StrPath | None = None) -> JSON:
     """``agent-rollback``: point ``current`` back at the previous ready version (offline CLI)."""
+    from contextlib import nullcontext
+
     directory_root = agent_root(config, root)
-    state = _state(directory_root)
-    previous = state.get("previous")
-    if not previous or not (directory_root / "versions" / str(previous) / "READY").is_file():
-        raise AgentError("agent_rollback_unavailable", 409)
-    current = directory_root / "current"
-    staged = directory_root / "current.new"
-    staged.unlink(missing_ok=True)
-    os.symlink(f"versions/{previous}", staged)
-    os.replace(staged, current)
-    restored = {
-        "current": previous,
-        "previous": state.get("current"),
-        "version": str(previous).rsplit("-", 1)[0],
-        "release": None,
-        "switched_at": now(),
-    }
-    atomic_json(directory_root / "state.json", restored, 0o644)
+    storage_root = config.get("storage_root")
+    lock = deployment_lock(storage_root, blocking=True) if storage_root else nullcontext()
+    with lock:
+        state = _state(directory_root)
+        previous = state.get("previous")
+        if not previous or not (directory_root / "versions" / str(previous) / "READY").is_file():
+            raise AgentError("agent_rollback_unavailable", 409)
+        current = directory_root / "current"
+        staged = directory_root / "current.new"
+        staged.unlink(missing_ok=True)
+        os.symlink(f"versions/{previous}", staged)
+        os.replace(staged, current)
+        restored = {
+            "current": previous,
+            "previous": state.get("current"),
+            "version": str(previous).rsplit("-", 1)[0],
+            "release": None,
+            "switched_at": now(),
+        }
+        atomic_json(directory_root / "state.json", restored, 0o644)
     return {**restored, "next_steps": ["systemctl restart skeleton-agent"]}
 
 
