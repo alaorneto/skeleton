@@ -298,3 +298,71 @@ def test_deactivation_reports_no_error_without_webhooks(access):
     fixture, service = access
     with actor_tenant(fixture.admin, fixture.a):
         assert deactivate_service_account(actor=fixture.admin, user=service).is_active is False
+
+
+def test_concurrent_deactivate_user_and_deactivate_service_account_never_deadlocks(access):
+    import threading
+    from uuid import uuid4
+
+    from django.db import connections
+
+    from skeleton.accounts.models import User
+    from skeleton.accounts.services import bootstrap_identity, deactivate_user
+    from skeleton.tenancy.context import request_context
+
+    fixture, service = access
+    platform, _ = bootstrap_identity(
+        email="lock-order-platform@example.test", organization="lock-order-org", name="Lock", password=PASSWORD
+    )
+    barrier = threading.Barrier(2)
+    errors: list[Exception] = []
+    lock = threading.Lock()
+
+    def run_platform():
+        try:
+            barrier.wait(timeout=10)
+            with request_context(actor=platform, request_id=uuid4(), source="test:concurrent-deactivate"):
+                deactivate_user(service, actor=platform)
+        except Exception as exc:
+            with lock:
+                errors.append(exc)
+        finally:
+            connections.close_all()
+
+    def run_org():
+        try:
+            barrier.wait(timeout=10)
+            with actor_tenant(fixture.admin, fixture.a):
+                deactivate_service_account(actor=fixture.admin, user=service)
+        except Exception as exc:
+            with lock:
+                errors.append(exc)
+        finally:
+            connections.close_all()
+
+    t1, t2 = threading.Thread(target=run_platform), threading.Thread(target=run_org)
+    t1.start()
+    t2.start()
+    t1.join(timeout=20)
+    t2.join(timeout=20)
+    assert errors == [], errors
+    stored = User.all_objects.get(pk=service.pk)
+    assert stored.is_active is False
+
+
+def test_bootstrap_identity_is_atomic_on_organization_failure(skeleton_db, monkeypatch):
+    from allauth.account.models import EmailAddress
+
+    from skeleton.accounts import services as account_services
+    from skeleton.accounts.models import User, UserProfile
+
+    def boom(**kwargs):
+        raise RuntimeError("organization failure")
+
+    monkeypatch.setattr(account_services, "create_organization", boom)
+    email = "atomic-bootstrap@example.test"
+    with pytest.raises(RuntimeError, match="organization failure"):
+        account_services.bootstrap_identity(email=email, organization="atomic-org", name="Atomic", password=PASSWORD)
+    assert not User.all_objects.filter(email=email).exists()
+    assert not EmailAddress.objects.filter(email=email).exists()
+    assert not UserProfile.all_objects.filter(user__email=email).exists()
