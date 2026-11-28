@@ -201,7 +201,7 @@ def test_the_generated_ci_has_no_secret_nor_mention(tmp_path):
     startapp(tmp_path, standalone=True)
     text = (tmp_path / "project_tasks" / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert "\t" not in text and "${package_name}" not in text and "$$" not in text
-    assert f'SKELETON_VERSION: "{core_version()}"' in text
+    assert f'SKELETON_VERSION: "{core_version()["version"]}"' in text
     assert "SKELETON_DEV_APPS: ${{ github.workspace }}/project_tasks" in text
     assert "path: project_tasks" in text and "doctor project_tasks --git-ref HEAD" in text
     assert "secrets." not in text and "PRIVATE KEY" not in text
