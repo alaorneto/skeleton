@@ -1,7 +1,10 @@
 """Identity provider secrets at rest: ciphertext in the database, offline rotation (#19)."""
 
 import io
+import os
+from urllib.parse import urlsplit
 
+import psycopg
 import pytest
 from cryptography.fernet import Fernet
 from django.core.management import CommandError, call_command
@@ -15,10 +18,16 @@ pytestmark = pytest.mark.usefixtures("skeleton_db")
 OLD, NEW = Fernet.generate_key().decode(), Fernet.generate_key().decode()
 
 
+def _owner_url():
+    base = os.environ["TEST_MIGRATION_DATABASE_URL"]
+    return urlsplit(base)._replace(path="/" + connection.settings_dict["NAME"]).geturl()
+
+
 @pytest.fixture
 def provider_table(monkeypatch):
-    # Provider models arrive with #29: a TEMP table of the runtime session (TEMP is granted to
-    # PUBLIC) stands in for them, so no owner credential and no DDL in the skeleton schema.
+    # TEMP on the database is revoked from PUBLIC (#923), so create the stand-in table with
+    # skeleton_owner in the skeleton schema and grant DML to skeleton_runtime for the test.
+    owner_url = _owner_url()
     with isolate_apps("skeleton.accounts.apps.AccountsConfig"):
 
         class ProviderSecret(models.Model):
@@ -29,11 +38,14 @@ def provider_table(monkeypatch):
                 app_label = "sk_accounts"
                 db_table = "sk_test_providersecret"
 
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "CREATE TEMPORARY TABLE sk_test_providersecret "
+        with psycopg.connect(owner_url, autocommit=True) as admin:
+            admin.execute("DROP TABLE IF EXISTS skeleton.sk_test_providersecret")
+            admin.execute(
+                "CREATE TABLE skeleton.sk_test_providersecret "
                 "(id serial PRIMARY KEY, name varchar(50) NOT NULL, client_secret text NULL)"
             )
+            admin.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON skeleton.sk_test_providersecret TO skeleton_runtime")
+            admin.execute("GRANT USAGE, SELECT ON SEQUENCE skeleton.sk_test_providersecret_id_seq TO skeleton_runtime")
         from skeleton.accounts.management.commands import rotate_identity_provider_keys
         from skeleton.common.crypto import IDENTITY_PROVIDER_KEYS
 
@@ -47,8 +59,8 @@ def provider_table(monkeypatch):
         try:
             yield ProviderSecret
         finally:
-            with connection.cursor() as cursor:
-                cursor.execute("DROP TABLE IF EXISTS pg_temp.sk_test_providersecret")
+            with psycopg.connect(owner_url, autocommit=True) as admin:
+                admin.execute("DROP TABLE IF EXISTS skeleton.sk_test_providersecret")
 
 
 def raw_values(model):

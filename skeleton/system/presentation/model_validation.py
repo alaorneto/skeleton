@@ -172,6 +172,8 @@ def _validate_application_routes(manifest):
 
     from skeleton.tenancy.routing import ORG
 
+    if not any((manifest.urls, manifest.api_urls, manifest.portal_urls, manifest.user_urls)):
+        return None
     package = apps.get_app_config(manifest.app_label).name
     routes = None
     if manifest.urls:

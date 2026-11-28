@@ -67,20 +67,74 @@ def composition(tmp_path):
     return render(env), env
 
 
+def _self_signed_tls(directory: Path) -> tuple[Path, Path]:
+    import datetime
+    import ipaddress
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    now = datetime.datetime.now(datetime.UTC)
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(minutes=5))
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .add_extension(
+            x509.SubjectAlternativeName([x509.DNSName("localhost"), x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]),
+            critical=False,
+        )
+        .sign(key, hashes.SHA256())
+    )
+    cert_path = directory / "redis.crt"
+    key_path = directory / "redis.key"
+    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_path.write_bytes(
+        key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    )
+    return cert_path, key_path
+
+
+def _free_local_port() -> int:
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+
+
 def test_rd07_rendered_redis_health_authenticates_real_server(composition, tmp_path):
+    import socket
+
     _, env = composition
-    # Redis lives on the data server since #679/#685.
+    # Redis lives on the data server since #679/#685 and requires TLS (#922).
     config = render(env, "-p", "rd07", "-f", "deploy/data-server/compose.yaml")
     server = shutil.which("redis-server") or str(ROOT / ".private/runtime/redis/redis-8.8.3/src/redis-server")
     cli = shutil.which("redis-cli") or str(ROOT / ".private/runtime/redis/redis-8.8.3/src/redis-cli")
-    socket_path = str(tmp_path / "redis.sock")
+    cert_path, key_path = _self_signed_tls(tmp_path)
+    port = _free_local_port()
     process = subprocess.Popen(
         [
             server,
             "--port",
             "0",
-            "--unixsocket",
-            socket_path,
+            "--bind",
+            "127.0.0.1",
+            "--tls-port",
+            str(port),
+            "--tls-cert-file",
+            str(cert_path),
+            "--tls-key-file",
+            str(key_path),
+            "--tls-auth-clients",
+            "no",
             "--save",
             "",
             "--appendonly",
@@ -89,18 +143,26 @@ def test_rd07_rendered_redis_health_authenticates_real_server(composition, tmp_p
             env["REDIS_PASSWORD"],
         ],
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
     )
     try:
         deadline = time.monotonic() + 5
-        while not Path(socket_path).exists():
-            if process.poll() is not None or time.monotonic() > deadline:
-                pytest.fail("Redis fixture failed to start.")
-            time.sleep(0.01)
+        while True:
+            if process.poll() is not None:
+                pytest.fail(f"Redis fixture failed to start: {process.stderr.read() if process.stderr else ''}")
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=0.1):
+                    break
+            except OSError:
+                if time.monotonic() > deadline:
+                    pytest.fail("Redis fixture did not open its TLS port in time.")
+                time.sleep(0.02)
         command = config["services"]["redis"]["healthcheck"]["test"][1].replace("$$", "$")
-        command = command.replace("redis-cli", f"{cli} -s {socket_path}")
-        result = subprocess.run(["/bin/sh", "-c", command], env=env, capture_output=True, text=True)
-        assert result.returncode == 0, "Rendered Redis healthcheck could not authenticate."
+        assert "--tls" in command
+        command = command.replace("redis-cli", f"{cli} -h 127.0.0.1 -p {port}")
+        result = subprocess.run(["/bin/sh", "-c", command], env=env, capture_output=True, text=True, timeout=10)
+        assert result.returncode == 0, f"Rendered Redis healthcheck could not authenticate: {result.stderr}"
     finally:
         process.terminate()
         process.wait(timeout=5)

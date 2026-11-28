@@ -5,8 +5,11 @@
 set -eu
 
 : "${REDIS_PASSWORD:?Define the Redis password}"
+nl='
+'
+cr="$(printf '\r')"
 case "$REDIS_PASSWORD" in
-    *[\"\'\\\r\n]*)
+    *\"*|*\'*|*\\*|*"$nl"*|*"$cr"*)
         echo "Invalid characters in REDIS_PASSWORD" >&2
         exit 1
         ;;

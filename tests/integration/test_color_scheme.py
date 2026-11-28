@@ -127,7 +127,7 @@ def test_the_theme_stylesheet_is_resolved_for_the_forced_scheme(subtests):
         assert Client().get(f"{plain}&scheme=sepia").status_code == 400
     with subtests.test(scheme="stale version"):
         stale = Client().get("/brand/theme.css?v=0000&scheme=dark")
-        assert stale.status_code == 200 and stale["Cache-Control"] == "public, max-age=300"
+        assert stale.status_code == 200 and stale["Cache-Control"] == "no-store"
 
 
 def test_the_logo_variant_is_picked_on_the_server_when_forced(subtests):

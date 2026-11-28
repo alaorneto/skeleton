@@ -454,8 +454,9 @@ jobs:
           gateway=$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')
           echo "GATEWAY=$gateway" >> "$GITHUB_ENV"
           tls="$RUNNER_TEMP/tls" && mkdir -p "$tls/data" "$tls/node-a" "$tls/node-b"
-          # O PostgreSQL do servidor de dados exige TLS (#679).
+          # O PostgreSQL e o Redis do servidor de dados exigem TLS (#679, #922).
           openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj "/CN=host.docker.internal" \
+            -addext "subjectAltName=DNS:host.docker.internal" \
             -keyout "$tls/data/server.key" -out "$tls/data/server.crt"
           chmod 0644 "$tls/data/server.key"
           # A CA privada do canal entre agentes e um certificado por nó (#680).
@@ -494,7 +495,7 @@ jobs:
           DJANGO_SECRET_KEY=$(python -c 'import secrets; print(secrets.token_urlsafe(50))')
           DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1
           DATABASE_URL=postgres://skeleton_runtime:$SKELETON_RUNTIME_DB_PASSWORD@$db
-          CACHE_URL=rediscache://:$REDIS_PASSWORD@host.docker.internal:56379/0
+          CACHE_URL=rediss://:$REDIS_PASSWORD@host.docker.internal:56379/0?ssl_cert_reqs=none
           SKELETON_CACHE_KEY_PREFIX=ci
           EMAIL_URL=smtp://localhost:2525
           DEFAULT_FROM_EMAIL=ci@example.test

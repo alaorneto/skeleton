@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import DatabaseError, connections, models, router, transaction
+from django.db import connections, models, router, transaction
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext, gettext_lazy
@@ -627,6 +627,8 @@ class OperationalRecord(models.Model):
             self.created_at = self.updated_at = timezone.now()
             super().save(**kwargs)
         else:
+            if kwargs.get("force_insert"):
+                raise ValueError("An existing record cannot be force-inserted.")
             names = self._identity_names()
             loaded = getattr(self, "_loaded_values", {})
             # The identity read when the instance was loaded or saved; the database only without it (#341).
@@ -638,15 +640,14 @@ class OperationalRecord(models.Model):
                 raise ImmutableRecord("Operational identity cannot change.")
             self._validate_context()
             self.updated_at = timezone.now()
-            if kwargs.get("update_fields") is not None:
-                kwargs["update_fields"] = set(kwargs["update_fields"]) | {"updated_at"}
-            kwargs.setdefault("force_update", True)
-            try:
-                with transaction.atomic(using=using):
-                    super().save(**kwargs)
-            except DatabaseError as exc:
-                if "did not affect any rows" in str(exc):
-                    raise ConcurrentUpdate("The operational record no longer exists.") from None
-                raise
+            update_fields = kwargs.get("update_fields")
+            fields = [field for field in self._meta.concrete_fields if not field.primary_key]
+            if update_fields is not None:
+                allowed = {"updated_at"} | set(update_fields)
+                fields = [field for field in fields if field.name in allowed or field.attname in allowed]
+            values = {field.attname: getattr(self, field.attname) for field in fields}
+            queryset = type(self).all_objects.using(using).filter(pk=self.pk)
+            if models.QuerySet.update(queryset, **values) != 1:
+                raise ConcurrentUpdate("The operational record no longer exists.")
         identity = {name: getattr(self, name) for name in self._identity_names()}
         self._loaded_values = {**getattr(self, "_loaded_values", {}), **identity}
