@@ -242,8 +242,10 @@ register_flow_migration(
 
 - `to_version` deve ser a versão declarada em código, e cada etapa de destino precisa existir nela (validado por `skeleton.E029`).
 - Quem administra fluxos consulta a prévia em `GET /api/v1/o/<org>/flows/migrations/<chave>/<versão>/` (mostrando o destino de cada instância em andamento ou suspensa sem gravar nada) e aplica a migração via `POST` na mesma rota, enfileirando um job na organização.
-- Para cada etapa aberta: se mapeada para a mesma chave, a ativação e as tarefas são preservadas; se mapeada para outra chave, a etapa e suas tarefas são canceladas e a etapa de destino é ativada na nova versão com novas tarefas.
-- Instâncias com etapa aberta sem destino no mapa ou localizadas dentro de um bloco paralelo são puladas e listadas na prévia com o motivo (`unmapped:<etapa>` ou `inside_block`).
+- Para cada etapa aberta: se mapeada para a mesma chave (e sem mudança de tipo `kind`), a ativação e as tarefas são preservadas; se mapeada para outra chave, a etapa e suas tarefas são canceladas e a etapa de destino é ativada na nova versão com novas tarefas. Em instâncias **suspensas**, a migração preserva o estado `suspended` e adia a ativação da etapa de destino até `resume`.
+- Instâncias com etapa aberta sem destino no mapa, dentro de um bloco paralelo ou com troca de tipo (`kind`) na mesma chave são puladas e listadas na prévia com o motivo (`unmapped:<etapa>`, `inside_block` ou `kind_changed:<etapa>`). A migração exige a app dona ativa e executa um savepoint por instância, isolando falhas sem desfazer as demais.
+- Cada envio (`FlowSubmission`) grava imutavelmente `definition_version` (`sk_flows.0009`), de modo que o esquecimento LGPD (`forget_person`) continua apagando campos `personal` da versão original mesmo após a migração da instância.
+- A leitura de rascunhos (`FlowSpec.from_json`) limita a profundidade de expressões (`MAX_EXPR_DEPTH = 8`) e converte excessos em problema estruturado de validação.
 - Cada migração entra no histórico (`instance_migrated`, com versões e movimentações). Desde `sk_flows.0005`, `definition` e `flow_version` deixaram de ser imutáveis no guard para que apenas o serviço de migração possa atualizá-los, preservando identidade, histórico e tarefas ativas.
 - Downgrade para versões anteriores e migrações sem mapa explícito não são suportados.
 

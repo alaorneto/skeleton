@@ -400,6 +400,19 @@ def test_instances_of_one_organization_are_invisible_in_the_other(world):
         assert policies.visible_instances(world.admin).count() == 1
 
 
+def test_send_signal_requires_start_action_on_subject(world):
+    from django.core.exceptions import PermissionDenied
+
+    # Shared note is readable by bob in A, but bob (plain member) cannot update alice's note (#906).
+    instance_id, _ = start(world, note=world.shared)
+    run_pending_jobs()  # Advance past timer to the wait step "confirm".
+    with actor_tenant(world.bob, world.a):
+        with pytest.raises(PermissionDenied):
+            services.send_signal(instance_id, "confirmed", actor=world.bob, data={"reference": "R"})
+    with actor_tenant(world.alice, world.a):
+        assert services.send_signal(instance_id, "confirmed", actor=world.alice, data={"reference": "R"}) is True
+
+
 def test_disabled_app_blocks_and_enabling_it_resumes(world):
     from skeleton.flows import policies
 

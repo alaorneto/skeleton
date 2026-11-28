@@ -75,7 +75,7 @@ def problems_of(specification: Any, *, key: str) -> list[str]:
         return [f"{key}: declared in code; data flows use their own keys"]
     try:
         spec = _spec_of(specification, DRAFT_VERSION)
-    except (KeyError, TypeError, ValueError, AttributeError) as error:
+    except (KeyError, TypeError, ValueError, AttributeError, RecursionError) as error:
         return [f"specification: malformed ({type(error).__name__}: {error})"]
     problems = spec_problems(spec)
     if not problems:
