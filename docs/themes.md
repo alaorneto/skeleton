@@ -105,7 +105,7 @@ Todo CSS personalizado passa pela [barreira do CSS personalizado](appearance.md#
 
 ## Fontes
 
-O pacote aceita apenas arquivos `.woff2`, até 8 por tema, cada um com até 512 KiB, posicionados diretamente em `fonts/`. Converta arquivos `.ttf` ou `.otf` para `.woff2` com a ferramenta de sua preferência e confirme que a licença permite auto-hospedagem (armazene os arquivos de licença em `LICENSES/`).
+O pacote aceita apenas arquivos `.woff2` (com cabeçalho WOFF2 de 48 bytes validado: assinatura `wOF2`, `flavor`, tamanho exato, `numTables > 0` e offsets), até 8 por tema, cada um com até 512 KiB, posicionados diretamente em `fonts/`. Converta arquivos `.ttf` ou `.otf` para `.woff2` com a ferramenta de sua preferência e confirme que a licença permite auto-hospedagem (armazene os arquivos de licença em `LICENSES/`).
 
 Fontes variáveis declaram a faixa de pesos (`"weight": "100 900"`); fontes estáticas declaram um peso por arquivo (`"400"`, `"600"`). O núcleo gera automaticamente o `@font-face` (com `font-display: swap`) apontando para `/brand/fonts/<arquivo>`, mantendo a IBM Plex Sans do núcleo como fallback na pilha tipográfica.
 

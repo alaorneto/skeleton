@@ -65,7 +65,7 @@ def test_digest_is_the_content_not_the_zip(tmp_path):
     assert read_theme_directory(write_directory(tmp_path, files())).content_digest == first.content_digest
     assert read_theme_archive(theme_zip({"README.md": b"outro"})).content_digest == first.content_digest
     assert read_theme_archive(theme_zip({"theme.css": b".b{}"})).content_digest != first.content_digest
-    changed = read_theme_archive(theme_zip({"fonts/aurora-sans.woff2": FONT + b"x"}))
+    changed = read_theme_archive(theme_zip({"fonts/aurora-sans.woff2": FONT[:-1] + b"x"}))
     assert changed.content_digest != first.content_digest
 
 
