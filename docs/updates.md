@@ -249,7 +249,7 @@ Antes de adotar o primeiro pacote de release, mova as dependências específicas
 
 Clientes nativos (aplicativos desktop empacotados com Velopack) atualizam-se diretamente a partir do **servidor do núcleo**, em vez de consultar um repositório público: o operador configura a origem das releases, e o servidor sincroniza, valida assinaturas e serve feeds e pacotes com os bytes exatos. O download é anônimo por desenho — clientes antigos demais para autenticar ainda precisam se atualizar — e não contém dados pessoais. A implementação vive em `skeleton/system/native_clients/`.
 
-**Configuração.** `SKELETON_NATIVE_CLIENTS_CONFIG` aponta para um arquivo JSON privado do operador (permissão `0600`, fora do repositório e do SQLite da instância); quando vazio, o recurso permanece desligado:
+**Configuração.** `SKELETON_NATIVE_CLIENTS_CONFIG` aponta para um arquivo JSON privado do operador (permissão `0600`, fora do repositório e do SQLite da instância), mantido em cache por processo e invalidado automaticamente quando o arquivo ou o `trust_store` mudam (`mtime`, inode ou tamanho); quando vazio, o recurso permanece desligado:
 
 ```json
 {
@@ -263,24 +263,25 @@ Clientes nativos (aplicativos desktop empacotados com Velopack) atualizam-se dir
 
 `trust_store` segue o mesmo formato dos pacotes (publicador → chave pública Ed25519), resolvendo caminhos relativos a partir do diretório do arquivo de configuração. `token_file` armazena um token do GitHub com permissão de leitura de releases (opcional para repositórios públicos). O publicador deve existir no trust store, ou a configuração é recusada. Definir `enabled: false` interrompe a sincronização e a distribuição daquele cliente, mantendo as instalações existentes na versão atual (rollback seguro).
 
-**Protocolo de uma release.** Cada GitHub Release do repositório fornece, por sistema operacional (`<os>`, como `win`), o feed Velopack `releases.<os>.json`, os arquivos listados nele e o envelope assinado `releases.<os>.sig.json`:
+**Protocolo de uma release.** Cada GitHub Release do repositório fornece, por sistema operacional (`<os>`, como `win`), o feed Velopack `releases.<os>.json`, os arquivos listados nele e o envelope assinado `releases.<os>.sig.json` (formato v2):
 
 ```json
-{"payload": {"client_id": "acme-desktop", "channel": "stable", "feed_sha256": "<sha256 do feed>",
-             "signed_at": "2026-11-20T00:00:00Z", "expires_at": "2026-12-20T00:00:00Z"},
+{"payload": {"client_id": "acme-desktop", "channel": "stable", "os": "win",
+             "feed_sha256": "<sha256 do feed>", "signed_at": "2026-11-20T00:00:00Z",
+             "expires_at": "2026-12-20T00:00:00Z"},
  "signature": "<base64 Ed25519 do JSON canônico de payload>"}
 ```
 
-O JSON canônico segue a regra dos pacotes (`canonical_json`: chaves ordenadas, sem espaços, UTF-8). O vetor fixo em `tests/fixtures/native_clients/vector.json` (chave pública, feed, payload canônico e envelope) permite que o cliente teste e valide a mesma verificação.
+O campo `os` faz parte do payload assinado e é conferido contra o nome do asset (`releases.<os>.sig.json`), recusando com `wrong_os` qualquer troca entre sistemas operacionais. Envelopes v1 (sem `os`) são recusados por padrão com `invalid_envelope`; durante uma janela de migração explícita, o operador pode habilitá-los temporariamente com `SKELETON_NATIVE_CLIENTS_ALLOW_V1_ENVELOPE=True` (com aviso no log). O JSON canônico segue a regra dos pacotes (`canonical_json`: chaves ordenadas, sem espaços, UTF-8). O vetor fixo em `tests/fixtures/native_clients/vector.json` (chave pública, feed, payload canônico e envelope) permite que o cliente teste e valide a mesma verificação.
 
-**Sincronização.** Acionada manualmente por `python manage.py native_client_releases sync --client-id acme-desktop` (sem `--client-id`, sincroniza todos os clientes ativos) ou automaticamente pelo job periódico `native_clients.sync`, executado a cada `SKELETON_NATIVE_CLIENTS_SYNC_HOURS` horas (padrão `1`) quando a configuração existe. Para cada release (da mais antiga à mais nova) e cada envelope:
+**Sincronização.** Acionada manualmente por `python manage.py native_client_releases sync --client-id acme-desktop` (sem `--client-id`, sincroniza todos os clientes ativos) ou automaticamente pelo job periódico `native_clients.sync`, executado a cada `SKELETON_NATIVE_CLIENTS_SYNC_HOURS` horas (padrão `1`) quando a configuração existe. Os downloads e envios ao armazenamento acontecem fora de transação no banco; a publicação final abre uma transação curta com trava por `(client_id, channel, os)` e reconferência anti-rollback de `signed_at`. Para cada release (da mais antiga à mais nova) e cada envelope:
 
 1. lê o feed e o envelope (limite de 1 MiB cada) exclusivamente por `skeleton.common.outbound_http`, no host fixo da API do GitHub; o download dos binários segue um único redirecionamento, apenas para `*.githubusercontent.com` e sem enviar o token;
-2. valida o envelope: assinatura do publicador configurado, `client_id`, canal permitido, validade futura (`expires_at`) e SHA-256 do feed; recusa `signed_at` anterior ou igual ao do feed já publicado no mesmo canal e sistema (proteção anti-rollback); feeds repetidos são ignorados;
+2. valida o envelope: assinatura do publicador configurado, `client_id`, canal permitido, sistema operacional (`os`), validade futura (`expires_at`) e SHA-256 do feed; recusa `signed_at` anterior ou igual ao do feed já publicado no mesmo canal e sistema (proteção anti-rollback); feeds repetidos são ignorados;
 3. baixa os arquivos listados ainda não armazenados, calculando o SHA-256 em fluxo e rejeitando divergências de hash ou tamanho (limite de `SKELETON_NATIVE_CLIENT_MAX_FILE_BYTES`, padrão 1 GiB);
-4. somente após todas as validações, grava feed e envelope e publica a release no canal.
+4. somente após todas as validações e gravações no armazenamento, abre a transação curta com trava, reconferindo duplicidade e anti-rollback antes de publicar a release no canal.
 
-Os binários ficam no armazenamento privado do núcleo (`STORAGES["skeleton_files"]`), endereçados por seu SHA-256 verificado (`native-clients/<cliente>/<xx>/<sha256>`), e nunca são sobrescritos. Cada feed aceito ou recusado gera uma linha auditada em `sk_system.NativeClientSync` com o código correspondente (`invalid_signature`, `untrusted_publisher`, `expired`, `stale_signature`, `feed_hash_mismatch`, `file_hash_mismatch`, `file_missing`, `invalid_feed`, `invalid_envelope`, `wrong_client`, `unknown_channel`); falhas de comunicação com a fonte registram `failed` sem publicar nada.
+Os binários ficam no armazenamento privado do núcleo (`STORAGES["skeleton_files"]`), endereçados por seu SHA-256 verificado (`native-clients/<cliente>/<xx>/<sha256>`), e nunca são sobrescritos. Cada feed aceito ou recusado gera uma linha auditada em `sk_system.NativeClientSync` com o código correspondente (`invalid_signature`, `untrusted_publisher`, `expired`, `stale_signature`, `feed_hash_mismatch`, `file_hash_mismatch`, `file_missing`, `invalid_feed`, `invalid_envelope`, `wrong_client`, `wrong_os`, `unknown_channel`); falhas de comunicação com a fonte registram `failed` sem publicar nada.
 
 **Entrega anônima**, servida fora de `/api/v1/` (que aceita apenas JSON e impõe limite de corpo):
 

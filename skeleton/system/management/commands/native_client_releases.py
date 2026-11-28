@@ -49,8 +49,7 @@ class Command(BaseCommand):
         failed = False
         for client_id in targets:
             try:
-                with system_context(reason="native-client:sync"):
-                    rows = sync_client(client_id)
+                rows = sync_client(client_id)
             except SourceError as exc:
                 raise CommandError(f"{client_id}: {exc.code}") from exc
             for row in rows:

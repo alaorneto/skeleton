@@ -213,6 +213,12 @@ def _run_handler(job: Job, job_type, worker_id: str, using: str) -> None:
             if not _finish(job, worker_id, Job.State.SUCCEEDED, using=using):
                 raise RuntimeError("Job lease was lost.")
         return
+    if not job_type.transactional:
+        with _deadline(job_type.timeout_s):
+            job_type.handler(**payload)
+        if not _finish(job, worker_id, Job.State.SUCCEEDED, using=using):
+            raise RuntimeError("Job lease was lost.")
+        return
     with system_context(reason=f"job:{job.job_type}", organization_id=job.job_organization_id, using=using):
         _set_lock_timeout(using, job_type.timeout_s)
         with _deadline(job_type.timeout_s):
