@@ -92,6 +92,10 @@ def test_contexts_never_nest(scenario):
     with acting_external(scenario.dual, scenario.a), pytest.raises(InvalidContext):
         with system_context(reason="test:promote", organization_id=scenario.a.pk):
             pass
+    # Even an admitted identity/join reason never opens system_context inside external_context.
+    with acting_external(scenario.dual, scenario.a), pytest.raises(InvalidContext):
+        with system_context(reason="join:link", organization_id=scenario.a.pk):
+            pass
 
 
 @pytest.mark.needs_example_app

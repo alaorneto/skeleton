@@ -1613,9 +1613,14 @@ def organization_storage(request, sysid):
         with transaction.atomic():
             if data["mode"] == "default":
                 if data["expected_revision"] is not None:
-                    clear_quota(organization, expected_revision=data["expected_revision"])
+                    clear_quota(organization, actor=request.user, expected_revision=data["expected_revision"])
             else:
-                set_quota(organization, quota_bytes=form.quota_bytes(), expected_revision=data["expected_revision"])
+                set_quota(
+                    organization,
+                    actor=request.user,
+                    quota_bytes=form.quota_bytes(),
+                    expected_revision=data["expected_revision"],
+                )
     except (ConcurrentUpdate, IntegrityError):
         form.add_error(None, gettext("A cota foi alterada por outra operação. Revise e salve de novo."))
         return _organization_page(request, organization, quota_form=form, status=409)

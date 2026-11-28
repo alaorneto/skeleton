@@ -7,6 +7,16 @@ from django.utils.translation import gettext
 from skeleton.common.exceptions import ConcurrentUpdate
 
 
+class NoActiveAdministrator(ValidationError):
+    """Reactivating an organization requires at least one active administrator."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            gettext("A organização precisa ter ao menos um administrador ativo para ser reativada."),
+            code="no_active_administrator",
+        )
+
+
 def slug_messages():
     """The refusal of a slug that cannot be a host label (#478), shared by the service and the forms."""
     return {
@@ -46,6 +56,13 @@ def update_organization(organization, *, actor, data, expected_revision, using="
             changed.add("slug")
         if not changed:
             return previous
+        if not previous.is_active and data.get("is_active") is True:
+            from skeleton.access.services import administrator_memberships
+            from skeleton.tenancy.context import system_context
+
+            with system_context(reason="platform:organization-inspect", organization_id=previous.pk, using=using):
+                if not administrator_memberships().using(using).exists():
+                    raise NoActiveAdministrator()
         for key in changed - {"slug"}:
             setattr(previous, key, data[key])
         save_with_slug(previous, using=using, update_fields=changed)
