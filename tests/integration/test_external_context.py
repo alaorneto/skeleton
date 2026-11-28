@@ -119,6 +119,7 @@ def test_member_powers_are_denied_even_to_the_administrator_who_is_also_external
             lambda: policies.active_membership(user),
             lambda: policies.authorized_queryset(Note, user=user),
             lambda: policies.require_record_action(Note(organization_id=scenario.a.pk), user=user, action="read"),
+            lambda: policies.users_who_can_read(Note(organization_id=scenario.a.pk), [user.pk]),
             lambda: policies.authorized_audit_queryset(user),
         ):
             with pytest.raises(PermissionDenied):

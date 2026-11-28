@@ -92,14 +92,18 @@ def test_a_lower_limit_removes_nobody_and_reports_over_limit(people, settings):
 
 
 def test_organizations_are_isolated(people, settings):
+    from skeleton.common.exceptions import MissingTenantContext
     from skeleton.system.limits import check_limit
 
     persons, a, b = people
     settings.SKELETON_ORGANIZATION_MEMBER_LIMIT = 2
     add_member(organization=a, user=persons["ana"])  # A is full.
     add_member(organization=b, user=persons["bia"])  # B is not affected by A.
+    with pytest.raises(MissingTenantContext):
+        check_limit(a.pk, "members", 1)
     with system_context(reason="test:limits-b", organization_id=b.pk):
-        check_limit(a.pk, "members", 1)  # A's rows are not readable from B: nothing is checked.
+        with pytest.raises(MissingTenantContext):
+            check_limit(a.pk, "members", 1)
     assert (_status(a).used, _status(b).used) == (2, 2)
 
 
