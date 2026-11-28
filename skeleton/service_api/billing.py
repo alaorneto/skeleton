@@ -438,7 +438,7 @@ class BillingService(ServiceAPI):
 
         Autorização: ``billing.manage``.
         Erros: ``InvalidInput`` (``invalid_voucher``,
-        ``already_redeemed``, ``not_trialing``, ``too_many_attempts``, ``no_subscription``).
+        ``already_redeemed``, ``too_many_attempts``, ``no_subscription``).
         Efeitos: desconto nas próximas renovações ou trial estendido.
         """
         from skeleton.billing import engine, vouchers

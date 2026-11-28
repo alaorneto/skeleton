@@ -70,7 +70,7 @@ def redeem(code: str, *, user: Any = None, now: datetime | None = None) -> Any:
     if voucher.kind == Voucher.Kind.FIXED and voucher.currency != subscription.currency:
         raise _refused()
     if voucher.kind == Voucher.Kind.TRIAL_EXTENSION and subscription.status != Subscription.Status.TRIALING:
-        raise _invalid("code", gettext("Este voucher só vale durante o período de avaliação."), "not_trialing")
+        raise _refused()
     voucher.redemption_count += 1
     voucher.save(update_fields={"redemption_count"})
     redemption = VoucherRedemption(
@@ -100,55 +100,99 @@ def _extend_trial(subscription: Any, *, days: int) -> None:
         item.save(update_fields={"trial_end"})
 
 
-def _eligible(lines: list[LineDraft], applies_to: list[str]) -> int:
-    total = 0
-    for line in lines:
-        if line.kind == "discount" or line.amount <= 0:
+def _line_eligible(line: LineDraft, applies_to: list[str]) -> bool:
+    if line.kind == "discount" or line.amount <= 0:
+        return False
+    product = getattr(getattr(line, "price", None), "product", None)
+    return not applies_to or (product is not None and product.code in applies_to)
+
+
+def compute_voucher_discounts(lines: list[LineDraft], specs: list[tuple[str, str, int, list[str]]]) -> list[int]:
+    """Compute per-voucher discounts in minor units, never exceeding each voucher's remaining eligible lines (#884).
+
+    ``specs`` is an ordered list of ``(code, kind, value, applies_to)``. Returns a list of applied
+    positive integer discounts (0 when a voucher has no remaining eligible amount to discount).
+    """
+    remaining = [line.amount if line.kind != "discount" and line.amount > 0 else 0 for line in lines]
+    applied_list: list[int] = []
+    for _code, kind, value, applies_to in specs:
+        eligible_indices = [i for i, line in enumerate(lines) if remaining[i] > 0 and _line_eligible(line, applies_to)]
+        eligible_total = sum(remaining[i] for i in eligible_indices)
+        if eligible_total <= 0:
+            applied_list.append(0)
             continue
-        product = getattr(getattr(line, "price", None), "product", None)
-        if applies_to and (product is None or product.code not in applies_to):
-            continue
-        total += line.amount
-    return total
+        if kind == "percent":
+            target = min(money.percent(eligible_total, value), eligible_total)
+            per_line = [min(money.percent(remaining[i], value), remaining[i]) for i in eligible_indices]
+            allocated = sum(per_line)
+            if allocated < target:
+                delta = target - allocated
+                for pos, idx in enumerate(eligible_indices):
+                    room = remaining[idx] - per_line[pos]
+                    if room > 0:
+                        give = min(delta, room)
+                        per_line[pos] += give
+                        delta -= give
+                        if delta == 0:
+                            break
+            elif allocated > target:
+                excess = allocated - target
+                for pos in range(len(eligible_indices) - 1, -1, -1):
+                    if per_line[pos] > 0:
+                        take = min(excess, per_line[pos])
+                        per_line[pos] -= take
+                        excess -= take
+                        if excess == 0:
+                            break
+            applied = sum(per_line)
+            for pos, idx in enumerate(eligible_indices):
+                remaining[idx] -= per_line[pos]
+        elif kind == "fixed":
+            applied = min(value, eligible_total)
+            left = applied
+            for idx in eligible_indices:
+                take = min(left, remaining[idx])
+                remaining[idx] -= take
+                left -= take
+                if left == 0:
+                    break
+        elif kind == "free_cycles":
+            applied = eligible_total
+            for idx in eligible_indices:
+                remaining[idx] = 0
+        else:
+            applied = 0
+        applied_list.append(applied)
+    return applied_list
 
 
 def discount_lines(
     subscription: Any, period_start: datetime, period_end: datetime, lines: list[LineDraft], now: datetime
 ) -> list[LineDraft]:
     """The discounts of the active redemptions on a renewal invoice (registered as a line source)."""
-    from .models import Voucher, VoucherRedemption
+    from .models import VoucherRedemption
 
-    charges = sum(line.amount for line in lines if line.kind != "discount")
-    result: list[LineDraft] = []
-    redemptions = (
+    redemptions = list(
         VoucherRedemption.objects.select_for_update()
         .filter(subscription=subscription)
         .exclude(remaining_cycles=0)
         .select_related("voucher")
         .order_by("redeemed_at", "sysid")
     )
-    for redemption in redemptions:
-        voucher = redemption.voucher
-        eligible = _eligible(lines, voucher.applies_to)
-        if voucher.kind == Voucher.Kind.PERCENT:
-            amount = money.percent(eligible, voucher.value)
-        elif voucher.kind == Voucher.Kind.FIXED:
-            amount = min(voucher.value, eligible)
-        elif voucher.kind == Voucher.Kind.FREE_CYCLES:
-            amount = eligible
-        else:
+    specs = [(r.voucher.code, r.voucher.kind, r.voucher.value, list(r.voucher.applies_to or ())) for r in redemptions]
+    discounts = compute_voucher_discounts(lines, specs)
+    result: list[LineDraft] = []
+    for redemption, amount in zip(redemptions, discounts, strict=True):
+        if amount <= 0:
             continue
-        given = -sum(line.amount for line in result)
-        amount = max(0, min(amount, charges - given))
-        if amount:
-            result.append(
-                LineDraft(
-                    kind="discount",
-                    description=gettext("Voucher %(code)s") % {"code": voucher.code},
-                    amount=-amount,
-                    unit_amount=-amount,
-                )
+        result.append(
+            LineDraft(
+                kind="discount",
+                description=gettext("Voucher %(code)s") % {"code": redemption.voucher.code},
+                amount=-amount,
+                unit_amount=-amount,
             )
+        )
         if redemption.remaining_cycles is not None:
             redemption.remaining_cycles -= 1
             redemption.save(update_fields={"remaining_cycles"})
