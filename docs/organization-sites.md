@@ -139,7 +139,7 @@ Complementando essas garantias, um `next` absoluto pós-login só é aceito quan
 
 ## Limites conhecidos
 
-- A API continua em `/api/v1/o/<uuid>/…` mesmo no host da organização.
+- A API continua em `/api/v1/o/<uuid>/…` mesmo no host da organização, mas apenas para a organização do site (assim como `/api/v1/portal/<uuid>/…` e `/portal/<uuid>/…`). Rotas de plataforma (`/api/v1/platform/…`) respondem `404` neutro no host da organização; `/api/v1/organizations/` e `/api/v1/openapi.json` refletem apenas a organização do site; `/api/v1/me/…`, `/api/v1/server/`, `/api/v1/clients/…` e `/api/v1/notifications/` permanecem acessíveis. Redirecionamentos gerados pelo roteamento de site recusam alvos iniciados por `//` ou contendo `\`.
 - Convites e pedidos de entrada preservam o UUID no caminho (`/invite/<uuid>/…`, `/join/<uuid>/`, `/portal/invite/<uuid>/…`), aceitos no host da organização somente para o próprio `<uuid>` do site.
 - Slugs antigos fora do formato de rótulo DNS não ganham endereço por slug enquanto não forem trocados.
 - Alterar o identificador não cria redirecionamento a partir do endereço antigo, e o slug anterior pode ser adotado por outra organização.

@@ -30,10 +30,22 @@ class SiteSessionMiddleware(SessionMiddleware):
         return response
 
 
-# Global routes reachable on an organization host (#482): identity and the person's own pages.
-# Platform routes and routes over many organizations are refused; when in doubt, refuse.
-ALLOWED_GLOBAL_PREFIXES = ("/accounts/", "/profile/", "/me/", "/api/v1/", "/site/", "/brand/", "/health/")
-ALLOWED_GLOBAL_PATHS = frozenset({"/sw.js", "/favicon.ico"})
+# Global routes reachable on an organization host (#482, #866): identity, the person's own pages,
+# discovery and API routes that are either global-person or narrowed by site_organization_id().
+# Platform routes (/platform/, /api/v1/platform/) and foreign organizations are refused.
+ALLOWED_GLOBAL_PREFIXES = (
+    "/accounts/",
+    "/profile/",
+    "/me/",
+    "/api/v1/me/",
+    "/api/v1/server/",
+    "/api/v1/clients/",
+    "/api/v1/notifications/",
+    "/site/",
+    "/brand/",
+    "/health/",
+)
+ALLOWED_GLOBAL_PATHS = frozenset({"/sw.js", "/favicon.ico", "/api/v1/organizations/", "/api/v1/openapi.json"})
 
 
 def refused(request):
@@ -59,9 +71,14 @@ def allowed_global(path, site):
         f"/invite/{site.organization_id}/",
         f"/join/{site.organization_id}/",
         f"/portal/invite/{site.organization_id}/",
+        f"/portal/{site.organization_id}/",
     ]
     prefixes += [prefix for prefix in getattr(settings, "SKELETON_ORGANIZATION_SITE_EXTRA_PREFIXES", ()) if prefix]
     return path in ALLOWED_GLOBAL_PATHS or path.startswith(tuple(prefixes))
+
+
+def _safe_redirect_target(target: str) -> bool:
+    return bool(target) and not target.startswith("//") and "\\" not in target
 
 
 def route_for_site(request, site):
@@ -72,13 +89,16 @@ def route_for_site(request, site):
 
     prefix = f"/o/{site.organization_id}"
     path = request.path_info
-    if path.startswith(("/o/", "/api/v1/o/")):
+    if path.startswith(("/o/", "/api/v1/o/", "/api/v1/portal/")):
         parts = path.split("/")
         explicit = parts[2] if path.startswith("/o/") else (parts[4] if len(parts) > 4 else "")
         if explicit.lower() != str(site.organization_id):
             return refused(request)
         if path.startswith(prefix + "/") and request.method in ("GET", "HEAD") and is_org_route(path):
-            return HttpResponseRedirect(path[len(prefix) :] + _query(request))
+            target = path[len(prefix) :] + _query(request)
+            if not _safe_redirect_target(target):
+                return refused(request)
+            return HttpResponseRedirect(target)
         return None
     if is_org_route(prefix + path):
         # The organization route always wins over a global one (/, /notifications/, /flows/tasks/).
@@ -91,7 +111,10 @@ def route_for_site(request, site):
         and not path.endswith("/")
         and is_org_route(prefix + path + "/")
     ):
-        return HttpResponsePermanentRedirect(path + "/" + _query(request))
+        target = path + "/" + _query(request)
+        if not _safe_redirect_target(target):
+            return refused(request)
+        return HttpResponsePermanentRedirect(target)
     if allowed_global(path, site):
         return None
     return refused(request)

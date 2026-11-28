@@ -141,6 +141,8 @@ def test_bearer_token_on_the_organization_host(scenario):
     "path",
     [
         "/platform/",
+        "/api/v1/platform/organizations/",
+        "/api/v1/platform/summary/",
         "/join/",
         "/join/domain/0b1d8b2e-0000-4000-8000-000000000001/",
         "/billing/webhooks/x/0b1d8b2e-0000-4000-8000-000000000002/",
@@ -150,6 +152,58 @@ def test_bearer_token_on_the_organization_host(scenario):
 def test_platform_and_global_routes_are_refused(scenario, member, path):
     response = member.get(path)
     assert (response.status_code, response.content) == (404, b"Not found.")
+
+
+def test_api_portal_and_narrowed_routes_on_organization_host(scenario, member, subtests):
+    with subtests.test("foreign portal api refused"):
+        resp = member.get(f"/api/v1/portal/{scenario.b.pk}/apps/x/")
+        assert (resp.status_code, resp.content) == (404, b"Not found.")
+    with subtests.test("own portal api not refused by site middleware"):
+        resp = member.get(f"/api/v1/portal/{scenario.a.pk}/apps/x/")
+        assert not getattr(resp.wsgi_request, "skeleton_site_refused", False)
+    with subtests.test("organizations list narrowed to site"):
+        resp = member.get("/api/v1/organizations/")
+        assert resp.status_code == 200
+        ids = {item["organization_id"] for item in resp.json()["results"]}
+        assert ids == {str(scenario.a.pk)}
+    with subtests.test("openapi narrowed to site"):
+        resp = member.get("/api/v1/openapi.json")
+        assert resp.status_code == 200
+    with subtests.test("portal middleware defense in depth rejects foreign org under site_scope"):
+        from django.test import RequestFactory
+
+        from skeleton.tenancy.context import request_context
+        from skeleton.tenancy.middleware import TenantContextMiddleware
+        from skeleton.tenancy.routing import site_scope
+
+        req = RequestFactory().get(f"/api/v1/portal/{scenario.b.pk}/apps/x/")
+        req.user = scenario.member
+        req.request_id = uuid.uuid4()
+        mw = TenantContextMiddleware(lambda r: None)
+        with (
+            request_context(actor=scenario.member, request_id=req.request_id, source="http"),
+            site_scope(scenario.a.pk),
+        ):
+            resp = mw._portal(req, scenario.b.pk, None)
+        assert resp.status_code == 404
+
+
+def test_route_for_site_refuses_protocol_relative_or_backslash_redirect(monkeypatch):
+    from types import SimpleNamespace
+
+    from django.test import RequestFactory
+
+    from skeleton.tenancy import routing, site_middleware
+
+    org_id = uuid.uuid4()
+    site = SimpleNamespace(organization_id=org_id)
+    monkeypatch.setattr(routing, "is_org_route", lambda p: True)
+    req = RequestFactory().get(f"/o/{org_id}//evil.test/")
+    resp = site_middleware.route_for_site(req, site)
+    assert resp is not None and resp.status_code == 404
+    req_bs = RequestFactory().get(f"/o/{org_id}/\\evil.test/")
+    resp_bs = site_middleware.route_for_site(req_bs, site)
+    assert resp_bs is not None and resp_bs.status_code == 404
 
 
 @pytest.mark.parametrize("path", ["/accounts/login/", "/profile/", "/health/live/", "/sw.js"])
