@@ -173,6 +173,14 @@ def cache_config(env, *, default=None):
                 "Defina o prefixo do cache em um lugar só: CACHE_URL ou SKELETON_CACHE_KEY_PREFIX."
             )
         config["KEY_PREFIX"] = prefix
+    ca_certs = env("SKELETON_CACHE_SSL_CA_CERTS", default="")
+    if ca_certs:
+        options = config.setdefault("OPTIONS", {})
+        if options.get("ssl_ca_certs") and options["ssl_ca_certs"] != ca_certs:
+            raise ImproperlyConfigured(
+                "Defina o certificado CA do cache em um lugar só: CACHE_URL ou SKELETON_CACHE_SSL_CA_CERTS."
+            )
+        options["ssl_ca_certs"] = ca_certs
     return config
 
 
