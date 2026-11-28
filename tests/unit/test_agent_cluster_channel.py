@@ -361,6 +361,43 @@ def test_release_tar_rejects_root_and_outside_venv_symlinks_and_allows_internal_
         members = rollout._safe_members(tar, "rel-1")
     assert len(members) == 5
 
+    # Absolute symlink for .venv/bin/python* pointing to the node's Python dir -> separated & accepted (#919).
+    from pathlib import PurePosixPath
+
+    allowed_dirs = {PurePosixPath("/usr/local/bin")}
+    venv_interp = build_tar(
+        [
+            ("rel-1", "dir", None),
+            ("rel-1/.venv", "dir", None),
+            ("rel-1/.venv/bin", "dir", None),
+            ("rel-1/.venv/bin/python3.14", "sym", "/usr/local/bin/python3.14"),
+            ("rel-1/.venv/bin/python", "sym", "python3.14"),
+        ]
+    )
+    with tarfile.open(venv_interp) as tar:
+        extractable, interp_links = rollout._partition_safe_members(tar, "rel-1", allowed_python_dirs=allowed_dirs)
+    assert len(extractable) == 4
+    assert [m.name for m in interp_links] == ["rel-1/.venv/bin/python3.14"]
+
+    # Absolute symlink in .venv/bin/ pointing outside allowed Python dirs or to non-python binary -> refused.
+    for bad_name, bad_target in (
+        ("rel-1/.venv/bin/python3", "/etc/passwd"),
+        ("rel-1/.venv/bin/python3", "/tmp/python3"),
+        ("rel-1/.venv/bin/evil", "/usr/local/bin/python3.14"),
+        ("rel-1/.venv/lib/python3", "/usr/local/bin/python3.14"),
+    ):
+        bad_tar = build_tar(
+            [
+                ("rel-1", "dir", None),
+                ("rel-1/.venv", "dir", None),
+                ("rel-1/.venv/bin", "dir", None),
+                ("rel-1/.venv/lib", "dir", None),
+                (bad_name, "sym", bad_target),
+            ]
+        )
+        with tarfile.open(bad_tar) as tar, pytest.raises(AgentError, match="unsafe_release_archive"):
+            rollout._partition_safe_members(tar, "rel-1", allowed_python_dirs=allowed_dirs)
+
 
 def test_a_follower_without_a_primary_answers_no_primary(tmp_path, pki, monkeypatch):
     monkeypatch.setattr(cluster_channel, "read_secret", lambda path: Path(path).read_bytes())

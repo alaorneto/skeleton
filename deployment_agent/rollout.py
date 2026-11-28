@@ -32,9 +32,12 @@ from __future__ import annotations
 import json
 import os
 import posixpath
+import re
 import shutil
+import sys
 import tarfile
 import time
+from collections.abc import Collection
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -341,10 +344,54 @@ def release_archive(service: Any, name: str) -> Path:
     return archive
 
 
-def _safe_members(tar: tarfile.TarFile, name: str) -> list[tarfile.TarInfo]:
+_PYTHON_BIN = re.compile(r"^python(\d+(\.\d+)*t?)?$")
+
+
+def _allowed_python_dirs(service: Any | None = None) -> set[PurePosixPath]:
+    """POSIX directories holding this node's configured Python interpreter (#919)."""
+    candidates: list[str] = [sys.executable, getattr(sys, "_base_executable", "")]
+    if service is not None:
+        config = getattr(service, "config", None)
+        if isinstance(config, dict) and isinstance(config.get("python"), str):
+            candidates.append(config["python"])
+    dirs: set[PurePosixPath] = set()
+    for raw in candidates:
+        if not raw:
+            continue
+        for candidate in (raw, os.path.realpath(raw)):
+            if candidate.startswith("/") and "\\" not in candidate:
+                parent = PurePosixPath(candidate).parent
+                if ".." not in parent.parts:
+                    dirs.add(parent)
+    return dirs
+
+
+def _is_allowed_venv_interpreter_symlink(
+    parts: tuple[str, ...], target: str, allowed_python_dirs: Collection[PurePosixPath]
+) -> bool:
+    """Allow ``<release>/.venv/bin/python*`` -> host Python interpreter, and nothing else."""
+    if len(parts) != 4 or parts[1] != ".venv" or parts[2] != "bin" or not _PYTHON_BIN.fullmatch(parts[3]):
+        return False
+    if not target.startswith("/") or "\\" in target:
+        return False
+    target_path = PurePosixPath(target)
+    if ".." in target_path.parts or not _PYTHON_BIN.fullmatch(target_path.name):
+        return False
+    return target_path.parent in allowed_python_dirs
+
+
+def _partition_safe_members(
+    tar: tarfile.TarFile,
+    name: str,
+    *,
+    allowed_python_dirs: Collection[PurePosixPath] | None = None,
+) -> tuple[list[tarfile.TarInfo], list[tarfile.TarInfo]]:
+    """Validate release tar members and separate external ``.venv/bin/python*`` symlinks (#919)."""
     if not name or "/" in name or "\\" in name or name in (".", "..") or name.startswith("."):
         raise AgentError("unsafe_release_archive", 409)
-    members = []
+    python_dirs = _allowed_python_dirs() if allowed_python_dirs is None else set(allowed_python_dirs)
+    extractable: list[tarfile.TarInfo] = []
+    interpreter_symlinks: list[tarfile.TarInfo] = []
     saw_root_dir = False
     for member in tar.getmembers():
         raw_name = member.name
@@ -359,20 +406,39 @@ def _safe_members(tar: tarfile.TarFile, name: str) -> list[tarfile.TarInfo]:
             if not member.isdir():
                 raise AgentError("unsafe_release_archive", 409)
             saw_root_dir = True
+            extractable.append(member)
         elif member.issym():
-            # Symlinks are allowed only inside .venv/ and must resolve strictly within the release tree (#919).
+            # Symlinks are allowed only inside .venv/: either relative within the release tree
+            # or .venv/bin/python* pointing to this node's Python interpreter (#919).
             if len(parts) < 3 or parts[1] != ".venv":
                 raise AgentError("unsafe_release_archive", 409)
             target = member.linkname
-            if not target or target.startswith("/") or "\\" in target:
+            if not target or "\\" in target:
                 raise AgentError("unsafe_release_archive", 409)
-            resolved = posixpath.normpath(posixpath.join(*parts[:-1], target))
-            if resolved != name and not resolved.startswith(name + "/"):
-                raise AgentError("unsafe_release_archive", 409)
-        members.append(member)
-    if not members or not saw_root_dir:
+            if target.startswith("/"):
+                if not _is_allowed_venv_interpreter_symlink(parts, target, python_dirs):
+                    raise AgentError("unsafe_release_archive", 409)
+                interpreter_symlinks.append(member)
+            else:
+                resolved = posixpath.normpath(posixpath.join(*parts[:-1], target))
+                if resolved != name and not resolved.startswith(name + "/"):
+                    raise AgentError("unsafe_release_archive", 409)
+                extractable.append(member)
+        else:
+            extractable.append(member)
+    if not extractable or not saw_root_dir:
         raise AgentError("unsafe_release_archive", 409)
-    return members
+    return extractable, interpreter_symlinks
+
+
+def _safe_members(
+    tar: tarfile.TarFile,
+    name: str,
+    *,
+    allowed_python_dirs: Collection[PurePosixPath] | None = None,
+) -> list[tarfile.TarInfo]:
+    extractable, interpreter_symlinks = _partition_safe_members(tar, name, allowed_python_dirs=allowed_python_dirs)
+    return [*extractable, *interpreter_symlinks]
 
 
 def _force_remove(function: Any, path: str, error: BaseException) -> None:
@@ -404,17 +470,27 @@ def install_release(service: DeploymentService, name: str, release_digest: str) 
     incoming.mkdir(mode=0o755)
     try:
         with tarfile.open(archive, "r") as tar:
-            tar.extractall(incoming, members=_safe_members(tar, name), filter="data")
+            extractable, interpreter_symlinks = _partition_safe_members(
+                tar, name, allowed_python_dirs=_allowed_python_dirs(service)
+            )
+            tar.extractall(incoming, members=extractable, filter="data")
         extracted = incoming / name
         if extracted.is_symlink() or not extracted.is_dir():
             raise AgentError("unsafe_release_archive", 409)
         # The primary's release is frozen (0555 directories): moving a directory to another parent
-        # needs write permission on it, and so does removing a refused one. freeze() closes it again.
+        # needs write permission on it, and so does restoring .venv/bin/python* symlinks or removing
+        # a refused copy. freeze() closes it again.
         for directory in (
             extracted,
             *(path for path in extracted.rglob("*") if path.is_dir() and not path.is_symlink()),
         ):
             os.chmod(directory, 0o755)
+        for link_member in interpreter_symlinks:
+            destination = incoming.joinpath(*PurePosixPath(link_member.name).parts)
+            if destination.exists() or destination.is_symlink():
+                raise AgentError("unsafe_release_archive", 409)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            os.symlink(link_member.linkname, destination)
         owned = load_json(extracted / "owned-files.json")
         if digest(owned) != release_digest or owned_snapshot(extracted) != owned:
             raise AgentError("follower_release_mismatch", 409)
