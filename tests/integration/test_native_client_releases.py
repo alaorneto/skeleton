@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import threading
 from datetime import UTC, datetime, timedelta
 from io import StringIO
 from uuid import uuid4
@@ -11,9 +12,11 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from django.core.management import CommandError, call_command
+from django.db import connection
 from django.test import Client
 from django.urls import reverse
 
+from skeleton.system.native_clients.config import clear_config_cache
 from skeleton.system.native_clients.github import SourceAsset, SourceRelease
 from skeleton.system.packaging.primitives import canonical_json
 from skeleton.tenancy.context import request_context, system_context
@@ -38,14 +41,17 @@ class FakeSource:
         self._releases.append(SourceRelease(tag, assets))
 
     def releases(self):
+        assert not connection.in_atomic_block, "network call must not run inside a database transaction"
         return list(self._releases)
 
     def fetch(self, asset, sink, *, limit):
+        assert not connection.in_atomic_block, "binary download must not run inside a database transaction"
         data = self.blobs[asset.id]
         sink.write(data)
         return len(data)
 
     def read(self, asset, *, limit):
+        assert not connection.in_atomic_block, "metadata download must not run inside a database transaction"
         return self.blobs[asset.id]
 
 
@@ -53,7 +59,18 @@ def sign(key, payload):
     return base64.b64encode(key.sign(canonical_json(payload))).decode()
 
 
-def release_files(key, version, *, channel="stable", signed_at=None, expires_at=None, payload_bytes=None, extra=()):
+def release_files(
+    key,
+    version,
+    *,
+    channel="stable",
+    os_name="win",
+    signed_os=None,
+    signed_at=None,
+    expires_at=None,
+    payload_bytes=None,
+    extra=(),
+):
     package = f"AcmeDesktop-{version}-full.nupkg"
     content = f"package {version}".encode()
     assets = [
@@ -71,16 +88,22 @@ def release_files(key, version, *, channel="stable", signed_at=None, expires_at=
     payload = {
         "client_id": CLIENT,
         "channel": channel,
+        "os": signed_os if signed_os is not None else os_name,
         "feed_sha256": hashlib.sha256(feed).hexdigest(),
         "signed_at": (signed_at or NOW).isoformat(),
         "expires_at": (expires_at or NOW + timedelta(days=30)).isoformat(),
     }
     envelope = json.dumps({"payload": payload, "signature": sign(key, payload)}).encode()
-    return {"releases.win.json": feed, "releases.win.sig.json": envelope, package: payload_bytes or content}
+    return {
+        f"releases.{os_name}.json": feed,
+        f"releases.{os_name}.sig.json": envelope,
+        package: payload_bytes or content,
+    }
 
 
 @pytest.fixture
 def distribution(skeleton_db, settings, tmp_path):
+    clear_config_cache()
     key = Ed25519PrivateKey.generate()
     public = (
         key.public_key()
@@ -101,14 +124,14 @@ def distribution(skeleton_db, settings, tmp_path):
             "OPTIONS": {"location": str(tmp_path / "files"), "base_url": None},
         },
     }
-    return key
+    yield key
+    clear_config_cache()
 
 
 def sync(source):
     from skeleton.system.native_clients.sync import sync_client
 
-    with system_context(reason="native-client:sync"):
-        return sync_client(CLIENT, source=source)
+    return sync_client(CLIENT, source=source)
 
 
 def body(response):
@@ -287,3 +310,79 @@ def test_github_source_follows_one_redirect_without_the_token(monkeypatch, tmp_p
     with pytest.raises(SourceError) as raised:
         source.read(SourceAsset(7, "a.nupkg", 5), limit=10)
     assert raised.value.code == "redirect_refused"
+
+
+def test_os_swap_is_rejected_with_wrong_os(distribution):
+    from skeleton.system.native_clients.models import NativeClientRelease
+
+    source = FakeSource()
+    # Envelope signed for linux, renamed and served as releases.win.sig.json (#896).
+    source.add("v1.0.0-swapped", release_files(distribution, "1.0.0", os_name="win", signed_os="linux"))
+    (row,) = sync(source)
+    assert (row.outcome, row.reason_code) == ("rejected", "wrong_os")
+    with system_context(reason="test:check"):
+        assert not NativeClientRelease.objects.filter(client_id=CLIENT).exists()
+
+
+def test_sync_job_runs_downloads_outside_transaction(distribution, monkeypatch):
+    from skeleton.jobs.services import enqueue
+    from skeleton.jobs.worker import Worker
+    from skeleton.system.jobs import NATIVE_CLIENTS_SYNC_JOB
+    from skeleton.system.native_clients import sync as sync_module
+
+    source = FakeSource()
+    source.add("v1.0.0", release_files(distribution, "1.0.0", signed_at=NOW - timedelta(days=1)))
+    monkeypatch.setattr(sync_module, "GitHubSource", lambda repo, token: source)
+    with system_context(reason="test:enqueue"):
+        enqueue(NATIVE_CLIENTS_SYNC_JOB)
+    outcome = Worker().run_once()
+    assert outcome is not None and outcome.state == "succeeded"
+
+
+def test_concurrent_syncs_never_regress_signed_at(distribution):
+    from django.db import connections
+
+    from skeleton.system.native_clients.models import NativeClientRelease
+    from skeleton.system.native_clients.sync import sync_client
+
+    barrier = threading.Barrier(2)
+
+    class BarrierSource(FakeSource):
+        def fetch(self, asset, sink, *, limit):
+            result = super().fetch(asset, sink, limit=limit)
+            barrier.wait(timeout=10)
+            return result
+
+    newer_source = BarrierSource()
+    newer_source.add("v2.0.0", release_files(distribution, "2.0.0", signed_at=NOW - timedelta(hours=1)))
+    older_source = BarrierSource()
+    older_source.add("v1.5.0", release_files(distribution, "1.5.0", signed_at=NOW - timedelta(hours=5)))
+
+    results: dict[str, list] = {}
+    errors: list[BaseException] = []
+
+    def run_sync(name, src):
+        try:
+            results[name] = sync_client(CLIENT, source=src)
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+        finally:
+            connections.close_all()
+
+    t_new = threading.Thread(target=run_sync, args=("new", newer_source))
+    t_old = threading.Thread(target=run_sync, args=("old", older_source))
+    t_new.start()
+    t_old.start()
+    t_new.join(timeout=20)
+    t_old.join(timeout=20)
+    assert not errors
+    with system_context(reason="test:check"):
+        releases = list(
+            NativeClientRelease.objects.filter(client_id=CLIENT, channel="stable", os="win").order_by("created_at")
+        )
+    # Either older committed first and then newer committed (monotonic), or newer committed first and older was rejected.
+    signed_times = [item.signed_at for item in releases]
+    assert signed_times == sorted(signed_times)
+    assert releases[-1].version == "2.0.0"
+    if len(releases) == 1:
+        assert [(r.outcome, r.reason_code) for r in results["old"]] == [("rejected", "stale_signature")]

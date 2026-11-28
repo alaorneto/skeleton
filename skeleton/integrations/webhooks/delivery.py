@@ -229,22 +229,21 @@ def deliver(*, delivery_id: str, actor: Any) -> None:
     }
     delivery.attempts += 1
     delivery.last_attempt_at = now
-    status, snippet, error = None, "", ""
+    status, snippet, error, is_refused = None, "", "", False
     try:
         response = request("POST", endpoint.url, headers=headers, body=body)
         status, snippet = response.status, sanitized_snippet(response.body)
     except OutboundRequestRefused as exc:
-        error = exc.code  # The URL now points somewhere refused: never retried.
-    except OutboundRequestFailed:
-        error = "network_error"
+        error, is_refused = exc.code, True  # The URL now points somewhere refused: never retried.
+    except OutboundRequestFailed as exc:
+        error = exc.code or "network_error"
     common = {"attempts": delivery.attempts, "last_attempt_at": now, "status_code": status, "response_snippet": snippet}
     if status is not None and 200 <= status < 300:
         _finish(delivery, WebhookDelivery.State.SUCCEEDED, now=now, delivered_at=now, error_code="", **common)
         _record_attempt(endpoint.pk, ok=True, now=now)
         return
     still_enabled = _record_attempt(endpoint.pk, ok=False, now=now)
-    refused = bool(error) and error != "network_error"
-    delay = None if refused else retry_delay(delivery.attempts)
+    delay = None if is_refused else retry_delay(delivery.attempts)
     if delay is not None and retryable(status) and still_enabled:
         delivery.state = WebhookDelivery.State.RETRYING
         delivery.next_attempt_at = now + delay

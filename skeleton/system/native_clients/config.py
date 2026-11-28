@@ -25,6 +25,7 @@ of that client; installed clients keep their current version.
 
 from __future__ import annotations
 
+import functools
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -68,20 +69,13 @@ def _relative(base: Path, value: Any, name: str) -> Path:
     return path if path.is_absolute() else base / path
 
 
-def load_config(path: str | Path | None = None) -> NativeClientsConfig:
-    """Parse and validate the file; no file configured is the empty configuration."""
+@functools.lru_cache(maxsize=16)
+def _parse_config_file(path_str: str, mtime_ns: int, ino: int, size: int) -> tuple[dict[str, Any], Path]:
     from skeleton.system.packaging.errors import PackageError
     from skeleton.system.packaging.primitives import _json
-    from skeleton.system.packaging.signing import load_trust_store
-    from skeleton.system.releases import GITHUB_REPOSITORY
 
-    path = path or getattr(settings, "SKELETON_NATIVE_CLIENTS_CONFIG", "") or ""
-    if not path:
-        return EMPTY
-    path = Path(path)
+    path = Path(path_str)
     try:
-        if path.stat().st_size > MAX_CONFIG_BYTES:
-            raise ImproperlyConfigured("Native clients config is too large.")
         data = _json(path.read_bytes())
     except (OSError, PackageError) as exc:
         raise ImproperlyConfigured("Native clients config cannot be read.") from exc
@@ -91,8 +85,28 @@ def load_config(path: str | Path | None = None) -> NativeClientsConfig:
         or not isinstance(data.get("clients"), dict)
     ):
         raise ImproperlyConfigured("Native clients config needs trust_store and clients only.")
+    return data, _relative(path.parent, data.get("trust_store"), "trust_store")
+
+
+@functools.lru_cache(maxsize=16)
+def _build_config(
+    path_str: str,
+    mtime_ns: int,
+    ino: int,
+    size: int,
+    trust_str: str,
+    trust_mtime_ns: int,
+    trust_ino: int,
+    trust_size: int,
+) -> NativeClientsConfig:
+    from skeleton.system.packaging.errors import PackageError
+    from skeleton.system.packaging.signing import load_trust_store
+    from skeleton.system.releases import GITHUB_REPOSITORY
+
+    path = Path(path_str)
+    data, trust_path = _parse_config_file(path_str, mtime_ns, ino, size)
     try:
-        trust_store = load_trust_store(_relative(path.parent, data.get("trust_store"), "trust_store"))
+        trust_store = load_trust_store(trust_path)
     except (OSError, PackageError) as exc:
         raise ImproperlyConfigured("Native clients trust store cannot be read.") from exc
     clients = {}
@@ -127,3 +141,39 @@ def load_config(path: str | Path | None = None) -> NativeClientsConfig:
             enabled=enabled,
         )
     return NativeClientsConfig(clients=clients, trust_store=trust_store)
+
+
+def clear_config_cache() -> None:
+    """Drop cached parsed native-client configurations (used in tests)."""
+    _parse_config_file.cache_clear()
+    _build_config.cache_clear()
+
+
+def load_config(path: str | Path | None = None) -> NativeClientsConfig:
+    """Parse and validate the file (cached per process by path, mtime, inode and size)."""
+    path = path or getattr(settings, "SKELETON_NATIVE_CLIENTS_CONFIG", "") or ""
+    if not path:
+        return EMPTY
+    resolved = Path(path).resolve()
+    try:
+        stat = resolved.stat()
+    except OSError as exc:
+        raise ImproperlyConfigured("Native clients config cannot be read.") from exc
+    if stat.st_size > MAX_CONFIG_BYTES:
+        raise ImproperlyConfigured("Native clients config is too large.")
+    _, trust_path = _parse_config_file(str(resolved), stat.st_mtime_ns, stat.st_ino, stat.st_size)
+    try:
+        trust_resolved = trust_path.resolve()
+        trust_stat = trust_resolved.stat()
+    except OSError as exc:
+        raise ImproperlyConfigured("Native clients trust store cannot be read.") from exc
+    return _build_config(
+        str(resolved),
+        stat.st_mtime_ns,
+        stat.st_ino,
+        stat.st_size,
+        str(trust_resolved),
+        trust_stat.st_mtime_ns,
+        trust_stat.st_ino,
+        trust_stat.st_size,
+    )

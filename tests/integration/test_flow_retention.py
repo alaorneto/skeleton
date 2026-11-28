@@ -146,3 +146,33 @@ def test_the_audit_never_copies_form_values(retained):
     assert events
     text = json.dumps(events, ensure_ascii=False)
     assert "+55 11 5555-0000" not in text and "reservado" not in text and '"Resumo"' not in text
+
+
+def test_erasure_uses_submission_version_after_migration_drops_personal_field(retained, monkeypatch):
+    from skeleton.flows import migration as migration_module
+    from skeleton.flows import registry
+    from skeleton.flows.models import FlowSubmission
+
+    receipt = start(retained)
+    fill(retained, summary="Resumo", phone="+55 11 5555-0000", remark="reservado")
+    # Build v2 where "phone" and "remark" were removed from the form, and migrate the running instance (#906).
+    v1 = retained_spec(30)
+    slim_form = flows.Form(flows.Field("summary", "str", label="Resumo", required=True, max_length=100))
+    steps = tuple(replace(step, form=slim_form) if step.key == "fill" else step for step in v1.steps)
+    v2 = replace(v1, version=2, steps=steps, _index={})
+    monkeypatch.setitem(registry._flows, v1.key, v2)
+    monkeypatch.setattr(registry, "_migrations", {})
+    flows.register_flow_migration(
+        v1.key, from_version=1, to_version=2, steps={"fill": "fill", "review": "review"}, owner_app="example_notes"
+    )
+    with system_context(reason="test:retention-migrate", organization_id=retained.a.pk):
+        result = migration_module.migrate_instances(flow_key=v1.key, from_version=1)
+        assert result["migrated"] == 1
+        sub = FlowSubmission.objects.get(instance_id=receipt.sysid, step_key="fill")
+        assert sub.definition_version == 1
+        assert forget_person(retained.member.pk) == 1
+    instance, submissions, *_ = rows(retained.a, receipt.sysid)
+    filled = next(item for item in submissions if item.step_key == "fill")
+    assert instance.flow_version == 2
+    assert filled.values == {"summary": "Resumo"} and filled.sensitive_values == {}
+    assert "phone" not in instance.data and "remark" not in instance.sensitive_data

@@ -538,15 +538,25 @@ def _sla(data: Any) -> Sla | None:
     )
 
 
-def _expr(data: Any) -> Expr | None:
+MAX_EXPR_DEPTH = 8
+
+
+def _expr(data: Any, *, depth: int = 0) -> Expr | None:
     if data is None:
         return None
+    if depth > MAX_EXPR_DEPTH:
+        raise ValueError(f"expression exceeds maximum depth ({MAX_EXPR_DEPTH})")
+    if not isinstance(data, dict):
+        raise ValueError("expression must be an object")
+    items = data.get("items", ())
+    if not isinstance(items, (list, tuple)):
+        raise ValueError("expression items must be a list")
     value = data.get("value")
     return Expr(
         op=data["op"],
         field=data.get("field", ""),
         value=tuple(value) if isinstance(value, list) else value,
-        items=tuple(item for item in (_expr(child) for child in data.get("items", ())) if item is not None),
+        items=tuple(item for item in (_expr(child, depth=depth + 1) for child in items) if item is not None),
         name=data.get("name", ""),
     )
 

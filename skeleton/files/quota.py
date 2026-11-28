@@ -129,15 +129,17 @@ def platform_usage(*, actor: Any, organization: Any) -> Usage:
         return usage_for(organization.pk)
 
 
-def set_quota(organization: Any, *, quota_bytes: int | None, expected_revision: int | None) -> Any:
+def set_quota(organization: Any, *, actor: Any, quota_bytes: int | None, expected_revision: int | None) -> Any:
     """Platform override (``/platform/``): create, change or remove the organization's quota.
 
     ``quota_bytes`` ``None`` sets "unlimited"; ``clear_quota`` returns to the default.
     """
+    from skeleton.accounts.platform import require_platform_actor
     from skeleton.common.exceptions import ConcurrentUpdate
 
     from .models import StorageQuota
 
+    require_platform_actor(actor)
     if quota_bytes is not None and (type(quota_bytes) is not int or quota_bytes < 0):
         raise ValueError("quota_bytes must be a non-negative integer or None.")
     row = StorageQuota.objects.select_for_update().filter(quota_organization_id=organization.pk).first()
@@ -154,11 +156,13 @@ def set_quota(organization: Any, *, quota_bytes: int | None, expected_revision: 
     return row
 
 
-def clear_quota(organization: Any, *, expected_revision: int) -> None:
+def clear_quota(organization: Any, *, actor: Any, expected_revision: int) -> None:
+    from skeleton.accounts.platform import require_platform_actor
     from skeleton.common.exceptions import ConcurrentUpdate
 
     from .models import StorageQuota
 
+    require_platform_actor(actor)
     row = StorageQuota.objects.select_for_update().filter(quota_organization_id=organization.pk).first()
     if row is None:
         return

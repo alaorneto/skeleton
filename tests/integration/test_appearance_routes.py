@@ -57,7 +57,7 @@ def test_the_active_theme_headers_cache_and_safe_mode(subtests):
     with subtests.test(case="versioned"):
         response = client.get(f"/brand/theme.css?v={appearance.theme_version}")
         assert response["Cache-Control"] == "public, max-age=31536000, immutable"
-        assert client.get("/brand/theme.css?v=outra")["Cache-Control"] == "public, max-age=300"
+        assert client.get("/brand/theme.css?v=outra")["Cache-Control"] == "no-store"
     with subtests.test(case="safe"):
         safe = client.get("/brand/theme.css?safe=1")
         assert CUSTOM not in safe.content.decode() and "--color-cobalt-600:#047857" in safe.content.decode()
@@ -67,6 +67,8 @@ def test_the_active_theme_headers_cache_and_safe_mode(subtests):
     with subtests.test(case="304"):
         response = client.get("/brand/theme.css", HTTP_IF_NONE_MATCH=full["ETag"])
         assert response.status_code == 304 and response.content == b""
+        weak = client.get("/brand/theme.css", HTTP_IF_NONE_MATCH=f"W/{full['ETag']}")
+        assert weak.status_code == 304 and weak.content == b""
     with subtests.test(case="methods"):
         assert client.post("/brand/theme.css").status_code == 405
         assert client.head("/brand/theme.css").status_code == 200
@@ -183,3 +185,51 @@ def test_an_organization_host_keeps_its_own_manifest(sites):  # noqa: F811
     enable_site(scenario, scenario.a, display_name="Acme")
     client = Client(HTTP_HOST=host_of(scenario.a))
     assert client.get("/brand/manifest.webmanifest").status_code == 404
+
+
+def test_stale_snapshot_reloads_on_mismatched_version_and_never_caches_wrong_v(monkeypatch):
+    from skeleton.appearance import snapshot
+    from skeleton.appearance.services import activate_theme, create_theme, current_brand, revision_of
+    from skeleton.web.brand_views import asset_response
+
+    now = {"value": 1000.0}
+    monkeypatch.setattr(snapshot.time, "monotonic", lambda: now["value"])
+    admin = platform_admin()
+    with_theme(admin)
+    client = Client()
+    old_version = current().theme_version
+    assert client.get(f"/brand/theme.css?v={old_version}")["Cache-Control"] == "public, max-age=31536000, immutable"
+
+    # Update active theme in DB while leaving this worker's in-process cache frozen at old_version.
+    saved_cache = dict(snapshot._CACHE)
+    with acting(admin):
+        newer = create_theme(
+            actor=admin,
+            data={"name": "RotaNova", "brand_color": "#1d4ed8", "custom_css": ".card{outline:3px solid blue}"},
+        )
+        activate_theme(actor=admin, theme_id=newer.pk, expected_revision=revision_of(current_brand()))
+    new_version = current().theme_version
+    assert new_version != old_version
+    snapshot._CACHE.update(saved_cache)
+
+    # Requesting the new ?v= forces a one-shot reload and serves immutable for the fresh version.
+    refreshed = client.get(f"/brand/theme.css?v={new_version}")
+    assert refreshed.status_code == 200
+    assert refreshed["ETag"] == f'"{new_version}"'
+    assert refreshed["Cache-Control"] == "public, max-age=31536000, immutable"
+
+    # Requesting an unknown ?v= never falls back to max-age=300.
+    unknown = client.get("/brand/theme.css?v=desconhecida")
+    assert unknown.status_code == 200
+    assert unknown["Cache-Control"] == "no-store"
+
+    # asset_response honors strong and weak If-None-Match tags.
+    from django.test import RequestFactory
+
+    rf = RequestFactory()
+    req_weak = rf.get("/brand/fonts/f.woff2?v=abc123", HTTP_IF_NONE_MATCH='W/"abc123"')
+    res_weak = asset_response(req_weak, b"wOF2", "font/woff2", "abc123")
+    assert res_weak.status_code == 304
+    req_mismatch = rf.get("/brand/fonts/f.woff2?v=stale")
+    res_mismatch = asset_response(req_mismatch, b"wOF2", "font/woff2", "abc123")
+    assert res_mismatch.status_code == 200 and res_mismatch["Cache-Control"] == "no-store"

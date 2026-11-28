@@ -92,16 +92,28 @@ def _wheel_scripts(archive, files, dist_info, distribution):
     return scripts
 
 
+def _dist_info_matches(root, distribution, version):
+    """PEP 503 case/separator-insensitive check of a wheel's ``.dist-info`` directory name (#892)."""
+    if not root.endswith(".dist-info"):
+        return False
+    stem = root[: -len(".dist-info")]
+    pkg, sep, ver = stem.rpartition("-")
+    if not sep:
+        return False
+    return canonicalize_name(pkg) == distribution and ver.casefold() == version.casefold()
+
+
 def _wheel(data, dependency, *, core=False):
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             files = _zip_members(archive, limits.MAX_WHEEL_MEMBERS)
             distribution = canonicalize_name(dependency["name"])
-            name = distribution.replace("-", "_")
-            dist_info = f"{name}-{dependency['version']}.dist-info"
             metadata_paths = [p for p in files if p.endswith(".dist-info/METADATA")]
-            if len(metadata_paths) != 1 or metadata_paths[0].split("/")[0].casefold() != dist_info.casefold():
+            if len(metadata_paths) != 1 or not _dist_info_matches(
+                metadata_paths[0].split("/")[0], distribution, dependency["version"]
+            ):
                 _fail("Wheel metadata identity mismatch.")
+            dist_info = metadata_paths[0].split("/")[0]
             metadata = BytesParser().parsebytes(
                 _read_member(archive, files[metadata_paths[0]], limits.MAX_METADATA_BYTES)
             )

@@ -50,6 +50,8 @@ def save_connection(
         raise ValidationError({"token": gettext("Configure REMOTE_INSTANCE_ENCRYPTION_KEYS.")})
     if not isinstance(token, str):
         raise ValidationError({"token": gettext("Use um texto.")})
+    if "\r" in token or "\n" in token:
+        raise ValidationError({"token": gettext("O token não pode conter quebras de linha.")})
     if sysid is None:
         if not token.strip():
             raise ValidationError({"token": gettext("Informe o token de plataforma da instância remota.")})
@@ -91,25 +93,34 @@ def deactivate_connection(*, actor: Any, sysid: Any, expected_revision: int) -> 
     row.save(update_fields={"is_active"})
 
 
-@transaction.atomic
 def test_connection(*, actor: Any, sysid: Any) -> str:
-    """Call ``instance/`` of the remote; pins its id the first time; returns ``""`` or an error code."""
+    """Call ``instance/`` of the remote outside any row lock; pins its id the first time (#899)."""
     from .models import RemoteInstanceConnection
 
     _require_platform(actor)
-    row = RemoteInstanceConnection.objects.select_for_update().filter(pk=sysid).first()
+    # Read without select_for_update so the global row is never locked across the outbound HTTP call.
+    row = RemoteInstanceConnection.objects.filter(pk=sysid).first()
     if row is None:
         raise ConcurrentUpdate("Remote connection changed.")
     code = ""
+    pinned_id: UUID | None = None
     try:
         data = get(row, "instance/")
         if row.expected_instance_id is None:
-            row.expected_instance_id = UUID(str(data.get("instance_id")))
+            pinned_id = UUID(str(data.get("instance_id")))
     except RemoteInstanceError as exc:
         code = exc.code
     except (ValueError, TypeError):
         code = "remote_invalid_response"
-    row.last_checked_at = timezone.now()
-    row.last_error_code = code
-    row.save(update_fields={"expected_instance_id", "last_checked_at", "last_error_code"})
+    with transaction.atomic():
+        locked = RemoteInstanceConnection.objects.select_for_update().filter(pk=sysid).first()
+        if locked is None:
+            raise ConcurrentUpdate("Remote connection changed.")
+        changed = {"last_checked_at", "last_error_code"}
+        if locked.expected_instance_id is None and pinned_id is not None:
+            locked.expected_instance_id = pinned_id
+            changed.add("expected_instance_id")
+        locked.last_checked_at = timezone.now()
+        locked.last_error_code = code
+        locked.save(update_fields=changed)
     return code

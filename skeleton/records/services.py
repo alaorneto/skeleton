@@ -93,8 +93,15 @@ def coerce_fields(model, data, *, user):
                 raise ValidationError({name: gettext("Referência indisponível.")}) from None
         else:
             try:
+                if value is None and field.null:
+                    values[name] = None
+                    continue
                 if isinstance(field, (models.CharField, models.TextField)) and not isinstance(value, str):
                     raise ValidationError(gettext("Use um valor textual."))
+                if isinstance(value, bool) and isinstance(
+                    field, (models.IntegerField, models.DecimalField, models.FloatField)
+                ):
+                    raise ValidationError(gettext("Use um valor numérico."))
                 if (
                     isinstance(field, models.BooleanField)
                     and not isinstance(value, bool)
@@ -247,7 +254,9 @@ def update_record(record, spec, *, user, data):
 
 
 def require_access_management(record, *, user):
-    record_queryset(exposed_spec(record._meta.label_lower), user=user, action="manage_access")
+    queryset = record_queryset(exposed_spec(record._meta.label_lower), user=user, action="manage_access")
+    if not queryset.filter(pk=record.pk).exists():
+        raise PermissionDenied
     if record.owner_id != user.pk and not is_organization_admin(user):
         raise PermissionDenied
 

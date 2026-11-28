@@ -22,13 +22,14 @@ TASKS = Provider(
 )
 
 
-def classify(module, candidate=None, *, dependencies=("com.example.tasks",)):
+def classify(module, candidate=None, *, dependencies=("com.example.tasks",), allow_testing=False):
     result = classify_import(
         module,
         candidate or module,
         own_packages=("applications.billing",),
         providers=[TASKS],
         dependencies=dependencies,
+        allow_testing=allow_testing,
     )
     return result[0] if result else None
 
@@ -94,12 +95,13 @@ def test_own_package_third_party_and_django_are_ignored():
         "skeleton.api.views",
         "skeleton.system.app_registry",
         "skeleton.system.applications",
-        "skeleton.testing.service_api",
         "skeleton.sequences.registry",
     ],
 )
 def test_public_core_surfaces_are_allowed(module):
     assert classify(module) is None
+    assert classify("skeleton.testing.service_api", allow_testing=True) is None
+    assert classify("skeleton.testing.service_api", allow_testing=False) == "testing_import"
 
 
 @pytest.mark.parametrize("module", ["skeleton.access.services", "skeleton.accounts.models", "skeleton.audit.models"])
@@ -328,3 +330,107 @@ def test_command_context_is_accepted_only_in_management_commands(tmp_path):
     assert "system_context is not a public name" in next(
         item.message for item in violations if item.code == "core_import"
     )
+
+
+def test_g3_closes_all_static_boundary_gaps(tmp_path, subtests):
+    """#893: submodule+attr, alias+attr, keyword/chained get_model, testing-only, root-anchored dirs, wildcard, symlinks."""
+    cases = [
+        (
+            "from-pkg-import-submodule-and-private-attr",
+            "services.py",
+            "from skeleton.tenancy import context\ncontext.system_context(reason='x')\n",
+            [("services.py", 2, "core_import", False)],
+        ),
+        (
+            "from-pkg-import-submodule-and-command-only",
+            "services.py",
+            "from skeleton.tenancy import context\ncontext.command_context(reason='x')\n",
+            [("services.py", 2, "command_only_import", True)],
+        ),
+        (
+            "from-pkg-import-submodule-and-public-attr-allowed",
+            "services.py",
+            "from skeleton.tenancy import context\ncontext.current_context()\n",
+            [],
+        ),
+        (
+            "import-alias-and-attr",
+            "services.py",
+            "import skeleton.tenancy.context as ctx\nctx.system_context(reason='x')\n",
+            [("services.py", 2, "core_import", False)],
+        ),
+        (
+            "keyword-and-chained-get-model",
+            "services.py",
+            (
+                "from django.apps import apps\n"
+                "apps.get_model(app_label='sk_tenancy', model_name='Membership')\n"
+                "apps.get_app_config('sk_tenancy').get_model('Membership')\n"
+            ),
+            [
+                ("services.py", 2, "core_import", False),
+                ("services.py", 3, "core_import", False),
+            ],
+        ),
+        (
+            "skeleton-testing-forbidden-in-production-module",
+            "services.py",
+            "from skeleton.testing.applications import open_app\n",
+            [("services.py", 1, "testing_import", True)],
+        ),
+        (
+            "skeleton-testing-allowed-in-tests",
+            "tests/test_app.py",
+            "from skeleton.testing.applications import open_app\n",
+            [],
+        ),
+        (
+            "nested-migrations-not-exempt",
+            "subpkg/migrations/sneaky.py",
+            "from django.apps import apps\napps.get_model('sk_tenancy', 'Membership')\n",
+            [("subpkg/migrations/sneaky.py", 2, "core_import", False)],
+        ),
+        (
+            "nested-management-commands-not-exempt",
+            "subpkg/management/commands/sneaky.py",
+            "from skeleton.tenancy.context import command_context\n",
+            [("subpkg/management/commands/sneaky.py", 1, "command_only_import", True)],
+        ),
+        (
+            "wildcard-import-from-skeleton",
+            "services.py",
+            "from skeleton.tenancy.context import *\n",
+            [("services.py", 1, "wildcard_import", True)],
+        ),
+    ]
+    for name, relpath, source, expected in cases:
+        with subtests.test(case=name):
+            root = tmp_path / name
+            write(root, "__init__.py", "")
+            write(root, relpath, source)
+            violations = scan_application(root, package="applications.billing", providers=[], dependencies=[])
+            found = sorted((item.path, item.line, item.code, item.is_error) for item in violations)
+            assert found == expected
+
+    # First-party apps and examples/notes stay completely clean.
+    repo = Path(__file__).resolve().parents[2]
+    for app_root, pkg, aliases in (
+        (repo / "examples" / "notes", "examples.notes", ("applications.notes",)),
+        (repo / "skeleton" / "contrib" / "calendar", "skeleton.contrib.calendar", ()),
+        (repo / "skeleton" / "contrib" / "ledger", "skeleton.contrib.ledger", ()),
+    ):
+        assert scan_application(app_root, package=pkg, aliases=aliases, providers=[], dependencies=[]) == [], pkg
+
+
+def test_g3_symlink_source_is_reported_as_error(tmp_path):
+    root = tmp_path / "app"
+    write(root, "__init__.py", "")
+    outside = tmp_path / "outside.py"
+    outside.write_text("x = 1\n", encoding="utf-8")
+    link = root / "linked.py"
+    try:
+        link.symlink_to(outside)
+    except OSError:
+        pytest.skip("Symbolic links are not allowed on this machine.")
+    violations = scan_application(root, package="applications.app", providers=[], dependencies=[])
+    assert [(v.path, v.code, v.is_error) for v in violations] == [("linked.py", "symlink_source", True)]

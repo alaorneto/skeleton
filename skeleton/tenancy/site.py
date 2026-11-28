@@ -40,7 +40,10 @@ def _hostname(host: str) -> str:
 
 def _static_allowed_hosts() -> list[str]:
     """The configured hosts, never the dynamic custom domains (#489)."""
-    return list(list.__iter__(settings.ALLOWED_HOSTS))
+    hosts = settings.ALLOWED_HOSTS
+    if isinstance(hosts, SiteAllowedHosts):
+        return list(list.__iter__(hosts))
+    return list(hosts)
 
 
 def _public_parts():
@@ -276,12 +279,12 @@ def shares_session(host: str) -> bool:
     return bool(base) and bool(name) and (name == base or name.endswith("." + base))
 
 
-def is_site_url(url: str) -> bool:
+def is_site_url(url: str, *, organization_id: UUID | None = None) -> bool:
     """True only for an absolute URL on the address of an organization whose site is enabled (#486).
 
     Same scheme and port as ``SKELETON_PUBLIC_URL``, no credentials, no backslash or control
-    character, a single label under the base domain and an enabled site. Custom domains are
-    never accepted here.
+    character, a single label under the base domain and an enabled site. A verified custom domain
+    is accepted only when ``organization_id`` matches the active organization of the request (#865).
     """
     from django.utils.http import url_has_allowed_host_and_scheme
 
@@ -297,7 +300,12 @@ def is_site_url(url: str) -> bool:
     except ValueError:
         return False
     kind = classify_host(parts.netloc)
-    if kind.kind != "organization" or not kind.label or find_site(kind.label) is None:
+    if kind.kind != "organization":
+        return False
+    if kind.label:
+        if find_site(kind.label) is None:
+            return False
+    elif organization_id is None or kind.organization_id != organization_id or site_of(organization_id) is None:
         return False
     return url_has_allowed_host_and_scheme(url, allowed_hosts={parts.netloc}, require_https=parts.scheme == "https")
 

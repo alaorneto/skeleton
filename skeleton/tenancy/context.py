@@ -311,6 +311,8 @@ def system_context(*, reason: str, organization_id: IdentityRef = None, using: s
         raise InvalidContext("A system context requires a reason.")
     tenant_id = _uuid(organization_id)
     prior = _context.get()
+    if prior is not None and prior.external:
+        raise InvalidContext("A system context cannot open inside an external context.")
     # These are private, narrow identity admission paths, never request-selectable flags.
     admitted = (
         reason in VALIDATED_IDENTITY_REASONS

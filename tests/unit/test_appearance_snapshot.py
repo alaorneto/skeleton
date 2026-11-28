@@ -106,3 +106,11 @@ def test_setup_mode_is_the_default_without_touching_the_database(clock, monkeypa
     settings.SKELETON_SETUP_MODE = True
     assert current_appearance() == DEFAULT
     assert calls == []
+
+
+def test_force_reload_bypasses_ttl(clock, monkeypatch):
+    first, second = Appearance(product_name="Um"), Appearance(product_name="Dois")
+    calls = loader(monkeypatch, first, second)
+    assert current_appearance() == first
+    assert current_appearance(force=True) == second
+    assert len(calls) == 2

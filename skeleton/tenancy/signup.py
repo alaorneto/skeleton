@@ -103,8 +103,6 @@ def signup_organization(
         raise PermissionDenied(gettext("Confirme o seu email antes de criar uma organização."))
     if not hit(f"organization-signup:{user.pk}", limit=RATE_PER_HOUR, window_s=3600).allowed:
         raise ValidationError(gettext("Muitas tentativas. Tente de novo mais tarde."), code="rate_limited")
-    if remaining(user) <= 0:
-        raise ValidationError(gettext("Você já criou o número máximo de organizações."), code="signup_ceiling")
     if unavailable_reason() is not None:
         raise ValidationError(gettext("O cadastro de organizações está indisponível."), code="signup_unavailable")
     bundle = next((item for item in signup_bundles() if item.code == bundle_code), None)
@@ -112,7 +110,13 @@ def signup_organization(
         raise ValidationError({"bundle": gettext("Escolha um dos pacotes oferecidos.")})
     if not isinstance(name, str) or not name.strip() or len(name.strip()) > 200:
         raise ValidationError({"name": gettext("Informe o nome (até 200 caracteres).")})
+    from skeleton.accounts.models import User
+
     with transaction.atomic(), system_context(reason=SIGNUP_REASON):
+        # Lock order: User before Organization (coherent with account lifecycle services).
+        User.all_objects.select_for_update().get(pk=user.pk)
+        if remaining(user) <= 0:
+            raise ValidationError(gettext("Você já criou o número máximo de organizações."), code="signup_ceiling")
         organization = create_organization(owner=user, slug=slug, name=name.strip(), settings={})
         OrganizationSignup(signup_organization=organization, signup_user=user, bundle_code=bundle.code).save()
         invoice_id = _bundle(organization, bundle, accept_terms=accept_terms)

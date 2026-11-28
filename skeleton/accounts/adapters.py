@@ -200,8 +200,19 @@ class AccountAdapter(DefaultAccountAdapter):
         if not url:
             return False
         netloc = urlsplit(url).netloc
-        if netloc and classify_host(netloc.rpartition("@")[2]).kind != "platform":
-            return shares_session(allauth_context.request.get_host()) and is_site_url(url)
+        if netloc:
+            host = netloc.rpartition("@")[2]
+            kind = classify_host(host)
+            if kind.kind != "platform":
+                request = allauth_context.request
+                if kind.kind == "organization" and not kind.label and kind.organization_id is not None:
+                    site = getattr(request, "organization_site", None)
+                    return bool(
+                        site is not None
+                        and site.organization_id == kind.organization_id
+                        and is_site_url(url, organization_id=site.organization_id)
+                    )
+                return shares_session(request.get_host()) and is_site_url(url)
         return bool(super().is_safe_url(url))
 
     def send_mail(self, template_prefix: str, email: str, context: dict[str, Any]) -> None:

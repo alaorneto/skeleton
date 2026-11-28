@@ -58,7 +58,14 @@ def address_allowed(address: str, networks: list[str]) -> bool:
         ip = ipaddress.ip_address(address)
     except ValueError:
         return False
-    return any(ip in ipaddress.ip_network(network) for network in networks)
+    mapped = ip.ipv4_mapped if isinstance(ip, ipaddress.IPv6Address) else None
+    for network in networks:
+        net = ipaddress.ip_network(network)
+        if ip.version == net.version and ip in net:
+            return True
+        if mapped is not None and mapped.version == net.version and mapped in net:
+            return True
+    return False
 
 
 @transaction.atomic

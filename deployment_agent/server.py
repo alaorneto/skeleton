@@ -260,9 +260,6 @@ class ControlHandler(QuietHandler):
     def handle_request(self) -> None:
         try:
             self.send_json(self.dispatch())
-            restart = getattr(self.server, "request_restart", None)
-            if self.restart_after_response and restart is not None:
-                restart()
         except AgentError as error:
             body = {"error": error.code}
             if error.details:
@@ -275,6 +272,9 @@ class ControlHandler(QuietHandler):
             self.send_json({"error": "agent_internal_error"}, 500)
         finally:
             self.close_connection = True
+            restart = getattr(self.server, "request_restart", None)
+            if self.restart_after_response and restart is not None:
+                restart()
 
     do_GET = handle_request
     do_POST = handle_request

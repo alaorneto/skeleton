@@ -31,6 +31,7 @@ def billing(skeleton_db, settings):
     from skeleton.billing.models import Price, Product
 
     settings.BILLING_ENCRYPTION_KEYS = [Fernet.generate_key().decode()]
+    settings.SKELETON_PUBLIC_URL = "https://app.example.test"
     scenario = build_service_scenario(Note, slug="billing-surfaces")
     settings.SKELETON_BILLING_ENABLED = True
     with system_context(reason="test:surfaces-catalog"):
@@ -91,6 +92,8 @@ def test_the_administrator_contracts_pays_and_the_app_opens(billing):
         open_invoice = next(invoice for invoice in invoices if invoice.status == "open")
         link = service.checkout(actor=admin, invoice_id=open_invoice.sysid, return_url="https://app.example.test/b")
         assert link.url.startswith("https://fake.example.test/pay/")
+        with pytest.raises(errors.InvalidInput):
+            service.checkout(actor=admin, invoice_id=open_invoice.sysid, return_url="https://evil.test/b")
         with pytest.raises(errors.InvalidInput):
             service.contract(actor=admin, price_id=prices["notes"].pk)  # Already contracted.
         with pytest.raises(errors.NotFound):

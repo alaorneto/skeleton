@@ -153,3 +153,19 @@ def test_the_pure_check_does_not_import_django():
     code = "import sys, skeleton.appearance.css_validation as c; c.css_problem('a{}'); print('django' in sys.modules)"
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=environment, check=True)
     assert result.stdout.strip() == "False"
+
+
+def test_cr_and_ff_newlines_are_normalized_and_cannot_smuggle_url(subtests):
+    from skeleton.appearance.css_validation import css_problem, normalize_newlines
+
+    assert normalize_newlines("a\r\nb\rc\fd") == "a\nb\nc\nd"
+    vectors = {
+        "cr": "a{b:'x\r'/*\n}c{background:url(https://evil/x)} */}",
+        "ff": "a{b:'x\f'/*\n}c{background:url(https://evil/x)} */}",
+        "crlf": "a{b:'x\r\n'/*\n}c{background:url(https://evil/x)} */}",
+    }
+    for name, payload in vectors.items():
+        with subtests.test(name):
+            problem = css_problem(payload)
+            assert problem is not None and problem.code == "open_string"
+    assert validate_custom_css(".a{color:red}\r.b{color:blue}\f") == ".a{color:red}\n.b{color:blue}\n"

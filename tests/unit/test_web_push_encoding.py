@@ -80,8 +80,24 @@ def test_random_keys_round_trip_and_never_repeat():
     ],
 )
 def test_endpoint_allowlist(endpoint, allowed, settings):
+    assert all(type(host) is str for host in push.DEFAULT_ALLOWED_HOSTS)
     settings.WEBPUSH_ALLOWED_HOSTS = list(push.DEFAULT_ALLOWED_HOSTS)
     assert endpoint_allowed(endpoint) is allowed
+
+
+def test_compressed_p256_key_is_refused():
+    from django.core.exceptions import ValidationError
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    compressed = key.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.CompressedPoint)
+    assert len(compressed) == 33
+    with pytest.raises(ValidationError):
+        push.validate_subscription("https://fcm.googleapis.com/fcm/send/abc", b64url(compressed), AUTH)
+    uncompressed = key.public_key().public_bytes(
+        serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint
+    )
+    assert len(uncompressed) == 65 and uncompressed[0] == 4
+    push.validate_subscription("https://fcm.googleapis.com/fcm/send/abc", b64url(uncompressed), AUTH)
 
 
 def test_vapid_authorization_is_a_valid_es256_jwt(tmp_path, settings):

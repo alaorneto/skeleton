@@ -116,11 +116,11 @@ def configure_policy(*, actor: Any, data: dict[str, Any], expected_revision: int
         values[name] = value
     from .setting_locks import require_unlocked
 
-    require_unlocked(
-        {f"admission.{name}": values[name] for name in POLICY_FLAGS},
-        field_of={f"admission.{name}": name for name in POLICY_FLAGS},
-    )
     with organization_lock(actor, capability=ADMISSION_CONFIGURE) as organization:
+        require_unlocked(
+            {f"admission.{name}": values[name] for name in POLICY_FLAGS},
+            field_of={f"admission.{name}": name for name in POLICY_FLAGS},
+        )
         values["request_default_role"] = _role(data.get("request_default_role"), organization.pk)
         record = (
             models.OrganizationAdmissionPolicy.objects.select_for_update().filter(organization=organization).first()
@@ -439,12 +439,15 @@ def _notify_decision(record: Any, organization: Any, *, request=None) -> None:
     name = " ".join(organization.name.splitlines())
     approved = record.status == _models().JoinRequest.Status.APPROVED
     path = reverse("web:dashboard", kwargs={"organization_id": organization.pk}) if approved else reverse("web:home")
-    origin = getattr(settings, "SKELETON_PUBLIC_ORIGIN", "")
-    from .site import organization_url
+    from .site import shareable_url
 
-    url = (organization_url(organization.pk, path) if approved else None) or (
-        request.build_absolute_uri(path) if request is not None else (origin.rstrip("/") + path if origin else "")
-    )
+    if approved:
+        url = shareable_url(request, organization.pk, path) or ""
+    elif request is not None:
+        url = request.build_absolute_uri(path)
+    else:
+        origin = (getattr(settings, "SKELETON_PUBLIC_URL", "") or "").strip().rstrip("/")
+        url = origin + path if origin else ""
     text = (
         f"Seu pedido para entrar em {name} foi aprovado."
         if approved

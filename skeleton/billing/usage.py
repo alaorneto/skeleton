@@ -439,7 +439,6 @@ def usage_lines(subscription: Any, period_start: Any, period_end: Any, lines: li
     in the middle of it counts; a closing period in trial, or with ``block``, gives no line. One line
     per meter, by code: ``ceil((used - included) / unit)`` blocks at ``unit_amount``.
     """
-    import math
     from datetime import timedelta
 
     from .engine import LineDraft, live_items
@@ -455,7 +454,7 @@ def usage_lines(subscription: Any, period_start: Any, period_end: Any, lines: li
         terms = resolve_terms(balance.meter, items, trialing=trial)
         if terms.overage != "bill" or balance.used <= terms.included or not terms.unit or not terms.unit_amount:
             continue
-        blocks = math.ceil((balance.used - terms.included) / terms.unit)
+        blocks = -(-(balance.used - terms.included) // terms.unit)
         meter = _meters.get(balance.meter)
         label = str(meter.label) if meter else balance.meter
         found.append(

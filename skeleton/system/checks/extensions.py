@@ -111,6 +111,19 @@ def extension_consistency_checks(app_configs=None, **kwargs):
                     id="skeleton.W043",
                 )
             )
+    return errors
+
+
+@register()
+def personal_fields_checks(app_configs=None, **kwargs):
+    """E032: TableSpec.personal_fields matches frozen migration infrastructure for core and app models (#894)."""
+    frozen, _, _ = _frozen_operations(from_migrations=True)
+    errors = []
+    for spec in all_specs():
+        model = spec.model
+        operation = frozen.get(model._meta.label_lower)
+        if operation is None:
+            continue
         personal = set(operation.specification.get("personal_fields", ()))
         if personal != set(getattr(spec, "personal_fields", ()) or ()):
             errors.append(
@@ -202,3 +215,29 @@ def seal_checks(app_configs=None, **kwargs):
         for problem in seal_model_problems(model, operation, specs.get(model)):
             errors.append(Error(problem, id="skeleton.E040"))
     return errors
+
+
+@register()
+def guard_version_checks(app_configs=None, **kwargs):
+    """W052: frozen record infrastructure predates the current guard_version (#880)."""
+    from skeleton.common.migration_operations import CURRENT_GUARD_VERSION
+
+    frozen, _, _ = _frozen_operations(from_migrations=True)
+    warnings = []
+    for spec in all_specs():
+        model = spec.model
+        operation = frozen.get(model._meta.label_lower)
+        if operation is None:
+            continue
+        if operation.guard_version() < CURRENT_GUARD_VERSION:
+            warnings.append(
+                Warning(
+                    f"{model._meta.label}: frozen record infrastructure uses guard_version "
+                    f"{operation.guard_version()} (current: {CURRENT_GUARD_VERSION}); "
+                    "add a migration with record_infrastructure --write to protect created_at/created_by "
+                    "and generate v4 audit UUIDs.",
+                    hint="Execute `python manage.py record_infrastructure <app_label> --write` e aplique a migration (docs/checks.md).",
+                    id="skeleton.W052",
+                )
+            )
+    return warnings

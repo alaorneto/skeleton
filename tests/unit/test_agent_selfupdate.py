@@ -366,6 +366,23 @@ def test_in_a_cluster_the_primary_sets_the_target_and_switches_after_the_others(
     assert os.readlink(agent.root / "current") == f"versions/0.7.0-{digest[:12]}" and restarts == [True]
 
 
+def test_in_a_cluster_primary_aborts_if_followers_fail_to_converge(agent, monkeypatch):
+    import threading
+
+    monkeypatch.setattr(selfupdate, "CLUSTER_WAIT_S", 0.03)
+    monkeypatch.setattr(selfupdate, "CLUSTER_POLL_S", 0.005)
+    restarts = []
+    agent.service.coordinator = ClusterNode(agent.root, versions=("0.6.0", "0.6.0"))
+    agent.service.request_restart = lambda: restarts.append(True)
+    digest = uploaded(agent, release(agent.tmp))
+    assert update(agent, digest) == {"state": "rolling", "version": "0.7.0"}
+    worker = next(thread for thread in threading.enumerate() if thread.name == "deployment-agent-update")
+    worker.join(10)
+    assert agent.service.coordinator.problem == "agent_update_followers_timeout"
+    assert not (agent.root / "current").exists()
+    assert restarts == []
+
+
 def test_a_cluster_update_is_refused_like_on_one_node_before_any_target(agent):
     agent.service.coordinator = ClusterNode(agent.root)
     agent.service.coordinator.is_primary = False

@@ -62,7 +62,7 @@ def test_manifest_leaves_must_match_the_migration_graph(monkeypatch):
     monkeypatch.setitem(app_registry._manifests, "example_notes", replace(manifest, canonical=canonical))
     errors = [error for error in extension_consistency_checks() if error.id == "skeleton.W017"]
     assert len(errors) == 1
-    assert "0099_missing" in errors[0].msg and "0003_note_category" in errors[0].msg
+    assert "0099_missing" in errors[0].msg and "0004_upgrade_record_guards_v2" in errors[0].msg
 
 
 @pytest.mark.parametrize("sensitive", [(), ("body", "title")])

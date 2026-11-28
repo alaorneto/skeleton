@@ -198,3 +198,24 @@ def test_deactivate_user_with_stale_revision_conflicts(admins):
         with pytest.raises(ConcurrentUpdate):
             deactivate_user(target, actor=first, delete=True, expected_revision=stale)
     assert fresh(target).deleted_at is None and fresh(target).is_active
+
+
+def test_reactivating_organization_requires_an_active_administrator(admins):
+    from skeleton.tenancy.services import NoActiveAdministrator, create_organization, update_organization
+
+    platform, _ = admins
+    with system_context(reason="test:reactivate-setup"):
+        sole_admin = create_identity(email="sole-org-admin@example.test", password=PASSWORD)
+    org = create_organization(owner=sole_admin, slug="reactivate-org", name="Reactivate Org")
+    with request_context(actor=platform, request_id=uuid4(), source="test:reactivate-deactivate"):
+        org = update_organization(org, actor=platform, data={"is_active": False}, expected_revision=org.revision)
+        deactivate_user(sole_admin, actor=platform)
+    with request_context(actor=platform, request_id=uuid4(), source="test:reactivate-refused"):
+        with pytest.raises(NoActiveAdministrator):
+            update_organization(org, actor=platform, data={"is_active": True}, expected_revision=org.revision)
+    with request_context(actor=platform, request_id=uuid4(), source="test:reactivate-ok"):
+        update_platform_user(
+            fresh(sole_admin), actor=platform, data={"is_active": True}, expected_revision=fresh(sole_admin).revision
+        )
+        reactivated = update_organization(org, actor=platform, data={"is_active": True}, expected_revision=org.revision)
+    assert reactivated.is_active is True

@@ -23,8 +23,10 @@ import tempfile
 from typing import Any
 
 from django.conf import settings
-from django.db import transaction
+from django.db import connection
 from django.utils import timezone
+
+from skeleton.tenancy.context import system_context
 
 from . import services
 from .config import load_config
@@ -38,6 +40,20 @@ logger = logging.getLogger("skeleton.system.native_clients")
 
 def _max_file_bytes() -> int:
     return int(getattr(settings, "SKELETON_NATIVE_CLIENT_MAX_FILE_BYTES", 1024 * 1024 * 1024))
+
+
+def _allow_legacy_v1() -> bool:
+    return bool(getattr(settings, "SKELETON_NATIVE_CLIENTS_ALLOW_V1_ENVELOPE", False))
+
+
+def _lock_channel_os(client_id: str, channel: str, os: str) -> None:
+    """Serialize concurrent publishes for ``(client_id, channel, os)`` even before the first release row exists."""
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT pg_advisory_xact_lock(hashtext(%s), hashtext(%s))",
+                ["sk_native_client_release", f"{client_id}:{channel}:{os}"],
+            )
 
 
 class _HashingSink:
@@ -103,13 +119,17 @@ def _publish(configuration: Any, source: Any, release: Any, os: str, catalogue: 
         publisher=configuration.publisher,
         trust_store=load_config().trust_store,
         now=now,
+        expected_os=os,
+        allow_legacy_v1=_allow_legacy_v1(),
     )
-    published = NativeClientRelease.all_objects.filter(client_id=client_id, channel=envelope.channel, os=os)
-    if published.filter(feed_sha256=envelope.feed_sha256).exists():
-        return None  # Already published by an earlier sync.
-    latest = published.order_by("-signed_at").first()
-    if latest is not None and envelope.signed_at <= latest.signed_at:
-        raise ReleaseRefused("stale_signature")
+    # Short read-only pre-check before downloading potentially large binaries (#896).
+    with system_context(reason="native-client:sync"):
+        published = NativeClientRelease.all_objects.filter(client_id=client_id, channel=envelope.channel, os=os)
+        if published.filter(feed_sha256=envelope.feed_sha256).exists():
+            return None  # Already published by an earlier sync.
+        latest = published.order_by("-signed_at").first()
+        if latest is not None and envelope.signed_at <= latest.signed_at:
+            raise ReleaseRefused("stale_signature")
     parsed = parse_feed(feed)
     for entry in parsed.files:
         if services.blob_exists(client_id, entry.sha256):
@@ -120,7 +140,18 @@ def _publish(configuration: Any, source: Any, release: Any, os: str, catalogue: 
         _download_file(source, asset, client_id, entry)
     services.store_blob(client_id, envelope.feed_sha256, BytesIO(feed))
     services.store_blob(client_id, sha256_hex(envelope_bytes), BytesIO(envelope_bytes))
-    with transaction.atomic():
+    # Short locked publish: re-check duplicate and anti-rollback after all downloads finished (#896).
+    with system_context(reason="native-client:sync"):
+        _lock_channel_os(client_id, envelope.channel, os)
+        published = NativeClientRelease.all_objects.select_for_update().filter(
+            client_id=client_id, channel=envelope.channel, os=os
+        )
+        list(published.values_list("pk", flat=True))
+        if published.filter(feed_sha256=envelope.feed_sha256).exists():
+            return None
+        latest = published.order_by("-signed_at").first()
+        if latest is not None and envelope.signed_at <= latest.signed_at:
+            raise ReleaseRefused("stale_signature")
         NativeClientRelease.objects.create(
             client_id=client_id,
             channel=envelope.channel,
@@ -148,7 +179,8 @@ def sync_client(client_id: str, *, source: Any = None, now: Any = None) -> list[
     try:
         releases = source.releases()
     except SourceError as exc:
-        return [_record(client_id, "failed", reason=exc.code)]
+        with system_context(reason="native-client:sync"):
+            return [_record(client_id, "failed", reason=exc.code)]
     catalogue: dict[str, Any] = {}
     for release in releases:
         for name, asset in release.assets.items():
@@ -161,18 +193,18 @@ def sync_client(client_id: str, *, source: Any = None, now: Any = None) -> list[
                 continue
             os = match.group(1)
             try:
-                with transaction.atomic():
-                    row = _publish(configuration, source, release, os, catalogue, now)
+                row = _publish(configuration, source, release, os, catalogue, now)
             except ReleaseRefused as exc:
                 logger.warning(
                     "native_client_release_refused",
                     extra={"event": "native_client_release_refused", "reason_code": exc.code},
                 )
-                already = NativeClientSync.objects.filter(
-                    client_id=client_id, outcome="rejected", tag=release.tag[:200], os=os, reason_code=exc.code
-                ).exists()
-                if not already:  # The same refusal on every run would only repeat itself.
-                    written.append(_record(client_id, "rejected", reason=exc.code, tag=release.tag, os=os))
+                with system_context(reason="native-client:sync"):
+                    already = NativeClientSync.objects.filter(
+                        client_id=client_id, outcome="rejected", tag=release.tag[:200], os=os, reason_code=exc.code
+                    ).exists()
+                    if not already:  # The same refusal on every run would only repeat itself.
+                        written.append(_record(client_id, "rejected", reason=exc.code, tag=release.tag, os=os))
                 continue
             if row is not None:
                 written.append(row)
@@ -180,7 +212,7 @@ def sync_client(client_id: str, *, source: Any = None, now: Any = None) -> list[
 
 
 def sync_all(**payload: Any) -> None:
-    """Job ``native_clients.sync`` (runs in the job's system context): every enabled client."""
+    """Job ``native_clients.sync`` (non-transactional; opens short system contexts per DB step): every enabled client."""
     for client_id, entry in sorted(load_config().clients.items()):
         if entry.enabled:
             sync_client(client_id)

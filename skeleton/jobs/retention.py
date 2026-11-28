@@ -7,8 +7,8 @@ deletes only terminal jobs whose ``finished_at`` is older than their window:
 - ``dead`` and ``failed`` after ``SKELETON_JOB_DEAD_RETENTION_DAYS`` (30), so operators
   have time to resend them from ``/platform/jobs/``.
 
-Queued and running jobs are never touched, whatever their age. Heartbeats of workers that
-stopped longer than the dead window are deleted too.
+Queued and running jobs are never touched, whatever their age. Heartbeats (stopped or abandoned
+running/paused workers) whose ``last_seen`` is older than the dead window are deleted too (#898).
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ def expired(now: datetime | None = None) -> dict[str, Any]:
         Q(state__in=FINISHED_STATES, finished_at__lt=now - limits["succeeded"])
         | Q(state__in=FAILED_STATES, finished_at__lt=now - limits["dead"])
     )
-    heartbeats = WorkerHeartbeat.all_objects.filter(state="stopped", last_seen__lt=now - limits["dead"])
+    heartbeats = WorkerHeartbeat.all_objects.filter(last_seen__lt=now - limits["dead"])
     return {"jobs": jobs, "heartbeats": heartbeats}
 
 

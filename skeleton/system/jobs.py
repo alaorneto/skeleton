@@ -125,6 +125,7 @@ def register_system_jobs():
             max_attempts=1,
             scope="global",
             owner_app="sk_system",
+            transactional=False,
         )
     )
     if getattr(settings, "SKELETON_NATIVE_CLIENTS_CONFIG", ""):

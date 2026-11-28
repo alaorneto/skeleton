@@ -266,7 +266,7 @@ def redeem_join_link(*, user: Any, proof: JoinLinkProof) -> Redemption:
         if existing is not None:
             return Redemption("requested", existing)
         _consume(link)
-        returning = Membership.all_objects.filter(user=user).exists()
+        returning = Membership.all_objects.filter(user=user, organization=organization).exists()
         if link.mode == link.Mode.DIRECT and not returning:
             return Redemption("admitted", admit_member(organization=organization, user=user, role=link.role))
         # Automatic admission never undoes an offboarding: a former member asks again.
@@ -335,13 +335,28 @@ def finish_link_signup(user: Any) -> Any:
                 and link is not None
                 and link.deleted_at is None
                 and link.mode == link.Mode.DIRECT
-                and not Membership.all_objects.filter(user=user).exists()
+                and not Membership.all_objects.filter(user=user, organization=organization).exists()
             )
             if direct:
-                admit_member(organization=organization, user=user, role=record.role)
-                record.status = models.JoinRequest.Status.APPROVED
-                record.decided_at = timezone.now()
-                record.save(update_fields={"status", "decided_at"})
+                from skeleton.common.exceptions import QuotaLimitExceeded
+                from skeleton.common.logging import security_event
+
+                try:
+                    with transaction.atomic():
+                        admit_member(organization=organization, user=user, role=record.role)
+                except QuotaLimitExceeded:
+                    security_event(
+                        "membership.limit_reached",
+                        reason_code="link_signup",
+                        record_sysid=str(organization.pk),
+                        status=409,
+                    )
+                    record.status = models.JoinRequest.Status.PENDING
+                    record.save(update_fields={"status"})
+                else:
+                    record.status = models.JoinRequest.Status.APPROVED
+                    record.decided_at = timezone.now()
+                    record.save(update_fields={"status", "decided_at"})
             else:
                 record.status = models.JoinRequest.Status.PENDING
                 record.save(update_fields={"status"})

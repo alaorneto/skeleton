@@ -54,7 +54,7 @@ Métodos de `ExternalAccessService` ([API de serviços](service-api.md#catálogo
 | `/portal/<org>/` | Apps com portal ativas na organização |
 | `/portal/<org>/apps/<label>/...` | Páginas de portal da app (`runtime.portal_urls`), no namespace `<label>_portal` |
 | `/api/v1/portal/<org>/apps/<label>/...` | API de portal da app (`runtime.portal_api_urls`), no namespace `<label>_portal_api`, somente por sessão |
-| `/portal/invite/<org>/<token>/` | Aceite de convite para o portal |
+| `/portal/invite/<org>/<token>/` | Aceite de convite para o portal (no host da organização, aceito apenas para a organização do próprio site) |
 
 - **Contexto.** Em `/portal/<org>/` e `/api/v1/portal/<org>/`, o middleware de tenant abre `external_context` em vez de `tenant_context`. Qualquer impedimento — ausência de acesso, membro sem acesso externo, portal desligado, outra organização ou uso de token Bearer — responde 404 (enquanto páginas redirecionam usuários anônimos para o login). A raiz `portal/` é reservada e não pode ser capturada por apps, assim como `platform/` e `admin/`.
 - **Estado da cobrança.** Se a organização estiver `suspended`, o portal exibe uma página neutra de serviço indisponível (503); se estiver `restricted`, opera em modo somente leitura (`GET` funciona e métodos não seguros retornam 403).

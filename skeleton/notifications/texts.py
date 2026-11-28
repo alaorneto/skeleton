@@ -90,11 +90,11 @@ def _control(text: str, *, allow_newline: bool) -> bool:
     return any(ord(char) < 32 and not (allow_newline and char == "\n") or ord(char) == 127 for char in text)
 
 
-def validate(text: str, *, allowed: frozenset[str] | set[str], kind: str) -> str:
+def validate(text: str, *, allowed: frozenset[str] | set[str], kind: str, parse_placeholders: bool = True) -> str:
     """Return ``text`` with normalized line breaks, or raise ``ValidationError`` with a ``code``.
 
     ``kind`` is ``title`` (1 to 150 characters, one line) or ``body`` (up to 2000 characters and
-    30 lines). Every placeholder must be in ``allowed``.
+    30 lines). Every placeholder must be in ``allowed`` unless ``parse_placeholders=False``.
     """
     if not isinstance(text, str):
         raise _error(gettext("Informe um texto."), "invalid")
@@ -115,18 +115,26 @@ def validate(text: str, *, allowed: frozenset[str] | set[str], kind: str) -> str
             raise _error(gettext("Use no máximo %(limit)d linhas.") % {"limit": BODY_LINES}, "too_long")
     if _control(text, allow_newline=kind != "title"):
         raise _error(gettext("O texto tem caracteres de controle."), "control_char")
-    unknown = sorted(placeholders(text) - set(allowed))
-    if unknown:
-        names = ", ".join("{" + name + "}" for name in unknown)
-        raise _error(gettext("Marcadores que este aviso não tem: %(names)s.") % {"names": names}, "unknown_placeholder")
+    if parse_placeholders:
+        unknown = sorted(placeholders(text) - set(allowed))
+        if unknown:
+            names = ", ".join("{" + name + "}" for name in unknown)
+            raise _error(
+                gettext("Marcadores que este aviso não tem: %(names)s.") % {"names": names}, "unknown_placeholder"
+            )
     return text
 
 
 def render(text: str, values: Mapping[str, Any]) -> str:
     """Plain text with each placeholder replaced by ``str(value)``; a missing value is empty."""
-    return "".join(
-        segment.text if not segment.name else str(values.get(segment.name, "") or "") for segment in parse(text)
-    )
+    parts = []
+    for segment in parse(text):
+        if not segment.name:
+            parts.append(segment.text)
+        else:
+            value = values.get(segment.name)
+            parts.append("" if value is None or value == "" else str(value))
+    return "".join(parts)
 
 
 def render_html(text: str, values: Mapping[str, Any] | None = None) -> SafeString:
@@ -142,7 +150,7 @@ def plain_html(text: str, *, link: str = "") -> SafeString:
     an anchor; any other address in the text stays plain text.
     """
     escaped = str(conditional_escape(text or ""))
-    if link and link.startswith(("https://", "http://", "/")):
+    if link and (link.startswith(("https://", "http://")) or (link.startswith("/") and not link.startswith("//"))):
         url = str(conditional_escape(link))
         escaped = escaped.replace(url, f'<a href="{url}">{url}</a>')
     return mark_safe(escaped.replace("\n", "<br>"))  # noqa: S308 - escaped above

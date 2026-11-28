@@ -438,7 +438,7 @@ class BillingService(ServiceAPI):
 
         Autorização: ``billing.manage``.
         Erros: ``InvalidInput`` (``invalid_voucher``,
-        ``already_redeemed``, ``not_trialing``, ``too_many_attempts``, ``no_subscription``).
+        ``already_redeemed``, ``too_many_attempts``, ``no_subscription``).
         Efeitos: desconto nas próximas renovações ou trial estendido.
         """
         from skeleton.billing import engine, vouchers
@@ -488,16 +488,17 @@ class BillingService(ServiceAPI):
 
         Autorização: ``billing.manage``.
         Erros: ``NotFound`` (fatura inexistente ou de outra
-        organização); ``InvalidInput`` (fatura não aberta, sem provedor).
+        organização); ``InvalidInput`` (fatura não aberta, ``return_url`` fora dos hosts
+        permitidos, sem provedor).
         Efeitos: o provedor
         cria a página; o pagamento chega por webhook.
         """
         from skeleton.billing import payments
         from skeleton.billing.models import Invoice
+        from skeleton.tenancy.context import current_context
 
         _manage(actor)
-        if not return_url.startswith(("https://", "http://")):
-            raise InvalidInput({"return_url": ("Use uma URL absoluta.",)})
+        _validate_return_url(return_url, organization_id=current_context().organization_id)
         invoice = Invoice.objects.filter(pk=invoice_id).select_related("account").first()
         if invoice is None:
             raise NotFound()
@@ -691,6 +692,75 @@ def _meter_app(meter: object) -> None:
         raise InvalidInput({"meter": ("Medidor não registrado.",)})
     if not _app_enabled(meter.split(".", 1)[0]):
         raise Unavailable()
+
+
+def _allowed_return_hosts(organization_id: UUID | None) -> set[str]:
+    from urllib.parse import urlsplit
+
+    from django.conf import settings
+
+    from skeleton.tenancy import site as org_site
+    from skeleton.tenancy.site_domains import custom_hosts
+
+    hosts: set[str] = set()
+    public = (getattr(settings, "SKELETON_PUBLIC_URL", "") or "").strip()
+    public_port = None
+    if public:
+        parsed = urlsplit(public)
+        if parsed.netloc:
+            hosts.add(parsed.netloc.lower())
+        if parsed.hostname:
+            hosts.add(parsed.hostname.lower())
+        try:
+            public_port = parsed.port
+        except ValueError:
+            public_port = None
+    raw_allowed = getattr(settings, "ALLOWED_HOSTS", ())
+    static_hosts = (
+        list.__iter__(raw_allowed) if isinstance(raw_allowed, org_site.SiteAllowedHosts) else iter(raw_allowed)
+    )
+    for host in static_hosts:
+        if isinstance(host, str) and host and host != "*" and not host.startswith(".") and "*" not in host:
+            hosts.add(host.lower())
+    if organization_id is not None:
+        base = org_site.base_domain()
+        site = org_site.site_of(organization_id)
+        if site is not None and base:
+            origin = org_site.organization_origin(site.slug)
+            if origin:
+                parsed = urlsplit(origin)
+                if parsed.netloc:
+                    hosts.add(parsed.netloc.lower())
+                if parsed.hostname:
+                    hosts.add(parsed.hostname.lower())
+        for domain, owner_org_id in custom_hosts().items():
+            if owner_org_id == organization_id and domain:
+                lowered = domain.lower()
+                hosts.add(lowered)
+                if public_port:
+                    hosts.add(f"{lowered}:{public_port}")
+    return hosts
+
+
+def _validate_return_url(return_url: str, *, organization_id: UUID | None) -> None:
+    from urllib.parse import urlsplit
+
+    from django.conf import settings
+    from django.utils.http import url_has_allowed_host_and_scheme
+
+    if (
+        not isinstance(return_url, str)
+        or not return_url
+        or "\\" in return_url
+        or any(ord(char) < 32 or ord(char) == 127 for char in return_url)
+    ):
+        raise InvalidInput({"return_url": ("Use uma URL absoluta de um host permitido.",)})
+    parts = urlsplit(return_url)
+    if parts.scheme not in ("https", "http") or not parts.netloc or "@" in parts.netloc:
+        raise InvalidInput({"return_url": ("Use uma URL absoluta de um host permitido.",)})
+    allowed = _allowed_return_hosts(organization_id)
+    if not url_has_allowed_host_and_scheme(return_url, allowed_hosts=allowed, require_https=not settings.DEBUG):
+        raise InvalidInput({"return_url": ("Use uma URL absoluta de um host permitido.",)})
 
 
 def _usage_call(function: Callable[[], Any]) -> Any:

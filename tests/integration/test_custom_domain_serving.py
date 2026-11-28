@@ -78,8 +78,7 @@ def test_revoking_the_claim_stops_serving_after_the_cache(scenario):
     with acting_as(scenario.admin_a, scenario.a) as actor:
         record = site_domains.site_domains().get()
         site_domains.revoke_site_domain(actor=actor, domain_id=record.pk, expected_revision=record.revision)
-    assert Client(HTTP_HOST=PORTAL).get("/").status_code == 302  # Still cached: up to 30 s per process.
-    site_domains.reset_custom_hosts_cache()
+    # Per-process cache is invalidated immediately on commit (#869).
     assert Client(HTTP_HOST=PORTAL).get("/").status_code == 400
 
 

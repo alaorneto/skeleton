@@ -76,6 +76,9 @@ def _conflict_text(error: Conflict) -> str:
         "period_locked": gettext("A data está num período travado do livro."),
         "account_not_bound": gettext("Vincule a chave da conta no plano de contas antes de continuar."),
         "already_reversed": gettext("Já estornado."),
+        "managed_by_title": gettext(
+            "Lançamentos de título só podem ser estornados pela baixa ou cancelamento do título."
+        ),
         "title_settled": gettext("O título já está baixado."),
         "title_has_settlements": gettext("Estorne as baixas antes de cancelar o título."),
         "integrity_conflict": gettext("Já existe um registro com esses dados."),
@@ -90,6 +93,14 @@ def _default_book(request: HttpRequest) -> Any:
     except (Forbidden, NotFound):
         raise Http404 from None
     return next((book for book in books if book.is_default), None)
+
+
+def _book_by_id(request: HttpRequest, book_id: UUID) -> Any:
+    try:
+        books = _service().books(actor=request.user)
+    except (Forbidden, NotFound):
+        return None
+    return next((book for book in books if book.sysid == book_id), None)
 
 
 def _bad_request(request: HttpRequest, organization_id: UUID, detail: str) -> HttpResponse:
@@ -261,11 +272,11 @@ def member_access(request: HttpRequest, organization_id: UUID) -> HttpResponse:
 # --------------------------------------------------------------------------- chart of accounts
 
 
-def _all_accounts(request: HttpRequest) -> list[Any]:
+def _all_accounts(request: HttpRequest, *, book_id: UUID | None = None) -> list[Any]:
     found: list[Any] = []
     cursor = None
     while True:
-        page = _service().accounts(actor=request.user, cursor=cursor, page_size=100)
+        page = _service().accounts(actor=request.user, book_id=book_id, cursor=cursor, page_size=100)
         found.extend(page.items)
         cursor = page.next_cursor
         if cursor is None or len(found) >= 2000:
@@ -427,12 +438,12 @@ def entries(request: HttpRequest, organization_id: UUID) -> HttpResponse:
 
 @tenant_page()
 def entry_detail(request: HttpRequest, organization_id: UUID, sysid: UUID) -> HttpResponse:
-    book = _default_book(request)
     try:
         entry = _service().entry(actor=request.user, entry_id=sysid)
     except (Forbidden, NotFound, InvalidInput):
         raise Http404 from None
-    names = {item.sysid: item for item in _all_accounts(request)}
+    book = _book_by_id(request, entry.book_id) or _default_book(request)
+    names = {item.sysid: item for item in _all_accounts(request, book_id=book.sysid if book is not None else None)}
     return render(
         request,
         "skeleton_ledger/entry.html",
@@ -718,14 +729,14 @@ class SettleForm(forms.Form):
 def title_detail(request: HttpRequest, organization_id: UUID, sysid: UUID) -> HttpResponse:
     import uuid
 
-    book = _default_book(request)
     try:
         title = _service().title(actor=request.user, title_id=sysid)
         settlements = _service().settlements(actor=request.user, title_id=sysid)
     except (Forbidden, NotFound, InvalidInput):
         raise Http404 from None
+    book = _book_by_id(request, title.book_id) or _default_book(request)
     currency = book.currency if book is not None else "BRL"
-    found = _all_accounts(request) if book is not None and book.writable else []
+    found = _all_accounts(request, book_id=book.sysid) if book is not None and book.writable else []
     form = SettleForm(
         request.POST or None,
         accounts=found,
@@ -921,21 +932,25 @@ def recurrences(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     )
 
 
-def _rule(request: HttpRequest, sysid: UUID) -> Any:
+def _rule_and_book(request: HttpRequest, sysid: UUID) -> tuple[Any, Any]:
     try:
-        rules = _service().recurrences(actor=request.user)
+        books = _service().books(actor=request.user)
     except (Forbidden, NotFound):
         raise Http404 from None
-    found = next((rule for rule in rules if rule.sysid == sysid), None)
-    if found is None:
-        raise Http404
-    return found
+    for candidate in books:
+        try:
+            rules = _service().recurrences(actor=request.user, book_id=candidate.sysid)
+        except (Forbidden, NotFound):
+            continue
+        found = next((rule for rule in rules if rule.sysid == sysid), None)
+        if found is not None:
+            return found, candidate
+    raise Http404
 
 
 @tenant_page()
 def recurrence_detail(request: HttpRequest, organization_id: UUID, sysid: UUID) -> HttpResponse:
-    book = _default_book(request)
-    rule = _rule(request, sysid)
+    rule, book = _rule_and_book(request, sysid)
     currency = book.currency if book is not None else "BRL"
     initial = {
         "description": rule.description,

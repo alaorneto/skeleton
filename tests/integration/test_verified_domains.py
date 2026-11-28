@@ -291,3 +291,75 @@ def test_platform_revokes_a_disputed_claim(orgs):
     outsider = Client()
     assert outsider.post(reverse("account_login"), {"login": owner_b.email, "password": PASSWORD}).status_code == 302
     assert outsider.get(reverse("platform:domains")).status_code == 403
+
+
+def test_member_of_a_enters_b_directly_by_auto_domain_while_former_member_requests(orgs):
+    from skeleton.access import services as access_services
+    from skeleton.tenancy.context import tenant_context
+
+    owner_a, a, owner_b, b = orgs["owner_a"], orgs["a"], orgs["owner_b"], orgs["b"]
+    enable(owner_b, b)
+    dns = FakeDNS()
+    record = add(owner_b, b, "cross-auto.example.test", mode="auto")
+    dns.publish(record)
+    verify(owner_b, b, record, dns)
+
+    # Active member of A (never in B) is admitted directly to B under actor self-discovery RLS.
+    member_of_a = identity("member-a@cross-auto.example.test")
+    with tenant_context(organization_id=a.pk, actor=owner_a, source="test:domain-member-a"):
+        from skeleton.access.models import Role
+
+        access_services.admit_member(
+            organization=a, user=member_of_a, role=Role.objects.get(code="member", is_builtin=True)
+        )
+    with request_context(actor=member_of_a, request_id=uuid4(), source="test:domain-cross-admit"):
+        assert domains.apply_verified_email_admission(member_of_a, member_of_a.email) == "admitted"
+    assert member_roles(owner_b, b, member_of_a) == ["member"]
+
+    # Former member of B still requires approval in B.
+    former = identity("former-b@cross-auto.example.test")
+    with tenant_context(organization_id=b.pk, actor=owner_b, source="test:domain-former-b"):
+        from skeleton.access.models import Role
+
+        access_services.admit_member(organization=b, user=former, role=Role.objects.get(code="member", is_builtin=True))
+    with tenant_context(organization_id=b.pk, actor=former, source="test:domain-former-leave"):
+        access_services.leave_organization(former)
+    with request_context(actor=former, request_id=uuid4(), source="test:domain-former-rejoin"):
+        assert domains.apply_verified_email_admission(former, former.email) == "requested"
+
+
+def test_concurrent_domain_claim_returns_domain_unavailable_without_500(orgs):
+    import threading
+
+    from django.db import connections
+
+    from skeleton.tenancy.context import tenant_context
+
+    owner_a, a, owner_b, b = orgs["owner_a"], orgs["a"], orgs["owner_b"], orgs["b"]
+    enable(owner_a, a)
+    enable(owner_b, b)
+    rec_a = add(owner_a, a, "race-email.example.test")
+    rec_b = add(owner_b, b, "race-email.example.test")
+    dns = FakeDNS()
+    dns.records[domains.CHALLENGE_PREFIX + "race-email.example.test"] = [rec_a.challenge, rec_b.challenge]
+    barrier = threading.Barrier(2)
+    outcomes: list[str] = []
+
+    def worker(owner, org, rec) -> None:
+        try:
+            barrier.wait(timeout=5)
+            with tenant_context(organization_id=org.pk, actor=owner, source="test:domain-race"):
+                domains.verify_domain(actor=owner, domain_id=rec.pk, resolver=dns)
+            outcomes.append("verified")
+        except domains.DomainUnavailable:
+            outcomes.append("unavailable")
+        finally:
+            connections.close_all()
+
+    t1 = threading.Thread(target=worker, args=(owner_a, a, rec_a))
+    t2 = threading.Thread(target=worker, args=(owner_b, b, rec_b))
+    t1.start()
+    t2.start()
+    t1.join(timeout=15)
+    t2.join(timeout=15)
+    assert sorted(outcomes) == ["unavailable", "verified"]

@@ -79,7 +79,7 @@ def purge_form_data(*, now: Any = None) -> int:
 def forget_person(user_id: UUID) -> int:
     """Erasure (#191) in one organization: the person's ``personal`` form fields; return how many."""
     from .engine import specification_of
-    from .models import FlowInstance, FlowSubmission
+    from .models import FlowDefinition, FlowInstance, FlowSubmission
 
     changed = 0
     submissions = FlowSubmission.objects.filter(created_by=user_id).select_related("instance__definition")
@@ -89,8 +89,16 @@ def forget_person(user_id: UUID) -> int:
             if row is None:
                 continue
             instance = FlowInstance.objects.select_for_update().get(pk=row.instance_id)
+            definitions = [row.instance.definition]
+            if row.definition_version and row.definition_version != row.instance.definition.version:
+                original = FlowDefinition.objects.filter(key=instance.flow_key, version=row.definition_version).first()
+                if original is not None:
+                    definitions.append(original)
             personal = {
-                name for name, item in specification_of(row.instance.definition).data_fields().items() if item.personal
+                name
+                for definition in definitions
+                for name, item in specification_of(definition).data_fields().items()
+                if item.personal
             }
             names = personal & (set(row.values) | set(row.sensitive_values))
             if not names:

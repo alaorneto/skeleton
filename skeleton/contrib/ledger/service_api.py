@@ -750,6 +750,7 @@ class LedgerService(ServiceAPI):
         Autorização: gestão do livro do lançamento; um lançamento com origem (#545) também pela ação
         da regra no registro de origem, sem ler o livro; ``actor=None`` só em ``system_context``.
         Erros: NotFound; Forbidden; Conflict("already_reversed"); Conflict("period_locked");
+        Conflict("managed_by_title") para lançamentos de reconhecimento ou baixa de título;
         Conflict("idempotency_conflict"); Conflict("stale_revision") com ``expected_revision`` divergente;
         InvalidInput para estornar um estorno.
         Efeitos: grava o estorno selado na transação do chamador.
@@ -1807,6 +1808,8 @@ def _post(function: Any) -> EntryInfo:
         raise Conflict("period_locked") from None
     except posting.AlreadyReversed:
         raise Conflict("already_reversed") from None
+    except posting.ManagedByTitle:
+        raise Conflict("managed_by_title") from None
 
 
 def _entry(actor: Any, entry_id: Any, *, manage: bool = False) -> Entry:
@@ -2072,6 +2075,8 @@ def _title_call(function: Any) -> Any:
         raise Conflict("period_locked") from None
     except posting.AlreadyReversed:
         raise Conflict("already_reversed") from None
+    except posting.ManagedByTitle:
+        raise Conflict("managed_by_title") from None
 
 
 def _title_to_change(actor: Any, title_id: Any) -> Title:

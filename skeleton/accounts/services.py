@@ -1,4 +1,10 @@
-"""Identity lifecycle operations; callers cannot mass-assign identity flags."""
+"""Identity lifecycle operations; callers cannot mass-assign identity flags.
+
+Canonical lock order across identity lifecycle services (never invert):
+    User (platform admins in sysid order when applicable, then target User)
+    -> Organization (in sysid order, matching ``skeleton.assert_user_deactivation``)
+    -> Membership.
+"""
 
 from __future__ import annotations
 
@@ -338,8 +344,8 @@ def bootstrap_identity(
     from skeleton.tenancy.models import Organization
 
     email = normalized_email(email)
-    with system_context(reason="bootstrap:identity", using=using):
-        with transaction.atomic(using=using):
+    with transaction.atomic(using=using):
+        with system_context(reason="bootstrap:identity", using=using):
             user = User.all_objects.using(using).select_for_update().filter(email=email).first()
             if user is not None:
                 from skeleton.accounts.platform import is_platform_admin
@@ -369,15 +375,15 @@ def bootstrap_identity(
                         " identificador."
                     )
                 )
-    if org is None:
-        org = create_organization(owner=user, slug=organization, name=name, using=using)
-    else:
-        from skeleton.access.models import Role
-        from skeleton.access.services import provision_membership
+        if org is None:
+            org = create_organization(owner=user, slug=organization, name=name, using=using)
+        else:
+            from skeleton.access.models import Role
+            from skeleton.access.services import provision_membership
 
-        with system_context(reason="bootstrap:membership", organization_id=org.pk, using=using):
-            role = Role.objects.using(using).get(code="organization_admin")
-            provision_membership(organization=org, user=user, role=role)
+            with system_context(reason="bootstrap:membership", organization_id=org.pk, using=using):
+                role = Role.objects.using(using).get(code="organization_admin")
+                provision_membership(organization=org, user=user, role=role)
     return user, org
 
 
@@ -430,31 +436,34 @@ def deactivate_service_account(*, actor: User, user: User) -> User:
     from skeleton.accounts.models import AccountType, User
     from skeleton.tenancy.models import Membership
 
-    with organization_lock(actor, capability=INTEGRATIONS_MANAGE) as organization:
-        membership = Membership.objects.select_for_update().filter(user_id=user.pk).first()
-        locked = (
-            User.all_objects.select_for_update()
-            .filter(pk=user.pk, account_type=AccountType.SERVICE, service_organization=organization)
-            .first()
-        )
-        if locked is None or membership is None:
-            raise ValidationError({"user": gettext("Conta de serviço indisponível.")})
-        # Webhooks that act as this account stop now, in the same transaction (#313).
-        from skeleton.integrations.webhooks.services import disable_endpoints_of_principal
+    # Canonical lock order (#863): lock target User before Organization to match deactivate_user().
+    with transaction.atomic():
+        locked = User.all_objects.select_for_update().filter(pk=user.pk).first()
+        with organization_lock(actor, capability=INTEGRATIONS_MANAGE) as organization:
+            membership = Membership.objects.select_for_update().filter(user_id=user.pk).first()
+            if (
+                locked is None
+                or locked.account_type != AccountType.SERVICE
+                or locked.service_organization_id != organization.pk
+                or membership is None
+            ):
+                raise ValidationError({"user": gettext("Conta de serviço indisponível.")})
+            # Webhooks that act as this account stop now, in the same transaction (#313).
+            from skeleton.integrations.webhooks.services import disable_endpoints_of_principal
 
-        disable_endpoints_of_principal(locked.pk)
-        revoke_membership_links(membership)
-        if membership.is_active:
-            from skeleton.events.core_events import membership_changed
+            disable_endpoints_of_principal(locked.pk)
+            revoke_membership_links(membership)
+            if membership.is_active:
+                from skeleton.events.core_events import membership_changed
 
-            membership.is_active = False
-            membership.save(update_fields={"is_active"})
-            membership_changed(membership, was_active=True)
-        if locked.is_active:
-            locked.is_active = False
-            locked.auth_version += 1
-            locked.save(update_fields=["is_active", "auth_version"])
-        return locked
+                membership.is_active = False
+                membership.save(update_fields={"is_active"})
+                membership_changed(membership, was_active=True)
+            if locked.is_active:
+                locked.is_active = False
+                locked.auth_version += 1
+                locked.save(update_fields=["is_active", "auth_version"])
+            return locked
 
 
 # Moved to their owning packages (#303); importable from here for one minor version.

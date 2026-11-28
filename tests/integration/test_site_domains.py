@@ -283,3 +283,50 @@ def test_email_domain_admission_is_a_different_proof(scenario):
     record = add(scenario, "mixed.cliente.test")
     dns.records[CHALLENGE_PREFIX + record.domain] = [record.challenge]
     assert verify(scenario, record, dns).status == "pending"
+
+
+def test_concurrent_site_domain_claim_returns_domain_unavailable_without_500(scenario):
+    import threading
+
+    from django.db import connections
+
+    rec_a = add(scenario, "race.cliente.test", scenario.a)
+    rec_b = add(scenario, "race.cliente.test", scenario.b)
+    dns = FakeDNS()
+    dns.records[site_domains.SITE_CHALLENGE_PREFIX + "race.cliente.test"] = [rec_a.challenge, rec_b.challenge]
+    barrier = threading.Barrier(2)
+    outcomes: list[str] = []
+
+    def worker(admin, org, rec) -> None:
+        try:
+            barrier.wait(timeout=5)
+            with acting_as(admin, org) as actor:
+                site_domains.verify_site_domain(actor=actor, domain_id=rec.pk, resolver=dns)
+            outcomes.append("verified")
+        except site_domains.DomainUnavailable:
+            outcomes.append("unavailable")
+        finally:
+            connections.close_all()
+
+    t1 = threading.Thread(target=worker, args=(scenario.admin_a, scenario.a, rec_a))
+    t2 = threading.Thread(target=worker, args=(scenario.admin_b, scenario.b, rec_b))
+    t1.start()
+    t2.start()
+    t1.join(timeout=15)
+    t2.join(timeout=15)
+    assert sorted(outcomes) == ["unavailable", "verified"]
+
+
+def test_verify_and_revoke_invalidate_custom_hosts_cache_immediately(scenario):
+    dns = FakeDNS()
+    record = add(scenario, "cache.cliente.test")
+    dns.publish(record)
+    # Prime cache before verification.
+    assert "cache.cliente.test" not in site_domains.custom_hosts()
+    verified = verify(scenario, record, dns)
+    # Immediately visible in the same process without waiting for TTL.
+    assert site_domains.custom_hosts().get("cache.cliente.test") == scenario.a.pk
+    with acting_as(scenario.admin_a, scenario.a) as actor:
+        site_domains.revoke_site_domain(actor=actor, domain_id=verified.pk, expected_revision=verified.revision)
+    # Immediately gone in the same process without waiting for TTL.
+    assert "cache.cliente.test" not in site_domains.custom_hosts()

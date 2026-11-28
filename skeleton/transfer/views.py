@@ -124,7 +124,9 @@ def import_request(request, organization_id, table_key):
     status = 200
     if request.method == "POST":
         upload = request.FILES.get("file")
-        if upload is None:
+        if getattr(request, "skeleton_upload_exceeded", False):
+            errors, status = [gettext("O arquivo excede o limite permitido.")], 413
+        elif upload is None:
             errors, status = [gettext("Escolha um arquivo CSV.")], 400
         else:
             try:
@@ -177,12 +179,18 @@ def import_confirm(request, organization_id, sysid):
 @require_safe
 def report_download(request, organization_id, sysid):
     from skeleton.common.responses import DetachedFileResponse
+    from skeleton.records.services import record_queryset
 
+    from .exports import exportable_spec
     from .models import TransferJob
 
     transfer = TransferJob.objects.filter(pk=sysid, requester=request.user, expires_at__gt=timezone.now()).first()
     if transfer is None or not transfer.report_key:
         raise Http404
+    try:
+        record_queryset(exportable_spec(transfer.table_key), user=request.user, action="read")
+    except PermissionDenied:
+        raise Http404 from None
     return DetachedFileResponse(
         storage_key=transfer.report_key,
         filename=f"erros-{transfer.filename or 'importacao.csv'}",

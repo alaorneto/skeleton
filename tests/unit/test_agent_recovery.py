@@ -225,9 +225,22 @@ def test_restore_of_verified_backup_resets_schema_then_restores(tmp_path):
     result, path, metadata = backup_with_resource(tmp_path)
     (tmp_path / "media" / "after-backup.txt").write_text("new")
     result.run.calls.clear()
+    seen_scripts = []
+
+    def capture_script(arguments):
+        if Path(str(arguments[0])).name == "pg_restore" and "--file" in arguments:
+            idx = arguments.index("--file")
+            Path(str(arguments[idx + 1])).write_bytes(b"CREATE SCHEMA skeleton;\n")
+        elif Path(str(arguments[0])).name == "psql" and "--file" in arguments:
+            idx = arguments.index("--file")
+            seen_scripts.append(Path(str(arguments[idx + 1])).read_text(encoding="utf-8"))
+
+    result.run.effect = capture_script
     result.restore(path, tmp_path / "previous")
-    assert [Path(call[0]).name for call in result.run.calls] == ["psql", "pg_restore"]
-    assert "DROP SCHEMA IF EXISTS skeleton CASCADE" in result.run.calls[0]
+    assert [Path(call[0]).name for call in result.run.calls] == ["pg_restore", "psql"]
+    assert "--single-transaction" in result.run.calls[1]
+    assert seen_scripts and seen_scripts[0].startswith("DROP SCHEMA IF EXISTS skeleton CASCADE;\n")
+    assert "CREATE SCHEMA skeleton;" in seen_scripts[0]
     assert sorted(path.name for path in (tmp_path / "media").iterdir()) == ["a.txt"]
 
 

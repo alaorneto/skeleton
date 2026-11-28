@@ -23,16 +23,16 @@ from urllib.parse import urlsplit
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.utils import timezone
-from django.utils.translation import gettext, gettext_lazy
+from django.utils.translation import gettext
 
-from .delivery import OPEN_STATES, active_recipient, failed_attempt, finish, open_url, target_readable
+from .delivery import OPEN_STATES, PUSH_JOB, active_recipient, failed_attempt, finish, open_url, target_readable
 
 DEFAULT_ALLOWED_HOSTS = (
     "fcm.googleapis.com",
     "updates.push.services.mozilla.com",
-    gettext_lazy("*.notify.windows.com"),
+    "*.notify.windows.com",
     "web.push.apple.com",
-    gettext_lazy("*.push.apple.com"),
+    "*.push.apple.com",
 )
 RECORD_SIZE = 4096
 TTL_SECONDS = 24 * 3600
@@ -42,6 +42,9 @@ MAX_SUBSCRIPTIONS_PER_USER = 10
 SUCCESS_MARK_INTERVAL = timedelta(days=1)
 JWT_LIFETIME = 12 * 3600
 GONE = (404, 410)
+# Budget per push job: leave room for one outbound request (DNS + total) plus DB commit margin (#901).
+PUSH_DEADLINE_MARGIN_S = 10.0
+PUSH_SEND_RESERVE_S = 25.0
 
 
 def b64url_decode(value: str) -> bytes:
@@ -92,7 +95,10 @@ def validate_subscription(endpoint: Any, p256dh: Any, auth: Any) -> None:
     if not endpoint_allowed(endpoint):
         raise ValidationError({"endpoint": gettext("Serviço de push não permitido.")}, code="push_endpoint_refused")
     try:
-        ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), b64url_decode(p256dh))
+        raw_key = b64url_decode(p256dh)
+        if len(raw_key) != 65 or raw_key[0] != 4:
+            raise ValueError("uncompressed P-256 point required")
+        ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), raw_key)
         secret = b64url_decode(auth)
     except (ValueError, TypeError):
         raise ValidationError({"keys": gettext("Chaves da assinatura inválidas.")}) from None
@@ -287,14 +293,27 @@ def _still_wanted(user: Any, type_code: str) -> bool:
     )
 
 
+def _push_budget_s() -> float:
+    from skeleton.jobs.registry import get_job_type
+
+    try:
+        timeout_s = float(get_job_type(PUSH_JOB).timeout_s)
+    except KeyError:
+        timeout_s = 120.0
+    return max(0.0, timeout_s - PUSH_DEADLINE_MARGIN_S)
+
+
 def send_push(*, delivery_id: str) -> None:
-    """Job handler (system context of the organization); never raises for a push outcome."""
+    """Job handler (system context of the organization); stays within ``timeout_s`` via continuation jobs (#901)."""
     from skeleton.common.db import bound_lock_waits
     from skeleton.common.outbound_http import OutboundRequestFailed, OutboundRequestRefused, request
+    from skeleton.jobs.delivery import enqueue_delivery_attempt
     from skeleton.tenancy.context import current_context
 
     from ..models import NotificationDelivery, WebPushSubscription
 
+    started = time.monotonic()
+    budget = _push_budget_s()
     bound_lock_waits(using=current_context().using)  # A held row fails the job in 5 s, it never hangs it.
     delivery = NotificationDelivery.objects.select_for_update().filter(pk=delivery_id).first()
     if delivery is None or delivery.state not in OPEN_STATES:
@@ -322,13 +341,32 @@ def send_push(*, delivery_id: str) -> None:
     if not subscriptions:
         finish(delivery, "skipped", error_code="no_subscription")
         return
+    already_done = {str(item) for item in (delivery.delivered_subscriptions or ())}
+    pending = [sub for sub in subscriptions if str(sub.pk) not in already_done]
+    if not pending:
+        if delivery.sent_at is not None:
+            finish(delivery, "sent", attempts=delivery.attempts + 1, sent_at=delivery.sent_at, error_code="")
+        else:
+            finish(
+                delivery,
+                "skipped" if not delivery.error_code else "dead",
+                attempts=delivery.attempts + 1,
+                error_code=delivery.error_code or "gone",
+            )
+        return
     payload = payload_for(notification, user.pk)
     sent, retry, error = 0, False, ""
+    has_remaining = False
+    done_now: set[str] = set()
     outcomes: list[tuple[Any, str]] = []  # (subscription pk, "sent" | "gone"), written after every request
-    for subscription in subscriptions:
+    for index, subscription in enumerate(pending):
+        if index > 0 and (budget - (time.monotonic() - started)) < PUSH_SEND_RESERVE_S:
+            has_remaining = True
+            break
         endpoint = subscription.endpoint.reveal()
         if not endpoint_allowed(endpoint):
             outcomes.append((subscription.pk, "gone"))
+            done_now.add(str(subscription.pk))
             continue
         body = encrypt(payload, p256dh=subscription.p256dh.reveal(), auth=subscription.auth_secret.reveal())
         headers = {
@@ -342,6 +380,7 @@ def send_push(*, delivery_id: str) -> None:
             response = request("POST", endpoint, headers=headers, body=body)
         except OutboundRequestRefused as exc:
             error = exc.code
+            done_now.add(str(subscription.pk))
             continue
         except OutboundRequestFailed:
             retry, error = True, "network_error"
@@ -349,11 +388,16 @@ def send_push(*, delivery_id: str) -> None:
         if 200 <= response.status < 300:
             sent += 1
             outcomes.append((subscription.pk, "sent"))
+            done_now.add(str(subscription.pk))
         elif response.status in GONE:
             outcomes.append((subscription.pk, "gone"))  # The browser revoked it: logical delete, never retried.
+            done_now.add(str(subscription.pk))
         else:
             error = f"http_{response.status}"
-            retry = retry or response.status == 429 or response.status >= 500
+            if response.status == 429 or response.status >= 500:
+                retry = True
+            else:
+                done_now.add(str(subscription.pk))
     # Short writes after the last request: each row is re-read under its lock (it may have changed meanwhile).
     for pk, outcome in outcomes:
         current = WebPushSubscription.objects.select_for_update().filter(pk=pk).first()
@@ -367,9 +411,46 @@ def send_push(*, delivery_id: str) -> None:
             if last is None or now - last >= SUCCESS_MARK_INTERVAL:
                 current.last_success_at = now
                 current.save(update_fields={"last_success_at"})
-    if sent:
-        finish(delivery, "sent", attempts=delivery.attempts + 1, sent_at=timezone.now(), error_code="")
-    elif retry:
+    updated_done = sorted(already_done | done_now)
+    sent_at = delivery.sent_at or (timezone.now() if sent else None)
+    if has_remaining and done_now:
+        delivery.delivered_subscriptions = updated_done
+        delivery.sent_at = sent_at
+        if error:
+            delivery.error_code = error[:64]
+        delivery.save(update_fields={"delivered_subscriptions", "sent_at", "error_code"})
+        enqueue_delivery_attempt(
+            PUSH_JOB,
+            delivery,
+            idempotency_key=f"notification-delivery:{delivery.pk}:{delivery.attempts}:batch:{len(updated_done)}",
+            run_after=timezone.now(),
+        )
+        return
+    if retry:
+        delivery.delivered_subscriptions = updated_done
+        delivery.sent_at = sent_at
+        delivery.save(update_fields={"delivered_subscriptions", "sent_at"})
+        from .delivery import MAX_ATTEMPTS
+
+        if delivery.attempts + 1 >= MAX_ATTEMPTS and sent_at is not None:
+            finish(delivery, "sent", attempts=delivery.attempts + 1, sent_at=sent_at, error_code="")
+            return
         failed_attempt(delivery, error)
+        return
+    if sent_at is not None:
+        finish(
+            delivery,
+            "sent",
+            attempts=delivery.attempts + 1,
+            sent_at=sent_at,
+            error_code="",
+            delivered_subscriptions=updated_done,
+        )
     else:
-        finish(delivery, "skipped" if not error else "dead", attempts=delivery.attempts + 1, error_code=error or "gone")
+        finish(
+            delivery,
+            "skipped" if not error else "dead",
+            attempts=delivery.attempts + 1,
+            error_code=error or "gone",
+            delivered_subscriptions=updated_done,
+        )

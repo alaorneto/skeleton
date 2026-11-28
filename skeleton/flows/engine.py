@@ -153,6 +153,7 @@ class Execution:
             step_key=run.step_key if run is not None else "",
             transition_key=transition_key,
             origin=origin,
+            definition_version=self.instance.flow_version,
             values=dict(values),
             sensitive_values=dict(sensitive),
         ).save()
@@ -343,6 +344,12 @@ class Execution:
     def resume_runs(self) -> None:
         """Reschedule whatever the active steps were waiting for (after a pause, a retry or a re-enable)."""
         for run in self.open_runs():
+            if run.status == "waiting" and run.state.get("pending_activation"):
+                # Migrated while suspended (#906): activate the new step only once the instance resumes.
+                step_key = run.step_key
+                self._close(run, "resumed", status="cancelled")
+                self.activate(step_key)
+                continue
             step = self.spec.step(run.step_key)
             behavior = _behaviors.get(step.kind)
             if behavior is not None and run.status == "active":

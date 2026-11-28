@@ -352,6 +352,21 @@ def test_rate_limit_answers_429_without_revealing_the_organization(orgs, monkeyp
         assert response.status_code == 429 and int(response["Retry-After"]) > 0
 
 
+def test_api_join_request_rate_limit_returns_429_json_with_retry_after(orgs, monkeypatch):
+    monkeypatch.setattr(admission, "RATE_LIMIT", 2)
+    person = identity("join-api-rate@example.test")
+    client = login(person)
+    url = reverse("api:me-join-requests")
+    for organization_id in (uuid4(), uuid4()):
+        resp = client.post(url, json.dumps({"organization_id": str(organization_id)}), content_type="application/json")
+        assert resp.status_code == 404
+    limited = client.post(url, json.dumps({"organization_id": str(orgs["a"].pk)}), content_type="application/json")
+    assert limited.status_code == 429
+    assert int(limited["Retry-After"]) > 0
+    assert limited.json()["code"] == "rate_limited"
+    assert isinstance(limited.json()["detail"], str)
+
+
 def test_approval_reactivates_a_previous_membership_and_warns(orgs):
     from skeleton.access import services as access_services
 
@@ -398,3 +413,25 @@ def test_policy_cas_audit_and_neutral_tables(orgs):
         reverse("web:admission", args=[a.pk]), {"join_requests_enabled": "on", "revision": record.revision}
     )
     assert stale.status_code == 409
+
+
+def test_decision_email_without_request_uses_skeleton_public_url(orgs, settings):
+    from django.core import mail
+
+    settings.SKELETON_PUBLIC_URL = "https://public.example.test/"
+    owner, a = orgs["owner_a"], orgs["a"]
+    open_requests(owner, a)
+    approved_user = identity("join-url-approve@example.test")
+    rejected_user = identity("join-url-reject@example.test")
+    req_approve = submit(approved_user, a)
+    req_reject = submit(rejected_user, a)
+
+    mail.outbox.clear()
+    decide(owner, a, req_approve, approve=True)
+    decide(owner, a, req_reject, approve=False)
+    by_recipient = {msg.to[0]: msg.body for msg in mail.outbox}
+    assert (
+        f"https://public.example.test{reverse('web:dashboard', kwargs={'organization_id': a.pk})}"
+        in by_recipient[approved_user.email]
+    )
+    assert f"https://public.example.test{reverse('web:home')}" in by_recipient[rejected_user.email]

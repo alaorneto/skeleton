@@ -52,6 +52,7 @@ def test_cells_are_formatted_for_excel_and_formulas_are_neutralized():
     from decimal import Decimal
 
     assert cell("=SUM(A1:A9)") == "'=SUM(A1:A9)"
+    assert cell("'=texto") == "''=texto" and cell("''=texto") == "'''=texto" and cell("'hello") == "'hello"
     assert cell("+55 11") == "'+55 11" and cell("@cmd") == "'@cmd" and cell("-x") == "'-x"
     assert cell(-5) == "-5" and cell(Decimal("1.50")) == "1.50" and cell(True) == "true" and cell(None) == ""
     assert cell(datetime(2026, 11, 12, 9, 30)) == "2026-11-12T09:30:00"
@@ -60,6 +61,10 @@ def test_cells_are_formatted_for_excel_and_formulas_are_neutralized():
     assert content.decode("utf-8-sig") == 'a;b\r\n"Olá; mundo";\'=1\r\n'
     header, rows = read_csv(content)
     assert header == ["a", "b"] and list(rows) == [["Olá; mundo", "=1"]]
+    # Round-trip preserves user-entered apostrophes before formula characters (#905).
+    for sample in ("'=texto", "''=texto", "'hello", "=1+1", "+55 11", "-x", "@cmd"):
+        _, parsed = read_csv(write_csv(["v"], [[sample]]))
+        assert list(parsed) == [[sample]]
     header, rows = read_csv(b"a,b\n1,2\n")
     assert header == ["a", "b"] and list(rows) == [["1", "2"]]
 
@@ -188,3 +193,40 @@ def test_the_list_page_shows_only_my_transfers(scenario):
     url = reverse("transfer:list", kwargs={"organization_id": scenario.a.pk})
     assert "Baixar CSV" in login(scenario.member).get(url).content.decode()
     assert "Baixar CSV" not in login(scenario.admin_a).get(url).content.decode()
+
+
+@pytest.mark.needs_example_app
+def test_retention_skips_active_transfers_even_when_expired(scenario):
+    from skeleton.transfer.models import TransferJob
+    from skeleton.transfer.retention import clean_transfers
+
+    scenario.create(scenario.a, owner=scenario.member, code="ACT-1", title="Ativo")
+    login(scenario.member).post(export_url(scenario.a))
+    [queued] = transfers(scenario.a)
+    assert queued.state == TransferJob.State.QUEUED
+    with system_context(reason="test:retention-active", organization_id=scenario.a.pk):
+        assert clean_transfers(now=timezone.now() + timedelta(days=30)) == 0
+        TransferJob.objects.filter(pk=queued.pk).update(state=TransferJob.State.RUNNING)
+        assert clean_transfers(now=timezone.now() + timedelta(days=30)) == 0
+    assert len(transfers(scenario.a)) == 1
+
+
+def test_write_csv_stream_streams_without_buffering_all_rows_in_memory():
+    import tracemalloc
+
+    from skeleton.transfer.csvio import write_csv_stream
+
+    def gen():
+        for i in range(4000):
+            yield [f"row-{i}", "x" * 500]
+
+    tracemalloc.start()
+    try:
+        stream, count = write_csv_stream(["id", "payload"], gen())
+        _current, peak = tracemalloc.get_traced_memory()
+        stream.close()
+    finally:
+        tracemalloc.stop()
+    assert count == 4000
+    # 4000 rows * ~510 bytes ~= 2 MiB; spooled at 1 MiB so Python heap peak stays well below full output.
+    assert peak < 2 * 1024 * 1024

@@ -89,9 +89,10 @@ def run_digest(*, window: str | None = None, now: datetime | None = None) -> int
     zones = dict(UserProfile.objects.filter(user_id__in=people).values_list("user_id", "timezone"))
     # A blank profile zone follows the organization, then the instance (#170).
     fallback = organization_preferences()[1] or instance_preferences().timezone
+    from ..fanout import delivery_enabled
     from ..instance_settings import instance_state
 
-    kinds = all_notification_types()
+    kinds = [kind for kind in all_notification_types() if delivery_enabled(kind.code)]
     instance = instance_state()
     created = 0
     for user_id in people:
@@ -141,22 +142,24 @@ def digest_message(delivery: Any, user: Any) -> Any | None:
     from ..models import NotificationRecipient
     from ..preferences import DIGEST_MODES, known_type, own_rows, resolve
     from ..registry import get_notification_type
-    from .delivery import target_readable
+    from .delivery import can_deliver
     from .email import build_message
 
     preferences = own_rows(user)
     instance = instance_state()
     entries = []
-    for row in NotificationRecipient.objects.filter(
-        pk__in=delivery.items, user_id=user.pk, read_at__isnull=True, archived_at__isnull=True
-    ).order_by("-updated_at", "sysid"):
+    for row in (
+        NotificationRecipient.objects.select_related("notification")
+        .filter(pk__in=delivery.items, user_id=user.pk, read_at__isnull=True, archived_at__isnull=True)
+        .order_by("-updated_at", "sysid")
+    ):
         kind = known_type(row.type_code)
         chosen = instance.get(row.type_code)
         channels = chosen.default_channels if chosen else None
         if kind is None or resolve(kind, "email", preferences, channels).mode not in DIGEST_MODES:
             continue
-        if not target_readable(row, user):
-            # Reauthorized at send time, as the immediate email and push are (#276).
+        if not can_deliver(row, user, kind):
+            # Re-check enablement, target readability and kind.authorize at send time (#276, #877).
             continue
         entries.append(
             {

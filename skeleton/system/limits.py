@@ -133,11 +133,14 @@ def limit_status(metric: str, *, organization_id: UUID | None = None) -> LimitSt
 def check_limit(organization_id: UUID | None, metric: str, increment: int = 1) -> None:
     """Refuse ``increment`` more of ``metric`` above the limit with ``QuotaLimitExceeded``.
 
-    Only in the organization's own context: a call for another organization checks nothing,
-    because its rows are not readable here. An increment of zero or less checks nothing.
+    Fails closed with ``MissingTenantContext`` outside the target organization's context.
+    An increment of zero or less checks nothing once the metric and context are validated.
     """
     definition = _metric(metric)
-    if increment <= 0 or organization_id is None or current_context().organization_id != organization_id:
+    active = current_context().organization_id
+    if organization_id is None or active is None or active != organization_id:
+        raise MissingTenantContext("Checking a limit requires the target organization's tenant context.")
+    if increment <= 0:
         return
     limit, _, _, _ = _limit(organization_id, metric)
     if limit is None:

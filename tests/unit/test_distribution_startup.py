@@ -216,18 +216,25 @@ def test_inventory_retained_libraries_are_validated(tmp_path):
                 load_deployment_inventory(path)
 
 
-def test_worker_confirmation_checks_actual_loaded_core_bytes(monkeypatch):
-    import skeleton.deployment
+def test_worker_confirmation_checks_actual_loaded_core_bytes(monkeypatch, tmp_path):
     from skeleton.deployment import DeploymentInventory, confirm_core
 
-    source = Path(skeleton.deployment.__file__)
-    payload = source.read_bytes()
+    core_file = tmp_path / "skeleton" / "deployment.py"
+    core_file.parent.mkdir(parents=True)
+    payload = b"# core module\n"
+    core_file.write_bytes(payload)
     files = {"skeleton/deployment.py": {"sha256": hashlib.sha256(payload).hexdigest(), "size": len(payload)}}
     state = DeploymentInventory(5, {"version": "0.1.0", "digest": "a" * 64, "files": files}, (), (), ())
     monkeypatch.setattr("skeleton.versioning.core_version", lambda: {"version": "0.1.0", "origin": "installed"})
-    assert confirm_core(state)[1] is True
+    assert confirm_core(state, root=tmp_path)[1] is True
+    # Extra .py file dropped under skeleton/ is detected as divergence (#892).
+    extra = tmp_path / "skeleton" / "injected.py"
+    extra.write_bytes(b"x = 1\n")
+    assert confirm_core(state, root=tmp_path)[1] is False
+    extra.unlink()
+    assert confirm_core(state, root=tmp_path)[1] is True
     files["skeleton/deployment.py"]["sha256"] = "0" * 64
-    assert confirm_core(state)[1] is False
+    assert confirm_core(state, root=tmp_path)[1] is False
     files["skeleton/deployment.py"]["sha256"] = hashlib.sha256(payload).hexdigest()
     monkeypatch.setattr("skeleton.versioning.core_version", lambda: {"version": "0.1.0", "origin": "source"})
-    assert confirm_core(state)[1] is False
+    assert confirm_core(state, root=tmp_path)[1] is False

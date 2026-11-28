@@ -100,12 +100,12 @@ Todo CSS personalizado passa pela [barreira do CSS personalizado](appearance.md#
 
 - `<` é proibido **inclusive dentro de comentários**: `/* carregado depois do <style> */` é recusado. Escreva "depois do style da organização".
 - `url(` é proibido em qualquer posição: fontes devem ser declaradas em `fonts` e imagens em `images`, nunca no CSS. Regras `@font-face` com `src: local("Nome")` passam na validação, mas só surtem efeito se a fonte estiver instalada no dispositivo.
-- `@import`, `@charset`, `@namespace`, `expression(`, `javascript:`, `behavior` e `-moz-binding` são recusados, mesmo ofuscados com escapes CSS.
+- `@import`, `@charset`, `@namespace`, `image-set(`, `image(`, `src(`, `expression(`, `javascript:`, `behavior` e `-moz-binding` são recusados, mesmo ofuscados com escapes CSS ou quebras `\r`/`\f`.
 - O limite é de 32 KiB. Em caso de erro, a mensagem aponta a linha exata: `theme.css: Linha 3: o CSS não pode usar url(.`
 
 ## Fontes
 
-O pacote aceita apenas arquivos `.woff2`, até 8 por tema, cada um com até 512 KiB, posicionados diretamente em `fonts/`. Converta arquivos `.ttf` ou `.otf` para `.woff2` com a ferramenta de sua preferência e confirme que a licença permite auto-hospedagem (armazene os arquivos de licença em `LICENSES/`).
+O pacote aceita apenas arquivos `.woff2` (com cabeçalho WOFF2 de 48 bytes validado: assinatura `wOF2`, `flavor`, tamanho exato, `numTables > 0` e offsets), até 8 por tema, cada um com até 512 KiB, posicionados diretamente em `fonts/`. Converta arquivos `.ttf` ou `.otf` para `.woff2` com a ferramenta de sua preferência e confirme que a licença permite auto-hospedagem (armazene os arquivos de licença em `LICENSES/`).
 
 Fontes variáveis declaram a faixa de pesos (`"weight": "100 900"`); fontes estáticas declaram um peso por arquivo (`"400"`, `"600"`). O núcleo gera automaticamente o `@font-face` (com `font-display: swap`) apontando para `/brand/fonts/<arquivo>`, mantendo a IBM Plex Sans do núcleo como fallback na pilha tipográfica.
 

@@ -254,7 +254,7 @@ def migration_archive_configs(inventory):
     return configs, modules
 
 
-def confirm_core(inventory):
+def confirm_core(inventory, *, root=None):
     """Prove the loaded release's bytes and origin, not an inventory claim."""
     from skeleton.versioning import core_version
 
@@ -272,15 +272,32 @@ def confirm_core(inventory):
     ):
         return actual, False
     import hashlib
+    import logging
+    import os
 
-    root = Path(__file__).resolve().parent.parent
+    base = Path(root) if root is not None else Path(__file__).resolve().parent.parent
     try:
         for name, info in files.items():
-            path = root / name
+            path = base / name
             if not path.is_file() or path.is_symlink() or path.stat().st_size != info["size"]:
                 return actual, False
             if hashlib.sha256(path.read_bytes()).hexdigest() != info["sha256"]:
                 return actual, False
+        core_dir = base / "skeleton"
+        listed_py = {name for name in files if name.endswith(".py")}
+        found_py = set()
+        for current, dirs, filenames in os.walk(core_dir, followlinks=False):
+            dirs[:] = [d for d in dirs if d != "__pycache__"]
+            for filename in filenames:
+                if filename.endswith(".py"):
+                    found_py.add(Path(current, filename).relative_to(base).as_posix())
+        extra = sorted(found_py - listed_py)
+        if extra:
+            logging.getLogger("skeleton.security").warning(
+                "deployment.core_extra_files",
+                extra={"event": "deployment.core_extra_files", "extra_count": len(extra)},
+            )
+            return actual, False
     except OSError:
         return actual, False
     return actual, True

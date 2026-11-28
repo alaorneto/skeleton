@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from packaging.utils import InvalidWheelFilename, canonicalize_name, parse_wheel_filename
-from packaging.version import Version
+from packaging.version import InvalidVersion, Version
 
 from . import limits, zipio
 from .archive import _signature, inspect_package, validate_package
@@ -221,6 +221,63 @@ def validate_release_manifest(value):
     return value
 
 
+def _parse_lock_hashes(text):
+    """Parse pip hash-locked requirements into ``{(canonical_name, normalized_version): {sha256, ...}}`` (#892)."""
+    logical_lines = []
+    current = ""
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            if current and not current.endswith("\\"):
+                logical_lines.append(current)
+                current = ""
+            continue
+        if current:
+            current = current[:-1].rstrip() + " " + stripped
+        else:
+            current = stripped
+        if not current.endswith("\\"):
+            logical_lines.append(current)
+            current = ""
+    if current:
+        logical_lines.append(current.rstrip("\\").strip())
+
+    pinned = {}
+    for line in logical_lines:
+        # Strip inline comments (" # ...") outside tokens.
+        code_part = line.split(" #", 1)[0].strip()
+        if not code_part or code_part.startswith("-"):
+            continue
+        tokens = code_part.split()
+        head = tokens[0].split(";", 1)[0].strip()
+        if "==" not in head:
+            continue
+        raw_name, raw_ver = head.split("==", 1)
+        try:
+            key = (canonicalize_name(raw_name.split("[", 1)[0]), str(Version(raw_ver)))
+        except InvalidVersion:
+            continue
+        line_hashes = set()
+        index = 1
+        while index < len(tokens):
+            part = tokens[index]
+            if part.startswith("--hash=sha256:"):
+                digest = part[len("--hash=sha256:") :]
+                if limits.SHA256.fullmatch(digest):
+                    line_hashes.add(digest)
+            elif part == "--hash" and index + 1 < len(tokens):
+                nxt = tokens[index + 1]
+                if nxt.startswith("sha256:"):
+                    digest = nxt[len("sha256:") :]
+                    if limits.SHA256.fullmatch(digest):
+                        line_hashes.add(digest)
+                index += 1
+            index += 1
+        if line_hashes:
+            pinned.setdefault(key, set()).update(line_hashes)
+    return pinned
+
+
 def _check_locks(manifest, contents):
     hashes = {item["path"]: item["sha256"] for item in manifest["files"]}
     for target in manifest["targets"]:
@@ -228,8 +285,11 @@ def _check_locks(manifest, contents):
             text = contents[target["lock"]].decode("utf-8")
         except UnicodeError as exc:
             raise PackageError("Release lock must be UTF-8 text.") from exc
-        if any(f"--hash=sha256:{hashes[wheel]}" not in text for wheel in target["wheels"]):
-            _fail("Release target wheel is not pinned by its lock.")
+        pinned = _parse_lock_hashes(text)
+        for wheel in target["wheels"]:
+            name, version = _wheel_name(wheel)
+            if hashes[wheel] not in pinned.get((name, str(version)), ()):
+                _fail("Release target wheel is not pinned by its lock.")
 
 
 def _embedded_core(manifest, data, trust_store):

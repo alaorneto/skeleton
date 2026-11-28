@@ -2,10 +2,12 @@
 
 An app may import from another app only the ``service_api`` module that app declares, and only
 when the manifest lists that app in ``dependencies``. From the core it may import only the public
-surfaces of the specification. The analysis parses source with ``ast``; it never imports app code,
-so the system check (E019/W019) and ``package doctor`` share it. Dynamic imports (``importlib``,
-``__import__``), attribute access after ``import skeleton.x as m`` and ``import *`` are outside
-its reach and remain a code-review concern.
+surfaces of the specification (and ``skeleton.testing`` only inside test modules). The analysis
+parses source with ``ast``; it never imports app code, so the system check (E019/W019) and
+``package doctor`` share it. It also resolves module-level aliases + attribute access, forbids
+``from skeleton... import *``, catches keyword/chained ``get_model``/``get_app_config`` lookups,
+anchors ``migrations/`` and ``management/commands/`` to the app root and refuses symlinked sources.
+Dynamic imports by string (``importlib``, ``__import__``) remain a code-review concern.
 """
 
 import ast
@@ -15,7 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 # Public core surfaces an app may import (docs/service-api.md, "Superfícies públicas do núcleo").
-PUBLIC_CORE_PACKAGES = ("skeleton.service_api", "skeleton.testing")
+PUBLIC_CORE_PACKAGES = ("skeleton.service_api",)
+TESTING_CORE_PACKAGE = "skeleton.testing"
 # The closed list of public names of each public core module (#300). None marks a module the
 # specification publishes as a set of builders (schema, flow steps): any public name of it.
 PUBLIC_CORE_NAMES: dict[str, frozenset[str] | None] = {
@@ -39,7 +42,9 @@ PUBLIC_CORE_NAMES: dict[str, frozenset[str] | None] = {
         }
     ),
     "skeleton.records.sealing": frozenset({"seal_record", "seal_payload", "verify_seal"}),
-    "skeleton.common.migration_operations": frozenset({"InstallRecordInfrastructure", "InstallSearchIndex"}),
+    "skeleton.common.migration_operations": frozenset(
+        {"InstallRecordInfrastructure", "InstallSearchIndex", "UpgradeRecordGuards"}
+    ),
     "skeleton.system.app_registry": frozenset({"AppManifest", "register_app"}),
     "skeleton.system.registry": frozenset(
         {"TableSpec", "register", "AttachmentPolicy", "CommentPolicy", "GlobalSearchPolicy", "SealPolicy"}
@@ -102,7 +107,8 @@ class Provider:
 
 @dataclass(frozen=True, slots=True)
 class Violation:
-    """``code`` is ``internal_import``, ``undeclared_dependency``, ``core_import``, ``command_only_import``
+    """``code`` is ``internal_import``, ``undeclared_dependency``, ``core_import``,
+    ``command_only_import``, ``testing_import``, ``wildcard_import``, ``symlink_source``
     or ``unreadable_source``."""
 
     code: str
@@ -156,34 +162,142 @@ def imported_modules(tree: ast.AST, module: str, *, is_package: bool = False) ->
                 yield node.lineno, target, target if alias.name == "*" else f"{target}.{alias.name}"
 
 
-def _is_public_core(module: str, candidate: str) -> bool:
+def _is_public_core(module: str, candidate: str, *, allow_testing: bool = False) -> bool:
+    packages = (*PUBLIC_CORE_PACKAGES, TESTING_CORE_PACKAGE) if allow_testing else PUBLIC_CORE_PACKAGES
     for name in (candidate, module):
-        if name in PUBLIC_CORE_MODULES or any(_within(name, package) for package in PUBLIC_CORE_PACKAGES):
+        if name in PUBLIC_CORE_MODULES or any(_within(name, package) for package in packages):
             return True
     return False
 
 
+def _core_label_arg(node: ast.Call) -> str | None:
+    """Return a literal ``sk_*`` app label passed positionally or via ``app_label=...``."""
+    candidate = None
+    if node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+        candidate = node.args[0].value
+    else:
+        for keyword in node.keywords:
+            if (
+                keyword.arg == "app_label"
+                and isinstance(keyword.value, ast.Constant)
+                and isinstance(keyword.value.value, str)
+            ):
+                candidate = keyword.value.value
+                break
+    if candidate is not None and candidate.split(".")[0].startswith("sk_"):
+        return candidate
+    return None
+
+
 def core_model_lookups(tree: ast.AST) -> Iterator[tuple[int, str]]:
-    """(line, label) of every ``<anything>.get_model("sk_...", ...)`` call with a literal core label (#300)."""
+    """(line, label) of every ``get_model`` / ``get_app_config`` call targeting a literal core label (#300, #893)."""
     for node in ast.walk(tree):
-        if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "get_model"
-            and node.args
-            and isinstance(node.args[0], ast.Constant)
-            and isinstance(node.args[0].value, str)
-            and node.args[0].value.split(".")[0].startswith("sk_")
-        ):
-            yield node.lineno, node.args[0].value
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            if node.func.attr in ("get_model", "get_app_config"):
+                label = _core_label_arg(node)
+                if label is not None:
+                    yield node.lineno, label
 
 
-def _core_name_violation(module: str, candidate: str) -> tuple[str, str, Provider | None] | None:
-    """The name rules of a core import (#300): private names and names outside the closed list."""
+def wildcard_core_imports(tree: ast.AST, module: str, *, is_package: bool = False) -> Iterator[tuple[int, str]]:
+    """(line, target) for every ``from skeleton... import *`` (#893)."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and any(alias.name == "*" for alias in node.names):
+            target = node.module if node.level == 0 else _resolve_relative(node, module, is_package)
+            if target is not None and _within(target, "skeleton"):
+                yield node.lineno, target
+
+
+def _attribute_chain(node: ast.Attribute) -> tuple[str, list[str]] | None:
+    parts: list[str] = []
+    current: ast.AST = node
+    while isinstance(current, ast.Attribute):
+        parts.append(current.attr)
+        current = current.value
+    if not isinstance(current, ast.Name):
+        return None
+    parts.reverse()
+    return current.id, parts
+
+
+def imported_attribute_references(
+    tree: ast.AST, module: str, *, is_package: bool = False
+) -> Iterator[tuple[int, str, str]]:
+    """Resolve module-level import aliases followed by attribute access (e.g. ``ctx.system_context``) (#893)."""
+    aliases: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.asname:
+                    aliases[alias.asname] = alias.name
+                else:
+                    aliases[alias.name.split(".", 1)[0]] = alias.name.split(".", 1)[0]
+        elif isinstance(node, ast.ImportFrom):
+            target = node.module if node.level == 0 else _resolve_relative(node, module, is_package)
+            if target is None or target in PUBLIC_CORE_MODULES:
+                continue
+            for alias in node.names:
+                if alias.name == "*":
+                    continue
+                if _within(target, "skeleton.service_api") and alias.name[:1].isupper():
+                    continue
+                bound = alias.asname or alias.name
+                aliases[bound] = f"{target}.{alias.name}"
+    if not aliases:
+        return
+
+    # Visit only outermost attribute chains so ``a.b.c`` is resolved once from its root name.
+    inner_nodes: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Attribute):
+            inner_nodes.add(id(node.value))
+
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Attribute) or id(node) in inner_nodes:
+            continue
+        chain = _attribute_chain(node)
+        if chain is None:
+            continue
+        root_name, attrs = chain
+        base = aliases.get(root_name)
+        if base is None:
+            continue
+        # Walk prefixes: stop at the first concrete public module and inspect its next attribute as symbol.
+        current = base
+        resolved = False
+        for index, attr in enumerate(attrs):
+            if current in PUBLIC_CORE_MODULES:
+                yield node.lineno, current, f"{current}.{attr}"
+                resolved = True
+                break
+            nxt = f"{current}.{attr}"
+            if nxt in PUBLIC_CORE_MODULES:
+                if index + 1 < len(attrs):
+                    yield node.lineno, nxt, f"{nxt}.{attrs[index + 1]}"
+                else:
+                    yield node.lineno, current, nxt
+                resolved = True
+                break
+            current = nxt
+        if not resolved and _within(base, "skeleton"):
+            parent = ".".join([base, *attrs[:-1]])
+            yield node.lineno, parent, current
+
+
+def _core_name_violation(
+    module: str, candidate: str, *, allow_testing: bool = False
+) -> tuple[str, str, Provider | None] | None:
+    """The name rules of a core import (#300, #893): testing boundary, private names and closed list."""
+    if not allow_testing and (_within(module, TESTING_CORE_PACKAGE) or _within(candidate, TESTING_CORE_PACKAGE)):
+        return (
+            "testing_import",
+            f"{candidate} belongs to skeleton.testing; import it only inside tests/ or testing/ of the app.",
+            None,
+        )
     name = candidate[len(module) + 1 :] if candidate.startswith(module + ".") else ""
     if any(part.startswith("_") and not part.startswith("__") for part in candidate.split(".")):
         return ("core_import", f"{candidate} is private to the core; private names are not a contract.", None)
-    if _is_public_core(module, candidate):
+    if _is_public_core(module, candidate, allow_testing=allow_testing):
         allowed = PUBLIC_CORE_NAMES.get(module)
         if allowed is not None and name and name not in allowed:
             return (
@@ -206,6 +320,7 @@ def classify_import(
     own_packages: Iterable[str],
     providers: Iterable[Provider],
     dependencies: Iterable[str],
+    allow_testing: bool = False,
 ) -> tuple[str, str, Provider | None] | None:
     """(code, message, provider) when one import crosses the boundary, else None."""
     own = tuple(own_packages)
@@ -247,7 +362,7 @@ def classify_import(
             )
         return None
     if _within(module, "skeleton"):
-        return _core_name_violation(module, candidate)
+        return _core_name_violation(module, candidate, allow_testing=allow_testing)
     if parts[0] == "applications" and len(parts) > 1:
         # An app this analysis does not know (package doctor without inventory): the conventional
         # applications.<package>.service_api is the only module it could publish.
@@ -262,20 +377,54 @@ def classify_import(
 
 
 def in_management_command(relative: Path) -> bool:
-    """Whether ``relative`` (to the app root) is a module under ``management/commands/``."""
-    parts = relative.parts[:-1]
-    return any(parts[index : index + 2] == COMMAND_DIRECTORY for index in range(len(parts) - 1))
+    """Whether ``relative`` is directly under the app root's ``management/commands/`` (#893)."""
+    return relative.parts[:2] == COMMAND_DIRECTORY and len(relative.parts) >= 3
+
+
+def in_migrations(relative: Path) -> bool:
+    """Whether ``relative`` is directly under the app root's ``migrations/`` (#893)."""
+    return len(relative.parts) >= 2 and relative.parts[0] == "migrations"
+
+
+def in_test_code(relative: Path) -> bool:
+    """Whether ``relative`` is a test module of the app (``tests/``, ``testing/``, ``testing.py`` or ``test_*.py``)."""
+    return (
+        relative.parts[0] in ("tests", "testing")
+        or relative.parts == ("testing.py",)
+        or relative.name.startswith("test_")
+    )
 
 
 def iter_sources(root: Path) -> Iterator[Path]:
     """Python sources of an app root in a stable order, without following links."""
     for current, directories, filenames in os.walk(root, followlinks=False):
         directories[:] = sorted(
-            name for name in directories if name not in SKIPPED_DIRECTORIES and not name.startswith(".")
+            name
+            for name in directories
+            if name not in SKIPPED_DIRECTORIES and not name.startswith(".") and not (Path(current) / name).is_symlink()
         )
         for name in sorted(filenames):
             path = Path(current) / name
             if name.endswith(".py") and not path.is_symlink():
+                yield path
+
+
+def _iter_symlinks(root: Path) -> Iterator[Path]:
+    """Python files or directories under ``root`` that are symlinks (forbidden in apps, #893)."""
+    for current, directories, filenames in os.walk(root, followlinks=False):
+        kept = []
+        for name in sorted(directories):
+            if name in SKIPPED_DIRECTORIES or name.startswith("."):
+                continue
+            path = Path(current) / name
+            if path.is_symlink():
+                yield path
+            else:
+                kept.append(name)
+        directories[:] = kept
+        for name in sorted(filenames):
+            path = Path(current) / name
+            if name.endswith(".py") and path.is_symlink():
                 yield path
 
 
@@ -290,13 +439,18 @@ def scan_application(
     """Every boundary violation in the sources under root, whose import name is package.
 
     aliases are other names of the same package (``applications.<package_name>`` for an app
-    loaded from another location). Unparsable files are reported, never skipped silently.
+    loaded from another location). Unparsable files and symlinks are reported, never skipped silently.
     """
     root = Path(root).resolve()
     own = (package, *aliases)
     provider_list = [item for item in providers if not any(_within(name, p) for name in item.packages for p in own)]
     declared = tuple(dependencies)
     violations: list[Violation] = []
+    for link in _iter_symlinks(root):
+        display = link.relative_to(root).as_posix()
+        violations.append(
+            Violation("symlink_source", display, 0, "", "Symbolic links are forbidden inside app packages.")
+        )
     for path in iter_sources(root):
         relative = path.relative_to(root)
         display = relative.as_posix()
@@ -310,9 +464,34 @@ def scan_application(
             )
             continue
         module, is_package = _module_name(relative, package)
-        for line, imported, candidate in imported_modules(tree, module, is_package=is_package):
+        allow_testing = in_test_code(relative)
+        for line, target in wildcard_core_imports(tree, module, is_package=is_package):
+            violations.append(
+                Violation(
+                    "wildcard_import",
+                    display,
+                    line,
+                    target,
+                    f"Wildcard import from {target} is forbidden; import explicit public names.",
+                )
+            )
+        seen_checks: set[tuple[int, str, str]] = set()
+        refs = [
+            *imported_modules(tree, module, is_package=is_package),
+            *imported_attribute_references(tree, module, is_package=is_package),
+        ]
+        for line, imported, candidate in refs:
+            key = (line, imported, candidate)
+            if key in seen_checks:
+                continue
+            seen_checks.add(key)
             result = classify_import(
-                imported, candidate, own_packages=own, providers=provider_list, dependencies=declared
+                imported,
+                candidate,
+                own_packages=own,
+                providers=provider_list,
+                dependencies=declared,
+                allow_testing=allow_testing,
             )
             if result is not None:
                 code, message, provider = result
@@ -329,7 +508,7 @@ def scan_application(
                         f"{candidate} opens a system context: import it only in management/commands/ of the app.",
                     )
                 )
-        if "migrations" not in relative.parts:  # Historical models are mandatory in migrations.
+        if not in_migrations(relative):  # Historical models are mandatory only in root migrations/.
             for line, label in core_model_lookups(tree):
                 violations.append(
                     Violation(
@@ -337,7 +516,7 @@ def scan_application(
                         display,
                         line,
                         f"get_model({label!r})",
-                        "apps.get_model reaches a core model; use skeleton.service_api instead.",
+                        "apps.get_model/get_app_config reaches a core model; use skeleton.service_api instead.",
                     )
                 )
     return violations

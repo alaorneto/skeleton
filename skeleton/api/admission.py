@@ -107,7 +107,7 @@ class MyJoinRequestsAPI(SessionAPI):
                 )
         except admission.JoinRateLimited as limited:
             error = BoundaryError("rate_limited", "Muitas solicitações. Tente de novo mais tarde.", 429)
-            response = Response({"code": error.code, "detail": error.detail}, status=429)
+            response = Response(error.detail, status=error.status_code)
             response["Retry-After"] = str(limited.retry_after)
             return response
         except admission.JoinUnavailable:

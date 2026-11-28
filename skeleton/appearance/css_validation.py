@@ -21,7 +21,15 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-__all__ = ["FORBIDDEN", "MAX_BYTES", "CssProblem", "css_problem", "normalized", "validate_custom_css"]
+__all__ = [
+    "FORBIDDEN",
+    "MAX_BYTES",
+    "CssProblem",
+    "css_problem",
+    "normalize_newlines",
+    "normalized",
+    "validate_custom_css",
+]
 
 MAX_BYTES = 32 * 1024
 FORBIDDEN = (
@@ -121,13 +129,18 @@ def _decode(match: re.Match[str]) -> str:
     return match.group(2)
 
 
+def normalize_newlines(text: str) -> str:
+    """CSS Syntax Level 3 input preprocessing: ``\\r\\n``, ``\\r`` and ``\\f`` become ``\\n`` (#897)."""
+    return text.replace("\r\n", "\n").replace("\r", "\n").replace("\f", "\n")
+
+
 def normalized(text: str) -> str:
     """The form the forbidden list is checked against: comments blanked, escapes decoded, lowercase.
 
     Comments are blanked by the same scanner that knows strings, so a ``/*`` inside a string
     never hides what follows it. Raises ``ValueError`` for malformed text.
     """
-    return _ESCAPE.sub(_decode, _scan(text)).lower()
+    return _ESCAPE.sub(_decode, _scan(normalize_newlines(text))).lower()
 
 
 def _forbidden(form: str) -> CssProblem | None:
@@ -152,7 +165,7 @@ def css_problem(text: Any) -> CssProblem | None:
     """The first rule the free CSS breaks, or ``None``; never imports Django."""
     if not isinstance(text, str):
         return CssProblem("not_text", 0)
-    text = text.replace("\r\n", "\n")
+    text = normalize_newlines(text)
     if len(text.encode("utf-8")) > MAX_BYTES:
         return CssProblem("too_large", 0)
     marks = [found for found in (text.find("\x00"), text.find("<")) if found >= 0]
@@ -192,11 +205,11 @@ def css_problem_message(problem: CssProblem) -> str:
 
 
 def validate_custom_css(text: Any) -> str:
-    """The original text (``\\r\\n`` → ``\\n``) or ``ValidationError({"custom_css": [...]})``."""
+    """The original text (``\\r\\n``, ``\\r``, ``\\f`` → ``\\n``) or ``ValidationError({"custom_css": [...]})``."""
     from django.core.exceptions import ValidationError
 
     problem = css_problem(text)
     if problem is not None:
         raise ValidationError({"custom_css": [_message(problem)]})
-    text = text.replace("\r\n", "\n")
+    text = normalize_newlines(text)
     return text if text.strip() else ""

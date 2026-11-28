@@ -23,7 +23,6 @@ the billing's entry point for apps and refuses a code that is already a usage me
 
 from __future__ import annotations
 
-import math
 from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from typing import Any
@@ -176,7 +175,7 @@ def storage_overage_charge(subscription: Any, period_start: datetime, period_end
     excess = peak_usage(period_start, period_end) - allowance
     if excess <= 0:
         return 0, unit_amount, 0
-    blocks = math.ceil(excess / unit_bytes)
+    blocks = -(-excess // unit_bytes)
     return blocks, unit_amount, blocks * unit_amount
 
 

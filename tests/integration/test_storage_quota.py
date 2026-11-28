@@ -139,3 +139,31 @@ def test_platform_override_wins_over_the_default(scenario):
     )
     assert fresh.status_code == 302 and not StorageQuota.objects.filter(quota_organization=scenario.a).exists()
     assert upload(member, url(scenario.a, note)).status_code == 409
+
+
+def test_quota_service_requires_platform_actor(scenario):
+    from uuid import uuid4
+
+    from django.core.exceptions import PermissionDenied
+    from django.db import transaction
+
+    from skeleton.accounts.services import bootstrap_identity
+    from skeleton.files.quota import clear_quota, set_quota
+    from skeleton.tenancy.context import request_context
+
+    platform, _ = bootstrap_identity(
+        email="root-quota-svc@example.test",
+        organization="quota-svc-platform",
+        name="Quota svc",
+        password=FIXTURE_PASSWORD,
+    )
+    with request_context(actor=scenario.member, request_id=uuid4(), source="test:quota-member"):
+        with pytest.raises(PermissionDenied):
+            set_quota(scenario.a, actor=scenario.member, quota_bytes=1024, expected_revision=None)
+        with pytest.raises(PermissionDenied):
+            set_quota(scenario.a, actor=None, quota_bytes=1024, expected_revision=None)
+    with request_context(actor=platform, request_id=uuid4(), source="test:quota-admin"), transaction.atomic():
+        row = set_quota(scenario.a, actor=platform, quota_bytes=2048, expected_revision=None)
+        assert row.quota_bytes == 2048
+        clear_quota(scenario.a, actor=platform, expected_revision=row.revision)
+    assert not StorageQuota.objects.filter(quota_organization=scenario.a).exists()

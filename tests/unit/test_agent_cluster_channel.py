@@ -238,6 +238,167 @@ def test_without_the_ca_certificate_or_the_secret_the_listener_refuses(pair, pki
         follower.request("GET", "/v1/health", url=url)
 
 
+def test_cert_node_binding_replay_protection_and_stale_epoch(pair):
+    _, primary, _, follower = pair
+    url = follower._primary_url()
+    target = urlsplit(url)
+
+    # Certificate belongs to node-b, but header claims node-a -> 403 forbidden.
+    spoof_header = sign(SECRET, method="GET", path="/v1/health", node_id="node-a", epoch=3, body=b"")
+    conn = http.client.HTTPSConnection(
+        target.hostname or "", target.port or 443, context=cluster_channel.client_context(follower.cluster), timeout=10
+    )
+    try:
+        conn.request("GET", "/v1/health", headers={cluster_channel.HEADER: spoof_header})
+        resp = conn.getresponse()
+        assert resp.status == 403 and json.loads(resp.read())["error"] == "forbidden"
+    finally:
+        conn.close()
+
+    # Replaying the exact same POST header (same nonce) within the window is rejected with 401 replay_detected.
+    body = b"hello-upload"
+    fixed_header = sign(SECRET, method="POST", path="/v1/uploads", node_id="node-b", epoch=3, body=body, nonce="a" * 32)
+    statuses = []
+    for _ in range(2):
+        conn = http.client.HTTPSConnection(
+            target.hostname or "",
+            target.port or 443,
+            context=cluster_channel.client_context(follower.cluster),
+            timeout=10,
+        )
+        try:
+            conn.request(
+                "POST",
+                "/v1/uploads",
+                body=body,
+                headers={
+                    cluster_channel.HEADER: fixed_header,
+                    "Content-Length": str(len(body)),
+                    "Content-Type": "application/octet-stream",
+                },
+            )
+            resp = conn.getresponse()
+            statuses.append((resp.status, json.loads(resp.read())))
+        finally:
+            conn.close()
+    assert statuses[0][0] == 200
+    assert statuses[1][0] == 401 and statuses[1][1]["error"] == "replay_detected"
+
+    # Stale non-zero epoch on a primary route is rejected with 409 stale_epoch.
+    stale_header = sign(SECRET, method="POST", path="/v1/uploads", node_id="node-b", epoch=2, body=body)
+    conn = http.client.HTTPSConnection(
+        target.hostname or "", target.port or 443, context=cluster_channel.client_context(follower.cluster), timeout=10
+    )
+    try:
+        conn.request(
+            "POST",
+            "/v1/uploads",
+            body=body,
+            headers={
+                cluster_channel.HEADER: stale_header,
+                "Content-Length": str(len(body)),
+                "Content-Type": "application/octet-stream",
+            },
+        )
+        resp = conn.getresponse()
+        assert resp.status == 409 and json.loads(resp.read())["error"] == "stale_epoch"
+    finally:
+        conn.close()
+
+
+def test_release_tar_rejects_root_and_outside_venv_symlinks_and_allows_internal_venv_symlinks(tmp_path):
+    import io
+    import tarfile
+
+    from deployment_agent import rollout
+
+    def build_tar(entries):
+        archive = tmp_path / f"rel-{os.urandom(4).hex()}.tar"
+        with tarfile.open(archive, "w") as tar:
+            for name, kind, payload in entries:
+                info = tarfile.TarInfo(name)
+                if kind == "dir":
+                    info.type = tarfile.DIRTYPE
+                    tar.addfile(info)
+                elif kind == "file":
+                    info.type = tarfile.REGTYPE
+                    info.size = len(payload)
+                    tar.addfile(info, io.BytesIO(payload))
+                elif kind == "sym":
+                    info.type = tarfile.SYMTYPE
+                    info.linkname = payload
+                    tar.addfile(info)
+        return archive
+
+    # Symlink at release root -> refused.
+    root_sym = build_tar([("rel-1", "sym", "/tmp/target")])
+    with tarfile.open(root_sym) as tar, pytest.raises(AgentError, match="unsafe_release_archive"):
+        rollout._safe_members(tar, "rel-1")
+
+    # Symlink outside .venv/ -> refused.
+    outside_venv = build_tar([("rel-1", "dir", None), ("rel-1/manage.py", "sym", "other.py")])
+    with tarfile.open(outside_venv) as tar, pytest.raises(AgentError, match="unsafe_release_archive"):
+        rollout._safe_members(tar, "rel-1")
+
+    # Symlink inside .venv/ escaping release tree -> refused.
+    escaping_venv = build_tar(
+        [("rel-1", "dir", None), ("rel-1/.venv", "dir", None), ("rel-1/.venv/python", "sym", "../../etc/passwd")]
+    )
+    with tarfile.open(escaping_venv) as tar, pytest.raises(AgentError, match="unsafe_release_archive"):
+        rollout._safe_members(tar, "rel-1")
+
+    # Symlink inside .venv/ staying within release tree -> accepted.
+    safe_venv = build_tar(
+        [
+            ("rel-1", "dir", None),
+            ("rel-1/.venv", "dir", None),
+            ("rel-1/.venv/bin", "dir", None),
+            ("rel-1/.venv/bin/python3", "file", b"bin"),
+            ("rel-1/.venv/bin/python", "sym", "python3"),
+        ]
+    )
+    with tarfile.open(safe_venv) as tar:
+        members = rollout._safe_members(tar, "rel-1")
+    assert len(members) == 5
+
+    # Absolute symlink for .venv/bin/python* pointing to the node's Python dir -> separated & accepted (#919).
+    from pathlib import PurePosixPath
+
+    allowed_dirs = {PurePosixPath("/usr/local/bin")}
+    venv_interp = build_tar(
+        [
+            ("rel-1", "dir", None),
+            ("rel-1/.venv", "dir", None),
+            ("rel-1/.venv/bin", "dir", None),
+            ("rel-1/.venv/bin/python3.14", "sym", "/usr/local/bin/python3.14"),
+            ("rel-1/.venv/bin/python", "sym", "python3.14"),
+        ]
+    )
+    with tarfile.open(venv_interp) as tar:
+        extractable, interp_links = rollout._partition_safe_members(tar, "rel-1", allowed_python_dirs=allowed_dirs)
+    assert len(extractable) == 4
+    assert [m.name for m in interp_links] == ["rel-1/.venv/bin/python3.14"]
+
+    # Absolute symlink in .venv/bin/ pointing outside allowed Python dirs or to non-python binary -> refused.
+    for bad_name, bad_target in (
+        ("rel-1/.venv/bin/python3", "/etc/passwd"),
+        ("rel-1/.venv/bin/python3", "/tmp/python3"),
+        ("rel-1/.venv/bin/evil", "/usr/local/bin/python3.14"),
+        ("rel-1/.venv/lib/python3", "/usr/local/bin/python3.14"),
+    ):
+        bad_tar = build_tar(
+            [
+                ("rel-1", "dir", None),
+                ("rel-1/.venv", "dir", None),
+                ("rel-1/.venv/bin", "dir", None),
+                ("rel-1/.venv/lib", "dir", None),
+                (bad_name, "sym", bad_target),
+            ]
+        )
+        with tarfile.open(bad_tar) as tar, pytest.raises(AgentError, match="unsafe_release_archive"):
+            rollout._partition_safe_members(tar, "rel-1", allowed_python_dirs=allowed_dirs)
+
+
 def test_a_follower_without_a_primary_answers_no_primary(tmp_path, pki, monkeypatch):
     monkeypatch.setattr(cluster_channel, "read_secret", lambda path: Path(path).read_bytes())
     service = Service(tmp_path, node="node-b", pki=pki, primary=False)

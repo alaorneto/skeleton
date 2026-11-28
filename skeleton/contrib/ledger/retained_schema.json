@@ -2,8 +2,8 @@
  "app_label": "skeleton_ledger",
  "format": 1,
  "impact": {
-  "organizations": 2,
-  "records": 60,
+  "organizations": 0,
+  "records": 0,
   "references": []
  },
  "tables": [
@@ -241,6 +241,7 @@
       "type": "BooleanField"
      }
     ],
+    "guard_version": 2,
     "immutable_fields": [
      "book_id",
      "code",
@@ -438,6 +439,7 @@
       "type": "UUIDField"
      }
     ],
+    "guard_version": 2,
     "immutable_fields": [
      "book_id",
      "key"
@@ -697,6 +699,7 @@
       "type": "DateField"
      }
     ],
+    "guard_version": 2,
     "immutable_fields": [
      "currency",
      "basis"
@@ -898,6 +901,7 @@
       "type": "BooleanField"
      }
     ],
+    "guard_version": 2,
     "immutable_fields": [
      "book_id",
      "code"
@@ -1261,6 +1265,7 @@
       "type": "PositiveBigIntegerField"
      }
     ],
+    "guard_version": 2,
     "immutable_fields": [
      "book_id",
      "year",
@@ -1564,6 +1569,7 @@
       "type": "CharField"
      }
     ],
+    "guard_version": 2,
     "immutable_fields": [
      "entry_id",
      "account_id",
@@ -1838,6 +1844,14 @@
      "type": "BooleanField"
     },
     {
+     "column": "source_app",
+     "label": "source app",
+     "name": "source_app",
+     "nullable": false,
+     "primary_key": false,
+     "type": "CharField"
+    },
+    {
      "column": "idempotency_key",
      "label": "idempotency key",
      "name": "idempotency_key",
@@ -1992,11 +2006,17 @@
       "type": "BooleanField"
      },
      {
+      "name": "source_app",
+      "sensitive": false,
+      "type": "CharField"
+     },
+     {
       "name": "idempotency_key",
       "sensitive": false,
       "type": "CharField"
      }
     ],
+    "guard_version": 2,
     "immutable_fields": [
      "book_id",
      "direction",
@@ -2004,6 +2024,7 @@
      "frequency",
      "interval",
      "day_of_month",
+     "source_app",
      "idempotency_key"
     ],
     "personal_fields": [
@@ -2315,6 +2336,7 @@
       "type": "UUIDField"
      }
     ],
+    "guard_version": 2,
     "immutable_fields": [
      "title_id",
      "date",
@@ -2770,6 +2792,7 @@
       "type": "UUIDField"
      }
     ],
+    "guard_version": 2,
     "immutable_fields": [
      "book_id",
      "direction",

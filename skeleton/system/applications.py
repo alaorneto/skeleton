@@ -464,17 +464,20 @@ def configure_application(app_label, *, user, enabled, configuration, revision):
     values = validate_configuration(manifest, configuration)
     from skeleton.tenancy.setting_locks import require_unlocked
 
-    # Activation and fields the platform locked (#701) keep their values.
-    require_unlocked(
-        {f"apps.{app_label}.enabled": enabled, **{f"apps.{app_label}.{name}": value for name, value in values.items()}},
-        field_of={
-            f"apps.{app_label}.enabled": "enabled",
-            **{f"apps.{app_label}.{name}": "configuration" for name in values},
-        },
-    )
     # Serialize even the first virtual revision=0 transition and dependency changes. The lock
     # re-validates the organization and the actor's capability once it is held (#253).
     with organization_lock(user, capability=APPS_MANAGE):
+        # Activation and fields the platform locked (#701) keep their values, checked under lock.
+        require_unlocked(
+            {
+                f"apps.{app_label}.enabled": enabled,
+                **{f"apps.{app_label}.{name}": value for name, value in values.items()},
+            },
+            field_of={
+                f"apps.{app_label}.enabled": "enabled",
+                **{f"apps.{app_label}.{name}": "configuration" for name in values},
+            },
+        )
         record = AppInstallation.objects.filter(app_label=app_label).first()
         expected = record.revision if record else 0
         if type(revision) is not int or revision != expected:

@@ -53,6 +53,9 @@ def test_connection_validation_and_secret(setup):
     for url in ("http://x.example.test", "https://x.example.test/api", "https://user:pw@x.example.test"):
         with pytest.raises(ValidationError):
             save(platform, base_url=url, token="skt_secret")
+    for bad_token in ("skt_line1\r\nX-Injected: 1", "skt_line1\nline2", "skt_line1\rline2"):
+        with pytest.raises(ValidationError):
+            save(platform, token=bad_token, granted_organization=org_a)
     row = save(platform, token="skt_secret_value", granted_organization=org_a)
     with db.cursor() as cursor:
         cursor.execute("SELECT token FROM sk_integrations_remoteinstanceconnection WHERE sysid = %s", [row.pk])
@@ -160,3 +163,54 @@ def test_pages(setup):
         tested = post(reverse("platform:remote-instance-test", args=[row.pk]), {})
     assert tested.status_code == 200 and "bem-sucedida" in tested.context["result"]
     assert login(owner_b).get(reverse("platform:remote-instances")).status_code in (403, 404)
+
+
+def test_remote_refused_and_no_row_lock_during_http_call(setup, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from django.db import OperationalError, connections, transaction
+
+    from skeleton.common import outbound_http
+    from skeleton.integrations.remote_instances import client as remote_client
+    from skeleton.integrations.remote_instances.models import RemoteInstanceConnection
+
+    platform, org_a, _, _ = setup
+    row = save(platform, base_url="https://127.0.0.1", token="skt_t", granted_organization=org_a)
+    # Default transport maps OutboundRequestRefused (private IP) to remote_refused (#899).
+    monkeypatch.setattr(remote_client, "transport", remote_client._default_transport)
+    with pytest.raises(remote_client.RemoteInstanceError) as refused:
+        remote_client.get(row, "instance/")
+    assert refused.value.code == "remote_refused"
+
+    # Also verify OutboundRequestFailed maps to remote_unavailable.
+    monkeypatch.setattr(
+        outbound_http,
+        "request",
+        lambda *a, **k: (_ for _ in ()).throw(outbound_http.OutboundRequestFailed("timeout", code="dns_timeout")),
+    )
+    with pytest.raises(remote_client.RemoteInstanceError) as unavailable:
+        remote_client.get(row, "instance/")
+    assert unavailable.value.code == "remote_unavailable"
+
+    # test_connection must not hold a row lock on RemoteInstanceConnection during HTTP I/O.
+    probe_results = []
+
+    def probe_lock():
+        connections.close_all()
+        try:
+            with transaction.atomic():
+                RemoteInstanceConnection.objects.select_for_update(nowait=True).get(pk=row.pk)
+            return "free"
+        except OperationalError:
+            return "locked"
+        finally:
+            connections.close_all()
+
+    def observing_transport(url, headers):
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            probe_results.append(pool.submit(probe_lock).result(timeout=15))
+        return 200, b'{"instance_id":"' + str(uuid4()).encode() + b'"}', False
+
+    monkeypatch.setattr(remote_client, "transport", observing_transport)
+    assert as_platform(platform, lambda: services.test_connection(actor=platform, sysid=row.pk)) == ""
+    assert probe_results == ["free"]

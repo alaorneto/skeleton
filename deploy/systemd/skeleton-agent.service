@@ -13,6 +13,7 @@ UMask=0077
 # /etc/systemd/system/skeleton-agent.service.d/agent-root.conf it prints (#775, docs/deployment.md).
 ExecStart=/opt/skeleton-agent/current/venv/bin/skeleton-deployment-agent --config /srv/skeleton/private/agent.json serve
 Restart=on-failure
+RestartSec=10
 # SIGTERM: stop accepting requests and wait for the running operation (#280).
 KillSignal=SIGTERM
 KillMode=mixed

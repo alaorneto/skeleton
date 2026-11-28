@@ -102,9 +102,9 @@ def _fail(transfer: Any, code: str) -> None:
 
 def run_export(*, actor: Any, transfer_id: Any) -> None:
     """Job handler (tenant context of the requester)."""
-    from skeleton.records.services import filter_records, record_queryset, records_data
+    from skeleton.records.services import SYSTEM_FIELDS, filter_records, record_queryset, records_data
 
-    from .csvio import write_csv
+    from .csvio import write_csv_stream
     from .models import TransferJob
 
     transfer = TransferJob.objects.select_for_update().filter(pk=transfer_id, requester=actor).first()
@@ -112,15 +112,19 @@ def run_export(*, actor: Any, transfer_id: Any) -> None:
         return
     transfer.state = TransferJob.State.RUNNING
     transfer.save(update_fields={"state"})
-    from .audit_export import AUDIT_KEY, build_audit_csv
+    from .audit_export import AUDIT_KEY, build_audit_csv_stream
 
     if transfer.table_key == AUDIT_KEY:
-        # The filtered audit log (#186): same rows and redaction as the audit page.
-        built = build_audit_csv(actor=actor, transfer=transfer)
+        # The filtered audit log (#186): same rows and redaction as the audit page, streamed (#905).
+        built = build_audit_csv_stream(actor=actor, transfer=transfer)
         if isinstance(built, str):
             _fail(transfer, built)
             return
-        _store(transfer, *built, filename=f"auditoria-{timezone.localdate().isoformat()}.csv")
+        stream, count = built
+        try:
+            _store(transfer, stream, count, filename=f"auditoria-{timezone.localdate().isoformat()}.csv")
+        finally:
+            stream.close()
         return
     try:
         spec = exportable_spec(transfer.table_key)
@@ -131,34 +135,44 @@ def run_export(*, actor: Any, transfer_id: Any) -> None:
         _fail(transfer, "unavailable")
         return
     limit = max_rows()
-    rows = rows.order_by("created_at", "sysid")
+    rows = rows.order_by("pk")
     if rows.count() > limit:
         _fail(transfer, "too_many_rows")
         return
     fields = export_fields(spec)
-    from skeleton.records.services import SYSTEM_FIELDS
-
     header = tuple(dict.fromkeys((*SYSTEM_FIELDS, *fields)))
-    data = []
     chunk = 500
-    for start in range(0, limit, chunk):
-        page = list(rows[start : start + chunk])
-        if not page:
-            break
-        data.extend(records_data(page, fields, user=actor))
-    content = write_csv(header, ([row.get(name) for name in header] for row in data))
-    _store(
-        transfer, content, len(data), filename=f"{spec.model._meta.model_name}-{timezone.localdate().isoformat()}.csv"
-    )
+
+    def iter_rows():
+        cursor = None
+        emitted = 0
+        while emitted < limit:
+            page_qs = rows.filter(pk__gt=cursor) if cursor is not None else rows
+            page = list(page_qs[: min(chunk, limit - emitted)])
+            if not page:
+                break
+            cursor = page[-1].pk
+            for item in records_data(page, fields, user=actor):
+                yield [item.get(name) for name in header]
+                emitted += 1
+
+    stream, count = write_csv_stream(header, iter_rows())
+    try:
+        _store(
+            transfer, stream, count, filename=f"{spec.model._meta.model_name}-{timezone.localdate().isoformat()}.csv"
+        )
+    finally:
+        stream.close()
 
 
-def _store(transfer: Any, content: bytes, rows: int, *, filename: str) -> None:
+def _store(transfer: Any, content: Any, rows: int, *, filename: str) -> None:
     from skeleton.files.storage import put_stream
 
     from .models import TransferJob
 
     key = transfer_key(transfer.organization_id)
-    put_stream(key, io.BytesIO(content), max_bytes=MAX_EXPORT_BYTES)
+    stream = io.BytesIO(content) if isinstance(content, (bytes, bytearray)) else content
+    put_stream(key, stream, max_bytes=MAX_EXPORT_BYTES)
     transfer.file_key = key
     transfer.filename = filename
     transfer.row_count = rows

@@ -22,10 +22,12 @@ EXCEPTIONS: frozenset[tuple[str, str]] = frozenset()
 BLOCK = re.compile(r"^```python\n(.*?)^```", re.DOTALL | re.MULTILINE)
 
 
-def _public(module):
+def _public(module, *, test_snippet=False):
     parts = module.split(".")
     if parts[:2] == ["skeleton", "contrib"] and parts[3:] == ["service_api"]:
         return True  # A first-party app's declared API, as for any app with the dependency declared (E019).
+    if test_snippet and (module == "skeleton.testing" or module.startswith("skeleton.testing.")):
+        return True  # Test snippets may import skeleton.testing, matching import_boundary.py (#893).
     return module in PUBLIC_CORE_MODULES or any(
         module == package or module.startswith(package + ".") for package in PUBLIC_CORE_PACKAGES
     )
@@ -39,6 +41,10 @@ def private_imports(markdown):
             tree = ast.parse(block)
         except SyntaxError:
             continue  # Fragments with "..." are illustrations, not code.
+        is_test_block = any(
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_")
+            for node in ast.walk(tree)
+        )
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 modules = [alias.name for alias in node.names]
@@ -48,7 +54,11 @@ def private_imports(markdown):
                     modules = [f"skeleton.{alias.name}" for alias in node.names]
             else:
                 continue
-            found += [module for module in modules if module.startswith("skeleton.") and not _public(module)]
+            found += [
+                module
+                for module in modules
+                if module.startswith("skeleton.") and not _public(module, test_snippet=is_test_block)
+            ]
     return found
 
 

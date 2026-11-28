@@ -61,39 +61,88 @@ def request_audit_export(*, user: Any, params: Any) -> Any:
     return transfer
 
 
-def build_audit_csv(*, actor: Any, transfer: Any) -> tuple[bytes, int] | str:
-    """The CSV bytes and row count, or an error code."""
-    from skeleton.audit.filters import parse_audit_filters
-    from skeleton.audit.presentation import audit_data
-    from skeleton.service_api.audit import AuditLogService
+def _filtered_audit_queryset(*, actor: Any, filters: dict[str, Any]) -> Any:
+    from skeleton.access.policies import authorized_audit_queryset
+    from skeleton.audit.models import AuditEvent
 
-    from .csvio import write_csv
+    events = authorized_audit_queryset(actor)
+    if filters.get("model_label") is not None:
+        events = events.filter(model_label=filters["model_label"])
+    if filters.get("record_id") is not None:
+        events = events.filter(record_sysid=filters["record_id"])
+    if filters.get("since") is not None:
+        events = events.filter(created_at__gte=filters["since"])
+    if filters.get("until") is not None:
+        events = events.filter(created_at__lt=filters["until"])
+    if filters.get("actor_id") is not None:
+        events = events.filter(actor_sysid=filters["actor_id"])
+    if filters.get("operation") is not None:
+        if filters["operation"] not in AuditEvent.Operation.values:
+            raise ValueError("unknown_operation")
+        events = events.filter(operation=filters["operation"])
+    if filters.get("request_id") is not None:
+        events = events.filter(request_id=filters["request_id"])
+    return events
+
+
+def build_audit_csv_stream(*, actor: Any, transfer: Any) -> tuple[Any, int] | str:
+    """Stream the filtered audit CSV via keyset pagination into a spooled temporary file (#905)."""
+    from skeleton.audit.filters import parse_audit_filters
+    from skeleton.audit.presentation import visible_audit_changes
+
+    from .csvio import write_csv_stream
     from .exports import max_rows
 
     try:
         _require_administrator(actor)
         filters = parse_audit_filters(transfer.filters)
+        events = _filtered_audit_queryset(actor=actor, filters=filters).order_by("pk")
     except PermissionDenied:
         return "unavailable"
     except Exception:  # noqa: BLE001 - stored filters were validated at request time
         return "unavailable"
-    service = AuditLogService()
-    first = service.events(actor=actor, **filters, page=1, page_size=100)
-    if first.count > max_rows():
+    limit = max_rows()
+    if events.count() > limit:
         return "too_many_rows"
-    rows = []
-    page = first
-    number = 1
-    while page.items:
-        for event in page.items:
-            data = audit_data(event)
-            data["changes"] = json.dumps(data["changes"], ensure_ascii=False, sort_keys=True)
-            rows.append([data[name] for name in COLUMNS])
-        if number * page.page_size >= page.count:
-            break
-        number += 1
-        page = service.events(actor=actor, **filters, page=number, page_size=100)
-    return write_csv(COLUMNS, rows), len(rows)
+    chunk = 500
+
+    def iter_rows():
+        cursor = None
+        emitted = 0
+        while emitted < limit:
+            page_qs = events.filter(pk__gt=cursor) if cursor is not None else events
+            page = list(page_qs[: min(chunk, limit - emitted)])
+            if not page:
+                break
+            cursor = page[-1].pk
+            for event in page:
+                changes = json.dumps(visible_audit_changes(event), ensure_ascii=False, sort_keys=True)
+                yield [
+                    event.created_at,
+                    event.model_label,
+                    event.record_sysid,
+                    event.record_revision,
+                    event.operation,
+                    event.actor_sysid,
+                    event.request_id,
+                    event.source,
+                    changes,
+                ]
+                emitted += 1
+
+    return write_csv_stream(COLUMNS, iter_rows())
+
+
+def build_audit_csv(*, actor: Any, transfer: Any) -> tuple[bytes, int] | str:
+    """The CSV bytes and row count, or an error code."""
+    built = build_audit_csv_stream(actor=actor, transfer=transfer)
+    if isinstance(built, str):
+        return built
+    stream, count = built
+    try:
+        return stream.read(), count
+    finally:
+        stream.close()
 
 
 def can_download(user: Any) -> bool:

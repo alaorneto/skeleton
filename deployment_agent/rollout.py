@@ -31,10 +31,14 @@ from __future__ import annotations
 
 import json
 import os
+import posixpath
+import re
 import shutil
+import sys
 import tarfile
 import time
-from pathlib import Path
+from collections.abc import Collection
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -97,20 +101,14 @@ class Rollout:
             raise AgentError("agent_versions_differ", 409, [{"code": "agent_version", "found": ", ".join(versions)}])
         nodes = sorted(node["node_id"] for node in alive if node["node_id"] != coordinator.settings.node_id)
         plan = record["plan"]
-        coordinator._lock_conn.execute(
-            "INSERT INTO skeleton_deploy.rollout (operation_id, epoch, mode, phase, release, release_digest,"
-            " base_generation, target_generation, nodes) VALUES (%s, %s, %s, 'prepare', %s, %s, %s, %s, %s)"
-            " ON CONFLICT (operation_id) DO UPDATE SET epoch = excluded.epoch, nodes = excluded.nodes",
-            (
-                operation["id"],
-                coordinator.epoch,
-                mode,
-                Path(plan["release"]).name,
-                plan["release_digest"],
-                plan["generation"],
-                record["inventory"]["generation"],
-                json.dumps(nodes),
-            ),
+        coordinator.begin_rollout(
+            operation_id=operation["id"],
+            mode=mode,
+            release_name=Path(plan["release"]).name,
+            release_digest=plan["release_digest"],
+            base_generation=plan["generation"],
+            target_generation=record["inventory"]["generation"],
+            nodes_json=json.dumps(nodes),
         )
         return cls(service, operation["id"], nodes)
 
@@ -119,9 +117,9 @@ class Rollout:
         coordinator = getattr(service, "coordinator", None)
         if coordinator is None:
             return None
-        row = coordinator._execute(
+        row = coordinator.query_one(
             "SELECT nodes FROM skeleton_deploy.rollout WHERE operation_id = %s", (operation_id,)
-        ).fetchone()
+        )
         if row is None:
             return None
         nodes = row[0] if isinstance(row[0], list) else json.loads(row[0])
@@ -130,32 +128,16 @@ class Rollout:
         return cls(service, operation_id, [node for node in nodes if node in present])
 
     def phase(self, phase: str) -> None:
-        self.coordinator.assert_primary()
         # The answers of the previous round go first: a phase announced again (``recover complete``)
         # never reads the failure of its first round (#681).
-        self.coordinator._lock_conn.execute(
-            "UPDATE skeleton_deploy.node SET phase = '' WHERE operation_id = %s", (self.operation_id,)
-        )
-        self.coordinator._lock_conn.execute(
-            "UPDATE skeleton_deploy.rollout SET phase = %s, epoch = %s, phase_started_at = now()"
-            " WHERE operation_id = %s",
-            (phase, self.coordinator.epoch, self.operation_id),
-        )
+        self.coordinator.set_rollout_phase(self.operation_id, phase)
 
     def wait_node(self, phase: str, node: str, *, timeout: float, code: str, sleep: Any = time.sleep) -> None:
         """One node's turn of a rolling phase: it alone acts while ``current_node`` names it."""
-        self.coordinator.assert_primary()
-        self.coordinator._lock_conn.execute(
-            "UPDATE skeleton_deploy.node SET phase = '' WHERE operation_id = %s AND node_id = %s",
-            (self.operation_id, node),
-        )
-        self.coordinator._lock_conn.execute(
-            "UPDATE skeleton_deploy.rollout SET phase = %s, current_node = %s, epoch = %s, phase_started_at = now()"
-            " WHERE operation_id = %s",
-            (phase, node, self.coordinator.epoch, self.operation_id),
-        )
+        self.coordinator.set_rollout_phase(self.operation_id, phase, current_node=node)
         expected, deadline = ACKS[phase], time.monotonic() + timeout
         while True:
+            self.coordinator.assert_primary()
             answer = self.answers().get(node, "")
             if answer == expected:
                 return
@@ -166,11 +148,7 @@ class Rollout:
             sleep(POLL_S)
 
     def answers(self) -> dict[str, str]:
-        rows = self.coordinator._execute(
-            "SELECT node_id, phase FROM skeleton_deploy.node WHERE operation_id = %s AND phase_epoch = %s",
-            (self.operation_id, self.coordinator.epoch),
-        ).fetchall()
-        return {node_id: phase for node_id, phase in rows}
+        return self.coordinator.rollout_answers(self.operation_id)
 
     def wait(self, phase: str, *, timeout: float, code: str, sleep: Any = time.sleep) -> None:
         """Announce ``phase`` and wait for every node's answer; ``AgentError(code)`` naming the nodes that failed."""
@@ -178,6 +156,7 @@ class Rollout:
         expected = ACKS[phase]
         deadline = time.monotonic() + timeout
         while True:
+            self.coordinator.assert_primary()
             answers = self.answers()
             failed = {node: answers[node] for node in self.nodes if answers.get(node, "").startswith("failed:")}
             if failed:
@@ -247,29 +226,94 @@ def roll_local(service: Any, previous: Path, release: Path, operation_id: str, i
 
 
 def restart_cluster(service: Any, *, operation_id: str | None = None) -> JSON:
-    """``cluster restart`` (#682): the same release, node by node, to apply a new configuration."""
+    """``cluster restart`` (#682, #918): the same release, node by node, serialized by ``deployment_lock``."""
+    from contextlib import nullcontext
+
+    from .storage import deployment_lock, now
+
     coordinator = _coordinator(service)
     coordinator.assert_primary()
-    service.ensure_available()
-    state = service.state()
-    release = Path(state["release"])
-    operation_id = operation_id or f"restart-{uuid4().hex}"
-    record = {
-        "plan": {
-            "release": str(release),
-            "release_digest": digest(state["owned_files"]),
-            "generation": state["inventory"]["generation"],
-        },
-        "inventory": state["inventory"],
-    }
-    run = Rollout.begin(service, {"id": operation_id}, record, mode="rolling")
-    if run is None:
-        raise AgentError("cluster_not_configured")
-    roll_local(service, release, release, operation_id, state["inventory"])
-    for node in run.nodes:
-        run.wait_node("restart", node, timeout=CUTOVER_TIMEOUT_S, code="rolling_node_failed")
-    run.phase("done")
-    return {"state": "restarted", "operation_id": operation_id, "nodes": [coordinator.settings.node_id, *run.nodes]}
+    store = getattr(service, "store", None)
+    lock = deployment_lock(store.root) if store is not None else nullcontext()
+    try:
+        with lock:
+            operation: JSON | None = None
+            queued = False
+            if store is not None and operation_id is not None:
+                try:
+                    existing = store.get("operations", operation_id)
+                except AgentError:
+                    existing = None
+                if existing is not None and existing.get("action") == "cluster_restart":
+                    operation = existing
+                    queued = existing.get("state") == "queued"
+            if not queued:
+                try:
+                    service.ensure_available()
+                except AgentError as error:
+                    if error.code != "recovery_or_operation_pending":
+                        raise
+                    raise AgentError("cluster_busy", 409) from None
+            state = service.state()
+            release = Path(state["release"])
+            operation_id = operation_id or str(uuid4())
+            if store is not None:
+                if operation is None:
+                    timestamp = now()
+                    generation = state["inventory"].get("generation")
+                    operation = {
+                        "id": operation_id,
+                        "operation": "cluster_restart",
+                        "action": "cluster_restart",
+                        "state": "running",
+                        "stage": "restarting",
+                        "generation": generation,
+                        "expected_generation": generation,
+                        "plan": {},
+                        "plan_digest": None,
+                        "backup": None,
+                        "release": str(release),
+                        "error": None,
+                        "created_at": timestamp,
+                        "updated_at": timestamp,
+                        "traffic_released": True,
+                        "events": [{"stage": "restarting", "at": timestamp}],
+                    }
+                    store.put("operations", operation_id, operation)
+                else:
+                    service.stage(operation, "restarting", state="running")
+            record = {
+                "plan": {
+                    "release": str(release),
+                    "release_digest": digest(state["owned_files"]),
+                    "generation": state["inventory"]["generation"],
+                },
+                "inventory": state["inventory"],
+            }
+            try:
+                run = Rollout.begin(service, {"id": operation_id}, record, mode="rolling")
+                if run is None:
+                    raise AgentError("cluster_not_configured")
+                roll_local(service, release, release, operation_id, state["inventory"])
+                for node in run.nodes:
+                    run.wait_node("restart", node, timeout=CUTOVER_TIMEOUT_S, code="rolling_node_failed")
+                run.phase("done")
+            except Exception as error:
+                if operation is not None:
+                    code = error.code if isinstance(error, AgentError) else type(error).__name__
+                    service.stage(operation, "failed", state="failed", error=code)
+                raise
+            if operation is not None:
+                service.stage(operation, "ready", state="succeeded")
+            return {
+                "state": "restarted",
+                "operation_id": operation_id,
+                "nodes": [coordinator.settings.node_id, *run.nodes],
+            }
+    except AgentError as error:
+        if error.code == "deployment_busy":
+            raise AgentError("cluster_busy", 409) from None
+        raise
 
 
 # --------------------------------------------------------------------------- release transfer
@@ -300,16 +344,101 @@ def release_archive(service: Any, name: str) -> Path:
     return archive
 
 
-def _safe_members(tar: tarfile.TarFile, name: str) -> list[tarfile.TarInfo]:
-    members = []
+_PYTHON_BIN = re.compile(r"^python(\d+(\.\d+)*t?)?$")
+
+
+def _allowed_python_dirs(service: Any | None = None) -> set[PurePosixPath]:
+    """POSIX directories holding this node's configured Python interpreter (#919)."""
+    candidates: list[str] = [sys.executable, getattr(sys, "_base_executable", "")]
+    if service is not None:
+        config = getattr(service, "config", None)
+        if isinstance(config, dict) and isinstance(config.get("python"), str):
+            candidates.append(config["python"])
+    dirs: set[PurePosixPath] = set()
+    for raw in candidates:
+        if not raw:
+            continue
+        for candidate in (raw, os.path.realpath(raw)):
+            if candidate.startswith("/") and "\\" not in candidate:
+                parent = PurePosixPath(candidate).parent
+                if ".." not in parent.parts:
+                    dirs.add(parent)
+    return dirs
+
+
+def _is_allowed_venv_interpreter_symlink(
+    parts: tuple[str, ...], target: str, allowed_python_dirs: Collection[PurePosixPath]
+) -> bool:
+    """Allow ``<release>/.venv/bin/python*`` -> host Python interpreter, and nothing else."""
+    if len(parts) != 4 or parts[1] != ".venv" or parts[2] != "bin" or not _PYTHON_BIN.fullmatch(parts[3]):
+        return False
+    if not target.startswith("/") or "\\" in target:
+        return False
+    target_path = PurePosixPath(target)
+    if ".." in target_path.parts or not _PYTHON_BIN.fullmatch(target_path.name):
+        return False
+    return target_path.parent in allowed_python_dirs
+
+
+def _partition_safe_members(
+    tar: tarfile.TarFile,
+    name: str,
+    *,
+    allowed_python_dirs: Collection[PurePosixPath] | None = None,
+) -> tuple[list[tarfile.TarInfo], list[tarfile.TarInfo]]:
+    """Validate release tar members and separate external ``.venv/bin/python*`` symlinks (#919)."""
+    if not name or "/" in name or "\\" in name or name in (".", "..") or name.startswith("."):
+        raise AgentError("unsafe_release_archive", 409)
+    python_dirs = _allowed_python_dirs() if allowed_python_dirs is None else set(allowed_python_dirs)
+    extractable: list[tarfile.TarInfo] = []
+    interpreter_symlinks: list[tarfile.TarInfo] = []
+    saw_root_dir = False
     for member in tar.getmembers():
-        parts = Path(member.name).parts
-        if not parts or parts[0] != name or ".." in parts or member.name.startswith("/"):
+        raw_name = member.name
+        if not raw_name or raw_name.startswith("/") or "\\" in raw_name:
+            raise AgentError("unsafe_release_archive", 409)
+        parts = PurePosixPath(raw_name).parts
+        if not parts or parts[0] != name or ".." in parts or "." in parts:
             raise AgentError("unsafe_release_archive", 409)
         if not (member.isdir() or member.isreg() or member.issym()):
             raise AgentError("unsafe_release_archive", 409)
-        members.append(member)
-    return members
+        if parts == (name,):
+            if not member.isdir():
+                raise AgentError("unsafe_release_archive", 409)
+            saw_root_dir = True
+            extractable.append(member)
+        elif member.issym():
+            # Symlinks are allowed only inside .venv/: either relative within the release tree
+            # or .venv/bin/python* pointing to this node's Python interpreter (#919).
+            if len(parts) < 3 or parts[1] != ".venv":
+                raise AgentError("unsafe_release_archive", 409)
+            target = member.linkname
+            if not target or "\\" in target:
+                raise AgentError("unsafe_release_archive", 409)
+            if target.startswith("/"):
+                if not _is_allowed_venv_interpreter_symlink(parts, target, python_dirs):
+                    raise AgentError("unsafe_release_archive", 409)
+                interpreter_symlinks.append(member)
+            else:
+                resolved = posixpath.normpath(posixpath.join(*parts[:-1], target))
+                if resolved != name and not resolved.startswith(name + "/"):
+                    raise AgentError("unsafe_release_archive", 409)
+                extractable.append(member)
+        else:
+            extractable.append(member)
+    if not extractable or not saw_root_dir:
+        raise AgentError("unsafe_release_archive", 409)
+    return extractable, interpreter_symlinks
+
+
+def _safe_members(
+    tar: tarfile.TarFile,
+    name: str,
+    *,
+    allowed_python_dirs: Collection[PurePosixPath] | None = None,
+) -> list[tarfile.TarInfo]:
+    extractable, interpreter_symlinks = _partition_safe_members(tar, name, allowed_python_dirs=allowed_python_dirs)
+    return [*extractable, *interpreter_symlinks]
 
 
 def _force_remove(function: Any, path: str, error: BaseException) -> None:
@@ -341,15 +470,27 @@ def install_release(service: DeploymentService, name: str, release_digest: str) 
     incoming.mkdir(mode=0o755)
     try:
         with tarfile.open(archive, "r") as tar:
-            tar.extractall(incoming, members=_safe_members(tar, name), filter="tar")
+            extractable, interpreter_symlinks = _partition_safe_members(
+                tar, name, allowed_python_dirs=_allowed_python_dirs(service)
+            )
+            tar.extractall(incoming, members=extractable, filter="data")
         extracted = incoming / name
+        if extracted.is_symlink() or not extracted.is_dir():
+            raise AgentError("unsafe_release_archive", 409)
         # The primary's release is frozen (0555 directories): moving a directory to another parent
-        # needs write permission on it, and so does removing a refused one. freeze() closes it again.
+        # needs write permission on it, and so does restoring .venv/bin/python* symlinks or removing
+        # a refused copy. freeze() closes it again.
         for directory in (
             extracted,
             *(path for path in extracted.rglob("*") if path.is_dir() and not path.is_symlink()),
         ):
             os.chmod(directory, 0o755)
+        for link_member in interpreter_symlinks:
+            destination = incoming.joinpath(*PurePosixPath(link_member.name).parts)
+            if destination.exists() or destination.is_symlink():
+                raise AgentError("unsafe_release_archive", 409)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            os.symlink(link_member.linkname, destination)
         owned = load_json(extracted / "owned-files.json")
         if digest(owned) != release_digest or owned_snapshot(extracted) != owned:
             raise AgentError("follower_release_mismatch", 409)
@@ -503,12 +644,12 @@ class Follower:
         primary = self.coordinator.primary()
         if primary is None or self.coordinator.is_primary:
             return
-        row = self.coordinator._execute(
+        row = self.coordinator.query_one(
             "SELECT operation_id, epoch, phase, release, release_digest, current_node, phase_started_at"
             " FROM skeleton_deploy.rollout"
             " WHERE epoch = %s ORDER BY started_at DESC LIMIT 1",
             (primary["epoch"],),
-        ).fetchone()
+        )
         self._round = str(row[6]) if row is not None else ""
         try:
             if row is not None and row[2] not in ("done",):

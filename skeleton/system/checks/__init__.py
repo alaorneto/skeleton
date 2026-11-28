@@ -21,7 +21,13 @@ from . import (
 from .contract import infrastructure_identifier_checks, record_contract_checks
 from .encryption import KEYRINGS, encrypted_secret_checks, stored_secret_key_checks, stored_secrets_without_keys
 from .environment import POSTGRESQL_ENGINE, postgresql_only_checks, shared_cache_checks
-from .extensions import extension_consistency_checks, undeclared_migration_dependencies, undeclared_relations
+from .extensions import (
+    extension_consistency_checks,
+    guard_version_checks,
+    personal_fields_checks,
+    undeclared_migration_dependencies,
+    undeclared_relations,
+)
 from .frozen import Capture, _expected_sql, _frozen_operations, expected_sql, frozen_operations
 from .schema import _check_lifecycle, check_deployed_schema, expected_policies
 from .service_api import _boundary_providers, import_boundary_checks, service_api_checks
@@ -44,8 +50,10 @@ __all__ = [
     "expected_sql",
     "extension_consistency_checks",
     "frozen_operations",
+    "guard_version_checks",
     "import_boundary_checks",
     "infrastructure_identifier_checks",
+    "personal_fields_checks",
     "postgresql_only_checks",
     "record_contract_checks",
     "service_api_checks",

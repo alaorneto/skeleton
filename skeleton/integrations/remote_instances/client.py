@@ -31,7 +31,9 @@ def _default_transport(url: str, headers: Mapping[str, str]) -> tuple[int, bytes
 
     try:
         response = request("GET", url, headers=headers, max_response_bytes=MAX_BYTES)
-    except (OutboundRequestFailed, OutboundRequestRefused):
+    except OutboundRequestRefused:
+        raise RemoteInstanceError("remote_refused") from None
+    except OutboundRequestFailed:
         raise RemoteInstanceError("remote_unavailable") from None
     return response.status, response.body, response.truncated
 

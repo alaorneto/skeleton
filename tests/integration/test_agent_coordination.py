@@ -190,3 +190,65 @@ def test_a_candidate_whose_storage_is_not_shared_never_tries_the_lock(make, tmp_
         assert candidate.problem == "cluster_storage_not_shared" and not candidate.is_primary
     assert tried == [] and acquired == []
     assert a.primary() is None or a.primary()["node_id"] not in ("node-a", "node-b")
+
+
+def test_coordinator_is_thread_safe_and_fenced_updates_check_rowcount(make, monkeypatch):
+    import threading
+
+    a, b = make("node-a"), make("node-b")
+    a.heartbeat()
+    b.heartbeat()
+    assert a.try_acquire() and a.epoch == 1
+
+    # Thread-safety: concurrent status(), error recovery in _execute(), and release() never raise AttributeError.
+    barrier = threading.Barrier(2)
+    errors = []
+
+    def reader():
+        barrier.wait()
+        for _ in range(15):
+            try:
+                a.status()
+            except Exception as exc:  # noqa: BLE001 - test captures any unexpected thread failure
+                errors.append(exc)
+
+    def mutator():
+        import contextlib
+
+        barrier.wait()
+        for _ in range(5):
+            with contextlib.suppress(psycopg.Error):
+                a._execute("SELECT 1 / 0")
+            a.release()
+            a.try_acquire()
+
+    t1 = threading.Thread(target=reader)
+    t2 = threading.Thread(target=mutator)
+    t1.start()
+    t2.start()
+    t1.join(10)
+    t2.join(10)
+    assert not [e for e in errors if isinstance(e, AttributeError)]
+
+    # publish_release with stale epoch raises not_primary (rowcount == 0).
+    a.release()
+    assert a.try_acquire()
+    stale_epoch = a.epoch
+    a.release()
+    assert b.try_acquire() and b.epoch == stale_epoch + 1
+    a.epoch = stale_epoch
+    a._lock_conn = psycopg.connect(OWNER, autocommit=True)
+    with pytest.raises(AgentError, match="not_primary"):
+        a.publish_release("/releases/r-stale", 2, "0" * 64)
+    assert not a.is_primary
+
+    # request_handover when epoch moved between read and UPDATE raises stale_epoch.
+    real_primary = b.primary
+
+    def stale_primary():
+        info = real_primary()
+        return {**info, "epoch": info["epoch"] - 1}
+
+    monkeypatch.setattr(b, "primary", stale_primary)
+    with pytest.raises(AgentError, match="stale_epoch"):
+        b.request_handover("node-a", busy=False)

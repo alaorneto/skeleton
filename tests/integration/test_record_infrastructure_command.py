@@ -19,9 +19,9 @@ pytestmark = pytest.mark.needs_example_app
 
 
 def _notes_frozen_operation():
-    migration = importlib.import_module("examples.notes.migrations.0001_initial").Migration
-    (operation,) = [item for item in migration.operations if isinstance(item, InstallRecordInfrastructure)]
-    return operation
+    from skeleton.system.checks import frozen_operations
+
+    return frozen_operations(from_migrations=True)[0]["example_notes.note"]
 
 
 def test_generated_specification_matches_frozen_notes_migration():
@@ -71,7 +71,10 @@ def test_write_creates_new_valid_migration_for_model_without_infrastructure(
     with override_settings(MIGRATION_MODULES={"example_notes": "sk_record_infra_probe"}):
         out = StringIO()
         call_command("record_infrastructure", "example_notes", stdout=out)
-        assert out.getvalue().strip() == "example_notes.note: missing"
+        assert out.getvalue().strip().splitlines() == [
+            "example_notes.note: missing",
+            "example_notes.notecategory: guard_version",
+        ]
         assert sorted(path.name for path in package.glob("0*.py")) == ["0001_initial.py"]
 
         call_command("record_infrastructure", "example_notes", "--write", stdout=StringIO())
@@ -85,10 +88,14 @@ def test_write_creates_new_valid_migration_for_model_without_infrastructure(
             ("example_notes", "0001_initial"),
             ("sk_audit", "0002_record_infrastructure"),
         ]
-        (operation,) = migration.operations
-        assert isinstance(operation, InstallRecordInfrastructure)
-        assert (operation.app_label, operation.model_name) == ("example_notes", "note")
-        assert operation.specification == _notes_frozen_operation().specification
+        note_op, category_op = migration.operations
+        assert isinstance(note_op, InstallRecordInfrastructure)
+        assert isinstance(category_op, InstallRecordInfrastructure)
+        assert (note_op.app_label, note_op.model_name) == ("example_notes", "note")
+        assert (category_op.app_label, category_op.model_name) == ("example_notes", "notecategory")
+        assert note_op.specification == _notes_frozen_operation().specification
+        assert category_op.guard_version() == 2
+        operation = note_op
         # Applied with historical states on the real PostgreSQL schema (as the owner, the role
         # that migrates), it reinstalls the exact triggers.
         before = loader.project_state(("example_notes", "0001_initial"))

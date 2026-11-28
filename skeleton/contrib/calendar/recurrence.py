@@ -91,6 +91,10 @@ def parse_rule(text: str) -> dict[str, str]:
         raise _invalid(gettext("Limite a série com COUNT ou UNTIL (um dos dois)."))
     if "COUNT" in parts and int(parts["COUNT"]) > MAX_COUNT:
         raise _invalid(gettext("COUNT vai até %(MAX_COUNT)s.") % {"MAX_COUNT": MAX_COUNT})
+    if "BYSETPOS" in parts:
+        for raw in parts["BYSETPOS"].split(","):
+            if not 1 <= abs(int(raw)) <= 366:
+                raise _invalid(gettext("BYSETPOS deve estar entre -366 e 366 (exceto 0)."))
     if "UNTIL" in parts:
         text = parts["UNTIL"]
         try:
@@ -255,7 +259,7 @@ def series_end(event: Any) -> datetime | None:
     parts = parse_rule(event.rrule)
     try:
         tail = deque(occurrence_starts(event, parts), maxlen=1)
-    except OverflowError:
+    except (OverflowError, ValueError):
         raise _invalid(gettext("A série ultrapassa o intervalo de datas aceito.")) from None
     if not tail:
         raise _invalid(gettext("A regra não produz nenhuma ocorrência."))
@@ -285,8 +289,18 @@ def expand(
         return result
     replaced = {row.recurrence_id: row for row in (overrides or ())}
     excluded = set(_instants(event.exdates, event))
-    zone_start = (start - duration).astimezone(ZoneInfo(event.tzid)).replace(tzinfo=None)
-    zone_end = end.astimezone(ZoneInfo(event.tzid)).replace(tzinfo=None)
+    margin = timedelta(days=1)
+    if event.all_day:
+        # All-day occurrences are keyed at UTC midnight of their date; search in UTC with a ±1 day
+        # margin so local-zone window edges never clip an overlapping occurrence (#890).
+        start_day = (start - duration).astimezone(UTC).date()
+        end_day = end.astimezone(UTC).date()
+        zone_start = datetime.combine(start_day - margin if start_day > date.min else date.min, time())
+        zone_end = datetime.combine(end_day + margin if end_day < date.max else date.max, time())
+    else:
+        zone = ZoneInfo(event.tzid)
+        zone_start = (start - duration - margin).astimezone(zone).replace(tzinfo=None)
+        zone_end = (end + margin).astimezone(zone).replace(tzinfo=None)
     keys = []
     for local in occurrence_starts(event, parse_rule(event.rrule)):
         if local > zone_end:

@@ -373,3 +373,60 @@ def test_api_lists_creates_and_revokes_with_if_match(orgs):
         content_type="application/json",
     )
     assert extra.status_code == 400
+
+
+def test_member_of_a_redeems_direct_link_of_b_while_former_member_of_b_requests(orgs):
+    from skeleton.access import services as access_services
+    from skeleton.tenancy.links import redeem_join_link, validate_join_link
+
+    owner_a, a, owner_b, b = orgs["owner_a"], orgs["a"], orgs["owner_b"], orgs["b"]
+    policy(owner_b, b)
+    _, token = create(owner_b, b, mode="direct", max_uses=5)
+    proof = validate_join_link(b.pk, token=token)
+
+    member_of_a = member_with_role(owner_a, a, "cross-link-a@example.test", "member")
+    with request_context(actor=member_of_a, request_id=uuid4(), source="test:link-cross-redeem"):
+        result = redeem_join_link(user=member_of_a, proof=proof)
+    assert result.outcome == "admitted"
+    assert active_members(owner_b, b, member_of_a)[1] == ["member"]
+
+    former_b = member_with_role(owner_b, b, "former-link-b@example.test", "member")
+    with tenant_context(organization_id=b.pk, actor=former_b, source="test:link-former-leave"):
+        access_services.leave_organization(former_b)
+    with request_context(actor=former_b, request_id=uuid4(), source="test:link-former-redeem"):
+        again = redeem_join_link(user=former_b, proof=proof)
+    assert again.outcome == "requested"
+
+
+def test_link_signup_email_confirmation_survives_member_quota_limit(orgs):
+    from allauth.account.models import EmailAddress, EmailConfirmationHMAC
+
+    from skeleton.accounts.models import User
+    from skeleton.system.models import OrganizationLimitOverride
+    from skeleton.tenancy.models import JoinRequest
+
+    owner, a = orgs["owner_a"], orgs["a"]
+    policy(owner, a, signup=True)
+    _, token = create(owner, a, mode="direct", max_uses=5)
+    # Cap active members at 1 (already occupied by owner).
+    with system_context(reason="test:link-quota-cap"):
+        OrganizationLimitOverride(limited_organization=a, metric="members", mode="fixed", value=1, reason="cap").save()
+
+    anonymous = Client()
+    assert anonymous.get(link_url(a, token)).status_code == 200
+    signup = anonymous.post(
+        reverse("account_signup"),
+        {"email": "quota-link-signup@example.test", "password1": PASSWORD, "password2": PASSWORD},
+    )
+    assert signup.status_code == 302
+    user = User.objects.get(email="quota-link-signup@example.test")
+    address = EmailAddress.objects.get(user=user, email=user.email)
+    key = EmailConfirmationHMAC(address).key
+
+    confirm = Client().post(reverse("account_confirm_email", args=[key]))
+    assert confirm.status_code == 302
+    address.refresh_from_db()
+    assert address.verified is True
+    assert active_members(owner, a, user)[0] == []
+    with tenant_context(organization_id=a.pk, actor=owner, source="test:link-quota-pending"):
+        assert JoinRequest.objects.get(user=user).status == "pending"
