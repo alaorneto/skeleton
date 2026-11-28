@@ -97,20 +97,14 @@ class Rollout:
             raise AgentError("agent_versions_differ", 409, [{"code": "agent_version", "found": ", ".join(versions)}])
         nodes = sorted(node["node_id"] for node in alive if node["node_id"] != coordinator.settings.node_id)
         plan = record["plan"]
-        coordinator._lock_conn.execute(
-            "INSERT INTO skeleton_deploy.rollout (operation_id, epoch, mode, phase, release, release_digest,"
-            " base_generation, target_generation, nodes) VALUES (%s, %s, %s, 'prepare', %s, %s, %s, %s, %s)"
-            " ON CONFLICT (operation_id) DO UPDATE SET epoch = excluded.epoch, nodes = excluded.nodes",
-            (
-                operation["id"],
-                coordinator.epoch,
-                mode,
-                Path(plan["release"]).name,
-                plan["release_digest"],
-                plan["generation"],
-                record["inventory"]["generation"],
-                json.dumps(nodes),
-            ),
+        coordinator.begin_rollout(
+            operation_id=operation["id"],
+            mode=mode,
+            release_name=Path(plan["release"]).name,
+            release_digest=plan["release_digest"],
+            base_generation=plan["generation"],
+            target_generation=record["inventory"]["generation"],
+            nodes_json=json.dumps(nodes),
         )
         return cls(service, operation["id"], nodes)
 
@@ -119,9 +113,9 @@ class Rollout:
         coordinator = getattr(service, "coordinator", None)
         if coordinator is None:
             return None
-        row = coordinator._execute(
+        row = coordinator.query_one(
             "SELECT nodes FROM skeleton_deploy.rollout WHERE operation_id = %s", (operation_id,)
-        ).fetchone()
+        )
         if row is None:
             return None
         nodes = row[0] if isinstance(row[0], list) else json.loads(row[0])
@@ -130,32 +124,16 @@ class Rollout:
         return cls(service, operation_id, [node for node in nodes if node in present])
 
     def phase(self, phase: str) -> None:
-        self.coordinator.assert_primary()
         # The answers of the previous round go first: a phase announced again (``recover complete``)
         # never reads the failure of its first round (#681).
-        self.coordinator._lock_conn.execute(
-            "UPDATE skeleton_deploy.node SET phase = '' WHERE operation_id = %s", (self.operation_id,)
-        )
-        self.coordinator._lock_conn.execute(
-            "UPDATE skeleton_deploy.rollout SET phase = %s, epoch = %s, phase_started_at = now()"
-            " WHERE operation_id = %s",
-            (phase, self.coordinator.epoch, self.operation_id),
-        )
+        self.coordinator.set_rollout_phase(self.operation_id, phase)
 
     def wait_node(self, phase: str, node: str, *, timeout: float, code: str, sleep: Any = time.sleep) -> None:
         """One node's turn of a rolling phase: it alone acts while ``current_node`` names it."""
-        self.coordinator.assert_primary()
-        self.coordinator._lock_conn.execute(
-            "UPDATE skeleton_deploy.node SET phase = '' WHERE operation_id = %s AND node_id = %s",
-            (self.operation_id, node),
-        )
-        self.coordinator._lock_conn.execute(
-            "UPDATE skeleton_deploy.rollout SET phase = %s, current_node = %s, epoch = %s, phase_started_at = now()"
-            " WHERE operation_id = %s",
-            (phase, node, self.coordinator.epoch, self.operation_id),
-        )
+        self.coordinator.set_rollout_phase(self.operation_id, phase, current_node=node)
         expected, deadline = ACKS[phase], time.monotonic() + timeout
         while True:
+            self.coordinator.assert_primary()
             answer = self.answers().get(node, "")
             if answer == expected:
                 return
@@ -166,11 +144,7 @@ class Rollout:
             sleep(POLL_S)
 
     def answers(self) -> dict[str, str]:
-        rows = self.coordinator._execute(
-            "SELECT node_id, phase FROM skeleton_deploy.node WHERE operation_id = %s AND phase_epoch = %s",
-            (self.operation_id, self.coordinator.epoch),
-        ).fetchall()
-        return {node_id: phase for node_id, phase in rows}
+        return self.coordinator.rollout_answers(self.operation_id)
 
     def wait(self, phase: str, *, timeout: float, code: str, sleep: Any = time.sleep) -> None:
         """Announce ``phase`` and wait for every node's answer; ``AgentError(code)`` naming the nodes that failed."""
@@ -178,6 +152,7 @@ class Rollout:
         expected = ACKS[phase]
         deadline = time.monotonic() + timeout
         while True:
+            self.coordinator.assert_primary()
             answers = self.answers()
             failed = {node: answers[node] for node in self.nodes if answers.get(node, "").startswith("failed:")}
             if failed:
@@ -503,12 +478,12 @@ class Follower:
         primary = self.coordinator.primary()
         if primary is None or self.coordinator.is_primary:
             return
-        row = self.coordinator._execute(
+        row = self.coordinator.query_one(
             "SELECT operation_id, epoch, phase, release, release_digest, current_node, phase_started_at"
             " FROM skeleton_deploy.rollout"
             " WHERE epoch = %s ORDER BY started_at DESC LIMIT 1",
             (primary["epoch"],),
-        ).fetchone()
+        )
         self._round = str(row[6]) if row is not None else ""
         try:
             if row is not None and row[2] not in ("done",):

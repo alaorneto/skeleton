@@ -291,6 +291,22 @@ def test_a_node_that_fails_its_turn_goes_back_and_names_itself(cluster, monkeypa
     assert service.log[-2:] == [("cutover", "node-b-old"), ("start", "node-b-old")]
 
 
+def test_wait_and_wait_node_abort_promptly_when_leadership_is_lost(cluster):
+    primary, service, new, release_digest = cluster
+    run = rollout.begin(PrimaryService(primary), {"id": "op-lost"}, plan_record(new, release_digest))
+
+    def drop_primary(_seconds):
+        primary.release()
+
+    with pytest.raises(AgentError, match="not_primary"):
+        run.wait("prepare", timeout=30, code="follower_prepare_failed", sleep=drop_primary)
+
+    assert primary.try_acquire()
+    run2 = rollout.begin(PrimaryService(primary), {"id": "op-lost-2"}, plan_record(new, release_digest), mode="rolling")
+    with pytest.raises(AgentError, match="not_primary"):
+        run2.wait_node("rolling", "node-b", timeout=30, code="rolling_node_failed", sleep=drop_primary)
+
+
 def test_an_update_does_not_start_while_the_agents_differ(cluster):
     primary, service, new, release_digest = cluster
     primary.agent_version = "0.7.0"
