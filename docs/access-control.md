@@ -79,7 +79,7 @@ Uma tabela que declara `access_parent` é uma **tabela derivada**. A **âncora**
 | `read` | `read` |
 | `create`, `update`, `delete`, `restore` | `update` |
 | `manage_access` | sempre negada: o acesso é gerido na âncora |
-| `audit` | `audit` na tabela âncora e `read` no registro âncora ([histórico](#auditoria-autorizada)) |
+| `audit` | `audit` na tabela âncora e `read` no registro âncora; tombstones de filhos ou filhos sob elos intermediários excluídos exigem também `restore` na tabela âncora ([histórico](#auditoria-autorizada)) |
 
 Regras estruturais (verificadas pelo check [`skeleton.E042`](checks.md)):
 

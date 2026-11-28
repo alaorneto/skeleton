@@ -160,6 +160,59 @@ def test_the_audit_history_of_a_child_needs_audit_on_the_anchor(world):
         assert len(service.history(actor=admin, table_key=ITEM, record_id=item.pk).items) == 2
 
 
+def test_derived_audit_requires_restore_for_deleted_children_and_deleted_intermediate_links(world, subtests):
+    from skeleton.access.models import Role, TablePermission
+    from skeleton.access.policies import authorized_audit_queryset
+    from skeleton.system.models import TableDefinition
+    from tests.integration.derived_support import child, tombstone
+
+    tables, scenario, spaces, _items, _ = world
+    space = spaces["readable"]
+    deleted_item = child(tables.item, scenario.a, workspace=space, title="gone-item")
+    parent_item = child(tables.item, scenario.a, workspace=space, title="mid-item")
+    nested_line = child(tables.line, scenario.a, item=parent_item, text="under-mid")
+    with system_context(reason="fixture:derived-audit-delete", organization_id=scenario.a.pk):
+        deleted_item.delete()
+    tombstone(tables.item, parent_item, scenario.a)
+
+    reader = reader_only(scenario, tables.workspace)
+    with system_context(reason="fixture:derived-audit-perms", organization_id=scenario.a.pk):
+        role = Role.objects.get(code="derived-reader")
+        table = TableDefinition.objects.get(model_label=tables.workspace._meta.label_lower)
+        TablePermission(organization=scenario.a, role=role, table=table, action="audit").save()
+
+    service = AuditService()
+    with subtests.test("without restore: deleted child and child under deleted link are hidden"):
+        with acting_as(reader, scenario.a) as actor:
+            visible_ids = set(authorized_audit_queryset(actor).values_list("record_sysid", flat=True))
+            assert deleted_item.pk not in visible_ids
+            assert nested_line.pk not in visible_ids
+            with pytest.raises(NotFound):
+                service.history(actor=actor, table_key=ITEM, record_id=deleted_item.pk)
+            with pytest.raises(NotFound):
+                service.history(actor=actor, table_key=tables.line._meta.label_lower, record_id=nested_line.pk)
+
+    with system_context(reason="fixture:derived-audit-restore", organization_id=scenario.a.pk):
+        role = Role.objects.get(code="derived-reader")
+        table = TableDefinition.objects.get(model_label=tables.workspace._meta.label_lower)
+        TablePermission(organization=scenario.a, role=role, table=table, action="restore").save()
+
+    with subtests.test("with restore: deleted child and child under deleted link appear"):
+        with acting_as(reader, scenario.a) as actor:
+            visible_ids = set(authorized_audit_queryset(actor).values_list("record_sysid", flat=True))
+            assert deleted_item.pk in visible_ids
+            assert nested_line.pk in visible_ids
+            assert len(service.history(actor=actor, table_key=ITEM, record_id=deleted_item.pk).items) >= 2
+            assert (
+                len(
+                    service.history(
+                        actor=actor, table_key=tables.line._meta.label_lower, record_id=nested_line.pk
+                    ).items
+                )
+                >= 1
+            )
+
+
 def test_the_seal_kit_passes_for_a_derived_sealable_table(world):
     tables, scenario, spaces, items, _ = world
 

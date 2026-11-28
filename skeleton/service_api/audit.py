@@ -85,14 +85,18 @@ def _record_visible(model: Any, actor: Any, record_id: UUID) -> bool:
 
 
 def _anchor_visible(route: Any, actor: Any, record_id: UUID) -> bool:
-    """The derived row exists (alive or deleted) and the actor reads its live anchor."""
-    from skeleton.access.policies import authorized_queryset
+    """The derived row is visible for audit: live links (or ``restore`` on the anchor for tombstones)."""
+    from skeleton.access.policies import authorized_queryset, has_table_permission
 
     try:
         anchors = authorized_queryset(route.anchor, user=actor, action="read").values("sysid")
+        can_restore = has_table_permission(route.anchor, user=actor, action="restore")
     except PermissionDenied:
         return False
-    return route.model.objects.with_deleted().filter(pk=record_id, **{f"{route.path}__in": anchors}).exists()
+    if can_restore:
+        return route.model.objects.with_deleted().filter(pk=record_id, **{f"{route.path}__in": anchors}).exists()
+    live_links = {f"{link}__deleted_at__isnull": True for link in route.links}
+    return route.model.objects.filter(pk=record_id, **{f"{route.path}__in": anchors}, **live_links).exists()
 
 
 class AuditService(ServiceAPI):

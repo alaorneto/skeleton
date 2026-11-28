@@ -444,6 +444,7 @@ def authorized_audit_queryset(user: User) -> QuerySet[AuditEvent]:
         route = access_route(model)
         if route is not None and route.path:
             # A derived row (#564): audit on the anchor table and read on its anchor record.
+            # Tombstones of derived rows or rows under deleted intermediates also require restore on the anchor.
             anchor = route.anchor
             if not allows(anchor, "audit") or not allows(anchor, "read"):
                 continue
@@ -452,7 +453,17 @@ def authorized_audit_queryset(user: User) -> QuerySet[AuditEvent]:
             except PermissionDenied:
                 continue
             anchors = _authorized(anchor, subject, "read", False).values("sysid")
-            rows = model.objects.with_deleted().filter(**{f"{route.path}__in": anchors}).values_list("sysid", flat=True)
+            if allows(anchor, "restore"):
+                rows = (
+                    model.objects.with_deleted()
+                    .filter(**{f"{route.path}__in": anchors})
+                    .values_list("sysid", flat=True)
+                )
+            else:
+                live_links = {f"{link}__deleted_at__isnull": True for link in route.links}
+                rows = model.objects.filter(**{f"{route.path}__in": anchors}, **live_links).values_list(
+                    "sysid", flat=True
+                )
             allowed |= Q(model_label=model._meta.label_lower, record_sysid__in=rows)
             continue
         if not spec.expose_api or not issubclass(model, SecuredRecord) or not allows(model, "audit"):
