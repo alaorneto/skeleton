@@ -34,7 +34,7 @@ O segredo é exibido **uma única vez**: na resposta da criação e na resposta 
 
 Criar, alterar, rotacionar e remover exigem autenticação recente em ambas as superfícies — na API, o erro 403 `reauthentication_required` ocorre após o 404 de quem não tem `integrations.manage` e antes do 428 ou 412 de revisão. Já reenviar uma entrega e enviar ping exigem apenas a capacidade, CSRF e a revisão atual do endpoint.
 
-Reativar manualmente um endpoint desativado limpa `disabled_at` e `disabled_reason`.
+Reativar manualmente um endpoint desativado limpa `disabled_at`, `disabled_reason` e zera o contador `consecutive_failures` de `WebhookEndpointHealth` na mesma transação.
 
 ## Entrega (#64)
 

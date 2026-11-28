@@ -256,6 +256,50 @@ def test_dns_timeout_schedules_retry_instead_of_immediate_failure(pipeline, monk
     assert item.next_attempt_at is not None
 
 
+def test_reenabling_endpoint_resets_consecutive_failures(pipeline, receiver):
+    from examples.notes.models import Note
+    from skeleton.integrations.models import WebhookEndpoint, WebhookEndpointHealth
+    from skeleton.integrations.webhooks.services import update_endpoint
+
+    fixture, _, issued = pipeline
+    receiver.statuses.extend([400] * 30)
+    with actor_tenant(fixture.admin, fixture.a):
+        notes = []
+        for index in range(30):
+            note = Note(
+                organization=fixture.a, owner=fixture.alice, code=f"r{index}", title="R", visibility="organization"
+            )
+            note.save()
+            notes.append(note)
+    for note in notes[:15]:
+        publish(fixture, note)
+    drain()
+    with actor_tenant(fixture.admin, fixture.a):
+        endpoint = WebhookEndpoint.objects.get(pk=issued.endpoint.pk)
+        assert not endpoint.is_enabled
+        assert WebhookEndpointHealth.objects.get(endpoint=endpoint).consecutive_failures == 15
+        endpoint = update_endpoint(
+            endpoint, actor=fixture.admin, data={"is_enabled": True}, expected_revision=endpoint.revision
+        )
+        assert endpoint.is_enabled and endpoint.disabled_reason == ""
+        assert WebhookEndpointHealth.objects.get(endpoint=endpoint).consecutive_failures == 0
+    # One failure after reactivation does not disable the endpoint again (#900).
+    publish(fixture, notes[15])
+    drain()
+    with actor_tenant(fixture.admin, fixture.a):
+        endpoint = WebhookEndpoint.objects.get(pk=issued.endpoint.pk)
+        assert endpoint.is_enabled
+        assert WebhookEndpointHealth.objects.get(endpoint=endpoint).consecutive_failures == 1
+    # Fourteen more failures reach the threshold of 15 and disable it again.
+    for note in notes[16:30]:
+        publish(fixture, note)
+    drain()
+    with actor_tenant(fixture.admin, fixture.a):
+        endpoint = WebhookEndpoint.objects.get(pk=issued.endpoint.pk)
+        assert not endpoint.is_enabled and endpoint.disabled_reason == "consecutive_failures"
+        assert WebhookEndpointHealth.objects.get(endpoint=endpoint).consecutive_failures == 15
+
+
 # --------------------------------------------------------------------------- log, resend, ping, retention (#65)
 
 
