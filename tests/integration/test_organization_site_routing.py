@@ -164,6 +164,10 @@ def test_join_and_invite_of_the_site_only(scenario, member):
     assert not getattr(member.get(f"/join/{scenario.a.pk}/").wsgi_request, "skeleton_site_refused", False)
     assert member.get(f"/join/{scenario.b.pk}/").content == b"Not found."
     assert member.get(f"/invite/{scenario.b.pk}/token/").content == b"Not found."
+    assert not getattr(
+        member.get(f"/portal/invite/{scenario.a.pk}/token/").wsgi_request, "skeleton_site_refused", False
+    )
+    assert member.get(f"/portal/invite/{scenario.b.pk}/token/").content == b"Not found."
 
 
 def test_extra_prefixes_open_a_global_route(scenario, member, settings):

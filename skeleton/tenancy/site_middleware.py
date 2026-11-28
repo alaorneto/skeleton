@@ -55,7 +55,11 @@ def allowed_global(path, site):
     static = getattr(settings, "STATIC_URL", "") or ""
     if static.startswith("/"):
         prefixes.append(static)
-    prefixes += [f"/invite/{site.organization_id}/", f"/join/{site.organization_id}/"]
+    prefixes += [
+        f"/invite/{site.organization_id}/",
+        f"/join/{site.organization_id}/",
+        f"/portal/invite/{site.organization_id}/",
+    ]
     prefixes += [prefix for prefix in getattr(settings, "SKELETON_ORGANIZATION_SITE_EXTRA_PREFIXES", ()) if prefix]
     return path in ALLOWED_GLOBAL_PATHS or path.startswith(tuple(prefixes))
 

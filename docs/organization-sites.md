@@ -135,12 +135,12 @@ Com o endereço próprio ligado, **novos** emails (notificações, convites e li
 | 6. Slug, host e `sysid` nunca entram em rótulos de métrica nem atributos de tracing. | `SITE_REFUSED_ROUTE` em `skeleton/observability/metrics.py`; o rótulo `route` usa o padrão da rota. | `test_refused_requests_have_a_fixed_metric_label` |
 | 7. `system_context` nunca é aberto por causa do host. | `find_site`, `site_of` e o middleware consultam apenas o índice global. | Revisão de código; `tests/integration/test_organization_site.py` lê o índice com a role runtime sem contexto |
 
-Complementando essas garantias, um `next` absoluto pós-login só é aceito quando aponta para o endereço de uma organização ativa (`is_site_url`, `AccountAdapter.is_safe_url`), e o `ALLOWED_HOSTS` dinâmico nunca aceita curingas (`SiteAllowedHosts`).
+Complementando essas garantias, um `next` absoluto pós-login só é aceito quando aponta para o endereço de uma organização ativa (`is_site_url`, `AccountAdapter.is_safe_url`) — incluindo um domínio próprio comprovado exclusivamente quando a requisição ocorre na mesma organização ativa —, e o `ALLOWED_HOSTS` dinâmico nunca aceita curingas (`SiteAllowedHosts`, aceitando também `ALLOWED_HOSTS` em tupla ou lista).
 
 ## Limites conhecidos
 
 - A API continua em `/api/v1/o/<uuid>/…` mesmo no host da organização.
-- Convites e pedidos de entrada preservam o UUID no caminho (`/invite/<uuid>/…`, `/join/<uuid>/`).
+- Convites e pedidos de entrada preservam o UUID no caminho (`/invite/<uuid>/…`, `/join/<uuid>/`, `/portal/invite/<uuid>/…`), aceitos no host da organização somente para o próprio `<uuid>` do site.
 - Slugs antigos fora do formato de rótulo DNS não ganham endereço por slug enquanto não forem trocados.
 - Alterar o identificador não cria redirecionamento a partir do endereço antigo, e o slug anterior pode ser adotado por outra organização.
 - Em domínios próprios, a sessão é restrita ao host e botões de OIDC/SAML não são exibidos.
