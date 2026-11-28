@@ -239,9 +239,12 @@ O check `skeleton.E019` inspeciona via `ast` — sem importar código — todos 
 - importar o `service_api` de outra app sem declará-la em `dependencies` é erro (análogo a E014/E015 para migrations e FKs);
 - `applications.<pacote>` não registrada só permite importar `applications.<pacote>.service_api`;
 - módulos fora das superfícies públicas do núcleo geram `skeleton.W019`;
-- nomes fora da lista fechada de um módulo público (`from skeleton.tenancy.context import system_context`, `from skeleton.common.models import OperationalRecord`) e nomes privados (`_x`) de qualquer módulo `skeleton.*` geram `skeleton.W019`;
-- importar `command_context` fora de `management/commands/` da app (em serviço, view, job, consumidor ou qualquer outro módulo) gera erro `command_only_import` (E019), pois somente comandos de operador podem abrir o contexto de sistema da app; `system_context` permanece fora da lista fechada (W019);
-- chamadas a `apps.get_model("sk_...", ...)` com label literal do núcleo fora de `migrations/` geram `skeleton.W019` (em migrations, o modelo histórico via `apps.get_model` é obrigatório e permitido);
+- nomes fora da lista fechada de um módulo público (`from skeleton.tenancy.context import system_context`, `from skeleton.common.models import OperationalRecord`), acessos por atributo sobre aliases de módulo (`from skeleton.tenancy import context; context.system_context(...)` ou `import skeleton.tenancy.context as ctx; ctx.system_context(...)`) e nomes privados (`_x`) de qualquer módulo `skeleton.*` geram `skeleton.W019`;
+- `from skeleton.* import *` gera erro `wildcard_import` (E019);
+- importar `skeleton.testing` fora de código de teste (`tests/`, `testing/`, `testing.py` ou `test_*.py`) gera erro `testing_import` (E019);
+- importar `command_context` (inclusive via atributo sobre alias) fora da raiz `management/commands/` da app gera erro `command_only_import` (E019), pois somente comandos de operador podem abrir o contexto de sistema da app; `system_context` permanece fora da lista fechada (W019);
+- chamadas a `apps.get_model("sk_...", ...)`, `apps.get_model(app_label="sk_...", ...)` ou `apps.get_app_config("sk_...")` com label literal do núcleo fora da raiz `migrations/` geram `skeleton.W019` (em `migrations/` na raiz da app, o modelo histórico via `apps.get_model` é obrigatório e permitido);
+- links simbólicos `.py` ou diretórios em symlink dentro do pacote da app geram erro `symlink_source` (E019) em vez de serem pulados;
 - todos os diretórios importáveis são analisados, incluindo `build/`, `dist/` e `node_modules/`; apenas `__pycache__` e diretórios iniciados por `.` são ignorados;
 - apps first-party (`skeleton.contrib.<pacote>`) obedecem às mesmas regras: seu `service_api` exige dependência declarada (`org.skeleton.calendar`) e seus módulos internos geram `internal_import` (E019). Quando desconhecidas pelo inventário do `package doctor`, aceitam apenas `service_api`.
 
