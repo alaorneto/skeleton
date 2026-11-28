@@ -167,7 +167,7 @@ Em **Atualizações da plataforma**, o painel **Nós do cluster** exibe o agente
 
 A prévia indica em "O site sai do ar?" o **modo de atualização**:
 - patches sem migrations, na mesma linha `major.minor` e sem alteração nas apps, executam nó a nó sem janela de manutenção (modo `rolling`), embora a tela de confirmação ofereça a opção **Forçar janela de manutenção**;
-- todas as demais mudanças utilizam janela de manutenção em todos os nós.
+- todas as demais mudanças utilizam janela de manutenção em todos os nós — inclusive atualizações que reinstalam triggers e guards de infraestrutura (`UpgradeRecordGuards`), pois a recriação de triggers obtém lock breve de DDL nas tabelas afetadas.
 
 O protocolo detalhado, o efeito de cada falha e os procedimentos de recuperação estão em [agente em vários nós](deployment.md#agente-em-vários-nós-678).
 

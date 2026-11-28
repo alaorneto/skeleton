@@ -3,7 +3,7 @@
 from django.conf import settings
 
 from skeleton.common.lifecycle_operation import InstallUserLifecycleGuard
-from skeleton.common.migration_operations import InstallRecordInfrastructure
+from skeleton.common.migration_operations import InstallRecordInfrastructure, UpgradeRecordGuards
 from skeleton.common.technical_operations import GrantTechnicalTablePrivileges
 
 
@@ -39,6 +39,11 @@ def frozen_operations(*, from_migrations=False):
             for operation in loader.disk_migrations[node].operations:
                 if isinstance(operation, InstallRecordInfrastructure):
                     result[f"{operation.app_label}.{operation.model_name.lower()}"] = operation
+                elif isinstance(operation, UpgradeRecordGuards):
+                    for model_name, _ in operation.models:
+                        key = f"{operation.app_label}.{model_name.lower()}"
+                        if key in result:
+                            result[key] = result[key].with_guard_version(operation.guard_version)
                 elif isinstance(operation, GrantTechnicalTablePrivileges):
                     technical.update({table: set(actions) for table, actions in operation.tables.items()})
                 elif isinstance(operation, InstallUserLifecycleGuard):

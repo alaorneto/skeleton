@@ -39,7 +39,9 @@ PUBLIC_CORE_NAMES: dict[str, frozenset[str] | None] = {
         }
     ),
     "skeleton.records.sealing": frozenset({"seal_record", "seal_payload", "verify_seal"}),
-    "skeleton.common.migration_operations": frozenset({"InstallRecordInfrastructure", "InstallSearchIndex"}),
+    "skeleton.common.migration_operations": frozenset(
+        {"InstallRecordInfrastructure", "InstallSearchIndex", "UpgradeRecordGuards"}
+    ),
     "skeleton.system.app_registry": frozenset({"AppManifest", "register_app"}),
     "skeleton.system.registry": frozenset(
         {"TableSpec", "register", "AttachmentPolicy", "CommentPolicy", "GlobalSearchPolicy", "SealPolicy"}

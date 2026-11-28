@@ -136,6 +136,7 @@ def field_internal_type(field):
 
 
 SEAL_COLUMNS = ("sealed_at", "sealed_by", "seal_digest")
+CURRENT_GUARD_VERSION = 2
 # A seal condition is a single boolean expression written in the app's migration: no statement
 # separator, comment or dollar sign (which could close the guard's $guard$ quoting).
 _FORBIDDEN_CONDITION = (";", "--", "/*", "*/", "$")
@@ -214,6 +215,7 @@ def build_infrastructure_specification(model, spec):
     if parent:
         field = model._meta.get_field(parent)
         specification["seal_parent"] = {"column": field.column, "table": field.related_model._meta.db_table}
+    specification["guard_version"] = CURRENT_GUARD_VERSION
     specification["columns"] = columns
     return specification
 
@@ -232,11 +234,25 @@ class InstallRecordInfrastructure(Operation):
         validate_seal_specification(specification)
         if specification.get("writes", "system") != "system":
             raise ValueError('writes, when present, must be "system" (#576).')
+        guard_version = specification.get("guard_version", 1)
+        if type(guard_version) is not int or guard_version not in (1, CURRENT_GUARD_VERSION):
+            raise ValueError(f"guard_version must be 1 or {CURRENT_GUARD_VERSION}.")
         self.app_label = app_label
         self.model_name = model_name
         self.specification = specification
         # The frozen specification this operation supersedes; backwards reinstalls it.
         self.replaces = replaces
+
+    def guard_version(self) -> int:
+        return int(self.specification.get("guard_version", 1))
+
+    def with_guard_version(self, version: int):
+        specification = dict(self.specification)
+        if version == 1:
+            specification.pop("guard_version", None)
+        else:
+            specification["guard_version"] = version
+        return InstallRecordInfrastructure(self.app_label, self.model_name, specification)
 
     def deconstruct(self):
         kwargs = {"app_label": self.app_label, "model_name": self.model_name, "specification": self.specification}
@@ -327,6 +343,12 @@ class InstallRecordInfrastructure(Operation):
         # The organization slug was frozen here until #765: its frozen specifications list it when immutable.
         if model._meta.label_lower == "sk_tenancy.membership":
             names.add("user_id")
+        if self.guard_version() >= 2:
+            columns = {field.column for field in model._meta.concrete_fields}
+            if "created_at" in columns:
+                names.add("created_at")
+            if not self.operational() and "created_by" in columns:
+                names.add("created_by")
         return sorted(names)
 
     def _audit_fields(self, model):
@@ -572,6 +594,9 @@ class InstallRecordInfrastructure(Operation):
                 f"IF TG_OP <> 'UPDATE' OR (old_data->{_lit(column)}) IS DISTINCT FROM (new_data->{_lit(column)}) THEN changes := changes || jsonb_build_object({_lit(column)},jsonb_build_object('old',CASE WHEN TG_OP='INSERT' THEN NULL ELSE {old} END,'new',CASE WHEN TG_OP='DELETE' THEN NULL ELSE {new} END,'redacted',{'true' if sensitive else 'false'})); END IF;"
             )
         org = "(record_data->>'organization_id')::uuid" if is_tenant_model(model) else "NULL"
+        pk_expression = (
+            "gen_random_uuid()" if self.guard_version() >= 2 else "md5(random()::text || clock_timestamp()::text)::uuid"
+        )
         function = q(table + "_sk_audit_fn")
         editor.execute(f"""CREATE OR REPLACE FUNCTION skeleton.{function}() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,skeleton AS $audit$
             DECLARE old_data jsonb; new_data jsonb; record_data jsonb; changes jsonb := '{{}}'::jsonb; operation text;
@@ -586,7 +611,7 @@ class InstallRecordInfrastructure(Operation):
                 WHEN old_data->>'deleted_at' IS NOT NULL AND new_data->>'deleted_at' IS NULL THEN 'restore' ELSE 'update' END;
             INSERT INTO skeleton.sk_audit_auditevent
             (sysid,created_at,updated_at,created_by,updated_by,deleted_by,deleted_at,revision,organization_id,table_name,model_label,record_sysid,record_revision,operation,actor_sysid,request_id,source,db_principal,changes)
-            VALUES (md5(random()::text || clock_timestamp()::text)::uuid,clock_timestamp(),clock_timestamp(),
+            VALUES ({pk_expression},clock_timestamp(),clock_timestamp(),
             NULLIF(current_setting('skeleton.user_id',true),'')::uuid,NULLIF(current_setting('skeleton.user_id',true),'')::uuid,NULL,NULL,1,
             {org},{_lit(table)},{_lit(model._meta.label_lower)},(record_data->>'sysid')::uuid,(record_data->>'revision')::bigint,operation,
             NULLIF(current_setting('skeleton.user_id',true),'')::uuid,NULLIF(current_setting('skeleton.request_id',true),'')::uuid,
@@ -601,6 +626,78 @@ class InstallRecordInfrastructure(Operation):
         editor.execute(
             f"CREATE TRIGGER {q(table + '_sk_audit')} AFTER INSERT OR UPDATE OR DELETE ON skeleton.{q(table)} FOR EACH ROW EXECUTE FUNCTION skeleton.{function}()"
         )
+
+
+class UpgradeRecordGuards(Operation):
+    """Reinstall the guard and audit functions of frozen tables at a newer ``guard_version`` (#880).
+
+    Reads only the historical ``InstallRecordInfrastructure`` from each model's explicit
+    ``source_migration`` and the migration's historical model state; never inspects live models
+    or the editable catalog.
+    """
+
+    reversible = True
+    reduces_to_sql = True
+
+    def __init__(self, app_label, models, *, guard_version=CURRENT_GUARD_VERSION, previous_version=1):
+        if type(guard_version) is not int or guard_version not in (1, CURRENT_GUARD_VERSION):
+            raise ValueError(f"guard_version must be 1 or {CURRENT_GUARD_VERSION}.")
+        if type(previous_version) is not int or previous_version not in (1, CURRENT_GUARD_VERSION):
+            raise ValueError(f"previous_version must be 1 or {CURRENT_GUARD_VERSION}.")
+        self.app_label = app_label
+        self.models = [(model_name, tuple(source)) for model_name, source in models]
+        self.guard_version = guard_version
+        self.previous_version = previous_version
+
+    def deconstruct(self):
+        kwargs = {
+            "app_label": self.app_label,
+            "models": [(model_name, source) for model_name, source in self.models],
+            "guard_version": self.guard_version,
+        }
+        if self.previous_version != 1:
+            kwargs["previous_version"] = self.previous_version
+        return (self.__class__.__name__, [], kwargs)
+
+    def state_forwards(self, app_label, state):
+        pass
+
+    def describe(self):
+        return f"Upgrade record guards for {self.app_label} to version {self.guard_version}"
+
+    def _source_operation(self, loader, model_name, source_node):
+        migration = loader.disk_migrations[source_node]
+        target = (self.app_label, model_name.lower())
+        found = None
+        for operation in migration.operations:
+            if (
+                isinstance(operation, InstallRecordInfrastructure)
+                and (operation.app_label, operation.model_name.lower()) == target
+            ):
+                found = operation
+        if found is None:
+            raise ValueError(f"{self.app_label}.{model_name}: InstallRecordInfrastructure not found in {source_node}.")
+        return found
+
+    def _apply(self, schema_editor, state, version):
+        from django.db.migrations.loader import MigrationLoader
+
+        loader = MigrationLoader(None, ignore_no_migrations=True)
+        for model_name, source_node in self.models:
+            model = state.apps.get_model(self.app_label, model_name)
+            if not self.allow_migrate_model(schema_editor.connection.alias, model):
+                continue
+            require_postgresql(schema_editor.connection)
+            operation = self._source_operation(loader, model_name, source_node).with_guard_version(version)
+            operation._install_guard(schema_editor, model)
+            if not (operation._append_only(model) or operation.operational()):
+                operation._install_audit(schema_editor, model)
+
+    def database_forwards(self, app_label, schema_editor, from_state, to_state):
+        self._apply(schema_editor, to_state, self.guard_version)
+
+    def database_backwards(self, app_label, schema_editor, from_state, to_state):
+        self._apply(schema_editor, from_state, self.previous_version)
 
 
 class InstallSearchIndex(Operation):

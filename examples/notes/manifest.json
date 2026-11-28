@@ -37,7 +37,7 @@
       }
     }]
   },
-  "migrations": {"leaves": ["0003_note_category"], "from_versions": ">=0.0.0", "labels": ["example_notes"]},
+  "migrations": {"leaves": ["0004_upgrade_record_guards_v2"], "from_versions": ">=0.0.0", "labels": ["example_notes"]},
   "files": [],
   "python_dependencies": [],
   "lifecycle": {"data_retention": "retain", "maintenance": true, "backup": true},
