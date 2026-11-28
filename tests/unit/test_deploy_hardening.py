@@ -131,6 +131,22 @@ def test_systemd_units_exist_and_restrict_privileges():
         assert not any(line.startswith(directive) for line in agent), directive
     assert "sudo does not work under NoNewPrivileges=yes" in "\n".join(agent)  # The exception is explained.
     assert {"KillSignal=SIGTERM", "KillMode=mixed", "TimeoutStopSec=1800"} <= set(agent)  # Kept from #280.
+    for name in names:
+        lines = set(unit(name))
+        assert "Restart=on-failure" in lines, name
+        assert any(line.startswith("RestartSec=") for line in lines), name
+
+
+def test_deploy_images_are_pinned_by_sha256_digest():
+    pin_re = re.compile(r"@sha256:[0-9a-f]{64}\b")
+    for rel in ("deploy/coolify/postgres.Dockerfile",):
+        text = (ROOT / rel).read_text(encoding="utf-8")
+        from_lines = [line.strip() for line in text.splitlines() if line.strip().startswith("FROM ")]
+        assert from_lines and all(pin_re.search(line) for line in from_lines), (rel, from_lines)
+    for rel in ("deploy/data-server/compose.yaml",):
+        text = (ROOT / rel).read_text(encoding="utf-8")
+        image_lines = [line.strip() for line in text.splitlines() if line.strip().startswith("image:")]
+        assert image_lines and all(pin_re.search(line) for line in image_lines), (rel, image_lines)
 
 
 def test_deployment_doc_references_unit_files():
