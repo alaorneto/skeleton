@@ -369,7 +369,8 @@ def test_storage_step_renders_both_file_sections_with_the_css_hooks(subtests):
     for name in ("files_root", "files_s3_bucket"):
         with subtests.test(required=name):
             label = html.split(f'<label for="id_{name}">', 1)[1].split("</label>", 1)[0]
-            assert '<span class="required" aria-hidden="true"> *</span>' in label and "(opcional)" not in label
+            # Required in its mode, so never "(opcional)"; required fields carry no mark (#944).
+            assert "(opcional)" not in label and "*" not in label
     assert "Obrigatório se escolheu" not in html
     css = (Path(skeleton.web.__file__).parent / "static/skeleton/web/site.css").read_text(encoding="utf-8")
     for chosen, hidden in (("s3", "local"), ("local", "s3")):

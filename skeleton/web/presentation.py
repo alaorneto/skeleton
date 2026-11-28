@@ -17,6 +17,7 @@ from skeleton.records.services import SYSTEM_FIELDS, records_data
 from skeleton.system.app_registry import get_app
 from skeleton.system.presentation import SYSTEM_READ_FIELDS, FieldUISpec, FormSectionSpec, get_model_ui
 from skeleton.tenancy.context import current_context
+from skeleton.web.form_layout import natural_form_span, natural_model_span, pack_spans
 from skeleton.web.forms import CHANGE_PREFIX
 
 UNAVAILABLE = gettext_lazy("Referência indisponível")
@@ -201,10 +202,9 @@ def grouped_specs(specs):
 
 def _layout(spec):
     layout = get_model_ui(spec.model._meta.label_lower).form
+    # Without declared sections the fields go in one untitled group (#951), never a generic title.
     sections = layout.sections or (
-        FormSectionSpec(
-            "fields", gettext("Informações gerais"), tuple(FieldUISpec(name) for name in spec.write_fields)
-        ),
+        FormSectionSpec("fields", "", tuple(FieldUISpec(name) for name in spec.write_fields)),
     )
     return layout, sections
 
@@ -252,6 +252,19 @@ def resolve_field_span(col_span, columns, *, wide=False):
     return col_span if col_span is not None else (12 if wide or columns == 1 else 6)
 
 
+def _pack_section(fields, columns):
+    """Natural widths packed in rows of 12 for a one-column section (#951); two columns keep 6/12."""
+    if columns != 1:
+        return
+    spans = pack_spans([entry.pop("_width") for entry in fields])
+    for entry, span in zip(fields, spans, strict=True):
+        entry["col_span"] = span
+
+
+def _width(item_span, natural):
+    return (item_span, *natural)
+
+
 def form_sections(form, spec, *, instance=None, user, operation="edit"):
     if operation in ("delete", "restore"):
         return {"sections": [], "tabs": [], "active_tab": None}
@@ -265,6 +278,7 @@ def form_sections(form, spec, *, instance=None, user, operation="edit"):
                 "help_text": bound.help_text,
                 "read_only": False,
                 "col_span": resolve_field_span(None, 1),
+                "_width": _width(None, natural_form_span(bound.field)),
             }
             if spec.model._meta.get_field(bound.name).is_relation:
                 entry.update(
@@ -273,6 +287,7 @@ def form_sections(form, spec, *, instance=None, user, operation="edit"):
                     record_id=str(instance.pk) if instance else "",
                 )
             fields.append(entry)
+        _pack_section(fields, 1)
         return {
             "sections": [
                 {"id": "access", "label": gettext("Gerenciar acesso"), "columns": 1, "tab_id": None, "fields": fields}
@@ -306,6 +321,7 @@ def form_sections(form, spec, *, instance=None, user, operation="edit"):
                             declared.columns,
                             wide=field.get_internal_type() in ("TextField", "JSONField"),
                         ),
+                        "_width": _width(item.col_span, natural_model_span(field)),
                     }
                     if item.widget == "markdown":
                         entry = _markdown_entry(entry, values[item.name], item.markdown_features)
@@ -323,6 +339,7 @@ def form_sections(form, spec, *, instance=None, user, operation="edit"):
                 "col_span": resolve_field_span(
                     item.col_span, declared.columns, wide=isinstance(bound.field.widget, forms.Textarea)
                 ),
+                "_width": _width(item.col_span, natural_form_span(bound.field)),
             }
             control = CHANGE_PREFIX + item.name
             if control in form.fields:
@@ -335,6 +352,7 @@ def form_sections(form, spec, *, instance=None, user, operation="edit"):
             fields.append(entry)
             if bound.errors and active_tab is None and declared.tab_id:
                 active_tab = declared.tab_id
+        _pack_section(fields, declared.columns)
         if fields:
             sections.append(
                 {
@@ -369,11 +387,13 @@ def detail_sections(record, spec, *, user):
                 "col_span": resolve_field_span(
                     item.col_span, declared.columns, wide=field.get_internal_type() in ("TextField", "JSONField")
                 ),
+                "_width": _width(item.col_span, natural_model_span(field)),
             }
             if item.widget == "markdown":
                 entry = _markdown_entry(entry, values.get(item.name), item.markdown_features)
             fields.append(entry)
             seen.add(item.name)
+        _pack_section(fields, declared.columns)
         if fields:
             sections.append(
                 {

@@ -385,7 +385,8 @@ def test_optional_and_required_fields_are_marked(setup_mode, subtests):
         for name in required:
             with subtests.test(url=url, required=name):
                 label = html.split(f'<label for="id_{name}">', 1)[1].split("</label>", 1)[0]
-                assert '<span class="required" aria-hidden="true"> *</span>' in label and "(opcional)" not in label
+                # Required fields carry no mark (#944): only the optional ones say so.
+                assert "(opcional)" not in label and 'class="required"' not in label
         for name in optional:
             with subtests.test(url=url, optional=name):
                 label = html.split(f'<label for="id_{name}">', 1)[1].split("</label>", 1)[0]
@@ -398,7 +399,7 @@ def test_production_target_requires_the_redis_address(setup_mode, tmp_path):
     with override_settings(SKELETON_SETUP_PRODUCTION=True):
         html = client.get("/setup/storage/").content.decode()
         label = html.split('<label for="id_cache_location">', 1)[1].split("</label>", 1)[0]
-        assert "required" in label and "Obrigatório em produção" in html
+        assert "(opcional)" not in label and "Obrigatório em produção" in html
         refused = post(client, "/setup/storage/", data)
     assert refused.status_code == 400 and "cache_location" in refused.context["form"].errors
     assert "redis-secret-x" not in refused.content.decode()

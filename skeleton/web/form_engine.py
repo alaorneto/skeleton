@@ -3,8 +3,8 @@
 from crispy_forms.helper import FormHelper
 from crispy_forms.layout import Field, Layout, LayoutObject
 from django.template.loader import get_template
-from django.utils.translation import gettext
 
+from skeleton.web.form_layout import natural_form_span, pack_spans
 from skeleton.web.forms import CHANGE_PREFIX
 from skeleton.web.presentation import _accessible, resolve_field_span
 
@@ -72,11 +72,11 @@ def _default_sections(form, visible):
         if control in form.fields and not form[control].is_hidden:
             entry["change_bound"] = form[control]
         fields.append(entry)
-    return (
-        [{"id": "fields", "label": gettext("Informações gerais"), "tab_id": None, "columns": 1, "fields": fields}]
-        if fields
-        else []
-    )
+    # One untitled group (#951): widths from the type of each field, packed in rows of 12.
+    spans = pack_spans([(None, *natural_form_span(entry["bound"].field)) for entry in fields])
+    for entry, span in zip(fields, spans, strict=True):
+        entry["col_span"] = span
+    return [{"id": "fields", "label": "", "tab_id": None, "columns": 1, "fields": fields}] if fields else []
 
 
 def build_crud_helper(form, sections=None):

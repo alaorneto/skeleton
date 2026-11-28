@@ -60,7 +60,7 @@ def test_datetime_is_a_picker_and_reaches_the_service_with_the_offset():
         assert not views.TaskForm({"due": "31/12/2026"}, infos=[info("due", "datetime")]).is_valid()
 
 
-def test_required_mark_comes_from_the_page_not_the_label():
+def test_optional_mark_comes_from_the_page_not_the_label():
     form = views.TaskForm(infos=[info("summary", "str", required=True), info("note", "str")])
     assert form.fields["summary"].label == "Summary" and not form.fields["summary"].required
     assert form.fields["summary"].widget.attrs["data-required"] == "1"
@@ -68,9 +68,10 @@ def test_required_mark_comes_from_the_page_not_the_label():
         html = render_to_string("skeleton/web/components/form-fields.html", {"form": form})
     summary = html.split('<label for="id_summary">', 1)[1].split("</label>", 1)[0]
     note = html.split('<label for="id_note">', 1)[1].split("</label>", 1)[0]
-    assert '<span class="required" aria-hidden="true"> *</span>' in summary
+    # Only what is not required is marked (#944): the required field has no mark and no legend.
+    assert "(opcional)" not in summary and "*" not in summary
     assert '<span class="optional">(opcional)</span>' in note
-    assert html.count("Campos com * são obrigatórios.") == 1
+    assert "Campos com * são obrigatórios." not in html
 
 
 def test_person_field_is_a_select_of_members_once_per_form(members):

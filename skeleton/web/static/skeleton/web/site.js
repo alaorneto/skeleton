@@ -276,3 +276,226 @@ for (const input of document.querySelectorAll("input[data-slug-check]")) {
     check();
   });
 }
+
+// Show/hide a secret (#952): data-reveal on a password input (skeleton.web.form_widgets.SecretInput).
+// The labels come from the server (data-reveal-show/-hide); without JavaScript it is a plain password.
+for (const input of document.querySelectorAll("input[type=password][data-reveal]")) {
+  const wrapper = document.createElement("span");
+  wrapper.className = "secret-field";
+  input.before(wrapper);
+  wrapper.append(input);
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "reveal-toggle";
+  button.setAttribute("aria-pressed", "false");
+  if (input.id) button.setAttribute("aria-controls", input.id);
+  const show = input.dataset.revealShow || "Mostrar";
+  const hide = input.dataset.revealHide || "Ocultar";
+  button.textContent = show;
+  const conceal = () => {
+    input.type = "password";
+    button.textContent = show;
+    button.setAttribute("aria-pressed", "false");
+  };
+  button.addEventListener("click", () => {
+    const visible = input.type === "password";
+    input.type = visible ? "text" : "password";
+    button.textContent = visible ? hide : show;
+    button.setAttribute("aria-pressed", String(visible));
+    input.focus();
+  });
+  // Never leave a secret readable when the form is sent or the page comes back from the cache.
+  if (input.form) input.form.addEventListener("submit", conceal);
+  window.addEventListener("pageshow", conceal);
+  wrapper.append(button);
+}
+
+// Long lists (#953): a box above a select[data-combobox] filters its options as one types. The
+// select stays the real control (keyboard, submission, validation); Enter goes to the list.
+const fold = text => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+for (const select of document.querySelectorAll("select[data-combobox]")) {
+  const filter = document.createElement("input");
+  filter.type = "search";
+  filter.className = "combobox-filter";
+  filter.autocomplete = "off";
+  const prompt = select.dataset.comboboxLabel || "Filtrar as opções";
+  const label = select.id ? document.querySelector("label[for='" + CSS.escape(select.id) + "']") : null;
+  const name = label ? label.textContent.replace(/\s*\(opcional\)\s*$/, "").trim() : "";
+  filter.setAttribute("aria-label", name ? prompt + ": " + name : prompt);
+  filter.placeholder = prompt;
+  if (select.id) filter.setAttribute("aria-controls", select.id);
+  const status = document.createElement("span");
+  status.className = "combobox-status";
+  status.setAttribute("aria-live", "polite");
+  status.id = (select.id || select.name) + "_filter_status";
+  filter.setAttribute("aria-describedby", status.id);
+  select.before(filter);
+  select.after(status);
+  const options = [...select.options];
+  const apply = () => {
+    const query = fold(filter.value.trim());
+    let shown = 0;
+    let first = null;
+    for (const option of options) {
+      const match = !query || option.value === "" || fold(option.textContent).includes(query);
+      option.hidden = !match;
+      option.disabled = !match && !option.selected;
+      if (match && option.value !== "") {
+        shown += 1;
+        first = first || option;
+      }
+    }
+    status.textContent = query && !shown ? (select.dataset.comboboxEmpty || "Nenhuma opção encontrada.") : "";
+    if (select.multiple || !first) return;
+    const current = select.selectedOptions[0];
+    if (!current || current.hidden || current.value === "") {
+      select.value = first.value;
+      select.dispatchEvent(new Event("change", {bubbles: true}));
+    }
+  };
+  filter.addEventListener("input", apply);
+  filter.addEventListener("keydown", event => {
+    if (event.key === "Enter" || event.key === "ArrowDown") {
+      event.preventDefault();
+      select.focus();
+    }
+  });
+  // A filtered-out option is only disabled while filtering: re-enable them before the form is sent.
+  if (select.form) select.form.addEventListener("submit", () => {
+    for (const option of options) option.disabled = false;
+  });
+}
+
+// Conditional fields (#953): data-show-when="controller=value|value" on a control shows its field
+// only while the controller (another field of the same form) has one of the values. A hidden field
+// loses `required` while hidden; the server decides what each field means for each choice.
+const controllerValues = (form, name) => {
+  const controls = [...form.elements].filter(element => element.name === name);
+  if (!controls.length) return null;
+  const values = [];
+  for (const control of controls) {
+    if (control.type === "radio" || control.type === "checkbox") {
+      if (control.checked) values.push(control.value);
+    } else if (control.tagName === "SELECT" && control.multiple) {
+      values.push(...[...control.selectedOptions].map(option => option.value));
+    } else {
+      values.push(control.value);
+    }
+  }
+  return values;
+};
+for (const control of document.querySelectorAll("[data-show-when]")) {
+  const form = control.form;
+  const field = control.closest(".form-field, .field");
+  const rule = control.dataset.showWhen;
+  const separator = rule.indexOf("=");
+  if (!form || !field || separator < 1) continue;
+  const name = rule.slice(0, separator);
+  const accepted = rule.slice(separator + 1).split("|");
+  const inputs = [...field.querySelectorAll("input, select, textarea")];
+  const update = () => {
+    const current = controllerValues(form, name);
+    if (current === null) return;
+    const visible = current.some(value => accepted.includes(value));
+    field.hidden = !visible;
+    for (const input of inputs) {
+      if (!visible && input.required) {
+        input.dataset.requiredWhenShown = "";
+        input.required = false;
+      } else if (visible && "requiredWhenShown" in input.dataset) {
+        input.required = true;
+        delete input.dataset.requiredWhenShown;
+      }
+    }
+  };
+  form.addEventListener("change", event => {
+    if (event.target.name === name) update();
+  });
+  update();
+}
+
+// Character counter (#954) for every textarea with a limit; without JavaScript the help says it.
+for (const area of document.querySelectorAll("textarea[maxlength]")) {
+  const limit = Number(area.getAttribute("maxlength"));
+  if (!limit) continue;
+  const counter = document.createElement("span");
+  counter.className = "char-counter";
+  counter.id = (area.id || area.name) + "_counter";
+  area.after(counter);
+  area.setAttribute("aria-describedby", [area.getAttribute("aria-describedby"), counter.id].filter(Boolean).join(" "));
+  const update = () => {
+    const used = area.value.length;
+    counter.textContent = used.toLocaleString("pt-BR") + " de " + limit.toLocaleString("pt-BR") + " caracteres";
+    // Read out only near the limit, not on every key.
+    counter.setAttribute("aria-live", used >= limit * 0.9 ? "polite" : "off");
+    if (used > limit) counter.dataset.over = "";
+    else delete counter.dataset.over;
+  };
+  area.addEventListener("input", update);
+  update();
+}
+
+// Validation when leaving a field (#944): the browser's own format checks (type, pattern, min/max,
+// length) shown under the field when the person leaves it, never while typing and never for an
+// empty field on the way past. Once shown, it is checked on every key and goes away when fixed.
+// The server still validates everything on submit.
+const checkable = "input:not([type=hidden], [type=checkbox], [type=radio], [type=submit], [type=button], [type=file], [type=search]), textarea";
+const clientList = input => {
+  const field = input.closest(".form-field, .field");
+  return field ? field.querySelector("ul.errorlist[data-client]") : null;
+};
+const helpOf = field => field.querySelector(":scope > .helptext, :scope > .help, :scope > fieldset > .helptext");
+const showClientError = input => {
+  const field = input.closest(".form-field, .field");
+  if (!field || input.validity.valid || input.validity.valueMissing) return;
+  let list = clientList(input);
+  if (!list) {
+    list = document.createElement("ul");
+    list.className = "errorlist";
+    list.dataset.client = "";
+    list.id = (input.id || input.name) + "_client_error";
+    list.setAttribute("aria-live", "polite");
+    list.append(document.createElement("li"));
+    const help = helpOf(field);
+    if (help) help.hidden = true;
+    (help || input.closest(".secret-field") || input).after(list);
+    input.setAttribute("aria-describedby", [input.getAttribute("aria-describedby"), list.id].filter(Boolean).join(" "));
+  }
+  list.firstChild.textContent = input.validationMessage;
+  input.setAttribute("aria-invalid", "true");
+};
+const clearClientError = input => {
+  const list = clientList(input);
+  if (!list) return;
+  const field = input.closest(".form-field, .field");
+  const help = helpOf(field);
+  if (help) help.hidden = false;
+  input.setAttribute("aria-describedby", (input.getAttribute("aria-describedby") || "").split(" ").filter(id => id && id !== list.id).join(" "));
+  list.remove();
+  if (!field.querySelector("ul.errorlist")) input.removeAttribute("aria-invalid");
+};
+document.addEventListener("focusout", event => {
+  const input = event.target;
+  if (!(input instanceof Element) || !input.matches(checkable) || !input.form || input.value === "") return;
+  showClientError(input);
+});
+document.addEventListener("input", event => {
+  const input = event.target;
+  if (!(input instanceof Element) || !input.matches(checkable) || !clientList(input)) return;
+  if (input.validity.valid || input.validity.valueMissing) clearClientError(input);
+  else showClientError(input);
+});
+
+// Unsaved changes (#944): a form marked data-warn-unsaved asks before the page is left with edits.
+for (const form of document.querySelectorAll("form[data-warn-unsaved]")) {
+  let dirty = false;
+  const touch = () => { dirty = true; };
+  form.addEventListener("input", touch);
+  form.addEventListener("change", touch);
+  form.addEventListener("submit", () => { dirty = false; });
+  window.addEventListener("beforeunload", event => {
+    if (!dirty) return;
+    event.preventDefault();
+    event.returnValue = "";
+  });
+}

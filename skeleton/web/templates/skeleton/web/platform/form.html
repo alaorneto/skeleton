@@ -5,7 +5,7 @@
 <div class="page-header">
   <div class="min-w-0">{% if eyebrow %}<p class="page-eyebrow">{{ eyebrow }}</p>{% endif %}<h1>{{ title }}</h1>{% if description %}<p class="page-description">{{ description }}</p>{% endif %}</div>
 </div>
-<form method="post" class="card">
+<form method="post" class="card" data-warn-unsaved>
   {% csrf_token %}
   {% include "skeleton/web/components/form-errors.html" %}
   {% include "skeleton/web/components/form-fields.html" %}
