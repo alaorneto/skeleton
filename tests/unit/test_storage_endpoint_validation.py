@@ -19,6 +19,9 @@ from skeleton.files import locations
         ("::1", True),
         ("fe80::1", True),
         ("::ffff:10.0.0.1", True),
+        ("100.64.0.1", True),  # CGNAT
+        ("64:ff9b::a00:1", True),  # NAT64
+        ("2002:a00:1::1", True),  # 6to4
         ("8.8.8.8", False),
         ("2001:4860:4860::8888", False),
     ],

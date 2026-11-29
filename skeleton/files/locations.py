@@ -51,7 +51,7 @@ def private_endpoints_allowed() -> bool:
 
 
 def endpoint_is_internal(host: str, port: int) -> bool:
-    """Whether ``host`` is, or resolves to, a non-global address (private, loopback, link-local...).
+    """Whether ``host`` is, or resolves to, an address outbound HTTP refuses (``blocked_address``).
 
     An unresolvable name is not refused here: the connection test reports it. Every resolved
     address must be global, so a name with one internal record is refused.
@@ -67,11 +67,10 @@ def endpoint_is_internal(host: str, port: int) -> bool:
         except (OSError, UnicodeError):
             return False
         addresses = [ipaddress.ip_address(info[4][0].split("%", 1)[0]) for info in infos]
-    for address in addresses:
-        mapped = getattr(address, "ipv4_mapped", None)
-        if not (mapped or address).is_global:
-            return True
-    return False
+    from skeleton.common.outbound_http import blocked_address
+
+    # The same rule as every outbound request: NAT64, 6to4, Teredo and CGNAT included.
+    return any(blocked_address(address) for address in addresses)
 
 
 S3_TIMEOUT = 10  # Seconds to connect and to read (#903); botocore's own default is 60.
