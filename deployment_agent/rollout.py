@@ -15,8 +15,8 @@ when the operation started to answer it through its own row of ``skeleton_deploy
 ``abort``     the old release again, without the marker, on every node (``aborted``).
 
 The follower never builds a release itself: building one needs the owner profile (the migration
-graph probe and the infrastructure export) and its static output is not byte-reproducible across
-hosts. It receives the release the primary built and froze, over the authenticated channel (#680),
+graph probe and the infrastructure export). The build itself is byte-reproducible between nodes with
+the same image and ``releases_root`` (#934, ``tests/integration/test_release_reproducible.py``). It receives the release the primary built and froze, over the authenticated channel (#680),
 and installs it only if its ``owned_snapshot`` matches, file by file, the ``owned-files.json`` the
 primary recorded in the plan (``release_digest``). The primary holds the owner credential and so is
 already trusted with the data; the channel is mutual TLS with an HMAC per request.
