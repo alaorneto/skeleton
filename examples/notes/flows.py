@@ -13,16 +13,25 @@ PUBLICATION = "example_notes.publication"
 PUBLISH_HANDLER = "example_notes.publish"
 
 REQUEST = flows.Form(
-    flows.Field("audience", "choice", label="Público", required=True, choices=("internal", "public")),
+    flows.Field(
+        "audience",
+        "choice",
+        label="Público",
+        required=True,
+        choices=(("internal", "Interno"), ("public", "Público externo")),
+        help_text="Público externo passa por duas revisões, de conteúdo e de conformidade.",
+    ),
     flows.Field("summary", "str", label="Resumo para os revisores", max_length=200),
     flows.Field("remark", "text", label="Observação reservada", sensitive=True, max_length=2000),
 )
 WITHDRAWAL = flows.Form(flows.Field("withdrawal_reason", "text", label="Motivo da desistência", max_length=500))
 PUBLISHED = flows.Form(flows.Field("published_reference", "str", label="Referência da publicação"))
 
+# Version 2 (#959) only labels the audience options; instances started on version 1 go on with the
+# version they were frozen with.
 PUBLICATION_FLOW = flows.FlowSpec(
     key=PUBLICATION,
-    version=1,
+    version=2,
     label="Publicação de anotação",
     owner_app=APP_LABEL,
     subject_table="example_notes.note",
