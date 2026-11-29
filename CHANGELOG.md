@@ -2,6 +2,19 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.11.1](https://github.com/alaorneto/skeleton/compare/v0.11.0...v0.11.1) — 2026-11-29
+
+### ⚠ Mudanças incompatíveis
+
+- recover the 0.11 update of installations with flow data (PR [#992](https://github.com/alaorneto/skeleton/pull/992)) — `skeleton/flows/migrations/0009_submission_definition_version.py` alterado em «Migrations do núcleo»
+
+### Correções
+
+- Incrementar a revisão no backfill da sk_flows.0009 ([#987](https://github.com/alaorneto/skeleton/issues/987)) — PR [#992](https://github.com/alaorneto/skeleton/pull/992)
+- Confirmar um stop pedido a um serviço já parado no inicializador ([#988](https://github.com/alaorneto/skeleton/issues/988)) — PR [#992](https://github.com/alaorneto/skeleton/pull/992)
+- Restaurar o schema sem recriá-lo e com servidor PostgreSQL mais antigo que o cliente ([#989](https://github.com/alaorneto/skeleton/issues/989)) — PR [#992](https://github.com/alaorneto/skeleton/pull/992)
+- Rodar os comandos do agente em containers pela mesma escolha de versão do daemon ([#990](https://github.com/alaorneto/skeleton/issues/990)) — PR [#992](https://github.com/alaorneto/skeleton/pull/992)
+
 ## [0.11.0](https://github.com/alaorneto/skeleton/compare/v0.10.0...v0.11.0) — 2026-11-29
 
 ### ⚠ Mudanças incompatíveis
