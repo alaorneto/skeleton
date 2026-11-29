@@ -224,3 +224,59 @@ def test_rescan_is_scoped_to_its_organization(scenario, scanner):
     assert _rescan(scenario.b) == 0
     with system_context(reason="test:scan-scope"):
         assert not Job.all_objects.filter(job_type="files.scan", job_organization_id=scenario.b.pk).exists()
+
+
+def test_the_stream_holds_no_lock_on_the_attachment(scenario, scanner, monkeypatch):
+    """#903: the row is read, streamed without a lock, then locked only to write the verdict."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    note = scenario.create(scenario.a, owner=scenario.member, code="S-L", title="S")
+    pending = upload(login(scenario.member), scenario, note, TXT).json()
+    seen = {}
+    original = scanner.scan
+
+    def watching(stream):
+        seen["before"] = [query["sql"] for query in captured.captured_queries]
+        return original(stream)
+
+    monkeypatch.setattr(scanner, "scan", watching)
+    with CaptureQueriesContext(connection) as captured:
+        run_pending_jobs()
+    locks = [sql for sql in seen["before"] if "sk_files_attachment" in sql and "FOR UPDATE" in sql]
+    assert locks == []
+    assert state(scenario, pending["sysid"]).state == "available"
+
+
+def test_a_file_too_large_for_the_scanner_is_rejected_for_good(scenario, scanner, monkeypatch):
+    """#903: StreamMaxLength is a final verdict, never an hourly requeue."""
+    from skeleton.files.scanning import TOO_LARGE_CODE, parse_reply
+
+    assert parse_reply(b"INSTREAM size limit exceeded. ERROR\0").too_large
+    monkeypatch.setattr(scanner, "scan", lambda stream: Verdict(clean=False, too_large=True))
+    note = scenario.create(scenario.a, owner=scenario.member, code="S-B", title="S")
+    client = login(scenario.member)
+    big = upload(client, scenario, note, TXT).json()
+    run_pending_jobs()
+    decided = state(scenario, big["sysid"])
+    assert (decided.state, decided.scan_result_code) == ("rejected", TOO_LARGE_CODE)
+    assert download(client, scenario, note, big["sysid"]).status_code == 404
+    assert _rescan(scenario.a) == 0  # Decided: never requeued.
+
+
+def test_a_change_while_scanning_keeps_the_newer_state(scenario, scanner, monkeypatch):
+    note = scenario.create(scenario.a, owner=scenario.member, code="S-C", title="S")
+    client = login(scenario.member)
+    pending = upload(client, scenario, note, TXT).json()
+    original = scanner.scan
+
+    def deleting(stream):
+        verdict = original(stream)
+        row = Attachment.objects.with_deleted().get(pk=pending["sysid"])
+        row.state = Attachment.State.REJECTED
+        row.save(update_fields={"state"})
+        return verdict
+
+    monkeypatch.setattr(scanner, "scan", deleting)
+    run_pending_jobs()
+    assert state(scenario, pending["sysid"]).state == "rejected"  # The scan did not overwrite it.

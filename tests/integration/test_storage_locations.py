@@ -264,3 +264,17 @@ def test_pages(setup):
     assert settings_page.status_code == 200
     main = settings_page.content.decode().lower().split("<main")[-1]
     assert HIDDEN not in main and str(l1.pk) not in main
+
+
+def test_internal_endpoints_need_the_operator_opt_in(setup, settings, subtests):
+    """#903: an S3 endpoint on a private, loopback or link-local address is refused by default."""
+    platform = setup[0]
+    for index, endpoint in enumerate(
+        ("https://10.0.0.1", "https://127.0.0.1:9000", "https://[::1]", "https://169.254.169.254")
+    ):
+        with subtests.test(endpoint):
+            with pytest.raises(ValidationError) as refused:
+                save(platform, {**S3, "code": f"internal-{index}", "endpoint_url": endpoint})
+            assert "endpoint_url" in refused.value.error_dict
+    settings.SKELETON_FILES_ALLOW_PRIVATE_ENDPOINTS = True
+    assert save(platform, {**S3, "code": "internal-ok", "endpoint_url": "https://10.0.0.1"}).endpoint_url

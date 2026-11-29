@@ -108,4 +108,5 @@ Cada nó executa seu próprio agente, e exatamente um deles assume como **primá
 - Atualizações com migration ainda exigem janela de manutenção em todos os nós; a troca nó a nó aplica-se apenas a patches sem migration.
 - Réplicas de leitura não são utilizadas: todas as consultas vão ao primário do PostgreSQL.
 - O canal entre agentes exige relógios sincronizados via NTP (janela de 60 s no HMAC), além da mesma imagem e do mesmo `releases_root` em todos os nós.
+- O local de armazenamento de cada organização fica em cache por processo por 60 s e é esquecido apenas no nó que grava a troca: os outros nós continuam resolvendo o local antigo por até 60 s. O upload confere a atribuição no banco sob a trava da organização e recusa (`storage_changed`) o arquivo gravado no local antigo, então a janela não deixa anexos no lugar errado; downloads de arquivos já gravados não mudam, pois a troca só é aceita para organizações sem arquivos ([armazenamento por organização](files.md)).
 - O cliente Redis não implementa failover nativo: manter um endereço estável (Sentinel + HAProxy ou serviço gerenciado) é responsabilidade do operador.

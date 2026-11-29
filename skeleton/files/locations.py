@@ -45,6 +45,38 @@ def filesystem_allowed() -> bool:
     return bool(getattr(settings, "SKELETON_FILES_DIRECTORY_LOCATIONS", False))
 
 
+def private_endpoints_allowed() -> bool:
+    """Operator opt-in (#903): an S3 endpoint on a private, loopback or link-local address."""
+    return bool(getattr(settings, "SKELETON_FILES_ALLOW_PRIVATE_ENDPOINTS", False))
+
+
+def endpoint_is_internal(host: str, port: int) -> bool:
+    """Whether ``host`` is, or resolves to, a non-global address (private, loopback, link-local...).
+
+    An unresolvable name is not refused here: the connection test reports it. Every resolved
+    address must be global, so a name with one internal record is refused.
+    """
+    import ipaddress
+    import socket
+
+    try:
+        addresses = [ipaddress.ip_address(host)]
+    except ValueError:
+        try:
+            infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
+        except (OSError, UnicodeError):
+            return False
+        addresses = [ipaddress.ip_address(info[4][0].split("%", 1)[0]) for info in infos]
+    for address in addresses:
+        mapped = getattr(address, "ipv4_mapped", None)
+        if not (mapped or address).is_global:
+            return True
+    return False
+
+
+S3_TIMEOUT = 10  # Seconds to connect and to read (#903); botocore's own default is 60.
+
+
 def _clean(data: Mapping[str, Any], existing: Any) -> dict[str, Any]:
     from .models import STORAGE_KEYS, StorageLocation
 
@@ -99,6 +131,15 @@ def _clean(data: Mapping[str, Any], existing: Any) -> dict[str, Any]:
         if parts.username or parts.password or not parts.hostname or parts.query or parts.fragment:
             raise ValidationError(
                 {"endpoint_url": gettext("Endereço inválido: sem credencial, consulta ou fragmento.")}
+            )
+        if not private_endpoints_allowed() and endpoint_is_internal(parts.hostname, parts.port or 443):
+            raise ValidationError(
+                {
+                    "endpoint_url": gettext(
+                        "O endereço aponta para uma rede interna. O operador libera isso com "
+                        "SKELETON_FILES_ALLOW_PRIVATE_ENDPOINTS."
+                    )
+                }
             )
     if not getattr(settings, STORAGE_KEYS, None):
         raise ValidationError({"secret_access_key": gettext("Configure FILES_STORAGE_ENCRYPTION_KEYS.")})
@@ -177,6 +218,12 @@ def _secret(location: Any) -> str:
     return secret.reveal() if hasattr(secret, "reveal") else (secret or "")
 
 
+def _client_config() -> Any:
+    from botocore.config import Config
+
+    return Config(connect_timeout=S3_TIMEOUT, read_timeout=S3_TIMEOUT, retries={"max_attempts": 2})
+
+
 def build_storage(location: Any) -> Any:
     """The Django storage of a location: private S3 (signed URLs, no public ACL) or a test directory."""
     if location.backend == "filesystem":
@@ -196,6 +243,8 @@ def build_storage(location: Any) -> Any:
         "file_overwrite": False,
         "location": location.key_prefix,
         "addressing_style": None if location.addressing_style == "auto" else location.addressing_style,
+        # Timeouts in the client's own configuration (#903): set on an existing client they do not apply.
+        "client_config": _client_config(),
     }
     if location.access_key_id:
         options["access_key"] = location.access_key_id
@@ -227,11 +276,8 @@ def test_location(*, actor: Any, sysid: Any) -> TestResult:
             probe.write_bytes(b"ok")
             probe.unlink()
         else:
-            storage = build_storage(location)
-            client = storage.connection.meta.client
-            client.meta.config.connect_timeout = 10
-            client.meta.config.read_timeout = 10
-            client.head_bucket(Bucket=location.bucket_name)
+            # build_storage creates the client with S3_TIMEOUT (botocore.config.Config).
+            build_storage(location).connection.meta.client.head_bucket(Bucket=location.bucket_name)
     except Exception:  # noqa: BLE001 - the answer of the server is never echoed.
         return TestResult(False, gettext("O local não respondeu. Confira o endpoint, o bucket e a credencial."))
     return TestResult(True, gettext("Conexão bem-sucedida."))
@@ -280,6 +326,19 @@ def location_for(organization_id: Any) -> Any:
     return location
 
 
+def assigned_location_id(organization_id: Any) -> Any:
+    """The location assigned now, read from the database (no cache): the check under the lock (#903)."""
+    from .models import OrganizationStorage
+
+    return (
+        OrganizationStorage.objects.filter(
+            storage_organization_id=organization_id, location__is_active=True, location__deleted_at__isnull=True
+        )
+        .values_list("location_id", flat=True)
+        .first()
+    )
+
+
 def storage_of(location: Any) -> Any:
     key = (location.pk, location.revision)
     storage = _storages.get(key)
@@ -299,15 +358,23 @@ def assign_storage(*, actor: Any, organization: Any, location: Any) -> Any:
     require_platform_context(actor)
     if location is not None and (not location.is_active or location.deleted_at is not None):
         raise ValidationError({"location": gettext("Escolha um local ativo.")})
-    if organization_has_files(organization.pk):
-        raise ValidationError(
-            {
-                "location": ValidationError(
-                    gettext("A organização já tem arquivos no armazenamento atual."), code="storage_in_use"
-                )
-            }
-        )
-    return _assign(organization, location)
+    from skeleton.tenancy.models import Organization
+
+    with transaction.atomic():
+        # The lock an upload takes before it keeps its bytes (#903): a concurrent upload either
+        # finishes first (and the check below sees its file) or sees the new location and refuses.
+        Organization.all_objects.select_for_update(no_key=True).filter(pk=organization.pk).values_list(
+            "pk", flat=True
+        ).first()
+        if organization_has_files(organization.pk):
+            raise ValidationError(
+                {
+                    "location": ValidationError(
+                        gettext("A organização já tem arquivos no armazenamento atual."), code="storage_in_use"
+                    )
+                }
+            )
+        return _assign(organization, location)
 
 
 def _assign(organization: Any, location: Any) -> Any:

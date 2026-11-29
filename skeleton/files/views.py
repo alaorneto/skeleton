@@ -63,6 +63,8 @@ def upload(request, organization_id, table_key, sysid):
         services.upload(spec, sysid, user=request.user, stream=uploaded, filename=uploaded.name, size=uploaded.size)
     except services.UploadTooLarge:
         return _refused(request, back, _too_large())
+    except (services.UnsupportedFileType, services.StorageChanged) as error:
+        return _refused(request, back, " ".join(error.messages))
     except services.QuotaExceeded:
         return _refused(request, back, gettext("A cota de armazenamento da organização foi atingida."))
     except RecordSealed:

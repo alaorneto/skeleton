@@ -38,6 +38,16 @@ def _precheck_quota(organization_id, size: int) -> None:
         raise QuotaExceeded()
 
 
+class StorageChanged(ValidationError):
+    """The organization's storage location changed during the upload (#903): nothing was kept."""
+
+    def __init__(self):
+        super().__init__(
+            gettext("O local de armazenamento da organização mudou durante o envio. Envie o arquivo de novo."),
+            code="storage_changed",
+        )
+
+
 class UnsupportedFileType(ValidationError):
     def __init__(self):
         super().__init__(
@@ -149,17 +159,23 @@ def upload(spec, target_sysid, *, user, stream: IO[bytes], filename: str, size: 
 
     attachment_id = uuid.uuid4()
     key = object_key(record.organization_id, attachment_id)
+    from .locations import assigned_location_id, location_for, storage_of
+    from .storage import private_storage
+
+    used = location_for(record.organization_id)
     try:
         stored = put_stream(key, Hashing(), max_bytes=limit)
     except ObjectTooLarge:
         raise UploadTooLarge() from None
     try:
-        # Organization, then usage locked in this transaction: concurrent uploads serialize here.
+        # Organization, then usage locked in this transaction: concurrent uploads serialize here,
+        # and so does a change of the organization's location (assign_storage takes the same lock).
         reserve(record.organization_id, stored)
-    except QuotaExceeded:
-        from .storage import delete
-
-        delete(key)
+        if assigned_location_id(record.organization_id) != getattr(used, "pk", None):
+            raise StorageChanged()
+    except (QuotaExceeded, StorageChanged):
+        # The bytes went to ``used``: delete them there, whatever the cache answers now.
+        (storage_of(used) if used is not None else private_storage()).delete(key)
         raise
     scan = scanning_enabled()
     attachment = Attachment(
