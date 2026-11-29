@@ -585,8 +585,13 @@
   .form-section + .form-section {
     @apply mt-8;
   }
-  .form-section > legend {
+  .form-section > legend,
+  .form-section-title {
     @apply mb-4 w-full border-b border-default pb-2 text-base/6 font-semibold text-heading;
+  }
+  /* Leitura de um formulário na grade da edição (#963): `components/value-grid.html`. */
+  .value-grid > .field {
+    @apply min-w-0;
   }
   /* Grade de 12 colunas (#951): sem largura declarada, o campo ocupa a linha inteira. */
   .form-grid {

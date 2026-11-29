@@ -286,3 +286,54 @@ def test_a_single_form_summary_is_as_before():
         clean = render_to_string("skeleton/web/components/form-errors.html", {"form": VitalsForm()})
     assert '<a href="#id_temperature">Temperature: ' in html and "·" not in html
     assert clean.strip() == ""
+
+
+class ProfileReadForm(forms.Form):
+    sections = (
+        ("Endereço", ("postal_code", "city", ("state", 2))),
+        ("Contato", ("kind", "phone")),
+        ("Empresa", ("company",), {"show_when": "kind=company"}),
+    )
+    postal_code = forms.CharField(max_length=9)
+    city = forms.CharField(max_length=60)
+    state = forms.CharField(max_length=2, required=False)
+    kind = forms.ChoiceField(choices=[("person", "Pessoa"), ("company", "Empresa")])
+    phone = forms.CharField(required=False)
+    company = forms.CharField(required=False)
+    password = forms.CharField(widget=forms.PasswordInput(render_value=True), required=False)
+
+
+def read(form, values=None):
+    with translation.override("pt-br"):
+        return render_to_string("skeleton/web/components/value-grid.html", {"form": form, "values": values})
+
+
+def test_reading_uses_the_sections_and_widths_of_the_edit():
+    form = ProfileReadForm(initial={"postal_code": "01001-000", "city": "São Paulo", "kind": "person"})
+    with translation.override("pt-br"):
+        edit = render_to_string("skeleton/web/components/form-fields.html", {"form": form})
+    html = read(form, {"city": "São Paulo (SP)"})
+    spans = re.findall(r'class="(?:form-field|field) field-span-(\d+)"', edit)
+    assert re.findall(r'class="field field-span-(\d+)"', html) == spans[: len(re.findall("<dt>", html))]
+    assert '<section class="form-section"><h2 class="form-section-title">Endereço</h2>' in html
+    assert '<dl class="form-grid value-grid">' in html
+    assert '<div class="field field-span-3"><dt>Postal code</dt><dd>01001-000</dd></div>' in html
+    assert "<dd>São Paulo (SP)</dd>" in html  # The page's formatted value wins.
+    assert "<dt>Kind</dt><dd>Pessoa</dd>" in html  # A choice reads by its label.
+
+
+def test_an_empty_value_reads_as_a_dash_and_a_secret_never_reads():
+    # The password no section lists goes to the last one, shown for a company.
+    html = read(ProfileReadForm(initial={"kind": "company", "password": "s3cret"}))
+    assert "<dt>State</dt><dd>—</dd>" in html and "<dt>Phone</dt><dd>—</dd>" in html
+    assert "s3cret" not in html and "<dt>Password</dt><dd>—</dd>" in html
+
+
+def test_a_conditional_section_reads_only_when_it_applies():
+    assert "Empresa</h2>" not in read(ProfileReadForm(initial={"kind": "person"}))
+    html = read(ProfileReadForm(initial={"kind": "company", "company": "ACME"}), {"company": "<b>ACME</b>"})
+    assert "Empresa</h2>" in html and "<dd>&lt;b&gt;ACME&lt;/b&gt;</dd>" in html
+
+
+def test_reading_without_a_form_renders_nothing():
+    assert read(None).strip() == ""

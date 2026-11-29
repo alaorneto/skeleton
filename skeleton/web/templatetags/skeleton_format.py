@@ -476,6 +476,14 @@ def form_layout(form):
     return layout(form)
 
 
+@register.simple_tag
+def value_groups(form, values=None):
+    """``{% value_groups form values as groups %}``: the form read on its edit grid (#963)."""
+    from skeleton.web.form_layout import value_layout
+
+    return value_layout(form, values) if hasattr(form, "fields") else []
+
+
 @register.filter
 def person(user_id, people):
     """``{{ row.actor_sysid|person:people }}``: the member's name, or "Pessoa indisponível" (#475).
