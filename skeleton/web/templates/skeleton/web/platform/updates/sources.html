@@ -13,6 +13,7 @@
   <p class="mt-1 mb-5 text-sm/6 text-body">{% translate "Para usar um fork, informe o repositório do fork e escolha o publicador dele. A chave pública do publicador precisa ter sido aprovada pelo operador no arquivo do agente; esta tela não cadastra chaves." %}</p>
   {% if source_form %}<form method="post" action="{% url 'platform:updates-sources' %}">{% csrf_token %}
     {% with form=source_form %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}{% endwith %}
+    <p class="helptext">{% translate "Canal: stable, o único publicado." %}</p>
     <div class="form-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" %}{% translate "Salvar fonte" %}</button></div>
   </form>
   {% elif listing_loaded %}<p class="text-sm/6 text-body">{% translate "Nenhum publicador aprovado no servidor. Peça ao operador para incluir a chave pública em approved_publishers." %}</p>{% endif %}

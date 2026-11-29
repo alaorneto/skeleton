@@ -1,6 +1,7 @@
 """``/platform/appearance/`` (#599): access, the full flow, negatives, CAS, reauthentication and the preview."""
 
 import logging
+import re
 from uuid import uuid4
 
 import pytest
@@ -110,7 +111,14 @@ def test_full_flow_through_the_interface(admin_client, caplog):
         client, reverse("platform:appearance-image", args=["logo_dark"]), {"action": "remove", "revision": revision()}
     )
     assert response.status_code == 302 and brand().logo_dark_key == ""
-    data = {"name": "Mar", "brand_color": "#0F766E", "radius": "round", "font": "serif", "custom_css": HIDE_ALL}
+    data = {
+        "name": "Mar",
+        "custom_color": "on",
+        "brand_color": "#0F766E",
+        "radius": "round",
+        "font": "serif",
+        "custom_css": HIDE_ALL,
+    }
     assert post(client, reverse("platform:appearance-theme-create"), data).status_code == 302
     theme = theme_named("Mar")
     edit = reverse("platform:appearance-theme", args=[theme.pk])
@@ -172,7 +180,10 @@ def test_negatives(admin_client, subtests):
             post(client, create, {"name": "T", "radius": "default", "font": "default", "sysid": "x"}).status_code == 400
         )
     cases = [
-        ({"name": "Cor", "brand_color": "#ffff00", "radius": "default", "font": "default"}, "Contraste"),
+        (
+            {"name": "Cor", "custom_color": "on", "brand_color": "#ffff00", "radius": "default", "font": "default"},
+            "Contraste",
+        ),
         ({"name": "Css", "radius": "default", "font": "default", "custom_css": "@import 'x';"}, "@import"),
         ({"name": "Url", "radius": "default", "font": "default", "custom_css": ".a{background:url(//x)}"}, "url("),
         # #631: the message names the line, also for a < inside a comment.
@@ -248,5 +259,5 @@ def test_the_legacy_font_name_reads_and_saves_as_the_default(admin_client):
         theme = create_theme(actor=admin, data={"name": "Antigo", "radius": "default", "font": "inter"})
     assert theme.font == "default"
     page = client.get(reverse("platform:appearance-theme", args=[theme.pk])).content.decode()
-    assert 'value="default" selected' in page or 'value="default" checked' in page
+    assert re.search(r'name="font" value="default"[^>]*checked', page)  # Radio cards (#958).
     assert "IBM Plex Sans (padrão)" in page

@@ -26,6 +26,7 @@ from skeleton.accounts.reauthentication import recent_authentication_required
 from skeleton.appearance.package_format import canonical_font
 from skeleton.common.logging import security_event
 from skeleton.web.confirm import PLATFORM_TEMPLATE, Confirmation, confirmation_step
+from skeleton.web.form_widgets import ChoiceCards, show_when
 from skeleton.web.views import form_error
 
 from .guards import platform_page
@@ -90,23 +91,67 @@ class BrandForm(forms.Form):
     revision = forms.IntegerField(widget=forms.HiddenInput, min_value=0)
 
 
+DEFAULT_PICKER = "#1d4ed8"  # Where the color picker starts when the theme keeps the core's color.
+
+
 class ThemeForm(forms.Form):
+    """A theme (#958): the color from a picker, corners and font as radio cards, the CSS with a counter.
+
+    A color input always sends a color, so "keep the core's color" is its own choice
+    (``custom_color``); without it the theme stores no color, as an empty field did before.
+    """
+
+    sections = (
+        (gettext_lazy("Tema"), ("name", "custom_color", "brand_color", "radius", "font")),
+        (gettext_lazy("CSS personalizado"), ("custom_css",)),
+    )
+
     name = forms.CharField(label=gettext_lazy("Nome"), max_length=80)
-    brand_color = forms.CharField(
-        label=gettext_lazy("Cor da marca"),
+    custom_color = forms.BooleanField(
+        label=gettext_lazy("Usar uma cor própria"),
         required=False,
-        max_length=7,
-        widget=forms.TextInput(attrs={"placeholder": "#1d4ed8", "spellcheck": "false", "autocomplete": "off"}),
-        help_text=gettext_lazy(
-            "Formato #RRGGBB, com contraste de pelo menos 4,5:1 com o branco. Vazio mantém a cor do núcleo."
+        help_text=gettext_lazy("Desmarcado, o tema mantém a cor do núcleo."),
+    )
+    brand_color = show_when(
+        forms.CharField(
+            label=gettext_lazy("Cor da marca"),
+            required=False,
+            max_length=7,
+            widget=forms.TextInput(attrs={"type": "color", "autocomplete": "off"}),
+            help_text=gettext_lazy("Só com cor própria: contraste de pelo menos 4,5:1 com o branco."),
+        ),
+        "custom_color",
+        "on",
+    )
+    radius = forms.ChoiceField(
+        label=gettext_lazy("Cantos"),
+        choices=RADIUS_CHOICES,
+        widget=ChoiceCards(
+            descriptions={
+                "default": gettext_lazy("Levemente arredondados, como o núcleo."),
+                "sharp": gettext_lazy("Cantos retos, aspecto mais sóbrio."),
+                "round": gettext_lazy("Bem arredondados, aspecto mais leve."),
+            },
+            icons={"default": "window", "sharp": "rectangle-stack", "round": "cube"},
         ),
     )
-    radius = forms.ChoiceField(label=gettext_lazy("Cantos"), choices=RADIUS_CHOICES)
-    font = forms.ChoiceField(label=gettext_lazy("Fonte"), choices=FONT_CHOICES)
+    font = forms.ChoiceField(
+        label=gettext_lazy("Fonte"),
+        choices=FONT_CHOICES,
+        widget=ChoiceCards(
+            descriptions={
+                "default": gettext_lazy("A fonte da interface, servida pela instância."),
+                "system": gettext_lazy("A fonte sem serifa do aparelho de cada pessoa."),
+                "serif": gettext_lazy("Uma fonte serifada do aparelho, para um tom editorial."),
+            },
+            icons={"default": "document", "system": "computer", "serif": "book-open"},
+        ),
+    )
     custom_css = forms.CharField(
         label=gettext_lazy("CSS personalizado"),
         required=False,
         strip=False,
+        max_length=32 * 1024,
         widget=forms.Textarea(attrs={"rows": 10, "spellcheck": "false", "autocomplete": "off", "class": "font-mono"}),
         help_text=gettext_lazy(
             "Até 32 KB, aplicado depois dos tokens do tema. Não são aceitos @import, url(), image-set(), "
@@ -396,10 +441,18 @@ def _theme_form_page(request, form, *, theme=None, status=200):
 
 def _theme_data(form) -> dict[str, str]:
     data = form.cleaned_data
-    return {name: data[name] for name in ("name", "brand_color", "radius", "font", "custom_css")}
+    values = {name: data[name] for name in ("name", "brand_color", "radius", "font", "custom_css")}
+    if not data.get("custom_color"):
+        values["brand_color"] = ""
+    return values
 
 
-THEME_POST = {"name", "brand_color", "radius", "font", "custom_css", "revision"}
+def _theme_initial(values):
+    color = values.get("brand_color") or ""
+    return {**values, "custom_color": bool(color), "brand_color": color or DEFAULT_PICKER}
+
+
+THEME_POST = {"name", "custom_color", "brand_color", "radius", "font", "custom_css", "revision"}
 
 
 @platform_page
@@ -409,7 +462,7 @@ def appearance_theme_create(request):
     from skeleton.appearance.services import create_theme
 
     if request.method != "POST":
-        return _theme_form_page(request, ThemeForm(initial={"radius": "default", "font": "default"}))
+        return _theme_form_page(request, ThemeForm(initial=_theme_initial({"radius": "default", "font": "default"})))
     if _unknown_fields(request, THEME_POST):
         return HttpResponseBadRequest(gettext("Campo não permitido."))
     form = ThemeForm(request.POST)
@@ -445,7 +498,8 @@ def appearance_theme(request, sysid):
     if request.method != "POST":
         initial = {name: getattr(theme, name) for name in ("name", "brand_color", "radius", "font", "custom_css")}
         initial["font"] = canonical_font(initial["font"])  # A theme saved before #690 shows the default.
-        return _theme_form_page(request, ThemeForm(initial={**initial, "revision": theme.revision}), theme=theme)
+        form = ThemeForm(initial={**_theme_initial(initial), "revision": theme.revision})
+        return _theme_form_page(request, form, theme=theme)
     if _unknown_fields(request, THEME_POST):
         return HttpResponseBadRequest(gettext("Campo não permitido."))
     form = ThemeForm(request.POST)
