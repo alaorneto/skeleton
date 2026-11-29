@@ -9,8 +9,10 @@ through ``complete_social_login``: the usual ``pre_social_login`` checks, MFA an
 
 from __future__ import annotations
 
+from typing import Any
+
 from django import forms
-from django.http import Http404
+from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import render
 from django.utils.decorators import method_decorator
 from django.views import View
@@ -33,7 +35,7 @@ class LDAPLoginForm(forms.Form):
     next = forms.CharField(required=False, widget=forms.HiddenInput)
 
 
-def _binding(provider_id):
+def _binding(provider_id: str) -> Any:
     from skeleton.accounts.providers import configured_providers
 
     binding = configured_providers().get(provider_id)
@@ -42,7 +44,7 @@ def _binding(provider_id):
     return binding
 
 
-def _limited(request, provider_id, username):
+def _limited(request: HttpRequest, provider_id: str, username: str) -> bool:
     from skeleton.common.client_ip import client_ip
     from skeleton.common.ratelimit import hit
 
@@ -58,12 +60,12 @@ def _limited(request, provider_id, username):
 class LDAPLoginView(View):
     template = "account/ldap_login.html"
 
-    def get(self, request, provider_id):
+    def get(self, request: HttpRequest, provider_id: str) -> HttpResponse:
         binding = _binding(provider_id)
         form = LDAPLoginForm(initial={"next": request.GET.get("next", "")})
         return render(request, self.template, {"form": form, "provider_name": binding.app.get("name")})
 
-    def post(self, request, provider_id):
+    def post(self, request: HttpRequest, provider_id: str) -> HttpResponse:
         from allauth.socialaccount.adapter import get_adapter
         from allauth.socialaccount.helpers import complete_social_login
 

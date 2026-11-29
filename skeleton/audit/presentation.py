@@ -1,7 +1,9 @@
+from typing import Any
+
 from skeleton.system.registry import get_spec
 
 
-def visible_audit_changes(event):
+def visible_audit_changes(event: Any) -> dict[str, Any]:
     try:
         spec = get_spec(event.model_label)
     except KeyError:
@@ -17,7 +19,7 @@ def visible_audit_changes(event):
     return {name: change for name, change in event.changes.items() if name in readable_columns}
 
 
-def audit_data(event):
+def audit_data(event: Any) -> dict[str, Any]:
     """REST shape of one ``AuditLogEvent`` (``AuditLogService``).
 
     Audit identities are deliberately historical, never dereferenced to private objects.

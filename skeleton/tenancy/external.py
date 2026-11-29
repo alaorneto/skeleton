@@ -81,7 +81,14 @@ def policy() -> Any:
     from skeleton.tenancy.models import ExternalAccessPolicy
 
     found = ExternalAccessPolicy.objects.first()
-    return found or ExternalAccessPolicy(organization_id=current_context().organization_id)
+    if found is not None:
+        return found
+    organization_id = current_context().organization_id
+    if organization_id is None:
+        from skeleton.common.exceptions import MissingTenantContext
+
+        raise MissingTenantContext("The portal policy belongs to an organization.")
+    return ExternalAccessPolicy(organization_id=organization_id)
 
 
 def configure_policy(*, user: Any, enabled: bool, invitation_ttl_hours: int, expected_revision: int) -> Any:

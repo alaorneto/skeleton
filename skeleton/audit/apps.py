@@ -9,7 +9,7 @@ class AuditConfig(AppConfig):
     verbose_name = gettext_lazy("Auditoria")
     default_auto_field = "django.db.models.BigAutoField"
 
-    def ready(self):
+    def ready(self) -> None:
         from .connection import reset_context_settings
 
         connection_created.connect(reset_context_settings, dispatch_uid="skeleton.audit.context_functions", weak=False)

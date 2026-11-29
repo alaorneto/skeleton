@@ -51,7 +51,7 @@ class AuditEvent(SystemRecord):
             ),
         ]
 
-    def clean(self):
+    def clean(self) -> None:
         # organization_id is historical UUID metadata, not a tenant FK.
         models.Model.clean(self)
         if self.deleted_at is not None or self.deleted_by is not None or self.revision != 1:
