@@ -460,6 +460,64 @@ def confirm_start(config: "Config | Mapping[str, Any]", *, prefix: StrPath | Non
     return True
 
 
+def _running_version(config: "Config | Mapping[str, Any]", prefix: StrPath | None) -> tuple[Path, str] | None:
+    """``(agent_root, name)`` when this process runs from ``agent_root/versions/<name>/venv``."""
+    value = config.get("agent_root")
+    if not value:
+        return None
+    root = Path(value)
+    running = Path(prefix if prefix is not None else sys.prefix).resolve()
+    if running.parent.parent != (root / "versions").resolve() or running.name != "venv":
+        return None
+    return root, running.parent.name
+
+
+def release_start(config: "Config | Mapping[str, Any]", *, prefix: StrPath | None = None) -> bool:
+    """A start refused because another agent operates this node is not a failure of this version (#1002).
+
+    The container entrypoint counted it before running the agent; this takes that count back, so
+    three refusals never send the node to the image's agent. Never raises.
+    """
+    from .entry import BOOT_FILE
+
+    try:
+        found = _running_version(config, prefix)
+        if found is None:
+            return False
+        root, name = found
+        boot = load_json(root / BOOT_FILE)
+        attempts = boot.get("attempts")
+        if boot.get("candidate") != name or not isinstance(attempts, int) or attempts <= 0:
+            return False
+        atomic_json(root / BOOT_FILE, {"candidate": name, "attempts": attempts - 1}, 0o644)
+    except (OSError, AgentError, ValueError):
+        return False
+    return True
+
+
+def entry_fallback(config: "Config | Mapping[str, Any]", *, prefix: StrPath | None = None) -> str | None:
+    """The volume's version the entrypoint gave up on, while this process is the image's agent (#1002).
+
+    ``MAX_ATTEMPTS`` starts of the volume's current version never served: the node runs the image's
+    agent (maybe older) until a new agent update or ``agent-rollback``. None when that is not so.
+    """
+    from .entry import BOOT_FILE, MAX_ATTEMPTS
+
+    value = config.get("agent_root")
+    if not value or _running_version(config, prefix) is not None:
+        return None
+    root = Path(value)
+    try:
+        boot = load_json(root / BOOT_FILE)
+        current = _state(root).get("current")
+    except (OSError, AgentError, ValueError):
+        return None
+    attempts = boot.get("attempts")
+    if not isinstance(current, str) or boot.get("candidate") != current:
+        return None
+    return current if isinstance(attempts, int) and attempts >= MAX_ATTEMPTS else None
+
+
 def selfcheck(config: "Config") -> JSON:
     """``selfcheck``: the new agent loads its configuration and modules; writes nothing."""
     from . import catalogue, environments, paths, planning, releases, server  # noqa: F401 - import check

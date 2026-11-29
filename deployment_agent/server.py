@@ -7,6 +7,7 @@ import os
 import secrets
 import signal
 import socket
+import sys
 import threading
 import time
 from base64 import urlsafe_b64decode, urlsafe_b64encode
@@ -462,8 +463,30 @@ class UnixHTTPServer(ThreadingMixIn, UnixStreamServer):
         threading.Thread(target=self.shutdown, daemon=True, name="deployment-restart").start()
 
 
+# The exit code of a start refused because another agent process operates this node (#1002).
+REFUSED_EXIT_CODE = 76
+REFUSED_CODES = ("agent_running", "agent_already_running", "deployment_busy")
+
+
+def refused_start(config: Any, error: AgentError) -> int | None:
+    """``REFUSED_EXIT_CODE`` for a start another agent process refused, with its boot count taken back.
+
+    None for any other error: a real failure of this agent, which the entrypoint keeps counting.
+    """
+    if error.code not in REFUSED_CODES:
+        return None
+    from .selfupdate import release_start
+
+    release_start(config)
+    print(json.dumps({"event": "agent.start_refused", "error": error.code}), file=sys.stderr, flush=True)
+    return REFUSED_EXIT_CODE
+
+
 def serve(service: "DeploymentService") -> int:
     """Serve until a signal or a self-update; the process exit code (RESTART_EXIT_CODE after an update)."""
+    from .storage import hold_agent_lock
+
+    hold_agent_lock(service.config)  # One daemon per node (#1002): a second one refuses before anything.
     path = Path(service.config["socket_path"])
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
     if path.exists():

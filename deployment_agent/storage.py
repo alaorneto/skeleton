@@ -10,6 +10,7 @@ import os
 import re
 import stat
 import sys
+import time
 import traceback
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -117,21 +118,78 @@ def inventory_files(root: StrPath) -> JSON:
 
 
 @contextmanager
-def deployment_lock(root: StrPath, *, blocking: bool = False) -> Iterator[None]:
+def deployment_lock(root: StrPath, *, blocking: bool = False, timeout: float | None = None) -> Iterator[None]:
+    """The journal's lock; ``timeout`` waits that many seconds for it before ``deployment_busy`` (#1002)."""
     if fcntl is None:
         raise AgentError("deployment_lock_unavailable", 409)
     path = Path(root) / "deployment.lock"
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with path.open("a+b") as stream:
         os.chmod(path, 0o600)
-        try:
-            fcntl.flock(stream, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
-        except BlockingIOError:
-            raise AgentError("deployment_busy", 409) from None
+        deadline = time.monotonic() + timeout if timeout is not None else None
+        while True:
+            try:
+                fcntl.flock(stream, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+                break
+            except BlockingIOError:
+                if deadline is None or time.monotonic() >= deadline:
+                    raise AgentError("deployment_busy", 409) from None
+                time.sleep(0.5)
         try:
             yield
         finally:
             fcntl.flock(stream, fcntl.LOCK_UN)
+
+
+# The life lock of this process, held until it exits (#1002): the daemon, or an offline command.
+_HELD_AGENT_LOCK: list[Any] = []
+AGENT_LOCK = "agent.lock"
+
+
+def agent_lock_path(config: Any) -> Path:
+    """The node's own life lock, beside its control socket (the ``control`` volume of the node).
+
+    Never in ``storage_root``, which the candidates of a cluster share: the lock says that one agent
+    process operates this node, not the cluster.
+    """
+    return Path(config["socket_path"]).with_name(AGENT_LOCK)
+
+
+def acquire_agent_lock(path: StrPath) -> Any:
+    """Open and lock ``path`` without waiting; the open file holds the lock. ``agent_running`` if taken."""
+    if fcntl is None:
+        raise AgentError("deployment_lock_unavailable", 409)
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
+    stream = path.open("a+b")
+    try:
+        os.chmod(path, 0o600)
+        fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        stream.close()
+        raise AgentError("agent_running", 409) from None
+    except BaseException:
+        stream.close()
+        raise
+    return stream
+
+
+def hold_agent_lock(config: Any) -> None:
+    """One agent process operates a node at a time (#1002); idempotent within this process.
+
+    The daemon holds it while it runs, and every offline command that writes the journal (``recover``,
+    ``prune``, ``agent-rollback``...) for its whole run: either refuses with ``agent_running`` while
+    the other is up. The kernel releases it when the process ends, even killed.
+    """
+    if _HELD_AGENT_LOCK:
+        return
+    _HELD_AGENT_LOCK.append(acquire_agent_lock(agent_lock_path(config)))
+
+
+def release_agent_lock() -> None:
+    """Close the life lock (tests, and a process that hands the node over)."""
+    while _HELD_AGENT_LOCK:
+        _HELD_AGENT_LOCK.pop().close()
 
 
 def private_file(path: StrPath) -> Path:
