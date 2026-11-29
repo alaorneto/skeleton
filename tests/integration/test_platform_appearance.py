@@ -101,6 +101,11 @@ def test_full_flow_through_the_interface(admin_client, caplog):
         )
         assert response.status_code == 302, kind
     assert brand().logo_key and brand().logo_dark_key and brand().icon_key
+    # Removing an image goes through the confirmation, which names it and changes nothing.
+    url = reverse("platform:appearance-image", args=["logo_dark"])
+    confirm = client.get(url, {"action": "remove"})
+    assert confirm.status_code == 200 and "Logo para o modo escuro" in confirm.content.decode()
+    assert brand().logo_dark_key
     response = post(
         client, reverse("platform:appearance-image", args=["logo_dark"]), {"action": "remove", "revision": revision()}
     )

@@ -12,6 +12,7 @@ from django import forms
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -99,8 +100,33 @@ def _get_client(sysid):
     return get_object_or_404(User.all_objects, pk=sysid, account_type=AccountType.PLATFORM_CLIENT)
 
 
+def _describe_token_revoke(request, sysid):
+    """``?action=revoke&token=…`` confirms the revocation; the plain page needs no confirmation."""
+    if request.GET.get("action") != "revoke":
+        return None
+    client = _get_client(sysid)
+    token = next((row for row in clients.platform_tokens(client.pk) if str(row.pk) == request.GET.get("token")), None)
+    if token is None:
+        raise Http404
+    return Confirmation(
+        title=gettext("Revogar token"),
+        subject=f"{client.first_name} · {token.name}",
+        message=gettext(
+            "A próxima requisição com este token recebe 401, e não há como reativá-lo: para voltar, emita outro "
+            "token e troque-o no sistema que usa a API."
+        ),
+        submit_label=gettext("Revogar token"),
+        cancel_url=reverse("platform:api-client", kwargs={"sysid": client.pk}),
+        eyebrow=gettext("Clientes da API"),
+        hidden={"action": "revoke", "token": token.pk, "revision": token.revision},
+        template=PLATFORM_TEMPLATE,
+        context={"platform_section": "api-clients"},
+    )
+
+
 @platform_page
 @never_cache
+@confirmation_step(_describe_token_revoke)
 @require_http_methods(["GET", "POST"])
 @recent_authentication_required(allow_get=True)
 @transaction.atomic

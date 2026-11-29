@@ -1644,7 +1644,40 @@ def domains(request):
     return _domains_page(request)
 
 
+def _describe_domain_revoke(request, sysid, *, site=False):
+    """Revoking a domain claim cannot be undone here: only the organization can prove it again."""
+    if site:
+        from skeleton.tenancy.site_domains import site_claims as listing
+    else:
+        from skeleton.tenancy.domains import claims as listing
+    claim = get_object_or_404(listing(), pk=sysid)
+    return Confirmation(
+        title=gettext("Revogar domínio próprio") if site else gettext("Revogar posse do domínio"),
+        subject=f"{claim.domain} · {claim.claiming_organization.name}",
+        message=gettext(
+            "O endereço da organização deixa de responder neste domínio. Para voltar, ela precisa comprovar o "
+            "domínio de novo pelo DNS."
+        )
+        if site
+        else gettext(
+            "A organização deixa de admitir pessoas por este domínio de e-mail. Para voltar, ela precisa "
+            "verificar o domínio de novo pelo DNS."
+        ),
+        submit_label=gettext("Revogar domínio"),
+        cancel_url=reverse("platform:domains"),
+        eyebrow=gettext("Domínios"),
+        hidden={"revision": claim.revision},
+        template=PLATFORM_TEMPLATE,
+        context={"platform_section": "domains"},
+    )
+
+
+def _describe_site_domain_revoke(request, sysid):
+    return _describe_domain_revoke(request, sysid, site=True)
+
+
 @platform_page
+@confirmation_step(_describe_domain_revoke)
 @require_http_methods(["POST"])
 @recent_authentication_required
 @transaction.atomic
@@ -1668,6 +1701,7 @@ def domain_revoke(request, sysid):
 
 
 @platform_page
+@confirmation_step(_describe_site_domain_revoke)
 @require_http_methods(["POST"])
 @recent_authentication_required
 @transaction.atomic

@@ -16,7 +16,7 @@ from django import forms
 from django.conf import settings
 from django.contrib import messages
 from django.core.files.uploadhandler import FileUploadHandler, StopUpload
-from django.http import HttpResponse, HttpResponseRedirect
+from django.http import Http404, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -1532,7 +1532,29 @@ def sources(request):
     return redirect("platform:updates-sources")
 
 
+def _describe_remove_source(request):
+    """Removing a release source is confirmed: the agent stops reading it, and so do the checks (#955)."""
+    source_id = request.GET.get("source_id", "")
+    if not re.fullmatch("[a-z][a-z0-9-]{0,31}", source_id):
+        raise Http404
+    return Confirmation(
+        title=gettext("Remover fonte de releases"),
+        subject=source_id,
+        message=gettext(
+            "O agente deixa de consultar esta fonte, e as versões dela somem de Verificar agora. Para voltar, "
+            "cadastre a fonte de novo com o repositório e o publicador."
+        ),
+        submit_label=gettext("Remover fonte"),
+        cancel_url=reverse("platform:updates-sources"),
+        eyebrow=gettext("Atualizações da plataforma"),
+        hidden={"source_id": source_id},
+        template=PLATFORM_TEMPLATE,
+        context={"platform_section": "updates"},
+    )
+
+
 @platform_page(capability="updates.operate", writes=True)
+@confirmation_step(_describe_remove_source)
 @require_http_methods(["POST"])
 @recent_authentication_required
 def remove_source(request):

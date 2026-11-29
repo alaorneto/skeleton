@@ -25,6 +25,7 @@ from django.views.decorators.http import require_http_methods, require_POST, req
 from skeleton.accounts.reauthentication import recent_authentication_required
 from skeleton.appearance.package_format import canonical_font
 from skeleton.common.logging import security_event
+from skeleton.web.confirm import PLATFORM_TEMPLATE, Confirmation, confirmation_step
 from skeleton.web.views import form_error
 
 from .guards import platform_page
@@ -242,7 +243,33 @@ def appearance_brand(request):
     return redirect("platform:appearance")
 
 
+def _describe_image_remove(request, kind):
+    """``?action=remove`` confirms it: the removed image is gone; only a new upload brings one back."""
+    from skeleton.appearance.services import current_brand, revision_of
+
+    if kind not in IMAGE_KINDS or request.GET.get("action") != "remove":
+        raise Http404
+    brand = current_brand()
+    if not (brand and getattr(brand, f"{kind}_key")):
+        raise Http404
+    return Confirmation(
+        title=gettext("Remover imagem"),
+        subject=IMAGE_KINDS[kind],
+        message=gettext(
+            "A imagem é apagada e as páginas voltam a mostrar a do tema ou a do núcleo. Para tê-la de novo, envie "
+            "o arquivo outra vez."
+        ),
+        submit_label=gettext("Remover imagem"),
+        cancel_url=reverse("platform:appearance"),
+        eyebrow=gettext("Aparência"),
+        hidden={"action": "remove", "revision": revision_of(brand)},
+        template=PLATFORM_TEMPLATE,
+        context={"platform_section": "appearance"},
+    )
+
+
 @platform_page
+@confirmation_step(_describe_image_remove)
 @require_POST
 @recent_authentication_required
 def appearance_image(request, kind):

@@ -68,7 +68,7 @@
       <td data-label="{% translate "Em uso" %}">{% if app.effective %}{{ "active"|status_badge:"Sim" }}{% elif app.enabled %}{{ "past_due"|status_badge:"Bloqueada" }}{% else %}{{ "inactive"|status_badge:"Não" }}{% endif %}</td>
       <td data-label="{% translate "Membros" %}" class="col-num">{% if row.members %}+{{ row.members }}{% else %}—{% endif %}</td>
       <td data-label="{% translate "Ações" %}" class="col-actions">{% if subject.is_active and row.offered %}<div class="row-actions">{% if app.effective %}
-        <form method="post" action="{% url 'platform:organization-app-unassign' subject.pk app.app_label %}">{% csrf_token %}<button type="submit" class="btn btn-danger-outline btn-sm">Retirar<span class="sr-only"> {{ app.label }}</span></button></form>
+        <form method="post" action="{% url 'platform:organization-app-unassign' subject.pk app.app_label %}" data-reversible>{% csrf_token %}<button type="submit" class="btn btn-danger-outline btn-sm">Retirar<span class="sr-only"> {{ app.label }}</span></button></form>
       {% else %}
         <form method="post" action="{% url 'platform:organization-app-assign' subject.pk app.app_label %}">{% csrf_token %}<button type="submit" class="btn btn-secondary btn-sm">Atribuir<span class="sr-only"> {{ app.label }}</span></button></form>
       {% endif %}</div>{% elif not row.offered %}<span class="text-sm text-body-subtle">Sem disponibilidade</span>{% endif %}</td>

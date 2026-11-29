@@ -24,7 +24,7 @@
     <td data-label="{% translate "Limite" %}">{% if status.limit is None %}{% translate "Ilimitado" %}{% else %}{{ status.limit }}{% endif %}{% if status.fixed %} {{ "fixed"|marker }}{% endif %}</td>
     <td data-label="{% translate "Em uso" %}">{{ status.used }}{% if status.over_limit %} {{ "over_limit"|status_badge }}{% endif %}</td>
     <td data-label="" class="col-actions"><a class="btn btn-secondary btn-sm" href="?metric={{ status.metric|urlencode }}#limits-adjust">{% translate "Ajustar" %}<span class="sr-only"> {{ row.label }}</span></a>{% if row.override %}
-      <form method="post" class="row-actions">{% csrf_token %}<input type="hidden" name="action" value="remove"><input type="hidden" name="metric" value="{{ status.metric }}"><input type="hidden" name="expected_revision" value="{{ row.override.revision }}">
+      <form method="post" class="row-actions" data-reversible>{% csrf_token %}<input type="hidden" name="action" value="remove"><input type="hidden" name="metric" value="{{ status.metric }}"><input type="hidden" name="expected_revision" value="{{ row.override.revision }}">
         <button type="submit" class="btn btn-danger-outline btn-sm">{% translate "Remover ajuste" %}<span class="sr-only"> {{ row.label }}</span></button></form>{% endif %}</td>
   </tr>{% endwith %}{% endfor %}
   </tbody></table></div>

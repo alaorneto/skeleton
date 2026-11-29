@@ -31,7 +31,7 @@
     <h2 id="operation-discard" class="mb-2 text-base">{% if stale %}{% translate "O que fazer" %}{% else %}{% translate "Não vai aplicar?" %}{% endif %}</h2>
     <p class="mb-4 text-sm/6 text-body">{% translate "Descartar não muda nada na instalação; o plano pode ser preparado de novo a qualquer momento." %}</p>
     <div class="flex flex-wrap gap-2">{% if stale %}<a class="btn btn-primary" href="{{ area_meta.url }}">{% translate "Preparar de novo" %}</a>{% endif %}
-    <form method="post" action="{% url 'platform:updates-discard' operation.sysid %}">{% csrf_token %}<input type="hidden" name="revision" value="{{ operation.revision }}"><button type="submit" class="btn btn-danger-outline">{% translate "Descartar plano" %}</button></form></div>
+    <form method="post" action="{% url 'platform:updates-discard' operation.sysid %}" data-reversible>{% csrf_token %}<input type="hidden" name="revision" value="{{ operation.revision }}"><button type="submit" class="btn btn-danger-outline">{% translate "Descartar plano" %}</button></form></div>
   </section>
   {% elif can_retry %}
   <section class="card" aria-labelledby="operation-retry">

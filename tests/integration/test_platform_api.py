@@ -325,6 +325,14 @@ def test_pages(setup):
         or "no-cache" in page["Cache-Control"]
     )
     assert client.get(reverse("platform:api-client", args=[created.pk])).context["issued"] is None
+    # Revoking a token goes through the confirmation; only its POST revokes.
+    token = clients.platform_tokens(created.pk).get()
+    url = reverse("platform:api-client", args=[created.pk])
+    confirm = client.get(url, {"action": "revoke", "token": str(token.pk)})
+    assert confirm.status_code == 200 and "Revogar token" in confirm.content.decode()
+    assert client.get(url, {"action": "revoke", "token": str(created.pk)}).status_code == 404
+    revoked = post(url, {"action": "revoke", "token": str(token.pk), "revision": token.revision})
+    assert revoked.status_code == 302
     refresh(org_a)
     assert client.get(reverse("platform:insights")).status_code == 200
     instance = client.get(reverse("platform:instance"))

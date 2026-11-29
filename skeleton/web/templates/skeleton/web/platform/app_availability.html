@@ -56,7 +56,7 @@
       <td data-label="{% translate "Organização" %}"><a class="cell-primary" href="{% url 'platform:organization' grant.organization_id %}">{{ grant.name }}</a><span class="cell-secondary"><code class="uuid">{{ grant.slug }}</code></span></td>
       <td data-label="{% translate "Situação" %}">{% if grant.is_active %}{{ "active"|status_badge:"Ativa" }}{% else %}{{ "inactive"|status_badge:"Inativa" }}{% endif %}</td>
       <td data-label="{% translate "Ações" %}" class="col-actions">{% if grant.blocked_by %}<span class="text-sm text-body-subtle">Bloqueada por {{ grant.blocked_by|join:", " }}</span>{% else %}
-        <form method="post" action="{% url 'platform:app-revoke' application.app_label %}" class="row-actions">
+        <form method="post" action="{% url 'platform:app-revoke' application.app_label %}" class="row-actions" data-reversible>
           {% csrf_token %}<input type="hidden" name="organization" value="{{ grant.organization_id }}"><input type="hidden" name="expected_revision" value="{{ grant.revision }}">
           <button type="submit" class="btn btn-danger-outline btn-sm">Revogar<span class="sr-only"> {{ grant.name }}</span></button>
         </form>{% endif %}</td>

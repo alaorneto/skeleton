@@ -113,6 +113,12 @@ def test_get_never_changes_state_and_post_needs_csrf(platform):
     job = make_job(organization)
     client = login(user.email)
     assert client.get(reverse("platform:job-action", args=[job.pk])).status_code == 405
+    # Discarding cannot be undone: its button leads to the confirmation, which changes nothing.
+    confirm = client.get(reverse("platform:job-action", args=[job.pk]), {"action": "discard"})
+    html = confirm.content.decode()
+    assert confirm.status_code == 200 and "Descartar job" in html and job.updated_at.isoformat() in html
+    other = make_job(organization, state="queued")
+    assert client.get(reverse("platform:job-action", args=[other.pk]), {"action": "discard"}).status_code == 404
     raw = client.post(
         reverse("platform:job-action", args=[job.pk]),
         {"action": "resend", "expected_updated_at": job.updated_at.isoformat()},

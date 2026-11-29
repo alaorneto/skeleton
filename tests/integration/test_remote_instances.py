@@ -158,5 +158,16 @@ def test_pages(setup):
     assert page.status_code == 200 and "skt_page" not in page.content.decode()
     with fake_remote():
         tested = post(reverse("platform:remote-instance-test", args=[row.pk]), {})
-    assert tested.status_code == 200 and "bem-sucedida" in tested.context["result"]
+    assert tested.status_code == 200 and tested.context["result"]["ok"]
+    assert "message success" in tested.content.decode()
+    # Deactivating cannot be undone: the button leads to the confirmation, and only its POST acts.
+    confirm = client.get(reverse("platform:remote-instance", args=[row.pk]), {"action": "deactivate"})
+    assert confirm.status_code == 200 and "Desativar conexão" in confirm.content.decode()
+    row.refresh_from_db()
+    assert row.is_active
+    done = post(reverse("platform:remote-instance", args=[row.pk]), {"action": "deactivate", "revision": row.revision})
+    assert done.status_code == 302
+    row.refresh_from_db()
+    assert not row.is_active
+    assert client.get(reverse("platform:remote-instance", args=[row.pk]), {"action": "deactivate"}).status_code == 404
     assert login(owner_b).get(reverse("platform:remote-instances")).status_code in (403, 404)

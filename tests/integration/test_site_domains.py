@@ -223,8 +223,11 @@ def test_platform_lists_and_revokes(scenario):
     page = client.get(reverse("platform:domains")).content.decode()
     assert "dispute.cliente.test" in page
     url = reverse("platform:site-domain-revoke", args=[claim.pk])
+    confirm = client.get(url)  # Revoking cannot be undone here: the button leads to the confirmation.
+    assert confirm.status_code == 200 and "dispute.cliente.test" in confirm.content.decode()
     token = client.cookies["csrftoken"].value
     assert client.post(url, {"revision": claim.revision, "csrfmiddlewaretoken": token}).status_code == 302
+    assert client.get(url).status_code == 404
     assert claims() == {}
     assert rows(scenario)[0].status == "verified"  # The organization's row is untouched.
 
