@@ -676,14 +676,14 @@ def test_verified_digest_and_zip_share_one_immutable_snapshot(signed_app, tmp_pa
 
     original = signed_app["package"].read_bytes()
     replacement = alternate_package(signed_app, tmp_path).read_bytes()
-    protected_read = zipio._protected_snapshot
+    protected_read = zipio.protected_snapshot
 
     def replace_after_read(path, maximum=None):
         snapshot = protected_read(path, maximum)
         Path(path).write_bytes(replacement)
         return snapshot
 
-    monkeypatch.setattr(zipio, "_protected_snapshot", replace_after_read)
+    monkeypatch.setattr(zipio, "protected_snapshot", replace_after_read)
     verified = validate_package(signed_app["package"], signed_app["trust"])
     assert verified.digest == hashlib.sha256(original).hexdigest()
     assert verified.manifest["version"] == "0.1.0"
@@ -728,7 +728,7 @@ def test_resigning_reads_only_the_validated_snapshot(signed_app, tmp_path, monke
 
     verified = validate_package(signed_app["package"], signed_app["trust"])
     replacement = alternate_package(signed_app, tmp_path).read_bytes()
-    validator = packages._validate_archive
+    validator = packages.validate_archive
 
     def replace_after_verify(path, trust_store=None):
         fresh = validator(path, trust_store)
@@ -736,7 +736,7 @@ def test_resigning_reads_only_the_validated_snapshot(signed_app, tmp_path, monke
             Path(path).write_bytes(replacement)
         return fresh
 
-    monkeypatch.setattr(packages, "_validate_archive", replace_after_verify)
+    monkeypatch.setattr(packages, "validate_archive", replace_after_verify)
     output = sign_package(signed_app["package"], tmp_path / "snapshot-resigned.skapp", signed_app["private"])
     assert validate_package(output, signed_app["trust"]).manifest == verified.manifest
 

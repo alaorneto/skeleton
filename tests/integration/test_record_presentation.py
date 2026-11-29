@@ -59,7 +59,7 @@ def render_form(form, **context):
 @pytest.mark.needs_example_app
 def test_write_only_never_reads_current_value_and_skip_differs_from_clear(records):
     from examples.notes.models import Note
-    from skeleton.web.services import update_record
+    from skeleton.records.services import update_record
 
     spec = replace(get_spec(Note._meta.label_lower), read_fields=("code", "title"))
     with actor_tenant(records.alice, records.a):
@@ -236,8 +236,8 @@ def test_declared_list_column_order_exact_filters_and_title_are_respected(record
 @pytest.mark.needs_example_app
 def test_database_page_loads_projection_dependencies_without_per_row_queries(records, monkeypatch):
     from examples.notes.models import Note
+    from skeleton.records.services import create_record, record_queryset
     from skeleton.system.presentation import get_model_ui
-    from skeleton.web.services import create_record, record_queryset
 
     spec = get_spec(Note._meta.label_lower)
     # The example lists body since #830; this test needs a readable field outside the list.

@@ -25,7 +25,7 @@ from .archive import _signature, inspect_package, validate_package
 from .errors import PackageError, _fail
 from .primitives import _json, _object, _path, _stable_id, _string, _version, canonical_json
 from .signing import _private_key, _trusted_key, _verify
-from .zipio import _read_member, _zip_members
+from .zipio import read_member, zip_members
 
 CORE_COMPONENT = "django-skeleton"
 RELEASE_FIELDS = (
@@ -80,13 +80,13 @@ def _wheel_name(path):
 
 def package_kind(path):
     """Unverified ``kind`` of a package, only to choose its validator; never a trust decision."""
-    snapshot = zipio._protected_snapshot(path, limits.MAX_ARCHIVE_BYTES)
+    snapshot = zipio.protected_snapshot(path, limits.MAX_ARCHIVE_BYTES)
     try:
         with zipfile.ZipFile(io.BytesIO(snapshot)) as archive:
-            files = _zip_members(archive)
+            files = zip_members(archive)
             if "manifest.json" not in files:
                 _fail("Signed manifest is required.")
-            manifest = _json(_read_member(archive, files["manifest.json"], limits.MAX_METADATA_BYTES))
+            manifest = _json(read_member(archive, files["manifest.json"], limits.MAX_METADATA_BYTES))
     except (zipfile.BadZipFile, RuntimeError, OSError, KeyError) as exc:
         raise PackageError("Invalid package archive.") from exc
     kind = manifest.get("kind") if isinstance(manifest, dict) else None
@@ -316,14 +316,14 @@ def _embedded_core(manifest, data, trust_store):
 
 def _validate_release_archive(path, trust_store):
     path = Path(path)
-    snapshot = zipio._protected_snapshot(path, limits.MAX_ARCHIVE_BYTES)
+    snapshot = zipio.protected_snapshot(path, limits.MAX_ARCHIVE_BYTES)
     digest = hashlib.sha256(snapshot).hexdigest()
     try:
         with zipfile.ZipFile(io.BytesIO(snapshot)) as archive:
-            files = _zip_members(archive)
+            files = zip_members(archive)
             if not {"manifest.json", "manifest.sig"} <= files.keys():
                 _fail("Signed manifest is required.")
-            raw = _read_member(archive, files["manifest.json"], limits.MAX_METADATA_BYTES)
+            raw = read_member(archive, files["manifest.json"], limits.MAX_METADATA_BYTES)
             manifest = validate_release_manifest(_json(raw))
             if raw != canonical_json(manifest):
                 _fail("Manifest must use canonical JSON and normalized versions.")
@@ -339,7 +339,7 @@ def _validate_release_archive(path, trust_store):
             real_total = len(raw) + len(signature)
             for name, item in inventory.items():
                 member_max = limits.MAX_METADATA_BYTES if item["role"] == "lock" else limits.MAX_FILE_BYTES
-                data = _read_member(archive, files[name], min(member_max, limits.MAX_TOTAL_BYTES - real_total))
+                data = read_member(archive, files[name], min(member_max, limits.MAX_TOTAL_BYTES - real_total))
                 real_total += len(data)
                 if len(data) != item["size"] or hashlib.sha256(data).hexdigest() != item["sha256"]:
                     _fail("Payload hash or size mismatch.")
@@ -378,7 +378,7 @@ def read_release_member(verified, name):
         _fail("Release member is not in the signed inventory.")
     try:
         with zipfile.ZipFile(io.BytesIO(verified._snapshot)) as archive:
-            data = _read_member(archive, archive.getinfo(name))
+            data = read_member(archive, archive.getinfo(name))
     except (zipfile.BadZipFile, RuntimeError, OSError, KeyError) as exc:
         raise PackageError("Invalid package archive.") from exc
     if hashlib.sha256(data).hexdigest() != inventory[name]["sha256"]:

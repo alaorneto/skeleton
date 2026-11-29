@@ -6,7 +6,7 @@ Three sources, no hand-maintained document:
   exposed ``TableSpec``: ``read_fields`` and ``write_fields`` typed by ``_meta`` with
   :func:`skeleton.common.migration_operations.field_internal_type`. ``sensitive_fields`` never
   appear, not even by name, as properties, filters or reference pickers;
-- the access administration (``DedicatedView``) comes from ``skeleton.api.serializers.DEDICATED``;
+- the access administration (``DedicatedView``) comes from ``skeleton.access.resources.DEDICATED``;
 - every other API view declares ``openapi``: a mapping of HTTP method to :class:`Operation`.
   Views that serve a collection and a detail route mark operations with ``detail``.
 
@@ -607,7 +607,8 @@ def dedicated_schema(resource: str) -> Schema:
     """What ``dedicated_data`` renders for ``resource``."""
     from django.apps import apps
 
-    from skeleton.api.serializers import DEDICATED, DEDICATED_EXTRA
+    from skeleton.access.resources import DEDICATED
+    from skeleton.records.dedicated import DEDICATED_EXTRA
     from skeleton.records.services import SYSTEM_FIELDS
 
     label, fields = DEDICATED[resource]
@@ -621,7 +622,8 @@ def dedicated_schema(resource: str) -> Schema:
 def dedicated_input_schema(resource: str, *, creating: bool) -> Schema:
     from django.apps import apps
 
-    from skeleton.api.serializers import DEDICATED, dedicated_required
+    from skeleton.access.resources import DEDICATED
+    from skeleton.records.dedicated import dedicated_required
 
     label, fields = DEDICATED[resource]
     model = apps.get_model(label)
@@ -637,7 +639,7 @@ class DedicatedRoutes:
 
     def expand(self, route: Route, audience: Audience) -> Iterator[Expanded]:
         from skeleton.access.capabilities import RESOURCE_CAPABILITIES, RESOURCE_VIEW_CAPABILITIES
-        from skeleton.api.serializers import DEDICATED, LINKS
+        from skeleton.access.resources import DEDICATED, LINKS
 
         detail = "sysid" in route.parameters
         for resource in DEDICATED:
@@ -679,7 +681,7 @@ class DedicatedRoutes:
 def _components(audience: Audience, specs: list[tuple[Any, frozenset[str]]]) -> dict[str, Any]:
     from django.conf import settings
 
-    from skeleton.api.serializers import DEDICATED
+    from skeleton.access.resources import DEDICATED
     from skeleton.comments.services import comment_schema
     from skeleton.files.services import attachment_schema
 
