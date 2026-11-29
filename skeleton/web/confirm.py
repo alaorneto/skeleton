@@ -16,6 +16,11 @@ authorization ones go above ``confirmation_step``) and finds the target with the
 lookup as the view, so a target that does not exist or that the person cannot reach answers the
 same neutral 404 on the GET as on the POST. It returns a :class:`Confirmation`, or ``None`` when
 the action needs no confirmation (the GET then falls through to the view, which refuses it).
+
+When the confirmation asks for a reason, the POST runs ``describe`` again and checks the reason
+before the view: a missing required reason, or one longer than ``reason_max_length``, shows the
+confirmation again with status 400, the error on the field and what was typed. The reason is
+never cut short in silence.
 """
 
 from __future__ import annotations
@@ -25,6 +30,7 @@ from functools import wraps
 from typing import Any
 
 from django.shortcuts import render
+from django.utils.translation import gettext
 
 PLATFORM_TEMPLATE = "skeleton/web/platform/confirm.html"
 ORGANIZATION_TEMPLATE = "skeleton/web/confirm.html"
@@ -40,16 +46,27 @@ class Confirmation:
     cancel_url: str
     subject: Any = ""
     eyebrow: Any = ""
-    # Hidden fields the POST needs (the revision read now, the item of a list…).
+    # Hidden fields the POST needs (the revision read now, the item of a list…); a list or tuple
+    # value goes back as one input per item (a multiple choice).
     hidden: dict[str, Any] = field(default_factory=dict)
     # A visible reason field, when the action asks for one (voiding an invoice…).
     reason_label: Any = ""
     reason_required: bool = False
+    # The longest reason the action keeps; a longer one is refused, never cut (since 0.11.0).
+    reason_max_length: int = 500
     template: str = ORGANIZATION_TEMPLATE
     context: dict[str, Any] = field(default_factory=dict)
 
 
-def confirmation_page(request, confirmation: Confirmation, *, error: Any = "", status: int = 200):
+def confirmation_page(
+    request,
+    confirmation: Confirmation,
+    *,
+    error: Any = "",
+    status: int = 200,
+    reason: str = "",
+    reason_error: Any = "",
+):
     return render(
         request,
         confirmation.template,
@@ -60,14 +77,39 @@ def confirmation_page(request, confirmation: Confirmation, *, error: Any = "", s
             "cancel_url": confirmation.cancel_url,
             "subject_label": confirmation.subject,
             "eyebrow": confirmation.eyebrow,
-            "hidden": sorted(confirmation.hidden.items()),
+            "hidden": _hidden_pairs(confirmation.hidden),
             "reason_label": confirmation.reason_label,
             "reason_required": confirmation.reason_required,
+            "reason_max_length": confirmation.reason_max_length,
+            "reason_value": reason,
+            "reason_error": reason_error,
             "error": error,
             **confirmation.context,
         },
         status=status,
     )
+
+
+def _hidden_pairs(hidden: dict[str, Any]) -> list[tuple[str, Any]]:
+    pairs = []
+    for name, value in sorted(hidden.items()):
+        for item in value if isinstance(value, list | tuple) else (value,):
+            pairs.append((name, item))
+    return pairs
+
+
+def reason_error(confirmation: Confirmation, reason: str) -> Any:
+    """Why the reason typed on the confirmation cannot be accepted, or an empty string."""
+    if not confirmation.reason_label:
+        return ""
+    if confirmation.reason_required and not reason.strip():
+        return gettext("Informe o motivo.")
+    if len(reason.strip()) > confirmation.reason_max_length:
+        return gettext("Use um texto de até %(limit)s caracteres (você digitou %(length)s).") % {
+            "limit": confirmation.reason_max_length,
+            "length": len(reason.strip()),
+        }
+    return ""
 
 
 def confirmation_step(describe):
@@ -80,6 +122,13 @@ def confirmation_step(describe):
                 confirmation = describe(request, *args, **kwargs)
                 if confirmation is not None:
                     return confirmation_page(request, confirmation)
+            elif request.method == "POST" and "reason" in request.POST:
+                confirmation = describe(request, *args, **kwargs)
+                if confirmation is not None:
+                    reason = request.POST.get("reason", "")
+                    problem = reason_error(confirmation, reason)
+                    if problem:
+                        return confirmation_page(request, confirmation, status=400, reason=reason, reason_error=problem)
             return view(request, *args, **kwargs)
 
         return wrapper

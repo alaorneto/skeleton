@@ -17,9 +17,10 @@ from django.utils.translation import gettext, gettext_lazy
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
 
+from skeleton.flows.forms import MAX_COMMENT
 from skeleton.service_api import errors
 from skeleton.service_api.flows import FlowService
-from skeleton.web.confirm import Confirmation, confirmation_step
+from skeleton.web.confirm import Confirmation, confirmation_page, confirmation_step
 from skeleton.web.form_widgets import ChoiceCards, SearchSelect
 from skeleton.web.views import tenant_page
 
@@ -419,6 +420,29 @@ def _data_rows(detail):
     return rows
 
 
+def _danger_confirmation(request, organization_id, detail, action):
+    """An action that cannot be undone is confirmed (#949): the page sends back what was typed.
+
+    Nothing is applied yet: the confirmation POSTs the same values to the task, with ``confirmed``,
+    and the task view validates them again, revision included.
+    """
+    hidden = {
+        name: request.POST.getlist(name) for name in request.POST if name not in ("csrfmiddlewaretoken", "confirmed")
+    }
+    hidden["confirmed"] = "1"
+    task = detail.task
+    return Confirmation(
+        title=action.label,
+        subject=f"{task.step_label} · {task.flow_label}" + (f" {task.number}" if task.number else ""),
+        eyebrow=gettext("Tarefa"),
+        message=gettext("“%(action)s” conclui a tarefa e não pode ser desfeito.") % {"action": action.label},
+        submit_label=action.label,
+        cancel_url=reverse("flows:task", kwargs={"organization_id": organization_id, "sysid": task.sysid}),
+        hidden=hidden,
+        context={"organization_id": organization_id},
+    )
+
+
 @tenant_page()
 @require_http_methods(["GET", "POST"])
 @transaction.atomic
@@ -442,6 +466,15 @@ def task_detail(request, organization_id, sysid):
             request.POST if reassigning else None, people=people, assignee_id=detail.task.assignee_id
         )
     status = 200
+    chosen = next((action for action in detail.actions if action.key == operation), None)
+    if (
+        request.method == "POST"
+        and chosen is not None
+        and chosen.danger
+        and request.POST.get("confirmed") != "1"
+        and form.is_valid()
+    ):
+        return confirmation_page(request, _danger_confirmation(request, organization_id, detail, chosen))
     if request.method == "POST":
         try:
             with transaction.atomic():
@@ -510,6 +543,9 @@ def task_detail(request, organization_id, sysid):
             "form": form,
             "reassign_form": reassign_form,
             "data_rows": data_rows,
+            # The first safe action is the primary one; a danger action is never primary (#949).
+            "primary_action": next((action.key for action in detail.actions if not action.danger), ""),
+            "has_danger": any(action.danger for action in detail.actions),
             "subject_comments": _subject_comments(request, detail.subject_table, detail.subject_id),
         },
         status=status,
@@ -775,6 +811,7 @@ def _describe_instance_action(request, organization_id, sysid, action):
         cancel_url=reverse("flows:instance", kwargs={"organization_id": organization_id, "sysid": sysid}),
         hidden={"revision": instance.revision},
         reason_label=gettext("Motivo"),
+        reason_max_length=MAX_COMMENT,
         context={"organization_id": organization_id},
     )
 

@@ -509,6 +509,7 @@ def _describe_entry_reverse(request: HttpRequest, organization_id: UUID, sysid: 
         cancel_url=reverse("skeleton_ledger:entry", args=(organization_id, sysid)),
         hidden={"revision": entry.revision, "date": day.isoformat()},
         reason_label=gettext("Motivo"),
+        reason_max_length=REASON_MAX,
     )
 
 
@@ -521,7 +522,7 @@ def entry_reverse(request: HttpRequest, organization_id: UUID, sysid: UUID) -> H
         day = _day(request.POST.get("date"), timezone.localdate())
     except BadParameter as error:
         return _bad_request(request, organization_id, str(error))
-    reason = request.POST.get("reason", "").strip()[:REASON_MAX]
+    reason = request.POST.get("reason", "").strip()
     try:
         reversal = _service().reverse(
             actor=request.user,
@@ -895,6 +896,7 @@ def _describe_title_cancel(request: HttpRequest, organization_id: UUID, sysid: U
         cancel_url=reverse("skeleton_ledger:title", args=(organization_id, sysid)),
         hidden={"revision": title.revision},
         reason_label=gettext("Motivo"),
+        reason_max_length=REASON_MAX,
     )
 
 
@@ -903,7 +905,7 @@ def _describe_title_cancel(request: HttpRequest, organization_id: UUID, sysid: U
 @require_POST
 @transaction.atomic
 def title_cancel(request: HttpRequest, organization_id: UUID, sysid: UUID) -> HttpResponse:
-    reason = request.POST.get("reason", "").strip()[:REASON_MAX]
+    reason = request.POST.get("reason", "").strip()
     try:
         _service().cancel_title(
             actor=request.user,
@@ -956,6 +958,7 @@ def _describe_settlement_reverse(
         cancel_url=reverse("skeleton_ledger:title", args=(organization_id, sysid)),
         hidden={"revision": title.revision, "date": day.isoformat()},
         reason_label=gettext("Motivo"),
+        reason_max_length=REASON_MAX,
     )
 
 
@@ -968,7 +971,7 @@ def settlement_reverse(request: HttpRequest, organization_id: UUID, sysid: UUID,
         day = _day(request.POST.get("date"), timezone.localdate())
     except BadParameter as error:
         return _bad_request(request, organization_id, str(error))
-    reason = request.POST.get("reason", "").strip()[:REASON_MAX]
+    reason = request.POST.get("reason", "").strip()
     try:
         _service().reverse_settlement(
             actor=request.user,

@@ -340,6 +340,13 @@ def test_irreversible_actions_go_through_the_confirmation_with_a_reason(scenario
     shown = client.get(reverse_url + "?date=2027-05-11").content.decode()
     assert "Estornar baixa" in shown and "40,00" in shown and "Pix" in shown and 'value="2027-05-11"' in shown
     current = call(scenario, "title", title_id=title.sysid)
+    # A reason longer than the ledger keeps comes back on the confirmation, never cut short.
+    long_reason = "x" * 301
+    refused = client.post(reverse_url, {"revision": str(current.revision), "date": "2027-05-11", "reason": long_reason})
+    html = refused.content.decode()
+    assert refused.status_code == 400 and long_reason in html and 'aria-invalid="true"' in html
+    assert "até 300 caracteres" in html and 'maxlength="300"' in html
+    assert call(scenario, "title", title_id=title.sysid).status != "open"
     done = client.post(reverse_url, {"revision": str(current.revision), "date": "2027-05-11", "reason": "Duplicada"})
     assert done.status_code == 302 and call(scenario, "title", title_id=title.sysid).status == "open"
 
