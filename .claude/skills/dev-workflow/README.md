@@ -301,7 +301,7 @@ python3 tests/run.py                          # the whole suite in parallel, one
 python3 tests/run.py -p "test_units.py"       # one file; -k <text> picks tests by name, -j 1 runs them in series
 python3 -m unittest discover -s tests         # the same suite with plain unittest, in series (much slower)
 python3 scripts/bootstrap.py doctor            # this repository checked by its own skill
-python3 -m pip install ruff==0.17.6 mypy==2.4.1  # the versions pinned in the self-test workflow
+python3 -m pip install --require-hashes -r requirements-ci.txt  # the hashed versions the self-test workflow uses
 python3 -m ruff check .                        # lint, configured in ruff.toml
 python3 -m mypy                                # types of scripts/, configured in mypy.ini
 ```

@@ -2,6 +2,12 @@
 
 As versões depois da tag de base são escritas pelo workflow de release (`scripts/release.py run`): não edite as seções de versão à mão.
 
+## [1.2.2](https://github.com/alaorneto/dev-workflow/compare/v1.2.1...v1.2.2) — 2026-11-29
+
+### Manutenção
+
+- Endurecer os workflows gerados: checkout sem credencial e ferramentas com hashes ([#63](https://github.com/alaorneto/dev-workflow/issues/63)) — PR [#64](https://github.com/alaorneto/dev-workflow/pull/64)
+
 ## [1.2.1](https://github.com/alaorneto/dev-workflow/compare/v1.2.0...v1.2.1) — 2026-11-21
 
 ### Correções

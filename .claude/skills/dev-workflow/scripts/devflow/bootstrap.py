@@ -66,6 +66,8 @@ COPY_IGNORE = (
     ".mypy_cache",
     "ruff.toml",
     "mypy.ini",
+    "requirements-ci.in",
+    "requirements-ci.txt",
     "SECURITY.md",
     "CONTRIBUTING.md",
 )
