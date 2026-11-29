@@ -126,7 +126,7 @@ A interface divide-se em áreas distintas, sempre identificáveis pelo cabeçalh
 - **Identidade:** Usuários, Provedores de identidade e Pedidos de eliminação.
 - **Aplicativos:** Aplicativos instalados, Pacotes de apps, Atualizações (Atualizações de aplicativos) e Clientes nativos.
 - **Dados:** Catálogo de tabelas, Armazenamento e Auditoria global.
-- **Operação:** Indicadores, Domínios verificados, Cobrança, Aparência e Jobs.
+- **Operação:** Indicadores, Nós, Domínios verificados, Cobrança, Aparência e Jobs.
 
 Em `/platform/notifications/`, qualquer papel da plataforma acessa a aba **Caixa** (avisos da plataforma para a pessoa, sinalizados pelo `attention-dot` sem número no menu e no link "Plataforma" do cabeçalho enquanto houver não lidos; veja [avisos da plataforma](notifications.md#avisos-da-plataforma)). O administrador completo acessa também as abas **Avisos** (catálogo de tipos, canais padrão e textos; [notificações](notifications.md#configuração-da-plataforma)) e **Comunicados** (mensagens às organizações com rascunho, revisão e envio confirmado; [comunicados](notifications.md#comunicados-da-plataforma)). **Aparência** (`/platform/appearance/`) é exclusiva do administrador completo.
 
@@ -330,6 +330,7 @@ Os ícones seguem o estilo Heroicons (traço de 24 px, MIT) e são puramente dec
 | `native_clients` | `device-phone` | `api_clients` | `command-line` |
 | `remote_instances` | `server-stack` | `bundles` (pacotes de apps) | `rectangle-stack` |
 | `storage` | `database` | `insights` (indicadores) | `chart-bar` |
+| `nodes` (nós da instância) | `rectangle-group` | | |
 
 Todo conceito novo precisa de um ícone exclusivo desenhado em `components/icon.html`; reutilizar um ícone já atribuído a outro conceito reprova no teste.
 

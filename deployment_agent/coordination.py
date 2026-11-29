@@ -717,7 +717,7 @@ class Coordinator:
                 "phase": phase,
                 "phase_epoch": phase_epoch,
                 "agent_version": version,
-                "heartbeat_age_s": float(age),
+                "heartbeat_age_s": round(float(age), 1),
                 "registered_age_s": float(registered),
                 "alive": float(age) < ALIVE_S,
                 "services": clean_services(services),

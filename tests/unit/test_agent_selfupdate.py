@@ -382,3 +382,17 @@ def test_without_agent_root_or_with_the_target_installed_a_node_changes_nothing(
     restarts = follow(agent, path, digest)
     assert selfupdate.follow_agent_target(agent.service, run=Runner()) is False
     assert agent.service.bus.calls == [] and restarts == []
+
+
+def test_inventory_carries_the_services_of_this_node_without_a_pid(agent, tmp_path):
+    """#939: the page of nodes reads web, worker and scheduler of a single node from GET /inventory."""
+    import json
+
+    assert agent.service.inventory()["services"] == {}  # No service control: nothing to report.
+    state_root = tmp_path / "service-state"
+    agent.service.config["service_control"] = {"state_root": str(state_root)}
+    (state_root / "web").mkdir(parents=True, exist_ok=True)
+    (state_root / "web" / "state.json").write_text(
+        json.dumps({"state": "running", "release": "/releases/gen-2", "pid": 77}), encoding="utf-8"
+    )
+    assert agent.service.inventory()["services"] == {"web": {"state": "running", "release": "gen-2"}}

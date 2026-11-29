@@ -771,16 +771,20 @@ def _cluster_panel():
         cluster = agent_client().cluster()
     except (ValueError, RuntimeError, OSError):
         return {"mode": "single"}
-    if cluster.get("problem"):
-        # A sentence, never the bare code; the code is closed and bounded by sanitize_cluster.
-        problem = cluster["problem"]
-        cluster = {
-            **cluster,
-            "problem": ERROR_TEXT.get(problem)
-            or gettext("O agente deste nó informou um problema (%(code)s); veja o log dele no servidor.")
-            % {"code": problem},
-        }
-    return cluster
+    nodes = cluster.get("nodes") or ()
+    # One line here; the nodes themselves are on /platform/nodes/ (#939).
+    return {
+        **cluster_problem_text(cluster),
+        "alive": sum(1 for node in nodes if node.get("alive")),
+        "total": len(nodes),
+    }
+
+
+def cluster_problem_text(cluster):
+    """The cluster with its problem as a sentence; the code is closed and bounded by sanitize_cluster."""
+    if not cluster.get("problem"):
+        return cluster
+    return {**cluster, "problem": problem_sentence(cluster["problem"])}
 
 
 def _update_status(request, *, report=True):
@@ -1670,7 +1674,7 @@ def _agent_progress(required):
                 {
                     "node_id": node.get("node_id"),
                     "agent_version": node.get("agent_version"),
-                    "problem": _node_problem(code) if code else None,
+                    "problem": problem_sentence(code) if code else None,
                 }
             )
         nodes = {"total": len(alive), "done": len(alive) - len(behind), "behind": rows}
@@ -1688,7 +1692,8 @@ def _agent_progress(required):
     }
 
 
-def _node_problem(code):
+def problem_sentence(code):
+    """A sentence for a closed problem code of an agent, never the bare code (#937, #939)."""
     return ERROR_TEXT.get(code) or gettext(
         "O agente deste nó informou um problema (%(code)s); veja o log dele no servidor."
     ) % {"code": code}

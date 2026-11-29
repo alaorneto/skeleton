@@ -64,8 +64,9 @@ def agent(monkeypatch, cluster=CLUSTER, restart=None):
 def test_the_cluster_panel_shows_the_primary_and_the_nodes_without_internal_fields(admin, monkeypatch):
     agent(monkeypatch)
     html = admin.get(reverse("platform:updates")).content.decode()
-    assert "Nós do cluster" in html and "node-a" in html and "node-b" in html and "época 4" in html
-    assert "Sem sinal" in html  # node-b has no recent heartbeat.
+    assert "Nós do cluster" in html and "node-a" in html and "época 4" in html
+    # One line here, node-b has no recent heartbeat; the table is on /platform/nodes/ (#939).
+    assert "1 de 2 nós vivos" in html and reverse("platform:nodes") in html
     assert "secret.internal" not in html and "never-shown" not in html
 
 
@@ -108,13 +109,13 @@ def test_the_panel_shows_each_agent_version_and_warns_when_alive_nodes_differ(ad
     same = {**CLUSTER, "nodes": [{**a, "agent_version": "0.7.0"}, {**b, "agent_version": "0.7.0"}]}
     agent(monkeypatch, cluster=same)
     html = admin.get(reverse("platform:updates")).content.decode()
-    assert '<th scope="col">Agente</th>' in html and "0.7.0" in html and "versões diferentes" not in html
+    assert "agentes na mesma versão" in html and "versões diferentes" not in html
     # A node without a heartbeat does not count: it is not part of the next operation.
     gone = {**same, "nodes": [same["nodes"][0], {**b, "agent_version": "0.6.0", "alive": False}]}
     assert sanitize_cluster(gone)["agent_versions_differ"] is False
     agent(monkeypatch, cluster={**same, "nodes": [same["nodes"][0], {**b, "agent_version": "0.6.0"}]})
     html = admin.get(reverse("platform:updates")).content.decode()
-    assert "Os agentes dos nós estão em versões diferentes" in html and "0.6.0" in html
+    assert "Os agentes dos nós estão em versões diferentes" in html and "agentes em versões diferentes" in html
 
 
 def test_a_problem_of_the_node_reads_as_a_sentence_never_as_the_bare_code(admin, monkeypatch):

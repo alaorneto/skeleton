@@ -79,7 +79,7 @@ Cada nó executa seu próprio agente, e exatamente um deles assume como **primá
 3. Suba o primeiro nó como candidato com `SKELETON_CLUSTER_PREFERRED=true` e crie o administrador inicial com `manage.py bootstrap_skeleton` dentro do `web`.
 4. Suba os demais nós; cada um sincroniza automaticamente o release ativo do cluster.
 
-*Resultado esperado:* `cluster status` lista o primário e todos os nós vivos, e `/health/release/` retorna a mesma geração em todos. *Se falhar:* inspecione `docker compose logs agent` no nó afetado e os logs da operação em `storage_root/logs/`.
+*Resultado esperado:* `cluster status` e a página **Nós** da plataforma (`/platform/nodes/`) listam o primário e todos os nós vivos, e `/health/release/` retorna a mesma geração em todos. *Se falhar:* inspecione `docker compose logs agent` no nó afetado e os logs da operação em `storage_root/logs/`.
 
 **Migrar de um host só para HA.** Este é também o caminho de uma instalação fora dos containers, que deixou de ser suportada (#932). Pare o `compose.yaml` antigo (ou o sandbox, ou os serviços da instalação antiga); gere `pg_dump --format=custom` com a role owner e restaure com `pg_restore` no novo PostgreSQL do servidor de dados (já provisionado pelo bootstrap); execute `manage.py instance export-env` na instalação antiga; copie os anexos locais para o bucket S3 (preservando os caminhos de chave) ou para o volume compartilhado; suba o primeiro nó apontado para o novo banco com a configuração exportada.
 
@@ -87,13 +87,13 @@ Cada nó executa seu próprio agente, e exatamente um deles assume como **primá
 
 **Adicionar um nó.** Entregue o arquivo de configuração e as variáveis do nó (com a URL do banco da role do papel dele) e suba o `compose.yaml`. O agente instala o release ativo do cluster e somente então inicia os serviços. Inclua o nó no balanceador apenas depois que `/health/ready/` responder `200`.
 
-*Resultado esperado:* `cluster status` mostra o nó vivo e `/health/release/` exibe a mesma geração dos demais. *Se falhar:* o nó não sobe código antigo graças a `--wait-for-agent`; inspecione `docker compose logs agent` (verificando a conexão ao banco, `primary_unreachable` ou `follower_release_mismatch`) e corrija antes de colocá-lo em rotação.
+*Resultado esperado:* `cluster status` e a página **Nós** mostram o nó vivo, com web, worker e scheduler no ar, e `/health/release/` exibe a mesma geração dos demais. *Se falhar:* o nó não sobe código antigo graças a `--wait-for-agent`; inspecione `docker compose logs agent` (verificando a conexão ao banco, `primary_unreachable` ou `follower_release_mismatch`) e corrija antes de colocá-lo em rotação.
 
 *Remover um nó:* retire-o do balanceador, pare o projeto e execute `cluster forget <nó>` no primário. Se o comando recusar com `cannot_forget_primary`, transfira a liderança antes com `cluster handover`.
 
 **Perda do primário.** Sem operação em andamento, não há ação manual: outro candidato assume automaticamente (confirme em `cluster status`). Se houver operação em curso, a manutenção permanece ativa; no novo primário, leia o journal (`journal`) e execute `recover <op> abort|restore|complete` ([recuperação](deployment.md#backup-crash-e-recuperação)). Caso o cluster tenha apenas um candidato, restaure `storage_root` do backup em outro nó e promova-o a candidato.
 
-*Resultado esperado:* `cluster status` indica o novo primário com a época seguinte e, após o `recover`, a operação termina em `ready`, `cancelled` ou `restored` sem marcador de manutenção. *Se falhar:* `cluster_storage_not_shared` indica que os candidatos não enxergam o mesmo `storage_root` (corrija a montagem compartilhada); `not_primary` no `recover` indica que o comando deve ser executado no nó apontado como primário em `cluster status`.
+*Resultado esperado:* `cluster status` e a página **Nós** indicam o novo primário com a época seguinte e, após o `recover`, a operação termina em `ready`, `cancelled` ou `restored` sem marcador de manutenção. *Se falhar:* `cluster_storage_not_shared` indica que os candidatos não enxergam o mesmo `storage_root` (corrija a montagem compartilhada); `not_primary` no `recover` indica que o comando deve ser executado no nó apontado como primário em `cluster status`.
 
 **Failover do PostgreSQL.** Com a URL listando todos os hosts e `target_session_attrs=read-write`, novas conexões direcionam-se ao novo primário, e conexões persistentes são testadas antes do reuso (`CONN_HEALTH_CHECKS`). Requisições em curso durante a virada falham uma vez. Como o agente mantém a trava em conexão própria, um candidato a retoma após o failover na época seguinte.
 
