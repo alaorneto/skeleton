@@ -411,7 +411,7 @@ jobs:
     name: Stack Compose em dois nós
     # #654, #685: a stack real a partir de um pacote de release de ensaio (chave efêmera, sem rede
     # para o release): o servidor de dados num projeto, dois nós de app (um candidato e um seguidor)
-    # contra ele, a primeira partida pelo primário, o seguidor entrando pelo canal entre agentes e as
+    # contra ele, a primeira partida pelo primário, o seguidor entrando pelo barramento no PostgreSQL e as
     # fronteiras da credencial owner.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -536,7 +536,7 @@ jobs:
           curl -fsS -H 'Host: localhost' http://127.0.0.1:8000/health/ready/
           # The job approves its rehearsal key, but the image must still ship the official one (#720).
           node node-a exec -T agent cat /opt/agent/publishers/skeleton.pub.pem | cmp - deploy/release/publishers/skeleton.pub.pem
-      - name: Segundo nó (seguidor) entra pelo canal entre agentes
+      - name: Segundo nó (seguidor) entra pelo barramento no PostgreSQL
         run: |
           node() { docker compose -p "$1" --env-file "$RUNNER_TEMP/$1.env" -f compose.yaml -f "$RUNNER_TEMP/compose.ci.yaml" "${@:2}"; }
           node node-b up -d
@@ -580,6 +580,15 @@ jobs:
             echo "owner no agente seguidor" >&2
             exit 1
           fi
+          # O agente não escuta em nenhuma porta TCP: os nós conversam só pelo PostgreSQL (#938).
+          for project in node-a node-b; do
+            listening=$(node "$project" exec -T agent python -c 'import pathlib; print(sum(1 for name in ("tcp", "tcp6") for line in pathlib.Path("/proc/net", name).read_text().splitlines()[1:] if line.split()[3] == "0A"))')
+            if [ "$listening" != 0 ]; then
+              echo "o agente de $project escuta em $listening porta(s) TCP" >&2
+              exit 1
+            fi
+            [ -z "$(docker port "$(node "$project" ps -q agent)")" ] || { echo "porta publicada no agente de $project" >&2; exit 1; }
+          done
           # Nenhum container monta o socket Docker.
           if docker inspect $(docker ps -q) --format '{{range .Mounts}}{{.Source}} {{end}}' | grep -q docker.sock; then
             echo "socket Docker montado" >&2

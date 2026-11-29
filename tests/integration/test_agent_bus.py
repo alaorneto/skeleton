@@ -137,6 +137,24 @@ def test_without_a_primary_or_an_answer_the_follower_says_so(cluster, monkeypatc
     assert cluster.primary.query_one("SELECT state, status FROM skeleton_deploy.request")[0:2] == ("done", 504)
 
 
+def test_a_follower_ahead_of_a_primary_before_the_bus_says_it_is_upgrading(cluster, monkeypatch):
+    """#938: during the agent update the followers arrive first; an old primary never reads the bus."""
+    primary_id = cluster.primary.settings.node_id
+    cluster.primary.agent_version = "0.11.0"
+    cluster.primary.heartbeat()
+    monkeypatch.setattr(cluster.follower, "agent_version", "0.12.0")
+    with pytest.raises(AgentError) as upgrading:
+        cluster.bus.forward("POST", "/catalog/check", {})
+    assert (upgrading.value.code, upgrading.value.status) == ("primary_upgrading", 503)
+    assert cluster.primary.query_one("SELECT count(*) FROM skeleton_deploy.request")[0] == 0  # Nothing queued.
+    # Same version on both (a branch before its release) or a primary already on the bus: forwarded.
+    for theirs, ours in (("0.11.0", "0.11.0"), ("0.12.0", "0.12.1"), ("", "0.12.0")):
+        cluster.primary.agent_version = theirs
+        cluster.primary.heartbeat()
+        monkeypatch.setattr(cluster.follower, "agent_version", ours)
+        assert not cluster.bus._primary_is_older({"node_id": primary_id}), (theirs, ours)
+
+
 def test_the_fifth_concurrent_forward_is_refused(cluster):
     taken = [cluster.bus._forwards.acquire(blocking=False) for _ in range(4)]
     assert all(taken)

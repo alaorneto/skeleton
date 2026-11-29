@@ -37,6 +37,10 @@ from typing import TYPE_CHECKING, Any
 from .storage import AgentError, log_internal_error
 from .types import JSON
 
+# The first agent that serves the bus (#933, #938). A follower already on it, whose primary is an
+# older agent still on the channel, answers primary_upgrading at once instead of waiting 30 s.
+BUS_SINCE = "0.12.0"
+
 if TYPE_CHECKING:
     from .coordination import Coordinator
 
@@ -127,8 +131,11 @@ class Bus:
         if not self._forwards.acquire(blocking=False):
             raise AgentError("too_many_forwarded_requests", 503)
         try:
-            if self.coordinator.primary() is None:
+            primary = self.coordinator.primary()
+            if primary is None:
                 raise AgentError("no_primary", 503)
+            if self._primary_is_older(primary):
+                raise AgentError("primary_upgrading", 503)
             upload = None
             if method == "POST" and path == "/uploads":
                 upload, body = self.put_blob(body, "upload"), None
@@ -142,6 +149,20 @@ class Bus:
             return self._answer(request_id)
         finally:
             self._forwards.release()
+
+    def _primary_is_older(self, primary: JSON) -> bool:
+        """True when the primary runs an agent before the bus and older than this one (#938)."""
+        from packaging.version import InvalidVersion, Version
+
+        row = self.coordinator.query_one(
+            "SELECT agent_version FROM skeleton_deploy.node WHERE node_id = %s", (primary["node_id"],)
+        )
+        try:
+            theirs = Version(row[0]) if row is not None else None
+            ours = Version(self.coordinator.agent_version)
+        except (InvalidVersion, TypeError):
+            return False  # Unknown: try the bus; the 30 s still answer primary_unreachable.
+        return theirs is not None and theirs < Version(BUS_SINCE) and theirs < ours
 
     def _answer(self, request_id: str) -> Any:
         deadline = self._clock() + FORWARD_TIMEOUT_S

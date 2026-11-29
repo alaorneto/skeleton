@@ -91,6 +91,10 @@ ERROR_TEXT = {
         "Nenhum agente primário ativo: atualizações e instalação de apps ficam suspensas até um candidato assumir. "
         "O site continua no ar."
     ),
+    "primary_upgrading": gettext_lazy(
+        "O agente primário ainda está numa versão anterior e está sendo atualizado. Tente de novo em alguns minutos;"
+        " o site continua no ar."
+    ),
     "primary_unreachable": gettext_lazy(
         "O agente primário não respondeu a tempo pelo banco de dados. Confira se ele está no ar e conectado ao PostgreSQL."
     ),
