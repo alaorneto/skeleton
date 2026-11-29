@@ -1,4 +1,12 @@
-"""Service API checks: the declared API (E018) and the import boundary (E019/W019)."""
+"""Service API checks: the declared API (E018) and the import boundary (E019/W019).
+
+``skeleton.system`` does not import ``skeleton.service_api`` (rule R2), so E018 inspects the API
+through the inspector that ``skeleton.service_api.inspection`` registers in ``ready()`` (#976).
+Without an inspector E018 fails closed: every declared API is reported as unverifiable.
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass
 
 from django.apps import apps
 from django.core.checks import Error, Warning, register
@@ -6,12 +14,32 @@ from django.core.checks import Error, Warning, register
 from ..app_registry import all_apps
 
 
+@dataclass(frozen=True)
+class ServiceAPIInspector:
+    """How E018 resolves and inspects a declared service API."""
+
+    # (app_label, app_id, module, classes) -> name -> attribute; raises ``declaration_error``.
+    resolve: Callable[[str, str, str, tuple[str, ...]], dict[str, object]]
+    # The structural problems of one service class (empty: well formed).
+    problems: Callable[[object], list[str]]
+    declaration_error: type[Exception]
+
+
+_inspector: ServiceAPIInspector | None = None
+
+
+def register_service_api_inspector(inspector: ServiceAPIInspector) -> None:
+    """Register the single inspector (``skeleton.service_api`` in ``ready()``); a different second one is refused."""
+    global _inspector
+    if _inspector is not None and _inspector != inspector:
+        raise ValueError("A service API inspector is already registered.")
+    _inspector = inspector
+
+
 @register()
 def service_api_checks(app_configs=None, **kwargs):
     """E018: every registered app publishes a well-formed service API (docs/service-api.md)."""
-    from skeleton.service_api.contract import structural_problems
-    from skeleton.service_api.registry import DeclaredService, ServiceDeclarationError, resolve_classes
-
+    inspector = _inspector
     errors = []
     for manifest in all_apps():
         label = manifest.app_label
@@ -26,32 +54,38 @@ def service_api_checks(app_configs=None, **kwargs):
                 )
             )
             continue
-        declaration = DeclaredService(
-            label, manifest.app_id or label, manifest.service_api.module, manifest.service_api.classes
-        )
-        try:
-            app_module = apps.get_app_config(label).name
-        except LookupError:
-            app_module = None
-        if app_module and not (declaration.module == app_module or declaration.module.startswith(app_module + ".")):
+        module = manifest.service_api.module
+        if inspector is None:
+            # Fail closed: an API nobody can inspect is never reported as well formed.
             errors.append(
                 Error(
-                    f"{label}: service API module {declaration.module} is outside the app package.", id="skeleton.E018"
+                    f"{label}: service API {module} cannot be verified: no service API inspector is registered "
+                    "(skeleton.service_api.inspection).",
+                    id="skeleton.E018",
                 )
             )
             continue
         try:
-            classes = resolve_classes(declaration)
-        except ServiceDeclarationError as exc:
+            app_module = apps.get_app_config(label).name
+        except LookupError:
+            app_module = None
+        if app_module and not (module == app_module or module.startswith(app_module + ".")):
+            errors.append(
+                Error(f"{label}: service API module {module} is outside the app package.", id="skeleton.E018")
+            )
+            continue
+        try:
+            classes = inspector.resolve(label, manifest.app_id or label, module, manifest.service_api.classes)
+        except inspector.declaration_error as exc:
             errors.append(Error(f"{label}: {exc}", id="skeleton.E018"))
             continue
         for name, service_class in classes.items():
-            if getattr(service_class, "__module__", None) != declaration.module and not str(
+            if getattr(service_class, "__module__", None) != module and not str(
                 getattr(service_class, "__module__", "")
-            ).startswith(declaration.module + "."):
-                errors.append(Error(f"{label}: {name} must be defined in {declaration.module}.", id="skeleton.E018"))
+            ).startswith(module + "."):
+                errors.append(Error(f"{label}: {name} must be defined in {module}.", id="skeleton.E018"))
                 continue
-            problems = structural_problems(service_class)
+            problems = inspector.problems(service_class)
             if not problems and service_class.app_label != label:
                 # app_label makes every method require the provider app enabled in the organization.
                 problems = [f"app_label must be {label!r} so calls require the app enabled (Unavailable)."]
