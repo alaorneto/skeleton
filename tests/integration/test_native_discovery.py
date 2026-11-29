@@ -120,7 +120,9 @@ def test_inbox_by_token_reads_and_marks_only_own_rows(skeleton_db):
         with scenario.acting(scenario.admin_a, scenario.a):
             notify("system.notice", recipients=Recipients(users=(scenario.member.pk, scenario.denied.pk)))
         run_pending_jobs()
-        member = bearer(token_of(scenario.member))
+        # The inbox needs its own scopes (#875); a table token alone is refused.
+        assert bearer(token_of(scenario.member)).get(reverse("notifications:api-inbox")).status_code == 403
+        member = bearer(token_of(scenario.member, ("notifications:read", "notifications:write")))
         listing = member.get(reverse("notifications:api-inbox"))
         assert listing.status_code == 200, listing.content
         assert (listing.json()["count"], listing.json()["unread"]) == (1, 1)

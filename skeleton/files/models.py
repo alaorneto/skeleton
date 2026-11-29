@@ -27,6 +27,8 @@ class Attachment(OrganizationRecord):
     state = models.CharField(max_length=16, choices=State.choices, default=State.PENDING)
     scanned_at = models.DateTimeField(null=True, blank=True)
     scan_result_code = models.CharField(max_length=64, blank=True, default="")
+    # When ``files.purge`` deleted the bytes of a purged tombstone (#903): never looked up again.
+    bytes_deleted_at = models.DateTimeField(null=True, blank=True)
     immutable_fields = ("target_table_id", "target_sysid", "filename", "content_type", "size", "sha256", "storage_key")
 
     class Meta(OrganizationRecord.Meta):

@@ -48,7 +48,11 @@ def protect(response: HttpResponse, *, filename: str) -> HttpResponse:
 
 
 class DetachedFileResponse(HttpResponse):
-    """A placeholder carrying ready values; ``materialize()`` runs after the context, without the ORM."""
+    """A placeholder carrying ready values; ``materialize()`` runs after the tenant context.
+
+    It touches no tenant data: the only lookup is ``storage_for_key``, which may read the global
+    (cached) storage location of the key's organization (#705, #903).
+    """
 
     detached = True
 

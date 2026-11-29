@@ -24,6 +24,8 @@ def _translate(error):
         return BoundaryError("quota_exceeded", gettext("A cota de armazenamento da organização foi atingida."), 409)
     if isinstance(error, services.UnsupportedFileType):
         return BoundaryError("unsupported_type", gettext("Tipo de arquivo não permitido."), 400)
+    if isinstance(error, services.StorageChanged):
+        return BoundaryError("storage_changed", " ".join(error.messages), 409)
     return error
 
 
@@ -50,7 +52,12 @@ class AttachmentsView(TenantAPI):
             attachment = services.upload(
                 spec, sysid, user=request.user, stream=uploaded, filename=uploaded.name, size=uploaded.size
             )
-        except (services.UploadTooLarge, services.UnsupportedFileType, services.QuotaExceeded) as error:
+        except (
+            services.UploadTooLarge,
+            services.UnsupportedFileType,
+            services.QuotaExceeded,
+            services.StorageChanged,
+        ) as error:
             raise _translate(error) from None
         return etag(Response(services.attachment_data(attachment), status=201), attachment.revision)
 

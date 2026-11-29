@@ -8,7 +8,16 @@ class CommentsConfig(AppConfig):
     default_auto_field = "django.db.models.BigAutoField"
 
     def ready(self):
+        from django.utils.translation import gettext_lazy
+
+        from skeleton.integrations.tokens.scopes import register_token_scope
         from skeleton.web.timeline import register_timeline_source
+
+        from .scopes import COMMENTS_READ, COMMENTS_WRITE
+
+        # A token reaches comments only with these scopes (#875), always on top of the record's own.
+        register_token_scope(COMMENTS_READ, gettext_lazy("Ler os comentários dos registros e quem pode ser mencionado"))
+        register_token_scope(COMMENTS_WRITE, gettext_lazy("Comentar, editar, excluir e restaurar comentários"))
 
         from .timeline import comment_items
 

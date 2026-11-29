@@ -38,6 +38,25 @@ O princípio é sempre o mesmo: configure o proxy para servir uma página estát
 
 Em um cluster de vários nós, ative a manutenção no balanceador que atende todos os nós, e não nó a nó ([alta disponibilidade](high-availability.md)).
 
+## Rotação das chaves de cifra
+
+Os segredos gravados no banco usam seis keyrings Fernet independentes: `MFA_ENCRYPTION_KEYS`, `IDENTITY_PROVIDER_ENCRYPTION_KEYS`, `INTEGRATION_ENCRYPTION_KEYS` (webhooks e Web Push), `BILLING_ENCRYPTION_KEYS`, `REMOTE_INSTANCE_ENCRYPTION_KEYS` e `FILES_STORAGE_ENCRYPTION_KEYS`. Cada um é uma lista ordenada: a primeira chave cifra e todas decifram. Para aposentar uma chave antiga sem perder dado ([#904](https://github.com/alaorneto/skeleton/issues/904)):
+
+1. Faça backup protegido e confirme a recuperação com as chaves atuais.
+2. Distribua a lista `nova,antiga` a todos os processos e reinicie.
+3. Recifre o keyring, offline e com a credencial de migração:
+
+```sh
+DJANGO_SETTINGS_MODULE=config.settings.migrate .venv/bin/python manage.py rotate_encryption_keys --keyring INTEGRATION_ENCRYPTION_KEYS --dry-run
+DJANGO_SETTINGS_MODULE=config.settings.migrate .venv/bin/python manage.py rotate_encryption_keys --keyring INTEGRATION_ENCRYPTION_KEYS
+```
+
+4. Só depois remova a chave antiga da lista e reinicie. Guarde-a enquanto existirem backups que dependem dela.
+
+O comando descobre as colunas pelo registro de `EncryptedTextField` (`skeleton.common.crypto.encrypted_fields`) e trata o MFA, que fica no JSON do allauth, à parte. Tabelas globais são recifradas numa transação por tabela; tabelas de organização, organização por organização, cada uma na própria transação e no `system_context` dela. Em cada transação todas as linhas são decifradas antes da primeira gravação: sem a chave antiga, nada daquela transação muda e o comando falha. `--all` passa por todos os keyrings; `--dry-run` decifra e conta sem gravar; um keyring desconhecido ou vazio falha fechado. A saída traz apenas contagens e IDs, nunca valores ou chaves. `rotate_mfa_keys` e `rotate_identity_provider_keys` continuam valendo como atalhos do mesmo comando.
+
+O texto vazio nunca é cifrado: um segredo opcional em branco (como o de um local de armazenamento em diretório) é gravado e lido como texto vazio e não exige o keyring; a recifragem transforma em texto vazio um vazio cifrado gravado antes dessa regra. A chave mestra do SQLite da instância tem rotação própria (`manage.py instance rotate-key`, [deployment](deployment.md)).
+
 ## Limites
 
 - Manutenção não substitui backup: o plano de backup e recuperação de desastre está em [backup e recuperação](backup-recovery.md).

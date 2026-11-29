@@ -10,12 +10,14 @@ from django.utils.translation import gettext
 from django.views.decorators.http import require_POST
 from rest_framework.response import Response
 
+from skeleton.access.policies import require_credential_scope
 from skeleton.api.errors import BoundaryError
 from skeleton.api.openapi import BOOLEAN, INTEGER, OBJECT, UUID, Operation, array, obj, string
 from skeleton.api.views import SessionAPI, TenantAPI, request_fields
 from skeleton.web.views import pagination, tenant_page
 
 from . import inbox
+from .scopes import INBOX_READ, INBOX_WRITE
 
 
 def _back(request, organization_id):
@@ -155,11 +157,14 @@ class InboxAPI(SessionAPI):
             paginated=True,
             page_extra={"unread": INTEGER},
             query=(("archived", string(enum=["0", "1"]), "1 inclui as arquivadas."),),
+            scope=INBOX_READ,
         )
     }
 
     def get(self, request):
         from skeleton.api.views import page
+
+        require_credential_scope(INBOX_READ)
 
         if set(request.query_params) - {"page", "page_size", "archived"}:
             raise BoundaryError("invalid_filter", gettext("Filtro não permitido."))
@@ -183,11 +188,13 @@ class InboxActionAPI(TenantAPI):
                 {"action": string(enum=sorted(ACTIONS)), "ids": {**array(UUID), "minItems": 1, "maxItems": 100}},
                 required=("action",),
             ),
+            scope=INBOX_WRITE,
         )
     }
 
     @transaction.atomic
     def post(self, request, organization_id):
+        require_credential_scope(INBOX_WRITE)
         data = request_fields(request)
         action = data.get("action")
         if action not in self.ACTIONS or set(data) - {"action", "ids"}:

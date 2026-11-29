@@ -286,10 +286,13 @@ Recursos que aceitam autenticação por token e seus métodos permitidos:
 | `o/<org>/tables/<tabela>/references/<campo>/` | GET | `read` da tabela referenciada |
 | `.../records/<id>/attachments/` | GET, POST | `files:read` ou `files:write`, além do `read`/`update` do registro exigido pelo serviço |
 | `.../attachments/<id>/`, `.../restore/` | DELETE, POST | `files:write` |
-| `.../records/<id>/comments/`, `.../comments/<id>/`, `.../comments/<id>/restore/` | GET, POST, PATCH, DELETE | Apenas `read` do registro exigido pelo serviço; edição, exclusão e restauração exigem `If-Match` ([comentários](comments.md)) |
+| `.../records/<id>/comments/`, `.../comments/mentionable/` | GET, POST | `comments:read` (leitura e pessoas mencionáveis) ou `comments:write` (comentar), além do `read` do registro exigido pelo serviço ([comentários](comments.md)) |
+| `.../comments/<id>/`, `.../comments/<id>/restore/` | PATCH, DELETE; POST | `comments:write`, além do `read` do registro; exigem `If-Match` |
 | `server/` | GET | nenhum (anônimo; token válido também passa) |
 | `o/<org>/apps/active/` | GET | nenhum |
-| `notifications/`, `o/<org>/notifications/actions/` | GET; POST | nenhum: alcança apenas linhas do próprio ator; marcar como lida usa o `POST` de `actions/` |
+| `notifications/`, `o/<org>/notifications/actions/` | GET; POST | `notifications:read` (ler) e `notifications:write` (marcar como lida, não lida ou arquivada); alcançam apenas linhas do próprio ator |
+
+Os escopos `notifications:*` e `comments:*` ([#875](https://github.com/alaorneto/skeleton/issues/875)) são exigidos de todo token: um token emitido só para uma tabela não lê nem altera a caixa da pessoa nem escreve comentários. Tokens emitidos antes precisam ser reemitidos com os escopos novos; os tokens OIDC de clientes nativos sem escopo fino registrado recebem todos os escopos nomeados e não mudam. A sessão web não usa escopos.
 
 Todos os demais recursos (vínculos, papéis, grupos, concessões, convites, ativação de apps, webhooks, auditoria, saída da organização e gestão de tokens) aceitam exclusivamente sessão. Views de apps que estendem `SessionAPI` só aceitam token se declararem `token_methods`.
 

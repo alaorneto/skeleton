@@ -206,3 +206,26 @@ def test_pages(world, subtests):
     with subtests.test("a limited role or a member is refused"):
         other = login(member("announce-other@example.test").email)
         assert other.get(reverse("platform:announcements")).status_code == 403
+
+
+def test_admins_audience_costs_the_same_queries_with_more_members(world):
+    """#902: the administrators are a role of the fan-out, not one check per member."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    admin, a, b, owner_a, owner_b, plain = world
+
+    def queries():
+        record = create(admin, organizations=["announce-a"])
+        with acting(admin):
+            service.send_announcement(actor=admin, announcement_id=record.pk, expected_revision=record.revision)
+        with CaptureQueriesContext(connection) as captured:
+            run_pending_jobs()
+        return len(captured)
+
+    before = queries()
+    for index in range(25):
+        add_member(organization=a, user=make_person(email=f"announce-many-{index}@example.test"))
+    run_pending_jobs()
+    assert queries() == before
+    assert {row[0] for row in announcement_rows(a)} == {owner_a.pk}

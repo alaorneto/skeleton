@@ -340,7 +340,7 @@ Client secrets OIDC, chaves privadas SAML e senhas de service account LDAP grava
 DJANGO_SETTINGS_MODULE=config.settings.migrate .venv/bin/python manage.py rotate_identity_provider_keys
 ```
 
-O comando trava as linhas, decifra todas antes da primeira gravação (sem a chave antiga, nada é modificado) e imprime apenas contagens e IDs. Após concluir, a chave antiga pode sair do runtime, permanecendo sob custódia enquanto existirem backups antigos.
+O comando trava as linhas, decifra todas antes da primeira gravação (sem a chave antiga, nada é modificado) e imprime apenas contagens e IDs. `rotate_mfa_keys` e `rotate_identity_provider_keys` são atalhos de `rotate_encryption_keys --keyring <keyring>`, que vale para todos os keyrings ([rotação das chaves](maintenance.md#rotação-das-chaves-de-cifra)). Após concluir, a chave antiga pode sair do runtime, permanecendo sob custódia enquanto existirem backups antigos.
 
 ## Provedor OIDC para clientes nativos (#603)
 

@@ -102,6 +102,8 @@ class FileService(ServiceAPI):
             )
         except services.QuotaExceeded:
             raise Conflict("quota_exceeded") from None
+        except services.StorageChanged:
+            raise Conflict("storage_changed") from None
         except services.UploadTooLarge:
             raise InvalidInput({"file": [gettext("O arquivo excede o limite permitido.")]}) from None
         except services.UnsupportedFileType:

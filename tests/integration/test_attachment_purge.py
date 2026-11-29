@@ -70,7 +70,8 @@ def test_expired_deleted_attachments_lose_their_bytes_and_cannot_be_restored(sce
     assert private_storage().exists(key)
     assert purge(scenario.a, days=91) == 1
     assert row(scenario.a, sysid).state == "purged" and not private_storage().exists(key)
-    restored = client.post(detail + "restore/", "{}", content_type="application/json", HTTP_IF_MATCH='"3"', **csrf)
+    current = f'"{row(scenario.a, sysid).revision}"'
+    restored = client.post(detail + "restore/", "{}", content_type="application/json", HTTP_IF_MATCH=current, **csrf)
     assert restored.status_code == 400
     assert row(scenario.a, sysid).deleted_at is not None
     assert purge(scenario.a, days=200) == 0  # Already purged.
@@ -91,3 +92,57 @@ def test_a_restored_attachment_is_skipped(scenario):
     assert restored.status_code == 200
     assert purge(scenario.a, days=365) == 0
     assert row(scenario.a, sysid).state == "available"
+
+
+def test_a_stamped_tombstone_is_never_looked_up_again(scenario, monkeypatch):
+    """#903: one storage lookup on the first purge, none on the following runs."""
+    from skeleton.files import storage as storage_module
+
+    _, _, _, sysid = attachment(scenario, scenario.a, scenario.member)
+    calls = []
+    original = storage_module.delete
+
+    def counting(key):
+        calls.append(key)
+        return original(key)
+
+    monkeypatch.setattr(storage_module, "delete", counting)
+    assert purge(scenario.a, days=91) == 1
+    assert len(calls) == 1 and row(scenario.a, sysid).bytes_deleted_at is not None
+    for _ in range(2):
+        assert purge(scenario.a, days=200) == 0
+    assert len(calls) == 1
+
+
+def test_a_failed_deletion_is_retried_until_stamped(scenario, monkeypatch):
+    from skeleton.files import storage as storage_module
+
+    _, _, _, sysid = attachment(scenario, scenario.a, scenario.member)
+    original = storage_module.delete
+
+    def failing(key):
+        raise OSError("storage down")
+
+    monkeypatch.setattr(storage_module, "delete", failing)
+    assert purge(scenario.a, days=91) == 1
+    assert row(scenario.a, sysid).state == "purged" and row(scenario.a, sysid).bytes_deleted_at is None
+    monkeypatch.setattr(storage_module, "delete", original)
+    assert purge(scenario.a, days=92) == 0
+    assert row(scenario.a, sysid).bytes_deleted_at is not None
+
+
+def test_an_upload_racing_a_location_change_keeps_nothing(scenario, monkeypatch):
+    """#903: under the organization lock the upload sees another location and refuses (409)."""
+    from uuid import uuid4
+
+    from skeleton.files import locations
+    from skeleton.files.storage import list_prefix
+
+    monkeypatch.setattr(locations, "assigned_location_id", lambda organization_id: uuid4())
+    note = scenario.create(scenario.a, owner=scenario.member, code="P-R", title="T")
+    client = login(scenario.member)
+    url = reverse("api:attachments", kwargs={"organization_id": scenario.a.pk, "table_key": KEY, "sysid": note.pk})
+    csrf = {"HTTP_X_CSRFTOKEN": client.cookies["csrftoken"].value}
+    response = client.post(url, {"file": SimpleUploadedFile("doc.pdf", PDF)}, **csrf)
+    assert response.status_code == 409 and response.json()["code"] == "storage_changed"
+    assert list_prefix(f"org/{scenario.a.pk}/") == []

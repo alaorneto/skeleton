@@ -15,3 +15,10 @@ class NotificationsConfig(AppConfig):
 
         register_notification_jobs()
         register_notification_lock_provider()
+        from skeleton.integrations.tokens.scopes import register_token_scope
+
+        from .scopes import INBOX_READ, INBOX_WRITE
+
+        # The person's own inbox through a token (#875): never another person's rows.
+        register_token_scope(INBOX_READ, gettext_lazy("Ler a própria caixa de notificações"))
+        register_token_scope(INBOX_WRITE, gettext_lazy("Marcar as próprias notificações como lidas ou arquivadas"))

@@ -47,10 +47,10 @@ def orphan_keys(organization_id: Any, *, now: Any = None) -> list[str]:
             .filter(storage_key__in=keys[start : start + 1000])
             .values_list("storage_key", flat=True)
         )
-    # The current logo of the organization (#168); replaced logos are deleted after commit.
-    referenced |= set(OrganizationSettings.objects.filter(logo_key__in=keys).values_list("logo_key", flat=True))
-    # The current icon (#485), the same rule as the logo.
-    referenced |= set(OrganizationSettings.objects.filter(icon_key__in=keys).values_list("icon_key", flat=True))
+        # The current logo of the organization (#168) and its icon (#485), in the same batches (#903).
+        batch = keys[start : start + 1000]
+        referenced |= set(OrganizationSettings.objects.filter(logo_key__in=batch).values_list("logo_key", flat=True))
+        referenced |= set(OrganizationSettings.objects.filter(icon_key__in=batch).values_list("icon_key", flat=True))
     # CSV files of exports and imports (#182) leave only with their transfer's retention.
     from skeleton.transfer.models import TransferJob
 

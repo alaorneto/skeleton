@@ -52,4 +52,11 @@ def linkify(body: str) -> SafeString:
         # The label is the token's own (already escaped) text; the sysid stays out of the markup.
         return f'<span class="mention" data-mention="{match.group(2)}">@{match.group(1)}</span>'
 
-    return mark_safe(URL.sub(link, TOKEN.sub(mention, escaped)))  # noqa: S308 - built from escaped text only
+    # Links only outside mentions (#907): a URL inside a mention label stays plain text.
+    parts, position = [], 0
+    for match in TOKEN.finditer(escaped):
+        parts.append(URL.sub(link, escaped[position : match.start()]))
+        parts.append(mention(match))
+        position = match.end()
+    parts.append(URL.sub(link, escaped[position:]))
+    return mark_safe("".join(parts))  # noqa: S308 - built from escaped text only

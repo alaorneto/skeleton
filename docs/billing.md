@@ -246,7 +246,7 @@ Como não existe um padrão aberto de assinaturas entre provedores, o núcleo ge
 
 Os adaptadores são registrados em código com `register_provider`. Toda saída HTTP passa obrigatoriamente por `skeleton.common.outbound_http`, com hosts dos provedores fixados como constantes em código e respostas limitadas a 1 MiB (`max_response_bytes`). SDKs oficiais não são usados porque contornariam a proteção anti-SSRF e introduziriam dependências externas.
 
-**Contas de provedor.** A tabela global `ProviderAccount` armazena a chave da API e o segredo de webhook cifrados com `BILLING_ENCRYPTION_KEYS` (redigidos na auditoria), as moedas aceitas (vazio aceita todas), o modo (`test` ou `live`) e a marcação de conta padrão. A `BillingAccount` guarda apenas o provedor, o identificador do cliente nele e o meio salvo (token do provedor, bandeira e últimos quatro dígitos — nunca o número do cartão).
+**Contas de provedor.** A tabela global `ProviderAccount` armazena a chave da API e o segredo de webhook cifrados com `BILLING_ENCRYPTION_KEYS` (redigidos na auditoria; recifragem com `rotate_encryption_keys --keyring BILLING_ENCRYPTION_KEYS`, [rotação das chaves](maintenance.md#rotação-das-chaves-de-cifra)), as moedas aceitas (vazio aceita todas), o modo (`test` ou `live`) e a marcação de conta padrão. A `BillingAccount` guarda apenas o provedor, o identificador do cliente nele e o meio salvo (token do provedor, bandeira e últimos quatro dígitos — nunca o número do cartão).
 
 | Fluxo | Como funciona |
 |---|---|

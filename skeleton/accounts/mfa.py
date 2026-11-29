@@ -117,3 +117,51 @@ def mfa_demanded(user: Any) -> bool:
 def mfa_enrollment_pending(user: Any) -> bool:
     """A rule demands MFA in the current context and the person has not enrolled TOTP yet."""
     return mfa_demanded(user) and not has_totp(user)
+
+
+def rotate_authenticators(*, using: str = "default", dry_run: bool = False) -> list[str]:
+    """Re-encrypt allauth's TOTP and recovery-code secrets with the first MFA key (#904).
+
+    Runs inside the caller's system context and transaction. Every row is decrypted before the
+    first write; an unknown data layout fails closed (``ValueError``), a missing old key raises
+    ``InvalidToken``. Returns the IDs of the rotated authenticators.
+    """
+    from copy import deepcopy
+
+    from allauth.mfa.models import Authenticator
+
+    encryption = cipher()
+    updates = []
+    for authenticator in Authenticator.objects.using(using).select_for_update().order_by("pk"):
+        data = deepcopy(authenticator.data)
+        if authenticator.type == Authenticator.Type.TOTP:
+            if set(data) != {"secret"} or not isinstance(data["secret"], str):
+                raise ValueError(f"Unknown TOTP data layout for authenticator {authenticator.pk}.")
+            paths = ["secret"]
+        elif authenticator.type == Authenticator.Type.RECOVERY_CODES:
+            if (
+                "seed" not in data
+                or set(data) - {"seed", "used_mask", "viewed_at", "migrated_codes"}
+                or not isinstance(data["seed"], str)
+            ):
+                raise ValueError(f"Unknown recovery-code data layout for authenticator {authenticator.pk}.")
+            paths = ["seed"]
+            if "migrated_codes" in data and not isinstance(data["migrated_codes"], list):
+                raise ValueError(f"Unknown migrated recovery-code layout for authenticator {authenticator.pk}.")
+        else:
+            raise ValueError(f"Unsupported authenticator type for {authenticator.pk}.")
+        try:
+            for key in paths:
+                data[key] = encryption.rotate(data[key].encode()).decode()
+            if "migrated_codes" in data:
+                data["migrated_codes"] = [
+                    encryption.rotate(value.encode()).decode() for value in data["migrated_codes"]
+                ]
+        except (AttributeError, TypeError) as exc:
+            raise ValueError(f"Unable to decrypt authenticator {authenticator.pk}.") from exc
+        updates.append((authenticator, data))
+    if not dry_run:
+        for authenticator, data in updates:
+            authenticator.data = data
+            authenticator.save(using=using, update_fields=["data"])
+    return [str(authenticator.pk) for authenticator, _ in updates]

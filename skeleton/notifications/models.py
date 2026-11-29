@@ -94,6 +94,10 @@ class NotificationRecipient(OperationalRecord):
     self_discovery_field = "user"
 
     class Meta(OperationalRecord.Meta):
+        constraints = [
+            # One inbox row per person and notification (#902): a re-run fan-out creates nothing.
+            models.UniqueConstraint(fields=("notification", "user"), name="sk_notif_recipient_once"),
+        ]
         indexes = [
             models.Index(
                 fields=("user",),

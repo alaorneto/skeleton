@@ -18,7 +18,7 @@ O **principal** é uma [conta de serviço](access-control.md#contas-de-serviço)
 
 ### Segredo de assinatura
 
-O segredo (`whsec_…`) é gerado pelo servidor e cifrado com o keyring `INTEGRATION_ENCRYPTION_KEYS` (a primeira chave cifra e todas decifram; separado de `SECRET_KEY` e dos demais keyrings). Os checks `skeleton.E026` e `E027` reprovam chaves inválidas e segredos gravados sem keyring. As duas colunas cifradas estão em `sensitive_fields`, de modo que a auditoria não registra nem mesmo o texto cifrado.
+O segredo (`whsec_…`) é gerado pelo servidor e cifrado com o keyring `INTEGRATION_ENCRYPTION_KEYS` (a primeira chave cifra e todas decifram; separado de `SECRET_KEY` e dos demais keyrings). Os checks `skeleton.E026` e `E027` reprovam chaves inválidas e segredos gravados sem keyring. Para aposentar uma chave antiga, recifre com `rotate_encryption_keys --keyring INTEGRATION_ENCRYPTION_KEYS` ([rotação das chaves](maintenance.md#rotação-das-chaves-de-cifra)). As duas colunas cifradas estão em `sensitive_fields`, de modo que a auditoria não registra nem mesmo o texto cifrado.
 
 O segredo é exibido **uma única vez**: na resposta da criação e na resposta da rotação, ambas com `Cache-Control: no-store` e exigindo autenticação recente (no HTML redireciona para reautenticação; na API responde 403 `reauthentication_required`). Nenhuma leitura posterior volta a expô-lo. Ao rotacionar, o servidor gera um novo segredo e mantém o anterior assinando entregas por 24 horas (`previous_valid_until`), permitindo que o receptor faça a troca sem perda de eventos.
 

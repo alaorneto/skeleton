@@ -16,9 +16,13 @@ def test_replies_map_to_states():
     assert parse_reply(b"stream: OK\0").clean
     infected = parse_reply(b"stream: Win.Test.EICAR_HDB-1 FOUND\0")
     assert (infected.clean, infected.signature) == (False, "Win.Test.EICAR_HDB-1")
-    for reply in (b"", b"stream: INSTREAM size limit exceeded. ERROR\0", b"garbage"):
+    for reply in (b"", b"stream: ERROR\0", b"garbage"):
         with pytest.raises(ScannerUnavailable):
             parse_reply(reply)
+    # StreamMaxLength is a final verdict, not "no verdict" (#903).
+    for reply in (b"stream: INSTREAM size limit exceeded. ERROR\0", b"INSTREAM size limit exceeded. ERROR\0"):
+        too_large = parse_reply(reply)
+        assert (too_large.clean, too_large.too_large) == (False, True)
 
 
 class FakeClamd:

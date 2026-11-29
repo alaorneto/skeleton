@@ -188,6 +188,35 @@ def test_the_last_administrator_cannot_be_anonymized(scenario, platform):
     assert run_pending_jobs() == []
 
 
+def test_the_approval_removes_platform_flags_and_roles(scenario, platform):
+    """#864: a later reactivation, by any path, must not give platform powers back."""
+    from skeleton.accounts.models import PlatformRoleAssignment
+    from skeleton.accounts.platform import grant_platform_role
+    from skeleton.audit.models import AuditEvent
+
+    person = scenario.member
+    with request_context(actor=platform, request_id=uuid4(), source="test:erasure-roles"):
+        role = grant_platform_role(actor=platform, user=person, role="auditor")
+    with system_context(reason="test:erasure-flags"):
+        flagged = User.all_objects.get(pk=person.pk)
+        flagged.is_staff = True
+        flagged.save(update_fields={"is_staff"})
+    assert ask(login(person)).status_code == 302
+    record = ErasureRequest.objects.get(user=person)
+    assert decide(login(platform, PLATFORM_PASSWORD), record, "approve").status_code == 302
+    anonymous = User.all_objects.get(pk=person.pk)
+    assert (anonymous.is_staff, anonymous.is_superuser, anonymous.is_active) == (False, False, False)
+    assert not PlatformRoleAssignment.objects.filter(user_id=person.pk).exists()
+    with request_context(actor=platform, request_id=uuid4(), source="test:erasure-roles-audit"):
+        operations = list(
+            AuditEvent.objects.filter(record_sysid=role.pk)
+            .order_by("created_at")
+            .values_list("operation", "actor_sysid")
+        )
+    assert [operation for operation, _ in operations] == ["create", "soft_delete"]
+    assert operations[-1][1] == platform.pk
+
+
 def test_service_accounts_and_the_own_request_are_refused(scenario, platform):
     with scenario.acting(scenario.admin_a, scenario.a):
         robot = create_service_account(actor=scenario.admin_a, name="Robô")

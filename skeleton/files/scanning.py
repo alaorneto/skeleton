@@ -4,6 +4,12 @@ With a scanner configured (``SKELETON_FILES_SCANNER=clamav``) an upload is born 
 and the ``files.scan`` job moves it to ``available`` (clean) or ``quarantined`` (signature
 found). Downloads require ``available``, so a pending or quarantined file never leaves. A
 scanner that is down raises in the job: the job retries and the attachment stays pending.
+
+The bytes stream to the scanner without any row lock (#903): the job reads the row, streams,
+then locks it and writes the verdict only if its revision did not change meanwhile. A file
+larger than the scanner accepts (``clamd`` ``StreamMaxLength``) gets a final verdict,
+``rejected`` with ``scan_too_large``, instead of retrying forever: it never becomes available
+without a scan.
 """
 
 from __future__ import annotations
@@ -36,6 +42,11 @@ class ScannerUnavailable(Exception):
 class Verdict:
     clean: bool
     signature: str = ""
+    # The scanner refused the size (``StreamMaxLength``): a final answer, not a retry (#903).
+    too_large: bool = False
+
+
+TOO_LARGE_CODE = "scan_too_large"
 
 
 def scanner_name() -> str:
@@ -71,23 +82,34 @@ class ClamAV:
         try:
             with self._connect() as client:
                 client.sendall(b"zINSTREAM\0")
-                while chunk := stream.read(CHUNK):
-                    client.sendall(struct.pack("!I", len(chunk)) + chunk)
-                client.sendall(struct.pack("!I", 0))
-                reply = b""
-                while not reply.endswith(b"\0") and len(reply) < 4096:
-                    data = client.recv(4096)
-                    if not data:
-                        break
-                    reply += data
+                try:
+                    while chunk := stream.read(CHUNK):
+                        client.sendall(struct.pack("!I", len(chunk)) + chunk)
+                    client.sendall(struct.pack("!I", 0))
+                except OSError:
+                    # clamd answers and closes once the stream passes StreamMaxLength: read why.
+                    pass
+                reply = _read_reply(client)
         except OSError as exc:
             raise ScannerUnavailable(f"clamd failed: {type(exc).__name__}") from exc
         return parse_reply(reply)
 
 
+def _read_reply(client: socket.socket) -> bytes:
+    reply = b""
+    while not reply.endswith(b"\0") and len(reply) < 4096:
+        data = client.recv(4096)
+        if not data:
+            break
+        reply += data
+    return reply
+
+
 def parse_reply(reply: bytes) -> Verdict:
     """``stream: OK`` is clean; ``stream: <signature> FOUND`` is infected; anything else is no verdict."""
     text = reply.rstrip(b"\0").decode("utf-8", "replace").strip()
+    if "size limit exceeded" in text.lower():
+        return Verdict(clean=False, too_large=True)  # "INSTREAM size limit exceeded. ERROR"
     _, _, status = text.partition(": ")
     if status == "OK":
         return Verdict(clean=True)
@@ -124,13 +146,19 @@ def scan_attachment(*, attachment_id: str) -> str:
 
     if not scanning_enabled():
         return "skipped"  # No scanner configured: the attachment stays pending (closed), nothing to retry (#277).
-    attachment = Attachment.objects.with_deleted().select_for_update().filter(pk=attachment_id).first()
-    if attachment is None or attachment.state != Attachment.State.PENDING:
+    # No lock while the bytes stream (#903): a slow scanner never blocks the row.
+    seen = Attachment.objects.with_deleted().filter(pk=attachment_id).values("state", "revision", "storage_key").first()
+    if seen is None or seen["state"] != Attachment.State.PENDING:
         return "skipped"
-    with open_object(attachment.storage_key) as stream:
+    with open_object(seen["storage_key"]) as stream:
         verdict = get_scanner().scan(stream)  # ScannerUnavailable: the job retries, still pending.
+    attachment = Attachment.objects.with_deleted().select_for_update().filter(pk=attachment_id).first()
+    if attachment is None or attachment.state != Attachment.State.PENDING or attachment.revision != seen["revision"]:
+        return "skipped"  # Changed while scanning (deleted, purged or decided): a later scan decides.
     if verdict.clean:
         attachment.state, attachment.scan_result_code = Attachment.State.AVAILABLE, "clean"
+    elif verdict.too_large:
+        attachment.state, attachment.scan_result_code = Attachment.State.REJECTED, TOO_LARGE_CODE
     else:
         attachment.state = Attachment.State.QUARANTINED
         attachment.scan_result_code = f"infected:{verdict.signature}"[:64]

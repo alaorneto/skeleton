@@ -7,7 +7,8 @@
    the same last-administrator guard as a deactivation (``skeleton.assert_user_deactivation``,
    which holds the organization locks until the commit, so no one can make the person the last
    administrator in between): email ``anon-<sysid>@erased.invalid``, names empty, inactive, no usable
-   password, ``auth_version`` incremented (every session ends), the profile back to its
+   password, no platform flags (``is_staff``/``is_superuser``) nor limited platform roles (#864),
+   ``auth_version`` incremented (every session ends), the profile back to its
    defaults, the allauth email addresses, social accounts and MFA authenticators deleted, the
    API tokens revoked and the notification preferences and push subscriptions removed.
 3. The same transaction enqueues ``accounts.forget_in_organization`` for every organization,
@@ -162,6 +163,9 @@ def _anonymize(person: User, *, using: str, now: Any) -> None:
     person.is_active = False
     person.local_password_allowed = False
     person.set_unusable_password()
+    # Platform powers go too (#864): a later reactivation, by any path, must not bring them back.
+    person.is_staff = False
+    person.is_superuser = False
     person.auth_version += 1
     person.save(
         update_fields=[
@@ -171,9 +175,14 @@ def _anonymize(person: User, *, using: str, now: Any) -> None:
             "is_active",
             "local_password_allowed",
             "password",
+            "is_staff",
+            "is_superuser",
             "auth_version",
         ]
     )
+    from skeleton.accounts.platform import revoke_all_platform_roles
+
+    revoke_all_platform_roles(person.pk, using=using)
     profile = UserProfile.all_objects.filter(user_id=person.pk).first()
     if profile is not None:
         profile.display_name, profile.timezone, profile.language, profile.color_scheme = "", "", "", ""

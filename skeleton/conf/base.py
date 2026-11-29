@@ -270,6 +270,8 @@ SKELETON_FLOWS_FORM_RETENTION_DAYS = env.int("SKELETON_FLOWS_FORM_RETENTION_DAYS
 SKELETON_FILES_SCANNER = env("SKELETON_FILES_SCANNER", default="none")
 SKELETON_FILES_CLAMAV_ADDRESS = env("SKELETON_FILES_CLAMAV_ADDRESS", default="")
 SKELETON_FILES_SCAN = SKELETON_FILES_SCANNER != "none"
+# Operator opt-in (#903): an S3 storage location may point at a private, loopback or link-local address.
+SKELETON_FILES_ALLOW_PRIVATE_ENDPOINTS = env.bool("SKELETON_FILES_ALLOW_PRIVATE_ENDPOINTS", default=False)
 # Subscriptions and payments of the platform sold as SaaS (#394); off: every gate allows everything.
 SKELETON_BILLING_ENABLED = env.bool("SKELETON_BILLING_ENABLED", default=False)
 # Text before the year of invoice numbers ("ACME-" gives ACME-2026-000001).

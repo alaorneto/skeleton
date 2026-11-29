@@ -354,6 +354,11 @@ ERROR_TEXT = {
     "agent_unavailable": gettext_lazy(
         "O agente de deployment não respondeu. Confira se o serviço do agente está no ar e tente de novo."
     ),
+    # The call passed the web deadline (#921); the agent keeps working on it.
+    "agent_busy": gettext_lazy(
+        "O agente de deployment ainda está trabalhando neste pedido. Aguarde alguns instantes e tente de novo: "
+        "o que ele já baixou ou preparou não se perde."
+    ),
     "agent_update_required": gettext_lazy(
         "O agente de deployment é mais antigo que a linha do núcleo de destino: atualize o agente primeiro."
     ),

@@ -18,7 +18,7 @@ def register_notification_jobs() -> None:
         JobType(
             FANOUT_JOB,
             fan_out,
-            {"notification_id": "uuid", "offset": "int"},
+            {"notification_id": "uuid", "cursor": "str"},
             run_as="system",
             owner_app="sk_notifications",
         )

@@ -3,6 +3,7 @@
 from django.db import transaction
 from rest_framework.response import Response
 
+from skeleton.access.policies import require_credential_scope
 from skeleton.api.errors import BoundaryError, parse_revision
 from skeleton.api.openapi import TableRoutes
 from skeleton.api.parsers import BoundedJSONParser
@@ -10,6 +11,7 @@ from skeleton.api.views import TenantAPI, etag, request_fields
 from skeleton.records.services import exposed_spec
 
 from . import services
+from .scopes import COMMENTS_READ, COMMENTS_WRITE
 
 
 def _body(request):
@@ -25,11 +27,13 @@ class CommentsView(TenantAPI):
     openapi = TableRoutes("comments")
 
     def get(self, request, organization_id, table_key, sysid):
+        require_credential_scope(COMMENTS_READ)
         rows = services.comments_for(exposed_spec(table_key), sysid, user=request.user)
         return Response({"results": [services.comment_data(row) for row in rows]})
 
     @transaction.atomic
     def post(self, request, organization_id, table_key, sysid):
+        require_credential_scope(COMMENTS_WRITE)
         comment = services.add(exposed_spec(table_key), sysid, user=request.user, body=_body(request))
         return etag(Response(services.comment_data(comment), status=201), comment.revision)
 
@@ -41,6 +45,7 @@ class CommentDetailView(TenantAPI):
 
     @transaction.atomic
     def patch(self, request, organization_id, table_key, sysid, comment_id):
+        require_credential_scope(COMMENTS_WRITE)
         revision = parse_revision(request.headers.get("If-Match"))
         comment = services.edit(
             exposed_spec(table_key), sysid, comment_id, user=request.user, body=_body(request), revision=revision
@@ -49,6 +54,7 @@ class CommentDetailView(TenantAPI):
 
     @transaction.atomic
     def delete(self, request, organization_id, table_key, sysid, comment_id):
+        require_credential_scope(COMMENTS_WRITE)
         if request_fields(request):
             raise BoundaryError("invalid_request", "Exclusão não aceita campos.")
         revision = parse_revision(request.headers.get("If-Match"))
@@ -63,6 +69,7 @@ class CommentRestoreView(TenantAPI):
 
     @transaction.atomic
     def post(self, request, organization_id, table_key, sysid, comment_id):
+        require_credential_scope(COMMENTS_WRITE)
         if request_fields(request):
             raise BoundaryError("invalid_request", "Restauração não aceita campos.")
         revision = parse_revision(request.headers.get("If-Match"))
@@ -75,8 +82,12 @@ class MentionableView(TenantAPI):
     openapi = TableRoutes("comment-mentionable")
 
     def get(self, request, organization_id, table_key, sysid):
+        require_credential_scope(COMMENTS_READ)
         from .mentions import mentionable
 
         spec = exposed_spec(table_key)
         record = services.readable_target(spec, sysid, user=request.user)
-        return Response({"results": mentionable(spec, record)})
+        prefix = request.query_params.get("q", "")
+        if len(prefix) > 100:
+            raise BoundaryError("invalid_filter", "Use até 100 caracteres em q.")
+        return Response({"results": mentionable(spec, record, prefix=prefix)})

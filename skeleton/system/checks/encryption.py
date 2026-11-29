@@ -53,12 +53,19 @@ def _has_stored_secret(model, field, *, using, org_ids):
     from skeleton.common.context import is_tenant_model
     from skeleton.tenancy.context import system_context
 
-    lookup = {f"{field.attname}__isnull": False}
+    # The empty text is stored as it is, never encrypted (#904): it needs no keyring.
+    def stored():
+        return (
+            model._base_manager.using(using)
+            .filter(**{f"{field.attname}__isnull": False})
+            .exclude(**{field.attname: ""})
+        )
+
     if not is_tenant_model(model):
-        return model._base_manager.using(using).filter(**lookup).exists()
+        return stored().exists()
     for org_id in org_ids:
         with system_context(reason="check:stored_secrets", organization_id=org_id, using=using):
-            if model._base_manager.using(using).filter(**lookup).exists():
+            if stored().exists():
                 return True
     return False
 

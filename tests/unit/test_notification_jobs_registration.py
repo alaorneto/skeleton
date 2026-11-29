@@ -6,7 +6,7 @@ from skeleton.jobs.registry import get_job_type
 
 def test_notification_job_types_and_periodics_are_registered():
     expected = {
-        "notifications.fanout": ({"notification_id", "offset"}, None),
+        "notifications.fanout": ({"notification_id", "cursor"}, None),
         "notifications.email": ({"delivery_id"}, 120),
         "notifications.push": ({"delivery_id"}, 120),
         "notifications.digest": ({"window"}, None),
