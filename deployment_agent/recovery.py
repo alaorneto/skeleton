@@ -253,6 +253,28 @@ def recover(
 DATABASE_STAGES = ("migration_started", "migrated", "operator_completion")
 
 
+def database_untouched(service: "DeploymentService", operation: JSON) -> bool:
+    """The migrations of this operation ran in one transaction that never committed (#1000).
+
+    True only when the database changes stopped at ``migrate_atomic`` (no ``migrated`` stage) and
+    the probe reads the very ``django_migrations`` the plan was approved over: the transaction
+    rolled back, by its failure or by the agent's death, so the database is as the backup left it.
+    Any doubt (the probe fails) is False, and the way back restores the backup.
+    """
+    stages = {event["stage"] for event in operation["events"]}
+    if stages & set(DATABASE_STAGES) != {"migration_started"}:
+        return False
+    if (operation.get("plan") or {}).get("migration_mode") != "atomic":
+        return False
+    try:
+        graph = service.backend.probe(operation["release"])
+    except Exception as error:  # noqa: BLE001 - not proven untouched: the backup is restored
+        if not isinstance(error, AgentError):
+            log_internal_error(error)
+        return False
+    return graph["applied"] == operation["plan"].get("applied_migrations")
+
+
 def back_to_previous(
     service: "DeploymentService",
     operation: JSON,
@@ -272,7 +294,7 @@ def back_to_previous(
     if writes and not acknowledge_new_writes:
         raise AgentError("new_writes_require_explicit_reconciliation", 409)
     changed_db = any(event["stage"] in DATABASE_STAGES for event in operation["events"])
-    if action == "abort" and changed_db:
+    if action == "abort" and changed_db and not database_untouched(service, operation):
         if not external_restored:
             raise AgentError("database_restore_required", 409)
         # The operator restored the database to the restore point (#683): prove it.
@@ -336,8 +358,10 @@ def rollback_action(service: "DeploymentService", operation: JSON, record: JSON)
         return None
     if not recoverable(operation, record, service.state()):
         return None
-    if not stages & set(DATABASE_STAGES):
-        return "abort"  # The database was never changed: the previous release, as it was.
+    if not stages & set(DATABASE_STAGES) or database_untouched(service, operation):
+        # The database was never changed, or its one migration transaction rolled back (#1000):
+        # the previous release, as it was, without a restore.
+        return "abort"
     backup = operation.get("backup")
     if not backup or load_json(backup).get("kind") == "external":
         return None

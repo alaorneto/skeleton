@@ -24,6 +24,8 @@ PLAN_KEYS = {
     "dropped_dependencies",  # #495
     "rollout_mode",  # #682
     "rollout_reason",
+    "migration_mode",
+    "migration_mode_reason",
     "generation",
     "action",
     "components",

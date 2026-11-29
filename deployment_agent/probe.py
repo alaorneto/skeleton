@@ -57,6 +57,16 @@ def main() -> None:
             app_label__in=labels, deleted_at__isnull=True
         ).count(),
     }
+    with connection.cursor() as cursor:
+        # What one transaction for every migration may hold (#1000): the shared lock table, and the
+        # relations of the schema it could lock.
+        cursor.execute(
+            "SELECT current_setting('max_locks_per_transaction')::int * (current_setting('max_connections')::int"
+            " + current_setting('max_prepared_transactions')::int),"
+            " (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
+            " WHERE n.nspname = ANY(current_schemas(false)))"
+        )
+        capacity, relations = cursor.fetchone()
     # Output file, not stdout: imports/checks may emit unrelated diagnostics.
     Path(sys.argv[1]).write_text(
         json.dumps(
@@ -65,6 +75,7 @@ def main() -> None:
                 "applied": applied,
                 "targets": [list(target) for target in sorted(targets)],
                 "impact": impact,
+                "locks": {"capacity": capacity, "relations": relations},
             },
             sort_keys=True,
         )

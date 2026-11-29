@@ -71,6 +71,8 @@ _selected: ContextVar[UUID | None] = ContextVar("skeleton_selected_tenant", defa
 _request_cache: ContextVar[dict[Any, Any] | None] = ContextVar("skeleton_request_cache", default=None)
 # ``system`` (#576): ``on`` only inside a system context; the guard of a global app table reads it.
 _GUCS = ("user_id", "tenant_id", "request_id", "source", "platform_admin", "platform_auditor", "external", "system")
+# Every transaction-local setting the context writes; migrate_atomic puts them back between migrations (#1000).
+CONTEXT_SETTINGS = tuple(f"skeleton.{name}" for name in _GUCS)
 # One statement per context entry (#237); the names are constants, the values parameters.
 _SET_GUCS = "SELECT " + ", ".join(f"set_config('skeleton.{name}', %s, true)" for name in _GUCS)
 
