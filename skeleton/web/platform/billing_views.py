@@ -9,18 +9,17 @@ every action on an account takes a reason.
 
 from __future__ import annotations
 
-import json
-from datetime import UTC, datetime
+from decimal import Decimal
 from uuid import UUID
 
 from django.conf import settings
 from django.contrib import messages
-from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
-from django.utils.translation import gettext
+from django.utils.translation import gettext, ngettext
 from django.views.decorators.http import require_POST, require_safe
 
 from skeleton.accounts.reauthentication import recent_authentication_required
@@ -28,7 +27,18 @@ from skeleton.billing import platform as operations
 from skeleton.common import money
 from skeleton.common.exceptions import ConcurrentUpdate
 from skeleton.web.confirm import PLATFORM_TEMPLATE, Confirmation, confirmation_step
+from skeleton.web.forms import validation_messages
 
+from .billing_forms import (
+    CourtesyForm,
+    ExtendAccessForm,
+    PriceForm,
+    ProductForm,
+    ProviderAccountForm,
+    VoucherForm,
+    day_start,
+    service_error,
+)
 from .guards import platform_page
 
 CAPABILITY = operations.BILLING_OPERATE
@@ -41,27 +51,76 @@ def _webhook_url(request, account):
     return f"{origin}{path}" if origin else request.build_absolute_uri(path)
 
 
-def _catalog_page(request, *, status=200, error=None, draft=None):
-    from skeleton.billing.models import Price, Product, ProviderAccount, Voucher
+def _meters():
+    from skeleton.billing.usage import registered_usage_meters
+
+    return registered_usage_meters()
+
+
+def _metrics():
+    """Plan limits by metric (``skeleton.common.limits``): ``(code, label)``, sorted by code."""
+    from skeleton.common.limits import limit_metric, registered_limit_metrics
+
+    return [(code, limit_metric(code).label or code) for code in sorted(registered_limit_metrics())]
+
+
+def _products():
+    from skeleton.billing.models import Product
+
+    return list(Product.objects.order_by("kind", "code"))
+
+
+def _price_form(data=None, products=None):
+    return PriceForm(data, products=_products() if products is None else products, metrics=_metrics(), meters=_meters())
+
+
+def _voucher_value(voucher):
+    """The discount of a voucher as a person reads it: ``25 %``, ``10,00 BRL``, ``30 dias``."""
+    if voucher.kind == "percent":
+        text = f"{Decimal(voucher.value) / 100:f}"
+        return (text.rstrip("0").rstrip(".") if "." in text else text).replace(".", ",") + " %"
+    if voucher.kind == "fixed":
+        return f"{money.format_localized(voucher.value, voucher.currency)} {voucher.currency}"
+    if voucher.kind == "trial_extension":
+        return ngettext("%(days)d dia", "%(days)d dias", voucher.value) % {"days": voucher.value}
+    return "—"
+
+
+def _catalog_page(request, *, status=200, error=None, forms=None, open_panel=""):
+    """The catalog; ``forms`` replaces the blank form of the panel that came back with errors."""
+    from skeleton.billing.models import Price, ProviderAccount, Voucher
     from skeleton.billing.providers.base import all_providers
 
+    products = _products()
+    forms = forms or {}
     accounts = list(ProviderAccount.objects.order_by("provider", "label"))
+    account_forms = forms.get("accounts", {})
     return render(
         request,
         "skeleton/web/platform/billing.html",
         {
             "platform_section": "billing",
-            "products": list(Product.objects.order_by("kind", "code")),
+            "products": products,
             "prices": list(
                 Price.objects.select_related("product").order_by("product__code", "currency", "unit_amount")
             ),
-            "vouchers": list(Voucher.objects.order_by("-created_at")[:100]),
-            "accounts": [(account, _webhook_url(request, account)) for account in accounts],
-            "providers": all_providers(),
+            "vouchers": [
+                (voucher, _voucher_value(voucher)) for voucher in Voucher.objects.order_by("-created_at")[:100]
+            ],
+            "accounts": [
+                (
+                    account,
+                    _webhook_url(request, account),
+                    account_forms.get(str(account.pk)) or ProviderAccountForm(account=account),
+                )
+                for account in accounts
+            ],
             "error": error,
-            # What was typed in the price form, kept when it comes back with an error (#522).
-            "draft": draft or {},
-            "meters": _meters(),
+            "open_panel": open_panel,
+            "product_form": forms.get("product") or ProductForm(),
+            "price_form": forms.get("price") or _price_form(products=products),
+            "voucher_form": forms.get("voucher") or VoucherForm(products=products),
+            "provider_form": forms.get("provider") or ProviderAccountForm(providers=all_providers()),
         },
         status=status,
     )
@@ -77,74 +136,45 @@ def _flag(data, name):
     return data.get(name) in ("on", "true", "1")
 
 
-def _int(data, name, default=0):
-    value = str(data.get(name, "") or "").strip()
-    if not value:
-        return default
+def _revision(data):
     try:
-        return int(value)
+        return int(str(data.get("revision", "")).strip())
     except ValueError:
-        raise ValidationError({name: gettext("Use um número inteiro.")}) from None
+        return -1  # A missing or malformed revision is a stale one.
 
 
-def _gigabytes(data, name):
-    value = str(data.get(name, "") or "").strip().replace(",", ".")
-    if not value:
-        return 0
-    try:
-        from decimal import Decimal
-
-        return int(Decimal(value) * 1024**3)
-    except Exception:  # noqa: BLE001 - any malformed number is the same invalid field
-        raise ValidationError({name: gettext("Use um número.")}) from None
-
-
-def _json(data, name, default):
-    text = str(data.get(name, "") or "").strip()
-    if not text:
-        return default
-    try:
-        return json.loads(text)
-    except ValueError:
-        raise ValidationError({name: gettext("Use JSON válido.")}) from None
-
-
-def _meters():
-    from skeleton.billing.usage import registered_usage_meters
-
-    return registered_usage_meters()
-
-
-def _catalog_action(request, action, *, draft=None):
-    try:
-        with transaction.atomic():
-            action()
-    except (ValidationError, ConcurrentUpdate) as error:
-        detail = (
-            "; ".join(f"{key}: {', '.join(values)}" for key, values in error.message_dict.items())
-            if isinstance(error, ValidationError) and hasattr(error, "error_dict")
-            else gettext("Os dados mudaram ou são inválidos. Revise e tente de novo.")
-        )
-        return _catalog_page(request, status=400, error=detail, draft=draft)
-    messages.success(request, gettext("Catálogo de cobrança atualizado."))
-    return redirect("platform:billing")
+def _save(request, form, panel, action, *, field_map=None, key=None):
+    """Validate ``form`` and run ``action(form)``; any refusal comes back on the form, with 400."""
+    if form.is_valid():
+        try:
+            with transaction.atomic():
+                action(form)
+        except ValidationError as error:
+            service_error(form, error, field_map)
+        except ConcurrentUpdate:
+            form.add_error(None, gettext("Os dados mudaram desde que a página foi aberta. Recarregue e tente de novo."))
+        else:
+            messages.success(request, gettext("Catálogo de cobrança atualizado."))
+            return redirect("platform:billing")
+    forms = {"accounts": {key: form}} if key else {panel: form}
+    return _catalog_page(request, status=400, forms=forms, open_panel=panel)
 
 
 @platform_page(capability=CAPABILITY, writes=True)
 @require_POST
 def billing_product(request):
-    data = request.POST
-    return _catalog_action(
-        request,
-        lambda: operations.create_product(
+    def create(form):
+        data = form.cleaned_data
+        operations.create_product(
             request.user,
-            code=str(data.get("code", "")),
-            kind=str(data.get("kind", "")),
-            name=str(data.get("name", "")),
-            app_label=str(data.get("app_label", "")),
-            is_public=_flag(data, "is_public"),
-        ),
-    )
+            code=data["code"],
+            kind=data["kind"],
+            name=data["name"],
+            app_label=data["app_label"],
+            is_public=data["is_public"],
+        )
+
+    return _save(request, ProductForm(request.POST), "product", create)
 
 
 @platform_page(capability=CAPABILITY, writes=True)
@@ -152,33 +182,15 @@ def billing_product(request):
 def billing_price(request):
     from skeleton.billing.models import Product
 
-    data = request.POST
-    product = get_object_or_404(Product.objects, pk=data.get("product"))
+    form = _price_form(request.POST)
 
-    def create():
-        currency = str(data.get("currency", "")).strip().upper()
-        overage = str(data.get("storage_overage", "block"))
-        operations.create_price(
-            request.user,
-            product,
-            currency=currency,
-            unit_amount=money.parse(str(data.get("amount", "")), currency),
-            interval=str(data.get("interval", "month")),
-            interval_count=_int(data, "interval_count", 1),
-            trial_days=_int(data, "trial_days"),
-            included_storage_bytes=_gigabytes(data, "included_storage_gb"),
-            included_apps=_json(data, "included_apps", []),
-            limits=_json(data, "limits", {}),
-            storage_overage=overage,
-            overage_unit_bytes=_gigabytes(data, "overage_unit_gb") or None,
-            overage_unit_amount=money.parse(str(data.get("overage_unit_amount")), currency)
-            if data.get("overage_unit_amount")
-            else None,
-            overage_hard_cap_bytes=_gigabytes(data, "overage_hard_cap_gb") or None,
-            usage=_json(data, "usage", {}),
-        )
+    def create(form):
+        product = Product.objects.filter(pk=form.cleaned_data["product"]).first()
+        if product is None:
+            raise ValidationError({"product": gettext("Escolha um produto da lista.")})
+        operations.create_price(request.user, product, **form.terms())
 
-    return _catalog_action(request, create, draft=data)
+    return _save(request, form, "price", create, field_map=form.field_map())
 
 
 @platform_page(capability=CAPABILITY, writes=True)
@@ -188,59 +200,32 @@ def billing_price_flags(request, sysid):
 
     price = get_object_or_404(Price.objects, pk=sysid)
     data = request.POST
-    return _catalog_action(
-        request,
-        lambda: operations.set_price_flags(
-            request.user,
-            price,
-            is_active=_flag(data, "is_active"),
-            is_default=_flag(data, "is_default"),
-            expected_revision=_int(data, "revision"),
-        ),
-    )
-
-
-def _parse_percent_bps(raw: object) -> int:
-    from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
-
-    text = str(raw or "0").strip().replace(",", ".")
     try:
-        parsed = Decimal(text)
-    except InvalidOperation as exc:
-        raise ValidationError({"value": gettext("Informe um percentual numérico válido.")}) from exc
-    if not parsed.is_finite():
-        raise ValidationError({"value": gettext("Informe um percentual numérico válido.")})
-    return int((parsed * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+        with transaction.atomic():
+            operations.set_price_flags(
+                request.user,
+                price,
+                is_active=_flag(data, "is_active"),
+                is_default=_flag(data, "is_default"),
+                expected_revision=_revision(data),
+            )
+    except ValidationError as error:
+        return _catalog_page(request, status=400, error=" ".join(validation_messages(error)))
+    except ConcurrentUpdate:
+        return _catalog_page(request, status=400, error=gettext("O preço mudou desde que a página foi aberta."))
+    messages.success(request, gettext("Catálogo de cobrança atualizado."))
+    return redirect("platform:billing")
 
 
 @platform_page(capability=CAPABILITY, writes=True)
 @require_POST
 def billing_voucher(request):
-    data = request.POST
+    form = VoucherForm(request.POST, products=_products())
 
-    def create():
-        kind = str(data.get("kind", ""))
-        currency = str(data.get("currency", "") or "").strip().upper()
-        value = (
-            money.parse(str(data.get("value", "")), currency)
-            if kind == "fixed"
-            else (_parse_percent_bps(data.get("value")) if kind == "percent" else _int(data, "value"))
-        )
-        until = str(data.get("valid_until", "") or "").strip()
-        operations.create_voucher(
-            request.user,
-            code=str(data.get("code", "")),
-            kind=kind,
-            value=value,
-            currency=currency if kind == "fixed" else "",
-            duration=str(data.get("duration", "once")),
-            duration_cycles=_int(data, "duration_cycles") or None,
-            applies_to=[code.strip() for code in str(data.get("applies_to", "")).split(",") if code.strip()],
-            max_redemptions=_int(data, "max_redemptions") or None,
-            valid_until=datetime.fromisoformat(until).replace(tzinfo=UTC) if until else None,
-        )
+    def create(form):
+        operations.create_voucher(request.user, **form.terms())
 
-    return _catalog_action(request, create)
+    return _save(request, form, "voucher", create, field_map=form.field_map())
 
 
 @platform_page(capability=CAPABILITY, writes=True)
@@ -249,15 +234,15 @@ def billing_voucher_toggle(request, sysid):
     from skeleton.billing.models import Voucher
 
     voucher = get_object_or_404(Voucher.objects, pk=sysid)
-    return _catalog_action(
-        request,
-        lambda: operations.set_voucher_active(
-            request.user,
-            voucher,
-            active=_flag(request.POST, "active"),
-            expected_revision=_int(request.POST, "revision"),
-        ),
-    )
+    try:
+        with transaction.atomic():
+            operations.set_voucher_active(
+                request.user, voucher, active=_flag(request.POST, "active"), expected_revision=_revision(request.POST)
+            )
+    except ConcurrentUpdate:
+        return _catalog_page(request, status=400, error=gettext("O voucher mudou desde que a página foi aberta."))
+    messages.success(request, gettext("Catálogo de cobrança atualizado."))
+    return redirect("platform:billing")
 
 
 @platform_page(capability=CAPABILITY, writes=True)
@@ -265,24 +250,20 @@ def billing_voucher_toggle(request, sysid):
 @require_POST
 def billing_provider(request, sysid=None):
     from skeleton.billing.models import ProviderAccount
+    from skeleton.billing.providers.base import all_providers
 
     account = get_object_or_404(ProviderAccount.objects, pk=sysid) if sysid else None
-    data = request.POST
-    return _catalog_action(
+    form = ProviderAccountForm(request.POST, account=account, providers=all_providers())
+
+    def save(form):
+        operations.save_provider_account(request.user, account, **form.terms())
+
+    return _save(
         request,
-        lambda: operations.save_provider_account(
-            request.user,
-            account,
-            provider=account.provider if account else str(data.get("provider", "")),
-            label=str(data.get("label", "")),
-            mode=str(data.get("mode", "test")),
-            currencies=[code.strip().upper() for code in str(data.get("currencies", "")).split(",") if code.strip()],
-            enabled=_flag(data, "enabled"),
-            is_default=_flag(data, "is_default"),
-            api_key=str(data.get("api_key", "")),
-            webhook_secret=str(data.get("webhook_secret", "")),
-            expected_revision=_int(data, "revision") if account else None,
-        ),
+        form,
+        "provider" if account is None else "account",
+        save,
+        key=str(account.pk) if account is not None else None,
     )
 
 
@@ -295,9 +276,13 @@ def _organization(sysid):
     return get_object_or_404(Organization.objects, pk=sysid)
 
 
-def _organization_page(request, organization, *, status=200, error=None):
+def _active_prices():
     from skeleton.billing.models import Price
 
+    return list(Price.objects.select_related("product").filter(is_active=True).order_by("product__code"))
+
+
+def _organization_page(request, organization, *, status=200, error=None, extend_form=None, courtesy_form=None):
     snapshot = operations.account_snapshot(request.user, organization.pk)
     return render(
         request,
@@ -305,8 +290,9 @@ def _organization_page(request, organization, *, status=200, error=None):
         {
             "platform_section": "organizations",
             "organization": organization,
-            "prices": list(Price.objects.select_related("product").filter(is_active=True).order_by("product__code")),
             "error": error,
+            "extend_form": extend_form or ExtendAccessForm(),
+            "courtesy_form": courtesy_form or CourtesyForm(prices=_active_prices()),
             **snapshot,
         },
         status=status,
@@ -325,7 +311,9 @@ def _describe_invoice_action(request, sysid, action):
         return None
     organization = _organization(sysid)
     invoices = operations.account_snapshot(request.user, organization.pk).get("invoices") or ()
-    invoice = next((row for row in invoices if str(row.pk) == request.GET.get("invoice", "")), None)
+    # The invoice of the link (GET), or the one the confirmation sends back (POST).
+    chosen = request.GET.get("invoice") or request.POST.get("invoice", "")
+    invoice = next((row for row in invoices if str(row.pk) == chosen), None)
     if invoice is None:
         raise Http404
     void = action == "void"
@@ -346,44 +334,50 @@ def _describe_invoice_action(request, sysid, action):
     )
 
 
+def _invoice_id(data):
+    try:
+        return UUID(str(data.get("invoice")))
+    except ValueError:
+        raise ValidationError(gettext("A fatura não existe mais.")) from None
+
+
 @platform_page
 @confirmation_step(_describe_invoice_action)
 @require_POST
 def organization_billing_action(request, sysid, action):
-    from skeleton.billing.models import Price
-
     if action not in ORGANIZATION_ACTIONS:
         raise Http404
     organization = _organization(sysid)
     data = request.POST
-    reason = str(data.get("reason", ""))
-    try:
-        with transaction.atomic():
-            if action == "paid":
-                operations.mark_paid_offline(
-                    request.user, organization.pk, UUID(str(data.get("invoice"))), reason=reason
-                )
-            elif action == "void":
-                operations.void(request.user, organization.pk, UUID(str(data.get("invoice"))), reason=reason)
-            elif action == "extend":
-                until = str(data.get("until", "") or "").strip()
-                operations.extend_access(
-                    request.user,
-                    organization.pk,
-                    until=datetime.fromisoformat(until).replace(tzinfo=UTC) if until else None,
-                    reason=reason,
-                )
-            else:
-                price = get_object_or_404(Price.objects.select_related("product"), pk=data.get("price"))
-                operations.grant_courtesy(request.user, organization.pk, price, reason=reason)
-    except (ValidationError, ValueError) as error:
-        detail = (
-            "; ".join(", ".join(values) for values in error.message_dict.values())
-            if isinstance(error, ValidationError) and hasattr(error, "error_dict")
-            else gettext("Verifique os dados informados.")
-        )
-        return _organization_page(request, organization, status=400, error=detail)
-    except PermissionDenied:
-        raise
-    messages.success(request, gettext("Cobrança da organização atualizada."))
-    return redirect("platform:organization-billing", sysid=organization.pk)
+    if action in ("paid", "void"):
+        reason = str(data.get("reason", ""))
+        try:
+            with transaction.atomic():
+                if action == "paid":
+                    operations.mark_paid_offline(request.user, organization.pk, _invoice_id(data), reason=reason)
+                else:
+                    operations.void(request.user, organization.pk, _invoice_id(data), reason=reason)
+        except ValidationError as error:
+            return _organization_page(request, organization, status=400, error=" ".join(validation_messages(error)))
+        messages.success(request, gettext("Cobrança da organização atualizada."))
+        return redirect("platform:organization-billing", sysid=organization.pk)
+    prices = _active_prices()
+    form = ExtendAccessForm(data) if action == "extend" else CourtesyForm(data, prices=prices)
+    if form.is_valid():
+        values = form.cleaned_data
+        try:
+            with transaction.atomic():
+                if action == "extend":
+                    operations.extend_access(
+                        request.user, organization.pk, until=day_start(values["until"]), reason=values["reason"]
+                    )
+                else:
+                    price = next(price for price in prices if str(price.pk) == values["price"])
+                    operations.grant_courtesy(request.user, organization.pk, price, reason=values["reason"])
+        except ValidationError as error:
+            service_error(form, error, {"until": "until", "price": "price", "reason": "reason"})
+        else:
+            messages.success(request, gettext("Cobrança da organização atualizada."))
+            return redirect("platform:organization-billing", sysid=organization.pk)
+    forms = {"extend_form": form} if action == "extend" else {"courtesy_form": form}
+    return _organization_page(request, organization, status=400, **forms)

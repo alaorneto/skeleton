@@ -302,3 +302,45 @@ def test_the_pages(scenario, django_capture_on_commit_callbacks):
     assert "Pessoas externas" in html and "Revogar" in html
     member = support.login(verified(scenario.member), password=scenario.password)
     assert member.get(listing).status_code in (403, 404)
+
+
+def test_revoking_from_the_page_asks_first(scenario, django_capture_on_commit_callbacks):
+    """Revoking an access or an invitation goes through the confirmation page (#769)."""
+    from django.test import Client
+
+    from tests import support
+
+    invitation, token = last_token(django_capture_on_commit_callbacks, lambda: invite(scenario))
+    second, _ = last_token(
+        django_capture_on_commit_callbacks,
+        lambda: invite(scenario, email="second-guest@example.test", subject=uuid.UUID(int=2)),
+    )
+    person = support.login(verified(scenario.outsider), password=scenario.password)
+    page = reverse("external-invitation", kwargs={"organization_id": scenario.a.pk, "token": token})
+    assert person.post(page, {"csrfmiddlewaretoken": person.cookies["csrftoken"].value}).status_code == 200
+    admin = support.login(verified(scenario.admin_a), password=scenario.password, csrf=False)
+    with acting_as(scenario.admin_a, scenario.a) as user:
+        (access,) = [
+            item for item in ExternalAccessService().accesses(actor=user).items if item.user_id == scenario.outsider.pk
+        ]
+    access_url = reverse("web:external-access-revoke", kwargs={"organization_id": scenario.a.pk, "sysid": access.sysid})
+    invitation_url = reverse(
+        "web:external-invitation-revoke", kwargs={"organization_id": scenario.a.pk, "sysid": second.sysid}
+    )
+    listing = admin.get(reverse("web:external", kwargs={"organization_id": scenario.a.pk})).content.decode()
+    assert access_url in listing and invitation_url in listing
+    assert "second-guest@example.test" in listing and "Salvar política do portal" in listing
+    confirmation = admin.get(access_url)
+    assert confirmation.status_code == 200 and 'name="revision"' in confirmation.content.decode()
+    assert admin.get(invitation_url).content.decode().count("second-guest@example.test") >= 1
+    with acting_as(scenario.admin_a, scenario.a) as user:
+        current = {item.sysid: item for item in ExternalAccessService().accesses(actor=user).items}
+        assert current[access.sysid].is_active  # GET revoked nothing.
+    assert admin.post(access_url, {"revision": access.revision}).status_code == 302
+    assert admin.post(invitation_url, {"revision": second.revision}).status_code == 302
+    with acting_as(scenario.admin_a, scenario.a) as user:
+        current = {item.sysid: item for item in ExternalAccessService().accesses(actor=user).items}
+        assert not current[access.sysid].is_active
+        assert all(item.sysid != second.sysid for item in ExternalAccessService().invitations(actor=user))
+    assert admin.get(access_url).status_code == 404  # Revoked: nothing left to confirm.
+    assert Client().get(access_url).status_code in (302, 404)

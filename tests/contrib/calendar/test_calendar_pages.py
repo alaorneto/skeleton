@@ -323,3 +323,39 @@ def test_record_grants_needs_access_manage(agenda):
         AccessService().record_grants(actor=agenda.alice, table_key=TABLE, record_id=calendar.sysid)
     with actor_tenant(agenda.admin, agenda.a), pytest.raises(InvalidInput):
         AccessService().record_grants(actor=agenda.admin, table_key="skeleton_calendar.event", record_id=calendar.sysid)
+
+
+def test_a_person_on_both_sharing_lists_is_refused_on_the_field(agenda, login):
+    """One level for each person or group (#959): writing already includes reading."""
+    calendar = shared(agenda)
+    admin = login(agenda.admin)
+    both = {"writer_users": [str(agenda.bob.pk)], "reader_users": [str(agenda.bob.pk)]}
+    response = post(admin, url(agenda, "calendar-sharing", calendar), both)
+    assert response.status_code == 400
+    form = response.context["sharing_form"]
+    assert list(form.errors) == ["reader_users"]
+    assert "já escreve e, por isso, também lê" in form.errors["reader_users"][0]
+    # What was typed comes back selected, and nothing was granted.
+    assert form["writer_users"].value() == [str(agenda.bob.pk)]
+    assert grants(agenda, calendar.sysid) == set()
+
+
+def test_a_refused_rename_comes_back_with_the_typed_name(agenda, login):
+    calendar = shared(agenda)
+    admin = login(agenda.admin)
+    response = post(admin, url(agenda, "calendar-rename", calendar), {"name": "x" * 151, "revision": calendar.revision})
+    assert response.status_code == 400
+    form = response.context["rename_form"]
+    assert "name" in form.errors and form["name"].value() == "x" * 151
+    assert f'name="revision" value="{calendar.revision}"' in response.content.decode()
+
+
+def test_the_new_calendar_form_searches_people_and_time_zones(agenda, login):
+    page = login(agenda.admin).get(url(agenda, "calendars"))
+    form = page.context["form"]
+    assert form.fields["owner"].widget.attrs.get("data-combobox") == ""
+    assert form.fields["writer_users"].widget.attrs.get("data-combobox") == ""
+    zones = [value for value, _ in form.fields["timezone"].choices]
+    assert "America/Sao_Paulo" in zones and "Not/AZone" not in zones
+    html = page.content.decode()
+    assert "<legend>Escrevem e leem</legend>" in html and "<legend>Só leem</legend>" in html

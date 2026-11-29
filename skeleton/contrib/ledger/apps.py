@@ -20,4 +20,18 @@ class LedgerConfig(AppConfig):
         from .recurrence import register_recurrences
 
         register_recurrences()
+        from skeleton.web.vocabulary import register_status
+
         from . import checks  # noqa: F401 - registers the system checks
+        from .models import Title
+
+        labels = dict(Title.Status.choices)
+        register_status(
+            "skeleton_ledger.title",
+            {
+                "open": (labels["open"], "brand"),
+                "partial": (labels["partial"], "warning"),
+                "settled": (labels["settled"], "success"),
+                "cancelled": (labels["cancelled"], "neutral"),
+            },
+        )

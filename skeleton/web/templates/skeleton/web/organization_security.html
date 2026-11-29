@@ -1,5 +1,5 @@
 {% extends 'skeleton/web/base.html' %}
-{% load crud_forms i18n skeleton_format %}
+{% load i18n skeleton_format %}
 {% block title %}{% translate "Segurança" %} · {{ site_name }}{% endblock %}
 {% block content %}
 <div>
@@ -16,12 +16,11 @@
 {% if not actor_has_totp %}
 <div class="message warning mb-6" role="note">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% url 'mfa_index' as mfa_url %}{% blocktranslate %}Para exigir o MFA, configure-o primeiro na <a href="{{ mfa_url }}">sua conta</a>.{% endblocktranslate %}</div></div>
 {% endif %}
-<form method="post" class="record-form" data-record-form action="{% url 'web:organization-security' organization_id %}">
+<form method="post" class="record-form" data-warn-unsaved data-record-form action="{% url 'web:organization-security' organization_id %}">
 {% csrf_token %}
 {% include 'skeleton/web/components/form-errors.html' %}
-{% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}
-{% crud_form_fields form %}
-<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar" %}</button><a class="btn btn-secondary" href="{{ cancel_url }}">{% translate "Cancelar" %}</a></div>
+{% include 'skeleton/web/components/form-fields.html' with form=form %}
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar política de MFA" %}</button><a class="btn btn-secondary" href="{{ cancel_url }}">{% translate "Cancelar" %}</a></div>
 </form>
 </div>
 {% endblock %}

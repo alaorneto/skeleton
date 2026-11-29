@@ -415,6 +415,27 @@ def test_policy_cas_audit_and_neutral_tables(orgs):
     assert stale.status_code == 409
 
 
+def test_request_form_marks_the_message_optional_once_and_counts_characters(orgs):
+    """The label never repeats "(opcional)" (#946); the limit of the message is visible."""
+    owner, a = orgs["owner_a"], orgs["a"]
+    open_requests(owner, a)
+    client = login(identity("join-optional@example.test"))
+    html = client.get(reverse("web:join-organization", args=[a.pk])).content.decode()
+    assert html.count("(opcional)") == 1
+    assert f'maxlength="{admission.MESSAGE_MAX}"' in html
+    long = client.post(reverse("web:join-organization", args=[a.pk]), {"message": "x" * (admission.MESSAGE_MAX + 1)})
+    assert long.status_code == 400 and "x" * 50 in long.content.decode()  # What was typed comes back.
+
+
+def test_queue_decisions_are_declared_as_decisions(orgs):
+    """Refusing deletes nothing and can be asked again: the form is a decision, not a confirmation (#955)."""
+    owner, a = orgs["owner_a"], orgs["a"]
+    open_requests(owner, a)
+    submit(identity("join-decision@example.test"), a)
+    html = login(owner).get(reverse("web:join-requests", args=[a.pk])).content.decode()
+    assert "data-decision" in html
+
+
 def test_decision_email_without_request_uses_skeleton_public_url(orgs, settings):
     from django.core import mail
 

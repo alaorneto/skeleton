@@ -177,8 +177,10 @@ def test_title_and_recurrence_detail_views_use_object_book_currency_and_accounts
     assert resp.status_code == 200
     assert resp.context["book"].sysid == book_jpy.pk
     assert resp.context["currency"] == "JPY"
-    # Initial amount formatted with exponent 0 ("1500", not "15.00").
-    assert resp.context["form"].initial["amount"] == "1500"
+    # The initial amount is the integer in minor units (MoneyField, #959), shown with exponent 0
+    # ("1.500", not "15,00").
+    assert resp.context["form"].initial["amount"] == 1500
+    assert 'value="1.500"' in str(resp.context["form"]["amount"])
     # Payment account choices come from the JPY book.
     choices = dict(resp.context["form"].fields["payment_account"].choices)
     assert str(jpy_cash) in choices
@@ -206,4 +208,5 @@ def test_title_and_recurrence_detail_views_use_object_book_currency_and_accounts
     assert rec_resp.status_code == 200
     assert rec_resp.context["book"].sysid == book_jpy.pk
     assert rec_resp.context["currency"] == "JPY"
-    assert rec_resp.context["form"].initial["amount"] == "2500"
+    assert rec_resp.context["form"].initial["amount"] == 2500
+    assert 'value="2.500"' in str(rec_resp.context["form"]["amount"])

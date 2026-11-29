@@ -1,16 +1,14 @@
 {% extends "account/base_manage.html" %}
-{% load crud_forms i18n skeleton_format %}
+{% load i18n %}
 {% block head_title %}{% translate "Perfil" %}{% endblock %}
 {% block extrahead %}{{ block.super }}{{ form.media }}{% endblock %}
 {% block content %}
 <h1>{% translate "Perfil" %}</h1>
 <p class="mt-2 text-sm/6 text-body">{% if site_mode %}{% translate "Nome e preferências da sua conta." %}{% else %}{% translate "Nome e preferências usados em todas as organizações." %}{% endif %}</p>
-<form method="post" class="record-form account-form mt-6" data-record-form>
+<form method="post" class="account-form mt-6" data-warn-unsaved>
 {% csrf_token %}
 {% include 'skeleton/web/components/form-errors.html' %}
-{% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}
-{% if form|any_required %}<p class="helptext mb-4">{% translate "Campos com * são obrigatórios." %}</p>{% endif %}
-{% crud_form_fields form %}
-<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar" %}</button></div>
+{% include 'skeleton/web/components/form-fields.html' %}
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar perfil" %}</button></div>
 </form>
 {% endblock %}

@@ -156,3 +156,46 @@ def test_the_editor_creates_saves_and_publishes_a_draft(scenario):
     member = support.login(scenario.member, password=FIXTURE_PASSWORD)
     assert member.get(page).status_code == 403
     assert member.get(detail).status_code == 403
+
+
+def test_publish_saves_the_edited_text_first_and_is_never_disabled(scenario):
+    """#959: "Publicar" publishes what is on the screen, and a draft with problems says why."""
+    admin = support.login(scenario.admin_a, password=FIXTURE_PASSWORD)
+    token = lambda: admin.cookies["csrftoken"].value  # noqa: E731
+    page = reverse("flows:drafts", args=[scenario.a.pk])
+    created = admin.post(page, {"specification": json.dumps(data_specification()), "csrfmiddlewaretoken": token()})
+    detail = created["Location"]
+    html = admin.get(detail).content.decode()
+    button = html.split('value="publish"', 1)[1].split(">", 1)[0]
+    assert "disabled" not in button
+    from skeleton.flows.models import FlowDraft
+
+    with system_context(reason="test:editor", organization_id=scenario.a.pk):
+        draft = FlowDraft.objects.get(key=DATA_KEY)
+    edited = json.dumps(data_specification(label="Publicado direto"))
+    published = admin.post(
+        detail,
+        {"specification": edited, "revision": draft.revision, "intent": "publish", "csrfmiddlewaretoken": token()},
+    )
+    assert published.status_code == 302
+    with system_context(reason="test:editor", organization_id=scenario.a.pk):
+        draft = FlowDraft.objects.get(key=DATA_KEY)
+    assert (draft.label, draft.published_version) == ("Publicado direto", 1)
+    # A text that cannot be published is still saved, and the page says what blocks it.
+    broken = data_specification(label="Quebrado")
+    broken["steps"] = [step for step in broken["steps"] if step["kind"] != "end"]
+    refused = admin.post(
+        detail,
+        {
+            "specification": json.dumps(broken),
+            "revision": draft.revision,
+            "intent": "publish",
+            "csrfmiddlewaretoken": token(),
+        },
+    )
+    assert refused.status_code == 302
+    shown = admin.get(detail).content.decode()
+    assert "Rascunho salvo, mas não publicado" in shown and "Há problemas de validação" in shown
+    with system_context(reason="test:editor", organization_id=scenario.a.pk):
+        draft = FlowDraft.objects.get(key=DATA_KEY)
+    assert (draft.label, draft.published_version) == ("Quebrado", 1)

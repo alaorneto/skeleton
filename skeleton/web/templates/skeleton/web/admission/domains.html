@@ -1,29 +1,29 @@
 {% extends 'skeleton/web/base.html' %}{% load i18n skeleton_format %}
-{% block title %}Domínios verificados · {{ site_name }}{% endblock %}
+{% block title %}{% translate "Domínios verificados" %} · {{ site_name }}{% endblock %}
 {% block content %}
 <div>
 <div class="page-header"><div class="min-w-0">
 {% include 'skeleton/web/components/breadcrumbs.html' %}
-<h1>Domínios verificados</h1>
-<p class="page-description">Quem confirma um email de um domínio verificado entra direto ou cria um pedido. Um domínio só vale para uma organização.</p></div></div>
+<h1>{% translate "Domínios verificados" %}</h1>
+<p class="page-description">{% translate "Quem confirma um e-mail de um domínio verificado entra direto ou cria um pedido. Um domínio só vale para uma organização." %}</p></div></div>
 {% include "skeleton/web/components/error-summary.html" with message=error extra_class="mb-4" %}
-{% if not enabled %}<div class="card mb-6"><p>A admissão por domínio está desligada. Ligue-a em <a href="{% url 'web:admission' organization_id %}">Admissão</a>; enquanto isso, os domínios podem ser cadastrados e verificados, mas não admitem ninguém.</p></div>{% endif %}
-<div class="table-scroll table-stack mb-8"><table><thead><tr><th scope="col">Domínio</th><th scope="col">Situação</th><th scope="col">Entrada e papel</th><th scope="col">Registro TXT</th><th scope="col" class="col-actions"><span class="sr-only">Ações</span></th></tr></thead><tbody>
+{% if not enabled %}{% url 'web:admission' organization_id as admission_url %}<div class="card mb-6"><p>{% blocktranslate %}A admissão por domínio está desligada. Ligue-a em <a href="{{ admission_url }}">Admissão</a>; enquanto isso, os domínios podem ser cadastrados e verificados, mas não admitem ninguém.{% endblocktranslate %}</p></div>{% endif %}
+<div class="table-scroll table-stack mb-8"><table><thead><tr><th scope="col">{% translate "Domínio" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col">{% translate "Entrada e papel" %}</th><th scope="col">{% translate "Registro TXT" %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead><tbody>
 {% for item in rows %}<tr>
 <td data-label="{% translate "Domínio" %}"><span class="cell-primary">{{ item.domain }}</span></td>
-<td data-label="{% translate "Situação" %}">{{ item.status|status_badge:"domains" }}{% if item.last_error_code %}<span class="cell-secondary">Última verificação: {{ item.last_error_code }}</span>{% endif %}</td>
-<td data-label="{% translate "Entrada e papel" %}">{% if item.admission == "auto" %}Direta{% else %}Com aprovação{% endif %} · {{ item.role.name }}</td>
+<td data-label="{% translate "Situação" %}">{{ item.status|status_badge:"domains" }}{% if item.last_error_code %}<span class="cell-secondary">{% translate "Última verificação" %}: {{ item.last_error_code }}</span>{% endif %}</td>
+<td data-label="{% translate "Entrada e papel" %}">{% if item.admission == "auto" %}{% translate "Direta" %}{% else %}{% translate "Com aprovação" %}{% endif %} · {{ item.role.name }}</td>
 <td data-label="{% translate "Registro TXT" %}"><code class="uuid">{{ prefix }}{{ item.domain }}</code><span class="cell-secondary"><code class="uuid">{{ item.challenge }}</code></span></td>
-<td data-label="{% translate "Ações" %}" class="col-actions"><form method="post" action="{% url 'web:verified-domain-action' organization_id item.pk %}" class="row-actions">{% csrf_token %}<input type="hidden" name="revision" value="{{ item.revision }}">
-<button type="submit" name="action" value="verify" class="btn btn-secondary btn-sm">Verificar<span class="sr-only"> {{ item.domain }}</span></button>
-<button type="submit" name="action" value="revoke" class="btn btn-danger-outline btn-sm">Remover<span class="sr-only"> {{ item.domain }}</span></button></form></td>
-</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message="Nenhum domínio cadastrado." icon="email_domains"|concept_icon %}{% endfor %}
+<td data-label="{% translate "Ações" %}" class="col-actions"><div class="row-actions"><form method="post" action="{% url 'web:verified-domain-action' organization_id item.pk %}">{% csrf_token %}<input type="hidden" name="revision" value="{{ item.revision }}">
+<button type="submit" name="action" value="verify" class="btn btn-secondary btn-sm">{% translate "Verificar" %}<span class="sr-only"> {{ item.domain }}</span></button></form>
+<a class="btn btn-danger-outline btn-sm" href="{% url 'web:verified-domain-action' organization_id item.pk %}?action=revoke">{% translate "Remover" %}<span class="sr-only"> {{ item.domain }}</span></a></div></td>
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhum domínio cadastrado.") icon="email_domains"|concept_icon %}{% endfor %}
 </tbody></table></div>
-<section aria-labelledby="domains-new"><h2 id="domains-new" class="section-heading">Novo domínio</h2>
+<section aria-labelledby="domains-new"><h2 id="domains-new" class="section-heading">{% translate "Novo domínio" %}</h2>
 <form method="post" class="card">{% csrf_token %}
 {% include "skeleton/web/components/form-errors.html" %}
 {% include "skeleton/web/components/form-fields.html" %}
-<div class="form-actions"><button type="submit" class="btn btn-primary">Cadastrar domínio</button></div>
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Cadastrar domínio" %}</button></div>
 </form></section>
 </div>
 {% endblock %}

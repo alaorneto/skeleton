@@ -50,18 +50,54 @@ def integrations_page(view):
     return wrapper
 
 
+def _event_choices():
+    """The webhook events grouped by the table they speak of (#957); the value stays the code."""
+    from skeleton.events.registry import all_event_types
+    from skeleton.system.registry import get_spec
+
+    available = set(services.available_event_types())
+    groups: dict[str, list[tuple[str, str]]] = {}
+    for event_type in all_event_types():
+        if event_type.code not in available:
+            continue
+        try:
+            spec = get_spec(event_type.table_key)
+        except (KeyError, LookupError):
+            spec = None
+        label = str(spec.label or spec.model._meta.verbose_name_plural) if spec is not None else event_type.table_key
+        groups.setdefault(label, []).append((event_type.code, event_type.code))
+    return [(label, options) for label, options in sorted(groups.items())]
+
+
 class EndpointForm(forms.Form):
-    name = forms.CharField(label=gettext_lazy("Nome"), max_length=150)
+    name = forms.CharField(
+        label=gettext_lazy("Nome"),
+        max_length=150,
+        widget=forms.TextInput(attrs={"autocomplete": "off"}),
+    )
     url = forms.CharField(
-        label="URL HTTPS", max_length=2000, help_text=gettext_lazy("Validada contra destinos internos ao salvar.")
+        label=gettext_lazy("URL de entrega"),
+        max_length=2000,
+        help_text=gettext_lazy("Endereço HTTPS que recebe os eventos. Destinos internos são recusados ao salvar."),
+        widget=forms.URLInput(attrs={"placeholder": "https://sistema.empresa.com.br/webhooks", "autocomplete": "off"}),
     )
     principal = forms.ChoiceField(
         label=gettext_lazy("Conta de serviço"),
         help_text=gettext_lazy("As entregas só falam de registros que essa conta pode ler."),
     )
-    event_types = forms.MultipleChoiceField(label=gettext_lazy("Eventos"), widget=forms.CheckboxSelectMultiple)
-    is_enabled = forms.BooleanField(label=gettext_lazy("Ativo"), required=False, initial=True)
+    event_types = forms.MultipleChoiceField(
+        label=gettext_lazy("Eventos"),
+        widget=forms.CheckboxSelectMultiple,
+        help_text=gettext_lazy("Os eventos que este endereço recebe, por tabela."),
+    )
+    is_enabled = forms.BooleanField(
+        label=gettext_lazy("Ativo"),
+        required=False,
+        initial=True,
+        help_text=gettext_lazy("Desmarcado, o webhook para de receber entregas até ser ativado de novo."),
+    )
     revision = forms.IntegerField(widget=forms.HiddenInput, required=False)
+    sections = ((None, (("name", 4), ("url", 8), "principal", "event_types", "is_enabled")),)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -73,7 +109,7 @@ class EndpointForm(forms.Form):
             is_active=True,
         ).order_by("first_name", "sysid")
         self.fields["principal"].choices = [(str(user.pk), user.first_name or user.email) for user in accounts]
-        self.fields["event_types"].choices = [(code, code) for code in services.available_event_types()]
+        self.fields["event_types"].choices = _event_choices()
 
     def service_data(self):
         data = dict(self.cleaned_data)

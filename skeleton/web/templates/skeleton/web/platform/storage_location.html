@@ -9,20 +9,20 @@
     {% if location %}<p class="mt-2 text-sm/6 text-body-subtle">{% translate "Chave secreta" %}: {% if secret_set %}{% translate "definida" %}{% else %}{% translate "não definida" %}{% endif %}</p>{% endif %}
   </div>
 </div>
-{% if result %}<p class="message {% if result.ok %}{% else %}{% endif %} mb-4" role="status">{{ result.message }}</p>{% endif %}
+{% if result %}<div class="message {% if result.ok %}success{% else %}error{% endif %} mb-4" role="status">{% if result.ok %}{% include "skeleton/web/components/icon.html" with name="check-circle" %}{% else %}{% include "skeleton/web/components/icon.html" with name="error" %}{% endif %}<div class="min-w-0">{{ result.message }}</div></div>{% endif %}
 <section class="card">
-  <form method="post" action="{% if location %}{% url 'platform:storage-location' location.pk %}{% else %}{% url 'platform:storage-create' %}{% endif %}" autocomplete="off">
+  <form method="post" action="{% if location %}{% url 'platform:storage-location' location.pk %}{% else %}{% url 'platform:storage-create' %}{% endif %}" autocomplete="off"{% if location %} data-warn-unsaved{% endif %}>
     {% csrf_token %}
     {% include "skeleton/web/components/form-errors.html" %}
     {% include "skeleton/web/components/form-fields.html" %}
     <p class="mt-2 text-sm/6 text-body-subtle">{% translate "A chave secreta é cifrada e nunca exibida. Toda mudança é auditada e exige autenticação recente." %}</p>
-    <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar" %}</button><a class="btn btn-secondary" href="{% url 'platform:storage' %}">{% translate "Voltar" %}</a></div>
+    <div class="form-actions"><button type="submit" class="btn btn-primary">{% if location %}{% translate "Salvar local" %}{% else %}{% translate "Criar local" %}{% endif %}</button><a class="btn btn-secondary" href="{% url 'platform:storage' %}">{% translate "Voltar" %}</a></div>
   </form>
 </section>
 {% if location %}<section class="card mt-5">
   <div class="toolbar">
     <form method="post" action="{% url 'platform:storage-location-test' location.pk %}">{% csrf_token %}<button type="submit" class="btn btn-secondary">{% translate "Testar conexão" %}</button></form>
-    {% if location.is_active %}<form method="post" action="{% url 'platform:storage-location' location.pk %}">{% csrf_token %}<input type="hidden" name="action" value="deactivate"><input type="hidden" name="revision" value="{{ location.revision }}"><button type="submit" class="btn btn-danger-outline">{% translate "Desativar" %}</button></form>{% endif %}
+    {% if location.is_active %}<a class="btn btn-danger-outline" href="{% url 'platform:storage-location' location.pk %}?action=deactivate">{% translate "Desativar" %}</a>{% endif %}
   </div>
 </section>{% endif %}
 </div>

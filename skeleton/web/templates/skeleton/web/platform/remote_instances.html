@@ -7,18 +7,18 @@
   <h1>{% if connection %}{{ connection.label }}{% else %}{% translate "Instâncias remotas" %}{% endif %}</h1>
   <p class="page-description">{% translate "Conexões com outras instâncias, para ler os dados de gestão delas. O token de cada conexão fica cifrado e nunca é exibido." %}</p>
 </div></div>
-{% if result %}<p class="message info mb-4" role="status">{{ result }}</p>{% endif %}
+{% if result %}<div class="message {% if result.ok %}success{% else %}error{% endif %} mb-4" role="status">{% if result.ok %}{% include "skeleton/web/components/icon.html" with name="check-circle" %}{% else %}{% include "skeleton/web/components/icon.html" with name="error" %}{% endif %}<div class="min-w-0">{{ result.text }}</div></div>{% endif %}
 {% if not connection %}<div class="table-scroll table-stack mb-5"><table><thead><tr><th scope="col">{% translate "Conexão" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col">{% translate "Último teste" %}</th></tr></thead><tbody>
 {% for row in connections %}<tr><td data-label="{% translate "Conexão" %}"><a class="cell-primary" href="{% url 'platform:remote-instance' row.pk %}">{{ row.label }}</a><span class="cell-secondary"><code>{{ row.base_url }}</code></span></td><td data-label="{% translate "Situação" %}">{% if row.is_active %}{{ "active"|status_badge:_("Ativa") }}{% else %}{{ "disabled"|status_badge:_("Desativada") }}{% endif %}</td><td data-label="{% translate "Último teste" %}">{% if row.last_checked_at %}{{ row.last_checked_at|moment }}{% if row.last_error_code %} · <code>{{ row.last_error_code }}</code>{% endif %}{% else %}—{% endif %}</td></tr>
 {% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhuma conexão.") %}{% endfor %}
 </tbody></table></div>{% else %}
 <dl class="meta-list mb-5"><div><dt>{% translate "Identidade remota" %}</dt><dd>{% if connection.expected_instance_id %}<code class="uuid">{{ connection.expected_instance_id }}</code>{% else %}{% translate "ainda não fixada" %}{% endif %}</dd></div>
 <div><dt>{% translate "Último teste" %}</dt><dd>{% if connection.last_checked_at %}{{ connection.last_checked_at|moment }}{% if connection.last_error_code %} · <code>{{ connection.last_error_code }}</code>{% endif %}{% else %}—{% endif %}</dd></div></dl>
-<div class="toolbar mb-5"><form method="post" action="{% url 'platform:remote-instance-test' connection.pk %}">{% csrf_token %}<button type="submit" class="btn btn-secondary">{% translate "Testar" %}</button></form>
-{% if connection.is_active %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="deactivate"><input type="hidden" name="revision" value="{{ connection.revision }}"><button type="submit" class="btn btn-danger-outline">{% translate "Desativar" %}</button></form>{% endif %}</div>{% endif %}
+<div class="toolbar mb-5"><form method="post" action="{% url 'platform:remote-instance-test' connection.pk %}">{% csrf_token %}<button type="submit" class="btn btn-secondary">{% translate "Testar conexão" %}</button></form>
+{% if connection.is_active %}<a class="btn btn-danger-outline" href="?action=deactivate">{% translate "Desativar" %}</a>{% endif %}</div>{% endif %}
 <section class="card"><h2>{% if connection %}{% translate "Editar conexão" %}{% else %}{% translate "Nova conexão" %}{% endif %}</h2>
-  <form method="post" class="mt-4" autocomplete="off">{% csrf_token %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}
-    <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar" %}</button></div></form>
+  <form method="post" class="mt-4" autocomplete="off"{% if connection %} data-warn-unsaved{% endif %}>{% csrf_token %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}
+    <div class="form-actions"><button type="submit" class="btn btn-primary">{% if connection %}{% translate "Salvar conexão" %}{% else %}{% translate "Criar conexão" %}{% endif %}</button></div></form>
 </section>
 </div>
 {% endblock %}

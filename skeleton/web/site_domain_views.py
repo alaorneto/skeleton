@@ -20,6 +20,7 @@ from skeleton.common.exceptions import ConcurrentUpdate
 from skeleton.tenancy import site_domains
 from skeleton.tenancy.organization_settings import current_settings
 
+from .confirm import Confirmation, confirmation_step
 from .views import tenant_page
 
 
@@ -27,7 +28,15 @@ class SiteDomainForm(forms.Form):
     domain = forms.CharField(
         label=gettext_lazy("Domínio"),
         max_length=253,
-        help_text=gettext_lazy("Só o domínio, como portal.empresa.com.br."),
+        help_text=gettext_lazy("Só o domínio, sem https:// nem barra."),
+        widget=forms.TextInput(
+            attrs={
+                "placeholder": "portal.empresa.com.br",
+                "autocomplete": "off",
+                "spellcheck": "false",
+                "autocapitalize": "none",
+            }
+        ),
     )
 
 
@@ -82,8 +91,31 @@ def site_domain_list(request, organization_id):
     return redirect("web:site-domains", organization_id=organization_id)
 
 
+def _describe_revoke(request, organization_id, sysid):
+    """Removing a custom domain stops serving it and drops its proof (#955); verifying is not confirmed."""
+    _require_feature()
+    if request.GET.get("action") != "revoke":
+        return None
+    record = site_domains.site_domains().filter(pk=sysid).first()
+    if record is None:
+        raise Http404
+    return Confirmation(
+        title=gettext("Remover domínio próprio"),
+        subject=record.domain,
+        message=gettext(
+            "O endereço da organização deixa de atender neste domínio na hora. Para usá-lo de novo, é preciso "
+            "cadastrá-lo e comprovar o DNS outra vez."
+        ),
+        submit_label=gettext("Remover domínio"),
+        cancel_url=reverse("web:site-domains", kwargs={"organization_id": organization_id}),
+        hidden={"action": "revoke", "revision": record.revision},
+        context={"organization_id": organization_id},
+    )
+
+
 @tenant_page(admin=True)
 @never_cache
+@confirmation_step(_describe_revoke)
 @require_POST
 def site_domain_action(request, organization_id, sysid):
     _require_feature()
