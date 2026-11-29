@@ -150,7 +150,9 @@ def form_layout(form: forms.BaseForm) -> list[dict[str, Any]]:
     Without ``sections`` the form is one untitled group, one field per row, as before. With
     ``sections = ((title, ("name", ("other", 6), ...)), ...)`` (title ``None`` for an untitled
     group) each group is a ``fieldset``; a visible field that no group lists goes to the last
-    one, and a listed field the form does not have (fields added conditionally) is skipped.
+    one, and a listed field the form does not have (fields added conditionally) is skipped. A third
+    item ``{"show_when": "controller=value|value"}`` shows the whole group only for those values
+    (like ``form_widgets.show_when`` for one field; the server still decides what it means).
     """
     visible = {bound.name: bound for bound in form.visible_fields()}
     declared = getattr(form, "sections", None)
@@ -162,10 +164,14 @@ def form_layout(form: forms.BaseForm) -> list[dict[str, Any]]:
         )
     groups = []
     seen: set[str] = set()
-    for title, entries in declared:
+    for declared_group in declared:
+        title, entries, *options = declared_group
+        show = (options[0] if options else {}).get("show_when")
+        if show is not None and (not isinstance(show, str) or "=" not in show or not show.split("=", 1)[0]):
+            raise ValueError("show_when of a form section is 'controller=value|value'.")
         names = [(name, span) for name, span in _entries(entries) if name in visible and name not in seen]
         seen.update(name for name, _ in names)
-        groups.append({"title": title, "names": names})
+        groups.append({"title": title, "names": names, "show_when": show})
     rest = [(name, None) for name in visible if name not in seen]
     if rest:
         groups[-1]["names"].extend(rest)
@@ -176,5 +182,5 @@ def form_layout(form: forms.BaseForm) -> list[dict[str, Any]]:
         items = [(span, *natural_form_span(visible[name].field)) for name, span in group["names"]]
         spans = pack_spans(items)
         fields = [{"bound": visible[name], "span": span} for (name, _), span in zip(group["names"], spans, strict=True)]
-        result.append({"title": group["title"], "fields": fields})
+        result.append({"title": group["title"], "fields": fields, "show_when": group["show_when"]})
     return result

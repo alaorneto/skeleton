@@ -197,3 +197,25 @@ def test_localized_money_round_trips():
     for amount in (0, 5, 123456, -9876543, 100000000):
         assert money.parse_localized(money.format_localized(amount, "BRL"), "BRL") == amount
     assert money.format_localized(1000, "JPY") == "1.000"
+
+
+def test_a_section_can_be_shown_only_for_a_choice():
+    class Mail(forms.Form):
+        sections = (
+            (None, ("mode",)),
+            ("Servidor", ("host",), {"show_when": "mode=smtp"}),
+        )
+        mode = forms.ChoiceField(choices=[("smtp", "SMTP"), ("later", "Depois")])
+        host = forms.CharField(required=False)
+
+    groups = form_layout(Mail())
+    assert [group["show_when"] for group in groups] == [None, "mode=smtp"]
+    html = render_to_string("skeleton/web/components/form-fields.html", {"form": Mail()})
+    assert '<fieldset class="form-section form-field" data-show-when="mode=smtp"><legend>Servidor</legend>' in html
+
+    class Wrong(forms.Form):
+        sections = (("X", ("host",), {"show_when": "smtp"}),)
+        host = forms.CharField()
+
+    with pytest.raises(ValueError):
+        form_layout(Wrong())
