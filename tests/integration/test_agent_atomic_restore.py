@@ -70,7 +70,11 @@ def test_atomic_restore_rolls_back_on_error_and_restores_cleanly(tmp_path):
     # Mutate schema after backup (simulate a failed migration adding a new table and modifying data).
     with psycopg.connect(OWNER, autocommit=True) as conn:
         conn.execute("CREATE TABLE skeleton.k6_after (id integer PRIMARY KEY)")
+        conn.execute("CREATE FUNCTION skeleton.k6_after_fn(integer) RETURNS integer LANGUAGE sql AS 'SELECT $1'")
+        conn.execute("CREATE TYPE skeleton.k6_after_kind AS ENUM ('a')")
+        conn.execute("CREATE SEQUENCE skeleton.k6_after_seq")
         conn.execute("UPDATE skeleton.k6_probe SET label = 'mutated' WHERE id = 1")
+        schema_oid = conn.execute("SELECT 'skeleton'::regnamespace::oid").fetchone()
 
     # Case 1: An interrupted/failing restore inside the transaction rolls back DROP SCHEMA too.
     real_run = backend.run
@@ -99,8 +103,14 @@ def test_atomic_restore_rolls_back_on_error_and_restores_cleanly(tmp_path):
     with psycopg.connect(OWNER, autocommit=True) as conn:
         row = conn.execute("SELECT label FROM skeleton.k6_probe WHERE id = 1").fetchone()
         extra = conn.execute("SELECT to_regclass('skeleton.k6_after')").fetchone()
+        later = conn.execute(
+            "SELECT to_regprocedure('skeleton.k6_after_fn(integer)'), to_regtype('skeleton.k6_after_kind'), "
+            "to_regclass('skeleton.k6_after_seq'), 'skeleton'::regnamespace::oid"
+        ).fetchone()
     assert row == ("before",)
     assert extra == (None,)
+    # Emptied, never dropped (#989): the owner of the bootstrap cannot CREATE SCHEMA in the database.
+    assert later == (None, None, None, schema_oid[0])
     assert Path(metadata["database"]).is_file()
     assert urlsplit(OWNER).scheme.startswith("postgres")
     assert isinstance(subprocess.CompletedProcess, type)

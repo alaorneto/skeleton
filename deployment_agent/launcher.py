@@ -219,13 +219,15 @@ class Launcher:
             return
         self.applied = value["id"]
         self.stop()
+        # Every applied request is confirmed under its own id, also a stop of a service that is
+        # already stopped: publish() skips a repeated state, and the agent would wait for it (#988).
+        self.status = ""
         if value["action"] == "stop":
             self.wanted = "stopped"
             self.release = None
             self.publish("stopped")
         else:
             self.wanted = "running"
-            self.status = ""  # A restart always publishes, even with the same release.
             self.start()
 
     def step(self) -> int | None:

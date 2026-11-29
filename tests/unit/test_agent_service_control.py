@@ -217,6 +217,29 @@ def test_a_stop_survives_a_restart_of_the_container(tmp_path):
     assert again.child is None and state_of(tmp_path)["state"] == "stopped"
 
 
+def test_a_stop_of_a_stopped_service_is_confirmed_under_its_own_id(tmp_path, subtests):
+    """#988: a recovery asks again to stop the services an update had stopped; each id is confirmed."""
+    runner, _ = make_launcher(tmp_path)
+    runner.step()
+    first = write_request(tmp_path / "control", "worker", "stop")
+    runner.step()
+    assert state_of(tmp_path)["id"] == first and state_of(tmp_path)["state"] == "stopped"
+    with subtests.test("a second stop"):
+        second = write_request(tmp_path / "control", "worker", "stop")
+        runner.step()
+        assert state_of(tmp_path) == {"id": second, "pid": None, "release": "", "state": "stopped", "wanted": "stopped"}
+    with subtests.test("after a restart of the container"):
+        again, _ = make_launcher(tmp_path)
+        again.step()
+        third = write_request(tmp_path / "control", "worker", "stop")
+        again.step()
+        assert state_of(tmp_path)["id"] == third and again.child is None
+    with subtests.test("the same request is applied once"):
+        written = (tmp_path / "state" / "worker" / "state.json").stat().st_mtime_ns
+        again.step()
+        assert (tmp_path / "state" / "worker" / "state.json").stat().st_mtime_ns == written
+
+
 @POSIX
 def test_the_grace_period_then_kill(tmp_path):
     stubborn = tmp_path / "stubborn.py"

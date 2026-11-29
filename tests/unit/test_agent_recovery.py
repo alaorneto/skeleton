@@ -230,7 +230,7 @@ def test_restore_of_verified_backup_resets_schema_then_restores(tmp_path):
     def capture_script(arguments):
         if Path(str(arguments[0])).name == "pg_restore" and "--file" in arguments:
             idx = arguments.index("--file")
-            Path(str(arguments[idx + 1])).write_bytes(b"CREATE SCHEMA skeleton;\n")
+            Path(str(arguments[idx + 1])).write_bytes(b"CREATE SCHEMA skeleton;\nCREATE TABLE skeleton.t (id int);\n")
         elif Path(str(arguments[0])).name == "psql" and "--file" in arguments:
             idx = arguments.index("--file")
             seen_scripts.append(Path(str(arguments[idx + 1])).read_text(encoding="utf-8"))
@@ -239,8 +239,10 @@ def test_restore_of_verified_backup_resets_schema_then_restores(tmp_path):
     result.restore(path, tmp_path / "previous")
     assert [Path(call[0]).name for call in result.run.calls] == ["pg_restore", "psql"]
     assert "--single-transaction" in result.run.calls[1]
-    assert seen_scripts and seen_scripts[0].startswith("DROP SCHEMA IF EXISTS skeleton CASCADE;\n")
-    assert "CREATE SCHEMA skeleton;" in seen_scripts[0]
+    # The schema is emptied, never dropped and recreated (#989): the owner has no CREATE on the database.
+    assert seen_scripts and seen_scripts[0].startswith("DO $restore$\n")
+    assert "DROP SCHEMA" not in seen_scripts[0] and "CREATE SCHEMA skeleton;" not in seen_scripts[0]
+    assert seen_scripts[0].endswith("CREATE TABLE skeleton.t (id int);\n")
     assert sorted(path.name for path in (tmp_path / "media").iterdir()) == ["a.txt"]
 
 
