@@ -213,3 +213,14 @@ def test_unreferenced_origins_and_sent_packages_are_pruned(cluster):
     assert cluster.primary.coordinator.artifact(value) is None
     with pytest.raises(AgentError, match="artifact_unavailable"):
         cluster.primary.bus.read_blob(value)
+
+
+def test_an_agent_package_uploaded_before_the_bus_gets_an_origin_when_targeted(cluster, tmp_path):
+    """#936: the primary records a blob for a package it kept without an origin; followers fetch it."""
+    path = tmp_path / "agent-release.skapp"
+    path.write_bytes(b"agent release package")
+    value = hashlib.sha256(path.read_bytes()).hexdigest()
+    assembly.ensure_recorded(cluster.primary, value, path)
+    assert cluster.follower.coordinator.artifact(value)["origin"] == {"type": "blob", "package": value}
+    assert cluster.follower.bus.read_blob(value) == path.read_bytes()
+    assembly.ensure_recorded(cluster.primary, value, tmp_path / "missing")  # Already recorded: nothing read.

@@ -329,6 +329,10 @@ def update_cluster(
         verified = _verified(service.config, path)
         target = check_release(service.config, verified, core_publisher=_core_publisher(service))
         version = verified.manifest["agent"]["version"]
+        from .assembly import ensure_recorded
+
+        # Every node fetches this package from where it came from, never from this node (#936).
+        ensure_recorded(service, verified.digest, path)
         coordinator.set_agent_target(version, verified.digest)
 
     def finish() -> None:
@@ -366,8 +370,9 @@ def follow_agent_target(service: "DeploymentService", *, run: Runner = subproces
     """A node that is not the primary follows the cluster's agent version (#689); True when it switched.
 
     Without ``agent_root`` (containers: the agent comes from the image) nothing changes here and the
-    status shows the difference. The package comes from the primary by its digest over the channel
-    and is checked again (signature, publisher of the installed core, no downgrade) before building.
+    status shows the difference. The node fetches the package itself from its origin on the bus
+    (a release of a source, or a blob for a package sent by hand, #936) and checks it again here
+    (SHA-256, signature, publisher of the installed core, no downgrade) before building.
     """
     coordinator = service.coordinator
     if coordinator is None:
@@ -379,7 +384,10 @@ def follow_agent_target(service: "DeploymentService", *, run: Runner = subproces
         coordinator.problem = "agent_update_manual"
         return False
     root = agent_root(service.config)
-    path = service.channel.fetch_artifact(target["release"])
+    from .assembly import ensure_artifact
+
+    ensure_artifact(service, target["release"])
+    path = service.store.path("uploads", artifact_id(target["release"]))
     verified = _verified(service.config, path)
     if verified.digest != target["release"] or verified.manifest["agent"]["version"] != target["version"]:
         raise AgentError("package_verification_failed", 409)

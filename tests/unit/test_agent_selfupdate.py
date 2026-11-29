@@ -247,6 +247,11 @@ class ClusterNode:
     def agent_target(self):
         return self.target
 
+    origin = None  # Where the target package comes from, as the primary recorded it (#936).
+
+    def artifact(self, value):
+        return None if self.origin is None else {"kind": "release", "origin": self.origin, "size": 0}
+
     def nodes(self):
         # Whether this node had already switched when the other one was still behind.
         version = self.versions.pop(0) if len(self.versions) > 1 else self.versions[0]
@@ -258,13 +263,15 @@ class ClusterNode:
         ]
 
 
-class ArtifactChannel:
+class BlobBus:
+    """The bus a follower fetches the agent package from (#936): the bytes of ``path`` as a blob."""
+
     def __init__(self, path):
         self.path, self.calls = path, []
 
-    def fetch_artifact(self, digest):
+    def read_blob(self, digest):
         self.calls.append(digest)
-        return self.path
+        return Path(self.path).read_bytes()
 
 
 def test_in_a_cluster_the_primary_sets_the_target_and_switches_after_the_others(agent, monkeypatch):
@@ -312,20 +319,31 @@ def test_a_cluster_update_is_refused_like_on_one_node_before_any_target(agent):
 
 
 def follow(agent, path, target_digest, version="0.7.0"):
+    import hashlib
+
     agent.service.coordinator = ClusterNode(agent.root)
+    agent.service.coordinator.is_primary = False
     agent.service.coordinator.target = {"version": version, "release": target_digest, "epoch": 1}
-    agent.service.channel = ArtifactChannel(path)
+    package = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    agent.service.coordinator.origin = {"type": "blob", "package": package}
+    agent.service.bus = BlobBus(path)
+    stored = agent.service.store.path("uploads", target_digest)
+    if stored.exists():
+        stored.unlink()  # The node never had it: it fetches the package from its origin.
     restarts = []
     agent.service.request_restart = lambda: restarts.append(True)
     return restarts
 
 
-def test_a_node_follows_the_target_over_the_channel_and_restarts(agent):
+def test_a_node_follows_the_target_from_its_origin_and_restarts(agent):
+    import hashlib
+
     path = release(agent.tmp)
     digest = uploaded(agent, path)
     restarts = follow(agent, path, digest)
     assert selfupdate.follow_agent_target(agent.service, run=Runner()) is True
-    assert agent.service.channel.calls == [digest] and restarts == [True]
+    package = hashlib.sha256(path.read_bytes()).hexdigest()
+    assert agent.service.bus.calls == [package] and restarts == [True]
     assert os.readlink(agent.root / "current") == f"versions/0.7.0-{digest[:12]}"
     (event,) = (agent.service.store.root / "agent-updates").iterdir()
     assert json.loads(event.read_text())["to"] == "0.7.0"
@@ -358,9 +376,9 @@ def test_without_agent_root_or_with_the_target_installed_a_node_changes_nothing(
     restarts = follow(agent, path, digest)
     del agent.service.config["agent_root"]  # Containers: the agent comes from the image.
     assert selfupdate.follow_agent_target(agent.service, run=Runner()) is False
-    assert agent.service.coordinator.problem == "agent_update_manual" and agent.service.channel.calls == []
+    assert agent.service.coordinator.problem == "agent_update_manual" and agent.service.bus.calls == []
     agent.service.config["agent_root"] = str(agent.root)
     monkeypatch.setattr(selfupdate, "agent_version", lambda: "0.7.0")
     restarts = follow(agent, path, digest)
     assert selfupdate.follow_agent_target(agent.service, run=Runner()) is False
-    assert agent.service.channel.calls == [] and restarts == []
+    assert agent.service.bus.calls == [] and restarts == []

@@ -93,6 +93,15 @@ def record_upload(service: DeploymentService, data: bytes, result: JSON, origin:
         coordinator.record_artifact(value, value_kind, origin, len(data))
 
 
+def ensure_recorded(service: DeploymentService, value: str, path: Path) -> None:
+    """A package the primary keeps but whose origin it never recorded (uploaded before #935): a blob."""
+    coordinator = getattr(service, "coordinator", None)
+    if coordinator is None or not coordinator.is_primary or coordinator.artifact(value) is not None:
+        return
+    data = path.read_bytes()
+    record_upload(service, data, {"digest": value, "kind": "release"}, None)
+
+
 def record_inputs(
     service: DeploymentService, release: Path, *, artifacts: list[str], app_ids: list[str], base_generation: int
 ) -> None:
