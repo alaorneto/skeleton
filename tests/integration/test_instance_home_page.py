@@ -178,12 +178,12 @@ def test_the_cache_keeps_the_last_good_page_when_the_database_fails(monkeypatch)
 
     publish(platform_admin())
     assert pages.home_page().published
-    monkeypatch.setattr(pages, "_CACHE", {**pages._CACHE, "at": 0.0})  # The TTL expired.
+    monkeypatch.setattr(pages._CACHE, "at", 0.0)  # The TTL expired.
 
     def down():
         raise DatabaseError("down")
 
     monkeypatch.setattr(pages, "current_home_page", down)
     assert pages.home_page().published  # Last good value.
-    monkeypatch.setattr(pages, "_CACHE", {**pages._CACHE, "at": 0.0, "good": None})
+    monkeypatch.setattr(pages._CACHE, "good", None)
     assert not pages.home_page().published  # Nothing good to keep: no page, the login.

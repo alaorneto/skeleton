@@ -16,13 +16,13 @@ organization or of a person.
 from __future__ import annotations
 
 import logging
-import time
 from typing import Any
 
 from django.db import IntegrityError, transaction
 
 from skeleton.common.exceptions import ConcurrentUpdate
 from skeleton.common.page_blocks import PLATFORM_HOME, PageState, empty_page, validate_page
+from skeleton.common.process_cache import ProcessCache
 
 __all__ = [
     "current_home_page",
@@ -37,17 +37,20 @@ logger = logging.getLogger("skeleton.appearance")
 TTL_S = 5.0
 STALE_S = 300.0
 NO_PAGE = PageState()
-_CACHE: dict[str, Any] = {"value": None, "at": 0.0, "good": None, "good_at": 0.0, "pinned": None}
+# Only the event name is logged, never the content.
+_CACHE: ProcessCache[PageState] = ProcessCache(
+    ttl=TTL_S, stale=STALE_S, fallback=NO_PAGE, logger=logger, event="home_page.unavailable"
+)
 
 
 def reset_home_page_cache() -> None:
     """Forget the cached page (after a write commits, and in tests); a pin stays."""
-    _CACHE.update(value=None, at=0.0, good=None, good_at=0.0)
+    _CACHE.reset()
 
 
 def pin_home_page(value: PageState | None) -> None:
     """Tests only: always answer ``value`` (``None`` removes the pin)."""
-    _CACHE["pinned"] = value
+    _CACHE.pin(value)
 
 
 def _row_state(row: Any) -> PageState:
@@ -66,28 +69,19 @@ def current_home_page() -> PageState:
 
 def home_page() -> PageState:
     """The page ``/`` shows to anonymous visitors, read at most every ``TTL_S`` seconds per process."""
-    if _CACHE["pinned"] is not None:
-        return _CACHE["pinned"]
+    if _CACHE.pinned is not None:
+        return _CACHE.pinned
     from django.apps import apps
     from django.conf import settings
 
     if not apps.ready or getattr(settings, "SKELETON_SETUP_MODE", False):
         return NO_PAGE
-    now = time.monotonic()
-    if _CACHE["value"] is not None and now - _CACHE["at"] < TTL_S:
-        return _CACHE["value"]
-    from django.db import DatabaseError
 
-    try:
+    def load() -> PageState:
         with transaction.atomic():  # A failed read never breaks the transaction of the request.
-            value = current_home_page()
-    except DatabaseError:
-        logger.warning("home_page.unavailable")  # Never the content in logs.
-        if _CACHE["good"] is not None and now - _CACHE["good_at"] < STALE_S:
-            return _CACHE["good"]
-        return NO_PAGE
-    _CACHE.update(value=value, at=now, good=value, good_at=now)
-    return value
+            return current_home_page()
+
+    return _CACHE.get(load)
 
 
 def save_home_page(*, actor: Any, document: Any, published: bool, expected_revision: int) -> PageState:

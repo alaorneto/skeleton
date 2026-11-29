@@ -6,6 +6,7 @@ import pytest
 from django.db import OperationalError
 from django.http.request import validate_host
 
+from skeleton.common import process_cache
 from skeleton.tenancy import site_domains
 from skeleton.tenancy.site import SiteAllowedHosts
 
@@ -86,7 +87,7 @@ def _patch_rows(monkeypatch, result):
 
 def test_database_error_keeps_the_last_good_value_then_fails_closed(monkeypatch):
     clock = [1000.0]
-    monkeypatch.setattr(site_domains.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(process_cache.time, "monotonic", lambda: clock[0])
     _patch_rows(monkeypatch, [("portal.cliente.test", ORGANIZATION)])
     assert site_domains.custom_hosts() == {"portal.cliente.test": ORGANIZATION}
     _patch_rows(monkeypatch, OperationalError("database is down"))
@@ -98,7 +99,7 @@ def test_database_error_keeps_the_last_good_value_then_fails_closed(monkeypatch)
 
 def test_cache_lasts_thirty_seconds(monkeypatch):
     clock = [0.0]
-    monkeypatch.setattr(site_domains.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(process_cache.time, "monotonic", lambda: clock[0])
     _patch_rows(monkeypatch, [("a.cliente.test", ORGANIZATION)])
     assert "a.cliente.test" in site_domains.custom_hosts()
     _patch_rows(monkeypatch, [])

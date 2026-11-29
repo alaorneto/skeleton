@@ -12,12 +12,13 @@ from skeleton.appearance.snapshot import (
     pin_appearance,
     reset_appearance_cache,
 )
+from skeleton.common import process_cache
 
 
 @pytest.fixture
 def clock(monkeypatch):
     now = {"value": 1000.0}
-    monkeypatch.setattr(snapshot.time, "monotonic", lambda: now["value"])
+    monkeypatch.setattr(process_cache.time, "monotonic", lambda: now["value"])
     pin_appearance(None)
     reset_appearance_cache()
     return now

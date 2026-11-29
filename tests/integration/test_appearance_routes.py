@@ -4,6 +4,7 @@ import pytest
 from django.conf import settings
 from django.test import Client
 
+from skeleton.common import process_cache
 from tests.integration.appearance_support import acting, platform_admin, png, upload
 from tests.site_support import enable_site, host_of, sites  # noqa: F401
 
@@ -193,7 +194,7 @@ def test_stale_snapshot_reloads_on_mismatched_version_and_never_caches_wrong_v(m
     from skeleton.web.brand_views import asset_response
 
     now = {"value": 1000.0}
-    monkeypatch.setattr(snapshot.time, "monotonic", lambda: now["value"])
+    monkeypatch.setattr(process_cache.time, "monotonic", lambda: now["value"])
     admin = platform_admin()
     with_theme(admin)
     client = Client()
@@ -201,7 +202,7 @@ def test_stale_snapshot_reloads_on_mismatched_version_and_never_caches_wrong_v(m
     assert client.get(f"/brand/theme.css?v={old_version}")["Cache-Control"] == "public, max-age=31536000, immutable"
 
     # Update active theme in DB while leaving this worker's in-process cache frozen at old_version.
-    saved_cache = dict(snapshot._CACHE)
+    saved_cache = dict(vars(snapshot._CACHE))
     with acting(admin):
         newer = create_theme(
             actor=admin,
@@ -210,7 +211,7 @@ def test_stale_snapshot_reloads_on_mismatched_version_and_never_caches_wrong_v(m
         activate_theme(actor=admin, theme_id=newer.pk, expected_revision=revision_of(current_brand()))
     new_version = current().theme_version
     assert new_version != old_version
-    snapshot._CACHE.update(saved_cache)
+    vars(snapshot._CACHE).update(saved_cache)
 
     # Requesting the new ?v= forces a one-shot reload and serves immutable for the fresh version.
     refreshed = client.get(f"/brand/theme.css?v={new_version}")

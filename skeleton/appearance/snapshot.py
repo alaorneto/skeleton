@@ -12,9 +12,10 @@ mode, which has no database, always answers the core appearance.
 from __future__ import annotations
 
 import logging
-import time
 from dataclasses import dataclass
 from typing import Any
+
+from skeleton.common.process_cache import ProcessCache
 
 logger = logging.getLogger("skeleton.appearance")
 
@@ -49,51 +50,38 @@ class Appearance:
 
 
 DEFAULT = Appearance()
-_CACHE: dict[str, Any] = {"value": None, "at": 0.0, "good": None, "good_at": 0.0, "pinned": None}
+# Only the event name is logged: never a name, a colour, a key or CSS.
+_CACHE: ProcessCache[Appearance] = ProcessCache(
+    ttl=TTL_S, stale=STALE_S, fallback=DEFAULT, logger=logger, event="appearance.unavailable"
+)
 
 
 def reset_appearance_cache() -> None:
     """Forget the cached value (after a write commits, and in tests); a pin stays."""
-    _CACHE.update(value=None, at=0.0, good=None, good_at=0.0)
+    _CACHE.reset()
 
 
 def pin_appearance(value: Appearance | None) -> None:
     """Tests only: always answer ``value`` (``None`` removes the pin)."""
-    _CACHE["pinned"] = value
+    _CACHE.pin(value)
 
 
 def cached_appearance() -> Appearance:
     """The value in memory, or ``DEFAULT``; never a query (500 pages render with the database down)."""
-    if _CACHE["pinned"] is not None:
-        return _CACHE["pinned"]
-    value = _CACHE["value"] or _CACHE["good"]
-    return value if value is not None else DEFAULT
+    return _CACHE.cached()
 
 
 def current_appearance(*, force: bool = False) -> Appearance:
     """The appearance of the instance, read at most every ``TTL_S`` seconds per process (or immediately when ``force=True``)."""
-    if _CACHE["pinned"] is not None:
-        return _CACHE["pinned"]
+    if _CACHE.pinned is not None:
+        return _CACHE.pinned
     from django.apps import apps
     from django.conf import settings
 
     # Setup mode runs with the dummy database backend (#146): its pages keep the core theme.
     if not apps.ready or getattr(settings, "SKELETON_SETUP_MODE", False):
         return DEFAULT
-    now = time.monotonic()
-    if not force and _CACHE["value"] is not None and now - _CACHE["at"] < TTL_S:
-        return _CACHE["value"]
-    from django.db import DatabaseError
-
-    try:
-        value = _load()
-    except DatabaseError:
-        logger.warning("appearance.unavailable")  # Never a name, a colour, a key or CSS in logs.
-        if _CACHE["good"] is not None and now - _CACHE["good_at"] < STALE_S:
-            return _CACHE["good"]
-        return DEFAULT
-    _CACHE.update(value=value, at=now, good=value, good_at=now)
-    return value
+    return _CACHE.get(lambda: _load(), force=force)
 
 
 def _version(key: str) -> str:
