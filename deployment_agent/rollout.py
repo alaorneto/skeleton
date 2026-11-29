@@ -16,10 +16,10 @@ when the operation started to answer it through its own row of ``skeleton_deploy
 
 The follower never builds a release itself: building one needs the owner profile (the migration
 graph probe and the infrastructure export). The build itself is byte-reproducible between nodes with
-the same image and ``releases_root`` (#934, ``tests/integration/test_release_reproducible.py``). It receives the release the primary built and froze, over the authenticated channel (#680),
-and installs it only if its ``owned_snapshot`` matches, file by file, the ``owned-files.json`` the
-primary recorded in the plan (``release_digest``). The primary holds the owner credential and so is
-already trusted with the data; the channel is mutual TLS with an HMAC per request.
+the same image and ``releases_root`` (#934, ``tests/integration/test_release_reproducible.py``). In ``prepare`` each follower builds the release itself from the plan's inputs on the bus
+(``deployment_agent.assembly``, #935), fetching and verifying every package on its own, and keeps it
+only if its ``owned_snapshot`` matches, file by file, the ``owned-files.json`` the primary recorded
+(``release_digest``).
 
 A node that was down during an update, or a new node, finds at its next tick that the cluster runs
 another release (``skeleton_deploy."primary".release``) and installs it before starting its services
@@ -452,20 +452,25 @@ def _force_remove(function: Any, path: str, error: BaseException) -> None:
 
 
 def install_release(service: DeploymentService, name: str, release_digest: str) -> Path:
-    """Fetch the primary's frozen release and keep it only if it is, file by file, the planned one."""
+    """An installed release ``name`` that is, file by file, the planned one; never fetched here (#935)."""
+    from .releases import owned_snapshot
+
+    target = Path(service.config["releases_root"]) / name
+    if target.is_dir():
+        owned = load_json(target / "owned-files.json")
+        if digest(owned) == release_digest and owned_snapshot(target) == owned:
+            return target
+    raise AgentError("follower_release_mismatch", 409)
+
+
+def install_archive(service: DeploymentService, name: str, release_digest: str, archive: Path) -> Path:
+    """Extract the primary's frozen release from ``archive``; keep it only if it is, file by file, the planned one."""
     from .releases import freeze, owned_snapshot
 
     root = Path(service.config["releases_root"])
     target = root / name
     if target.is_dir():
-        owned = load_json(target / "owned-files.json")
-        if digest(owned) == release_digest and owned_snapshot(target) == owned:
-            return target
-        raise AgentError("follower_release_mismatch", 409)
-    channel = getattr(service, "channel", None)
-    if channel is None:
-        raise AgentError("cluster_channel_unavailable", 503)
-    archive = channel.fetch_release(name)
+        return install_release(service, name, release_digest)
     incoming = root / f".incoming-{uuid4().hex}"
     incoming.mkdir(mode=0o755)
     try:
@@ -563,7 +568,9 @@ class Follower:
         marker = Path(self.service.config["maintenance_marker"])
         active, _ = self._active()
         if phase == "prepare":
-            install_release(self.service, name, release_digest)
+            from .assembly import local_release
+
+            local_release(self.service, name, release_digest)  # Built here from the plan's inputs (#935).
             answer = "prepared"
         elif phase == "drain":
             atomic_json(marker, {"stage": "cluster_drain", "operation": operation_id}, 0o644)
@@ -592,7 +599,9 @@ class Follower:
         cluster = self.coordinator.cluster_release()
         active, _ = self._active()
         if cluster is not None and (active is None or active.name != cluster["release"]):
-            release = install_release(self.service, cluster["release"], cluster["release_digest"])
+            from .assembly import joined_release
+
+            release = joined_release(self.service, cluster["release"], cluster["release_digest"])
             self._switch(release, "cluster-join")
             self.started_services = True
             return

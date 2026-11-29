@@ -1,7 +1,8 @@
 """The phases of an update across the nodes of a cluster (#681), against PostgreSQL.
 
 The primary's ``Rollout`` and a follower's ``Follower`` share the coordination tables of the test
-database; the services, backends and the channel are fakes that record what each node did.
+database; the services and backends are fakes that record what each node did, and the follower's
+build (``assembly.local_release``/``joined_release``, #935) is the primary's release as a tar.
 """
 
 import json
@@ -58,16 +59,21 @@ class Backend:
         self.log.append(("start", Path(release).name))
 
 
-class Channel:
+class Primary:
+    """The primary's releases, given to the follower as a tar (as the join does over the bus)."""
+
     def __init__(self, source_root, tmp_path):
         self.source_root = source_root
         self.tmp_path = tmp_path
 
-    def fetch_release(self, name):
+    def archive(self, name):
         archive = self.tmp_path / f"{name}-{os.urandom(4).hex()}.tar"
         with tarfile.open(archive, "w") as tar:
             tar.add(self.source_root / name, arcname=name)
         return archive
+
+    def install(self, service, name, release_digest):
+        return rollout.install_archive(service, name, release_digest, self.archive(name))
 
 
 class FollowerService:
@@ -81,7 +87,7 @@ class FollowerService:
             "health_urls": ["http://127.0.0.1:1/health/live/"],
         }
         Path(self.config["releases_root"]).mkdir()
-        self.channel = Channel(primary_releases, tmp_path)
+        self.primary = Primary(primary_releases, tmp_path)
         self.active = active
 
     def state(self):
@@ -96,7 +102,15 @@ class FollowerService:
 
 @pytest.fixture
 def cluster(tmp_path, monkeypatch):
+    from deployment_agent import assembly
+
     monkeypatch.setattr(rollout, "POLL_S", 0.05)
+    monkeypatch.setattr(
+        assembly, "local_release", lambda service, name, value: service.primary.install(service, name, value)
+    )
+    monkeypatch.setattr(
+        assembly, "joined_release", lambda service, name, value: service.primary.install(service, name, value)
+    )
     monkeypatch.setattr(execution, "health", lambda service, inventory: service.log.append(("health", "ok")))
     releases = tmp_path / "primary-releases"
     new, release_digest = make_release(releases, "2-plan", {"manage.py": "print('new')\n", "pkg/mod.py": "x = 1\n"})
@@ -225,7 +239,7 @@ def test_a_tampered_archive_is_refused(cluster, tmp_path):
     os.chmod(new / "manage.py", 0o644)
     (new / "manage.py").write_text("print('tampered')\n", encoding="utf-8")
     with pytest.raises(AgentError, match="follower_release_mismatch"):
-        rollout.install_release(service, "2-plan", release_digest)
+        service.primary.install(service, "2-plan", release_digest)
     assert list(Path(service.config["releases_root"]).iterdir()) == []  # The refused copy is removed.
 
 
@@ -276,7 +290,7 @@ def test_a_node_that_fails_its_turn_goes_back_and_names_itself(cluster, monkeypa
 
     monkeypatch.setattr(execution, "health", broken)
     run = rollout.begin(PrimaryService(primary), {"id": "op-f"}, plan_record(new, release_digest), mode="rolling")
-    rollout.install_release(service, "2-plan", release_digest)
+    service.primary.install(service, "2-plan", release_digest)
     stop = threading.Event()
     thread = threading.Thread(target=follow_until, args=(service, stop), daemon=True)
     thread.start()
@@ -358,7 +372,7 @@ def test_a_cutover_announced_again_is_a_new_order_and_never_reads_the_old_failur
     """#681: after follower_cutover_failed, recover complete announces the cutover again."""
     primary, service, new, release_digest = cluster
     run = rollout.begin(PrimaryService(primary), {"id": "op-c"}, plan_record(new, release_digest))
-    rollout.install_release(service, "2-plan", release_digest)
+    service.primary.install(service, "2-plan", release_digest)
     broken = {"on": True}
 
     def health(service, inventory):

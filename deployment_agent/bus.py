@@ -51,6 +51,7 @@ CHUNK_BYTES = 1024 * 1024
 RETENTION_S = 3600
 DIGEST = re.compile(r"[0-9a-f]{64}")
 PURPOSES = ("upload", "artifact", "release")
+MAX_RELEASE_BYTES = 2 * 1024 * 1024 * 1024  # A frozen release archive for a joining node (#935).
 
 
 def valid_notice(payload: str) -> bool:
@@ -222,6 +223,72 @@ class Bus:
             raise AgentError("package_verification_failed", 409)
         return data
 
+    def put_blob_file(self, path: Any, purpose: str, *, maximum: int = MAX_RELEASE_BYTES) -> str:
+        """Like ``put_blob`` for a file read in chunks (a release archive): never all in memory."""
+        from pathlib import Path
+
+        path = Path(path)
+        size = path.stat().st_size
+        if size > maximum:
+            raise AgentError("request_too_large", 413)
+        hasher = hashlib.sha256()
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(CHUNK_BYTES), b""):
+                hasher.update(chunk)
+        digest = hasher.hexdigest()
+        connection = self.coordinator._connect(self.coordinator.settings.database_url)
+        try:
+            with connection.transaction():
+                connection.execute("DELETE FROM skeleton_deploy.blob_meta WHERE digest = %s", (digest,))
+                connection.execute(
+                    "INSERT INTO skeleton_deploy.blob_meta (digest, size, purpose, node_id, complete)"
+                    " VALUES (%s, %s, %s, %s, true)",
+                    (digest, size, purpose, self.node_id),
+                )
+                with path.open("rb") as stream:
+                    for sequence, chunk in enumerate(iter(lambda: stream.read(CHUNK_BYTES), b"")):
+                        connection.execute(
+                            "INSERT INTO skeleton_deploy.blob (digest, seq, data) VALUES (%s, %s, %s)",
+                            (digest, sequence, chunk),
+                        )
+        finally:
+            connection.close()
+        return digest
+
+    def read_blob_to_file(self, digest: str, destination: Any) -> None:
+        """Write a complete blob to ``destination`` chunk by chunk, checked by size and SHA-256."""
+        from pathlib import Path
+
+        if not isinstance(digest, str) or not DIGEST.fullmatch(digest):
+            raise AgentError("invalid_artifact")
+        destination = Path(destination)
+        hasher, written = hashlib.sha256(), 0
+        connection = self.coordinator._connect(self.coordinator.settings.database_url)
+        try:
+            meta = connection.execute(
+                "SELECT size FROM skeleton_deploy.blob_meta WHERE digest = %s AND complete", (digest,)
+            ).fetchone()
+            if meta is None:
+                raise AgentError("artifact_unavailable", 409)
+            with destination.open("wb") as stream:
+                sequence = 0
+                while True:
+                    row = connection.execute(
+                        "SELECT data FROM skeleton_deploy.blob WHERE digest = %s AND seq = %s", (digest, sequence)
+                    ).fetchone()
+                    if row is None:
+                        break
+                    chunk = bytes(row[0])
+                    hasher.update(chunk)
+                    written += len(chunk)
+                    stream.write(chunk)
+                    sequence += 1
+        finally:
+            connection.close()
+        if written != int(meta[0]) or hasher.hexdigest() != digest:
+            destination.unlink(missing_ok=True)
+            raise AgentError("package_verification_failed", 409)
+
     def delete_blob(self, digest: str) -> None:
         self.coordinator._execute("DELETE FROM skeleton_deploy.blob_meta WHERE digest = %s", (digest,))
 
@@ -288,6 +355,30 @@ class Bus:
             " SELECT 1 FROM skeleton_deploy.request AS r WHERE r.upload_digest = meta.digest AND r.state <> 'done')))",
             (RETENTION_S,),
         )
+        # A release archive served to a joining node, and an owned-files list no release names any more.
+        self.coordinator._execute(
+            "DELETE FROM skeleton_deploy.blob_meta AS meta WHERE meta.purpose = 'release'"
+            " AND meta.created_at < now() - make_interval(secs => %s) AND NOT EXISTS ("
+            " SELECT 1 FROM skeleton_deploy.release_inputs AS i WHERE i.inputs->>'owned_files_digest' = meta.digest)",
+            (RETENTION_S,),
+        )
+
+    def prune_artifacts(self, referenced: set[str]) -> None:
+        """Origins and sent packages that no plan, active state or agent target references (#935)."""
+        if not self.coordinator.is_primary:
+            return
+        rows = self.coordinator.query_all("SELECT digest, origin FROM skeleton_deploy.artifact")
+        for value, origin in rows:
+            if value in referenced:
+                continue
+            self.coordinator.primary_execute("DELETE FROM skeleton_deploy.artifact WHERE digest = %s", (value,))
+            package = (origin or {}).get("package") if isinstance(origin, dict) else None
+            if (origin or {}).get("type") == "blob" and package and package not in referenced:
+                still = self.coordinator.query_one(
+                    "SELECT 1 FROM skeleton_deploy.artifact WHERE origin->>'package' = %s LIMIT 1", (package,)
+                )
+                if still is None:
+                    self.delete_blob(package)
 
 
 def run_requests(service: Any, tickets: Any, bus: Bus, stop: threading.Event) -> None:

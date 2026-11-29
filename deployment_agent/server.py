@@ -237,6 +237,14 @@ class ControlHandler(QuietHandler):
             raise AgentError("invalid_catalogue_selection")
         return self.server.service.fetch_release(**body)
 
+    def _release_archive(self, body: JSON) -> JSON:
+        """A joining node's request over the bus only (#935): the tar of a frozen release, in a blob."""
+        if getattr(self, "source", None) is None or set(body) != {"release"} or not isinstance(body["release"], str):
+            raise AgentError("not_found", 404)
+        from .assembly import release_archive_blob
+
+        return release_archive_blob(self.server.service, body["release"])
+
     def _cluster_restart(self, body: JSON) -> JSON:
         if body:
             raise AgentError("unknown_fields")
@@ -252,6 +260,7 @@ class ControlHandler(QuietHandler):
         "/sources/set": _sources_set,
         "/sources/remove": _sources_remove,
         "/cluster/restart": _cluster_restart,
+        "/cluster/release-archive": _release_archive,
     }
 
     restart_after_response = False
@@ -382,6 +391,9 @@ def run_coordination(service: "DeploymentService", stop: threading.Event, *, int
                 follower.ensure_started()
                 if bus is not None:
                     bus.cleanup()
+                    from .assembly import referenced_artifacts
+
+                    bus.prune_artifacts(referenced_artifacts(service))  # Origins and blobs nothing needs (#935).
             else:
                 follower.tick()  # Answer the primary's phases, or join the cluster's release (#681).
         except Exception as error:  # noqa: BLE001 - one failed tick never stops the agent

@@ -200,6 +200,16 @@ def prepare(service: "DeploymentService", plan_id: str) -> Plan | None:
             atomic_json(release / "inventory.json", target, 0o644)
             owned = owned_snapshot(release)
             atomic_json(release / "owned-files.json", owned, 0o644)
+            from .assembly import record_inputs
+
+            # What the followers need to build this same release themselves (#935).
+            record_inputs(
+                service,
+                release,
+                artifacts=list(artifacts),
+                app_ids=list(app_ids),
+                base_generation=inventory["generation"],
+            )
             components = [
                 {
                     "component_id": "django-skeleton",

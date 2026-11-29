@@ -211,7 +211,15 @@ class DeploymentService:
             result["agent"]["manual_update"] = selfupdate.manual_update(self.config, self.store.root)
         return result
 
-    def upload(self, data: bytes) -> JSON:
+    def upload(self, data: bytes, *, origin: JSON | None = None) -> JSON:
+        """Verify and keep a package; on the primary of a cluster, also record where it came from (#935)."""
+        result = self._upload(data)
+        from .assembly import record_upload
+
+        record_upload(self, data, result, origin)
+        return result
+
+    def _upload(self, data: bytes) -> JSON:
         maximum = self.config.get("max_upload_bytes", 128 * 1024 * 1024)
         if not isinstance(data, bytes) or not data or len(data) > maximum:
             raise AgentError("invalid_upload_size", 413)

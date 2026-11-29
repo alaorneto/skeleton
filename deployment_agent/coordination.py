@@ -106,9 +106,18 @@ DDL = (
     " epoch bigint NOT NULL, created_at timestamptz NOT NULL DEFAULT now())",
     "ALTER TABLE skeleton_deploy.node ADD COLUMN IF NOT EXISTS services jsonb NOT NULL DEFAULT '{}'",
     "ALTER TABLE skeleton_deploy.rollout ADD COLUMN IF NOT EXISTS inputs jsonb",
+    # #935: what another node needs to build a release, and the platform page's sources (no tokens).
+    "CREATE TABLE IF NOT EXISTS skeleton_deploy.release_inputs ("
+    " release text PRIMARY KEY, inputs jsonb NOT NULL, epoch bigint NOT NULL,"
+    " created_at timestamptz NOT NULL DEFAULT now())",
+    "CREATE TABLE IF NOT EXISTS skeleton_deploy.source ("
+    " id text PRIMARY KEY, github text NOT NULL DEFAULT '', url text NOT NULL DEFAULT '',"
+    " publisher text NOT NULL, channels jsonb NOT NULL DEFAULT '[]', private boolean NOT NULL DEFAULT false,"
+    " epoch bigint NOT NULL)",
     "REVOKE ALL ON ALL TABLES IN SCHEMA skeleton_deploy FROM PUBLIC",
     'GRANT SELECT ON skeleton_deploy."primary", skeleton_deploy.schema_version, skeleton_deploy.rollout,'
-    " skeleton_deploy.agent_target, skeleton_deploy.artifact TO skeleton_agent",
+    " skeleton_deploy.agent_target, skeleton_deploy.artifact, skeleton_deploy.release_inputs,"
+    " skeleton_deploy.source TO skeleton_agent",
     "GRANT SELECT, INSERT, UPDATE ON skeleton_deploy.node TO skeleton_agent",
     # A follower inserts its requests and closes one it gave up on (state 'done', 504).
     "GRANT SELECT, INSERT, UPDATE ON skeleton_deploy.request TO skeleton_agent",
@@ -457,6 +466,76 @@ class Coordinator:
                 (operation_id, self.epoch),
             )
             return {node_id: phase for node_id, phase in rows}
+
+    # ------------------------------------------------------------------ packages and releases (#935)
+
+    def record_artifact(self, value: str, kind: str, origin: JSON, size: int) -> None:
+        """Where a package comes from (never a token, key or path), fenced by the primary's epoch."""
+        import json
+
+        with self._lock:
+            self.assert_primary()
+            self.primary_execute(
+                "INSERT INTO skeleton_deploy.artifact (digest, kind, origin, size, epoch) VALUES (%s, %s, %s, %s, %s)"
+                " ON CONFLICT (digest) DO UPDATE SET kind = excluded.kind, origin = excluded.origin,"
+                " size = excluded.size, epoch = excluded.epoch",
+                (value, kind, json.dumps(origin), size, self.epoch),
+            )
+
+    def artifact(self, value: str) -> JSON | None:
+        row = self.query_one("SELECT kind, origin, size FROM skeleton_deploy.artifact WHERE digest = %s", (value,))
+        return None if row is None else {"kind": row[0], "origin": row[1], "size": int(row[2])}
+
+    def record_release_inputs(self, release: str, inputs: JSON) -> None:
+        import json
+
+        with self._lock:
+            self.assert_primary()
+            self.primary_execute(
+                "INSERT INTO skeleton_deploy.release_inputs (release, inputs, epoch) VALUES (%s, %s, %s)"
+                " ON CONFLICT (release) DO UPDATE SET inputs = excluded.inputs, epoch = excluded.epoch",
+                (Path(release).name, json.dumps(inputs), self.epoch),
+            )
+
+    def release_inputs(self, release: str) -> JSON | None:
+        row = self.query_one(
+            "SELECT inputs FROM skeleton_deploy.release_inputs WHERE release = %s", (Path(release).name,)
+        )
+        return None if row is None else row[0]
+
+    def set_sources(self, sources: list[JSON]) -> None:
+        """Mirror the platform page's sources for the other nodes: ids, repositories, publishers only."""
+        import json
+
+        with self._lock:
+            self.assert_primary()
+            ids = [source["id"] for source in sources]
+            self.primary_execute("DELETE FROM skeleton_deploy.source WHERE NOT (id = ANY(%s))", (ids,))
+            for source in sources:
+                self.primary_execute(
+                    "INSERT INTO skeleton_deploy.source (id, github, url, publisher, channels, private, epoch)"
+                    " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO UPDATE SET github = excluded.github,"
+                    " url = excluded.url, publisher = excluded.publisher, channels = excluded.channels,"
+                    " private = excluded.private, epoch = excluded.epoch",
+                    (
+                        source["id"],
+                        source["github"],
+                        source["url"],
+                        source["publisher"],
+                        json.dumps(source["channels"]),
+                        source["private"],
+                        self.epoch,
+                    ),
+                )
+
+    def sources(self) -> list[JSON]:
+        rows = self.query_all(
+            "SELECT id, github, url, publisher, channels, private FROM skeleton_deploy.source ORDER BY id"
+        )
+        return [
+            {"id": row[0], "github": row[1], "url": row[2], "publisher": row[3], "channels": row[4], "private": row[5]}
+            for row in rows
+        ]
 
     def agent_target(self) -> JSON | None:
         row = self.query_one("SELECT version, release, epoch FROM skeleton_deploy.agent_target WHERE id = 1")
