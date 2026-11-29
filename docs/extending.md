@@ -598,6 +598,8 @@ Quando o núcleo publica uma nova `guard_version` (como a versão `2`, que torna
 
 O comando nunca altera migrations existentes nem cria arquivos vazios. Ele recusa escrever se houver mais de uma folha, se ainda não existir migration para o modelo, se as colunas do modelo histórico divergirem do modelo atual (rode `makemigrations` antes) ou se o alvo for uma app do núcleo. Revise o arquivo gerado — especialmente a lista `sensitive` — antes de commitar.
 
+**Migrations numa transação só.** O agente de deployment aplica todas as migrations pendentes de uma atualização numa única transação quando pode ([migrations numa transação](deployment.md#migrations-numa-transação-1000)): se uma falhar, nenhuma fica gravada e a versão anterior volta sem restaurar backup. Uma migration com `atomic = False` (por exemplo, para `CREATE INDEX CONCURRENTLY` ou `AddIndexConcurrently`) obriga a atualização inteira ao modo uma a uma, em que uma falha só se desfaz restaurando o backup; reserve-a para índices em tabelas grandes e publique-a, se possível, numa versão separada das demais mudanças de schema. Dentro da transação única, `SET LOCAL` de uma migration não passa para a seguinte (as variáveis `skeleton.*` do contexto voltam ao valor do início), e uma migration de dados não deve depender de efeitos de commit (por exemplo, de outra conexão enxergar as linhas que ela escreveu).
+
 Use o mesmo fluxo sempre que adicionar ou alterar colunas e relações auditáveis (a operação nova entra depois da alteração, sem substituir `CreateModel`), nunca consultando o catálogo editável nem importando o modelo atual dentro de migrations.
 
 ### Tabela global da app e comando do operador

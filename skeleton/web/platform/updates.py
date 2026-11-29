@@ -968,6 +968,8 @@ def plan_summary(plan, inventory):
         "backup": plan.get("backup_required", True) is not False,
         "migrations": len(migrations),
         "irreversible": irreversible,
+        "migration_mode": plan.get("migration_mode"),
+        "migration_mode_reason": plan.get("migration_mode_reason"),
         "recovery": RECOVERY_TEXT.get(recovery, recovery) if isinstance(recovery, str) else None,
         "dropped": [name for name in plan.get("dropped_dependencies") or () if isinstance(name, str)],
         "counts": {

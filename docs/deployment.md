@@ -1209,12 +1209,29 @@ Sem `--apply`, nada muda. O comando é recusado com marcador de manutenção ou 
 Uma atualização que falha antes de o tráfego voltar é revertida pelo próprio agente, sem comando do operador:
 
 - **Antes das migrations** (preflight, drenagem, backup): o agente religa a versão anterior como estava (`abort`), sem tocar no banco. A operação termina `cancelled`/`aborted`.
-- **Depois do início das migrations** (`migration_started` até o `committed`): o agente restaura o backup que fez antes de migrar, reinstala a infraestrutura de registros, confere o schema e religa a versão anterior (`restore`). A operação termina `restored`/`restored`.
+- **Na transação única das migrations** ([migrations numa transação](#migrations-numa-transação-1000)): a falha desfaz todas as migrations pendentes. O agente confirma pelo `probe` que `django_migrations` é a mesma aprovada no plano e religa a versão anterior sem restaurar o backup (`abort`). A operação termina `cancelled`/`aborted`. Na dúvida (o `probe` falha ou lê outra coisa), segue o caso abaixo.
+- **Depois do início das migrations** (`migration_started` até o `committed`, com migrations aplicadas uma a uma ou depois do `migrate`): o agente restaura o backup que fez antes de migrar, reinstala a infraestrutura de registros, confere o schema e religa a versão anterior (`restore`). A operação termina `restored`/`restored`.
 - **Agente interrompido** (container morto, reinício do servidor): na partida seguinte, `reconcile_interrupted` marca a operação `interrupted` e o daemon, já servindo o socket, faz o mesmo rollback a partir da etapa registrada no journal.
 
 Em todos os casos a operação guarda em `error` o motivo da falha original e em `rollback` o que foi feito (`abort` ou `restore`); o journal registra `auto_rollback_started`. Se o próprio rollback falhar, a manutenção continua, a etapa vira `auto_rollback_failed` com o motivo em `rollback_error`, e um único `recover <operação> abort|restore` repete o mesmo caminho, a partir do mesmo backup.
 
 Ficam com o operador, como antes: depois de `committed` ou de `traffic_release_started` (pode haver escritas novas); com backup externo (PITR, #683); num cluster, até as fases próprias de #1001; com `auto_rollback: false` no `agent.json`; ou quando a versão ativa já não é a de antes nem a de depois da operação (`operation_superseded`).
+
+#### Migrations numa transação (#1000)
+
+Quando todas as migrations pendentes podem rodar numa transação, o agente usa `manage.py migrate_atomic` em vez de `migrate`: o mesmo `migrate` do Django dentro de um único `transaction.atomic()`, em que cada migration vira um savepoint. Uma falha em qualquer uma delas, ou a morte do agente no meio, desfaz todas, inclusive as linhas de `django_migrations`, e o banco fica exatamente como o backup o deixou. Entre uma migration e a seguinte, o comando devolve o que o commit da transação própria de cada uma devolveria: as variáveis do contexto (`skeleton.system`, `skeleton.source`, `skeleton.tenant_id` e as demais) voltam ao valor do início, para o contexto de sistema de uma não valer na outra, e as constraints adiadas são conferidas (`SET CONSTRAINTS ALL IMMEDIATE`) e adiadas de novo, para um `ALTER TABLE` seguinte não esbarrar em "pending trigger events". A sessão que migra recebe `lock_timeout` de 60 s (`--lock-timeout`): um bloqueio que não sai em 60 s falha a execução inteira, sem nada gravado.
+
+O plano diz o modo em `migration_mode`, e a tela "O que muda" mostra a mesma informação:
+
+| `migration_mode` | `migration_mode_reason` | Quando |
+| --- | --- | --- |
+| `atomic` | — | Todas as pendentes são atômicas e cabem na tabela de travas. |
+| `one_by_one` | `non_atomic_migration` | Alguma pendente tem `atomic = False` (por exemplo, `CREATE INDEX CONCURRENTLY`, como `sk_audit.0005_audit_indexes`). |
+| `one_by_one` | `core_without_atomic_migrate` | O núcleo do release é anterior a 0.13.0 e não traz o comando. |
+| `one_by_one` | `lock_capacity` | A estimativa de travas (relações do schema mais 8 por operação) passa da metade da tabela de travas do PostgreSQL (`max_locks_per_transaction × (max_connections + max_prepared_transactions)`). Para usar a transação única, aumente `max_locks_per_transaction`. |
+| `none` | — | Nenhuma migration pendente. |
+
+No modo `one_by_one`, o `migrate` segue como sempre, uma transação por migration, e uma falha deixa o banco pela metade até o rollback restaurar o backup.
 
 Falha/crash sob manutenção mantém o marker; ao reiniciar `serve`, queued/running/commit interrompidos tornam-se `interrupted`. **Não remova o marker à mão para esconder divergência.** Pare o daemon, consulte `journal`, escolha a operação e execute num container avulso do serviço `agent`, pelo iniciador ([comandos do agente nos containers](#atualizar-o-agente-nos-containers-772)):
 
