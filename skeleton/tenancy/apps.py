@@ -9,6 +9,10 @@ class TenancyConfig(AppConfig):
     default_auto_field = "django.db.models.BigAutoField"
 
     def ready(self):
+        from .seams import register_common_seams
+
+        # Owner membership of SecuredRecord and the organization locale, read by skeleton.common (#976).
+        register_common_seams()
         from . import checks  # noqa: F401 - registers the organization site checks (#477)
         from .limit_notices import register_limit_notices
         from .member_notices import register_member_notices

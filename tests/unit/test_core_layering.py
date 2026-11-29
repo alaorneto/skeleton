@@ -13,13 +13,7 @@ SURFACES = {"web", "api"}
 UNRESTRICTED = {"web", "api", "setup", "conf", "contrib", "testing"}
 
 # (file, imported module): reason and the issue that removes it.
-KNOWN_EXCEPTIONS = {
-    # Each one needs a seam registered in ready(); removed by #976.
-    ("skeleton/common/models.py", "skeleton.tenancy.models"): "owner membership check (#976)",
-    ("skeleton/system/checks/service_api.py", "skeleton.service_api.contract"): "check E018 inspects the API (#976)",
-    ("skeleton/system/checks/service_api.py", "skeleton.service_api.registry"): "check E018 inspects the API (#976)",
-    ("skeleton/common/locale.py", "skeleton.tenancy.organization_settings"): "organization locale settings (#976)",
-}
+KNOWN_EXCEPTIONS: dict[tuple[str, str], str] = {}
 
 
 def _package(module):

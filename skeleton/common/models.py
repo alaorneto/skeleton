@@ -542,22 +542,11 @@ class SecuredRecord(OrganizationRecord):
     def clean(self) -> None:
         super().clean()
         if self.deleted_at is None and self.owner_id and self.organization_id:
-            from skeleton.tenancy.models import Membership
+            from .membership import owner_has_active_membership
 
-            using = self._state.db or "default"
-            if (
-                not Membership.all_objects.using(using)
-                .filter(
-                    organization_id=self.organization_id,
-                    user_id=self.owner_id,
-                    is_active=True,
-                    deleted_at__isnull=True,
-                    user__is_active=True,
-                    user__deleted_at__isnull=True,
-                    organization__is_active=True,
-                    organization__deleted_at__isnull=True,
-                )
-                .exists()
+            # Registered by skeleton.tenancy (#976); without it this raises, never accepts the owner.
+            if not owner_has_active_membership(
+                using=self._state.db or "default", organization_id=self.organization_id, user_id=self.owner_id
             ):
                 raise ValidationError({"owner": gettext("O responsável precisa ter vínculo ativo na organização.")})
 
