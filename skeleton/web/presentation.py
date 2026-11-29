@@ -250,14 +250,13 @@ def _picker_url(spec, name, instance, operation):
 
 
 def _accessible(bound):
-    identifiers = []
-    if bound.help_text:
-        identifiers.append(bound.auto_id + "_helptext")
+    # With an error, the message takes the place of the help below the field (#944), so the
+    # control points only at what is on the page.
     if bound.errors:
-        identifiers.append(bound.auto_id + "_error")
         bound.field.widget.attrs["aria-invalid"] = "true"
-    if identifiers:
-        bound.field.widget.attrs["aria-describedby"] = " ".join(identifiers)
+        bound.field.widget.attrs["aria-describedby"] = bound.auto_id + "_error"
+    elif bound.help_text:
+        bound.field.widget.attrs["aria-describedby"] = bound.auto_id + "_helptext"
 
 
 def resolve_field_span(col_span, columns, *, wide=False):

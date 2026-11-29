@@ -450,7 +450,7 @@ def _choices_field(label: Any) -> forms.MultipleChoiceField:
     return forms.MultipleChoiceField(label=label, required=False, widget=SearchSelectMultiple)
 
 
-SHARING_SECTIONS = (
+SHARING_SECTIONS: tuple[tuple[Any, tuple[Any, ...]], ...] = (
     (gettext_lazy("Escrevem e leem"), ("writer_groups", "writer_users")),
     (gettext_lazy("Só leem"), ("reader_groups", "reader_users")),
 )
@@ -459,7 +459,7 @@ SHARING_SECTIONS = (
 class SharingForm(forms.Form):
     """Groups and people that read or write a shared calendar: one level for each of them."""
 
-    sections = SHARING_SECTIONS
+    sections: tuple[tuple[Any, tuple[Any, ...]], ...] = SHARING_SECTIONS
 
     writer_groups = _choices_field(gettext_lazy("Grupos"))
     writer_users = _choices_field(gettext_lazy("Pessoas"))
