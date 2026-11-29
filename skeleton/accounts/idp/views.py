@@ -25,7 +25,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
-from django.http import Http404, HttpResponse, HttpResponseBadRequest, JsonResponse
+from django.http import Http404, HttpRequest, HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils.translation import gettext
@@ -75,7 +75,7 @@ def _authorization_refused(request: Any, native: Any, description: str) -> HttpR
 
 @csrf_exempt
 @never_cache
-def authorize(request):
+def authorize(request: HttpRequest) -> HttpResponse:
     from allauth.idp.oidc import views as idp
 
     _enabled()
@@ -107,7 +107,7 @@ def authorize(request):
 
 @csrf_exempt
 @require_POST
-def token(request):
+def token(request: HttpRequest) -> HttpResponse:
     from allauth.idp.oidc import views as idp
     from allauth.idp.oidc.internal.oauthlib import authorization_codes
     from allauth.idp.oidc.models import Token
@@ -163,7 +163,7 @@ def token(request):
 
 @csrf_exempt
 @require_POST
-def revoke(request):
+def revoke(request: HttpRequest) -> HttpResponse:
     from allauth.idp.oidc import views as idp
     from allauth.idp.oidc.models import Token
 
@@ -181,7 +181,7 @@ def revoke(request):
 
 
 @csrf_exempt
-def userinfo(request):
+def userinfo(request: HttpRequest) -> HttpResponse:
     from allauth.idp.oidc import views as idp
     from allauth.idp.oidc.models import Token
 
@@ -196,28 +196,28 @@ def userinfo(request):
     return idp.user_info(request)
 
 
-def configuration(request):
+def configuration(request: HttpRequest) -> HttpResponse:
     from allauth.idp.oidc import views as idp
 
     _enabled()
     return idp.configuration(request)
 
 
-def jwks(request):
+def jwks(request: HttpRequest) -> HttpResponse:
     from allauth.idp.oidc import views as idp
 
     _enabled()
     return idp.jwks(request)
 
 
-def logout(request):
+def logout(request: HttpRequest) -> HttpResponse:
     from allauth.idp.oidc import views as idp
 
     _enabled()
     return idp.logout(request)
 
 
-def not_offered(request):
+def not_offered(request: HttpRequest) -> HttpResponse:
     """The device authorization grant is not offered to native clients (#603)."""
     raise Http404
 
@@ -228,8 +228,8 @@ def not_offered(request):
 @login_required
 @never_cache
 @require_http_methods(["GET"])
-def connected_devices(request):
-    if request.user.account_type != "human":
+def connected_devices(request: HttpRequest) -> HttpResponse:
+    if getattr(request.user, "account_type", None) != "human":  # login_required: a signed-in User
         raise Http404
     devices = clients.connected_devices(request.user)
     for device in devices:
@@ -240,14 +240,14 @@ def connected_devices(request):
 @login_required
 @never_cache
 @require_http_methods(["GET", "POST"])
-def connected_device_revoke(request, grant):
+def connected_device_revoke(request: HttpRequest, grant: Any) -> HttpResponse:
     """GET confirms, POST disconnects one of the person's devices (#769): it cannot be undone here."""
     from django.contrib import messages
 
     if request.method == "GET":
         from skeleton.accounts.views import confirmation_page
 
-        if request.user.account_type != "human":
+        if getattr(request.user, "account_type", None) != "human":  # login_required: a signed-in User
             raise Http404
         device = next((item for item in clients.connected_devices(request.user) if item["grant"] == grant), None)
         if device is None:

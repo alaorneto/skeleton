@@ -35,8 +35,7 @@ from django.core.exceptions import PermissionDenied
 from django.db import connections
 from django.db.models.query import QuerySet
 
-from skeleton.common.exceptions import ApplicationUnavailable
-from skeleton.service_api.errors import Forbidden, Unavailable
+from skeleton.common.exceptions import ApplicationUnavailable, ServiceRefusal
 
 from .context import InvalidContext, in_context, request_context, tenant_context
 
@@ -177,7 +176,7 @@ def for_each_organization(
 
                         require_application_enabled(app_label)
                     value = _materialized(fn(listed_id))
-        except (PermissionDenied, ApplicationUnavailable, Forbidden, Unavailable):
+        except (PermissionDenied, ApplicationUnavailable, ServiceRefusal):
             continue  # Membership inactive since the listing, MFA pending, app off, or access denied here.
         results.append(OrganizationResult(listed_id, name, value))
     return results
@@ -237,7 +236,7 @@ def for_each_external_organization(
                     with connections[using].cursor() as cursor:
                         cursor.execute("SET TRANSACTION READ ONLY")
                 value = _materialized(fn(organization_id))
-        except (PermissionDenied, ApplicationUnavailable, Forbidden, Unavailable):
+        except (PermissionDenied, ApplicationUnavailable, ServiceRefusal):
             continue
         results.append(OrganizationResult(organization_id, name, value))
     return results

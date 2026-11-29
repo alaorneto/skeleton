@@ -98,6 +98,8 @@ def test_update_cluster_aborts_primary_when_followers_do_not_converge(tmp_path, 
     coord = SimpleNamespace(
         settings=SimpleNamespace(node_id="node-a"),
         problem=None,
+        is_primary=True,
+        artifact=lambda value: {"kind": "release", "origin": {"type": "blob"}, "size": 1},  # Recorded (#936).
         set_agent_target=lambda v, d: None,
         nodes=lambda: [
             {"node_id": "node-a", "alive": True, "agent_version": "0.10.0"},

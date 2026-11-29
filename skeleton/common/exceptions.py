@@ -69,3 +69,11 @@ class QuotaLimitExceeded(ValidationError):
 
 class ApplicationUnavailable(PermissionDenied):
     """The platform withdrew the app from this organization; surfaces answer 404, not 403."""
+
+
+class ServiceRefusal(Exception):  # noqa: N818 - a marker base, not an error of its own
+    """A service of the service API refused the call (``Forbidden`` or ``Unavailable``, #927).
+
+    The common base lets the kernel (``skeleton.tenancy.aggregate``) skip an organization whose
+    service denied it without importing ``skeleton.service_api``.
+    """

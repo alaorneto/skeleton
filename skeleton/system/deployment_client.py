@@ -2,6 +2,7 @@
 
 import http.client
 import json
+import re
 import socket
 from pathlib import Path
 from uuid import UUID
@@ -24,7 +25,14 @@ def _bounded_text(value, maximum=200):
 
 
 _NODE_FIELDS = ("node_id", "role", "release", "generation", "phase", "heartbeat_age_s", "agent_version", "alive")
+# A closed code and the 64-hex digest of the agent target it refers to (#937); anything else is dropped.
+PROBLEM_CODE = re.compile(r"[a-z0-9_]{1,64}")
+DIGEST = re.compile(r"[0-9a-f]{64}")
 _PRIMARY_FIELDS = ("node_id", "epoch", "renewed_age_s")
+# The services of a node and their states (#933, #939): any other key or state is dropped.
+SERVICE_NAMES = ("web", "worker", "scheduler")
+SERVICE_STATES = frozenset({"running", "stopped", "waiting", "failed"})
+RELEASE_NAME = re.compile(r"[A-Za-z0-9._-]{1,120}")
 
 
 def _closed(raw, fields):
@@ -45,7 +53,7 @@ def sanitize_cluster(raw):
         return {"mode": "single"}
     primary = raw.get("primary")
     nodes = raw.get("nodes") if isinstance(raw.get("nodes"), list) else []
-    clean_nodes = [_closed(node, _NODE_FIELDS) for node in nodes[:64] if isinstance(node, dict)]
+    clean_nodes = [_node(node) for node in nodes[:64] if isinstance(node, dict)]
     versions = {node.get("agent_version") for node in clean_nodes if node.get("alive") and node.get("agent_version")}
     return {
         "mode": "cluster",
@@ -55,7 +63,42 @@ def sanitize_cluster(raw):
         "primary": _closed(primary, _PRIMARY_FIELDS) if isinstance(primary, dict) else None,
         "nodes": clean_nodes,
         "problem": raw.get("problem") if _bounded_text(raw.get("problem"), 100) else None,
+        "agent_target": _target(raw.get("agent_target")),
     }
+
+
+def _node(raw):
+    node = _closed(raw, _NODE_FIELDS)
+    if not isinstance(node.get("heartbeat_age_s"), int | float) or isinstance(node.get("heartbeat_age_s"), bool):
+        node.pop("heartbeat_age_s", None)
+    problem, target = raw.get("problem"), raw.get("problem_target")
+    if isinstance(problem, str) and PROBLEM_CODE.fullmatch(problem):
+        node["problem"] = problem
+        if isinstance(target, str) and DIGEST.fullmatch(target):
+            node["problem_target"] = target  # The agent target the problem refers to (#937).
+    node["services"] = sanitize_services(raw.get("services"))
+    return node
+
+
+def sanitize_services(raw):
+    """``{service: {"state", "release"}}`` of web, worker and scheduler only, states of a closed set."""
+    result = {}
+    for name in SERVICE_NAMES:
+        item = raw.get(name) if isinstance(raw, dict) else None
+        if isinstance(item, dict) and item.get("state") in SERVICE_STATES:
+            release = item.get("release")
+            result[name] = {
+                "state": item["state"],
+                "release": release if isinstance(release, str) and RELEASE_NAME.fullmatch(release) else "",
+            }
+    return result
+
+
+def _target(raw):
+    if not isinstance(raw, dict) or not isinstance(raw.get("release"), str) or not DIGEST.fullmatch(raw["release"]):
+        return None
+    version = raw.get("version")
+    return {"release": raw["release"], "version": version if _bounded_text(version, 64) else ""}
 
 
 def sanitize_details(raw):

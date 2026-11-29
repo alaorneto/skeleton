@@ -57,7 +57,7 @@ def write_setting(base_dir: Path, key: str, raw: str, *, source: str) -> Setting
 
 
 def _quoted(name: str, value: str) -> str:
-    """``NAME="value"`` read the same by Compose ``env_file`` and systemd ``EnvironmentFile``."""
+    """``NAME="value"`` read the same by Compose ``env_file`` and by the shell."""
     if any(mark in value for mark in ("\n", "\r", "\x00")):
         raise ValueError(f"export_value_multiline: {name} tem quebra de linha e não cabe num arquivo de ambiente.")
     escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$")

@@ -127,7 +127,6 @@ plugins = ["mypy_django_plugin.main", "mypy_drf_plugin.main"]
 # Adoção gradual: estes módulos são checados em modo estrito; os demais são
 # importados em silêncio até ganharem anotações próprias.
 files = [
-    "skeleton/tenancy/context.py",
     "skeleton/common/context.py",
     "skeleton/access/policies.py",
     "skeleton/common/models.py",
@@ -142,7 +141,6 @@ files = [
     # #618: the block pages, their editor, the organization pages and the dashboard widgets.
     "skeleton/common/page_blocks.py",
     "skeleton/web/page_editor.py",
-    "skeleton/tenancy/pages.py",
     "skeleton/system/dashboard_widgets.py",
     # #824/#825: the closed Markdown dialect and the widget of formatted text.
     "skeleton/common/markdown.py",
@@ -181,6 +179,11 @@ files = [
     "skeleton/accounts/adapters.py",
     "skeleton/contrib/calendar",
     "skeleton/contrib/ledger",
+    # #930: the audit, the tenancy and the identity provider and directory adapters.
+    "skeleton/audit",
+    "skeleton/tenancy",
+    "skeleton/accounts/idp",
+    "skeleton/accounts/ldap",
 ]
 # The deployment agent is POSIX only (fcntl, O_DIRECTORY): checking for Linux everywhere makes a
 # local run on Windows see what the typecheck job sees (#347).
@@ -226,15 +229,31 @@ module = [
     "skeleton.accounts.adapters",
     "skeleton.contrib.calendar.*",
     "skeleton.contrib.ledger.*",
+    # #930: tenancy stays at check_untyped_defs (84 functions to annotate) until it is split.
+    "skeleton.audit.*",
+    "skeleton.accounts.idp.*",
+    "skeleton.accounts.ldap.*",
 ]
 disallow_untyped_defs = true
 disallow_incomplete_defs = true
 disallow_any_generics = true
 
+# Migrations are generated code: the strict packages above check them without the annotations.
+[[tool.mypy.overrides]]
+module = ["skeleton.audit.migrations.*", "skeleton.accounts.migrations.*"]
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+disallow_any_generics = false
+
 # The release probe of the agent loads the app registry: the Django plugin then reports the
 # untyped allauth models against it (#347).
 [[tool.mypy.overrides]]
 module = ["deployment_agent.probe"]
+disable_error_code = ["import-untyped"]
+
+# ldap3 ships no inline types and its typeshed stubs are not a dependency: Any in the adapter (#930).
+[[tool.mypy.overrides]]
+module = ["skeleton.accounts.ldap.client"]
 disable_error_code = ["import-untyped"]
 
 # django-allauth publishes no stubs: its objects are Any (#348).

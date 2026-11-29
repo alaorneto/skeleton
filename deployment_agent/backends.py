@@ -12,8 +12,6 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, unquote, urlsplit
 from uuid import uuid4
 
-from packaging.markers import default_environment
-
 from .config import read_environment
 from .restore_sql import write_script
 from .storage import (
@@ -214,16 +212,33 @@ class Backend:
             "HOME": self.config["storage_root"],
         }
 
+    # The lifecycle of the application services (#932): always the control volume of #651, never a
+    # command line from the configuration. The same error codes as the former fixed hooks.
+    SERVICES = {
+        "drain": ("stop", ("web",)),
+        "stop": ("stop", ("web",)),
+        "restart": ("restart", ("web",)),
+        "worker_stop": ("stop", ("worker", "scheduler")),
+        "worker_restart": ("restart", ("worker", "scheduler")),
+    }
+
     def hook(self, name: str, release: StrPath, operation: str | None = None) -> None:
-        replacements = {
-            "{release}": str(release),
-            "{active}": self.config["active_link"],
-            "{operation}": str(operation or ""),
-        }
-        arguments = self.config["commands"][name]
-        for old, new in replacements.items():
-            arguments = [argument.replace(old, new) for argument in arguments]
-        self.run(arguments, code=f"{name}_failed")
+        from .control import ControlError, request_and_wait
+
+        action, services = self.SERVICES[name]
+        control = self.config["service_control"]
+        try:
+            request_and_wait(
+                Path(control["control_root"]),
+                Path(control["state_root"]),
+                list(services),
+                action,
+                timeout=float(control.get("timeout", self.config.get("command_timeout", 1800))),
+                release=str(release) if action == "restart" else "",
+                operation=str(operation or ""),
+            )
+        except ControlError:
+            raise AgentError(f"{name}_failed") from None
 
     def prepare(self, release: Path) -> None:
         self.run([self.config.get("python", sys.executable), "-m", "venv", release / ".venv"], code="venv_failed")
@@ -321,18 +336,12 @@ class Backend:
         finally:
             os.close(descriptor)
 
-    def has_worker_hooks(self) -> bool:
-        commands = self.config["commands"]
-        return "worker_stop" in commands and "worker_restart" in commands
-
     def stop_workers(self, release: StrPath, operation: str) -> None:
         """Stop the job workers and schedulers (#40): SIGTERM lets the current job finish."""
-        if self.has_worker_hooks():
-            self.hook("worker_stop", release, operation)
+        self.hook("worker_stop", release, operation)
 
     def start_workers(self, release: StrPath, operation: str) -> None:
-        if self.has_worker_hooks():
-            self.hook("worker_restart", release, operation)
+        self.hook("worker_restart", release, operation)
 
     def start(self, release: StrPath, operation: str) -> None:
         self.hook("restart", release, operation)
@@ -553,224 +562,6 @@ class Backend:
                 atomic_bytes(target, source.read_bytes(), source.stat().st_mode & 0o777)
 
 
-class ComposeBackend(Backend):
-    def preflight(self, release: StrPath) -> None:
-        super().preflight(release)
-        docker = Path(self.config.get("docker", "/usr/bin/docker"))
-        if not docker.is_file() or not os.access(docker, os.X_OK):
-            raise AgentError("docker_unavailable", 409)
-
-    def image(self, release: StrPath) -> str:
-        return f"{self.config['compose'].get('image_repository', 'skeleton-managed')}:{Path(release).name}"
-
-    def base_arguments(self) -> list[StrPath]:
-        compose = self.config["compose"]
-        return [
-            self.config.get("docker", "/usr/bin/docker"),
-            "compose",
-            "--project-name",
-            compose["project"],
-            "--env-file",
-            compose["env_file"],
-            "--file",
-            compose["file"],
-        ]
-
-    @contextmanager
-    def composed(self, release: StrPath, profile: str = "runtime") -> Iterator[list[StrPath]]:
-        """Compose arguments with a private override that exists only while the command runs (#245).
-
-        The override holds the whole environment of the profile, the owner credential included for
-        ``migration``: it is written 0600 under a unique name and removed afterwards, even on failure.
-        """
-        path = self.override(release, profile)
-        try:
-            yield [*self.base_arguments(), "--file", path]
-        finally:
-            Path(path).unlink(missing_ok=True)
-
-    def remove_stale_overrides(self) -> int:
-        """Overrides left by a run that ended abruptly; the daemon removes them when it starts."""
-        removed = 0
-        for path in self.store.root.glob("compose-*.json"):
-            if path.is_file() and not path.is_symlink():
-                path.unlink(missing_ok=True)
-                removed += 1
-        return removed
-
-    def override(self, release: StrPath, profile: str) -> Path:
-        compose = self.config["compose"]
-        release = Path(release)
-        path = self.store.root / f"compose-{release.name}-{profile}-{uuid4()}.json"
-        env: dict[str, Any] = self.config.environment("runtime" if profile == "export" else profile, release)
-        service = compose["migrator_service"] if profile == "migration" else compose["web_service"]
-        # Compose merges environment mappings. Explicitly unset every inherited key
-        # before applying the selected private profile, including env_file entries.
-        rendered = json.loads(
-            self.capture([*self.base_arguments(), "config", "--format", "json"], code="compose_configuration_failed")
-        )
-        inherited = rendered["services"][service].get("environment", {})
-        env = {**{key: None for key in inherited}, **env}
-        env["PATH"] = "/opt/venv/bin:/usr/local/bin:/usr/bin:/bin"
-        volumes = [{"type": "bind", "source": str(release), "target": str(release), "read_only": profile != "build"}]
-        marker_parent = str(Path(self.config["maintenance_marker"]).parent)
-        volumes.append({"type": "bind", "source": marker_parent, "target": marker_parent, "read_only": True})
-        if profile in ("migration", "export"):
-            probe = self.store.root / "probe"
-            probe.mkdir(exist_ok=True, mode=0o700)
-            volumes.append({"type": "bind", "source": str(probe), "target": str(probe), "read_only": False})
-        if profile == "migration":
-            operations = self.store.root / "operations"
-            volumes.append({"type": "bind", "source": str(operations), "target": str(operations), "read_only": True})
-        specification = {
-            "image": self.image(release),
-            "working_dir": str(release),
-            "environment": env,
-            "volumes": volumes,
-            "read_only": profile != "build",
-            "user": str(compose.get("runtime_uid", 10001)),
-        }
-        if profile in ("migration", "export", "build"):
-            specification["entrypoint"] = []
-            specification["user"] = str(compose.get("migration_uid", os.getuid()))
-        services = {service: specification}
-        if profile == "runtime":
-            # Workers run the web image and environment of the same release; their command stays.
-            for worker in self.worker_services():
-                services[worker] = dict(specification)
-        atomic_json(path, {"services": services})
-        return path
-
-    def worker_services(self) -> list[str]:
-        return list(self.config["compose"].get("worker_services", []))
-
-    def build_image(self, release: StrPath) -> None:
-        self.run(
-            [
-                self.config.get("docker", "/usr/bin/docker"),
-                "build",
-                "--network=none",
-                "--build-arg",
-                f"RELEASE_BASE={self.config['compose']['base_image']}",
-                "--file",
-                self.config["compose"]["dockerfile"],
-                "--tag",
-                self.image(release),
-                release,
-            ],
-            code="image_build_failed",
-        )
-
-    def prepare(self, release: Path) -> None:
-        # Preview executes the same environment that will run the final Compose migrator/web.
-        self.build_image(release)
-        actual = json.loads(
-            self.capture(
-                [
-                    self.config.get("docker", "/usr/bin/docker"),
-                    "run",
-                    "--rm",
-                    "--network=none",
-                    "--entrypoint",
-                    "/opt/venv/bin/python",
-                    self.image(release),
-                    "-c",
-                    "import json; from packaging.markers import default_environment; print(json.dumps(default_environment()))",
-                ],
-                code="image_environment_failed",
-            )
-        )
-        expected = self.target_environment()
-        if any(
-            actual[key] != expected[key]
-            for key in ("python_full_version", "platform_machine", "implementation_name", "sys_platform")
-        ):
-            raise AgentError("image_target_environment_mismatch", 409)
-
-    def python(
-        self, release: StrPath, arguments: Sequence[StrPath], profile: str, *, code: str = "release_command_failed"
-    ) -> None:
-        compose = self.config["compose"]
-        service = compose["migrator_service"] if profile == "migration" else compose["web_service"]
-        # No secrets on argv. The private generated override contains profile-specific environment.
-        with self.composed(release, profile) as base:
-            self.run(
-                [*base, "run", "--rm", "--no-deps", "--entrypoint", "/opt/venv/bin/python", service, *arguments],
-                code=code,
-            )
-
-    def probe(self, release: StrPath) -> Any:
-        temporary = self.store.root / "probe"
-        temporary.mkdir(exist_ok=True, mode=0o700)
-        script = temporary / "probe.py"
-        atomic_bytes(script, Path(__file__).with_name("probe.py").read_bytes())
-        path = temporary / f"{uuid4()}.json"
-        try:
-            self.python(release, [script, path], "migration", code="migration_graph_failed")
-            return load_json(path)
-        finally:
-            path.unlink(missing_ok=True)
-
-    def target_environment(self) -> Any:
-        supplied = self.config["compose"].get("target_environment")
-        if not isinstance(supplied, dict) or not all(
-            key in supplied for key in ("python_full_version", "python_version", "platform_machine", "sys_platform")
-        ):
-            raise AgentError("compose_target_environment_required")
-        return {**default_environment(), **supplied}
-
-    def export_schema(self, release: StrPath, app_label: str, destination: StrPath, profile: str = "export") -> None:
-        return super().export_schema(release, app_label, destination, profile=profile)
-
-    def start(self, release: StrPath, operation: str) -> None:
-        with self.composed(release) as base:
-            rendered = json.loads(
-                self.capture([*base, "config", "--format", "json"], code="compose_configuration_failed")
-            )
-            for service in (self.config["compose"]["web_service"], *self.worker_services()):
-                environment = rendered["services"][service].get("environment", {})
-                if environment.get("MIGRATION_DATABASE_URL"):
-                    raise AgentError("migration_secret_in_runtime", 409)
-            self.run(
-                [
-                    *base,
-                    "up",
-                    "--detach",
-                    "--no-deps",
-                    "--no-build",
-                    "--force-recreate",
-                    self.config["compose"]["web_service"],
-                ],
-                code="compose_restart_failed",
-            )
-        self.hook("restart", release, operation)
-        self.start_workers(release, operation)
-
-    def stop_workers(self, release: StrPath, operation: str) -> None:
-        if self.worker_services():
-            with self.composed(release) as base:
-                self.run([*base, "stop", *self.worker_services()], code="compose_worker_stop_failed")
-        super().stop_workers(release, operation)
-
-    def start_workers(self, release: StrPath, operation: str) -> None:
-        if self.worker_services():
-            with self.composed(release) as base:
-                self.run(
-                    [*base, "up", "--detach", "--no-deps", "--no-build", "--force-recreate", *self.worker_services()],
-                    code="compose_worker_restart_failed",
-                )
-        super().start_workers(release, operation)
-
-    def drain(self, release: StrPath, operation: str) -> None:
-        self.hook("drain", release, operation)
-        self.stop(release, operation)
-
-    def stop(self, release: StrPath, operation: str) -> None:
-        with self.composed(release) as base:
-            self.run([*base, "stop", self.config["compose"]["web_service"]], code="compose_stop_failed")
-        self.hook("stop", release, operation)
-        self.stop_workers(release, operation)
-
-
 def backend_for(config: "Config", store: "Store") -> "Backend":
-    return ComposeBackend(config, store) if config["backend"] == "compose" else Backend(config, store)
+    """The only backend (#932): a virtualenv per release under ``releases_root`` in the agent container."""
+    return Backend(config, store)

@@ -3,224 +3,66 @@
 Every step after the token requires the signed setup session. Values go to the instance
 SQLite through the catalog (secrets encrypted); the owner credential of the schema step only
 exists while that request runs. ``/setup/`` answers 404 once the setup is complete.
+
+The steps, the progress and the stored state live in ``steps``; the proofs that a service
+answers before a step saves it, and the translation of their failures, in ``probes`` (#929).
+Both are imported here by name, so ``views.<name>`` keeps resolving for the URLs and tests.
 """
 
 from __future__ import annotations
 
 import logging
 import secrets
-from dataclasses import dataclass
-from functools import wraps
 
 from cryptography.fernet import Fernet
 from django.conf import settings
 from django.contrib import messages
 from django.core.cache import cache
-from django.http import Http404
 from django.http.request import split_domain_port
 from django.shortcuts import redirect, render
-from django.utils.translation import gettext, gettext_lazy
+from django.utils.translation import gettext
 from django.views.decorators.http import require_http_methods
 
 from skeleton.common.logging import security_event
-from skeleton.instance import crypto
-from skeleton.instance.writer import open_store, write_setting
-from skeleton.system.checks.encryption import KEYRINGS as _ENCRYPTION_KEYRINGS
+from skeleton.instance.writer import write_setting
 
 from . import database, forms, restart, tokens
 from .mode import COMPLETED, PRODUCTION_SETTINGS
-
-
-@dataclass(frozen=True)
-class Step:
-    """One setup step: ``summary`` is its line on the overview, ``intro`` the paragraph atop it (#463)."""
-
-    name: str
-    label: str
-    summary: str
-    intro: str
-    required: bool = True
-
-
-@dataclass(frozen=True)
-class Progress:
-    """A step as the templates show it: position, state and texts."""
-
-    name: str
-    label: str
-    summary: str
-    required: bool
-    done: bool
-    number: int
-    skipped: bool = False
-
-
-STEPS = (
-    Step(
-        "instance",
-        gettext_lazy("Instância"),
-        gettext_lazy("Endereço pelo qual o sistema é acessado."),
-        gettext_lazy(
-            "Diga por qual endereço as pessoas vão acessar o sistema. As chaves secretas internas são geradas"
-            " sozinhas nesta etapa e nunca são exibidas."
-        ),
-    ),
-    Step(
-        "database",
-        gettext_lazy("Banco de dados"),
-        gettext_lazy("Conexão com o PostgreSQL usada no dia a dia."),
-        gettext_lazy(
-            "Informe como o sistema se conecta ao PostgreSQL no dia a dia. Use a role de aplicação"
-            " (skeleton_runtime): ela não pode ser superusuário nem dona das tabelas. O banco precisa ter sido"
-            " preparado antes com deploy/postgres/bootstrap.sql."
-        ),
-    ),
-    Step(
-        "schema",
-        gettext_lazy("Tabelas do banco"),
-        gettext_lazy("Cria as tabelas, com a credencial dona do schema."),
-        gettext_lazy(
-            "Agora o setup cria as tabelas. Para isso ele precisa, só nesta tela, da role dona do schema"
-            " (skeleton_owner). A senha é usada nesta requisição e não é gravada, não vai para o log nem para a"
-            " sessão. Pode levar alguns minutos: não feche nem recarregue a página. Se a página expirar, é seguro"
-            " enviar de novo."
-        ),
-    ),
-    Step(
-        "email",
-        gettext_lazy("E-mail"),
-        gettext_lazy("Servidor que envia convites e recuperação de senha."),
-        gettext_lazy(
-            "O sistema envia convites, recuperação de senha e notificações por e-mail. Uma mensagem de teste é"
-            " enviada agora; a etapa só é salva se o servidor aceitar."
-        ),
-    ),
-    Step(
-        "storage",
-        gettext_lazy("Cache e arquivos"),
-        gettext_lazy("Redis e o lugar onde ficam os anexos."),
-        gettext_lazy("Defina o cache compartilhado (Redis) e onde os arquivos anexados aos registros ficam guardados."),
-    ),
-    Step(
-        "admin",
-        gettext_lazy("Administrador e organização"),
-        gettext_lazy("Primeira conta e primeira organização."),
-        gettext_lazy(
-            "Cria a primeira conta, com acesso total à administração da plataforma, e a primeira organização."
-        ),
-    ),
-)
-BY_NAME = {step.name: step for step in STEPS}
-SESSION_KEY = "skeleton_setup"
-SKIPPED = "skipped"
-logger = logging.getLogger("skeleton.setup")
-MAX_FAILURES = 5
-FAILURE_WINDOW = 15 * 60
-# Generated once by the instance step from the same single source of truth as skeleton.E026/E027:
-# turning any feature on later never meets an instance without its keyring (#654, #913).
-KEYRINGS = tuple(setting.lower() for setting, _ in _ENCRYPTION_KEYRINGS)
-
-
-def _store():
-    return open_store(settings.BASE_DIR)
-
-
-def _state():
-    store, _ = _store()
-    return store.setup_state()
-
-
-def cache_prefix_suggestion(allowed_hosts: str) -> str:
-    """A cache prefix from the first allowed host (#675): ``app.example.com`` gives ``app-example-com``."""
-    import re
-
-    first = allowed_hosts.split(",")[0].strip().lstrip(".").lower()
-    return re.sub(r"[^a-z0-9_-]+", "-", first).strip("-")[:50]
-
-
-def _stored(key: str) -> str | None:
-    store, key_path = _store()
-    row = store.settings().get(key)
-    if row is None:
-        return None
-    value, secret = row
-    return crypto.decrypt(crypto.load_key(key_path), value) if secret else value
-
-
-def _mark(step: str) -> None:
-    store, _ = _store()
-    store.put_setup_state(f"step:{step}", "done")
-
-
-def _progress():
-    state, strict = _state(), _strict()
-    return [
-        Progress(
-            name=step.name,
-            label=step.label,
-            summary=step.summary,
-            # Email may wait outside production; production refuses to start without it (#465).
-            required=strict if step.name == "email" else step.required,
-            # A skipped step counts as concluded for "Concluir", and is shown as "depois".
-            done=state.get(f"step:{step.name}") in {"done", SKIPPED},
-            number=number,
-            skipped=state.get(f"step:{step.name}") == SKIPPED,
-        )
-        for number, step in enumerate(STEPS, 1)
-    ]
-
-
-def _strict() -> bool:
-    """Whether the process starts with the production rules after the setup (#457, #463)."""
-    return forms.production_target()
-
-
-def _saved(request, name: str) -> None:
-    messages.success(request, gettext("Etapa “%(label)s” salva.") % {"label": BY_NAME[name].label})
-
-
-def _not_completed():
-    if _state().get("status") == COMPLETED:
-        raise Http404
-
-
-def setup_page(view):
-    @wraps(view)
-    def wrapper(request, *args, **kwargs):
-        _not_completed()
-        if not request.session.get(SESSION_KEY):
-            messages.warning(
-                request,
-                gettext(
-                    "Sua sessão do setup expirou. Informe um token para continuar. O que já foi salvo continua"
-                    " guardado."
-                ),
-            )
-            return redirect("setup:start")
-        return view(request, *args, **kwargs)
-
-    return wrapper
-
-
-# Steps that need others first; the remaining steps can be done in any order (#466).
-PREREQUISITES = {"schema": ("database",), "admin": ("database", "schema")}
-
-
-def _missing_prerequisite(step: str) -> str | None:
-    state = _state()
-    for name in PREREQUISITES.get(step, ()):
-        if state.get(f"step:{name}") != "done":
-            return name
-    return None
-
-
-def _go_to_prerequisite(request, step: str):
-    """A redirect to the first step this one needs, with the reason; ``None`` when nothing is missing."""
-    missing = _missing_prerequisite(step)
-    if missing is None:
-        return None
-    messages.info(request, gettext("Conclua antes a etapa “%(label)s”.") % {"label": BY_NAME[missing].label})
-    return redirect(f"setup:{missing}")
+from .probes import REDIS_TIMEOUT as REDIS_TIMEOUT
+from .probes import S3_TIMEOUT as S3_TIMEOUT
+from .probes import _causes as _causes
+from .probes import _check_error as _check_error
+from .probes import _email_connection as _email_connection
+from .probes import _email_failure as _email_failure
+from .probes import _prove as _prove
+from .probes import _redis_failure as _redis_failure
+from .probes import _redis_ping as _redis_ping
+from .probes import _s3_failure as _s3_failure
+from .probes import _s3_options as _s3_options
+from .probes import _s3_probe as _s3_probe
+from .steps import BY_NAME as BY_NAME
+from .steps import FAILURE_WINDOW as FAILURE_WINDOW
+from .steps import KEYRINGS as KEYRINGS
+from .steps import MAX_FAILURES as MAX_FAILURES
+from .steps import PREREQUISITES as PREREQUISITES
+from .steps import SESSION_KEY as SESSION_KEY
+from .steps import SKIPPED as SKIPPED
+from .steps import STEPS as STEPS
+from .steps import Progress as Progress
+from .steps import Step as Step
+from .steps import _go_to_prerequisite as _go_to_prerequisite
+from .steps import _mark as _mark
+from .steps import _missing_prerequisite as _missing_prerequisite
+from .steps import _not_completed as _not_completed
+from .steps import _progress as _progress
+from .steps import _saved as _saved
+from .steps import _state as _state
+from .steps import _store as _store
+from .steps import _stored as _stored
+from .steps import _strict as _strict
+from .steps import cache_prefix_suggestion as cache_prefix_suggestion
+from .steps import logger as logger
+from .steps import setup_page as setup_page
 
 
 def _secret_of(key: str) -> str | None:
@@ -455,14 +297,6 @@ def instance(request):
     return _step(request, "instance", form, status=400 if request.method == "POST" else 200)
 
 
-def _check_error(form, error, *, prefix: str = "db_") -> None:
-    """A refusal next to the field it is about; the whole form when the field is not on this form."""
-    field = error.field
-    if field and prefix != "db_" and field.startswith("db_"):
-        field = prefix + field[3:]
-    form.add_error(field if field in form.fields else None, str(error))
-
-
 @setup_page
 @require_http_methods(["GET", "POST"])
 def database_step(request):
@@ -567,80 +401,6 @@ def _agent_schema(request, runtime_dsn, target):
             return redirect("setup:email")
     status = 400 if request.method == "POST" else 200
     return _step(request, "schema", form, problems=problems, target=target, agent_schema=True, status=status)
-
-
-def _email_failure(error: BaseException) -> tuple[str | None, str]:
-    """The field and the message for a failed test email; the server reply is never shown (#465).
-
-    The reply of an SMTP server can repeat the user, so only the class of the error decides.
-    """
-    import smtplib
-    import socket
-    import ssl
-
-    table = (
-        (
-            smtplib.SMTPAuthenticationError,
-            "smtp_password",
-            gettext(
-                "O servidor recusou o usuário ou a senha. Em contas com verificação em duas etapas, use uma senha"
-                " de aplicativo."
-            ),
-        ),
-        (
-            smtplib.SMTPSenderRefused,
-            "default_from_email",
-            gettext("O servidor recusou o remetente. Use um endereço que essa conta tem permissão para enviar."),
-        ),
-        (smtplib.SMTPRecipientsRefused, "test_recipient", gettext("O servidor recusou o destinatário do teste.")),
-        (
-            smtplib.SMTPNotSupportedError,
-            "smtp_security",
-            gettext("O servidor não aceita o tipo de segurança escolhido. Tente a outra opção."),
-        ),
-        (
-            ssl.SSLError,
-            "smtp_security",
-            gettext(
-                "Falha ao negociar a criptografia. Confira se a porta combina com o tipo de segurança: 587 usa"
-                " STARTTLS e 465 usa SSL/TLS."
-            ),
-        ),
-        (socket.gaierror, "smtp_host", gettext("O servidor não foi encontrado. Confira o endereço.")),
-        (
-            ConnectionRefusedError,
-            "smtp_port",
-            gettext("Conexão recusada nessa porta. Confira a porta e se o servidor aceita conexões desta rede."),
-        ),
-        (
-            TimeoutError,
-            "smtp_port",
-            gettext(
-                "O servidor não respondeu em 10 segundos. Muitos provedores de hospedagem bloqueiam a porta 25: use"
-                " 587 ou 465."
-            ),
-        ),
-        (
-            smtplib.SMTPServerDisconnected,
-            "smtp_security",
-            gettext("O servidor fechou a conexão. Em geral a porta e o tipo de segurança não combinam."),
-        ),
-    )
-    for kind, field, message in table:
-        if isinstance(error, kind):
-            return field, message
-    if isinstance(error, smtplib.SMTPException):
-        return None, gettext("O servidor SMTP recusou o envio (%(error_class)s). Veja o log skeleton.setup.") % {
-            "error_class": type(error).__name__
-        }
-    return None, gettext("O envio de teste falhou (%(__name__)s).") % {"__name__": type(error).__name__}
-
-
-def _email_connection(url: str):
-    """A connection to the URL being configured, outside MAILERS (it is not saved yet)."""
-    from skeleton.conf.mailers import connection_for
-
-    return connection_for(url, timeout=10)
 
 
 @setup_page
@@ -797,161 +557,6 @@ def storage(request):
                 _saved(request, "storage")
                 return redirect("setup:admin")
     return _step(request, "storage", form, status=400 if request.method == "POST" else 200)
-
-
-REDIS_TIMEOUT = 5
-S3_TIMEOUT = 10
-
-
-def _prove(form, what: str, probe, failure, target) -> None:
-    """Run ``probe(target)``; a failure becomes a message on the field ``failure`` names.
-
-    Only the class of the error reaches the log: the target carries a password or the S3 bucket.
-    """
-    try:
-        probe(target)
-    except Exception as error:  # noqa: BLE001 - every failure is a refusal of the step
-        field, text = failure(error)
-        logger.warning("setup.probe_failed probe=%s error_class=%s", what, type(error).__name__)
-        form.add_error(field if field in form.fields else None, text)
-
-
-def _redis_ping(url: str) -> None:
-    """``PING`` the Redis of the cache URL being configured, with short timeouts and no retry.
-
-    Never through ``CACHES``: in the setup it is the local memory cache, and the URL is not saved yet.
-    """
-    import environ  # type: ignore[import-untyped]
-    import redis
-    from redis.backoff import NoBackoff
-    from redis.retry import Retry
-
-    config = environ.Env.cache_url_config(url)
-    if config.get("BACKEND") != forms.REDIS_CACHE:
-        return  # A local cache outside production: there is no server to reach.
-    locations = config["LOCATION"] if isinstance(config["LOCATION"], list) else [config["LOCATION"]]
-    options = {name: value for name, value in (config.get("OPTIONS") or {}).items() if name.startswith("ssl_")}
-    for location in locations:
-        client = redis.Redis.from_url(
-            location,
-            socket_connect_timeout=REDIS_TIMEOUT,
-            socket_timeout=REDIS_TIMEOUT,
-            retry=Retry(NoBackoff(), 0),
-            **options,
-        )
-        try:
-            client.ping()
-        finally:
-            client.close()
-
-
-def _causes(error: BaseException):
-    """The error and the exceptions it was raised from: redis-py wraps the socket error."""
-    seen = set()
-    while error is not None and id(error) not in seen:
-        seen.add(id(error))
-        yield error
-        error = error.__cause__ or error.__context__
-
-
-def _redis_failure(error: BaseException) -> tuple[str | None, str]:
-    """The field and the message for a failed ``PING``; the URL and the server reply are never shown."""
-    import socket
-    import ssl
-
-    import redis
-
-    if isinstance(error, redis.AuthenticationError):
-        return "cache_password", gettext(
-            "O Redis recusou a senha, ou pede uma senha que não foi informada. Confira a senha do Redis."
-        )
-    causes = list(_causes(error))
-    if any(isinstance(cause, socket.gaierror) for cause in causes):
-        return "cache_location", gettext("O servidor do Redis não foi encontrado. Confira o nome do host no endereço.")
-    if any(isinstance(cause, ConnectionRefusedError) for cause in causes):
-        return "cache_location", gettext(
-            "Conexão recusada. Confira a porta no endereço e se o Redis aceita conexões desta rede."
-        )
-    if any(isinstance(cause, (redis.TimeoutError, TimeoutError, socket.timeout)) for cause in causes):
-        return "cache_location", gettext(
-            "O Redis não respondeu em %(seconds)s segundos. Confira o host, a porta e se há um firewall no caminho."
-        ) % {"seconds": REDIS_TIMEOUT}
-    if any(isinstance(cause, ssl.SSLError) for cause in causes):
-        return "cache_location", gettext(
-            "Falha ao negociar o TLS com o Redis. Use rediss:// só se o servidor aceita TLS nessa porta."
-        )
-    if isinstance(error, redis.ResponseError):
-        return "cache_location", gettext(
-            "O Redis respondeu com um erro (%(error_class)s). Confira o número do banco no fim do endereço."
-        ) % {"error_class": type(error).__name__}
-    return "cache_location", gettext("Não foi possível falar com o Redis (%(error_class)s).") % {
-        "error_class": type(error).__name__
-    }
-
-
-def _s3_options(data) -> dict:
-    """The options ``private_files_storage`` gives S3Storage, from the values of this step."""
-    return {
-        "bucket_name": data["files_s3_bucket"],
-        "region_name": data["files_s3_region"] or None,
-        "endpoint_url": data["files_s3_endpoint"] or None,
-        "default_acl": "private",
-        "querystring_auth": True,
-        "file_overwrite": False,
-    }
-
-
-def _s3_probe(options: dict) -> None:
-    """Write and delete a probe object with the credentials of the environment, as the attachments will."""
-    from botocore.config import Config
-    from django.core.files.base import ContentFile
-    from storages.backends.s3 import S3Storage
-
-    config = Config(connect_timeout=S3_TIMEOUT, read_timeout=S3_TIMEOUT, retries={"max_attempts": 1})
-    storage = S3Storage(**options, client_config=config)
-    name = storage.save(f".setup-write-test-{secrets.token_hex(8)}", ContentFile(b"ok"))
-    storage.delete(name)
-
-
-def _s3_failure(error: BaseException) -> tuple[str | None, str]:
-    """The field and the message for a failed S3 probe, by the class (and the S3 code) of the error.
-
-    botocore is an optional extra: its errors are told apart by class name, never by importing it.
-    """
-    if isinstance(error, ImportError):
-        return "files_backend", gettext(
-            "O suporte a S3 não está instalado nesta instância (extra s3: django-storages e boto3). Instale-o ou use"
-            " uma pasta neste servidor."
-        )
-    names = {kind.__name__ for cause in _causes(error) for kind in type(cause).__mro__}
-    code = str(getattr(error, "response", {}).get("Error", {}).get("Code", ""))
-    if names & {"NoCredentialsError", "PartialCredentialsError"}:
-        return None, gettext(
-            "Não há credenciais do S3 no ambiente. Defina AWS_ACCESS_KEY_ID e AWS_SECRET_ACCESS_KEY (ou um papel"
-            " IAM) nos serviços web e worker."
-        )
-    if code in {"NoSuchBucket", "404"}:
-        return "files_s3_bucket", gettext("O bucket não existe. Confira o nome e a região.")
-    if code in {"AccessDenied", "403", "AllAccessDisabled"}:
-        return "files_s3_bucket", gettext(
-            "Acesso negado ao bucket. As credenciais do ambiente precisam poder gravar e apagar objetos nele."
-        )
-    if code in {"InvalidAccessKeyId", "SignatureDoesNotMatch"}:
-        return None, gettext("O S3 recusou as credenciais do ambiente (%(code)s). Confira a chave e o segredo.") % {
-            "code": code
-        }
-    if code in {"AuthorizationHeaderMalformed", "PermanentRedirect", "IllegalLocationConstraintException"}:
-        return "files_s3_region", gettext("O bucket fica em outra região. Confira a região.")
-    if names & {"EndpointConnectionError", "ConnectTimeoutError", "ReadTimeoutError", "ConnectionClosedError"}:
-        return "files_s3_endpoint", gettext(
-            "O serviço S3 não respondeu. Confira o endpoint (com https://) e se esta rede o alcança."
-        )
-    if names & {"NoRegionError", "InvalidRegionError"}:
-        return "files_s3_region", gettext("Região inválida. Use o código da região, como sa-east-1.")
-    if isinstance(error, ValueError) and not code:  # botocore refuses a malformed endpoint URL
-        return "files_s3_endpoint", gettext("Endpoint inválido. Use o endereço completo, com https://.")
-    detail = code or type(error).__name__
-    return None, gettext("O teste de gravação no S3 falhou (%(detail)s).") % {"detail": detail}
 
 
 @setup_page

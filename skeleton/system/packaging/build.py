@@ -23,7 +23,7 @@ from .limits import BUILD_EXCLUDED_DIRECTORIES, PORTAL_CORE_MINIMUM, SERVICE_API
 from .manifest import load_manifest, validate_manifest
 from .primitives import _path, _specifier, _stable_id, canonical_json
 from .signing import _private_key
-from .zipio import _read_member
+from .zipio import read_member
 
 
 def _role(path):
@@ -218,7 +218,7 @@ def build_package(app_root, manifest_path, output_path, private_key_path, wheels
 
 def sign_package(path, output_path, private_key_path, *, publisher=None):
     """Inspect all hashes/structure first, then republish with an operator signature."""
-    package = artifacts._validate_archive(path)
+    package = artifacts.validate_archive(path)
     m = package.manifest
     if publisher is not None:
         m["publisher"] = _stable_id(publisher)
@@ -238,7 +238,7 @@ def sign_package(path, output_path, private_key_path, *, publisher=None):
             target.writestr("manifest.json", raw)
             target.writestr("manifest.sig", b64encode(key.sign(raw)))
             for item in m["files"]:
-                data = _read_member(source, source.getinfo(item["path"]))
+                data = read_member(source, source.getinfo(item["path"]))
                 if hashlib.sha256(data).hexdigest() != item["sha256"]:
                     _fail("Payload changed during signing.")
                 target.writestr(item["path"], data)

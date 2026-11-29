@@ -17,7 +17,7 @@ from .manifest import required_documents, validate_manifest
 from .primitives import _json, canonical_json
 from .signing import _trusted_key, _verify
 from .wheels import _claim_wheel, _wheel
-from .zipio import _read_member, _zip_members
+from .zipio import read_member, zip_members
 
 
 @dataclass(frozen=True)
@@ -50,7 +50,7 @@ def _entrypoint(manifest, archive, files):
     """Verify declared identities without importing publisher code."""
 
     try:
-        tree = ast.parse(_read_member(archive, files["app/apps.py"]))
+        tree = ast.parse(read_member(archive, files["app/apps.py"]))
     except (SyntaxError, UnicodeError) as exc:
         raise PackageError("Application entrypoint is not valid Python.") from exc
     name = manifest["app_config"].rsplit(".", 1)[1]
@@ -85,7 +85,7 @@ def _entrypoint(manifest, archive, files):
 
 
 def _signature(archive, files):
-    signature = _read_member(archive, files["manifest.sig"], 256)
+    signature = read_member(archive, files["manifest.sig"], 256)
     try:
         if len(b64decode(signature, validate=True)) != 64:
             _fail("Invalid release signature encoding.")
@@ -106,16 +106,16 @@ def _nested_wheel(manifest, name, item, data):
     return expanded, members, (destinations, owned_roots, owner)
 
 
-def _validate_archive(path, trust_store=None):
+def validate_archive(path, trust_store=None):
     path = Path(path)
-    snapshot = zipio._protected_snapshot(path, limits.MAX_ARCHIVE_BYTES)
+    snapshot = zipio.protected_snapshot(path, limits.MAX_ARCHIVE_BYTES)
     digest = hashlib.sha256(snapshot).hexdigest()
     try:
         with zipfile.ZipFile(io.BytesIO(snapshot)) as archive:
-            files = _zip_members(archive)
+            files = zip_members(archive)
             if not {"manifest.json", "manifest.sig"} <= files.keys():
                 _fail("Signed manifest is required.")
-            raw = _read_member(archive, files["manifest.json"], limits.MAX_METADATA_BYTES)
+            raw = read_member(archive, files["manifest.json"], limits.MAX_METADATA_BYTES)
             manifest = validate_manifest(_json(raw))
             if raw != canonical_json(manifest):
                 _fail("Manifest must use canonical JSON and normalized versions/ranges.")
@@ -133,7 +133,7 @@ def _validate_archive(path, trust_store=None):
             member_total = len(files)
             for name, item in inventory.items():
                 remaining = limits.MAX_TOTAL_BYTES - real_total
-                data = _read_member(archive, files[name], min(limits.MAX_FILE_BYTES, remaining))
+                data = read_member(archive, files[name], min(limits.MAX_FILE_BYTES, remaining))
                 real_total += len(data)
                 expanded_total += len(data)
                 if expanded_total > limits.MAX_TOTAL_BYTES:
@@ -166,11 +166,11 @@ def _validate_archive(path, trust_store=None):
 def validate_package(path, trust_store):
     if trust_store is None:
         _fail("Trusted publisher configuration is required.")
-    return _validate_archive(path, trust_store)
+    return validate_archive(path, trust_store)
 
 
 def inspect_package(path, trust_store=None):
-    package = _validate_archive(path, trust_store)
+    package = validate_archive(path, trust_store)
     return {"trusted": trust_store is not None, "digest": package.digest, "manifest": package.manifest}
 
 
@@ -204,7 +204,7 @@ def _write_payload(fresh, roots):
             prefix, relative = item["path"].split("/", 1)
             target = roots[prefix] / relative
             target.parent.mkdir(parents=True, exist_ok=True)
-            data = _read_member(archive, archive.getinfo(item["path"]))
+            data = read_member(archive, archive.getinfo(item["path"]))
             if hashlib.sha256(data).hexdigest() != item["sha256"]:
                 _fail("Artifact changed during extraction.")
             with target.open("xb") as handle:
@@ -214,7 +214,7 @@ def _write_payload(fresh, roots):
             with (roots["app"] / "manifest.json").open("xb") as handle:
                 handle.write(canonical_json(fresh.manifest))
             with (roots["app"] / "manifest.sig").open("xb") as handle:
-                handle.write(_read_member(archive, archive.getinfo("manifest.sig"), limits.MAX_METADATA_BYTES))
+                handle.write(read_member(archive, archive.getinfo("manifest.sig"), limits.MAX_METADATA_BYTES))
 
 
 def extract_package(verified, destination, *, wheels_destination=None):
@@ -240,3 +240,7 @@ def extract_package(verified, destination, *, wheels_destination=None):
             shutil.rmtree(root, ignore_errors=True)  # The original error is the one that matters (#255).
         raise
     return roots
+
+
+# Historical private spellings (#928): same objects, kept for existing imports.
+_validate_archive = validate_archive

@@ -364,6 +364,7 @@ def fetch_release(service: "DeploymentService", component_id: str, version: str,
         raise AgentError("catalogue_publisher_mismatch", 409)
     stored = service.store.path("uploads", entry["digest"])
     maximum = service.config.get("max_upload_bytes", 128 * 1024 * 1024)
+    origin: JSON | None = None  # None: a local path source; the bytes go to the bus as a blob (#935).
     if stored.is_file() and not stored.is_symlink() and stored.stat().st_size <= maximum:
         # Already uploaded (#500): no download, and the same verification as any upload below.
         content = stored.read_bytes()
@@ -376,13 +377,16 @@ def fetch_release(service: "DeploymentService", component_id: str, version: str,
         content = github.download_asset(
             source["github"], asset, limit=service.config.get("max_upload_bytes", 128 * 1024 * 1024), private=private
         )
+        origin = {"type": "github", "source": source["id"], "repository": source["github"], "tag": tag, "asset": name}
     elif source.get("url"):
         parts = urlsplit(source["url"])
+        location = urljoin(source["url"], entry["artifact"])
         content = service.fetch_bytes(
-            urljoin(source["url"], entry["artifact"]),
+            location,
             service.config.get("max_upload_bytes", 128 * 1024 * 1024),
             origin=(parts.scheme, parts.hostname, parts.port),
         )
+        origin = {"type": "url", "source": source["id"], "url": location}
     else:
         base = Path(source["path"]).parent.resolve()
         target = (base / entry["artifact"]).resolve()
@@ -396,7 +400,7 @@ def fetch_release(service: "DeploymentService", component_id: str, version: str,
         content = target.read_bytes()
     if hashlib.sha256(content).hexdigest() != entry["digest"]:
         raise AgentError("catalogue_artifact_hash_conflict", 409)
-    result = service.upload(content)
+    result = service.upload(content, origin=origin)
     manifest = result["manifest"]
     if (
         manifest.get("app_id", manifest.get("component_id")) != component_id

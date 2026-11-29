@@ -1,7 +1,8 @@
 """Language and time zone of each response and message (#170).
 
 Precedence: the person's profile, then the defaults of the current organization
-(``OrganizationSettings``), then the instance (``SKELETON_DEFAULT_LANGUAGE`` and
+(``OrganizationSettings``, read through the provider ``skeleton.tenancy`` registers in
+``ready()``, #976), then the instance (``SKELETON_DEFAULT_LANGUAGE`` and
 ``SKELETON_DEFAULT_TIMEZONE``). Before login only the browser's ``Accept-Language`` chooses,
 among ``LANGUAGES``. A blank profile or organization value means "use the next level". The
 organization always comes from the context the tenant middleware opened, never from a header
@@ -13,6 +14,7 @@ its RLS, and it renders lazy responses inside the overrides so templates see the
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -48,18 +50,34 @@ def instance_preferences() -> Preferences:
     return Preferences(language, zone)
 
 
+# The raw (language, time zone) defaults of the context organization, ``None`` while never written.
+OrganizationDefaults = Callable[[], "tuple[Any, Any] | None"]
+
+_organization_defaults: OrganizationDefaults | None = None
+
+
+def register_organization_defaults(provider: OrganizationDefaults) -> None:
+    """Register the single provider (``skeleton.tenancy`` in ``ready()``, #976); a different second one is refused.
+
+    Without a provider no organization default applies: the instance language and time zone do.
+    """
+    global _organization_defaults
+    if _organization_defaults is not None and _organization_defaults is not provider:
+        raise ValueError("An organization defaults provider is already registered.")
+    _organization_defaults = provider
+
+
 def organization_preferences() -> tuple[str | None, str | None]:
     """Defaults of the context organization (RLS applies); ``(None, None)`` outside one."""
     from skeleton.common.context import current_context
 
-    if current_context().organization_id is None:
+    if _organization_defaults is None or current_context().organization_id is None:
         return None, None
-    from skeleton.tenancy.organization_settings import current_settings
-
-    record = current_settings()
-    if record is None:
+    defaults = _organization_defaults()
+    if defaults is None:
         return None, None
-    return supported_language(record.default_language), valid_timezone(record.default_timezone)
+    language, zone = defaults
+    return supported_language(language), valid_timezone(zone)
 
 
 def preferences_for(user: Any) -> Preferences:

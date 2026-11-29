@@ -29,14 +29,15 @@ and ``psycopg``: no Django here.
 
 from __future__ import annotations
 
+import json
 import re
+import sys
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 from .storage import AgentError
 from .types import JSON
@@ -44,9 +45,11 @@ from .types import JSON
 SCHEMA = "skeleton_deploy"
 # A fixed 64-bit key of the cluster's advisory lock: hashtext-independent, the same in every release.
 LOCK_KEY = 0x736B5F6465706C79  # "sk_deply"
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 NODE_ID = re.compile(r"[a-z0-9-]{1,40}")
 ROLES = ("candidate", "follower")
+# Keys of the channel between agents (#680), written by earlier versions of bootstrap.py (#938).
+LEGACY_CLUSTER_KEYS = ("cluster_url", "listen", "tls_cert", "tls_key", "tls_ca", "secret_file")
 RENEW_S = 10.0
 RETRY_S = 15.0
 FIRST_WAIT_S = 60.0
@@ -87,10 +90,44 @@ DDL = (
     "CREATE TABLE IF NOT EXISTS skeleton_deploy.agent_target ("
     " id integer PRIMARY KEY CHECK (id = 1), version text NOT NULL, release text NOT NULL, epoch bigint NOT NULL,"
     " set_at timestamptz NOT NULL DEFAULT now())",
+    # Version 4 (#933): the bus between the agents (requests, blobs, artifacts) and each node's services.
+    "CREATE TABLE IF NOT EXISTS skeleton_deploy.request ("
+    " id uuid PRIMARY KEY, node_id text NOT NULL, method text NOT NULL CHECK (method IN ('GET', 'POST')),"
+    " path text NOT NULL, body jsonb, upload_digest text,"
+    " state text NOT NULL DEFAULT 'queued' CHECK (state IN ('queued', 'running', 'done')),"
+    " status integer, response jsonb, created_at timestamptz NOT NULL DEFAULT now(), answered_at timestamptz)",
+    "CREATE INDEX IF NOT EXISTS request_queued ON skeleton_deploy.request (created_at) WHERE state = 'queued'",
+    "CREATE TABLE IF NOT EXISTS skeleton_deploy.blob_meta ("
+    " digest text PRIMARY KEY, size bigint NOT NULL,"
+    " purpose text NOT NULL CHECK (purpose IN ('upload', 'artifact', 'release')), node_id text NOT NULL,"
+    " complete boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now())",
+    "CREATE TABLE IF NOT EXISTS skeleton_deploy.blob ("
+    " digest text REFERENCES skeleton_deploy.blob_meta ON DELETE CASCADE, seq integer NOT NULL,"
+    " data bytea NOT NULL, PRIMARY KEY (digest, seq))",
+    "CREATE TABLE IF NOT EXISTS skeleton_deploy.artifact ("
+    " digest text PRIMARY KEY, kind text NOT NULL, origin jsonb NOT NULL, size bigint NOT NULL,"
+    " epoch bigint NOT NULL, created_at timestamptz NOT NULL DEFAULT now())",
+    "ALTER TABLE skeleton_deploy.node ADD COLUMN IF NOT EXISTS services jsonb NOT NULL DEFAULT '{}'",
+    "ALTER TABLE skeleton_deploy.rollout ADD COLUMN IF NOT EXISTS inputs jsonb",
+    # #937: why a node did not reach the agent target, and which target that was.
+    "ALTER TABLE skeleton_deploy.node ADD COLUMN IF NOT EXISTS problem text NOT NULL DEFAULT ''",
+    "ALTER TABLE skeleton_deploy.node ADD COLUMN IF NOT EXISTS problem_target text NOT NULL DEFAULT ''",
+    # #935: what another node needs to build a release, and the platform page's sources (no tokens).
+    "CREATE TABLE IF NOT EXISTS skeleton_deploy.release_inputs ("
+    " release text PRIMARY KEY, inputs jsonb NOT NULL, epoch bigint NOT NULL,"
+    " created_at timestamptz NOT NULL DEFAULT now())",
+    "CREATE TABLE IF NOT EXISTS skeleton_deploy.source ("
+    " id text PRIMARY KEY, github text NOT NULL DEFAULT '', url text NOT NULL DEFAULT '',"
+    " publisher text NOT NULL, channels jsonb NOT NULL DEFAULT '[]', private boolean NOT NULL DEFAULT false,"
+    " epoch bigint NOT NULL)",
     "REVOKE ALL ON ALL TABLES IN SCHEMA skeleton_deploy FROM PUBLIC",
     'GRANT SELECT ON skeleton_deploy."primary", skeleton_deploy.schema_version, skeleton_deploy.rollout,'
-    " skeleton_deploy.agent_target TO skeleton_agent",
+    " skeleton_deploy.agent_target, skeleton_deploy.artifact, skeleton_deploy.release_inputs,"
+    " skeleton_deploy.source TO skeleton_agent",
     "GRANT SELECT, INSERT, UPDATE ON skeleton_deploy.node TO skeleton_agent",
+    # A follower inserts its requests and closes one it gave up on (state 'done', 504).
+    "GRANT SELECT, INSERT, UPDATE ON skeleton_deploy.request TO skeleton_agent",
+    "GRANT SELECT, INSERT, DELETE ON skeleton_deploy.blob, skeleton_deploy.blob_meta TO skeleton_agent",
 )
 
 
@@ -98,7 +135,6 @@ DDL = (
 class ClusterSettings:
     node_id: str
     role: str
-    cluster_url: str
     preferred: bool
     database_url: str
 
@@ -118,14 +154,15 @@ def validate_cluster(values: JSON) -> None:
         raise AgentError("invalid_cluster_node_id")
     if cluster.get("role") not in ROLES:
         raise AgentError("invalid_cluster_role")
-    url = cluster.get("cluster_url", "")
-    if not isinstance(url, str) or (url and (urlsplit(url).scheme != "https" or not urlsplit(url).hostname)):
-        raise AgentError("invalid_cluster_url")
     if not isinstance(cluster.get("preferred", False), bool):
         raise AgentError("invalid_cluster_config")
-    from .cluster_channel import validate_channel
-
-    validate_channel(cluster)
+    for key in LEGACY_CLUSTER_KEYS:
+        if key in cluster:
+            # The channel between agents is gone (#938): ignored with a warning, never refused.
+            del cluster[key]
+            print(
+                json.dumps({"event": "legacy_config_key_ignored", "key": f"cluster.{key}"}), file=sys.stderr, flush=True
+            )
     if cluster["role"] == "follower":
         path = cluster.get("coordination_env_file")
         if not isinstance(path, str) or not Path(path).is_absolute():
@@ -148,10 +185,37 @@ def settings_for(config: Any) -> ClusterSettings | None:
     return ClusterSettings(
         node_id=cluster["node_id"],
         role=cluster["role"],
-        cluster_url=cluster.get("cluster_url", ""),
         preferred=bool(cluster.get("preferred", False)),
         database_url=url,
     )
+
+
+PROBLEM = re.compile(r"[a-z0-9_]{1,64}")
+SERVICES = ("web", "worker", "scheduler")
+SERVICE_STATES = frozenset({"running", "stopped", "waiting", "failed"})
+
+
+def clean_services(raw: Any) -> JSON:
+    """Only ``{service: {"state", "release"}}`` of the known services: never a pid or a path (#933)."""
+    result: JSON = {}
+    for name in SERVICES:
+        item = raw.get(name) if isinstance(raw, dict) else None
+        if isinstance(item, dict) and item.get("state") in SERVICE_STATES:
+            release = item.get("release")
+            result[name] = {
+                "state": item["state"],
+                "release": Path(release).name if isinstance(release, str) and release else "",
+            }
+    return result
+
+
+def read_services(state_root: Any) -> JSON:
+    """The launchers' ``state.json`` of this node (``deployment_agent.control``), cleaned."""
+    from .control import read_json
+
+    if not state_root:
+        return {}
+    return clean_services({name: read_json(Path(state_root) / name / "state.json") for name in SERVICES})
 
 
 def _connect(url: str) -> Any:
@@ -186,6 +250,8 @@ class Coordinator:
         self._last_try: float | None = None
         self._last_renew = 0.0
         self.problem: str | None = None
+        # The code with which this node failed to follow an agent target, and that target (#937).
+        self.agent_problem: tuple[str, str] | None = None
 
     # ------------------------------------------------------------------ connections
 
@@ -232,6 +298,17 @@ class Coordinator:
         """Primary write that must affect exactly one row (fenced by epoch), else ``not_primary``."""
         self.primary_execute(sql, params, expect_row=True)
 
+    def notice(self, payload: str) -> None:
+        """Wake the other agents (#933); never data, best effort: they also poll."""
+        from .bus import CHANNEL, valid_notice
+
+        if not valid_notice(payload):
+            raise ValueError("A bus notice carries no data.")
+        try:
+            self._execute("SELECT pg_notify(%s, %s)", (CHANNEL, payload))
+        except Exception:  # noqa: BLE001, S110 - a lost notice only waits for the next poll
+            pass
+
     def close(self) -> None:
         with self._lock:
             self.release()
@@ -265,31 +342,47 @@ class Coordinator:
         generation: int | None = None,
         phase: str | None = None,
         operation_id: str | None = None,
+        services: JSON | None = None,
+        problem: tuple[str, str] | None = None,
     ) -> None:
-        """Register this node or refresh its row; ``phase`` (with its operation and epoch) only when given."""
+        """Register this node or refresh its row; ``phase`` (with its operation and epoch) only when given.
+
+        ``services``: the state of web, worker and scheduler on this node (#933), only when given.
+        """
+        import json
+
+        code, target = problem if problem is not None and PROBLEM.fullmatch(problem[0]) else ("", "")
         with self._lock:
             self._execute(
-                "INSERT INTO skeleton_deploy.node (node_id, role, cluster_url, release, generation, phase, operation_id,"
-                " phase_epoch, agent_version) VALUES (%s, %s, %s, %s, %s, COALESCE(%s, ''), COALESCE(%s, ''), %s, %s)"
-                " ON CONFLICT (node_id) DO UPDATE SET role = excluded.role, cluster_url = excluded.cluster_url,"
+                # cluster_url stays in the table with its default, unused since the channel left (#938).
+                "INSERT INTO skeleton_deploy.node (node_id, role, release, generation, phase, operation_id,"
+                " phase_epoch, agent_version, services, problem, problem_target)"
+                " VALUES (%s, %s, %s, %s, COALESCE(%s, ''), COALESCE(%s, ''), %s, %s, COALESCE(%s::jsonb, '{}'),"
+                " %s, %s)"
+                " ON CONFLICT (node_id) DO UPDATE SET role = excluded.role, cluster_url = '',"
                 " release = excluded.release, generation = excluded.generation,"
                 " phase = COALESCE(%s, skeleton_deploy.node.phase),"
                 " operation_id = COALESCE(%s, skeleton_deploy.node.operation_id),"
                 " phase_epoch = COALESCE(%s, skeleton_deploy.node.phase_epoch),"
+                " services = COALESCE(%s::jsonb, skeleton_deploy.node.services),"
+                " problem = excluded.problem, problem_target = excluded.problem_target,"
                 " agent_version = excluded.agent_version, heartbeat_at = now()",
                 (
                     self.settings.node_id,
                     self.settings.role,
-                    self.settings.cluster_url,
                     release,
                     generation,
                     phase,
                     operation_id,
                     self._phase_epoch if phase is not None else None,
                     self.agent_version,
+                    json.dumps(services) if services is not None else None,
+                    code,
+                    target,
                     phase,
                     operation_id,
                     self._phase_epoch if phase is not None else None,
+                    json.dumps(services) if services is not None else None,
                 ),
             )
 
@@ -300,6 +393,7 @@ class Coordinator:
         with self._lock:
             self._phase_epoch = epoch
             self.heartbeat(phase=phase, operation_id=operation_id, **state)
+        self.notice("rollout")
 
     def publish_release(self, release: str, generation: int, release_digest: str) -> None:
         """The release the cluster runs now (#681), fenced by the epoch: what a joining node installs."""
@@ -322,6 +416,7 @@ class Coordinator:
                 " epoch = excluded.epoch, set_at = now()",
                 (version, release, self.epoch),
             )
+        self.notice("agent_target")
 
     def begin_rollout(
         self,
@@ -376,6 +471,7 @@ class Coordinator:
                     " phase_started_at = now() WHERE operation_id = %s",
                     (phase, current_node, self.epoch, operation_id),
                 )
+            self.notice("rollout")
 
     def rollout_answers(self, operation_id: str) -> dict[str, str]:
         with self._lock:
@@ -384,6 +480,76 @@ class Coordinator:
                 (operation_id, self.epoch),
             )
             return {node_id: phase for node_id, phase in rows}
+
+    # ------------------------------------------------------------------ packages and releases (#935)
+
+    def record_artifact(self, value: str, kind: str, origin: JSON, size: int) -> None:
+        """Where a package comes from (never a token, key or path), fenced by the primary's epoch."""
+        import json
+
+        with self._lock:
+            self.assert_primary()
+            self.primary_execute(
+                "INSERT INTO skeleton_deploy.artifact (digest, kind, origin, size, epoch) VALUES (%s, %s, %s, %s, %s)"
+                " ON CONFLICT (digest) DO UPDATE SET kind = excluded.kind, origin = excluded.origin,"
+                " size = excluded.size, epoch = excluded.epoch",
+                (value, kind, json.dumps(origin), size, self.epoch),
+            )
+
+    def artifact(self, value: str) -> JSON | None:
+        row = self.query_one("SELECT kind, origin, size FROM skeleton_deploy.artifact WHERE digest = %s", (value,))
+        return None if row is None else {"kind": row[0], "origin": row[1], "size": int(row[2])}
+
+    def record_release_inputs(self, release: str, inputs: JSON) -> None:
+        import json
+
+        with self._lock:
+            self.assert_primary()
+            self.primary_execute(
+                "INSERT INTO skeleton_deploy.release_inputs (release, inputs, epoch) VALUES (%s, %s, %s)"
+                " ON CONFLICT (release) DO UPDATE SET inputs = excluded.inputs, epoch = excluded.epoch",
+                (Path(release).name, json.dumps(inputs), self.epoch),
+            )
+
+    def release_inputs(self, release: str) -> JSON | None:
+        row = self.query_one(
+            "SELECT inputs FROM skeleton_deploy.release_inputs WHERE release = %s", (Path(release).name,)
+        )
+        return None if row is None else row[0]
+
+    def set_sources(self, sources: list[JSON]) -> None:
+        """Mirror the platform page's sources for the other nodes: ids, repositories, publishers only."""
+        import json
+
+        with self._lock:
+            self.assert_primary()
+            ids = [source["id"] for source in sources]
+            self.primary_execute("DELETE FROM skeleton_deploy.source WHERE NOT (id = ANY(%s))", (ids,))
+            for source in sources:
+                self.primary_execute(
+                    "INSERT INTO skeleton_deploy.source (id, github, url, publisher, channels, private, epoch)"
+                    " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO UPDATE SET github = excluded.github,"
+                    " url = excluded.url, publisher = excluded.publisher, channels = excluded.channels,"
+                    " private = excluded.private, epoch = excluded.epoch",
+                    (
+                        source["id"],
+                        source["github"],
+                        source["url"],
+                        source["publisher"],
+                        json.dumps(source["channels"]),
+                        source["private"],
+                        self.epoch,
+                    ),
+                )
+
+    def sources(self) -> list[JSON]:
+        rows = self.query_all(
+            "SELECT id, github, url, publisher, channels, private FROM skeleton_deploy.source ORDER BY id"
+        )
+        return [
+            {"id": row[0], "github": row[1], "url": row[2], "publisher": row[3], "channels": row[4], "private": row[5]}
+            for row in rows
+        ]
 
     def agent_target(self) -> JSON | None:
         row = self.query_one("SELECT version, release, epoch FROM skeleton_deploy.agent_target WHERE id = 1")
@@ -413,16 +579,15 @@ class Coordinator:
 
     def primary(self) -> JSON | None:
         row = self.query_one(
-            'SELECT node_id, epoch, cluster_url, handover_to, extract(epoch FROM now() - renewed_at) FROM skeleton_deploy."primary"'
+            'SELECT node_id, epoch, handover_to, extract(epoch FROM now() - renewed_at) FROM skeleton_deploy."primary"'
             " WHERE id = 1"
         )
         if row is None:
             return None
-        node_id, epoch, url, handover_to, age = row
+        node_id, epoch, handover_to, age = row
         return {
             "node_id": node_id,
             "epoch": int(epoch),
-            "cluster_url": url,
             "handover_to": handover_to,
             "renewed_age_s": float(age),
         }
@@ -445,14 +610,14 @@ class Coordinator:
                 with connection.transaction():
                     row = connection.execute(
                         'UPDATE skeleton_deploy."primary" SET node_id = %s, epoch = epoch + 1, acquired_at = now(),'
-                        " renewed_at = now(), cluster_url = %s, handover_to = NULL WHERE id = 1 RETURNING epoch",
-                        (self.settings.node_id, self.settings.cluster_url),
+                        " renewed_at = now(), cluster_url = '', handover_to = NULL WHERE id = 1 RETURNING epoch",
+                        (self.settings.node_id,),
                     ).fetchone()
                     if row is None:
                         row = connection.execute(
-                            'INSERT INTO skeleton_deploy."primary" (id, node_id, epoch, acquired_at, renewed_at, cluster_url)'
-                            " VALUES (1, %s, 1, now(), now(), %s) RETURNING epoch",
-                            (self.settings.node_id, self.settings.cluster_url),
+                            'INSERT INTO skeleton_deploy."primary" (id, node_id, epoch, acquired_at, renewed_at)'
+                            " VALUES (1, %s, 1, now(), now()) RETURNING epoch",
+                            (self.settings.node_id,),
                         ).fetchone()
             except Exception:
                 connection.close()
@@ -539,25 +704,40 @@ class Coordinator:
 
     def nodes(self) -> list[JSON]:
         rows = self.query_all(
-            "SELECT node_id, role, cluster_url, release, generation, phase, phase_epoch, agent_version,"
-            " extract(epoch FROM now() - heartbeat_at), extract(epoch FROM now() - registered_at)"
-            " FROM skeleton_deploy.node ORDER BY node_id"
+            "SELECT node_id, role, release, generation, phase, phase_epoch, agent_version,"
+            " extract(epoch FROM now() - heartbeat_at), extract(epoch FROM now() - registered_at), services,"
+            " problem, problem_target FROM skeleton_deploy.node ORDER BY node_id"
         )
         return [
             {
                 "node_id": node_id,
                 "role": role,
-                "cluster_url": url,
                 "release": Path(release).name if release else "",
                 "generation": generation,
                 "phase": phase,
                 "phase_epoch": phase_epoch,
                 "agent_version": version,
-                "heartbeat_age_s": float(age),
+                "heartbeat_age_s": round(float(age), 1),
                 "registered_age_s": float(registered),
                 "alive": float(age) < ALIVE_S,
+                "services": clean_services(services),
+                "problem": problem if PROBLEM.fullmatch(problem or "") else "",
+                "problem_target": problem_target if problem and PROBLEM.fullmatch(problem) else "",
             }
-            for node_id, role, url, release, generation, phase, phase_epoch, version, age, registered in rows
+            for (
+                node_id,
+                role,
+                release,
+                generation,
+                phase,
+                phase_epoch,
+                version,
+                age,
+                registered,
+                services,
+                problem,
+                problem_target,
+            ) in rows
         ]
 
     def status(self) -> JSON:
@@ -568,8 +748,9 @@ class Coordinator:
                 "role": self.settings.role,
                 "is_primary": self.is_primary,
                 "primary": self.primary(),
-                "nodes": [{key: value for key, value in node.items() if key != "cluster_url"} for node in self.nodes()],
+                "nodes": self.nodes(),
                 "problem": self.problem,
+                "agent_target": self.agent_target(),
             }
 
     # ------------------------------------------------------------------ shared storage of the candidates
@@ -608,7 +789,12 @@ class Coordinator:
     ) -> None:
         """One step of the background loop of ``serve``: heartbeat, renew or try the lock."""
         state = describe() if describe else {}
-        self.heartbeat(release=str(state.get("release", "")), generation=state.get("generation"))
+        self.heartbeat(
+            release=str(state.get("release", "")),
+            generation=state.get("generation"),
+            services=state.get("services"),
+            problem=self.agent_problem,
+        )
         if not self.settings.candidate:
             return
         now = self._clock()

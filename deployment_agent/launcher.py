@@ -14,7 +14,7 @@
   stopped, also across a restart of the container; ``restart`` stops the child and starts the
   release the pointer names now. Malformed requests are logged and ignored.
 - A child that exits on its own ends the launcher with the child's code, so the restart policy of
-  the container applies, as with systemd's ``Restart=``.
+  the container applies.
 - SIGTERM to the launcher (the container stopping) stops the child with the same grace.
 
 The owner credential is never passed on: ``MIGRATION_DATABASE_URL`` is removed from the child's

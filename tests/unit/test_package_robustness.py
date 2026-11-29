@@ -31,14 +31,14 @@ def test_corrupt_member_is_a_package_error():
     raw[start : start + 8] = b"\xff" * 8  # Corrupt the deflate stream.
     with zipfile.ZipFile(io.BytesIO(bytes(raw))) as archive:
         with pytest.raises(PackageError, match="Corrupt archive member|size mismatch"):
-            packages._read_member(archive, archive.getinfo("app/module.py"))
+            packages.read_member(archive, archive.getinfo("app/module.py"))
 
 
 def test_member_limit_is_read_at_call_time(monkeypatch):
     with zipfile.ZipFile(io.BytesIO(_zip({"a": b"1", "b": b"2"}))) as archive:
         monkeypatch.setattr(limits, "MAX_FILE_BYTES", 0)
         with pytest.raises(PackageError, match="size limit"):
-            packages._read_member(archive, archive.getinfo("a"))
+            packages.read_member(archive, archive.getinfo("a"))
 
 
 def test_one_wheel_may_exceed_the_artifact_member_limit(monkeypatch):
@@ -46,12 +46,12 @@ def test_one_wheel_may_exceed_the_artifact_member_limit(monkeypatch):
     with zipfile.ZipFile(io.BytesIO(_zip(members))) as archive:
         monkeypatch.setattr(limits, "MAX_MEMBERS", 4)
         with pytest.raises(PackageError, match="too many members"):
-            packages._zip_members(archive)
+            packages.zip_members(archive)
         monkeypatch.setattr(limits, "MAX_WHEEL_MEMBERS", 10)
-        assert len(packages._zip_members(archive, limits.MAX_WHEEL_MEMBERS)) == 6
+        assert len(packages.zip_members(archive, limits.MAX_WHEEL_MEMBERS)) == 6
         monkeypatch.setattr(limits, "MAX_WHEEL_MEMBERS", 4)
         with pytest.raises(PackageError, match="too many members"):
-            packages._zip_members(archive, limits.MAX_WHEEL_MEMBERS)
+            packages.zip_members(archive, limits.MAX_WHEEL_MEMBERS)
 
 
 def test_snapshot_without_nofollow_fails_closed(monkeypatch, tmp_path):
@@ -59,7 +59,7 @@ def test_snapshot_without_nofollow_fails_closed(monkeypatch, tmp_path):
     artifact.write_bytes(b"not read")
     monkeypatch.delattr(os, "O_NOFOLLOW", raising=False)
     with pytest.raises(PackageError, match="POSIX filesystem"):
-        packages._protected_snapshot(artifact)
+        packages.protected_snapshot(artifact)
 
 
 def test_trust_store_paths_resolve_against_the_store(tmp_path):

@@ -107,7 +107,7 @@ def resolve_dependencies(
     provided lists the IDs of the first-party apps the target core installs (#254): they
     satisfy a dependency at the core's own version and never enter the order.
     """
-    from skeleton.system.packages import PackageError, _marker_active, _target_environment, validate_manifest
+    from skeleton.system.packages import PackageError, marker_active, resolve_target_environment, validate_manifest
 
     inventory = [validate_manifest(dict(value)) for value in manifests]
     selected_core = [m for m in inventory if m["kind"] == "core"]
@@ -115,7 +115,7 @@ def resolve_dependencies(
         raise PackageError("Core component identity collision.")
     core = core or (selected_core[0]["version"] if selected_core else core_version()["version"])
     provided_ids = frozenset(provided)
-    environment = _target_environment(dict(target_environment) if target_environment is not None else None)
+    environment = resolve_target_environment(dict(target_environment) if target_environment is not None else None)
     python = python or environment["python_full_version"]
     if (
         target_environment
@@ -141,7 +141,7 @@ def resolve_dependencies(
             problems.append(DependencyProblem("identity_collision", identity))
             continue
         for dependency in m["python_dependencies"]:
-            if not _marker_active(dependency.get("marker"), environment):
+            if not marker_active(dependency.get("marker"), environment):
                 continue
             name = canonicalize_name(dependency["name"])
             pin = (dependency["version"], dependency["sha256"])

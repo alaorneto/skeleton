@@ -111,10 +111,11 @@ def test_the_production_file_is_an_application_node_of_a_cluster():
     for line in (
         "SKELETON_COORDINATION_DATABASE_URL: ${SKELETON_COORDINATION_DATABASE_URL:-}",
         "SKELETON_NODE_ID: ${SKELETON_NODE_ID:?",
-        "SKELETON_CLUSTER_URL: ${SKELETON_CLUSTER_URL:?",
-        "${SKELETON_CLUSTER_DIR:?Define the directory of the channel certificates and secret}:/run/cluster:ro",
     ):
         assert line in agent, line
+    # The agents talk through the bus in PostgreSQL (#938): no channel, port or certificate.
+    for gone in ("SKELETON_CLUSTER_URL", "SKELETON_CLUSTER_DIR", "/run/cluster", "9443", "ports:"):
+        assert gone not in agent, gone
     sandbox, sandbox_services = compose_blocks("compose.sandbox.yaml")
     assert {"postgres", "redis"} <= set(sandbox_services)  # The sandbox keeps everything (#685).
     assert "SKELETON_INSTANCE_MODE" not in sandbox["x-app-environment"]

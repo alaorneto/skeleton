@@ -365,7 +365,7 @@ def test_cursor_beyond_max_offset_is_invalid_input():
 
 def test_reference_page_beyond_max_offset_is_refused_before_any_query():
     """The example table has no reference field: the picker check runs before the queryset (#271)."""
-    from skeleton.web.references import reference_options
+    from skeleton.records.references import reference_options
 
     with pytest.raises(ValidationError):
         reference_options(None, "owner", user=None, page=10**30)

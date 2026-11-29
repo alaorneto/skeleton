@@ -76,14 +76,6 @@ def build_parser() -> argparse.ArgumentParser:
     control.add_argument("services", nargs="+")
     control.add_argument("--release", default="")
     control.add_argument("--operation", default="")
-    install = commands.add_parser(
-        "agent-install", help="Offline: install or update the agent from a signed release package (agent_root)"
-    )
-    install.add_argument("--release", required=True)
-    install.add_argument("--root", help="Agent root directory instead of agent_root")
-    install.add_argument(
-        "--enable", action="store_true", help="Also record the root as agent_root in agent.json (one-time migration)"
-    )
     rollback = commands.add_parser("agent-rollback", help="Offline: point the agent back at its previous version")
     rollback.add_argument("--root", help="Agent root directory instead of agent_root")
     cluster = commands.add_parser("cluster", help="The agents of a cluster: status, handover, forget (#678)")
@@ -94,8 +86,6 @@ def build_parser() -> argparse.ArgumentParser:
     forget = cluster_actions.add_parser("forget", help="Remove a node that left the cluster (never the primary)")
     forget.add_argument("node_id")
     cluster_actions.add_parser("restart", help="Restart every node with the same release, one at a time (#682)")
-    keygen = cluster_actions.add_parser("keygen", help="Write a new secret of the channel between agents (0600)")
-    keygen.add_argument("--output", required=True)
     prune = commands.add_parser(
         "prune", help="Offline: list, and with --apply remove, releases, plans, images and backups no operation needs"
     )
@@ -132,9 +122,6 @@ OFFLINE = {
         plan_days=options.plan_days, backup_days=options.backup_days, apply=options.apply
     ),
     "revoke-status-tickets": lambda service, options: revoke_status_tickets(service),
-    "agent-install": lambda service, options: selfupdate.install_from_file(
-        service.config, options.release, root=options.root, enable=options.enable
-    ),
     "agent-rollback": lambda service, options: selfupdate.rollback(service.config, root=options.root),
 }
 ONLINE = {
@@ -185,12 +172,9 @@ def control_services(config: Config, options: argparse.Namespace) -> JSON:
 
 def cluster_command(config: Config, options: argparse.Namespace) -> JSON:
     """``cluster status|handover|forget``: straight to the coordination state, without the daemon."""
-    from .cluster_channel import write_secret
     from .coordination import coordinator_for
     from .storage import AgentError, Store
 
-    if options.cluster_action == "keygen":
-        return write_secret(options.output)
     if options.cluster_action == "restart":  # Through the daemon, which holds the primary's lock.
         from skeleton.system.deployment_client import AgentClient
 

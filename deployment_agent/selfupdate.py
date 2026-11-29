@@ -329,6 +329,10 @@ def update_cluster(
         verified = _verified(service.config, path)
         target = check_release(service.config, verified, core_publisher=_core_publisher(service))
         version = verified.manifest["agent"]["version"]
+        from .assembly import ensure_recorded
+
+        # Every node fetches this package from where it came from, never from this node (#936).
+        ensure_recorded(service, verified.digest, path)
         coordinator.set_agent_target(version, verified.digest)
 
     def finish() -> None:
@@ -366,8 +370,9 @@ def follow_agent_target(service: "DeploymentService", *, run: Runner = subproces
     """A node that is not the primary follows the cluster's agent version (#689); True when it switched.
 
     Without ``agent_root`` (containers: the agent comes from the image) nothing changes here and the
-    status shows the difference. The package comes from the primary by its digest over the channel
-    and is checked again (signature, publisher of the installed core, no downgrade) before building.
+    status shows the difference. The node fetches the package itself from its origin on the bus
+    (a release of a source, or a blob for a package sent by hand, #936) and checks it again here
+    (SHA-256, signature, publisher of the installed core, no downgrade) before building.
     """
     coordinator = service.coordinator
     if coordinator is None:
@@ -379,7 +384,10 @@ def follow_agent_target(service: "DeploymentService", *, run: Runner = subproces
         coordinator.problem = "agent_update_manual"
         return False
     root = agent_root(service.config)
-    path = service.channel.fetch_artifact(target["release"])
+    from .assembly import ensure_artifact
+
+    ensure_artifact(service, target["release"])
+    path = service.store.path("uploads", artifact_id(target["release"]))
     verified = _verified(service.config, path)
     if verified.digest != target["release"] or verified.manifest["agent"]["version"] != target["version"]:
         raise AgentError("package_verification_failed", 409)
@@ -395,127 +403,9 @@ def follow_agent_target(service: "DeploymentService", *, run: Runner = subproces
     return True
 
 
-# The root the screen suggests for the one-time migration of a fixed-virtualenv install (#775).
-SUGGESTED_ROOT = "/opt/skeleton-agent"
-SYSTEMD_DROP_IN = "/etc/systemd/system/skeleton-agent.service.d/agent-root.conf"
-
-
-def _config_path(config: "Config | Mapping[str, Any]") -> Path | None:
-    value = getattr(config, "path", None) or config.get("config_path")
-    return Path(value) if value else None
-
-
 def manual_update(config: "Config | Mapping[str, Any]", storage_root: StrPath) -> JSON:
-    """How this agent is updated by hand when it has no ``agent_root`` (#775); only paths, never content.
-
-    A container configuration (``service_control``) gets its agent from the image; anything else is
-    an install with a fixed virtualenv, migrated once to ``agent_root`` by ``agent-install --enable``.
-    """
-    if config.get("service_control"):
-        return {"layout": "container"}
-    configuration = _config_path(config)
-    return {
-        "layout": "systemd",
-        "executable": str(Path(sys.executable).parent / DISTRIBUTION),
-        "config_path": str(configuration) if configuration else None,
-        "suggested_root": SUGGESTED_ROOT,
-        "uploads_dir": str(Path(storage_root) / "uploads"),
-    }
-
-
-def _check_enable(config: "Config | Mapping[str, Any]", root: Path) -> Path | None:
-    """The ``agent.json`` that ``--enable`` writes, checked before anything changes; None: already enabled."""
-    current = config.get("agent_root")
-    if current:
-        if Path(current) != root:
-            raise AgentError("agent_root_conflict", 409)
-        return None
-    path = _config_path(config)
-    if path is None or not path.is_file() or path.is_symlink():
-        raise AgentError("agent_config_not_writable", 409)
-    if not os.access(path, os.R_OK | os.W_OK) or not os.access(path.parent, os.W_OK | os.X_OK):
-        raise AgentError("agent_config_not_writable", 409)
-    return path
-
-
-def enable_agent_root(path: Path, root: Path) -> None:
-    """Add ``agent_root`` to ``agent.json`` atomically; mode, owner and every other key stay (#775)."""
-    try:
-        values = json.loads(path.read_bytes())
-    except (OSError, ValueError):
-        raise AgentError("invalid_agent_config") from None
-    if not isinstance(values, dict):
-        raise AgentError("invalid_agent_config")
-    if values.get("agent_root"):
-        if Path(values["agent_root"]) != root:
-            raise AgentError("agent_root_conflict", 409)
-        return
-    values["agent_root"] = str(root)
-    metadata = path.stat()
-    mode = metadata.st_mode & 0o7777
-    temporary = path.with_name(f".{path.name}.{uuid4()}.tmp")
-    try:
-        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
-    except OSError:
-        raise AgentError("agent_config_not_writable", 409) from None
-    try:
-        with os.fdopen(descriptor, "wb") as stream:
-            stream.write((json.dumps(values, indent=2) + "\n").encode("utf-8"))
-            stream.flush()
-            os.fchmod(stream.fileno(), mode)  # The umask never loosens nor tightens the file.
-            if (metadata.st_uid, metadata.st_gid) != (os.geteuid(), os.getegid()):
-                os.fchown(stream.fileno(), metadata.st_uid, metadata.st_gid)  # Run as root: keep the owner.
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-    except OSError:
-        raise AgentError("agent_config_not_writable", 409) from None
-    finally:
-        temporary.unlink(missing_ok=True)
-
-
-def next_steps(root: Path, configuration: Path | None) -> list[str]:
-    """The systemd drop-in that runs the agent from ``<root>/current`` and the commands that apply it."""
-    executable = root / "current" / "venv" / "bin" / DISTRIBUTION
-    return [
-        f"{SYSTEMD_DROP_IN}:",
-        "[Service]",
-        "ExecStart=",
-        f"ExecStart={executable} --config {configuration or '<agent.json>'} serve",
-        "systemctl daemon-reload",
-        "systemctl restart skeleton-agent",
-    ]
-
-
-def install_from_file(
-    config: "Config",
-    path: StrPath,
-    *,
-    root: StrPath | None = None,
-    enable: bool = False,
-    run: Runner = subprocess.run,
-) -> JSON:
-    """``agent-install``: install or update the agent from a release package file (offline CLI).
-
-    ``enable`` (#775) also records the root as ``agent_root`` in ``agent.json``: the one-time
-    migration of an install with a fixed virtualenv. It is checked before anything is built, so a
-    refusal (``agent_config_not_writable``, ``agent_root_conflict``) changes nothing.
-    """
-    directory_root = agent_root(config, root)
-    writable = _check_enable(config, directory_root) if enable else None
-    with deployment_lock(config["storage_root"], blocking=True):
-        verified = _verified(config, Path(path))
-        # From a file, the operator chose the package: any approved publisher may provide it.
-        target = check_release(config, verified, core_publisher=verified.manifest["publisher"])
-        directory = build_version(config, verified, target, root=directory_root, run=run)
-        state = switch(
-            directory_root, directory, release=verified.digest, version=verified.manifest["agent"]["version"]
-        )
-        if writable is not None:
-            enable_agent_root(writable, directory_root)
-    result = {**state, "next_steps": next_steps(directory_root, _config_path(config))}
-    if enable:
-        result["agent_root"] = str(directory_root)
-    return result
+    """How this agent is updated when it has no ``agent_root``: always from a new image (#775, #932)."""
+    return {"layout": "container"}
 
 
 def rollback(config: "Config | Mapping[str, Any]", *, root: StrPath | None = None) -> JSON:
@@ -543,7 +433,7 @@ def rollback(config: "Config | Mapping[str, Any]", *, root: StrPath | None = Non
             "switched_at": now(),
         }
         atomic_json(directory_root / "state.json", restored, 0o644)
-    return {**restored, "next_steps": ["systemctl restart skeleton-agent"]}
+    return {**restored, "next_steps": ["docker compose up -d --force-recreate agent"]}
 
 
 def confirm_start(config: "Config | Mapping[str, Any]", *, prefix: StrPath | None = None) -> bool:

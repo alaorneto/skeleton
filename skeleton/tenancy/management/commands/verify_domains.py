@@ -5,7 +5,7 @@ class Command(BaseCommand):
     help = (
         "Re-resolve the TXT challenge of every verified email domain (#28) and custom domain (#488). DNS runs outside the "
         "transactions, one transaction per organization; three failures in a row mark the domain "
-        "failed and drop its claim. Schedule it with cron or a systemd timer."
+        "failed and drop its claim. Schedule it with a host cron running `docker compose exec web python manage.py verify_domains`."
     )
 
     def add_arguments(self, parser):

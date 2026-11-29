@@ -55,8 +55,6 @@ def composition(tmp_path):
         DJANGO_HEALTH_HOST="production.example.test",
         SKELETON_INSTANCE_ENV_FILE=str(instance),
         SKELETON_NODE_ID="node-a",
-        SKELETON_CLUSTER_URL="https://node-a.internal:9443",
-        SKELETON_CLUSTER_DIR=str(tmp_path),
         SKELETON_RUNTIME_DATABASE_URL="postgres://skeleton_runtime:fixture@db.example.test:5432/skeleton",
         DATA_BIND_ADDRESS="10.0.0.5",
         DATA_CLIENT_CIDR="10.0.1.0/24",
@@ -244,8 +242,6 @@ def test_sbr09_proxy_configuration_keeps_client_ip_buckets_distinct_and_default_
         "SKELETON_INSTANCE_ENV_FILE",
         "SKELETON_RUNTIME_DATABASE_URL",
         "SKELETON_NODE_ID",
-        "SKELETON_CLUSTER_URL",
-        "SKELETON_CLUSTER_DIR",
     ],
 )
 def test_the_production_file_refuses_to_render_without_a_variable_of_the_node(composition, name):

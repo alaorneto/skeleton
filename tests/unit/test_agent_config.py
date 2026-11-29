@@ -70,7 +70,7 @@ def test_malformed_config_file_is_refused(tmp_path):
         Config.load(path)
 
 
-@pytest.mark.parametrize("key", ["storage_root", "token_file", "migration_env_file", "commands", "backend"])
+@pytest.mark.parametrize("key", ["storage_root", "token_file", "migration_env_file", "backend"])
 def test_missing_required_key_is_refused(tmp_path, key):
     values = config_values(tmp_path)
     del values[key]
@@ -94,11 +94,13 @@ def test_project_paths_must_be_a_non_empty_list(tmp_path):
     assert refused("missing_project_paths", tmp_path, project_paths="manage.py")
 
 
-def test_lifecycle_commands_require_absolute_executable(tmp_path):
-    commands = {"drain": ["/bin/drain"], "restart": ["/bin/restart"], "stop": ["/bin/stop"]}
-    assert refused("missing_lifecycle_commands", tmp_path, commands={"drain": ["/bin/drain"]})
-    for bad in (["drain-web"], [], "/bin/drain", ["/bin/drain", ""], ["/bin/drain", "a\x00b"], ["/bin/drain", 1]):
-        assert refused("invalid_fixed_command", tmp_path, commands={**commands, "drain": bad}), bad
+def test_service_control_is_required(tmp_path):
+    """#932: the only lifecycle path; a configuration without it is refused."""
+    values = config_values(tmp_path)
+    del values["service_control"]
+    path = write_private(tmp_path / "agent.json", json.dumps(values))
+    with pytest.raises(AgentError, match="missing_service_control"):
+        Config.load(path)
 
 
 def test_unknown_backend_and_publishers_are_refused(tmp_path):

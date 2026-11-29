@@ -111,7 +111,7 @@ def test_export_env_writes_a_private_file_that_reproduces_the_configuration(inst
         call_command("instance", "export-env", "--output", "-", stdout=StringIO())
 
 
-def test_export_env_quotes_for_compose_and_systemd(instance, tmp_path, settings):
+def test_export_env_quotes_for_compose_and_the_shell(instance, tmp_path, settings):
     write_setting(settings.BASE_DIR, "default_from_email", 'a"b$c\\d', source="test")
     target = tmp_path / "quoted.env"
     export_environment(settings.BASE_DIR, target, source="test")

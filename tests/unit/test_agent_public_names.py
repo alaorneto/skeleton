@@ -29,7 +29,7 @@ PUBLIC = {
         "remove_release",
         "wheel_files",
     ),
-    "deployment_agent.backends": ("Backend", "ComposeBackend", "backend_for"),
+    "deployment_agent.backends": ("Backend", "backend_for"),
     "deployment_agent.config": ("Config", "read_environment", "effective_runtime_database"),
     "deployment_agent.server": (
         "ControlHandler",

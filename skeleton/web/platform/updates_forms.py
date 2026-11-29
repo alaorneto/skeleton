@@ -1,0 +1,207 @@
+"""The forms of /platform/updates/ (#822): upload, plan, source and confirmation.
+
+``skeleton.web.platform.updates`` re-exports every name, which stays the import path (#929).
+"""
+
+import re
+
+from django import forms
+from django.conf import settings
+from django.core.files.uploadhandler import FileUploadHandler, StopUpload
+from django.utils.translation import gettext, gettext_lazy
+
+from skeleton.system.releases import (
+    GITHUB_REPOSITORY,
+)
+from skeleton.web.form_widgets import ChoiceCards, show_when
+
+from .updates_text import _text
+
+
+class UploadForm(forms.Form):
+    package = forms.FileField(
+        label=gettext_lazy("Pacote assinado (.skapp)"),
+        help_text=gettext_lazy(
+            "Pacote de componente (app ou núcleo) ou pacote de release, assinado por um publicador autorizado. "
+            "O agente verifica assinatura e conteúdo antes de liberar o digest."
+        ),
+    )
+
+
+PACKAGE_ACTIONS = ("install", "update", "reinstall", "core_update")
+
+
+class PlanForm(forms.Form):
+    """The operation comes first; only the field it uses shows (packages, or the apps to take out)."""
+
+    action = forms.ChoiceField(
+        label=gettext_lazy("Operação"),
+        choices=(
+            ("install", gettext_lazy("Instalar")),
+            ("update", gettext_lazy("Atualizar")),
+            ("uninstall", gettext_lazy("Desinstalar código")),
+            ("reinstall", gettext_lazy("Reinstalar código")),
+            ("core_update", gettext_lazy("Atualizar núcleo")),
+        ),
+        widget=ChoiceCards(
+            descriptions={
+                "install": gettext_lazy("Uma app nova, de um pacote enviado ou buscado."),
+                "update": gettext_lazy("Uma versão nova de apps já instaladas."),
+                "uninstall": gettext_lazy("Retira o código de apps; os dados ficam."),
+                "reinstall": gettext_lazy("Devolve o código de uma app retirada."),
+                "core_update": gettext_lazy("Uma versão nova do núcleo."),
+            },
+            icons={
+                "install": "arrow-down-tray",
+                "update": "arrow-up-circle",
+                "uninstall": "archive",
+                "reinstall": "restore",
+                "core_update": "server-stack",
+            },
+        ),
+    )
+    artifacts = show_when(
+        forms.CharField(
+            label=gettext_lazy("Digests dos pacotes"),
+            required=False,
+            widget=forms.Textarea(attrs={"rows": 2, "spellcheck": "false", "autocomplete": "off"}),
+            help_text=gettext_lazy(
+                "Menos na desinstalação: os SHA-256 devolvidos pelo envio ou pela busca de versões; separe por "
+                "espaço ou vírgula para atualizar em conjunto."
+            ),
+        ),
+        "action",
+        *PACKAGE_ACTIONS,
+    )
+    app_ids = show_when(
+        forms.CharField(
+            label=gettext_lazy("IDs das apps a desinstalar"),
+            required=False,
+            help_text=gettext_lazy("Só na desinstalação. Dados e migrations históricas são preservados."),
+        ),
+        "action",
+        "uninstall",
+    )
+
+    def clean_artifacts(self):
+        values = self.cleaned_data["artifacts"].replace(",", " ").split()
+        if len(values) > 32 or any(not re.fullmatch("[0-9a-f]{64}", value) for value in values):
+            raise forms.ValidationError(gettext("Use digests SHA-256 retornados pelo upload."))
+        return list(dict.fromkeys(values))
+
+    def clean_app_ids(self):
+        values = self.cleaned_data["app_ids"].replace(",", " ").split()
+        if len(values) > 32 or any(not re.fullmatch("[a-zA-Z0-9_.-]{1,100}", value) for value in values):
+            raise forms.ValidationError(gettext("ID de app inválido."))
+        return list(dict.fromkeys(values))
+
+    def clean(self):
+        values = super().clean()
+        if "artifacts" in self.errors or "app_ids" in self.errors:
+            return values
+        if values.get("action") == "uninstall":
+            if values.get("artifacts"):
+                self.add_error("artifacts", gettext("Desinstalação exige IDs de apps, sem pacotes."))
+            if not values.get("app_ids"):
+                self.add_error("app_ids", gettext("Desinstalação exige IDs de apps, sem pacotes."))
+        elif values.get("action"):
+            if values.get("app_ids"):
+                self.add_error("app_ids", gettext("Instalação/atualização exige pacotes, sem IDs de retirada."))
+            if not values.get("artifacts"):
+                self.add_error("artifacts", gettext("Instalação/atualização exige pacotes, sem IDs de retirada."))
+        return values
+
+
+def plan_heading(values, artifact):
+    """ "Atualizar Notas para 1.4.0": the heading of a prefilled plan (#823); the action otherwise."""
+    manifest = artifact.get("manifest") if isinstance(artifact, dict) else None
+    manifest = manifest if isinstance(manifest, dict) else {}
+    version = _text(manifest.get("version"), 64)
+    if isinstance(artifact, dict) and artifact.get("kind") == "release":
+        core = artifact.get("core") if isinstance(artifact.get("core"), dict) else {}
+        version = _text((core.get("manifest") or {}).get("version"), 64) or version
+    name = _text(manifest.get("name"), 200) or _text(manifest.get("app_id"), 200)
+    action = values["action"]
+    if action == "core_update" and version:
+        return gettext("Atualizar o núcleo para %(version)s") % {"version": version}
+    if action == "update" and name and version:
+        return gettext("Atualizar %(name)s para %(version)s") % {"name": name, "version": version}
+    if action == "install" and name and version:
+        return gettext("Instalar %(name)s %(version)s") % {"name": name, "version": version}
+    if action == "uninstall" and values["app_ids"]:
+        return gettext("Retirar o código de %(apps)s") % {"apps": values["app_ids"].replace(" ", ", ")}
+    return values["action_label"]
+
+
+def _plan_values(form):
+    """``{action, action_label, artifacts, app_ids}`` of a plan form, bound or prefilled (#823)."""
+    if form.is_bound:
+        raw = {name: form.data.get(name, "") for name in ("action", "artifacts", "app_ids")}
+    else:
+        raw = {name: form.initial.get(name, "") for name in ("action", "artifacts", "app_ids")}
+    values = {
+        name: " ".join(value) if isinstance(value, (list, tuple)) else str(value or "") for name, value in raw.items()
+    }
+    values["action_label"] = dict(form.fields["action"].choices).get(values["action"], values["action"])
+    return values
+
+
+class SourceForm(forms.Form):
+    """A GitHub repository the agent consults (#499); keys and tokens stay in the agent file."""
+
+    source_id = forms.RegexField(r"^[a-z][a-z0-9-]{0,31}$", label=gettext_lazy("Identificador"), max_length=32)
+    repository = forms.CharField(label=gettext_lazy("Repositório do GitHub (dono/nome)"), max_length=140)
+    publisher = forms.ChoiceField(label=gettext_lazy("Publicador (chave aprovada no servidor)"), choices=())
+    # The only channel published: said as text on the page, not a select of one option (#958).
+    channel = forms.ChoiceField(choices=(("stable", "stable"),), initial="stable", widget=forms.HiddenInput)
+    private = forms.BooleanField(
+        label=gettext_lazy("Repositório privado (token configurado no servidor)"), required=False
+    )
+
+    def __init__(self, *args, publishers=(), private_available=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["publisher"].choices = [(publisher, publisher) for publisher in publishers]
+        if not private_available:
+            del self.fields["private"]
+
+    def clean_repository(self):
+        value = self.cleaned_data["repository"].strip()
+        if "://" in value or value.lower().startswith(("github.com/", "www.github.com/")):
+            raise forms.ValidationError(gettext("Informe só dono/nome, sem https://github.com/."))
+        if not GITHUB_REPOSITORY.fullmatch(value):
+            raise forms.ValidationError(gettext("Repositório inválido: use dono/nome."))
+        return value
+
+
+class ConfirmationForm(forms.Form):
+    revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
+    plan_digest = forms.CharField(widget=forms.HiddenInput)
+    force_window = forms.BooleanField(
+        required=False,
+        label=gettext_lazy("Forçar janela de manutenção"),
+        help_text=gettext_lazy(
+            "O plano pode trocar o release nó a nó, sem tirar o site do ar. Marque para parar todos os nós juntos."
+        ),
+    )
+
+    def __init__(self, *args, rolling=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not rolling:
+            del self.fields["force_window"]  # Only a rolling-eligible plan in a cluster offers the choice (#682).
+
+
+class BoundedPackageUpload(FileUploadHandler):
+    def __init__(self, request):
+        super().__init__(request)
+        self.total = 0
+        self.exceeded = False
+
+    def receive_data_chunk(self, raw_data, start):
+        self.total += len(raw_data)
+        if self.total > getattr(settings, "SKELETON_PACKAGE_MAX_BYTES", 128 * 1024 * 1024):
+            self.exceeded = True
+            raise StopUpload(connection_reset=True)
+        return raw_data
+
+    def file_complete(self, file_size):
+        return None

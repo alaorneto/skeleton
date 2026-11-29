@@ -1,6 +1,6 @@
 from django.urls import path
 
-from skeleton.api.health import probe_response
+from skeleton.common.health import probe_response
 from skeleton.tenancy.routing import ORG
 from skeleton.web import (
     admission_views,

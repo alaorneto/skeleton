@@ -57,8 +57,8 @@ def test_the_configuration_comes_from_the_variables(tmp_path):
         PUBLISHER: str(tmp_path / "publisher.pub.pem")
     }
     assert values["catalogue_sources"] == [{"id": "official", "github": "org/repo", "publisher": PUBLISHER}]
-    assert values["commands"]["restart"][-4:] == ["restart", "web", "--release", "{release}"]
-    assert values["commands"]["worker_stop"][-3:] == ["stop", "worker", "scheduler"]
+    assert "commands" not in values  # The lifecycle goes through service_control only (#932).
+    assert set(values["service_control"]) == {"control_root", "state_root"}
     assert "MIGRATION_DATABASE_URL" not in files["runtime.env"] and "owner-secret" not in files["runtime.env"]
     assert "owner-secret" in files["migration.env"] and "runtime-secret" not in files["migration.env"]
     for name in ("runtime.env", "migration.env", "build.env"):
@@ -382,21 +382,12 @@ def test_a_candidate_node_gets_the_cluster_key_and_the_drain_marker(tmp_path):
         environ(
             tmp_path,
             SKELETON_NODE_ID="node-a",
-            SKELETON_CLUSTER_URL="https://node-a.internal:9443",
+            SKELETON_CLUSTER_URL="https://node-a.internal:9443",  # Of earlier versions (#938): ignored.
             SKELETON_CLUSTER_PREFERRED="true",
         )
     )
-    assert values["cluster"] == {
-        "node_id": "node-a",
-        "role": "candidate",
-        "cluster_url": "https://node-a.internal:9443",
-        "listen": "0.0.0.0:9443",
-        "preferred": True,
-        "tls_cert": "/run/cluster/node.crt",
-        "tls_key": "/run/cluster/node.key",
-        "tls_ca": "/run/cluster/ca.crt",
-        "secret_file": "/run/cluster/secret",
-    }
+    # No address, certificate or secret: the agents talk through the bus in PostgreSQL (#938).
+    assert values["cluster"] == {"node_id": "node-a", "role": "candidate", "preferred": True}
     assert values["drain_marker"] == str(tmp_path / "control" / "drain") and values["drain_grace"] == 20
     assert OWNER in files["migration.env"]
 
@@ -405,7 +396,6 @@ def test_a_follower_has_no_owner_and_coordinates_with_its_own_role(tmp_path):
     follower = {
         "SKELETON_NODE_ID": "node-b",
         "SKELETON_AGENT_ROLE": "follower",
-        "SKELETON_CLUSTER_URL": "https://node-b.internal:9443",
         "SKELETON_COORDINATION_DATABASE_URL": "postgres://skeleton_agent:agent-secret@db:5432/skeleton",
     }
     with pytest.raises(AgentError, match="follower_has_owner"):

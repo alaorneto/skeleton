@@ -72,6 +72,7 @@ CONCEPT_ICONS: dict[str, str] = {
     "bundles": "rectangle-stack",
     "storage": "database",
     "insights": "chart-bar",
+    "nodes": "rectangle-group",
 }
 
 # Icons written literally in templates: actions, feedback and interface controls.

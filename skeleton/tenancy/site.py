@@ -347,7 +347,7 @@ def organization_url(organization_id: Any, path: str) -> str | None:
         return None
     site = _site_for_links(organization_id)
     origin = site_origin(site) if site is not None else None
-    if origin is None:
+    if site is None or origin is None:
         return None
     prefix = f"/o/{site.organization_id}/"
     if path.startswith(prefix) and is_org_route(path):

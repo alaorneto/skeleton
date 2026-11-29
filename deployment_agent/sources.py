@@ -138,6 +138,11 @@ def listing(service: "DeploymentService") -> JSON:
 def _write(service: "DeploymentService", sources: list[JSON], history: list[JSON], entry: JSON) -> None:
     history = [*history, entry][-MAX_HISTORY:]
     atomic_json(_path(service), {"version": 1, "sources": sources, "history": history}, 0o600)
+    coordinator = getattr(service, "coordinator", None)
+    if coordinator is not None and coordinator.is_primary:
+        from .assembly import source_mirror
+
+        coordinator.set_sources(source_mirror(sources))  # For the other nodes' downloads (#935).
 
 
 def _actor(actor_id: Any) -> str | None:

@@ -411,7 +411,7 @@ jobs:
     name: Stack Compose em dois nós
     # #654, #685: a stack real a partir de um pacote de release de ensaio (chave efêmera, sem rede
     # para o release): o servidor de dados num projeto, dois nós de app (um candidato e um seguidor)
-    # contra ele, a primeira partida pelo primário, o seguidor entrando pelo canal entre agentes e as
+    # contra ele, a primeira partida pelo primário, o seguidor entrando pelo barramento no PostgreSQL e as
     # fronteiras da credencial owner.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -448,31 +448,18 @@ jobs:
           chmod -R a+rX "$RUNNER_TEMP/stack"
           # Só o agente vê o pacote e a chave pública do ensaio.
           printf 'services:\n  agent:\n    volumes:\n      - %s:/rehearsal:ro\n' "$RUNNER_TEMP/stack" > "$RUNNER_TEMP/compose.ci.yaml"
-      - name: Certificados, segredos e configuração do cluster
+      - name: Certificados do servidor de dados e configuração do cluster
         run: |
           set -eu
           gateway=$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')
           echo "GATEWAY=$gateway" >> "$GITHUB_ENV"
-          tls="$RUNNER_TEMP/tls" && mkdir -p "$tls/data" "$tls/node-a" "$tls/node-b"
+          tls="$RUNNER_TEMP/tls" && mkdir -p "$tls/data"
           # O PostgreSQL e o Redis do servidor de dados exigem TLS (#679, #922).
           openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj "/CN=host.docker.internal" \
             -addext "subjectAltName=DNS:host.docker.internal" \
             -keyout "$tls/data/server.key" -out "$tls/data/server.crt"
           chmod 0644 "$tls/data/server.key"
-          # A CA privada do canal entre agentes e um certificado por nó (#680).
-          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj "/CN=ci-cluster-ca" \
-            -keyout "$tls/ca.key" -out "$tls/ca.crt"
-          secret=$(python -c 'import secrets; print(secrets.token_hex(32))')
-          for node in node-a node-b; do
-            openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=$node" \
-              -addext "subjectAltName=DNS:host.docker.internal" -keyout "$tls/$node/node.key" -out "$tls/$node/node.csr"
-            openssl x509 -req -in "$tls/$node/node.csr" -CA "$tls/ca.crt" -CAkey "$tls/ca.key" -CAcreateserial -days 2 \
-              -copy_extensions copy -out "$tls/$node/node.crt"
-            cp "$tls/ca.crt" "$tls/$node/ca.crt" && rm "$tls/$node/node.csr"
-            printf '%s\n' "$secret" > "$tls/$node/secret"
-            chmod 0600 "$tls/$node/node.key" "$tls/$node/secret"
-            sudo chown -R 10001:10001 "$tls/$node"
-          done
+          # Nenhum certificado nem segredo entre os nós: os agentes conversam pelo PostgreSQL (#938).
           # Os anexos num volume que os dois nós montam (#673, E048).
           mkdir -p "$RUNNER_TEMP/files" && sudo chown 10001:10001 "$RUNNER_TEMP/files"
           cat > "$RUNNER_TEMP/data.env" <<EOF
@@ -509,7 +496,6 @@ jobs:
           common="SKELETON_INSTANCE_ENV_FILE=$RUNNER_TEMP/instance.env
           SKELETON_RUNTIME_DATABASE_URL=postgres://skeleton_runtime:$SKELETON_RUNTIME_DB_PASSWORD@$db
           SKELETON_FILES_SOURCE=$RUNNER_TEMP/files
-          SKELETON_CLUSTER_BIND=$gateway
           SKELETON_AGENT_RELEASE_FILE=/rehearsal/release.skapp
           SKELETON_AGENT_PUBLISHER=ephemeral
           SKELETON_AGENT_PUBLISHER_KEY=/rehearsal/publisher.pub.pem
@@ -521,9 +507,6 @@ jobs:
           SKELETON_AGENT_ROLE=candidate
           SKELETON_CLUSTER_PREFERRED=true
           SKELETON_MIGRATION_DATABASE_URL=postgres://skeleton_owner:$SKELETON_OWNER_DB_PASSWORD@$db
-          SKELETON_CLUSTER_URL=https://host.docker.internal:9443
-          SKELETON_CLUSTER_PORT=9443
-          SKELETON_CLUSTER_DIR=$tls/node-a
           SKELETON_WEB_PORT=8000
           EOF
           cat > "$RUNNER_TEMP/node-b.env" <<EOF
@@ -531,9 +514,6 @@ jobs:
           SKELETON_NODE_ID=node-b
           SKELETON_AGENT_ROLE=follower
           SKELETON_COORDINATION_DATABASE_URL=postgres://skeleton_agent:$SKELETON_AGENT_DB_PASSWORD@$db
-          SKELETON_CLUSTER_URL=https://host.docker.internal:9444
-          SKELETON_CLUSTER_PORT=9444
-          SKELETON_CLUSTER_DIR=$tls/node-b
           SKELETON_WEB_PORT=8001
           EOF
           sed -i 's/^ *//' "$RUNNER_TEMP"/*.env
@@ -556,7 +536,7 @@ jobs:
           curl -fsS -H 'Host: localhost' http://127.0.0.1:8000/health/ready/
           # The job approves its rehearsal key, but the image must still ship the official one (#720).
           node node-a exec -T agent cat /opt/agent/publishers/skeleton.pub.pem | cmp - deploy/release/publishers/skeleton.pub.pem
-      - name: Segundo nó (seguidor) entra pelo canal entre agentes
+      - name: Segundo nó (seguidor) entra pelo barramento no PostgreSQL
         run: |
           node() { docker compose -p "$1" --env-file "$RUNNER_TEMP/$1.env" -f compose.yaml -f "$RUNNER_TEMP/compose.ci.yaml" "${@:2}"; }
           node node-b up -d
@@ -600,6 +580,18 @@ jobs:
             echo "owner no agente seguidor" >&2
             exit 1
           fi
+          # O agente não escuta em nenhuma porta TCP: os nós conversam só pelo PostgreSQL (#938). O DNS
+          # embutido do Docker escuta em 127.0.0.11 (0B00007F em /proc/net/tcp) em todo container de uma
+          # rede própria; ele não é do agente e fica de fora.
+          for project in node-a node-b; do
+            listening=$(node "$project" exec -T agent python -c 'import pathlib; print(sum(1 for name in ("tcp", "tcp6") for line in pathlib.Path("/proc/net", name).read_text().splitlines()[1:] if line.split()[3] == "0A" and not line.split()[1].startswith("0B00007F:")))')
+            if [ "$listening" != 0 ]; then
+              echo "o agente de $project escuta em $listening porta(s) TCP" >&2
+              node "$project" exec -T agent cat /proc/net/tcp /proc/net/tcp6 >&2
+              exit 1
+            fi
+            [ -z "$(docker port "$(node "$project" ps -q agent)")" ] || { echo "porta publicada no agente de $project" >&2; exit 1; }
+          done
           # Nenhum container monta o socket Docker.
           if docker inspect $(docker ps -q) --format '{{range .Mounts}}{{.Source}} {{end}}' | grep -q docker.sock; then
             echo "socket Docker montado" >&2

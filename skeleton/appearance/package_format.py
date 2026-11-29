@@ -32,7 +32,7 @@ from skeleton.appearance.svg_validation import svg_problem
 from skeleton.files.sniffing import HEAD_BYTES, detect
 from skeleton.system.packaging.errors import PackageError
 from skeleton.system.packaging.limits import STABLE_ID
-from skeleton.system.packaging.zipio import _read_member, _zip_members
+from skeleton.system.packaging.zipio import read_member, zip_members
 from skeleton.versioning import normalize_version, validate_specifier, version_satisfies
 
 __all__ = [
@@ -246,12 +246,12 @@ def archive_files(data: bytes) -> dict[str, bytes]:
         if total > MAX_UNPACKED_BYTES:
             _fail("too_large")
         try:
-            members = _zip_members(archive, maximum=MAX_MEMBERS)
+            members = zip_members(archive, maximum=MAX_MEMBERS)
             files: dict[str, bytes] = {}
             real_total = 0
             for name, info in members.items():
                 remaining = MAX_UNPACKED_BYTES - real_total
-                content = _read_member(
+                content = read_member(
                     archive,
                     info,
                     maximum=remaining,

@@ -184,7 +184,7 @@ def test_event_form_shows_field_errors(agenda, login):
 
 
 def test_too_many_events_answers_400(agenda, login, monkeypatch):
-    from skeleton.contrib.calendar import service_api
+    from skeleton.contrib.calendar import service_support
 
     with actor_tenant(agenda.alice, agenda.a):
         calendar = services.ensure_personal_calendar(agenda.alice)
@@ -195,7 +195,7 @@ def test_too_many_events_answers_400(agenda, login, monkeypatch):
                 calendar_id=calendar.pk,
                 data={"title": f"E{index}", "starts_at": moment, "ends_at": moment + timedelta(minutes=30)},
             )
-    monkeypatch.setattr(service_api, "MAX_OCCURRENCES_PER_CALL", 2)
+    monkeypatch.setattr(service_support, "MAX_OCCURRENCES_PER_CALL", 2)  # Read where occurrences expand (#929).
     response = login(agenda.alice).get(home(agenda.a) + f"?view=week&date={DAY}")
     assert response.status_code == 400
     assert "Há eventos demais neste período" in response.content.decode()

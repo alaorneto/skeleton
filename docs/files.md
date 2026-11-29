@@ -79,7 +79,7 @@ A operação trava a linha do registro antes de verificar o selo: um selo concor
 
 Anexos só são baixados por `/o/<org>/tables/<table_key>/<sysid>/attachments/<id>/download/`, que revalida a autorização **a cada pedido**: exige leitura do alvo, anexo vivo e estado `available`. Anexos inexistentes, excluídos, `pending`, `quarantined`, `rejected` ou sem permissão respondem 404, e qualquer revogação de acesso passa a valer na requisição seguinte. Não há URL pública.
 
-Como o middleware de tenant recusa respostas em streaming enquanto a transação e o contexto de banco estão abertos, a view devolve uma `DetachedFileResponse` (`skeleton/common/responses.py`) contendo apenas os valores já resolvidos (chave, nome e tipo). Somente após o commit da transação e o encerramento dos contextos o middleware converte esse objeto na resposta final, lendo os bytes do storage **sem executar nenhuma consulta ao ORM**.
+Como o middleware de tenant recusa respostas em streaming enquanto a transação e o contexto de banco estão abertos, a view devolve uma `DetachedFileResponse` (`skeleton/files/responses.py`) contendo apenas os valores já resolvidos (chave, nome e tipo). Somente após o commit da transação e o encerramento dos contextos o middleware converte esse objeto na resposta final, lendo os bytes do storage **sem executar nenhuma consulta ao ORM**.
 
 | Entrega | Configuração |
 |---|---|

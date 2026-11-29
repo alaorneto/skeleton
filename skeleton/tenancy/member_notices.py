@@ -41,7 +41,7 @@ def register_member_notices() -> None:
     from skeleton.notifications.registry import NotificationField, NotificationType, register_notification_type
 
     member = (NotificationField("member", gettext_lazy("Pessoa"), kind="person"),)
-    common = {"payload_fields": ("member",), "owner_app": "sk_tenancy", "context": "organization"}
+    common: dict[str, Any] = {"payload_fields": ("member",), "owner_app": "sk_tenancy", "context": "organization"}
     register_notification_type(
         NotificationType(
             MEMBER_JOINED,

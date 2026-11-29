@@ -25,10 +25,27 @@ import secrets
 from collections.abc import Iterable
 from typing import Any
 
-__all__ = ["FIXTURE_PASSWORD", "add_member", "make_group", "make_organization", "make_person", "make_role"]
+__all__ = [
+    "FIXTURE_PASSWORD",
+    "add_member",
+    "draw_fixture_password",
+    "make_group",
+    "make_organization",
+    "make_person",
+    "make_role",
+]
 
-# Drawn once per process (#321): no literal password in the kit.
-FIXTURE_PASSWORD = secrets.token_urlsafe(24)
+
+# Drawn once per process (#321): no literal password in the kit. Digits and a symbol only (#994):
+# the similarity validator counts the letters a password shares with the email in any order, so
+# letters drawn at random sometimes looked "too similar" to a long email and failed every fixture.
+def draw_fixture_password() -> str:
+    """24 random digits around a fixed symbol: long, not numeric, never like an email."""
+    digits = "".join(secrets.choice("0123456789") for _ in range(24))
+    return f"{digits[:12]}#%{digits[12:]}"
+
+
+FIXTURE_PASSWORD = draw_fixture_password()
 
 
 def make_person(*, email: str, password: str | None = None, first_name: str = "", last_name: str = "") -> Any:

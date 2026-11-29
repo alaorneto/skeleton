@@ -8,10 +8,11 @@
 <section class="card" aria-labelledby="agent-wait">
   <h2 id="agent-wait">{% if wait_state == "failed" %}{% translate "A atualização do agente não terminou" %}{% else %}{% translate "Atualizando o agente" %}{% endif %}</h2>
   {% if wait_state == "failed" %}
-  <div class="message warning mt-3" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% blocktranslate trimmed with required=required %}O agente não chegou à versão {{ required }} em 30 minutos. Nada do núcleo mudou e o site continua no ar.{% endblocktranslate %}</div></div>
+  <div class="message warning mt-3" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% if progress.failed %}{% blocktranslate trimmed with required=required %}Um nó informou que não vai chegar à versão {{ required }} do agente. Nada do núcleo mudou e o site continua no ar.{% endblocktranslate %}{% else %}{% blocktranslate trimmed with required=required %}O agente não chegou à versão {{ required }} em 30 minutos. Nada do núcleo mudou e o site continua no ar.{% endblocktranslate %}{% endif %}</div></div>
+  {% if progress.failed %}<ul class="mt-3 space-y-1 text-sm/6 text-body">{% for node in progress.cluster.behind %}{% if node.problem %}<li><span class="font-medium text-heading">{{ node.node_id }}</span> · {{ node.problem }}</li>{% endif %}{% endfor %}</ul>{% endif %}
   <ul class="mt-4 list-disc space-y-2 ps-5 text-sm/6 text-body">
     <li>{% translate "Nos containers, o iniciador volta sozinho ao agente da imagem depois de 3 partidas sem sucesso da versão nova; confira o log do serviço agent." %}</li>
-    <li>{% translate "Num servidor systemd, rode agent-rollback e reinicie o serviço do agente (systemctl restart skeleton-agent); veja o diário do agente." %}</li>
+    <li>{% translate "Para voltar já ao agente anterior, rode agent-rollback no container do agente e recrie o serviço (docker compose up -d agent)." %}</li>
   </ul>
   <p class="mt-4 text-sm/6"><a href="{% url 'platform:updates' %}">{% translate "Voltar a Atualizações da plataforma" %}</a></p>
   {% else %}
@@ -21,7 +22,7 @@
     <div><dt class="text-body-subtle">{% translate "Versão esperada" %}</dt><dd class="font-medium text-heading">{{ required }}</dd></div>
   </dl>
   {% if progress.cluster %}<p class="mt-4 text-sm/6 text-body">{% blocktranslate trimmed with done=progress.cluster.done count total=progress.cluster.total %}{{ done }} de {{ total }} nó vivo na versão nova.{% plural %}{{ done }} de {{ total }} nós vivos na versão nova.{% endblocktranslate %}</p>
-  {% if progress.cluster.behind %}<ul class="mt-2 space-y-1 text-sm/6 text-body">{% for node in progress.cluster.behind %}<li><span class="font-medium text-heading">{{ node.node_id }}</span> · {{ node.agent_version|default:"—" }}</li>{% endfor %}</ul>{% endif %}{% endif %}
+  {% if progress.cluster.behind %}<ul class="mt-2 space-y-1 text-sm/6 text-body">{% for node in progress.cluster.behind %}<li><span class="font-medium text-heading">{{ node.node_id }}</span> · {{ node.agent_version|default:"—" }}{% if node.problem %} · {{ node.problem }}{% endif %}</li>{% endfor %}</ul>{% endif %}{% endif %}
   {% if progress.problem %}<div class="message warning mt-4" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{{ progress.problem }}</div></div>{% endif %}
   <p class="mt-4"><a class="btn btn-secondary btn-sm" href="{% url 'platform:updates-agent-wait' %}">{% include "skeleton/web/components/icon.html" with name="refresh" %}{% translate "Atualizar estado" %}</a></p>
   {% endif %}

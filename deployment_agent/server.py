@@ -15,14 +15,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from socketserver import ThreadingMixIn, UnixStreamServer
 from types import FrameType
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from .storage import AgentError, artifact_id, atomic_bytes, canonical, identifier, log_internal_error, private_file
 from .types import JSON
 
 if TYPE_CHECKING:
-    from .backends import ComposeBackend
     from .service import DeploymentService
 
 
@@ -151,13 +150,13 @@ class ControlHandler(QuietHandler):
         path = urlsplit(self.path)
         if path.query or path.fragment:
             raise AgentError("invalid_control_path")
-        channel = getattr(self.server.service, "channel", None)
-        if channel is not None and channel.should_forward(self.command, path.path):
-            # A follower (#680): the primary runs the request; this node keeps only its own state.
+        bus = getattr(self.server.service, "bus", None)
+        if bus is not None and bus.should_forward(self.command, path.path):
+            # A follower (#680, #933): the primary runs the request over the bus; this node keeps only its own state.
             forwarded = (
                 self.body(upload=True) if path.path == "/uploads" else self.body() if self.command == "POST" else None
             )
-            return channel.forward(self.command, path.path, forwarded)
+            return bus.forward(self.command, path.path, forwarded)
         if self.command == "GET":
             return self._get(path.path)
         if self.command == "POST":
@@ -238,6 +237,14 @@ class ControlHandler(QuietHandler):
             raise AgentError("invalid_catalogue_selection")
         return self.server.service.fetch_release(**body)
 
+    def _release_archive(self, body: JSON) -> JSON:
+        """A joining node's request over the bus only (#935): the tar of a frozen release, in a blob."""
+        if getattr(self, "source", None) is None or set(body) != {"release"} or not isinstance(body["release"], str):
+            raise AgentError("not_found", 404)
+        from .assembly import release_archive_blob
+
+        return release_archive_blob(self.server.service, body["release"])
+
     def _cluster_restart(self, body: JSON) -> JSON:
         if body:
             raise AgentError("unknown_fields")
@@ -253,6 +260,7 @@ class ControlHandler(QuietHandler):
         "/sources/set": _sources_set,
         "/sources/remove": _sources_remove,
         "/cluster/restart": _cluster_restart,
+        "/cluster/release-archive": _release_archive,
     }
 
     restart_after_response = False
@@ -375,16 +383,27 @@ def run_coordination(service: "DeploymentService", stop: threading.Event, *, int
         service.reconcile_interrupted()
         service.publish_cluster_release()
 
+    bus = getattr(service, "bus", None)
     while not stop.is_set():
         try:
             coordinator.tick(describe=service.describe_node, on_acquired=acquired)
             if coordinator.is_primary:
                 follower.ensure_started()
+                if bus is not None:
+                    bus.cleanup()
+                    from .assembly import referenced_artifacts
+
+                    bus.prune_artifacts(referenced_artifacts(service))  # Origins and blobs nothing needs (#935).
             else:
                 follower.tick()  # Answer the primary's phases, or join the cluster's release (#681).
         except Exception as error:  # noqa: BLE001 - one failed tick never stops the agent
             log_internal_error(error)
-        stop.wait(interval)
+        if bus is not None:
+            bus.wait(interval)  # Wakes at a notice of the bus (#933); the interval stays the ceiling.
+        else:
+            stop.wait(interval)
+    if bus is not None:
+        bus.close()
     coordinator.close()
 
 
@@ -458,8 +477,6 @@ def serve(service: "DeploymentService") -> int:
             else:
                 raise AgentError("agent_already_running", 409)
     service.reconcile_interrupted()
-    if service.config.get("backend") == "compose":
-        cast("ComposeBackend", service.backend).remove_stale_overrides()  # Abrupt stop overrides hold secrets (#245).
     tickets = StatusTickets(service)
     # Handlers before the socket exists: a signal from now on stops the agent in order (#616).
     shutdown_request = install_signal_handlers() if threading.current_thread() is threading.main_thread() else None
@@ -500,22 +517,21 @@ def serve(service: "DeploymentService") -> int:
             daemon=True,
             name="deployment-update-check",
         ).start()
-    channel: Any = None
-    if getattr(service, "coordinator", None) is not None:
-        from .cluster_channel import ClusterChannel
+    coordinator = getattr(service, "coordinator", None)
+    if coordinator is not None:
+        from .bus import Bus, run_requests
 
+        service.bus = Bus(coordinator, max_upload_bytes=service.config.get("max_upload_bytes", 128 * 1024 * 1024))
         threading.Thread(
             target=run_coordination, args=(service, stop_checks), daemon=True, name="deployment-cluster"
         ).start()
-        channel = ClusterChannel(service, tickets)
-        channel.start()  # The channel between agents (#680), on the private address of cluster.listen.
-        service.channel = channel
+        threading.Thread(
+            target=run_requests, args=(service, tickets, service.bus, stop_checks), daemon=True, name="deployment-bus"
+        ).start()
     try:
         server.serve_forever()
     finally:
         stop_checks.set()
-        if channel is not None:
-            channel.stop()
         server.server_close()
         if status_server:
             status_server.shutdown()

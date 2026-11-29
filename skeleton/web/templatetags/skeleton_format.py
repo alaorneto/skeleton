@@ -163,6 +163,12 @@ STATUS = {
     "unavailable": (_("Indisponível"), "warning"),
     "over_limit": (_("Acima do limite"), "warning"),
     "alive": (_("Com sinal"), "success"),
+    # The services of a node (#939): web, worker and scheduler as the launchers report them.
+    "stopped": (_("Parado"), "neutral"),
+    "services:running": (_("No ar"), "success"),
+    "services:stopped": (_("Parado"), "neutral"),
+    "services:waiting": (_("Aguardando"), "warning"),
+    "services:failed": (_("Com falha"), "danger"),
     "no_signal": (_("Sem sinal"), "warning"),
     "done": (_("Feito"), "success"),
     "preview": (_("Prévia"), "brand"),

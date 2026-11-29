@@ -173,107 +173,24 @@ def test_switch_keeps_only_current_and_previous_and_rollback_returns(agent, monk
         selfupdate.rollback(agent.service.config)
 
 
-def test_agent_install_from_file_and_unapproved_publisher(agent, tmp_path):
-    path = release(tmp_path, name="file")
-    config = {**agent.service.config, "storage_root": str(agent.service.store.root)}
-    result = selfupdate.install_from_file(config, path, run=Runner())
-    assert result["current"].startswith("0.7.0-") and "systemctl restart skeleton-agent" in result["next_steps"]
-    other = tmp_path / "other"
-    other.mkdir()
-    private_key(other / "publisher.pem")
-    foreign = release(other, "0.7.1", name="foreign")
-    with pytest.raises(AgentError, match="package_verification_failed"):
-        selfupdate.install_from_file(config, foreign, run=Runner(version="0.7.1"))
+def test_agent_install_no_longer_exists(subtests):
+    """#932: the agent comes from the image or agent_code; agent-rollback stays."""
+    from deployment_agent.__main__ import build_parser as parser
 
-
-def legacy_install(agent, tmp_path, **values):
-    """A fixed-virtualenv install (#775): agent.json without agent_root, and a new empty root."""
-    configuration = tmp_path / "legacy" / "agent.json"
-    configuration.parent.mkdir()
-    original = {"storage_root": str(agent.service.store.root), "token_file": "/srv/token", **values}
-    configuration.write_text(json.dumps(original, indent=4))
-    configuration.chmod(0o640)
-    config = {**agent.service.config, "storage_root": str(agent.service.store.root), "config_path": str(configuration)}
-    config.pop("agent_root")
-    config.update(values)
-    root = tmp_path / "new-root"
-    root.mkdir()
-    return SimpleNamespace(config=config, path=configuration, original=original, root=root)
-
-
-def test_agent_install_enable_records_only_agent_root_and_prints_the_drop_in(agent, tmp_path):
-    legacy = legacy_install(agent, tmp_path)
-    result = selfupdate.install_from_file(
-        legacy.config, release(tmp_path, name="enable"), root=legacy.root, enable=True, run=Runner()
-    )
-    assert json.loads(legacy.path.read_text()) == {**legacy.original, "agent_root": str(legacy.root)}
-    assert legacy.path.stat().st_mode & 0o777 == 0o640
-    assert os.readlink(legacy.root / "current").startswith("versions/0.7.0-")
-    assert result["agent_root"] == str(legacy.root)
-    assert result["next_steps"] == [
-        "/etc/systemd/system/skeleton-agent.service.d/agent-root.conf:",
-        "[Service]",
-        "ExecStart=",
-        f"ExecStart={legacy.root}/current/venv/bin/skeleton-deployment-agent --config {legacy.path} serve",
-        "systemctl daemon-reload",
-        "systemctl restart skeleton-agent",
-    ]
-    # Already enabled with the same root: nothing more is written.
-    legacy.config["agent_root"] = str(legacy.root)
-    before = legacy.path.read_bytes()
-    selfupdate.install_from_file(
-        legacy.config, release(tmp_path, "0.7.1", name="again"), enable=True, run=Runner(version="0.7.1")
-    )
-    assert legacy.path.read_bytes() == before
-
-
-def test_agent_install_enable_refusals_change_nothing(agent, tmp_path, monkeypatch, subtests):
-    with subtests.test("agent.json not writable"):
-        legacy = legacy_install(agent, tmp_path)
-        before = legacy.path.read_bytes()
-        monkeypatch.setattr(selfupdate.os, "access", lambda path, mode: False)
-        with pytest.raises(AgentError, match="agent_config_not_writable"):
-            selfupdate.install_from_file(
-                legacy.config, release(tmp_path, name="locked"), root=legacy.root, enable=True, run=Runner()
-            )
-        monkeypatch.undo()
-        assert legacy.path.read_bytes() == before and not (legacy.root / "versions").exists()
-    with subtests.test("another agent_root already recorded"):
-        other = tmp_path / "other-root"
-        other.mkdir()
-        legacy.config["agent_root"] = str(other)
-        with pytest.raises(AgentError, match="agent_root_conflict"):
-            selfupdate.install_from_file(
-                legacy.config, release(tmp_path, name="conflict"), root=legacy.root, enable=True, run=Runner()
-            )
-        assert legacy.path.read_bytes() == before and not (legacy.root / "versions").exists()
-    with subtests.test("without --enable the file is never touched"):
-        legacy.config.pop("agent_root")
-        result = selfupdate.install_from_file(
-            legacy.config, release(tmp_path, name="plain"), root=legacy.root, run=Runner()
-        )
-        assert legacy.path.read_bytes() == before and "agent_root" not in result
-        assert f"ExecStart={legacy.root}/current/venv/bin/skeleton-deployment-agent" in result["next_steps"][3]
+    with subtests.test("agent-install refused"), pytest.raises(SystemExit):
+        parser().parse_args(["--config", "/srv/agent.json", "agent-install", "--release", "/x.skapp"])
+    with subtests.test("agent-rollback kept"):
+        assert parser().parse_args(["--config", "/srv/agent.json", "agent-rollback"]).command == "agent-rollback"
+    assert not hasattr(selfupdate, "install_from_file") and not hasattr(selfupdate, "enable_agent_root")
 
 
 def test_inventory_tells_how_an_agent_without_agent_root_is_updated(agent, subtests):
     with subtests.test("agent_root: no manual update"):
         assert "manual_update" not in agent.service.inventory()["agent"]
     agent.service.config.pop("agent_root")
-    with subtests.test("systemd: only paths"):
-        manual = agent.service.inventory()["agent"]["manual_update"]
-        assert manual == {
-            "layout": "systemd",
-            "executable": manual["executable"],
-            "config_path": str(agent.tmp / "agent.json"),
-            "suggested_root": "/opt/skeleton-agent",
-            "uploads_dir": str(agent.service.store.root / "uploads"),
-        }
-        assert manual["executable"].endswith("/skeleton-deployment-agent")
-        assert agent.service.inventory()["agent"]["self_update"] is False
-    with subtests.test("container: the image"):
-        agent.service.config["service_control"] = {"control_root": "/control", "state_root": "/state"}
+    with subtests.test("without agent_root: the image, whatever the configuration"):
         assert agent.service.inventory()["agent"]["manual_update"] == {"layout": "container"}
+        assert agent.service.inventory()["agent"]["self_update"] is False
 
 
 def test_core_update_needs_an_agent_on_the_target_line(monkeypatch):
@@ -330,6 +247,11 @@ class ClusterNode:
     def agent_target(self):
         return self.target
 
+    origin = None  # Where the target package comes from, as the primary recorded it (#936).
+
+    def artifact(self, value):
+        return None if self.origin is None else {"kind": "release", "origin": self.origin, "size": 0}
+
     def nodes(self):
         # Whether this node had already switched when the other one was still behind.
         version = self.versions.pop(0) if len(self.versions) > 1 else self.versions[0]
@@ -341,13 +263,15 @@ class ClusterNode:
         ]
 
 
-class ArtifactChannel:
+class BlobBus:
+    """The bus a follower fetches the agent package from (#936): the bytes of ``path`` as a blob."""
+
     def __init__(self, path):
         self.path, self.calls = path, []
 
-    def fetch_artifact(self, digest):
+    def read_blob(self, digest):
         self.calls.append(digest)
-        return self.path
+        return Path(self.path).read_bytes()
 
 
 def test_in_a_cluster_the_primary_sets_the_target_and_switches_after_the_others(agent, monkeypatch):
@@ -395,20 +319,31 @@ def test_a_cluster_update_is_refused_like_on_one_node_before_any_target(agent):
 
 
 def follow(agent, path, target_digest, version="0.7.0"):
+    import hashlib
+
     agent.service.coordinator = ClusterNode(agent.root)
+    agent.service.coordinator.is_primary = False
     agent.service.coordinator.target = {"version": version, "release": target_digest, "epoch": 1}
-    agent.service.channel = ArtifactChannel(path)
+    package = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    agent.service.coordinator.origin = {"type": "blob", "package": package}
+    agent.service.bus = BlobBus(path)
+    stored = agent.service.store.path("uploads", target_digest)
+    if stored.exists():
+        stored.unlink()  # The node never had it: it fetches the package from its origin.
     restarts = []
     agent.service.request_restart = lambda: restarts.append(True)
     return restarts
 
 
-def test_a_node_follows_the_target_over_the_channel_and_restarts(agent):
+def test_a_node_follows_the_target_from_its_origin_and_restarts(agent):
+    import hashlib
+
     path = release(agent.tmp)
     digest = uploaded(agent, path)
     restarts = follow(agent, path, digest)
     assert selfupdate.follow_agent_target(agent.service, run=Runner()) is True
-    assert agent.service.channel.calls == [digest] and restarts == [True]
+    package = hashlib.sha256(path.read_bytes()).hexdigest()
+    assert agent.service.bus.calls == [package] and restarts == [True]
     assert os.readlink(agent.root / "current") == f"versions/0.7.0-{digest[:12]}"
     (event,) = (agent.service.store.root / "agent-updates").iterdir()
     assert json.loads(event.read_text())["to"] == "0.7.0"
@@ -441,9 +376,23 @@ def test_without_agent_root_or_with_the_target_installed_a_node_changes_nothing(
     restarts = follow(agent, path, digest)
     del agent.service.config["agent_root"]  # Containers: the agent comes from the image.
     assert selfupdate.follow_agent_target(agent.service, run=Runner()) is False
-    assert agent.service.coordinator.problem == "agent_update_manual" and agent.service.channel.calls == []
+    assert agent.service.coordinator.problem == "agent_update_manual" and agent.service.bus.calls == []
     agent.service.config["agent_root"] = str(agent.root)
     monkeypatch.setattr(selfupdate, "agent_version", lambda: "0.7.0")
     restarts = follow(agent, path, digest)
     assert selfupdate.follow_agent_target(agent.service, run=Runner()) is False
-    assert agent.service.channel.calls == [] and restarts == []
+    assert agent.service.bus.calls == [] and restarts == []
+
+
+def test_inventory_carries_the_services_of_this_node_without_a_pid(agent, tmp_path):
+    """#939: the page of nodes reads web, worker and scheduler of a single node from GET /inventory."""
+    import json
+
+    assert agent.service.inventory()["services"] == {}  # No service control: nothing to report.
+    state_root = tmp_path / "service-state"
+    agent.service.config["service_control"] = {"state_root": str(state_root)}
+    (state_root / "web").mkdir(parents=True, exist_ok=True)
+    (state_root / "web" / "state.json").write_text(
+        json.dumps({"state": "running", "release": "/releases/gen-2", "pid": 77}), encoding="utf-8"
+    )
+    assert agent.service.inventory()["services"] == {"web": {"state": "running", "release": "gen-2"}}

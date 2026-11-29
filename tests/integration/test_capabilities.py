@@ -203,7 +203,7 @@ def test_people_manager_cannot_escalate(org):
         assert Membership.objects.get(pk=admin_membership.pk).is_active
         assert not Membership.objects.get(pk=plain_membership.pk).is_active
     # The role choices of an invitation offer only roles without capabilities.
-    from skeleton.web.references import target_queryset
+    from skeleton.records.references import target_queryset
 
     field = Invitation._meta.get_field("role")
     with tenant_context(organization_id=organization.pk, actor=people, source="test:escalate-picker"):
