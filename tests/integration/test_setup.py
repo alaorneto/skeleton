@@ -191,6 +191,13 @@ def test_full_setup_never_keeps_the_owner_credential(setup_mode, caplog, tmp_pat
             "files_storage_encryption_keys",
         }
         assert {"secret_key", *keyrings} <= set(stored)
+        # The review before finishing (#956): one section per step with "Editar", never a secret.
+        review = client.get("/setup/finish/").content.decode()
+        for name in ("instance", "database", "schema", "email", "storage", "admin"):
+            assert f'href="/setup/{name}/">Editar' in review, name
+        assert "app.example.test,testserver" in review and "noreply@example.test" in review
+        runtime_password = os.environ["TEST_DATABASE_URL"].split(":")[2].split("@")[0]
+        assert owner_password not in review and runtime_password not in review and PASSWORD not in review
         done = post(client, "/setup/finish/", {})
     assert done.status_code == 200 and "reinicie o serviço" in done.content.decode().lower()
     assert store.setup_state()["status"] == "completed"
@@ -385,7 +392,8 @@ def test_optional_and_required_fields_are_marked(setup_mode, subtests):
         for name in required:
             with subtests.test(url=url, required=name):
                 label = html.split(f'<label for="id_{name}">', 1)[1].split("</label>", 1)[0]
-                assert '<span class="required" aria-hidden="true"> *</span>' in label and "(opcional)" not in label
+                # Required fields carry no mark (#944): only the optional ones say so.
+                assert "(opcional)" not in label and 'class="required"' not in label
         for name in optional:
             with subtests.test(url=url, optional=name):
                 label = html.split(f'<label for="id_{name}">', 1)[1].split("</label>", 1)[0]
@@ -398,7 +406,8 @@ def test_production_target_requires_the_redis_address(setup_mode, tmp_path):
     with override_settings(SKELETON_SETUP_PRODUCTION=True):
         html = client.get("/setup/storage/").content.decode()
         label = html.split('<label for="id_cache_location">', 1)[1].split("</label>", 1)[0]
-        assert "required" in label and "Obrigatório em produção" in html
+        # Required in production: no "(opcional)", and the help gives the format, not "Obrigatório" (#956).
+        assert "(opcional)" not in label and "Formato: redis://host:6379/0" in html
         refused = post(client, "/setup/storage/", data)
     assert refused.status_code == 400 and "cache_location" in refused.context["form"].errors
     assert "redis-secret-x" not in refused.content.decode()

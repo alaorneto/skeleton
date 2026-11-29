@@ -570,6 +570,109 @@
   .optional {
     @apply font-normal text-body-subtle;
   }
+  /* Erro do campo (#944): ícone além da cor, que nunca é o único sinal. */
+  .errorlist > li {
+    @apply flex items-start gap-1.5;
+  }
+  .errorlist > li::before {
+    @apply mt-0.5 size-4 shrink-0 bg-current content-[''];
+    mask: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3e%3ccircle cx='12' cy='12' r='9'/%3e%3cpath d='M12 7.5v5.25M12 16.5h.01'/%3e%3c/svg%3e") center / contain no-repeat;
+  }
+  /* Seções de um formulário Django (`sections`, #951): fieldset com legenda. */
+  .form-section {
+    @apply m-0 min-w-0 border-0 p-0;
+  }
+  .form-section + .form-section {
+    @apply mt-8;
+  }
+  .form-section > legend {
+    @apply mb-4 w-full border-b border-default pb-2 text-base/6 font-semibold text-heading;
+  }
+  /* Grade de 12 colunas (#951): sem largura declarada, o campo ocupa a linha inteira. */
+  .form-grid {
+    @apply grid grid-cols-12 gap-x-6 gap-y-5;
+  }
+  :where(.form-grid) > * {
+    grid-column: 1 / -1;
+  }
+  .form-stack.form-grid > * + * {
+    @apply mt-0;
+  }
+  /* Grupo de opções (radios e caixas múltiplas, #946): fieldset com legenda no lugar do label. */
+  :is(.form-field, .field) > fieldset {
+    @apply m-0 min-w-0 border-0 p-0;
+  }
+  :is(.form-field, .field) > fieldset > legend {
+    @apply mb-1.5 text-sm/5 font-medium text-heading;
+  }
+  :is(.form-field, .field) > fieldset > div:not(.choice-cards) {
+    @apply space-y-2;
+  }
+  :is(.form-field, .field) > fieldset > div:not(.choice-cards) label {
+    @apply inline-flex items-center gap-2.5 font-normal text-body;
+  }
+  /* Radio cards (#950): o radio nativo continua à vista e é o controle de verdade. */
+  .choice-cards {
+    @apply grid gap-3;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  }
+  .choice-card {
+    @apply flex min-h-11 cursor-pointer items-start gap-3 rounded-base border border-default-medium bg-neutral-primary-soft p-3.5 font-normal text-body transition-[border-color,box-shadow,background-color];
+  }
+  .choice-card:hover {
+    border-color: var(--color-default-strong);
+  }
+  .choice-card > input {
+    @apply mt-0.5 shrink-0;
+  }
+  .choice-card-icon {
+    @apply mt-px shrink-0 text-body-subtle;
+  }
+  .choice-card-body {
+    @apply flex min-w-0 flex-col;
+  }
+  .choice-card-title {
+    @apply text-sm/5 font-semibold text-heading;
+  }
+  .choice-card-text {
+    @apply mt-0.5 text-xs/5 text-body-subtle sm:text-[0.8125rem]/5;
+  }
+  .choice-card:has(input:checked) {
+    @apply border-2 border-brand bg-brand-softer p-[calc(--spacing(3.5)-1px)];
+  }
+  .choice-card:has(input:checked) .choice-card-icon {
+    @apply text-fg-brand;
+  }
+  .choice-card:has(input:focus-visible) {
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-brand) 22%, transparent);
+  }
+  .choice-card:has(input:disabled) {
+    @apply cursor-not-allowed opacity-60;
+  }
+  /* Mostrar/ocultar segredo (#952): o botão é criado pelo site.js. */
+  .secret-field {
+    @apply relative block;
+  }
+  .secret-field > input {
+    @apply pe-24;
+  }
+  .reveal-toggle {
+    @apply absolute end-1.5 top-1/2 -translate-y-1/2 btn btn-ghost btn-sm;
+  }
+  /* Filtro de listas longas (#953): caixa acima do select, criada pelo site.js. */
+  .combobox-filter {
+    @apply mb-2;
+  }
+  .combobox-status {
+    @apply mt-1.5 block text-xs/5 text-body-subtle;
+  }
+  /* Contador de caracteres (#954). */
+  .char-counter {
+    @apply mt-1.5 block text-end text-xs/5 text-body-subtle tabular-nums;
+  }
+  .char-counter[data-over] {
+    @apply font-medium text-fg-danger;
+  }
   /* Etapas do setup do primeiro acesso: vertical no desktop, linha rolável no celular. */
   .setup-steps {
     @apply flex gap-2 overflow-x-auto pb-2 md:flex-col md:gap-1 md:overflow-visible md:pb-0;
@@ -1352,8 +1455,12 @@
     .section-fields {
       grid-template-columns: minmax(0, 1fr);
     }
-    .section-fields > .field {
+    .section-fields > .field,
+    .form-grid > * {
       grid-column: 1 / -1;
+    }
+    .form-grid {
+      grid-template-columns: minmax(0, 1fr);
     }
     .toolbar {
       align-items: stretch;

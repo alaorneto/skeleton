@@ -167,12 +167,16 @@ def _github_repository(value: str) -> str:
     return value
 
 
-def _choice(*choices: str) -> Callable[[str], str]:
+def _choice(*choices: tuple[str, str]) -> Callable[[str], str]:
+    """One of a closed set of ``(value, label)``; the labels are only for the platform page (#958)."""
+    values = tuple(value for value, _ in choices)
+
     def validate(value: str) -> str:
-        if value not in choices:
-            raise ValueError(f"Use um de: {', '.join(choices)}.")
+        if value not in values:
+            raise ValueError(f"Use um de: {', '.join(values)}.")
         return value
 
+    validate.choices = choices  # type: ignore[attr-defined]
     return validate
 
 
@@ -233,6 +237,11 @@ class SettingSpec:
         if not isinstance(value, str):
             raise ValueError("O valor precisa ser texto.")
         return self.validate(value)
+
+    @property
+    def choices(self) -> tuple[tuple[str, str], ...]:
+        """The closed ``(value, label)`` options of the key, or ``()`` when any valid text goes."""
+        return tuple(getattr(self.validate, "choices", ()))
 
 
 _SPECS = (
@@ -526,7 +535,13 @@ _SPECS = (
     SettingSpec(
         "webhook_retention_days", "SKELETON_WEBHOOK_RETENTION_DAYS", "int", "Retenção das entregas de webhook", _int(1)
     ),
-    SettingSpec("files_scanner", "SKELETON_FILES_SCANNER", "str", "Antivírus dos anexos", _choice("none", "clamav")),
+    SettingSpec(
+        "files_scanner",
+        "SKELETON_FILES_SCANNER",
+        "str",
+        "Antivírus dos anexos",
+        _choice(("none", "Nenhum"), ("clamav", "ClamAV")),
+    ),
     SettingSpec(
         "files_clamav_address",
         "SKELETON_FILES_CLAMAV_ADDRESS",
@@ -571,7 +586,13 @@ _SPECS = (
         _sentry_dsn,
         True,
     ),
-    SettingSpec("files_backend", "SKELETON_FILES_BACKEND", "str", "Armazenamento de anexos", _choice("local", "s3")),
+    SettingSpec(
+        "files_backend",
+        "SKELETON_FILES_BACKEND",
+        "str",
+        "Armazenamento de anexos",
+        _choice(("local", "Diretório local"), ("s3", "S3")),
+    ),
     SettingSpec("files_root", "SKELETON_FILES_ROOT", "path", "Pasta local dos anexos", _required_text),
     SettingSpec(
         "files_shared", "SKELETON_FILES_SHARED", "bool", "Pasta dos anexos compartilhada por todos os nós", _bool

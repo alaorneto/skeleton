@@ -15,7 +15,7 @@
   {% if preview.over_limit %}<p class="message warning mt-4" role="status">{% blocktranslate with used=preview.members_used %}A organização tem {{ used }} membros: ficará acima do limite e novas entradas serão bloqueadas.{% endblocktranslate %}</p>{% endif %}
   <form method="post" class="mt-5">{% csrf_token %}<input type="hidden" name="bundle" value="{{ bundle.code }}">
     <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="lock_apps"> {% translate "Travar as apps do pacote (a organização não as desativa)" %}</label>
-    <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Atribuir" %}</button><a class="btn btn-secondary" href="{% url 'platform:organization' subject.pk %}">{% translate "Cancelar" %}</a></div>
+    <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Atribuir pacote" %}</button><a class="btn btn-secondary" href="{% url 'platform:organization' subject.pk %}">{% translate "Cancelar" %}</a></div>
   </form>
 </section>
 </div>

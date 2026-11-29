@@ -223,3 +223,14 @@ def test_the_editor_warns_when_the_address_is_off(scenario):
     ).content.decode()
     assert "A página só aparece no endereço próprio da organização, que está desligado." in html
     assert reverse("web:organization-settings", kwargs={"organization_id": scenario.a.pk}) in html
+
+
+def test_the_contact_block_uses_the_controls_of_its_data(scenario):
+    """E-mail and phone with their input types, texts with the visible limit (#957)."""
+    admin = site_client(scenario.admin_a, host_of(scenario.a), FIXTURE_PASSWORD)
+    html = admin.get("/admin/pages/public/blocks/new/?type=contact").content.decode()
+    assert 'type="email" name="email"' in html and 'type="tel" name="phone"' in html
+    assert 'autocomplete="email"' not in html  # The page's address, not the editor's own.
+    assert 'maxlength="300"' in html
+    text = admin.get("/admin/pages/public/blocks/new/?type=text").content.decode()
+    assert 'maxlength="4000"' in text

@@ -36,7 +36,7 @@ revisão lida (CAS). A autorização é da view concreta que monta o PageEditor.
   <form method="get" action="{{ add_url }}" class="toolbar">
     <label class="sr-only" for="page-add-type">{% translate "Tipo de bloco" %}</label>
     <select id="page-add-type" name="type">{% for item in block_types %}<option value="{{ item.type }}">{{ item.label }}</option>{% endfor %}</select>
-    <button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="plus" %}{% translate "Acrescentar" %}</button>
+    <button type="submit" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="plus" %}{% translate "Acrescentar bloco" %}</button>
   </form>
   <p class="helptext mt-3">{% translate "Os blocos são texto simples: nada de HTML nem Markdown. Até 20 blocos por página." %}</p>
 </section>

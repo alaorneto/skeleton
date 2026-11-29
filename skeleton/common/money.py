@@ -87,6 +87,42 @@ def parse(text: str, currency: str) -> int:
     return int(minor)
 
 
+_LOCAL_GROUPED = re.compile(r"-?\d{1,3}(\.\d{3})+(,\d+)?\Z")
+_LOCAL_PLAIN = re.compile(r"-?\d+(,\d+)?\Z")
+_DOT_DECIMAL = re.compile(r"-?\d+\.\d{1,2}\Z")
+
+
+def parse_localized(text: str, currency: str) -> int:
+    """Minor units of an amount typed the Brazilian way (#954): comma for decimals, dot for thousands.
+
+    ``1.234,56``, ``1234,56``, ``1234`` and, for pasted values, ``1234.56`` (a dot followed by one
+    or two digits) are accepted; ``1.234`` (thousands without decimals) is 1234. Anything else is
+    refused with the format expected, never guessed.
+    """
+    value = str(text).strip().replace(" ", "").replace("\u00a0", "")
+    for prefix in ("R$", currency):
+        if value.upper().startswith(prefix.upper()):
+            value = value[len(prefix) :]
+    if _LOCAL_GROUPED.match(value) or _LOCAL_PLAIN.match(value):
+        value = value.replace(".", "").replace(",", ".")
+    elif not _DOT_DECIMAL.match(value):
+        raise ValidationError(gettext("Use vírgula para os centavos e ponto para o milhar, como 1.234,56."))
+    return parse(value, currency)
+
+
+def format_localized(amount: int, currency: str) -> str:
+    """``amount`` as a person types it back (``123456`` BRL → ``"1.234,56"``), without the currency."""
+    plain = format_amount(amount, currency)
+    sign = "-" if plain.startswith("-") else ""
+    whole, _, cents = plain.lstrip("-").partition(".")
+    groups = []
+    while len(whole) > 3:
+        groups.insert(0, whole[-3:])
+        whole = whole[:-3]
+    groups.insert(0, whole)
+    return sign + ".".join(groups) + ("," + cents if cents else "")
+
+
 def format_amount(amount: int, currency: str) -> str:
     """Plain decimal text of ``amount`` (``1234`` BRL → ``"12.34"``); locale formatting is the template's."""
     amount = _require_int(amount, "amount")

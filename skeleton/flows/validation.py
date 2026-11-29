@@ -80,8 +80,18 @@ def _form_problems(where: str, form: Any) -> list[str]:
                 problems.append(f"{label}: a choice field declares unique choices")
             if any(not isinstance(choice, str) or not choice or len(choice) > 100 for choice in item.choices):
                 problems.append(f"{label}: choices are short nonempty texts")
-        elif item.choices:
+            labels = item.choice_labels
+            if labels and (
+                len(labels) != len(item.choices)
+                or any(not isinstance(text, str) or not text or len(text) > 200 for text in labels)
+            ):
+                problems.append(f"{label}: each choice has one short nonempty label")
+        elif item.choices or item.choice_labels:
             problems.append(f"{label}: only choice fields declare choices")
+        if type(item.width) is not int or not 0 <= item.width <= 12:
+            problems.append(f"{label}: width is between 1 and 12 columns (0 for the default)")
+        if not isinstance(item.section, str) or len(item.section) > 100:
+            problems.append(f"{label}: section is a short text")
         if type(item.max_length) is not int or item.max_length < 0 or item.max_length > 20000:
             problems.append(f"{label}: invalid max_length")
         if type(item.personal) is not bool:
@@ -211,6 +221,10 @@ def _step_problems(step: Step, spec: FlowSpec) -> list[str]:
         for item in out:
             if item.form is not None:
                 problems.extend(_form_problems(f"{where} transition {item.ident}", item.form))
+    if any(not isinstance(item.danger, bool) for item in out):
+        problems.append(f"{where}: danger is true or false")
+    if any(item.danger and (kind != "task" or item.on) for item in out):
+        problems.append(f"{where}: only task actions are marked as danger")
     if kind not in HUMAN_KINDS and (step.assignees or step.form is not None and kind != "wait" or step.sla is not None):
         problems.append(f"{where}: assignees, forms and SLA belong to tasks and approvals")
     if kind == "start":

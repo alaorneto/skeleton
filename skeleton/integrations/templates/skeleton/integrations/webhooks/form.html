@@ -9,12 +9,12 @@
     {% if endpoint and not endpoint.is_enabled and endpoint.disabled_reason %}<p class="mt-2">{{ "disabled"|status_badge:_("Desativado automaticamente") }} <span class="text-sm text-body">{{ endpoint.disabled_reason }}</span></p>{% endif %}
   </div>
 </div>
-<form method="post" class="card">
+<form method="post" class="card"{% if endpoint %} data-warn-unsaved{% endif %}>
   {% csrf_token %}
   {% include "skeleton/web/components/form-errors.html" %}
   {% include "skeleton/web/components/form-fields.html" %}
   <p class="mt-2 text-sm/6 text-body-subtle">{% translate "Salvar exige autenticação recente. O segredo de assinatura aparece uma única vez, ao criar ou rotacionar." %}</p>
-  <div class="form-actions"><button type="submit" class="btn btn-primary">{% if endpoint %}{% translate "Salvar" %}{% else %}{% translate "Criar webhook" %}{% endif %}</button><a class="btn btn-secondary" href="{% url 'integrations:webhooks' organization_id %}">{% translate "Cancelar" %}</a></div>
+  <div class="form-actions"><button type="submit" class="btn btn-primary">{% if endpoint %}{% translate "Salvar webhook" %}{% else %}{% translate "Criar webhook" %}{% endif %}</button><a class="btn btn-secondary" href="{% url 'integrations:webhooks' organization_id %}">{% translate "Cancelar" %}</a></div>
 </form>
 {% if endpoint %}
 <section class="card mt-5" aria-labelledby="webhook-secret">

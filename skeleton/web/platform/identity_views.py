@@ -15,10 +15,12 @@ from django.db import transaction
 from django.http import Http404
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.utils.translation import gettext, gettext_lazy
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
 
 from skeleton.accounts.reauthentication import recent_authentication_required
 from skeleton.common.exceptions import ConcurrentUpdate
+from skeleton.web.form_widgets import ChoiceCards, SearchSelect, SecretInput
 from skeleton.web.views import form_error
 
 from .guards import platform_page
@@ -41,25 +43,66 @@ def _textarea(rows=4):
 
 
 def _secret(label, help_text):
+    # A credential of the provider, never the administrator's own password (#952).
     return forms.CharField(
+        label=label, required=False, strip=False, widget=SecretInput(purpose="service"), help_text=help_text
+    )
+
+
+PEM_HELP = gettext_lazy("Público, em PEM: de -----BEGIN CERTIFICATE----- a -----END CERTIFICATE-----.")
+
+
+def _certificate(value):
+    """A public X.509 certificate in PEM (or its bare base64 body); anything else says what is expected."""
+    import base64
+    import binascii
+
+    from cryptography import x509
+
+    text = (value or "").strip()
+    if not text:
+        return ""
+    try:
+        if "-----BEGIN" in text:
+            x509.load_pem_x509_certificate(text.encode())
+        else:
+            x509.load_der_x509_certificate(base64.b64decode("".join(text.split()), validate=True))
+    except (ValueError, binascii.Error):
+        raise forms.ValidationError(
+            gettext(
+                "Não é um certificado X.509. Cole o certificado público em PEM, de -----BEGIN CERTIFICATE----- "
+                "a -----END CERTIFICATE-----."
+            )
+        ) from None
+    return text
+
+
+def _url(label, help_text=""):
+    return forms.URLField(
         label=label,
         required=False,
-        strip=False,
-        widget=forms.PasswordInput(render_value=False, attrs={"autocomplete": "new-password"}),
+        assume_scheme="https",
         help_text=help_text,
+        widget=forms.URLInput(attrs={"placeholder": "https://", "autocomplete": "off"}),
     )
 
 
 class _SamlOptions(forms.Form):
-    idp_sso_url = forms.URLField(label="URL de SSO do IdP", required=False, assume_scheme="https")
-    idp_slo_url = forms.URLField(label="URL de logout do IdP", required=False, assume_scheme="https")
-    idp_metadata_url = forms.URLField(label="URL de metadata do IdP", required=False, assume_scheme="https")
+    idp_sso_url = _url(gettext_lazy("URL de SSO do IdP"))
+    idp_slo_url = _url(gettext_lazy("URL de logout do IdP"))
+    idp_metadata_url = _url(gettext_lazy("URL de metadata do IdP"))
     idp_x509cert = forms.CharField(
-        label="Certificado do IdP", required=False, widget=_textarea(), help_text="PEM, público."
+        label=gettext_lazy("Certificado do IdP"), required=False, widget=_textarea(), help_text=PEM_HELP
     )
     sp_x509cert = forms.CharField(
-        label="Certificado do SP", required=False, widget=_textarea(), help_text="PEM, público."
+        label=gettext_lazy("Certificado do SP"), required=False, widget=_textarea(), help_text=PEM_HELP
     )
+
+    def clean_idp_x509cert(self):
+        return _certificate(self.cleaned_data.get("idp_x509cert"))
+
+    def clean_sp_x509cert(self):
+        return _certificate(self.cleaned_data.get("sp_x509cert"))
 
     def saml_settings(self):
         data = self.cleaned_data
@@ -73,26 +116,49 @@ class _SamlOptions(forms.Form):
 
 
 class _LdapOptions(forms.Form):
-    bind_dn = forms.CharField(label="DN da service account (LDAP)", required=False, max_length=500)
+    bind_dn = forms.CharField(
+        label=gettext_lazy("DN da service account"),
+        required=False,
+        max_length=500,
+        widget=forms.TextInput(
+            attrs={"placeholder": "cn=skeleton,ou=servicos,dc=empresa,dc=com", "autocomplete": "off"}
+        ),
+    )
     user_filter = forms.CharField(
-        label="Filtro de usuário (LDAP)",
+        label=gettext_lazy("Filtro de usuário"),
         required=False,
         max_length=500,
         initial="(uid={username})",
-        help_text="Com exatamente um {username}; o valor digitado é escapado.",
+        help_text=gettext_lazy("Com exatamente um {username}; o valor digitado é escapado."),
     )
     id_attribute = forms.ChoiceField(
-        label="Identificador estável (LDAP)",
+        label=gettext_lazy("Identificador estável"),
         required=False,
-        choices=(("entryUUID", "entryUUID"), ("objectGUID", "objectGUID (Active Directory)")),
+        initial="entryUUID",
+        choices=(("entryUUID", "entryUUID"), ("objectGUID", "objectGUID")),
+        widget=ChoiceCards(
+            descriptions={
+                "entryUUID": gettext_lazy("OpenLDAP e a maioria dos diretórios."),
+                "objectGUID": gettext_lazy("Active Directory."),
+            },
+            icons={"entryUUID": "database", "objectGUID": "server"},
+        ),
     )
-    email_attribute = forms.CharField(label="Atributo de email (LDAP)", required=False, initial="mail")
+    email_attribute = forms.CharField(label=gettext_lazy("Atributo de email"), required=False, initial="mail")
     required_group_dn = forms.CharField(
-        label="Grupo exigido (LDAP)", required=False, max_length=500, help_text="DN de um grupo; opcional."
+        label=gettext_lazy("Grupo exigido"),
+        required=False,
+        max_length=500,
+        help_text=gettext_lazy("DN de um grupo: só quem está nele entra."),
     )
-    start_tls = forms.BooleanField(label="Usar StartTLS (ldap://)", required=False)
+    start_tls = forms.BooleanField(
+        label=gettext_lazy("Usar StartTLS"), required=False, help_text=gettext_lazy("Só com ldap://.")
+    )
     ca_bundle = forms.CharField(
-        label="Arquivo da CA (LDAP)", required=False, max_length=500, help_text="Caminho no servidor; opcional."
+        label=gettext_lazy("Arquivo da CA"),
+        required=False,
+        max_length=500,
+        help_text=gettext_lazy("Caminho no servidor."),
     )
 
     LDAP_FIELDS = (
@@ -123,44 +189,88 @@ class _LdapOptions(forms.Form):
         return options
 
 
+SECTIONS = (
+    (gettext_lazy("Identificação"), ("name", "provider_id", "bound_organization", "enabled")),
+    (
+        gettext_lazy("Conexão"),
+        (
+            "issuer",
+            "directory",
+            "start_tls",
+            "ca_bundle",
+            "entity_id",
+            "idp_sso_url",
+            "idp_slo_url",
+            "idp_metadata_url",
+            "idp_x509cert",
+        ),
+    ),
+    (gettext_lazy("Credenciais"), ("client_id", "bind_dn", "secret", "sp_entity_id", "sp_x509cert", "private_key")),
+    (gettext_lazy("Diretório"), ("user_filter", "id_attribute", "email_attribute", "required_group_dn")),
+    (gettext_lazy("Login"), ("show_on_login", "trust_verified_email")),
+)
+
+
 class IdentityProviderCreateForm(_SamlOptions, _LdapOptions):
+    """A new provider of one protocol, chosen before the form (``?protocol=``), in sections (#958)."""
+
+    sections = SECTIONS
+
     protocol = forms.ChoiceField(
         choices=(("oidc", "OpenID Connect"), ("saml", "SAML 2.0"), ("ldap", "LDAP")), widget=forms.HiddenInput
     )
     directory = forms.CharField(
-        label="Diretório (LDAP)",
+        label=gettext_lazy("Servidor e base"),
         required=False,
         max_length=500,
-        help_text="ldaps://servidor/dc=empresa,dc=com (ou ldap:// com StartTLS). Não pode ser alterado depois.",
+        help_text=gettext_lazy("ldaps://servidor/dc=empresa,dc=com (ou ldap:// com StartTLS). Não muda depois."),
+        widget=forms.TextInput(
+            attrs={"placeholder": "ldaps://ldap.empresa.com.br/dc=empresa,dc=com", "autocomplete": "off"}
+        ),
     )
     provider_id = forms.RegexField(
-        label="Identificador (provider_id)",
+        label=gettext_lazy("Identificador (provider_id)"),
         regex=r"^[a-z0-9][a-z0-9_-]{0,63}$",
-        help_text="Aparece na URL de login. Não pode ser alterado depois.",
+        max_length=64,
+        help_text=gettext_lazy("Minúsculas, dígitos, _ e -. Aparece na URL de login e não muda depois."),
+        widget=forms.TextInput(attrs={"autocapitalize": "none", "spellcheck": "false", "autocomplete": "off"}),
     )
-    name = forms.CharField(label="Nome exibido", max_length=200)
-    bound_organization = forms.ModelChoiceField(label="Organização", queryset=None)
+    name = forms.CharField(label=gettext_lazy("Nome exibido"), max_length=200)
+    bound_organization = forms.ModelChoiceField(label=gettext_lazy("Organização"), queryset=None, widget=SearchSelect)
     issuer = forms.URLField(
-        label="Issuer (OIDC)",
+        label=gettext_lazy("Issuer"),
         required=False,
         assume_scheme="https",
-        help_text="URL do realm; a descoberta é lida dela.",
+        help_text=gettext_lazy("URL do realm; a descoberta é lida dela. Não muda depois."),
+        widget=forms.URLInput(attrs={"placeholder": "https://", "autocomplete": "off"}),
     )
-    entity_id = forms.CharField(label="Entity ID do IdP (SAML)", required=False, max_length=500)
-    client_id = forms.CharField(
-        label="Client ID", max_length=255, help_text="Em SAML, o slug usado na URL de login do allauth."
-    )
-    sp_entity_id = forms.CharField(label="Entity ID do SP (SAML)", required=False, max_length=500)
-    secret = _secret("Segredo do cliente (OIDC)", "Guardado cifrado; não é mostrado de novo.")
-    private_key = _secret("Chave privada do SP (SAML)", "Opcional; guardada cifrada.")
-    show_on_login = forms.BooleanField(label="Mostrar na tela de login", required=False, initial=True)
-    trust_verified_email = forms.BooleanField(
-        label="Confiar no email verificado pelo provedor",
+    entity_id = forms.CharField(
+        label=gettext_lazy("Entity ID do IdP"),
         required=False,
-        help_text="Só quando o provedor atesta o email; sem isso, a confirmação local continua obrigatória.",
+        max_length=500,
+        help_text=gettext_lazy("Não muda depois."),
     )
-
-    field_order = ["protocol", "provider_id", "name", "bound_organization", "issuer", "entity_id", "client_id"]
+    client_id = forms.CharField(
+        label=gettext_lazy("Client ID"),
+        max_length=255,
+        help_text=gettext_lazy("Não muda depois. Em SAML, o slug usado na URL de login."),
+    )
+    sp_entity_id = forms.CharField(
+        label=gettext_lazy("Entity ID do SP"),
+        required=False,
+        max_length=500,
+        help_text=gettext_lazy("Não muda depois."),
+    )
+    secret = _secret(gettext_lazy("Segredo do cliente"), gettext_lazy("Guardado cifrado; não é mostrado de novo."))
+    private_key = _secret(gettext_lazy("Chave privada do SP"), gettext_lazy("Guardada cifrada."))
+    show_on_login = forms.BooleanField(label=gettext_lazy("Mostrar na tela de login"), required=False, initial=True)
+    trust_verified_email = forms.BooleanField(
+        label=gettext_lazy("Confiar no email verificado pelo provedor"),
+        required=False,
+        help_text=gettext_lazy(
+            "Só quando o provedor atesta o email; sem isso, a confirmação local continua obrigatória."
+        ),
+    )
 
     def __init__(self, *args, protocol="oidc", **kwargs):
         from skeleton.tenancy.models import Organization
@@ -179,7 +289,7 @@ class IdentityProviderCreateForm(_SamlOptions, _LdapOptions):
         for name in hidden[protocol]:
             self.fields.pop(name, None)
         if protocol == "ldap":
-            self.fields["secret"].label = "Senha da service account"
+            self.fields["secret"].label = gettext("Senha da service account")
 
     def service_data(self):
         data = dict(self.cleaned_data)
@@ -212,12 +322,20 @@ class IdentityProviderCreateForm(_SamlOptions, _LdapOptions):
 
 
 class IdentityProviderEditForm(_SamlOptions, _LdapOptions):
-    name = forms.CharField(label="Nome exibido", max_length=200)
-    enabled = forms.BooleanField(label="Ativo", required=False, help_text="Desligado, ninguém entra por ele.")
-    show_on_login = forms.BooleanField(label="Mostrar na tela de login", required=False)
-    trust_verified_email = forms.BooleanField(label="Confiar no email verificado pelo provedor", required=False)
-    secret = _secret("Novo segredo do cliente", "Em branco mantém o atual.")
-    private_key = _secret("Nova chave privada do SP", "Em branco mantém a atual.")
+    """What changes after creation; the identity (id, organization, issuer, client) is read only."""
+
+    sections = SECTIONS
+
+    name = forms.CharField(label=gettext_lazy("Nome exibido"), max_length=200)
+    enabled = forms.BooleanField(
+        label=gettext_lazy("Ativo"), required=False, help_text=gettext_lazy("Desligado, ninguém entra por ele.")
+    )
+    show_on_login = forms.BooleanField(label=gettext_lazy("Mostrar na tela de login"), required=False)
+    trust_verified_email = forms.BooleanField(
+        label=gettext_lazy("Confiar no email verificado pelo provedor"), required=False
+    )
+    secret = _secret(gettext_lazy("Novo segredo do cliente"), gettext_lazy("Em branco mantém o atual."))
+    private_key = _secret(gettext_lazy("Nova chave privada do SP"), gettext_lazy("Em branco mantém a atual."))
     expected_revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
 
     def __init__(self, *args, protocol="oidc", **kwargs):
@@ -231,7 +349,7 @@ class IdentityProviderEditForm(_SamlOptions, _LdapOptions):
         for name in drop:
             self.fields.pop(name, None)
         if protocol == "ldap":
-            self.fields["secret"].label = "Nova senha da service account"
+            self.fields["secret"].label = gettext("Nova senha da service account")
         self.protocol = protocol
 
     def service_data(self):
@@ -375,7 +493,7 @@ def identity_provider_check(request, sysid):
     row = _row(sysid)
     code = check_identity_provider(actor=request.user, provider_id=row.pk)
     if code == "ok":
-        messages.success(request, "Teste concluído: o provedor respondeu como esperado.")
+        messages.success(request, gettext("Teste concluído: o provedor respondeu como esperado."))
     else:
-        messages.warning(request, f"Teste sem sucesso: {code}.")
+        messages.error(request, gettext("Teste sem sucesso: %(code)s.") % {"code": code})
     return redirect(reverse("platform:identity-provider", kwargs={"sysid": row.pk}))

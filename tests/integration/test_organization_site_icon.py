@@ -164,3 +164,25 @@ def test_index_follows_the_icon(scenario):
     assert find_site(scenario.a.slug).icon_key == settings_row(scenario.a).icon_key != ""
     page = site_client(scenario.member, host_of(scenario.a), FIXTURE_PASSWORD).get("/").content.decode()
     assert 'rel="icon" type="image/png" href="/site/icon/?v=' in page
+
+
+def test_removing_the_icon_goes_through_the_confirmation(scenario):
+    """The removed image is gone (#955): the settings page links to a confirmation; its POST removes."""
+    admin = login(scenario.admin_a)
+    url = reverse("web:organization-icon-update", args=[scenario.a.pk])
+    assert admin.get(url + "?action=remove").status_code == 404  # No icon yet: nothing to confirm.
+    assert upload(admin, scenario.a, png(), 1).status_code == 302
+    settings_page = admin.get(reverse("web:organization-settings", args=[scenario.a.pk])).content.decode()
+    assert f'href="{url}?action=remove"' in settings_page
+    page = admin.get(url + "?action=remove")
+    assert page.status_code == 200 and "Remover ícone" in page.content.decode()
+    assert dict(page.context["hidden"]) == {"action": "remove", "revision": 2}
+    assert settings_row(scenario.a).icon_key  # The GET changes nothing.
+    assert admin.get(url).status_code == 405
+    assert remove(admin, scenario.a, 2).status_code == 302
+    assert not settings_row(scenario.a).icon_key
+    # The settings page: sections and a single primary button.
+    html = admin.get(reverse("web:organization-settings", args=[scenario.a.pk])).content.decode()
+    for legend in ("Identidade e marca", "Regionalização", "Calendário"):
+        assert f"<legend>{legend}</legend>" in html
+    assert html.count("btn btn-primary") == 1

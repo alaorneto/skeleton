@@ -1314,6 +1314,11 @@ def _setting_locks_page(request, organization, *, form=None, error=None, status=
     initial = {"key": chosen, "expected_revision": lock.revision if lock else 0}
     if lock is not None:
         initial["reason"] = lock.reason
+    row = next((row for row in rows if row.setting.key == chosen), None)
+    if row is not None and row.setting.kind in ("bool", "int", "str"):
+        from .forms import form_value
+
+        initial["value"] = form_value(row.setting.kind, lock.value if lock else row.current)
     return render(
         request,
         "skeleton/web/platform/organization_settings.html",
@@ -1494,7 +1499,11 @@ def _policy_page(request, *, form=None, error=None, status=200):
     rule = next((row["rule"] for row in rows if row["rule"].key == chosen), None)
     initial = {"key": chosen, "expected_revision": rule.revision if rule else 0, "mode": "default"}
     if rule is not None:
-        initial.update(mode=rule.mode, value=rule.value, locked=rule.locked, reason=rule.reason)
+        from .forms import form_value
+
+        target = targets.get(rule.key)
+        value = form_value(target.kind, rule.value) if target else rule.value
+        initial.update(mode=rule.mode, value=value, locked=rule.locked, reason=rule.reason)
     return render(
         request,
         "skeleton/web/platform/organization_policy.html",
@@ -1649,7 +1658,40 @@ def domains(request):
     return _domains_page(request)
 
 
+def _describe_domain_revoke(request, sysid, *, site=False):
+    """Revoking a domain claim cannot be undone here: only the organization can prove it again."""
+    if site:
+        from skeleton.tenancy.site_domains import site_claims as listing
+    else:
+        from skeleton.tenancy.domains import claims as listing
+    claim = get_object_or_404(listing(), pk=sysid)
+    return Confirmation(
+        title=gettext("Revogar domínio próprio") if site else gettext("Revogar posse do domínio"),
+        subject=f"{claim.domain} · {claim.claiming_organization.name}",
+        message=gettext(
+            "O endereço da organização deixa de responder neste domínio. Para voltar, ela precisa comprovar o "
+            "domínio de novo pelo DNS."
+        )
+        if site
+        else gettext(
+            "A organização deixa de admitir pessoas por este domínio de e-mail. Para voltar, ela precisa "
+            "verificar o domínio de novo pelo DNS."
+        ),
+        submit_label=gettext("Revogar domínio"),
+        cancel_url=reverse("platform:domains"),
+        eyebrow=gettext("Domínios"),
+        hidden={"revision": claim.revision},
+        template=PLATFORM_TEMPLATE,
+        context={"platform_section": "domains"},
+    )
+
+
+def _describe_site_domain_revoke(request, sysid):
+    return _describe_domain_revoke(request, sysid, site=True)
+
+
 @platform_page
+@confirmation_step(_describe_domain_revoke)
 @require_http_methods(["POST"])
 @recent_authentication_required
 @transaction.atomic
@@ -1673,6 +1715,7 @@ def domain_revoke(request, sysid):
 
 
 @platform_page
+@confirmation_step(_describe_site_domain_revoke)
 @require_http_methods(["POST"])
 @recent_authentication_required
 @transaction.atomic

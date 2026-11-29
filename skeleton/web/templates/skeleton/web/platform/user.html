@@ -19,7 +19,7 @@
       {% csrf_token %}
       {% include "skeleton/web/components/form-errors.html" %}
       {% include "skeleton/web/components/form-fields.html" %}
-      <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar" %}</button><a class="btn btn-secondary" href="{% url 'platform:users' %}">{% translate "Cancelar" %}</a></div>
+      <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar identidade" %}</button><a class="btn btn-secondary" href="{% url 'platform:users' %}">{% translate "Cancelar" %}</a></div>
     </form>
   </section>
   <section class="card" aria-labelledby="user-meta">
@@ -42,8 +42,8 @@
       <a class="btn btn-danger-outline btn-sm" href="{% url 'platform:user-role-revoke' subject.pk assignment.pk %}">{% translate "Revogar" %}<span class="sr-only"> {{ assignment.get_role_display }}</span></a></li>
     {% empty %}<li class="text-body-subtle">Nenhum papel limitado.</li>{% endfor %}</ul>
     <form method="post" action="{% url 'platform:user-roles' subject.pk %}" class="mt-4 flex flex-wrap items-end gap-3">{% csrf_token %}
-      <div class="form-field"><label for="platform-role">Conceder papel</label><select id="platform-role" name="role"><option value="auditor">Auditor de plataforma</option><option value="operator">Operador de releases</option></select></div>
-      <button type="submit" class="btn btn-primary">Conceder</button>
+      <fieldset class="form-field"><legend>{% translate "Papel" %}</legend><div class="flex flex-wrap gap-4"><label class="flex items-center gap-2"><input type="radio" name="role" value="auditor" checked>{% translate "Auditor de plataforma" %}</label><label class="flex items-center gap-2"><input type="radio" name="role" value="operator">{% translate "Operador de releases" %}</label></div></fieldset>
+      <button type="submit" class="btn btn-secondary">{% translate "Conceder papel" %}</button>
     </form>
   </section>
 </div>

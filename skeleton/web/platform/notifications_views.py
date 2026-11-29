@@ -8,6 +8,7 @@ closed list of fields and the revision of the row it changes (409 when stale).
 
 from __future__ import annotations
 
+from django import forms
 from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import ValidationError
@@ -15,10 +16,12 @@ from django.http import Http404, HttpResponseBadRequest
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import translation
-from django.utils.translation import gettext
+from django.utils.translation import gettext, gettext_lazy
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
 
 from skeleton.accounts.reauthentication import recent_authentication_required
+from skeleton.web.form_widgets import ChoiceCards, SearchSelectMultiple, show_when
+from skeleton.web.forms import form_error
 
 from .guards import platform_page
 
@@ -451,42 +454,95 @@ def _announcement_or_404(sysid):
     return record
 
 
-def _slugs(record):
-    """The chosen organizations as slugs, one per line, for the form."""
-    from skeleton.tenancy.models import Organization
+class AnnouncementForm(forms.Form):
+    """A draft announcement (#958): organizations are picked from the active ones, never typed."""
 
-    if not record.organizations:
-        return ""
-    rows = Organization.objects.filter(pk__in=record.organizations).values_list("pk", "slug")
-    names = {str(pk): slug for pk, slug in rows}
-    return "\n".join(sorted(names.get(str(pk), str(pk)) for pk in record.organizations))
+    sections = (
+        (gettext_lazy("Mensagem"), ("title", "body")),
+        (gettext_lazy("Quem recebe"), ("audience", "scope", "organizations")),
+    )
+
+    title = forms.CharField(label=gettext_lazy("Título"), max_length=150)
+    body = forms.CharField(
+        label=gettext_lazy("Texto"),
+        required=False,
+        max_length=2000,
+        widget=forms.Textarea(attrs={"rows": 6}),
+        help_text=gettext_lazy("Texto simples: sem formatação nem links clicáveis."),
+    )
+    audience = forms.ChoiceField(label=gettext_lazy("Pessoas"), choices=())
+    scope = forms.ChoiceField(
+        label=gettext_lazy("Organizações"),
+        choices=(("all", gettext_lazy("Todas as ativas")), ("list", gettext_lazy("Só algumas"))),
+        initial="all",
+        widget=ChoiceCards(
+            descriptions={
+                "all": gettext_lazy("Toda organização ativa no momento do envio."),
+                "list": gettext_lazy("Só as organizações escolhidas abaixo."),
+            },
+            icons={"all": "globe", "list": "building"},
+        ),
+    )
+    organizations = show_when(
+        forms.MultipleChoiceField(
+            label=gettext_lazy("Organizações escolhidas"),
+            required=False,
+            widget=SearchSelectMultiple,
+            help_text=gettext_lazy("Vale só com “Só algumas”. Até 1000 organizações."),
+        ),
+        "scope",
+        "list",
+    )
+    revision = forms.IntegerField(required=False, widget=forms.HiddenInput)
+
+    def __init__(self, *args, **kwargs):
+        from skeleton.notifications.models import PlatformAnnouncement
+        from skeleton.tenancy.models import Organization
+
+        super().__init__(*args, **kwargs)
+        self.fields["audience"].choices = PlatformAnnouncement.Audience.choices
+        self.fields["audience"].initial = PlatformAnnouncement.Audience.ADMINS
+        self.fields["audience"].widget = ChoiceCards(
+            choices=PlatformAnnouncement.Audience.choices,
+            descriptions={
+                "admins": gettext("Só quem administra cada organização."),
+                "members": gettext("Todas as pessoas de cada organização."),
+            },
+            icons={"admins": "shield", "members": "users"},
+        )
+        self.fields["organizations"].choices = [
+            (str(pk), f"{name} · {slug}")
+            for pk, name, slug in Organization.objects.filter(is_active=True)
+            .order_by("name")
+            .values_list("pk", "name", "slug")
+        ]
+
+    def clean(self):
+        data = super().clean()
+        if data.get("scope") == "list":
+            if not data.get("organizations") and "organizations" not in self.errors:
+                self.add_error("organizations", gettext("Escolha ao menos uma organização, ou envie a todas."))
+        else:
+            data["organizations"] = []
+        return data
 
 
-def _posted(request):
-    scope = request.POST.get("scope", "all")
-    organizations = [line for line in request.POST.get("organizations", "").splitlines() if line.strip()]
-    return {
-        "title": request.POST.get("title", ""),
-        "body": request.POST.get("body", ""),
-        "audience": request.POST.get("audience", ""),
-        "scope": scope,
-        "organizations_text": request.POST.get("organizations", ""),
-        "organizations": organizations if scope == "list" else [],
-    }
-
-
-def _announcement_form(request, *, record=None, data=None, errors=None, status=200):
-    from skeleton.notifications.models import PlatformAnnouncement
+def _announcement_form(request, *, record=None, form=None, status=200):
     from skeleton.notifications.texts import plain_html
 
-    if data is None:
-        data = {
-            "title": record.title if record else "",
-            "body": record.body if record else "",
-            "audience": record.audience if record else PlatformAnnouncement.Audience.ADMINS,
-            "scope": "list" if record and record.organizations else "all",
-            "organizations_text": _slugs(record) if record else "",
-        }
+    if form is None:
+        initial = {"revision": record.revision} if record else {}
+        if record:
+            initial.update(
+                title=record.title,
+                body=record.body,
+                audience=record.audience,
+                scope="list" if record.organizations else "all",
+                organizations=[str(pk) for pk in record.organizations or ()],
+            )
+        form = AnnouncementForm(initial=initial)
+    title = form["title"].value() or ""
+    body = form["body"].value() or ""
     return render(
         request,
         "skeleton/web/platform/notifications/announcement_form.html",
@@ -494,11 +550,9 @@ def _announcement_form(request, *, record=None, data=None, errors=None, status=2
             "platform_section": SECTION,
             "tabs": tabs(request, "announcements"),
             "record": record,
-            "data": data,
-            "errors": errors or {},
-            "error_list": [m for items in (errors or {}).values() for m in items],
-            "audiences": PlatformAnnouncement.Audience.choices,
-            "preview_body": plain_html(data.get("body", "")),
+            "form": form,
+            "preview_title": title,
+            "preview_body": plain_html(body) if body else "",
             "breadcrumbs": [
                 {"label": gettext("Comunicados"), "url": reverse("platform:announcements")},
                 {"label": record.title if record else gettext("Novo comunicado"), "url": ""},
@@ -535,17 +589,21 @@ def announcement_create(request):
         return _announcement_form(request)
     if _unknown(request, ANNOUNCEMENT_FIELDS):
         return HttpResponseBadRequest(gettext("Campo não permitido."))
-    data = _posted(request)
+    form = AnnouncementForm(request.POST)
+    if not form.is_valid():
+        return _announcement_form(request, form=form, status=400)
+    data = form.cleaned_data
     try:
         record = create_announcement(
             actor=request.user,
             title=data["title"],
             body=data["body"],
             audience=data["audience"],
-            organizations=data["organizations"],
+            organizations=list(data["organizations"]),
         )
     except ValidationError as error:
-        return _announcement_form(request, data=data, errors=_messages(error), status=400)
+        form_error(form, error)
+        return _announcement_form(request, form=form, status=400)
     if request.POST.get("action") == "review":
         return redirect("platform:announcement-send", sysid=record.pk)
     messages.success(request, gettext("Rascunho salvo."))
@@ -580,7 +638,10 @@ def announcement_detail(request, sysid):
         return _announcement_form(request, record=record)
     if _unknown(request, ANNOUNCEMENT_FIELDS):
         return HttpResponseBadRequest(gettext("Campo não permitido."))
-    data = _posted(request)
+    form = AnnouncementForm(request.POST)
+    if not form.is_valid():
+        return _announcement_form(request, record=record, form=form, status=400)
+    data = form.cleaned_data
     try:
         update_announcement(
             actor=request.user,
@@ -589,10 +650,11 @@ def announcement_detail(request, sysid):
             title=data["title"],
             body=data["body"],
             audience=data["audience"],
-            organizations=data["organizations"],
+            organizations=list(data["organizations"]),
         )
     except ValidationError as error:
-        return _announcement_form(request, record=record, data=data, errors=_messages(error), status=400)
+        form_error(form, error)
+        return _announcement_form(request, record=record, form=form, status=400)
     if request.POST.get("action") == "review":
         return redirect("platform:announcement-send", sysid=record.pk)
     messages.success(request, gettext("Rascunho salvo."))

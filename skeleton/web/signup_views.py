@@ -13,26 +13,52 @@ from django.views.decorators.http import require_http_methods, require_safe
 
 from skeleton.tenancy import signup
 
+from .form_widgets import ChoiceCards
 from .slug_check import slug_check_attrs, slug_check_response
 
 
 class SignupForm(forms.Form):
-    name = forms.CharField(label=gettext_lazy("Nome da organização"), max_length=200)
+    """Name, identifier and the bundle (#956): each bundle is a card with what it brings."""
+
+    sections = ((None, (("name", 8), ("slug", 4), "bundle", "accept_terms")),)
+
+    name = forms.CharField(
+        label=gettext_lazy("Nome da organização"),
+        max_length=200,
+        widget=forms.TextInput(attrs={"placeholder": "Empresa Exemplo", "autocomplete": "organization"}),
+    )
     slug = forms.SlugField(
         label=gettext_lazy("Identificador"),
         max_length=63,
+        widget=forms.TextInput(
+            attrs={"placeholder": "empresa-exemplo", "spellcheck": "false", "autocapitalize": "none"}
+        ),
         help_text=gettext_lazy(
             "Letras minúsculas, dígitos e hífen; aparece no endereço. O administrador pode trocá-lo depois."
         ),
     )
-    bundle = forms.ChoiceField(label=gettext_lazy("Pacote"), choices=(), widget=forms.RadioSelect)
+    bundle = forms.ChoiceField(label=gettext_lazy("Pacote"), choices=())
     accept_terms = forms.BooleanField(
-        label=gettext_lazy("Aceito os termos de contratação do pacote escolhido"), required=False
+        label=gettext_lazy("Aceito os termos de contratação do pacote escolhido"),
+        required=False,
+        help_text=gettext_lazy(
+            "Vale para um pacote pago: o preço é contratado e o pagamento da primeira fatura abre em seguida."
+        ),
     )
 
-    def __init__(self, *args, bundles=(), **kwargs):
+    def __init__(self, *args, bundles=(), descriptions=None, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["bundle"].choices = [(item.code, item.label) for item in bundles]
+        field = self.fields["bundle"]
+        field.choices = [(item.code, item.label) for item in bundles]
+        field.widget = ChoiceCards(
+            choices=field.choices,
+            descriptions=descriptions or {},
+            icons={item.code: "cube" for item in bundles},
+        )
+        # The sensible choice comes marked: the platform's default bundle, else the first one.
+        default = next((item for item in bundles if item.is_default), bundles[0] if bundles else None)
+        if default is not None:
+            self.fields["bundle"].initial = default.code
         slug_check_attrs(self.fields["slug"], url=reverse("web:organization-signup-slug"))
 
 
@@ -59,7 +85,11 @@ def organization_signup(request):
     if not signup.enabled():
         raise Http404
     bundles = signup.signup_bundles()
-    form = SignupForm(request.POST or None, bundles=bundles)
+    descriptions = {
+        item.code: " ".join(part for part in (item.description.strip(), _members_line(item) + ".") if part)
+        for item in bundles
+    }
+    form = SignupForm(request.POST or None, bundles=bundles, descriptions=descriptions)
     status = 200
     unavailable = signup.unavailable_reason()
     if request.method == "POST" and unavailable is None:
@@ -95,7 +125,7 @@ def organization_signup(request):
         "skeleton/web/signup.html",
         {
             "form": form,
-            "bundles": [{"bundle": item, "members": _members_line(item)} for item in bundles],
+            "bundles": bundles,
             "unavailable": unavailable,
             "remaining": signup.remaining(request.user),
         },

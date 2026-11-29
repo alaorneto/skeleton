@@ -235,3 +235,30 @@ def test_html_upload_above_the_limit_is_refused_before_it_is_stored(scenario, se
     assert sum(received) <= 1000 + OVERHEAD
     with system_context(reason="test:big-html-upload", organization_id=scenario.a.pk):
         assert not Attachment.objects.filter(target_sysid=note.pk).exists()
+
+
+@pytest.mark.needs_example_app
+def test_removing_an_attachment_on_the_page_is_confirmed(scenario):
+    """Removal is not undone from the page (#955): a confirmation page with the file name; only its POST removes."""
+    note = scenario.create(scenario.a, owner=scenario.member, code="AT-9", title="T")
+    client = login(scenario.member)
+    attachment = upload(client, url(scenario, note), PNG, "keep.png").json()
+    kwargs = {"organization_id": scenario.a.pk, "table_key": "example_notes.note", "sysid": note.pk}
+    detail = client.get(reverse("web:record", kwargs=kwargs)).content.decode()
+    remove = reverse("files:remove", kwargs={**kwargs, "attachment_id": attachment["sysid"]})
+    assert f'href="{remove}"' in detail and "Até 200" in detail and "image/png" in detail
+    page = client.get(remove)
+    assert page.status_code == 200 and "keep.png" in page.content.decode()
+    assert page.context["hidden"] == [("revision", attachment["revision"])]
+    assert "keep.png" in client.get(reverse("web:record", kwargs=kwargs)).content.decode()
+    other = scenario.create(scenario.b, owner=scenario.admin_b, code="AT-10", title="B")
+    foreign = reverse(
+        "files:remove",
+        kwargs={**kwargs, "organization_id": scenario.a.pk, "sysid": other.pk, "attachment_id": attachment["sysid"]},
+    )
+    assert client.get(foreign).status_code == 404
+    done = client.post(
+        remove, {"revision": attachment["revision"], "csrfmiddlewaretoken": client.cookies["csrftoken"].value}
+    )
+    assert done.status_code == 302
+    assert client.get(remove).status_code == 404

@@ -26,6 +26,7 @@ from django.views.decorators.http import require_http_methods, require_POST
 
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 from skeleton.web.confirm import Confirmation, confirmation_step
+from skeleton.web.form_widgets import ChoiceCards, SearchSelect, SearchSelectMultiple, show_when
 from skeleton.web.views import tenant_page
 
 from .service_api import CalendarService
@@ -172,6 +173,12 @@ def home(request: HttpRequest, organization_id: UUID) -> HttpResponse:
 
 
 class EventForm(forms.Form):
+    sections = (
+        (gettext_lazy("Evento"), ("title", "location", "description")),
+        (gettext_lazy("Quando"), (("day", 3), ("start", 2), ("end", 2), ("all_day", 5), "repeat", "count")),
+        (gettext_lazy("Visibilidade"), ("calendar", "is_private")),
+    )
+
     calendar = forms.ChoiceField(label=gettext_lazy("Calendário"))
     title = forms.CharField(label=gettext_lazy("Título"), max_length=200)
     all_day = forms.BooleanField(label=gettext_lazy("Dia inteiro"), required=False)
@@ -184,9 +191,14 @@ class EventForm(forms.Form):
     description = forms.CharField(
         label=gettext_lazy("Descrição"), required=False, widget=forms.Textarea(attrs={"rows": 4})
     )
-    is_private = forms.BooleanField(label=gettext_lazy("Privado (os outros veem só Ocupado)"), required=False)
+    is_private = forms.BooleanField(
+        label=gettext_lazy("Privado"),
+        required=False,
+        help_text=gettext_lazy("Quem lê o calendário vê só um bloco Ocupado neste horário."),
+    )
     repeat = forms.ChoiceField(
         label=gettext_lazy("Repetir"),
+        initial="none",
         choices=(
             ("none", gettext_lazy("Não repete")),
             ("daily", gettext_lazy("Diariamente")),
@@ -194,9 +206,37 @@ class EventForm(forms.Form):
             ("monthly", gettext_lazy("Mensalmente")),
             ("yearly", gettext_lazy("Anualmente")),
         ),
+        widget=ChoiceCards(
+            descriptions={
+                "none": gettext_lazy("Acontece uma vez."),
+                "daily": gettext_lazy("Todo dia, no mesmo horário."),
+                "weekly": gettext_lazy("No mesmo dia da semana."),
+                "monthly": gettext_lazy("No mesmo dia do mês."),
+                "yearly": gettext_lazy("Na mesma data, todo ano."),
+            },
+            icons={
+                "none": "calendar",
+                "daily": "clock",
+                "weekly": "calendar",
+                "monthly": "calendar",
+                "yearly": "refresh",
+            },
+        ),
     )
-    count = forms.IntegerField(
-        label=gettext_lazy("Quantas vezes"), min_value=1, max_value=1000, initial=10, required=False
+    count = show_when(
+        forms.IntegerField(
+            label=gettext_lazy("Número de ocorrências"),
+            min_value=1,
+            max_value=1000,
+            initial=10,
+            required=False,
+            help_text=gettext_lazy("Quantas vezes o evento acontece, contando a primeira. Vale só quando ele repete."),
+        ),
+        "repeat",
+        "daily",
+        "weekly",
+        "monthly",
+        "yearly",
     )
 
     def __init__(self, *args: Any, calendars: Iterable[Any] = (), **kwargs: Any) -> None:
@@ -207,8 +247,11 @@ class EventForm(forms.Form):
 
     def clean(self) -> dict[str, Any]:
         data: dict[str, Any] = super().clean()  # type: ignore[assignment]  # Form.clean returns cleaned_data.
-        if not data.get("all_day") and (not data.get("start") or not data.get("end")):
-            raise forms.ValidationError(gettext("Informe início e fim, ou marque dia inteiro."))
+        if not data.get("all_day"):
+            # Each missing time next to its own field, not above the form.
+            for name in ("start", "end"):
+                if not data.get(name) and name not in self.errors:
+                    self.add_error(name, gettext("Informe o horário ou marque Dia inteiro."))
         return data
 
     def event_data(self, zone: ZoneInfo) -> dict[str, Any]:
@@ -404,16 +447,24 @@ def _directory(user: Any) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]
 
 
 def _choices_field(label: Any) -> forms.MultipleChoiceField:
-    return forms.MultipleChoiceField(label=label, required=False, widget=forms.CheckboxSelectMultiple)
+    return forms.MultipleChoiceField(label=label, required=False, widget=SearchSelectMultiple)
+
+
+SHARING_SECTIONS: tuple[tuple[Any, tuple[Any, ...]], ...] = (
+    (gettext_lazy("Escrevem e leem"), ("writer_groups", "writer_users")),
+    (gettext_lazy("Só leem"), ("reader_groups", "reader_users")),
+)
 
 
 class SharingForm(forms.Form):
-    """Groups and people that read or write a shared calendar; writing includes reading."""
+    """Groups and people that read or write a shared calendar: one level for each of them."""
 
-    writer_groups = _choices_field(gettext_lazy("Grupos que escrevem"))
-    reader_groups = _choices_field(gettext_lazy("Grupos que só leem"))
-    writer_users = _choices_field(gettext_lazy("Pessoas que escrevem"))
-    reader_users = _choices_field(gettext_lazy("Pessoas que só leem"))
+    sections: tuple[tuple[Any, tuple[Any, ...]], ...] = SHARING_SECTIONS
+
+    writer_groups = _choices_field(gettext_lazy("Grupos"))
+    writer_users = _choices_field(gettext_lazy("Pessoas"))
+    reader_groups = _choices_field(gettext_lazy("Grupos"))
+    reader_users = _choices_field(gettext_lazy("Pessoas"))
 
     def __init__(self, *args: Any, groups: list[tuple[str, str]], people: list[tuple[str, str]], **kwargs: Any):
         super().__init__(*args, **kwargs)
@@ -421,6 +472,21 @@ class SharingForm(forms.Form):
             self.fields[name].choices = groups  # type: ignore[attr-defined]  # A MultipleChoiceField.
         for name in ("writer_users", "reader_users"):
             self.fields[name].choices = people  # type: ignore[attr-defined]  # A MultipleChoiceField.
+
+    def clean(self) -> dict[str, Any]:
+        data: dict[str, Any] = super().clean()  # type: ignore[assignment]  # Form.clean returns cleaned_data.
+        # Writing includes reading: someone on both lists would have two levels, so the reader list
+        # says who is repeated instead of dropping them in silence.
+        for writers, readers in (("writer_groups", "reader_groups"), ("writer_users", "reader_users")):
+            both = set(data.get(writers) or ()) & set(data.get(readers) or ())
+            if both:
+                names = dict(self.fields[readers].choices)  # type: ignore[attr-defined]  # A MultipleChoiceField.
+                listed = ", ".join(sorted(str(names.get(value, value)) for value in both))
+                self.add_error(
+                    readers,
+                    gettext("%(names)s já escreve e, por isso, também lê. Deixe em uma lista só.") % {"names": listed},
+                )
+        return data
 
     def sharing(self) -> Any:
         from uuid import UUID
@@ -439,16 +505,35 @@ class SharingForm(forms.Form):
         )
 
 
+def _timezone_choices(current: str = "") -> list[tuple[str, str]]:
+    from zoneinfo import available_timezones
+
+    zones = available_timezones()
+    if current:
+        zones = zones | {current}
+    return [(zone, zone.replace("_", " ")) for zone in sorted(zones)]
+
+
 class CalendarForm(SharingForm):
+    sections = (
+        (gettext_lazy("Calendário"), ("name", "owner", "timezone")),
+        *SHARING_SECTIONS,
+    )
+
     name = forms.CharField(label=gettext_lazy("Nome"), max_length=150)
-    owner = forms.ChoiceField(label=gettext_lazy("Responsável"))
-    timezone = forms.CharField(label=gettext_lazy("Fuso horário (IANA)"), max_length=64)
+    owner = forms.ChoiceField(label=gettext_lazy("Responsável"), widget=SearchSelect)
+    timezone = forms.ChoiceField(
+        label=gettext_lazy("Fuso horário"),
+        widget=SearchSelect,
+        help_text=gettext_lazy("Os horários dos eventos deste calendário seguem este fuso."),
+    )
     idempotency_key = forms.CharField(widget=forms.HiddenInput, max_length=200)
-    field_order = ("name", "owner", "timezone", "writer_groups", "reader_groups", "writer_users", "reader_users")
 
     def __init__(self, *args: Any, groups: list[tuple[str, str]], people: list[tuple[str, str]], **kwargs: Any):
         super().__init__(*args, groups=groups, people=people, **kwargs)
         self.fields["owner"].choices = people  # type: ignore[attr-defined]  # A ChoiceField.
+        current = str((kwargs.get("initial") or {}).get("timezone") or "")
+        self.fields["timezone"].choices = _timezone_choices(current)  # type: ignore[attr-defined]  # A ChoiceField.
 
     def clean_timezone(self) -> str:
         from .models import validate_timezone
@@ -542,18 +627,23 @@ def calendars(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     )
 
 
-@tenant_page()
-def calendar_detail(request: HttpRequest, organization_id: UUID, sysid: UUID) -> HttpResponse:
-    """One calendar: its origin, the person's link, and renaming, sharing and deleting when allowed."""
+def _detail_page(
+    request: HttpRequest,
+    organization_id: UUID,
+    calendar: Any,
+    *,
+    rename_form: RenameForm | None = None,
+    sharing_form: SharingForm | None = None,
+    revision: int | None = None,
+) -> HttpResponse:
+    """The calendar page; a bound form that failed comes back with what was typed and status 400."""
     from .models import Calendar
     from .policies import can_write
     from .services import calendar_sharing
 
-    calendar = _readable_calendar_row(request.user, sysid)
     managed = managed_view(organization_id, calendar, _managed_sources(organization_id, [calendar]))
     editable = not calendar.source_app
-    sharing_form = None
-    if editable and calendar.kind == Calendar.Kind.SHARED and _can_manage_access(request.user):
+    if sharing_form is None and editable and calendar.kind == Calendar.Kind.SHARED and _can_manage_access(request.user):
         groups, people = _directory(request.user)
         current = calendar_sharing(actor=request.user, calendar=calendar)
         sharing_form = SharingForm(
@@ -566,12 +656,14 @@ def calendar_detail(request: HttpRequest, organization_id: UUID, sysid: UUID) ->
                 "reader_users": [str(value) for value in current.reader_user_ids],
             },
         )
-    can_rename = editable and can_write(request.user, calendar)
+    if rename_form is None and editable and can_write(request.user, calendar):
+        rename_form = RenameForm(initial={"name": calendar.name})
     can_delete = (
         editable
         and _can_delete(request.user, calendar)
         and not (calendar.kind == Calendar.Kind.PERSONAL and calendar.is_default)
     )
+    failed = any(form is not None and form.is_bound for form in (rename_form, sharing_form))
     return render(
         request,
         "skeleton_calendar/calendar_detail.html",
@@ -579,11 +671,20 @@ def calendar_detail(request: HttpRequest, organization_id: UUID, sysid: UUID) ->
             "organization_id": organization_id,
             "calendar": calendar,
             "managed": managed,
-            "rename_form": RenameForm(initial={"name": calendar.name}) if can_rename else None,
+            "rename_form": rename_form,
+            # A failed rename keeps the revision it was sent with, so a stale page stays stale.
+            "rename_revision": calendar.revision if revision is None else revision,
             "sharing_form": sharing_form,
             "can_delete": can_delete,
         },
+        status=400 if failed else 200,
     )
+
+
+@tenant_page()
+def calendar_detail(request: HttpRequest, organization_id: UUID, sysid: UUID) -> HttpResponse:
+    """One calendar: its origin, the person's link, and renaming, sharing and deleting when allowed."""
+    return _detail_page(request, organization_id, _readable_calendar_row(request.user, sysid))
 
 
 def _managed_conflict(request: HttpRequest, organization_id: UUID, calendar: Any) -> HttpResponse | None:
@@ -603,24 +704,22 @@ def calendar_rename(request: HttpRequest, organization_id: UUID, sysid: UUID) ->
     conflict = _managed_conflict(request, organization_id, calendar)
     if conflict is not None:
         return conflict
+    revision = _revision(request)
     form = RenameForm(request.POST)
     if not form.is_valid():
-        messages.error(request, gettext("Informe um nome de até 150 caracteres."))
+        return _detail_page(request, organization_id, calendar, rename_form=form, revision=revision)
+    try:
+        with transaction.atomic():
+            rename_calendar(
+                actor=request.user, calendar_id=calendar.pk, name=form.cleaned_data["name"], expected_revision=revision
+            )
+    except Conflict:
+        messages.error(request, gettext("O calendário mudou. Atualize a página antes de tentar novamente."))
+    except ValidationError as error:
+        form.add_error("name", list(getattr(error, "messages", [])) or gettext("O nome não pôde ser salvo."))
+        return _detail_page(request, organization_id, calendar, rename_form=form, revision=revision)
     else:
-        try:
-            with transaction.atomic():
-                rename_calendar(
-                    actor=request.user,
-                    calendar_id=calendar.pk,
-                    name=form.cleaned_data["name"],
-                    expected_revision=_revision(request),
-                )
-        except Conflict:
-            messages.error(request, gettext("O calendário mudou. Atualize a página antes de tentar novamente."))
-        except ValidationError:
-            messages.error(request, gettext("O nome não pôde ser salvo."))
-        else:
-            messages.success(request, gettext("Calendário renomeado."))
+        messages.success(request, gettext("Calendário renomeado."))
     return redirect("skeleton_calendar:calendar-detail", organization_id=organization_id, sysid=calendar.pk)
 
 
@@ -639,17 +738,20 @@ def calendar_sharing(request: HttpRequest, organization_id: UUID, sysid: UUID) -
     groups, people = _directory(request.user)
     form = SharingForm(request.POST, groups=groups, people=people)
     if not form.is_valid():
-        messages.error(request, gettext("Escolha grupos e pessoas desta organização."))
-    else:
-        try:
-            with transaction.atomic():
-                changed = set_calendar_sharing(actor=request.user, calendar=calendar, sharing=form.sharing())
-        except (InvalidInput, ValidationError):
-            messages.error(request, gettext("O compartilhamento não pôde ser salvo."))
-        else:
-            messages.success(
-                request, gettext("Compartilhamento salvo.") if changed else gettext("O compartilhamento não mudou.")
-            )
+        return _detail_page(request, organization_id, calendar, sharing_form=form)
+    try:
+        with transaction.atomic():
+            changed = set_calendar_sharing(actor=request.user, calendar=calendar, sharing=form.sharing())
+    except InvalidInput as error:
+        for problems in dict(error.errors).values():
+            form.add_error(None, list(problems))
+        return _detail_page(request, organization_id, calendar, sharing_form=form)
+    except ValidationError:
+        form.add_error(None, gettext("O compartilhamento não pôde ser salvo."))
+        return _detail_page(request, organization_id, calendar, sharing_form=form)
+    messages.success(
+        request, gettext("Compartilhamento salvo.") if changed else gettext("O compartilhamento não mudou.")
+    )
     return redirect("skeleton_calendar:calendar-detail", organization_id=organization_id, sysid=calendar.pk)
 
 

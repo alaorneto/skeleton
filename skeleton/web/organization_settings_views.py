@@ -6,6 +6,7 @@ middleware answers 404 to anyone else), with private caching and ``nosniff``.
 
 from __future__ import annotations
 
+import re
 from zoneinfo import available_timezones
 
 from django import forms
@@ -30,7 +31,190 @@ from skeleton.tenancy.organization_settings import (
     update_settings,
 )
 
+from .confirm import Confirmation, confirmation_step
+from .form_widgets import ChoiceCards, SearchSelect
 from .views import tenant_page
+
+DAY_NAMES = (
+    gettext_lazy("Segunda"),
+    gettext_lazy("Terça"),
+    gettext_lazy("Quarta"),
+    gettext_lazy("Quinta"),
+    gettext_lazy("Sexta"),
+    gettext_lazy("Sábado"),
+    gettext_lazy("Domingo"),
+)
+SHIFTS = 2  # Shifts offered per day; a stored calendar with more shows them all.
+_PART = re.compile(r"^(business_hours|holidays)_\d+$")
+EXTRA_HOLIDAYS = 3
+
+
+def _slot_names(shifts):
+    names = []
+    for shift in range(1, shifts + 1):
+        if shift == 1:
+            names += [gettext("Início"), gettext("Fim")]
+        else:
+            names += [
+                gettext("Início do %(number)sº turno") % {"number": shift},
+                gettext("Fim do %(number)sº turno") % {"number": shift},
+            ]
+    return names
+
+
+class _TimeInput(forms.TimeInput):
+    input_type = "time"
+
+
+def _intervals(text):
+    """``{weekday: [[start, end], ...]}`` read leniently from the stored text, for the inputs only."""
+    from skeleton.tenancy.business_hours import DAYS, INTERVAL
+
+    days = {}
+    for line in str(text or "").splitlines():
+        parts = line.split()
+        day = DAYS.get(parts[0].lower().rstrip(":")) if parts else None
+        if day is not None:
+            days[day] = [item.split("-") for item in parts[1:] if INTERVAL.match(item)]
+    return days
+
+
+def shifts_of(text):
+    return max([SHIFTS, *(len(items) for items in _intervals(text).values())])
+
+
+class BusinessHoursWidget(forms.MultiWidget):
+    """The week as a table (#957): a start and an end per shift and day, as ``type=time``.
+
+    The value is the text the service reads (``seg 09:00-12:00 13:00-18:00``); a POST without the
+    inputs (a locked field, a script) still sends that text under the field's own name.
+    """
+
+    template_name = "skeleton/web/settings/business_hours.html"
+
+    def __init__(self, attrs=None, *, shifts=SHIFTS):
+        self.shifts = shifts
+        super().__init__([_TimeInput(format="%H:%M") for _ in range(7 * 2 * shifts)], attrs)
+
+    def __deepcopy__(self, memo):
+        copy = super().__deepcopy__(memo)
+        copy.shifts = self.shifts
+        return copy
+
+    def decompress(self, value):
+        days = _intervals(value)
+        values = []
+        for day in range(7):
+            shifts = days.get(day, [])
+            for shift in range(self.shifts):
+                values.extend(shifts[shift] if shift < len(shifts) else ["", ""])
+        return values
+
+    def value_from_datadict(self, data, files, name):
+        if f"{name}_0" not in data and name in data:
+            return data.get(name)  # The text itself: the service validates it whole.
+        return [data.get(f"{name}_{index}", "") for index in range(len(self.widgets))]
+
+    def value_omitted_from_data(self, data, files, name):
+        return f"{name}_0" not in data and name not in data
+
+    def get_context(self, name, value, attrs):
+        context = super().get_context(name, value, attrs)
+        subwidgets = context["widget"]["subwidgets"]
+        names = _slot_names(self.shifts)
+        width = len(names)
+        for index, sub in enumerate(subwidgets):
+            sub["label"] = names[index % width]
+        context["widget"]["days"] = [
+            {"label": DAY_NAMES[day], "subwidgets": subwidgets[day * width : (day + 1) * width]} for day in range(7)
+        ]
+        context["widget"]["slot_names"] = names
+        return context
+
+
+class BusinessHoursField(forms.MultiValueField):
+    def __init__(self, *, shifts=SHIFTS, **kwargs):
+        self.shifts = shifts
+        fields = [forms.CharField(required=False) for _ in range(7 * 2 * shifts)]
+        kwargs.setdefault("widget", BusinessHoursWidget(shifts=shifts))
+        super().__init__(fields, require_all_fields=False, required=False, **kwargs)
+
+    def clean(self, value):
+        if isinstance(value, str):  # The text form, from a POST without the inputs.
+            return value
+        return super().clean(value)
+
+    def compress(self, data_list):
+        from skeleton.tenancy.business_hours import LABELS
+
+        if not data_list:
+            return ""
+        width = 2 * self.shifts
+        lines = []
+        problems = []
+        for day in range(7):
+            values = [(data_list[day * width + index] or "").strip()[:5] for index in range(width)]
+            shifts = []
+            for start, end in zip(values[::2], values[1::2], strict=True):
+                if not start and not end:
+                    continue
+                name = DAY_NAMES[day]
+                if not start or not end:
+                    problems.append(gettext("%(day)s: informe o início e o fim de cada turno.") % {"day": name})
+                    break
+                if end <= start:
+                    problems.append(gettext("%(day)s: o fim vem depois do início.") % {"day": name})
+                    break
+                if shifts and start < shifts[-1][1]:
+                    problems.append(gettext("%(day)s: cada turno começa depois do fim do anterior.") % {"day": name})
+                    break
+                shifts.append((start, end))
+            if shifts:
+                lines.append(" ".join([LABELS[day], *(f"{start}-{end}" for start, end in shifts)]))
+        if problems:
+            raise ValidationError(problems)
+        return "\n".join(lines)
+
+
+class HolidaysWidget(forms.Widget):
+    """The holidays as a list of ``type=date`` inputs (#957), with a few empty ones to add more.
+
+    The value stays the text of one ISO date per line; a POST without the inputs sends the text.
+    """
+
+    template_name = "skeleton/web/settings/holidays.html"
+    use_fieldset = True
+
+    def format_value(self, value):
+        if isinstance(value, (list, tuple)):
+            return [str(item) for item in value]
+        return [line.strip() for line in str(value or "").split() if line.strip()]
+
+    def get_context(self, name, value, attrs):
+        context = super().get_context(name, value, attrs)
+        dates = context["widget"]["value"] or []
+        base = context["widget"]["attrs"].get("id", "id_" + name)
+        context["widget"]["inputs"] = [
+            {"name": f"{name}_{index}", "id": f"{base}_{index}", "value": item, "number": index + 1}
+            for index, item in enumerate([*dates, *([""] * EXTRA_HOLIDAYS)])
+        ]
+        return context
+
+    def id_for_label(self, id_):
+        return f"{id_}_0" if id_ else id_
+
+    def value_from_datadict(self, data, files, name):
+        keys = sorted(
+            (int(key.rsplit("_", 1)[1]), key)
+            for key in data
+            if key.startswith(f"{name}_") and key.rsplit("_", 1)[1].isdigit()
+        )
+        if not keys:
+            return data.get(name)
+        return "\n".join(value for _, key in keys if (value := str(data.get(key, "")).strip()))
+
+    def value_omitted_from_data(self, data, files, name):
+        return name not in data and not any(key.startswith(f"{name}_") for key in data)
 
 
 def _timezone_choices() -> list[tuple[str, str]]:
@@ -42,7 +226,8 @@ class OrganizationSettingsForm(forms.Form):
         label=gettext_lazy("Nome de exibição"),
         max_length=200,
         required=False,
-        help_text=gettext_lazy("Aparece no menu e nos emails. Em branco, vale o nome da organização."),
+        help_text=gettext_lazy("Aparece no menu e nos e-mails. Em branco, vale o nome da organização."),
+        widget=forms.TextInput(attrs={"autocomplete": "organization"}),
     )
     default_language = forms.ChoiceField(
         label=gettext_lazy("Idioma padrão"),
@@ -53,6 +238,7 @@ class OrganizationSettingsForm(forms.Form):
         label=gettext_lazy("Fuso horário padrão"),
         required=False,
         help_text=gettext_lazy("Vale para quem não escolheu um fuso no perfil."),
+        widget=SearchSelect,
     )
     brand_color = forms.CharField(
         label=gettext_lazy("Cor da marca"),
@@ -63,32 +249,56 @@ class OrganizationSettingsForm(forms.Form):
         ),
         widget=forms.TextInput(attrs={"placeholder": "#1d4ed8", "autocomplete": "off"}),
     )
-    business_hours = forms.CharField(
+    business_hours = BusinessHoursField(
         label=gettext_lazy("Expediente"),
-        required=False,
-        widget=forms.Textarea(attrs={"rows": 5, "placeholder": "seg 09:00-12:00 13:00-18:00"}),
         help_text=gettext_lazy(
-            "Uma linha por dia (seg, ter, qua, qui, sex, sab, dom) com os intervalos. Usado nos prazos em horas úteis."
+            "Até dois turnos por dia; dia em branco não tem expediente. Usado nos prazos em horas úteis."
         ),
     )
     holidays = forms.CharField(
         label=gettext_lazy("Feriados"),
         required=False,
-        widget=forms.Textarea(attrs={"rows": 4, "placeholder": "2026-12-25"}),
-        help_text=gettext_lazy("Uma data por linha, no formato AAAA-MM-DD."),
+        widget=HolidaysWidget,
+        help_text=gettext_lazy(
+            "Um feriado por linha. Para incluir mais do que cabe, salve e volte: aparecem linhas novas em branco."
+        ),
     )
     revision = forms.IntegerField(min_value=0, widget=forms.HiddenInput)
+    sections = (
+        (gettext_lazy("Identidade e marca"), (("display_name", 8), ("brand_color", 4))),
+        (gettext_lazy("Regionalização"), ("default_language", "default_timezone")),
+        (gettext_lazy("Calendário"), (("business_hours", 12), ("holidays", 12))),
+    )
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["default_language"].choices = [("", gettext("Padrão da instância")), *settings.LANGUAGES]
+        languages = [("", gettext("Padrão da instância")), *settings.LANGUAGES]
+        language = self.fields["default_language"]
+        language.choices = languages
+        if len(languages) <= 5:
+            # Few languages: radio cards (#957); a derived project with many keeps the select.
+            language.widget = ChoiceCards(
+                choices=languages,
+                descriptions={"": gettext_lazy("Segue o idioma da instância.")},
+                icons={code: "globe" for code, _ in languages},
+            )
         self.fields["default_timezone"].choices = _timezone_choices()
+        shifts = shifts_of(self.initial.get("business_hours"))
+        if shifts > SHIFTS:  # A calendar stored with more shifts keeps them all on the screen.
+            hours = self.fields["business_hours"]
+            self.fields["business_hours"] = BusinessHoursField(
+                shifts=shifts, label=hours.label, help_text=hours.help_text
+            )
 
 
 class SiteAddressForm(forms.Form):
     """The organization's own address (#480), shown only when the instance and the slug allow it."""
 
-    site_enabled = forms.BooleanField(label=gettext_lazy("Ativar endereço próprio"), required=False)
+    site_enabled = forms.BooleanField(
+        label=gettext_lazy("Ativar endereço próprio"),
+        required=False,
+        help_text=gettext_lazy("Abre a página pública da organização nesse endereço."),
+    )
 
 
 class OrganizationSlugForm(forms.Form):
@@ -257,7 +467,8 @@ def organization_settings(request, organization_id):
     status = 200
     if request.method == "POST":
         allowed = set(form.fields) | set(SiteAddressForm.base_fields) | {"csrfmiddlewaretoken"}
-        if set(request.POST) - allowed:
+        # The inputs of the week and of the holidays are parts of their two fields (#957).
+        if {name for name in request.POST if not _PART.match(name)} - allowed:
             form.add_error(None, gettext("Campo não permitido."))
             status = 400
         elif form.is_valid() and (site_form is None or site_form.is_valid()):
@@ -338,8 +549,46 @@ def organization_slug_check(request, organization_id):
     return slug_check_response(request, organization_id=organization_id)
 
 
+def _describe_image_removal(kind):
+    """The removed image is gone: getting it back means uploading the file again (#955)."""
+    texts = {
+        "logo": (
+            gettext_lazy("Remover logo"),
+            gettext_lazy(
+                "O logo sai do menu e dos e-mails da organização. Para voltar a tê-lo, envie o arquivo de novo."
+            ),
+        ),
+        "icon": (
+            gettext_lazy("Remover ícone"),
+            gettext_lazy(
+                "O ícone sai da aba do navegador e dos atalhos; volta o ícone padrão. Para tê-lo de novo, envie o "
+                "arquivo outra vez."
+            ),
+        ),
+    }
+
+    def describe(request, organization_id):
+        if request.GET.get("action") != "remove":
+            return None
+        record = current_settings()
+        if record is None or not getattr(record, f"{kind}_key") or kind in _locked():
+            raise Http404
+        title, message = texts[kind]
+        return Confirmation(
+            title=title,
+            message=message,
+            submit_label=title,
+            cancel_url=reverse("web:organization-settings", kwargs={"organization_id": organization_id}),
+            hidden={"action": "remove", "revision": revision_of(record)},
+            context={"organization_id": organization_id},
+        )
+
+    return describe
+
+
 @tenant_page(admin=True)
 @never_cache
+@confirmation_step(_describe_image_removal("logo"))
 @require_POST
 def organization_logo_update(request, organization_id):
     action = request.POST.get("action")
@@ -509,6 +758,7 @@ def organization_icon(request, organization_id):
 
 @tenant_page(admin=True)
 @never_cache
+@confirmation_step(_describe_image_removal("icon"))
 @require_POST
 def organization_icon_update(request, organization_id):
     from skeleton.tenancy.branding import remove_icon, replace_icon
@@ -553,6 +803,14 @@ class MFAPolicyForm(forms.Form):
         help_text=gettext_lazy(
             "Quem estiver obrigado e ainda não configurou só vê a página de configuração do MFA ao entrar "
             "nesta organização. A regra da plataforma continua valendo por cima desta."
+        ),
+        widget=ChoiceCards(
+            descriptions={
+                "": gettext_lazy("Só o que a plataforma já exige."),
+                "admins": gettext_lazy("Quem tem o papel de administrador desta organização."),
+                "all": gettext_lazy("Todas as pessoas desta organização."),
+            },
+            icons={"": "globe", "admins": "shield", "all": "users"},
         ),
     )
     revision = forms.IntegerField(min_value=0, widget=forms.HiddenInput)

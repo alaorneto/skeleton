@@ -375,6 +375,33 @@ def test_api_lists_creates_and_revokes_with_if_match(orgs):
     assert extra.status_code == 400
 
 
+def test_revoking_a_link_goes_through_the_confirmation_page(orgs):
+    """Revoking cannot be undone (#955): the list links to a confirmation; only its POST revokes."""
+    owner, a, b = orgs["owner_a"], orgs["a"], orgs["b"]
+    policy(owner, a)
+    link, _ = create(owner, a)
+    client = login(owner)
+    listing = client.get(reverse("web:join-links", args=[a.pk])).content.decode()
+    url = reverse("web:join-link-revoke", args=[a.pk, link.pk])
+    assert f'href="{url}"' in listing
+    page = client.get(url)
+    assert page.status_code == 200 and "Revogar link" in page.content.decode()
+    assert page.context["hidden"] == [("revision", link.revision)]
+    assert stored_link(owner, a, link).deleted_at is None  # The GET changes nothing.
+    # The confirmation of another organization's link is the same neutral 404.
+    assert client.get(reverse("web:join-link-revoke", args=[b.pk, link.pk])).status_code in (403, 404)
+    assert client.post(url, {"revision": link.revision}).status_code == 302
+    assert stored_link(owner, a, link).deleted_at is not None
+    assert client.get(url).status_code == 404
+
+
+def test_new_link_form_uses_cards_for_the_way_in(orgs):
+    owner, a = orgs["owner_a"], orgs["a"]
+    policy(owner, a)
+    html = login(owner).get(reverse("web:join-links", args=[a.pk])).content.decode()
+    assert html.count('class="choice-card"') == 2 and 'name="mode"' in html
+
+
 def test_member_of_a_redeems_direct_link_of_b_while_former_member_of_b_requests(orgs):
     from skeleton.access import services as access_services
     from skeleton.tenancy.links import redeem_join_link, validate_join_link

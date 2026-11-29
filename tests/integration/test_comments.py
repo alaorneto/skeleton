@@ -267,3 +267,13 @@ def test_page_escapes_bodies_and_timeline_shows_comments(scenario):
     assert _login(scenario.denied).post(
         f"/o/{scenario.a.pk}/tables/{TABLE}/{scenario.note.pk}/comments/", {"body": "x"}
     ).status_code in (403, 404)
+
+
+@pytest.mark.needs_example_app
+def test_panel_labels_the_box_and_declares_delete_reversible(scenario):
+    """Label and help apart, the limit as maxlength (#957); excluding is undone by "Restaurar" (#955)."""
+    _add(scenario, scenario.member, "Para excluir")
+    html = _login(scenario.member).get(f"/o/{scenario.a.pk}/tables/{TABLE}/{scenario.note.pk}/").content.decode()
+    assert ">Novo comentário</label>" in html and 'aria-describedby="comment-body-help"' in html
+    assert 'maxlength="5000"' in html
+    assert "data-reversible" in html

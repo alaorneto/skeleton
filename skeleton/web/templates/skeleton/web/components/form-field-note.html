@@ -1,0 +1,1 @@
+{% comment %}Ajuda ou erro abaixo do campo (#944): com erro, a mensagem ocupa o lugar da ajuda.{% endcomment %}{% if field.errors %}<ul class="errorlist" id="{{ field.auto_id }}_error">{% for error in field.errors %}<li>{{ error }}</li>{% endfor %}</ul>{% elif field.help_text %}<div class="helptext" id="{{ field.auto_id }}_helptext">{{ field.help_text }}</div>{% endif %}

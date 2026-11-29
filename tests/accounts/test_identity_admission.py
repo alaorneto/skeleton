@@ -1,6 +1,7 @@
 """The organization's admission rules for its SSO providers (#31)."""
 
 import json
+import re
 from uuid import uuid4
 
 import pytest
@@ -190,3 +191,12 @@ def test_email_outside_allowed_domains_gets_the_neutral_denial(setup):
         )
         inside.lookup()
         SocialAccountAdapter().pre_social_login(req, inside)  # No exception.
+
+
+def test_the_page_shows_the_dependency_and_an_example(setup):
+    """ "Pedir aprovação" only applies with JIT (#956): it hides with it; domains show an example."""
+    a, row = setup["a"], setup["row"]
+    html = login(setup["owner_a"]).get(reverse("web:identity", args=[a.pk])).content.decode()
+    approval = re.search(rf'<input[^>]*name="{row.pk}-jit_requires_approval"[^>]*>', html).group(0)
+    assert f'data-show-when="{row.pk}-jit_provisioning=on"' in approval
+    assert 'placeholder="empresa.com.br"' in html and "Salvar regras" in html

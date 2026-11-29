@@ -213,3 +213,32 @@ def test_event_form_lists_only_writable_calendars(agenda, login):
     response = login(agenda.alice).get(reverse("skeleton_calendar:event-new", kwargs={"organization_id": agenda.a.pk}))
     names = [label for _, label in response.context["form"].fields["calendar"].choices]
     assert "Da diretoria" not in names and names
+
+
+def test_event_form_groups_fields_and_marks_missing_times_on_their_fields(agenda, login):
+    from skeleton.contrib.calendar.models import Calendar
+
+    client = login(agenda.alice)
+    url = reverse("skeleton_calendar:event-new", kwargs={"organization_id": agenda.a.pk})
+    page = client.get(url).content.decode()
+    for legend in ("Evento", "Quando", "Visibilidade"):
+        assert f"<legend>{legend}</legend>" in page
+    assert 'data-show-when="repeat=daily|weekly|monthly|yearly"' in page
+    with actor_tenant(agenda.alice, agenda.a):
+        calendar = Calendar.objects.get(owner=agenda.alice, kind="personal")
+    response = client.post(
+        url,
+        {
+            "csrfmiddlewaretoken": client.cookies["csrftoken"].value,
+            "calendar": str(calendar.pk),
+            "title": "Sem horário",
+            "day": "2026-12-14",
+            "repeat": "none",
+        },
+    )
+    assert response.status_code == 400
+    form = response.context["form"]
+    assert form.errors.get("start") == ["Informe o horário ou marque Dia inteiro."]
+    assert form.errors.get("end") == ["Informe o horário ou marque Dia inteiro."]
+    assert not form.non_field_errors()
+    assert form["title"].value() == "Sem horário"

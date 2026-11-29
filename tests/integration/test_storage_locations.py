@@ -249,7 +249,15 @@ def test_pages(setup):
     page = client.get(reverse("platform:storage-location", kwargs={"sysid": l1.pk}))
     assert page.status_code == 200 and "very-secret" not in page.content.decode()
     tested = post(reverse("platform:storage-location-test", kwargs={"sysid": l1.pk}), {})
-    assert tested.context["result"].ok
+    assert tested.context["result"].ok and "message success" in tested.content.decode()
+    # On an existing location the code and the type are read only: what is posted for them is ignored.
+    url = reverse("platform:storage-location", kwargs={"sysid": l1.pk})
+    edit = {"code": "other", "backend": "s3", "label": "Renomeado", "directory": HIDDEN}
+    assert post(url, {**edit, "expected_revision": l1.revision}).status_code == 302
+    l1.refresh_from_db()
+    assert (l1.code, l1.backend, l1.label) == (HIDDEN, "filesystem", "Renomeado")
+    confirm = client.get(url, {"action": "deactivate"})
+    assert confirm.status_code == 200 and "Desativar local" in confirm.content.decode()
     moved = post(
         reverse("platform:organization-storage-location", kwargs={"sysid": org_a.pk}), {"location": str(l1.pk)}
     )

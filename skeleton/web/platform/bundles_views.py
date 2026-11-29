@@ -20,7 +20,18 @@ from .guards import platform_page
 
 
 class BundleForm(forms.Form):
-    code = forms.SlugField(label=gettext_lazy("Código"), max_length=64, help_text=gettext_lazy("Não muda depois."))
+    sections = (
+        (gettext_lazy("Pacote"), ("label", "code", "description")),
+        (gettext_lazy("Apps"), ("apps",)),
+        (gettext_lazy("Oferta"), ("position", "is_default", "signup_visible", "is_active")),
+    )
+
+    code = forms.SlugField(
+        label=gettext_lazy("Código"),
+        max_length=64,
+        help_text=gettext_lazy("Letras minúsculas, dígitos e hífen. Não muda depois."),
+        widget=forms.TextInput(attrs={"autocapitalize": "none", "spellcheck": "false", "autocomplete": "off"}),
+    )
     label = forms.CharField(label=gettext_lazy("Nome"), max_length=200)
     description = forms.CharField(
         label=gettext_lazy("Descrição"), required=False, max_length=2000, widget=forms.Textarea(attrs={"rows": 3})
@@ -28,16 +39,21 @@ class BundleForm(forms.Form):
     apps = forms.MultipleChoiceField(
         label=gettext_lazy("Apps"), choices=(), required=False, widget=forms.CheckboxSelectMultiple
     )
-    position = forms.IntegerField(label=gettext_lazy("Ordem"), min_value=0, initial=0)
+    position = forms.IntegerField(
+        label=gettext_lazy("Ordem"), min_value=0, initial=0, help_text=gettext_lazy("Menor aparece primeiro.")
+    )
     is_default = forms.BooleanField(label=gettext_lazy("Padrão"), required=False)
     signup_visible = forms.BooleanField(label=gettext_lazy("Visível no cadastro"), required=False)
     is_active = forms.BooleanField(label=gettext_lazy("Ativo"), required=False, initial=True)
     expected_revision = forms.IntegerField(min_value=0, widget=forms.HiddenInput)
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, bundle=None, **kwargs):
         from skeleton.system.app_registry import all_apps
 
         super().__init__(*args, **kwargs)
+        if bundle is not None:
+            # The code of an existing bundle is read only: what is posted for it is ignored (#958).
+            self.fields["code"].disabled = True
         # Libraries come with the apps that use them (#792): never a choice of their own.
         self.fields["apps"].choices = [
             (manifest.app_label, manifest.label)
@@ -69,7 +85,7 @@ def _page(request, bundle, form, *, status=200):
 
 
 def _save(request, bundle):
-    form = BundleForm(request.POST)
+    form = BundleForm(request.POST, initial=_initial(bundle), bundle=bundle)
     if not form.is_valid():
         return _page(request, bundle, form, status=400)
     data = dict(form.cleaned_data)
@@ -94,7 +110,7 @@ def _save(request, bundle):
 def bundle_list(request):
     if request.method == "POST":
         return _save(request, None)
-    return _page(request, None, BundleForm(initial=_initial(None)))
+    return _page(request, None, BundleForm(initial=_initial(None), bundle=None))
 
 
 @platform_page
@@ -107,7 +123,7 @@ def bundle_detail(request, sysid):
     bundle = get_object_or_404(AppBundle.objects, pk=sysid)
     if request.method == "POST":
         return _save(request, bundle)
-    return _page(request, bundle, BundleForm(initial=_initial(bundle)))
+    return _page(request, bundle, BundleForm(initial=_initial(bundle), bundle=bundle))
 
 
 def _limit_text(value):

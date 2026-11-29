@@ -13,7 +13,7 @@
 </tbody></table></div>{% endif %}
 <section class="card"><h2>{% if bundle %}{% translate "Editar pacote" %}{% else %}{% translate "Novo pacote" %}{% endif %}</h2>
   <form method="post" class="mt-4">{% csrf_token %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}
-    <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar" %}</button>{% if bundle %}<a class="btn btn-secondary" href="{% url 'platform:bundles' %}">{% translate "Voltar" %}</a>{% endif %}</div></form>
+    <div class="form-actions"><button type="submit" class="btn btn-primary">{% if bundle %}{% translate "Salvar pacote" %}{% else %}{% translate "Criar pacote" %}{% endif %}</button>{% if bundle %}<a class="btn btn-secondary" href="{% url 'platform:bundles' %}">{% translate "Voltar" %}</a>{% endif %}</div></form>
 </section>
 </div>
 {% endblock %}

@@ -164,7 +164,7 @@ def test_pages(world, subtests):
                 "body": "Texto",
                 "audience": "admins",
                 "scope": "list",
-                "organizations": "announce-a",
+                "organizations": str(a.pk),
                 "action": "review",
             },
         )
@@ -194,7 +194,15 @@ def test_pages(world, subtests):
                 "action": "save",
             },
         )
-        assert response.status_code == 400 and "nada" in response.content.decode()
+        html = response.content.decode()
+        assert response.status_code == 400 and 'id="id_organizations_error"' in html and 'value="Outro"' in html
+    with subtests.test("only some organizations, but none chosen"):
+        response = post(
+            client,
+            reverse("platform:announcement-create"),
+            {"title": "Vazio", "audience": "admins", "scope": "list", "action": "save"},
+        )
+        assert response.status_code == 400 and 'id="id_organizations_error"' in response.content.decode()
     with subtests.test("a limited role or a member is refused"):
         other = login(member("announce-other@example.test").email)
         assert other.get(reverse("platform:announcements")).status_code == 403

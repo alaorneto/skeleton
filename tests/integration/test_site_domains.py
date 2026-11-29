@@ -223,8 +223,11 @@ def test_platform_lists_and_revokes(scenario):
     page = client.get(reverse("platform:domains")).content.decode()
     assert "dispute.cliente.test" in page
     url = reverse("platform:site-domain-revoke", args=[claim.pk])
+    confirm = client.get(url)  # Revoking cannot be undone here: the button leads to the confirmation.
+    assert confirm.status_code == 200 and "dispute.cliente.test" in confirm.content.decode()
     token = client.cookies["csrftoken"].value
     assert client.post(url, {"revision": claim.revision, "csrfmiddlewaretoken": token}).status_code == 302
+    assert client.get(url).status_code == 404
     assert claims() == {}
     assert rows(scenario)[0].status == "verified"  # The organization's row is untouched.
 
@@ -283,6 +286,25 @@ def test_email_domain_admission_is_a_different_proof(scenario):
     record = add(scenario, "mixed.cliente.test")
     dns.records[CHALLENGE_PREFIX + record.domain] = [record.challenge]
     assert verify(scenario, record, dns).status == "pending"
+
+
+def test_removing_a_custom_domain_is_confirmed_and_b_answers_404(scenario):
+    """Removing drops the claim and its proof (#955): a confirmation page, found by the tenant lookup."""
+    mine = add(scenario, "confirma.cliente.test")
+    theirs = add(scenario, "outra.cliente.test", scenario.b)
+    client = support.login(scenario.admin_a, password=FIXTURE_PASSWORD)
+    action = reverse("web:site-domain-action", args=[scenario.a.pk, mine.pk])
+    listing = client.get(reverse("web:site-domains", args=[scenario.a.pk])).content.decode()
+    assert f'href="{action}?action=revoke"' in listing
+    page = client.get(action + "?action=revoke")
+    assert page.status_code == 200 and "Remover domínio" in page.content.decode()
+    assert dict(page.context["hidden"]) == {"action": "revoke", "revision": mine.revision}
+    foreign = reverse("web:site-domain-action", args=[scenario.a.pk, theirs.pk])
+    assert client.get(foreign + "?action=revoke").status_code == 404
+    token = client.cookies["csrftoken"].value
+    done = client.post(action, {"action": "revoke", "revision": mine.revision, "csrfmiddlewaretoken": token})
+    assert done.status_code == 302 and rows(scenario) == []
+    assert len(rows(scenario, scenario.b)) == 1
 
 
 def test_concurrent_site_domain_claim_returns_domain_unavailable_without_500(scenario):

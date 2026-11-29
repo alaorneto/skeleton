@@ -8,7 +8,7 @@ from django.db import IntegrityError, transaction
 from django.http import Http404
 from django.shortcuts import redirect, render
 from django.urls import reverse
-from django.utils.translation import gettext
+from django.utils.translation import gettext, gettext_lazy
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
@@ -590,6 +590,7 @@ def access_list(request, organization_id, resource):
             "organization_id": organization_id,
             "resource": resource,
             "is_link": resource in LINKS,
+            "create_label": ACCESS_FORM_TEXTS[resource][0],
             "meter": member_limit_meter(organization_id) if resource in ("memberships", "invitations") else None,
         },
     )
@@ -633,12 +634,43 @@ def access_edit(request, organization_id, resource, sysid=None):
                 status = form_error(form, exc)
         else:
             status = 400
+    title, submit_label = _access_form_texts(resource, editing=item is not None)
     return render(
         request,
         "skeleton/web/form.html",
-        {"title": gettext("Editar") if item else gettext("Criar"), "form": form, "organization_id": organization_id},
+        {
+            "title": title,
+            "submit_label": submit_label,
+            "form": form,
+            "organization_id": organization_id,
+            "cancel_url": reverse("web:access-list", kwargs={"organization_id": organization_id, "resource": resource}),
+        },
         status=status,
     )
+
+
+# Title and button of each access form (#957): the object is named, and the button says what it does.
+ACCESS_FORM_TEXTS = {
+    "memberships": (gettext_lazy("Adicionar pessoa"), gettext_lazy("Adicionar pessoa")),
+    "roles": (gettext_lazy("Novo papel"), gettext_lazy("Criar papel")),
+    "groups": (gettext_lazy("Novo grupo"), gettext_lazy("Criar grupo")),
+    "invitations": (gettext_lazy("Convidar pessoa"), gettext_lazy("Enviar convite")),
+    "member-roles": (gettext_lazy("Atribuir papel a uma pessoa"), gettext_lazy("Atribuir papel")),
+    "group-members": (gettext_lazy("Adicionar pessoa a um grupo"), gettext_lazy("Adicionar ao grupo")),
+    "group-roles": (gettext_lazy("Atribuir papel a um grupo"), gettext_lazy("Atribuir papel")),
+    "table-permissions": (gettext_lazy("Nova permissão de tabela"), gettext_lazy("Conceder permissão")),
+    "record-grants": (gettext_lazy("Nova concessão de registro"), gettext_lazy("Conceder acesso")),
+}
+ACCESS_EDIT_TEXTS = {
+    "memberships": (gettext_lazy("Editar vínculo"), gettext_lazy("Salvar vínculo")),
+    "roles": (gettext_lazy("Editar papel"), gettext_lazy("Salvar papel")),
+    "groups": (gettext_lazy("Editar grupo"), gettext_lazy("Salvar grupo")),
+}
+
+
+def _access_form_texts(resource, *, editing):
+    texts = ACCESS_EDIT_TEXTS if editing else ACCESS_FORM_TEXTS
+    return texts.get(resource, (gettext_lazy("Editar"), gettext_lazy("Salvar alterações")))
 
 
 @tenant_page(capability=access_capability)
@@ -987,24 +1019,30 @@ def record_edit(request, organization_id, table_key, sysid=None, operation="edit
             status = 400
     cancel_kwargs = {"organization_id": organization_id, "table_key": table_key}
     cancel_route = "web:deleted-records" if operation == "restore" else "web:records"
+    readable = False
     if item is not None and operation != "restore":
         try:
             require_record_action(item, user=request.user, action="read")
         except PermissionDenied:
             pass
         else:
+            readable = True
             cancel_route = "web:record"
             cancel_kwargs["sysid"] = item.pk
+    table_label = spec.label or spec.model._meta.verbose_name_plural
+    # The record is named only to who may read it (a delete-only grant sees no title).
+    record_label = f"“{safe_record_label(item, spec)}”" if readable else gettext("O registro")
     return render(
         request,
         "skeleton/web/form.html",
         {
             "title": {
-                "edit": gettext("Editar") if item else gettext("Criar"),
-                "delete": gettext("Remover"),
-                "restore": gettext("Restaurar"),
+                "edit": gettext("Editar registro") if item else gettext("Novo registro"),
+                "delete": gettext("Remover registro"),
+                "restore": gettext("Restaurar registro"),
                 "access": gettext("Gerenciar acesso"),
             }[operation],
+            "description": table_label,
             "form": form,
             "organization_id": organization_id,
             "table_key": table_key,
@@ -1012,20 +1050,20 @@ def record_edit(request, organization_id, table_key, sysid=None, operation="edit
             "record": {"sysid": item.sysid} if item else None,
             "operation": operation,
             "submit_label": {
-                "edit": gettext("Salvar"),
-                "delete": gettext("Remover"),
-                "restore": gettext("Restaurar"),
+                "edit": gettext("Salvar alterações") if item else gettext("Criar registro"),
+                "delete": gettext("Remover registro"),
+                "restore": gettext("Restaurar registro"),
                 "access": gettext("Salvar acesso"),
             }[operation],
-            "confirmation": (
-                gettext("Confirmar %(value1)s do registro %(pk)s.")
-                % {
-                    "value1": gettext("remoção lógica") if operation == "delete" else gettext("restauração"),
-                    "pk": item.pk,
-                }
-                if operation in {"delete", "restore"}
-                else None
-            ),
+            "confirmation": {
+                "delete": gettext(
+                    "%(record)s sai das listas de %(table)s. Quem pode restaurar registros desta tabela "
+                    "consegue trazê-lo de volta, com os mesmos dados, na lista de removidos."
+                ),
+                "restore": gettext("%(record)s volta às listas de %(table)s, com os mesmos dados de antes."),
+            }.get(operation, "")
+            % {"record": record_label, "table": table_label}
+            or None,
             "breadcrumbs": record_breadcrumbs(spec, organization_id),
             **form_sections(form, spec, instance=item, user=request.user, operation=operation),
         },

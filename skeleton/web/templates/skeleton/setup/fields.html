@@ -1,0 +1,14 @@
+{% load i18n %}{% comment %}Os campos de uma etapa do setup (#956): cada grupo de `sections` é um fieldset com legenda e
+grade de 12 colunas; o grupo da URL completa fica em "Avançado" (aberto quando tem erro). Um grupo que só
+vale para uma escolha (show_when) some inteiro com a legenda; sem JavaScript ele fica à vista e o servidor
+decide o que vale. data-files-section mantém o CSS da escolha dos anexos (.setup-files, #729).{% endcomment %}{{ form.non_field_errors }}{% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}
+{% for group in form.setup_groups %}{% if group.advanced %}<fieldset class="form-section{% if group.show_when %} form-field{% endif %}"{% if group.show_when %} data-show-when="{{ group.show_when }}"{% endif %}>
+<details class="rounded-base border border-default p-4"{% if group.open %} open{% endif %}>
+<summary class="cursor-pointer text-sm font-medium text-heading">{% translate "Avançado: informar a URL completa" %}</summary>
+<div class="form-stack form-grid mt-4">{% for item in group.fields %}{% include "skeleton/web/components/form-field.html" with field=item.bound span=item.span %}{% endfor %}</div>
+</details>
+</fieldset>
+{% else %}<fieldset class="form-section{% if group.show_when %} form-field{% endif %}"{% if group.show_when %} data-show-when="{{ group.show_when }}"{% endif %}{% if group.files_section %} data-files-section="{{ group.files_section }}"{% endif %}>{% if group.title %}<legend>{{ group.title }}</legend>{% endif %}
+<div class="form-stack form-grid">{% for item in group.fields %}{% include "skeleton/web/components/form-field.html" with field=item.bound span=item.span %}{% endfor %}</div>
+</fieldset>
+{% endif %}{% endfor %}

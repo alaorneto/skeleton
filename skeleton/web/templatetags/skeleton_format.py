@@ -382,17 +382,16 @@ def _required(field) -> bool:
 
 @register.filter
 def is_required(bound_field) -> bool:
-    """``{% if field|is_required %}``: the * mark of components/form-field.html."""
+    """``{% if not field|is_required %}``: fields that are not required get "(opcional)" (#944)."""
     return _required(getattr(bound_field, "field", None))
 
 
 @register.filter
-def any_required(form) -> bool:
-    """Whether a form shows "Campos com * são obrigatórios." above its fields."""
-    fields = getattr(form, "visible_fields", lambda: [])()
-    return any(
-        _required(bound.field) and getattr(bound.field.widget, "input_type", "") != "checkbox" for bound in fields
-    )
+def form_layout(form):
+    """``{% for group in form|form_layout %}``: the groups and grid widths of a plain form (#951)."""
+    from skeleton.web.form_layout import form_layout as layout
+
+    return layout(form)
 
 
 @register.filter

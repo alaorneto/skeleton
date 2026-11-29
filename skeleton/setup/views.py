@@ -993,12 +993,65 @@ def admin(request):
     return _step(request, "admin", form, status=400 if request.method == "POST" else 200)
 
 
+def _review(email_skipped: bool) -> list[dict]:
+    """What each step saved, for the review before finishing (#956): never a secret.
+
+    The values come from ``_initial``, the same reading that fills the forms again, which leaves
+    every password out; the database step shows the address and the role, the schema and the
+    administrator steps only that they are done.
+    """
+    instance, database, email, storage = (_initial(name) for name in ("instance", "database", "email", "storage"))
+    yes, no = gettext("Sim"), gettext("Não")
+    items = {
+        "instance": [
+            (gettext("Endereços aceitos"), instance.get("allowed_hosts")),
+            (gettext("Endereço público"), instance.get("public_url")),
+            (gettext("Proxy reverso na frente"), yes if instance.get("trust_proxy") else no),
+            (gettext("Fuso horário padrão"), instance.get("default_timezone")),
+        ],
+        "database": [
+            (
+                gettext("Servidor"),
+                f"{database['db_host']}:{database.get('db_port') or ''}" if database.get("db_host") else "",
+            ),
+            (gettext("Banco"), database.get("db_name")),
+            (gettext("Role de aplicação"), database.get("db_user")),
+        ],
+        "schema": [(gettext("Tabelas"), gettext("Criadas e conferidas"))],
+        "email": (
+            [(gettext("Envio"), gettext("Configurar depois"))]
+            if email_skipped
+            else [
+                (gettext("Servidor SMTP"), email.get("smtp_host")),
+                (gettext("Usuário"), email.get("smtp_user")),
+                (gettext("Remetente padrão"), email.get("default_from_email")),
+            ]
+        ),
+        "storage": [
+            (gettext("Cache"), storage.get("cache_location") or gettext("Em memória, em cada processo")),
+            (gettext("Prefixo das chaves"), storage.get("cache_key_prefix")),
+            (
+                gettext("Anexos"),
+                storage.get("files_s3_bucket") if storage.get("files_backend") == "s3" else storage.get("files_root"),
+            ),
+        ],
+        "admin": [(gettext("Administrador e organização"), gettext("Criados"))],
+    }
+    return [{"name": step.name, "label": step.label, "items": items.get(step.name, [])} for step in STEPS]
+
+
 @setup_page
 @require_http_methods(["GET", "POST"])
 def finish(request):
     pending = [step for step in _progress() if not step.done]
     email_skipped = _state().get("step:email") == SKIPPED
-    context = {"title": gettext("Concluir"), "pending": pending, "finishing": True, "email_skipped": email_skipped}
+    context = {
+        "title": gettext("Concluir"),
+        "pending": pending,
+        "finishing": True,
+        "email_skipped": email_skipped,
+        "review": [] if pending else _review(email_skipped),
+    }
     if request.method == "POST" and not pending:
         from . import preflight
 

@@ -66,19 +66,22 @@ def test_catalog_products_prices_and_vouchers(platform):
             "currency": "BRL",
             "amount": "49.90",
             "interval": "month",
+            "interval_count": "1",
+            "trial_days": "0",
+            "storage_overage": "block",
             "included_storage_gb": "1",
-            "limits": '{"members": 5}',
+            "limit-members": "5",
         },
     )
     assert created.status_code == 302
     price = Price.objects.get(product=product)
     assert (price.unit_amount, price.included_storage_bytes, price.limits) == (4990, 1024**3, {"members": 5})
-    assert (
-        post(
-            client, "platform:billing-price", {"product": product.pk, "currency": "BRL", "amount": "1.999"}
-        ).status_code
-        == 400
+    refused = post(
+        client,
+        "platform:billing-price",
+        {"product": product.pk, "currency": "BRL", "amount": "1,999", "interval_count": "1", "trial_days": "0"},
     )
+    assert refused.status_code == 400 and 'value="1,999"' in refused.content.decode()
     flags = post(
         client,
         "platform:billing-price-flags",
@@ -92,11 +95,47 @@ def test_catalog_products_prices_and_vouchers(platform):
         post(
             client,
             "platform:billing-voucher",
-            {"code": "promo25", "kind": "percent", "value": "25", "duration": "once"},
+            {"code": "promo25", "kind": "percent", "percent": "25", "duration": "once"},
         ).status_code
         == 302
     )
     assert Voucher.objects.get(code="PROMO25").value == 2500
+
+
+def test_invalid_catalog_input_comes_back_on_its_field_never_500(platform):
+    """#947 (B3, B6): a bad percent or date was a 500; a refusal lost what was typed."""
+    from skeleton.billing.models import Product, Voucher
+
+    _, _, client = platform
+    voucher = {"code": "promo", "kind": "percent", "percent": "abc", "duration": "once", "valid_until": "2026-02-31"}
+    refused = post(client, "platform:billing-voucher", voucher)
+    html = refused.content.decode()
+    assert refused.status_code == 400 and not Voucher.objects.filter(code="PROMO").exists()
+    assert 'value="promo"' in html and 'value="abc"' in html and 'id="voucher_percent_error"' in html
+    assert 'id="voucher_valid_until_error"' in html and '<details class="create-panel mt-4" open>' in html
+    fixed = post(
+        client, "platform:billing-voucher", {"code": "dez", "kind": "fixed", "amount": "10,00", "duration": "once"}
+    )
+    assert fixed.status_code == 400 and 'id="voucher_currency_error"' in fixed.content.decode()
+    cycles = post(client, "platform:billing-voucher", {"code": "free", "kind": "free_cycles", "duration": "once"})
+    assert cycles.status_code == 400 and 'id="voucher_duration_error"' in cycles.content.decode()
+    assert (
+        post(
+            client,
+            "platform:billing-voucher",
+            {"code": "dez", "kind": "fixed", "amount": "10,50", "currency": "brl", "duration": "once"},
+        ).status_code
+        == 302
+    )
+    assert (Voucher.objects.get(code="DEZ").value, Voucher.objects.get(code="DEZ").currency) == (1050, "BRL")
+    product = {"code": "pro", "kind": "base_plan", "name": "Pro"}
+    assert post(client, "platform:billing-product", product).status_code == 302
+    repeated = post(client, "platform:billing-product", {**product, "name": "Outro Pro"})
+    html = repeated.content.decode()
+    assert repeated.status_code == 400 and 'value="Outro Pro"' in html and 'id="product_code_error"' in html
+    assert "code: " not in html and Product.objects.filter(code="pro").count() == 1
+    app = post(client, "platform:billing-product", {"code": "addon", "kind": "app", "name": "Addon"})
+    assert app.status_code == 400 and 'id="product_app_label_error"' in app.content.decode()
 
 
 def test_provider_secrets_are_never_shown_and_an_empty_secret_keeps_them(platform):
@@ -119,6 +158,14 @@ def test_provider_secrets_are_never_shown_and_an_empty_secret_keeps_them(platfor
         )
         assert created.status_code == 302
         account = ProviderAccount.objects.get(label="Fake 2")
+        missing = post(
+            client,
+            "platform:billing-provider-create",
+            {"provider": "fake", "label": "Fake 3", "mode": "test", "api_key": "sk_typed", "currencies": "BRL, XX"},
+        )
+        html = missing.content.decode()
+        assert missing.status_code == 400 and 'value="Fake 3"' in html and "sk_typed" not in html
+        assert 'id="provider_new_webhook_secret_error"' in html and 'id="provider_new_currencies_error"' in html
         page = client.get(reverse("platform:billing")).content.decode()
         assert "sk_secret_new" not in page and "whsec_secret_new" not in page
         assert f"/billing/webhooks/fake/{account.pk}/" in page
@@ -191,6 +238,15 @@ def test_void_extend_and_courtesy(platform):
     )
     assert voided.status_code == 302
     until = (datetime.now(UTC) + timedelta(days=10)).date().isoformat()
+    bad_date = post(
+        client,
+        "platform:organization-billing-action",
+        {"until": "2026-02-31", "reason": "Negociação"},
+        sysid=scenario.a.pk,
+        action="extend",
+    )
+    html = bad_date.content.decode()
+    assert bad_date.status_code == 400 and 'id="extend_until_error"' in html and 'value="Negociação"' in html
     assert (
         post(
             client,
