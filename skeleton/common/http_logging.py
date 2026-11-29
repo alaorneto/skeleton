@@ -4,6 +4,8 @@ from contextvars import ContextVar
 from uuid import uuid4
 
 from .logging import security_event
+from .request_timing import timed_request
+from .routes import route_label
 
 # The correlation id of the request or job execution running in this thread. Tracing (#176)
 # and Sentry (#177) read it; it is never accepted from a client header.
@@ -47,8 +49,9 @@ class RequestCompletionMiddleware:
 
     def __call__(self, request):
         request.request_id = uuid4()
-        with bound_request_id(request.request_id):
+        with bound_request_id(request.request_id), timed_request() as timing:
             response = self.get_response(request)
+            stages = timing.stages()
         response["X-Request-ID"] = str(request.request_id)
         failed_delivery = bool(getattr(request, "_skeleton_mail_failures", 0))
         if failed_delivery:
@@ -61,5 +64,9 @@ class RequestCompletionMiddleware:
             source="http",
             context_snapshot=getattr(request, "_skeleton_log_context", None),
             reason_code="email_delivery_failed" if failed_delivery else None,
+            route=route_label(request),
+            duration_ms=round(stages["total"]),
+            db_queries=timing.db_queries,
+            db_ms=round(stages["db"]),
         )
         return response

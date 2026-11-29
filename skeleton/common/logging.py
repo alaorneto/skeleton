@@ -54,7 +54,8 @@ def safe_fields(fields):
                 continue
         if key == "error_class" and (not isinstance(value, str) or not value.isidentifier()):
             continue
-        allowed[key] = value[:128] if isinstance(value, str) else value
+        limit = 200 if key == "route" else 128  # A route pattern is as long as the metrics label (#1014).
+        allowed[key] = value[:limit] if isinstance(value, str) else value
     return allowed
 
 
@@ -72,6 +73,11 @@ class SecurityJSONFormatter(logging.Formatter):
             "error_class",
             "outcome",
             "target_sysid",
+            # http.request (#1014): the resolved route pattern and how long the request and its SQL took.
+            "route",
+            "duration_ms",
+            "db_queries",
+            "db_ms",
         }
     )
 
