@@ -48,7 +48,7 @@ Instalar um pacote nunca o ativa automaticamente. Temas de pacote são somente l
 
 ## Leitura a cada requisição e cache
 
-`skeleton.appearance.snapshot.current_appearance()` devolve um snapshot `Appearance` imutável (nome, rodapé, versões das imagens, CSS do tema com e sem o CSS livre, versões desses CSS e cor). Ele consulta o banco no máximo a cada 5 segundos por processo; se a consulta falhar, mantém o último valor bom por 5 minutos antes de voltar à aparência do núcleo.
+`skeleton.appearance.snapshot.current_appearance()` devolve um snapshot `Appearance` imutável (nome, rodapé, versões das imagens, CSS do tema com e sem o CSS livre, versões desses CSS e cor). Ele consulta o banco no máximo a cada 5 segundos por processo; se a consulta falhar, mantém o último valor bom por 5 minutos antes de voltar à aparência do núcleo. O mecanismo é o `ProcessCache` de `skeleton/common/process_cache.py`, o mesmo da página inicial pública e dos hosts dos domínios próprios ([sites de organização](organization-sites.md)).
 
 Toda escrita chama `reset_appearance_cache()` após o commit, fazendo o processo que gravou refletir a mudança na hora e os demais em até 5 segundos. `cached_appearance()` nunca toca no banco e é o caminho usado pelas páginas de erro (permitindo renderizar um 500 mesmo com o banco indisponível). Na suíte de testes, um fixture `autouse` fixa a aparência padrão (`pin_appearance`) para não alterar orçamentos de consultas; testes que exercitam este subsistema solicitam `live_appearance`.
 

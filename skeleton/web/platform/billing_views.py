@@ -26,7 +26,7 @@ from skeleton.accounts.reauthentication import recent_authentication_required
 from skeleton.billing import platform as operations
 from skeleton.common import money
 from skeleton.common.exceptions import ConcurrentUpdate
-from skeleton.web.confirm import PLATFORM_TEMPLATE, Confirmation, confirmation_step
+from skeleton.web.confirm import PLATFORM_TEMPLATE, Confirmation, confirmation_page, confirmation_step
 from skeleton.web.forms import validation_messages
 
 from .billing_forms import (
@@ -358,7 +358,14 @@ def organization_billing_action(request, sysid, action):
                 else:
                     operations.void(request.user, organization.pk, _invoice_id(data), reason=reason)
         except ValidationError as error:
-            return _organization_page(request, organization, status=400, error=" ".join(validation_messages(error)))
+            # Back to the confirmation with what was typed: the reason is never lost (#966).
+            return confirmation_page(
+                request,
+                _describe_invoice_action(request, sysid, action),
+                status=400,
+                error=" ".join(validation_messages(error)),
+                reason=reason,
+            )
         messages.success(request, gettext("Cobrança da organização atualizada."))
         return redirect("platform:organization-billing", sysid=organization.pk)
     prices = _active_prices()

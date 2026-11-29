@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import logging
 import secrets
-import time
 from typing import Any
 from uuid import UUID
 
@@ -23,6 +22,7 @@ from django.utils import timezone
 from django.utils.translation import gettext
 
 from skeleton.common.exceptions import ConcurrentUpdate
+from skeleton.common.process_cache import ProcessCache
 
 from .domains import MAX_FAILURES, DomainUnavailable, RecheckReport, Resolver, _check, normalize_domain
 
@@ -245,12 +245,19 @@ def recheck_site_domains(*, resolver: Resolver | None = None, report: RecheckRep
 
 # --------------------------------------------------------------------------- hosts (#489)
 
-_CACHE: dict[str, Any] = {"value": None, "at": 0.0, "good": None, "good_at": 0.0}
+# Fails closed with no custom host at all; only the event name is logged, never a host.
+_CACHE: ProcessCache[dict[str, UUID]] = ProcessCache(
+    ttl=CUSTOM_HOSTS_TTL_S,
+    stale=CUSTOM_HOSTS_STALE_S,
+    fallback={},
+    logger=logger,
+    event="site.custom_hosts_unavailable",
+)
 
 
 def reset_custom_hosts_cache() -> None:
     """Forget the cached custom hosts (tests, and right after a claim changes in this process)."""
-    _CACHE.update(value=None, at=0.0, good=None, good_at=0.0)
+    _CACHE.reset()
 
 
 def custom_hosts() -> dict[str, UUID]:
@@ -264,24 +271,15 @@ def custom_hosts() -> dict[str, UUID]:
 
     if not custom_domains_enabled() or not apps.ready:
         return {}
-    now = time.monotonic()
-    if _CACHE["value"] is not None and now - _CACHE["at"] < CUSTOM_HOSTS_TTL_S:
-        return _CACHE["value"]
-    from django.db import DatabaseError
+    return dict(_CACHE.get(_load_custom_hosts))
 
-    try:
-        rows = (
-            _models()
-            .SiteDomainClaim.objects.filter(
-                claiming_organization__is_active=True, claiming_organization__deleted_at__isnull=True
-            )
-            .values_list("domain", "claiming_organization_id")
+
+def _load_custom_hosts() -> dict[str, UUID]:
+    rows = (
+        _models()
+        .SiteDomainClaim.objects.filter(
+            claiming_organization__is_active=True, claiming_organization__deleted_at__isnull=True
         )
-        value = {domain: organization_id for domain, organization_id in rows}
-    except DatabaseError:
-        logger.warning("site.custom_hosts_unavailable")  # Never the host: no domain in logs.
-        if _CACHE["good"] is not None and now - _CACHE["good_at"] < CUSTOM_HOSTS_STALE_S:
-            return _CACHE["good"]
-        return {}
-    _CACHE.update(value=value, at=now, good=value, good_at=now)
-    return value
+        .values_list("domain", "claiming_organization_id")
+    )
+    return {domain: organization_id for domain, organization_id in rows}

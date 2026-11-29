@@ -293,3 +293,21 @@ def test_the_billing_platform_role_runs_the_catalog_but_not_accounts(platform):
     assert created.status_code == 302
     assert client.get(reverse("platform:organization-billing", kwargs={"sysid": scenario.a.pk})).status_code == 403
     assert client.get(reverse("platform:users")).status_code == 403
+
+
+def test_a_refused_invoice_action_comes_back_to_the_confirmation_with_the_reason(platform):
+    """The service refuses: the confirmation shows again with the error and what was typed (#966)."""
+    scenario, _, client = platform
+    _, invoice = _subscribed(scenario)
+    for action, reason in (("paid", "Transferência 123"), ("void", "Anular <depois> & pago")):
+        response = post(
+            client,
+            "platform:organization-billing-action",
+            {"invoice": invoice.pk, "reason": reason},
+            sysid=scenario.a.pk,
+            action=action,
+        )
+    html = response.content.decode()
+    assert response.status_code == 400  # A paid invoice cannot be voided.
+    assert "Anular &lt;depois&gt; &amp; pago</textarea>" in html and "<depois>" not in html
+    assert 'class="error-summary' in html and 'name="invoice"' in html

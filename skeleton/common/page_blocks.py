@@ -21,6 +21,8 @@ from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator, validate_email
 from django.utils.translation import gettext, gettext_lazy
 
+from .links import is_allowed_link
+
 __all__ = [
     "BLOCK_LABELS",
     "BLOCK_TYPES",
@@ -226,15 +228,14 @@ def _url(errors: _Errors, key: str, value: Any) -> str:
         errors.add(key, gettext("Use até %(limit)d caracteres.") % {"limit": MAX_URL})
         return value
     invalid = gettext("Use um endereço https:// ou um caminho deste site começando com /.")
-    if _CONTROL.search(value) or "\\" in value or any(char.isspace() for char in value):
+    # The link rule of the Markdown dialect (#979), plus what a page of blocks refuses on top of
+    # it: whitespace, C1 control characters and a double slash anywhere in a local path.
+    if not is_allowed_link(value) or _CONTROL.search(value) or any(char.isspace() for char in value):
         errors.add(key, invalid)
         return value
     if value.startswith("/"):
-        if "//" in value:  # "//host" is another site; no double slash anywhere in a local path.
+        if "//" in value:
             errors.add(key, invalid)
-        return value
-    if not value.lower().startswith("https://"):
-        errors.add(key, invalid)
         return value
     try:
         _HTTPS(value)

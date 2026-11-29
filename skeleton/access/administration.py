@@ -94,37 +94,30 @@ def organization_overview(*, actor, organization, using="default"):
             active_members=Membership.objects.using(using).filter(is_active=True).count(),
             administrators=administrators,
             administrators_version=version,
-            applications=_applications(organization.pk, using),
+            applications=_applications(),
         )
 
 
-def _applications(organization_id, using):
-    """Availability and activation of every installed app in the current (inspected) tenant.
+def _applications():
+    """Availability, activation and effectiveness of every installed app in the inspected tenant.
 
-    First-party libraries (#792) are left out: they follow the apps that use them.
+    The same states as the rest of the core (``application_states``): an app whose stored
+    configuration no longer fits its manifest is not effective here either (#980). First-party
+    libraries (#792) are left out: they follow the apps that use them.
     """
-    from skeleton.system.app_registry import all_apps, effective_map
-    from skeleton.system.availability import availability_map
-    from skeleton.system.models import AppInstallation
+    from skeleton.system.applications import application_states
 
-    manifests = sorted((item for item in all_apps() if not item.library), key=lambda manifest: manifest.label)
-    labels = [manifest.app_label for manifest in manifests]
-    if not labels:
-        return ()
-    available = availability_map(labels, organization_id=organization_id)
-    enabled = dict(
-        AppInstallation.objects.using(using).filter(app_label__in=labels).values_list("app_label", "enabled")
-    )
-    effective = effective_map({label: available[label] and enabled.get(label, False) for label in labels})
+    states = application_states()
     return tuple(
         ApplicationSummary(
-            app_label=manifest.app_label,
-            label=manifest.label,
-            available=available[manifest.app_label],
-            enabled=enabled.get(manifest.app_label, False),
-            effective=effective[manifest.app_label],
+            app_label=state["app_label"],
+            label=state["label"],
+            available=state["available"],
+            enabled=state["enabled"],
+            effective=state["effective"],
         )
-        for manifest in manifests
+        for state in sorted(states.values(), key=lambda item: item["label"])
+        if not state["library"]
     )
 
 

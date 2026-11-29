@@ -13,8 +13,9 @@ from collections.abc import Iterable, Sequence
 from typing import Any
 
 from django import forms
+from django.utils.translation import gettext_lazy as _
 
-__all__ = ["form_layout", "natural_form_span", "natural_model_span", "pack_spans"]
+__all__ = ["form_layout", "natural_form_span", "natural_model_span", "pack_spans", "value_layout"]
 
 FULL = 12
 
@@ -183,4 +184,88 @@ def form_layout(form: forms.BaseForm) -> list[dict[str, Any]]:
         spans = pack_spans(items)
         fields = [{"bound": visible[name], "span": span} for (name, _), span in zip(group["names"], spans, strict=True)]
         result.append({"title": group["title"], "fields": fields, "show_when": group["show_when"]})
+    return result
+
+
+EMPTY = "—"
+
+
+def _shown(rule: str | None, form: forms.BaseForm) -> bool:
+    """Whether a ``show_when`` rule (``controller=value|value``) holds for the form's current values."""
+    if not rule:
+        return True
+    controller, _, accepted = rule.partition("=")
+    if controller not in form.fields:
+        return True
+    current = form[controller].value()
+    current = current if isinstance(current, list | tuple) else [current]
+    return any(str(item) in accepted.split("|") for item in current)
+
+
+def _choice_labels(field: forms.Field) -> dict[str, Any]:
+    labels: dict[str, Any] = {}
+    for value, label in getattr(field, "choices", ()) or ():
+        if isinstance(label, list | tuple):  # An optgroup: (group, ((value, label), ...)).
+            labels.update({str(inner): text for inner, text in label})
+        else:
+            labels[str(value)] = label
+    return labels
+
+
+def _model_choice_label(field: forms.ModelChoiceField, value: Any) -> Any:
+    """The label of the chosen rows, looked up only among the rows the form offers."""
+    from django.core.exceptions import ValidationError
+
+    if value in (None, "", [], ()):
+        return None
+    many = isinstance(value, list | tuple)
+    try:
+        rows = list(field.queryset.filter(pk__in=list(value) if many else [value]))
+    except (TypeError, ValueError, ValidationError):
+        return None
+    return ", ".join(str(field.label_from_instance(row)) for row in rows) or None
+
+
+def _derived_value(bound: forms.BoundField) -> Any:
+    """What a bound field shows when the page passes no formatted value: choices by their label."""
+    field = bound.field
+    if getattr(field.widget, "input_type", "") == "password":
+        return None  # A secret is never shown back (#952), not even masked.
+    value = bound.value()
+    if isinstance(field, forms.BooleanField):
+        return _("Sim") if value else _("Não")
+    if isinstance(field, forms.ModelChoiceField):
+        return _model_choice_label(field, value)
+    if getattr(field, "choices", None) is not None:
+        labels = _choice_labels(field)
+        if isinstance(value, list | tuple):
+            return ", ".join(str(labels.get(str(item), item)) for item in value) or None
+        return labels.get(str(value), value) if value not in (None, "") else None
+    return value
+
+
+def value_layout(form: forms.BaseForm, values: Any = None) -> list[dict[str, Any]]:
+    """The groups of ``form_layout`` read instead of edited (#963): same titles, fields and widths.
+
+    ``values`` maps a field name to the value already formatted by the page (``moment``, money,
+    a person's name...); a field it does not list shows its bound value, with choices by their
+    label, and a password field shows nothing. An empty value reads "—". A group or a field with
+    ``show_when`` appears only while its rule holds, as in the edit.
+    """
+    values = values if isinstance(values, dict) else {}
+    result = []
+    for group in form_layout(form):
+        if not _shown(group.get("show_when"), form):
+            continue
+        fields = []
+        for item in group["fields"]:
+            bound = item["bound"]
+            if not _shown(bound.field.widget.attrs.get("data-show-when"), form):
+                continue
+            value = values[bound.name] if bound.name in values else _derived_value(bound)
+            if value is None or value == "" or value == [] or value == ():
+                value = EMPTY
+            fields.append({"name": bound.name, "label": bound.label, "value": value, "span": item["span"]})
+        if fields:
+            result.append({"title": group["title"], "fields": fields})
     return result

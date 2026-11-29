@@ -186,3 +186,35 @@ def test_organization_page_assigns_and_withdraws(setup, settings):
     other = login(admin_b)
     assert post("platform:organization-app-assign", who=other).status_code in (403, 404)
     assert states(org_a)[NOTES] == (False, False)
+
+
+def test_inspection_shows_an_app_with_invalid_configuration_as_not_effective(setup, monkeypatch):
+    """The organization inspection uses the core's effectiveness, configuration included (#980)."""
+    from skeleton.access.administration import organization_overview
+    from skeleton.system.app_registry import ConfigField
+    from skeleton.system.models import AppInstallation
+
+    platform, org_a, _, _ = setup
+    offer(platform, BASE)
+    offer(platform, NOTES)
+    as_platform(platform, lambda: assign_app(NOTES, user=platform, organization_id=org_a.pk))
+
+    def inspected():
+        overview = as_platform(platform, lambda: organization_overview(actor=platform, organization=org_a))
+        return {app.app_label: (app.available, app.enabled, app.effective) for app in overview.applications}
+
+    assert inspected()[NOTES] == (True, True, True)
+    notes = app_registry.get_app(NOTES)
+    with monkeypatch.context() as old_release:
+        # A field of an older release, stored and then dropped from the manifest (#251).
+        old_release.setitem(
+            app_registry._manifests,
+            NOTES,
+            replace(notes, configuration_fields=(*notes.configuration_fields, ConfigField("removed_field", str, ""))),
+        )
+        with system_context(reason="test:inspection-invalid-configuration", organization_id=org_a.pk):
+            record = AppInstallation.objects.get(app_label=NOTES)
+            record.configuration = {"removed_field": "no longer declared"}
+            record.save(update_fields={"configuration"})
+    assert inspected()[NOTES] == (True, True, False)
+    assert inspected()[BASE] == (True, True, True)

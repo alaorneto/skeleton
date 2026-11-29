@@ -41,18 +41,14 @@ def forget_application_states(*, everywhere=False):
 
 
 def _load_states():
-    from skeleton.common.entitlements import entitled_apps
-
-    from .availability import platform_availability_map
+    from .availability import offer_and_availability
     from .models import AppInstallation
 
     manifests = all_apps()
     # A library has no availability nor activation of its own (#792): its state is derived below.
     labels = [manifest.app_label for manifest in manifests if not manifest.library]
-    offered = platform_availability_map(labels)
-    entitled = entitled_apps(current_context().organization_id, [label for label in labels if offered[label]])
     # Effective availability (#395): offered by the platform and, with billing, paid for.
-    available = {label: offered[label] and entitled.get(label, True) for label in labels}
+    offered, available = offer_and_availability(labels)
     records = {record.app_label: record for record in AppInstallation.objects.filter(app_label__in=labels)}
     states = {}
     for manifest in manifests:
@@ -188,19 +184,18 @@ def require_activation_allowed(app_label, *, enabled):
     No actor authorization here: callers authorize first (configure_application) or run as
     infrastructure under system_context (CLI). Reads the organization of the current context.
     """
-    from skeleton.common.entitlements import entitled_apps
     from skeleton.common.exceptions import ApplicationNotEntitled
 
-    from .availability import available_with_dependencies, platform_availability_map
+    from .availability import offer_and_availability
 
     require_not_library(app_label, field="enabled")
     forget_application_states()
+    available = {}
     if enabled:
-        closure = [app_label, *required_app_labels(app_label)]
-        organization_id = current_context().organization_id
-        offered = platform_availability_map(closure, organization_id=organization_id)
+        # The app and its whole dependency closure; libraries follow the app (#792).
+        offered, available = offer_and_availability([app_label, *required_app_labels(app_label)])
         if all(offered.values()):
-            missing = [label for label, ok in entitled_apps(organization_id, closure).items() if not ok]
+            missing = [label for label, ok in available.items() if not ok]
             if missing:
                 # Offered by the platform but not paid for (#395): the surfaces offer to contract it.
                 names = ", ".join(get_app(label).label for label in missing)
@@ -212,7 +207,7 @@ def require_activation_allowed(app_label, *, enabled):
                         )
                     }
                 )
-    if enabled and not available_with_dependencies(app_label):
+    if enabled and not all(available.values()):
         # Disabling stays allowed so an organization can close an app the platform withdrew.
         raise ValidationError(
             {
@@ -411,8 +406,6 @@ def configure_application_by_platform(app_label, *, user, organization_id, value
     from skeleton.accounts.platform import require_platform_context
     from skeleton.tenancy.context import system_context
 
-    from .models import AppInstallation
-
     require_platform_context(user)
     manifest = get_app(app_label)
     require_not_library(app_label)
@@ -423,17 +416,35 @@ def configure_application_by_platform(app_label, *, user, organization_id, value
         )
     if type(revision) is not int:
         raise ConcurrentUpdate("Application configuration changed.")
+    with system_context(reason=PLATFORM_FIELDS_REASON, organization_id=organization_id):
+        return merge_configuration_by_infrastructure(app_label, values, revision=revision)
+
+
+def merge_configuration_by_infrastructure(app_label, values, *, revision=None):
+    """Merge ``values`` into the app's stored configuration in the current organization, without an actor.
+
+    Shared by the platform's fields (#702) and the locked settings (#701). The stored
+    configuration is validated as a whole by the manifest; an app never configured gets a
+    disabled ``AppInstallation`` with the defaults and these values. With ``revision``, the
+    row's revision (0 before it exists) must match it under the lock.
+    """
     from skeleton.access.services import organization_lock
 
-    with system_context(reason=PLATFORM_FIELDS_REASON, organization_id=organization_id), organization_lock():
+    from .models import AppInstallation
+
+    manifest = get_app(app_label)
+    with organization_lock():
         record = AppInstallation.objects.select_for_update().filter(app_label=app_label).first()
-        if (record.revision if record else 0) != revision:
+        if revision is not None and (record.revision if record else 0) != revision:
             raise ConcurrentUpdate("Application configuration changed.")
         stored = validate_configuration(manifest, record.configuration if record else {})
         merged = validate_configuration(manifest, {**stored, **values})
         if record is None:
             record = AppInstallation(
-                organization_id=organization_id, app_label=app_label, enabled=False, configuration=merged
+                organization_id=current_context().organization_id,
+                app_label=app_label,
+                enabled=False,
+                configuration=merged,
             )
             record.save()
         elif record.configuration != merged:

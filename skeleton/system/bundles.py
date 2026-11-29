@@ -132,22 +132,6 @@ def _ordered(labels: set[str]) -> list[str]:
     return result
 
 
-def _grant_without_platform(label: str, organization: Any) -> None:
-    """Offer a ``selected`` app to the organization from infrastructure (the signup, #715)."""
-    from .models import AppAvailability, AppOrganizationGrant
-
-    row = AppAvailability.objects.filter(app_label=label).first()
-    if row is None:
-        raise ValidationError({"apps": gettext("Defina a disponibilidade da app %(app)s antes.") % {"app": label}})
-    if row.mode != AppAvailability.Mode.SELECTED:
-        return
-    grant = AppOrganizationGrant.all_objects.filter(availability=row, granted_organization=organization).first()
-    if grant is None:
-        AppOrganizationGrant(availability=row, granted_organization=organization).save()
-    elif grant.deleted_at is not None:
-        grant.restore()
-
-
 def apply_bundle(organization: Any, bundle: Any, *, actor: Any = None, lock_apps: bool = False) -> Any:
     """Activate the bundle's apps, deactivate the previous bundle's others, record the bundle.
 
@@ -164,6 +148,7 @@ def apply_bundle(organization: Any, bundle: Any, *, actor: Any = None, lock_apps
         assign_app,
         unassign_app,
     )
+    from .availability import grant_by_infrastructure
 
     previous = bundle_of(organization.pk)
     keep = set(bundle_apps(bundle))
@@ -179,7 +164,7 @@ def apply_bundle(organization: Any, bundle: Any, *, actor: Any = None, lock_apps
                     unassign_app(label, user=actor, organization_id=organization.pk)
         else:
             for label in _ordered(keep):
-                _grant_without_platform(label, organization)
+                grant_by_infrastructure(label, organization)
             for label in _ordered(keep):
                 _activate_by_infrastructure(label)
             for label in reversed(_ordered(leaving)):

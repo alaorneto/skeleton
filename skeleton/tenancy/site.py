@@ -288,11 +288,11 @@ def is_site_url(url: str, *, organization_id: UUID | None = None) -> bool:
     """
     from django.utils.http import url_has_allowed_host_and_scheme
 
-    if not isinstance(url, str) or not url or "\\" in url or any(ord(char) < 32 or ord(char) == 127 for char in url):
-        return False
-    parts = urlsplit(url)
+    from skeleton.common.links import absolute_url_parts
+
+    parts = absolute_url_parts(url)
     public = _public_parts()
-    if not parts.netloc or "@" in parts.netloc or parts.scheme != public.scheme or not public.scheme:
+    if parts is None or parts.scheme != public.scheme or not public.scheme:
         return False
     try:
         if parts.port != public.port:

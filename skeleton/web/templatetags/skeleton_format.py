@@ -387,11 +387,101 @@ def is_required(bound_field) -> bool:
 
 
 @register.filter
+def summary_item(error):
+    """One item of ``error-summary.html`` (#967): ``{"anchor": ..., "text": ...}``.
+
+    An item is the text alone (no link, as before), a pair ``(anchor, text)`` or a mapping with
+    ``anchor`` and ``text``; an item with an anchor becomes a link to ``#anchor``.
+    """
+    if isinstance(error, dict):
+        return {"anchor": error.get("anchor") or "", "text": error.get("text", "")}
+    if isinstance(error, list | tuple) and len(error) == 2:
+        return {"anchor": error[0] or "", "text": error[1]}
+    return {"anchor": "", "text": error}
+
+
+def _field_anchor(bound_field) -> str:
+    """Where the link of a field error goes: its control, or the first option of a group (#946)."""
+    return bound_field.id_for_label or (f"{bound_field.auto_id}_0" if bound_field.auto_id else "")
+
+
+@register.filter
+def form_error_items(forms):
+    """The items of ``form-errors.html``: one form, or several on the same page (#967).
+
+    ``forms`` is a form, or a list whose items are forms or pairs ``(title, form)``. Errors that
+    are not of a field come first in each form, as text; each field error links to the field and reads
+    "Título · Rótulo: mensagem" (without the title for a single form, as before).
+    """
+    if forms is None or forms == "":
+        return []
+    entries = [forms] if hasattr(forms, "errors") else list(forms)
+    items = []
+    for entry in entries:
+        title, form = entry if isinstance(entry, list | tuple) else ("", entry)
+        if form is None or not form.errors:
+            continue
+        for error in form.non_field_errors():
+            items.append({"anchor": "", "text": format_html("{} · {}", title, error) if title else error})
+        for bound in form:
+            for error in bound.errors:
+                if bound.is_hidden:
+                    items.append({"anchor": "", "text": error})
+                    continue
+                label = format_html("{} · {}", title, bound.label) if title else bound.label
+                items.append({"anchor": _field_anchor(bound), "text": format_html("{}: {}", label, error)})
+    return items
+
+
+@register.simple_tag(takes_context=True)
+def page_form_errors(context):
+    """``{% page_form_errors as items %}``: ``form_error_items`` of ``error_forms``, or else of ``form``."""
+    return form_error_items(context.get("error_forms") or context.get("form"))
+
+
+@register.filter
+def field_control(bound_field):
+    """``{{ field|field_control }}``: the control pointing only at what is below it (#965).
+
+    With an error, the message takes the place of the help (``form-field-note.html``), so the
+    control is described by the error alone, never by a help id that is not on the page; without
+    one, by the help. An ``aria-describedby`` the widget declares is kept, as Django does.
+    """
+    field = getattr(bound_field, "field", None)
+    if (
+        field is None
+        or not bound_field.auto_id
+        or bound_field.is_hidden
+        or bound_field.use_fieldset
+        or field.widget.attrs.get("aria-describedby")
+    ):
+        return bound_field
+    if bound_field.errors:
+        describedby = f"{bound_field.auto_id}_error"
+    elif bound_field.help_text:
+        describedby = f"{bound_field.auto_id}_helptext"
+    else:
+        return bound_field
+    html = bound_field.as_widget(attrs={"aria-describedby": describedby})
+    if field.show_hidden_initial:
+        html += bound_field.as_hidden(only_initial=True)
+    return html
+
+
+@register.filter
 def form_layout(form):
     """``{% for group in form|form_layout %}``: the groups and grid widths of a plain form (#951)."""
     from skeleton.web.form_layout import form_layout as layout
 
     return layout(form)
+
+
+@register.simple_tag
+def value_groups(form, values=None):
+    """``{% value_groups form values as groups %}``: the form read on its edit grid (#963)."""
+    from skeleton.web.form_layout import value_layout
+
+    return value_layout(form, values) if hasattr(form, "fields") else []
 
 
 @register.filter

@@ -219,3 +219,121 @@ def test_a_section_can_be_shown_only_for_a_choice():
 
     with pytest.raises(ValueError):
         form_layout(Wrong())
+
+
+def test_the_control_points_only_at_what_is_below_it():
+    """#965: with an error the control is described by the message alone; without, by the help."""
+    clean = re.search(r'<input[^>]*name="name"[^>]*>', render_marks()).group(0)
+    assert 'aria-describedby="id_name_helptext"' in clean and "aria-invalid" not in clean
+    errors = render_marks({"name": "", "scopes": ["a"]})
+    control = re.search(r'<input[^>]*name="name"[^>]*>', errors).group(0)
+    assert 'aria-invalid="true"' in control and 'aria-describedby="id_name_error"' in control
+    assert '<ul class="errorlist" id="id_name_error">' in errors
+    # Negative: the errors that are not of a field do not change.
+    assert 'class="errorlist nonfield"' not in errors
+
+
+def test_a_describedby_the_widget_declares_is_kept():
+    class Declared(forms.Form):
+        code = forms.CharField(help_text="Formato 000.", widget=forms.TextInput(attrs={"aria-describedby": "outro"}))
+
+    with translation.override("pt-br"):
+        html = render_to_string("skeleton/web/components/form-fields.html", {"form": Declared(data={"code": ""})})
+    assert re.search(r'<input[^>]*aria-describedby="outro"', html)
+
+
+class VitalsForm(forms.Form):
+    temperature = forms.IntegerField(min_value=30, max_value=45)
+
+
+def summary(**context):
+    with translation.override("pt-br"):
+        return render_to_string("skeleton/web/components/error-summary.html", context)
+
+
+def test_an_error_summary_item_can_link_to_its_field(subtests):
+    """#967: a pair or a mapping becomes a link; plain text stays text, both escaped."""
+    with subtests.test("pair"):
+        html = summary(errors=[("id_s1-temperature", "Sinais vitais · Temperatura: Use um valor entre 30 e 45 °C.")])
+        assert '<li><a href="#id_s1-temperature">Sinais vitais · Temperatura: Use um valor' in html
+    with subtests.test("mapping"):
+        html = summary(errors=[{"anchor": "id_x", "text": "<b>X</b>"}])
+        assert '<a href="#id_x">&lt;b&gt;X&lt;/b&gt;</a>' in html
+    with subtests.test("negative: plain text has no link"):
+        html = summary(errors=["Arquivo grande demais.", "ab"])
+        assert "<li>Arquivo grande demais.</li><li>ab</li>" in html and "<a " not in html
+
+
+def test_several_forms_make_one_summary_with_a_link_per_field_error():
+    first = VitalsForm(data={"s1-temperature": "50"}, prefix="s1")
+    second = VitalsForm(data={"s2-temperature": "37"}, prefix="s2")
+    third = MarksForm(data={"name": "", "scopes": []}, prefix="m")
+    with translation.override("pt-br"):
+        html = render_to_string(
+            "skeleton/web/components/form-errors.html",
+            {"error_forms": [("Sinais vitais", first), ("Outros", second), third]},
+        )
+    assert html.count('class="error-summary"') == 1
+    assert '<a href="#id_s1-temperature">Sinais vitais · Temperature: ' in html
+    assert "Outros" not in html  # A form without errors adds nothing.
+    assert '<a href="#id_m-name">Name: ' in html
+    assert '<a href="#id_m-scopes_0">Scopes: ' in html  # A group links to its first option.
+
+
+def test_a_single_form_summary_is_as_before():
+    with translation.override("pt-br"):
+        html = render_to_string("skeleton/web/components/form-errors.html", {"form": VitalsForm(data={})})
+        clean = render_to_string("skeleton/web/components/form-errors.html", {"form": VitalsForm()})
+    assert '<a href="#id_temperature">Temperature: ' in html and "·" not in html
+    assert clean.strip() == ""
+
+
+class ProfileReadForm(forms.Form):
+    sections = (
+        ("Endereço", ("postal_code", "city", ("state", 2))),
+        ("Contato", ("kind", "phone")),
+        ("Empresa", ("company",), {"show_when": "kind=company"}),
+    )
+    postal_code = forms.CharField(max_length=9)
+    city = forms.CharField(max_length=60)
+    state = forms.CharField(max_length=2, required=False)
+    kind = forms.ChoiceField(choices=[("person", "Pessoa"), ("company", "Empresa")])
+    phone = forms.CharField(required=False)
+    company = forms.CharField(required=False)
+    password = forms.CharField(widget=forms.PasswordInput(render_value=True), required=False)
+
+
+def read(form, values=None):
+    with translation.override("pt-br"):
+        return render_to_string("skeleton/web/components/value-grid.html", {"form": form, "values": values})
+
+
+def test_reading_uses_the_sections_and_widths_of_the_edit():
+    form = ProfileReadForm(initial={"postal_code": "01001-000", "city": "São Paulo", "kind": "person"})
+    with translation.override("pt-br"):
+        edit = render_to_string("skeleton/web/components/form-fields.html", {"form": form})
+    html = read(form, {"city": "São Paulo (SP)"})
+    spans = re.findall(r'class="(?:form-field|field) field-span-(\d+)"', edit)
+    assert re.findall(r'class="field field-span-(\d+)"', html) == spans[: len(re.findall("<dt>", html))]
+    assert '<section class="form-section"><h2 class="form-section-title">Endereço</h2>' in html
+    assert '<dl class="form-grid value-grid">' in html
+    assert '<div class="field field-span-3"><dt>Postal code</dt><dd>01001-000</dd></div>' in html
+    assert "<dd>São Paulo (SP)</dd>" in html  # The page's formatted value wins.
+    assert "<dt>Kind</dt><dd>Pessoa</dd>" in html  # A choice reads by its label.
+
+
+def test_an_empty_value_reads_as_a_dash_and_a_secret_never_reads():
+    # The password no section lists goes to the last one, shown for a company.
+    html = read(ProfileReadForm(initial={"kind": "company", "password": "s3cret"}))
+    assert "<dt>State</dt><dd>—</dd>" in html and "<dt>Phone</dt><dd>—</dd>" in html
+    assert "s3cret" not in html and "<dt>Password</dt><dd>—</dd>" in html
+
+
+def test_a_conditional_section_reads_only_when_it_applies():
+    assert "Empresa</h2>" not in read(ProfileReadForm(initial={"kind": "person"}))
+    html = read(ProfileReadForm(initial={"kind": "company", "company": "ACME"}), {"company": "<b>ACME</b>"})
+    assert "Empresa</h2>" in html and "<dd>&lt;b&gt;ACME&lt;/b&gt;</dd>" in html
+
+
+def test_reading_without_a_form_renders_nothing():
+    assert read(None).strip() == ""
