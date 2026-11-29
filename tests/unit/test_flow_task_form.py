@@ -96,8 +96,8 @@ def test_person_who_left_stays_selectable_as_unavailable(members):
     assert (gone, "Pessoa indisponível") in form.fields["owner"].choices
 
 
-def test_more_than_200_members_fall_back_to_text(members):
-    members["people"] = people(201)
+def test_more_than_500_members_fall_back_to_text(members):
+    members["people"] = people(501)
     form = views.TaskForm(infos=[info("owner", "user")], actor=SimpleNamespace(pk=uuid4()))
     assert form.fields["owner"].widget.input_type == "text"
     assert "Administração › Pessoas" in str(form.fields["owner"].help_text)

@@ -144,7 +144,27 @@ Handlers, condições e regras de atribuição recebem um `FlowContext` somente 
 
 `Form(Field(...), ...)` declara os campos aceitos em uma etapa ou transição. Os tipos suportados são `str`, `text`, `int`, `decimal`, `bool`, `date`, `datetime`, `choice` (com `choices`) e `user` (UUID de um membro ativo na organização). O fluxo também pode declarar `start_form` para os dados fornecidos pela app ao iniciar a instância.
 
-Na interface da tarefa, campos `datetime` usam um seletor `datetime-local` no fuso horário da pessoa (o serviço recebe ISO 8601 com deslocamento), campos `user` exibem a lista de membros ativos (`OrganizationService.members`, até 200 pessoas; acima disso, ou se a consulta for recusada, o campo volta a ser um input de texto para o identificador) e campos obrigatórios recebem o asterisco `*` renderizado pela página, não no rótulo. Essa lista serve apenas para apresentação: o serviço continua validando a pessoa no servidor.
+Na interface da tarefa, campos `datetime` usam um seletor `datetime-local` no fuso horário da pessoa (o serviço recebe ISO 8601 com deslocamento), campos `user` exibem a lista de membros ativos com busca (`OrganizationService.members`, até 500 pessoas; acima disso, ou se a consulta for recusada, o campo volta a ser um input de texto para o identificador) e só os campos não obrigatórios levam a marca "(opcional)". Campos `decimal` aceitam vírgula (`12,50`, `1.234,56`; um valor colado como `1234.56` também vale) e chegam ao serviço como `1234.56`. Essa conversão e a lista de pessoas servem apenas para apresentação: o serviço continua validando o valor e a pessoa no servidor.
+
+**Apresentação dos campos (desde 0.11.0, [#959](https://github.com/alaorneto/skeleton/issues/959)).** Três atributos opcionais de `Field`, refletidos em `FormFieldInfo` (`choice_labels`, `width` e `section`), mudam só a tela; fluxos já declarados sem eles continuam com a mesma forma canônica e o mesmo digest:
+
+```python
+flows.Field(
+    "audience",
+    "choice",
+    label="Público",
+    required=True,
+    choices=(("internal", "Interno"), ("public", "Público externo")),  # (valor, rótulo) ou só o valor
+    section="Pedido",
+)
+flows.Field("summary", "str", label="Resumo", max_length=200, width=8, section="Pedido")
+```
+
+- **Rótulos de opção.** `choices` aceita valores simples ou pares `(valor, rótulo)`: o valor continua sendo o que é gravado, comparado nas condições e validado; o rótulo só aparece na tela (`choice_labels`, na mesma ordem dos valores). Até 5 opções viram cartões de escolha (sem a opção vazia quando o campo é obrigatório; "Não informar" quando não é); acima disso, uma lista, com busca a partir de 11 opções.
+- **Largura.** `width` (1 a 12 colunas da grade; `0`, o padrão, usa a largura natural do tipo: data 3, número e decimal 3, data e hora 4, pessoa 6, texto curto pelo `max_length`, texto longo, booleano e cartões 12).
+- **Seção.** `section` agrupa campos sob uma legenda (`fieldset`). Campos sem seção ficam num grupo sem título.
+
+Na página da tarefa, os campos da etapa e os que todas as ações recebem aparecem primeiro, por seção; um campo que só algumas ações recebem fica sob a legenda delas ("Para “Desistir”"), porque o servidor só aceita os campos da ação enviada. O comentário vem por último e vale para todas. A reatribuição tem formulário próprio, com a pessoa escolhida numa lista com busca (nunca um identificador digitado) e o comentário em texto longo; o erro dela aparece no próprio cartão. "Rejeitar", numa aprovação, é uma decisão que não apaga nada e não passa por confirmação. Os dados do processo aparecem com os rótulos declarados no fluxo.
 
 - **Allowlist.** Qualquer campo não declarado no formulário da etapa ou da transição é recusado, nunca ignorado. O `help_text` dos campos é texto simples, sempre escapado no HTML.
 - **Validação no servidor.** Verifica obrigatoriedade, tipo, tamanho, mínimo e máximo, opção válida e vínculo da pessoa na organização.
@@ -257,7 +277,7 @@ Além dos fluxos declarados em código, a organização pode criar e publicar fl
 - O rascunho só pode referenciar elementos já registrados em código pela app dona (handlers automáticos, condições, regras de atribuição, tabelas expostas, sequências e tipos de evento), e a app precisa estar ativa na organização. A validação usa exatamente `spec_problems`, e nenhum código arbitrário é executado a partir dos dados.
 - **Publicar** trava o rascunho, confere a revisão (CAS), executa a validação e grava uma `FlowDefinition` imutável com a próxima versão da chave. Novas instâncias passam a usar essa definição, enquanto as antigas seguem na versão anterior. Rascunhos inválidos não publicam (400 com a lista de problemas).
 - Iniciar instâncias continua sob controle da app dona: `FlowService().start(flow_key=...)` aceita chaves de fluxos publicados em dados sob as mesmas regras de autorização.
-- **Superfícies:** REST em `GET` e `POST /api/v1/o/<org>/flows/drafts/`, `GET` e `PATCH .../drafts/<id>/` (`If-Match`) e `POST .../drafts/<id>/publish/` (`If-Match`); interface web em `/o/<org>/flows/drafts/`, listando rascunhos, permitindo criar a partir do JSON e editar com visualização de etapas, transições, problemas de validação e nomes registrados pelas apps.
+- **Superfícies:** REST em `GET` e `POST /api/v1/o/<org>/flows/drafts/`, `GET` e `PATCH .../drafts/<id>/` (`If-Match`) e `POST .../drafts/<id>/publish/` (`If-Match`); interface web em `/o/<org>/flows/drafts/`, listando rascunhos, permitindo criar a partir do JSON e editar com visualização de etapas, transições, problemas de validação e nomes registrados pelas apps. Na tela, "Publicar versão nova" salva antes o texto editado e então publica; o botão nunca fica desabilitado: com problemas de validação, o texto fica salvo e a página diz o que impede a publicação ([#959](https://github.com/alaorneto/skeleton/issues/959)).
 - O editor manipula diretamente o JSON acompanhado das tabelas de etapas, transições e validação — o mesmo formato da API REST, evitando duas fontes de verdade.
 
 ## Modelo de dados

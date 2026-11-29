@@ -80,8 +80,18 @@ def _form_problems(where: str, form: Any) -> list[str]:
                 problems.append(f"{label}: a choice field declares unique choices")
             if any(not isinstance(choice, str) or not choice or len(choice) > 100 for choice in item.choices):
                 problems.append(f"{label}: choices are short nonempty texts")
-        elif item.choices:
+            labels = item.choice_labels
+            if labels and (
+                len(labels) != len(item.choices)
+                or any(not isinstance(text, str) or not text or len(text) > 200 for text in labels)
+            ):
+                problems.append(f"{label}: each choice has one short nonempty label")
+        elif item.choices or item.choice_labels:
             problems.append(f"{label}: only choice fields declare choices")
+        if type(item.width) is not int or not 0 <= item.width <= 12:
+            problems.append(f"{label}: width is between 1 and 12 columns (0 for the default)")
+        if not isinstance(item.section, str) or len(item.section) > 100:
+            problems.append(f"{label}: section is a short text")
         if type(item.max_length) is not int or item.max_length < 0 or item.max_length > 20000:
             problems.append(f"{label}: invalid max_length")
         if type(item.personal) is not bool:

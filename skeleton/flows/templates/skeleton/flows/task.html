@@ -7,13 +7,13 @@
   <p class="page-description"><a href="{% url 'flows:instance' organization_id task.instance_id %}">{{ task.flow_label }}{% if task.number %} {{ task.number }}{% endif %}</a></p>
   <p class="mt-2">{% if task.status == "open" %}{% if task.assignee_id %}{{ "assigned"|status_badge:"tasks" }}{% else %}{{ "queued"|status_badge:"tasks" }}{% endif %}{% else %}{{ task.status|status_badge:"tasks" }}{% endif %}{% if task.assignee_id %} <span class="text-sm text-body">{% translate "responsável:" %} {{ task.assignee_id|person:people }}</span>{% endif %}{% if task.decision %} {{ task.decision|status_badge }}{% endif %}{% if task.due_at %} <span class="text-sm text-body">{% translate "prazo:" %} {{ task.due_at|moment }}</span>{% endif %}{% if detail.instance_status != "running" %} <span class="text-sm text-body">{% translate "processo:" %}</span> {{ detail.instance_status|status_badge:"flows" }}{% endif %}</p>
 </div></div>
-{% if detail.data %}<section class="card" aria-labelledby="flow-data"><h2 id="flow-data" class="mb-4">{% translate "Dados do processo" %}</h2><dl class="meta-list">{% for item in detail.data %}<div><dt>{{ item.name }}</dt><dd>{{ item.value|default_if_none:"—" }}</dd></div>{% endfor %}</dl></section>{% endif %}
+{% if data_rows %}<section class="card" aria-labelledby="flow-data"><h2 id="flow-data" class="mb-4">{% translate "Dados do processo" %}</h2><dl class="meta-list">{% for item in data_rows %}<div><dt>{{ item.label }}</dt><dd>{% if item.person %}{{ item.value|person:people }}{% else %}{{ item.value|default_if_none:"—" }}{% endif %}</dd></div>{% endfor %}</dl></section>{% endif %}
 {% if detail.can_claim or detail.can_release %}<section class="card mt-5"><div class="form-actions">
   {% if detail.can_claim %}<form method="post">{% csrf_token %}<input type="hidden" name="revision" value="{{ task.revision }}"><button type="submit" name="operation" value="claim" class="btn btn-secondary">{% translate "Assumir a tarefa" %}</button></form>{% endif %}
   {% if detail.can_release %}<form method="post">{% csrf_token %}<input type="hidden" name="revision" value="{{ task.revision }}"><button type="submit" name="operation" value="release" class="btn btn-secondary">{% translate "Devolver à fila" %}</button></form>{% endif %}
 </div></section>{% endif %}
 {% if detail.can_act %}
-<form method="post" class="card mt-5">
+<form method="post" class="card mt-5"{% if task.kind == "approval" %} data-decision{% endif %}>
   {% csrf_token %}<input type="hidden" name="revision" value="{{ task.revision }}">
   {% include "skeleton/web/components/form-errors.html" %}
   {% include "skeleton/web/components/form-fields.html" %}
@@ -23,11 +23,12 @@
   <a class="btn btn-secondary" href="{% url 'flows:tasks' organization_id %}">{% translate "Voltar" %}</a></div>
 </form>
 {% elif form.non_field_errors %}<div class="card mt-5">{% include "skeleton/web/components/form-errors.html" %}</div>{% endif %}
-{% if detail.can_reassign %}
+{% if reassign_form %}
 <section class="card mt-5" aria-labelledby="flow-reassign"><h2 id="flow-reassign">{% translate "Reatribuir" %}</h2>
 <form method="post">{% csrf_token %}<input type="hidden" name="revision" value="{{ task.revision }}">
-  <div class="form-stack"><div class="form-field"><label for="id_to_user">{% translate "Pessoa (UUID)" %}</label><input type="text" name="to_user" id="id_to_user" required></div><div class="form-field"><label for="id_reassign_comment">{% translate "Comentário" %}</label><input type="text" name="comment" id="id_reassign_comment" maxlength="4000"></div></div>
-  <div class="form-actions"><button type="submit" name="operation" value="reassign" class="btn btn-secondary">{% translate "Reatribuir" %}</button></div>
+  {% include "skeleton/web/components/form-errors.html" with form=reassign_form %}
+  {% include "skeleton/web/components/form-fields.html" with form=reassign_form %}
+  <div class="form-actions"><button type="submit" name="operation" value="reassign" class="btn btn-secondary">{% translate "Reatribuir a tarefa" %}</button></div>
 </form></section>
 {% endif %}
 </div>
