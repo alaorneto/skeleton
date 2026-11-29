@@ -40,13 +40,24 @@ def availability_map(app_labels: Iterable[str], *, organization_id: UUID | None 
     #395) is closed like an app the platform withdrew: the organization's activation and
     configuration stay, and the app reopens as soon as the right comes back.
     """
+    return offer_and_availability(app_labels, organization_id=organization_id)[1]
+
+
+def offer_and_availability(
+    app_labels: Iterable[str], *, organization_id: UUID | None = None
+) -> tuple[dict[str, bool], dict[str, bool]]:
+    """What the platform offers and what is effectively available (offered and entitled, #395).
+
+    The one place where "offered and paid for" is decided: an app offered but not available is
+    the one the organization has to contract.
+    """
     from skeleton.common.entitlements import entitled_apps
 
     labels = list(dict.fromkeys(app_labels))
     organization_id = _organization(organization_id)
-    platform = platform_availability_map(labels, organization_id=organization_id)
-    entitled = entitled_apps(organization_id, [label for label in labels if platform[label]])
-    return {label: platform[label] and entitled.get(label, True) for label in labels}
+    offered = platform_availability_map(labels, organization_id=organization_id)
+    entitled = entitled_apps(organization_id, [label for label in labels if offered[label]])
+    return offered, {label: offered[label] and entitled.get(label, True) for label in labels}
 
 
 def platform_availability_map(app_labels: Iterable[str], *, organization_id: UUID | None = None) -> dict[str, bool]:
@@ -71,15 +82,6 @@ def platform_availability_map(app_labels: Iterable[str], *, organization_id: UUI
 
 def app_available(app_label: str, *, organization_id: UUID | None = None) -> bool:
     return availability_map([app_label], organization_id=organization_id)[app_label]
-
-
-def available_with_dependencies(app_label: str, *, organization_id: UUID | None = None) -> bool:
-    """The app and its whole transitive dependency closure are available to the organization.
-
-    Libraries in the closure (#792) have no availability of their own: they follow the app.
-    """
-    labels = [app_label, *required_app_labels(app_label)]
-    return all(availability_map(labels, organization_id=organization_id).values())
 
 
 def _require_platform(user) -> None:
@@ -153,14 +155,37 @@ def _active_organization(organization_id: UUID):
 @transaction.atomic
 def grant_app(app_label: str, *, user, organization_id: UUID):
     """Admit an organization; re-granting restores the same row (and its prior activation choice)."""
-    from .models import AppOrganizationGrant
-
     _require_platform(user)
     _changed()
     organization = _active_organization(organization_id)
-    row = _locked_availability(app_label, create=True)
+    return _grant_locked(_locked_availability(app_label, create=True), organization)
+
+
+def grant_by_infrastructure(app_label: str, organization):
+    """Offer a ``selected`` app to one organization without a platform actor (the signup, #715).
+
+    The same locked row and dependency check as ``grant_app``; an app offered to every
+    organization needs no grant, and an app without availability is refused.
+    """
+    from .models import AppAvailability
+
+    _changed()
+    row = _locked_availability(app_label, create=False)
+    if row is None:
+        raise ValidationError({"apps": gettext("Defina a disponibilidade da app %(app)s antes.") % {"app": app_label}})
+    if row.mode != AppAvailability.Mode.SELECTED:
+        return None
+    return _grant_locked(row, organization)
+
+
+def _grant_locked(row, organization):
+    """Grant (or restore the grant of) the locked availability ``row`` once its dependencies are available."""
+    from .models import AppOrganizationGrant
+
     missing = [
-        label for label in required_app_labels(app_label) if not app_available(label, organization_id=organization.pk)
+        label
+        for label in required_app_labels(row.app_label)
+        if not app_available(label, organization_id=organization.pk)
     ]
     if missing:
         message = gettext("Dependências indisponíveis para a organização: %(value1)s.") % {"value1": ", ".join(missing)}

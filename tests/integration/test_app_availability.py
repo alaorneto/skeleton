@@ -258,10 +258,12 @@ def test_cli_refuses_enabling_app_with_closed_dependency(setup, monkeypatch):
     from django.core.management import call_command
     from django.core.management.base import CommandError
 
+    from skeleton.system import applications
     from skeleton.system.models import AppInstallation
 
     _, _, _, org_b = setup
-    monkeypatch.setattr(availability, "required_app_labels", lambda label: ("base_app",) if label == NOTES else ())
+    # The activation rule reads the dependency closure in skeleton.system.applications (#977).
+    monkeypatch.setattr(applications, "required_app_labels", lambda label: ("base_app",) if label == NOTES else ())
     with pytest.raises(CommandError, match="cannot be enabled in availability-b"):
         call_command("set_app_availability", NOTES, "--mode", "all", "--enable", "availability-b", stdout=StringIO())
     with system_context(reason="test:cli-refused", organization_id=org_b.pk):

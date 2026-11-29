@@ -27,37 +27,14 @@ def _enabled_read(app_label: str) -> Callable[[], Any]:
 
 def _enabled_apply(app_label: str) -> Callable[[Any], None]:
     def apply(value: Any) -> None:
-        from .applications import activate_for_entitlement
+        from .applications import _deactivate_by_infrastructure, activate_for_entitlement
 
         if value:
             activate_for_entitlement(app_label)
         else:
-            deactivate_by_infrastructure(app_label)
+            _deactivate_by_infrastructure(app_label)
 
     return apply
-
-
-def deactivate_by_infrastructure(app_label: str) -> Any:
-    """Turn the app off in the current organization, keeping its configuration (system context)."""
-    from skeleton.access.services import organization_lock
-    from skeleton.events.core_events import application_changed
-
-    from .app_registry import get_app, require_not_library
-    from .applications import forget_application_states, require_activation_allowed
-    from .models import AppInstallation
-
-    get_app(app_label)
-    require_not_library(app_label)
-    with organization_lock():
-        record = AppInstallation.objects.filter(app_label=app_label).first()
-        if record is None or not record.enabled:
-            return record
-        require_activation_allowed(app_label, enabled=False)
-        record.enabled = False
-        record.save(update_fields={"enabled"})
-        forget_application_states(everywhere=True)
-        application_changed(record, was_enabled=True)
-        return record
 
 
 def _bool(value: Any) -> Any:
@@ -94,36 +71,10 @@ def _field_apply(app_label: str, name: str) -> Callable[[Any], None]:
 
 
 def write_configuration_value(app_label: str, name: str, value: Any) -> Any:
-    """Write one configuration field of the app in the current organization, without an actor.
+    """Write one configuration field of the app in the current organization, without an actor."""
+    from .applications import merge_configuration_by_infrastructure
 
-    The stored configuration is validated as a whole by the manifest; an app never configured
-    gets a disabled ``AppInstallation`` with the defaults and this value.
-    """
-    from skeleton.access.services import organization_lock
-    from skeleton.tenancy.context import current_context
-
-    from .app_registry import get_app, validate_configuration
-    from .applications import forget_application_states
-    from .models import AppInstallation
-
-    manifest = get_app(app_label)
-    with organization_lock():
-        record = AppInstallation.objects.select_for_update().filter(app_label=app_label).first()
-        current = record.configuration if record is not None else {}
-        values = validate_configuration(manifest, {**validate_configuration(manifest, current), name: value})
-        if record is None:
-            record = AppInstallation(
-                organization_id=current_context().organization_id,
-                app_label=app_label,
-                enabled=False,
-                configuration=values,
-            )
-            record.save()
-        elif record.configuration != values:
-            record.configuration = values
-            record.save(update_fields={"configuration"})
-        forget_application_states(everywhere=True)
-        return record
+    return merge_configuration_by_infrastructure(app_label, {name: value})
 
 
 def _kind(field: Any) -> str:
