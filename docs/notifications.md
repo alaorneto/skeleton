@@ -237,6 +237,8 @@ Ao enviar, o comunicado é marcado como `sent` e enfileira o job global `notific
 | `GET /api/v1/notifications/` | API de sessão: devolve a página da caixa global (`page`, `page_size`, `archived=0/1`) e a contagem `unread`; cada item traz `title` e `text` renderizados no envio |
 | `POST /api/v1/o/<org>/notifications/actions/` | Executa `{"action": "read" \| "unread" \| "archive" \| "read_all", "ids": [...]}` (de 1 a 100 IDs) |
 
+Com token Bearer, a leitura exige o escopo `notifications:read` e as ações, `notifications:write` ([escopos](api.md#autenticação-por-token)); a sessão não usa escopos.
+
 - A linha de outra pessoa responde 404, indistinguível de uma linha inexistente.
 - Toda escrita acontece no tenant da linha; a caixa global é somente leitura.
 - O cabeçalho exibe o contador de não lidas somando todas as organizações com vínculo ativo, limitado a `99+`, com número constante de consultas graças ao índice parcial `(user_id) WHERE read_at IS NULL AND archived_at IS NULL`.

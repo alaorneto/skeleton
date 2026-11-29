@@ -669,7 +669,7 @@ class TableRoutes:
     def _comments(self, spec: Any, actions: frozenset[str], route: Route, path: str) -> Iterator[Expanded]:
         if "read" not in actions or spec.comments is None:
             return
-        yield path, "GET", Operation("Lista os comentários do registro", results(ref("Comment")))
+        yield path, "GET", Operation("Lista os comentários do registro", results(ref("Comment")), scope="comments:read")
         yield (
             path,
             "POST",
@@ -679,6 +679,7 @@ class TableRoutes:
                 status=201,
                 etag=True,
                 request=obj({"body": string()}),
+                scope="comments:write",
             ),
         )
 
@@ -694,18 +695,33 @@ class TableRoutes:
                 etag=True,
                 if_match=True,
                 request=obj({"body": string()}),
+                scope="comments:write",
             ),
         )
-        yield path, "DELETE", Operation("Exclui o comentário (autor ou administrador)", None, status=204, if_match=True)
+        yield (
+            path,
+            "DELETE",
+            Operation(
+                "Exclui o comentário (autor ou administrador)", None, status=204, if_match=True, scope="comments:write"
+            ),
+        )
 
     def _comment_mentionable(self, spec: Any, actions: frozenset[str], route: Route, path: str) -> Iterator[Expanded]:
         if "read" in actions and spec.comments is not None:
             person = obj({"sysid": UUID, "name": string(), "token": string()})
-            yield path, "GET", Operation("Membros que podem ser mencionados no registro", results(person))
+            yield (
+                path,
+                "GET",
+                Operation("Membros que podem ser mencionados no registro", results(person), scope="comments:read"),
+            )
 
     def _comment_restore(self, spec: Any, actions: frozenset[str], route: Route, path: str) -> Iterator[Expanded]:
         if "read" in actions and spec.comments is not None:
-            yield path, "POST", Operation("Restaura o comentário", ref("Comment"), etag=True, if_match=True)
+            yield (
+                path,
+                "POST",
+                Operation("Restaura o comentário", ref("Comment"), etag=True, if_match=True, scope="comments:write"),
+            )
 
 
 # --- Access administration (DedicatedView) ------------------------------------------------
