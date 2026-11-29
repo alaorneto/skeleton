@@ -18,7 +18,7 @@
     <td data-label="{% translate "Canal" %}">{{ release.channel }}</td><td data-label="{% translate "Sistema" %}">{{ release.os }}</td><td data-label="{% translate "Versão" %}"><span class="cell-primary">{{ release.version }}</span><span class="cell-secondary">{{ release.tag }}</span></td>
     <td data-label="{% translate "Assinado em" %}" class="col-date">{{ release.signed_at|moment }}</td><td data-label="{% translate "Expira em" %}" class="col-date">{{ release.expires_at|moment }}</td>
     <td data-label="{% translate "Estado" %}">{% if release.withdrawn_at %}{{ "inactive"|status_badge:_("Retirada") }}{% else %}{{ "active"|status_badge:_("Publicada") }}{% endif %}</td>
-    <td data-label="" class="col-actions">{% if not release.withdrawn_at %}<form method="post" action="{% url 'platform:native-client-withdraw' release.pk %}" class="row-actions">{% csrf_token %}<input type="hidden" name="revision" value="{{ release.revision }}"><button type="submit" class="btn btn-danger-outline btn-sm">{% include "skeleton/web/components/icon.html" with name="trash" %}{% translate "Retirar" %}</button></form>{% endif %}</td>
+    <td data-label="" class="col-actions">{% if not release.withdrawn_at %}<div class="row-actions"><a class="btn btn-danger-outline btn-sm" href="{% url 'platform:native-client-withdraw' release.pk %}">{% include "skeleton/web/components/icon.html" with name="trash" %}{% translate "Retirar" %}<span class="sr-only"> {{ release.version }}</span></a></div>{% endif %}</td>
   </tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=7 message=_("Nenhuma versão publicada.") icon="native_clients"|concept_icon %}{% endfor %}
   </tbody></table></div>
   <h3 class="mt-4">{% translate "Histórico de sincronização" %}</h3>

@@ -282,6 +282,8 @@ def test_platform_revokes_a_disputed_claim(orgs):
     assert client.post(reverse("account_login"), {"login": platform.email, "password": PASSWORD}).status_code == 302
     page = client.get(reverse("platform:domains"))
     [claim] = page.context["rows"]
+    confirm = client.get(reverse("platform:domain-revoke", args=[claim.pk]))
+    assert confirm.status_code == 200 and claim.domain in confirm.content.decode()
     stale = client.post(reverse("platform:domain-revoke", args=[claim.pk]), {"revision": claim.revision + 1})
     assert stale.status_code == 409
     assert (

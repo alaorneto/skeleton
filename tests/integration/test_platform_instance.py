@@ -220,7 +220,10 @@ def test_sections_filters_and_the_error_on_its_own_row(store, platform):
     html = client.get(reverse("platform:instance")).content.decode()
     assert 'id="grupo-security"' in html and 'id="grupo-messaging"' in html
     trust = html.split('id="setting-trust_proxy"', 1)[1].split("</details>", 1)[0]
-    assert '<select id="value-trust_proxy" name="value">' in trust  # A boolean is Sim/Não, not free text.
+    # A boolean is a Sim/Não radio pair, not free text (#958).
+    assert 'type="radio" name="value" value="true"' in trust and 'value="false"' in trust
+    scanner = html.split('id="setting-files_scanner"', 1)[1].split("</details>", 1)[0]
+    assert 'value="clamav"' in scanner and "ClamAV" in scanner  # A closed choice lists its options.
     count = html.split('id="setting-trusted_proxy_count"', 1)[1].split("</details>", 1)[0]
     assert 'type="number"' in count
     filtered = client.get(reverse("platform:instance"), {"q": "proxy"}).content.decode()

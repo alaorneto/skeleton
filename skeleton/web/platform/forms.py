@@ -1,9 +1,13 @@
 """Explicit forms of the platform area; no ModelForm and no mass assignment of identity flags."""
 
 from django import forms
+from django.contrib.auth import password_validation
+from django.utils.functional import lazy
+from django.utils.safestring import SafeString
 from django.utils.translation import gettext, gettext_lazy
 
 from skeleton.accounts.models import User
+from skeleton.web.form_widgets import ChoiceCards, SearchSelect, SecretInput, show_when
 
 __all__ = [
     "AppAvailabilityForm",
@@ -23,15 +27,39 @@ __all__ = [
 ]
 
 
+_password_help = lazy(password_validation.password_validators_help_text_html, SafeString)
+
+# Someone else's identity: the browser must not fill the administrator's own email or names.
+OTHER_PERSON = {"autocomplete": "off", "data-1p-ignore": "", "data-lpignore": "true"}
+
+
 class PlatformUserCreateForm(forms.Form):
-    email = forms.EmailField(label=gettext_lazy("Email"), max_length=254)
-    first_name = forms.CharField(label=gettext_lazy("Nome"), max_length=150, required=False)
-    last_name = forms.CharField(label=gettext_lazy("Sobrenome"), max_length=150, required=False)
+    """A new identity (#952): the password is new (``new-password``) and its rules show before typing."""
+
+    sections = (
+        (gettext_lazy("Pessoa"), ("email", "first_name", "last_name")),
+        (gettext_lazy("Senha inicial"), ("password1", "password2")),
+    )
+
+    email = forms.EmailField(
+        label=gettext_lazy("Email"),
+        max_length=254,
+        widget=forms.EmailInput(attrs={**OTHER_PERSON, "placeholder": "nome@empresa.com.br"}),
+    )
+    first_name = forms.CharField(
+        label=gettext_lazy("Nome"), max_length=150, required=False, widget=forms.TextInput(attrs=OTHER_PERSON)
+    )
+    last_name = forms.CharField(
+        label=gettext_lazy("Sobrenome"), max_length=150, required=False, widget=forms.TextInput(attrs=OTHER_PERSON)
+    )
     password1 = forms.CharField(
-        label=gettext_lazy("Senha"), strip=False, widget=forms.PasswordInput(render_value=False)
+        label=gettext_lazy("Senha"), strip=False, widget=SecretInput(purpose="new"), help_text=_password_help()
     )
     password2 = forms.CharField(
-        label=gettext_lazy("Confirmação da senha"), strip=False, widget=forms.PasswordInput(render_value=False)
+        label=gettext_lazy("Confirmação da senha"),
+        strip=False,
+        widget=SecretInput(purpose="new"),
+        help_text=gettext_lazy("Digite a mesma senha de novo."),
     )
 
     def clean(self):
@@ -55,7 +83,7 @@ class PlatformUserForm(forms.Form):
         required=False,
         help_text=gettext_lazy("Desativar revoga as sessões e é recusado se deixar uma organização sem administrador."),
     )
-    is_staff = forms.BooleanField(label="Equipe (staff)", required=False)
+    is_staff = forms.BooleanField(label=gettext_lazy("Equipe (staff)"), required=False)
     is_superuser = forms.BooleanField(
         label=gettext_lazy("Superusuário"),
         required=False,
@@ -78,38 +106,110 @@ def add_required_rule_fields(form):
         name = f"setting_{index}"
         label = f"{target.group} · {target.label}"
         if target.kind == "bool":
-            form.fields[name] = forms.BooleanField(label=label, required=False, help_text=rule.key)
+            form.fields[name] = forms.BooleanField(label=label, required=False)
         elif target.kind == "int":
-            form.fields[name] = forms.IntegerField(label=label, help_text=rule.key)
+            form.fields[name] = forms.IntegerField(label=label)
         else:
-            form.fields[name] = forms.CharField(label=label, max_length=2000, help_text=rule.key)
+            form.fields[name] = forms.CharField(label=label, max_length=2000)
         fields[name] = target
     return fields
 
 
-class ProvisioningRuleForm(forms.Form):
-    """A rule of the policy of new organizations (#703)."""
+YES_NO = (("sim", gettext_lazy("Sim")), ("não", gettext_lazy("Não")))
 
-    key = forms.ChoiceField(label=gettext_lazy("Configuração"), choices=())
+
+def _chosen_key(form):
+    return (form.data.get("key") if form.is_bound else form.initial.get("key")) or ""
+
+
+def typed_value_field(kind, *, label, help_text="", required=False):
+    """The value of a setting by its kind (#958): radios for yes/no, a number, a text.
+
+    The cleaned value is always text, read by ``skeleton.tenancy.setting_locks.parse_form_value``,
+    which validates it again whatever the form sent.
+    """
+    if kind == "bool":
+        return forms.ChoiceField(
+            label=label, choices=YES_NO, required=required, widget=forms.RadioSelect, help_text=help_text
+        )
+    if kind == "int":
+        return forms.CharField(
+            label=label,
+            required=required,
+            max_length=20,
+            widget=forms.NumberInput(attrs={"step": "1"}),
+            help_text=help_text,
+        )
+    if kind == "text":
+        return forms.CharField(
+            label=label,
+            required=required,
+            max_length=2000,
+            widget=forms.Textarea(attrs={"rows": 3}),
+            help_text=help_text,
+        )
+    return forms.CharField(label=label, required=required, max_length=2000, help_text=help_text)
+
+
+def form_value(kind, value):
+    """A stored value as the typed field shows it (``True`` → ``sim``)."""
+    if value is None:
+        return ""
+    if kind == "bool":
+        return "sim" if value else "não"
+    return value if isinstance(value, str) else str(value)
+
+
+def _setting_choices(settings):
+    return [(key, f"{setting.group} · {setting.label}") for key, setting in (settings or {}).items()]
+
+
+class ProvisioningRuleForm(forms.Form):
+    """A rule of the policy of new organizations (#703).
+
+    With the setting chosen (``?key=`` on the page), the value takes the control of its kind.
+    """
+
+    key = forms.ChoiceField(label=gettext_lazy("Configuração"), choices=(), widget=SearchSelect)
     mode = forms.ChoiceField(
         label=gettext_lazy("Regra"),
         choices=(("default", gettext_lazy("Valor inicial")), ("required", gettext_lazy("Informado na criação"))),
+        initial="default",
+        widget=ChoiceCards(
+            descriptions={
+                "default": gettext_lazy("A organização nasce com este valor e pode mudá-lo, se não travar."),
+                "required": gettext_lazy("Quem cria a organização informa o valor no formulário."),
+            },
+            icons={"default": "cog", "required": "pencil"},
+        ),
     )
-    value = forms.CharField(
-        label=gettext_lazy("Valor inicial"),
-        required=False,
-        max_length=2000,
-        help_text=gettext_lazy("Só na regra de valor inicial. Sim/não para ligar e desligar."),
-    )
+    value = forms.CharField(label=gettext_lazy("Valor inicial"), required=False, max_length=2000)
     locked = forms.BooleanField(label=gettext_lazy("Travar na organização"), required=False)
-    reason = forms.CharField(label=gettext_lazy("Motivo da trava"), max_length=500, required=False)
+    reason = show_when(
+        forms.CharField(
+            label=gettext_lazy("Motivo da trava"),
+            max_length=500,
+            required=False,
+            help_text=gettext_lazy("Só ao travar."),
+        ),
+        "locked",
+        "on",
+    )
     expected_revision = forms.IntegerField(min_value=0, widget=forms.HiddenInput)
 
     def __init__(self, *args, targets=None, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["key"].choices = [
-            (key, f"{target.group} · {target.label} ({key})") for key, target in (targets or {}).items()
-        ]
+        targets = targets or {}
+        self.fields["key"].choices = _setting_choices(targets)
+        target = targets.get(_chosen_key(self))
+        help_text = gettext("Só na regra de valor inicial.")
+        if target is None:
+            help_text += " " + gettext("Escolha a configuração para ver o campo do tipo dela; sim/não liga e desliga.")
+        self.fields["value"] = show_when(
+            typed_value_field(target.kind if target else "str", label=gettext("Valor inicial"), help_text=help_text),
+            "mode",
+            "default",
+        )
 
 
 class ProvisioningRuleRemoveForm(forms.Form):
@@ -120,7 +220,7 @@ class ProvisioningRuleRemoveForm(forms.Form):
 class OrganizationCreateForm(forms.Form):
     name = forms.CharField(label=gettext_lazy("Nome"), max_length=200)
     slug = forms.SlugField(
-        label="Identificador (slug)",
+        label=gettext_lazy("Identificador (slug)"),
         max_length=63,
         help_text=gettext_lazy("Aparece no endereço da organização; pode ser trocado depois."),
     )
@@ -128,6 +228,7 @@ class OrganizationCreateForm(forms.Form):
     owner = forms.EmailField(
         label=gettext_lazy("Email do administrador inicial"),
         max_length=254,
+        widget=forms.EmailInput(attrs={**OTHER_PERSON, "placeholder": "nome@empresa.com.br"}),
         help_text=gettext_lazy("Identidade ativa que recebe o papel de administrador da organização."),
     )
 
@@ -188,7 +289,7 @@ class OrganizationCreateForm(forms.Form):
 class OrganizationForm(forms.Form):
     name = forms.CharField(label=gettext_lazy("Nome"), max_length=200)
     slug = forms.SlugField(
-        label="Identificador (slug)",
+        label=gettext_lazy("Identificador (slug)"),
         max_length=63,
         help_text=gettext_lazy(
             "Aparece no endereço próprio da organização: ao trocá-lo, o endereço antigo deixa de funcionar."
@@ -219,6 +320,7 @@ class OrganizationAdministratorForm(forms.Form):
     email = forms.EmailField(
         label=gettext_lazy("Email da pessoa"),
         max_length=254,
+        widget=forms.EmailInput(attrs={**OTHER_PERSON, "placeholder": "nome@empresa.com.br"}),
         help_text=gettext_lazy("Identidade ativa que recebe o papel de administrador da organização."),
     )
     replace = forms.TypedChoiceField(
@@ -253,9 +355,19 @@ class AppAvailabilityForm(forms.Form):
     """The availability mode of one installed app (#21); ``expected_revision=0`` before the first write."""
 
     mode = forms.ChoiceField(
-        label="Disponibilidade",
-        choices=(("all", "Todas as organizações"), ("selected", "Organizações selecionadas")),
-        help_text="Disponibilizar não ativa: cada organização ainda escolhe se usa a app.",
+        label=gettext_lazy("Disponibilidade"),
+        choices=(
+            ("all", gettext_lazy("Todas as organizações")),
+            ("selected", gettext_lazy("Organizações selecionadas")),
+        ),
+        widget=ChoiceCards(
+            descriptions={
+                "all": gettext_lazy("Toda organização pode ativar a app."),
+                "selected": gettext_lazy("Só as organizações concedidas abaixo."),
+            },
+            icons={"all": "globe", "selected": "building"},
+        ),
+        help_text=gettext_lazy("Disponibilizar não ativa: cada organização ainda escolhe se usa a app."),
     )
     expected_revision = forms.IntegerField(min_value=0, widget=forms.HiddenInput)
 
@@ -270,14 +382,16 @@ def _grantable_organizations(granted_ids):
 class AppGrantForm(forms.Form):
     """Grant one more organization a ``selected`` app; the picker offers only active, ungranted ones."""
 
-    organization = forms.ModelChoiceField(label="Organização", queryset=None, empty_label="Escolha…")
+    organization = forms.ModelChoiceField(
+        label=gettext_lazy("Organização"), queryset=None, empty_label=gettext_lazy("Escolha…"), widget=SearchSelect
+    )
 
     def __init__(self, *args, granted_ids=frozenset(), **kwargs):
         super().__init__(*args, **kwargs)
         field = self.fields["organization"]
         field.queryset = _grantable_organizations(granted_ids)
         field.label_from_instance = lambda organization: f"{organization.name} ({organization.slug})"
-        field.error_messages["invalid_choice"] = "Escolha uma organização ativa que ainda não tenha a app."
+        field.error_messages["invalid_choice"] = gettext("Escolha uma organização ativa que ainda não tenha a app.")
 
 
 class AppLimitsForm(forms.Form):
@@ -303,7 +417,7 @@ class AppLimitsForm(forms.Form):
                 required=False,
                 min_value=0,
                 max_value=MAX_APP_LIMIT,
-                help_text=code,
+                help_text=gettext("Vazio ou zero não acrescenta nada."),
             )
 
     @classmethod
@@ -323,7 +437,15 @@ class LimitOverrideForm(forms.Form):
     metric = forms.ChoiceField(label=gettext_lazy("Métrica"), choices=())
     mode = forms.ChoiceField(
         label=gettext_lazy("Ajuste"),
-        choices=(("bonus", gettext_lazy("Bônus: soma ao limite calculado")), ("fixed", gettext_lazy("Limite fixo"))),
+        choices=(("bonus", gettext_lazy("Bônus")), ("fixed", gettext_lazy("Limite fixo"))),
+        initial="bonus",
+        widget=ChoiceCards(
+            descriptions={
+                "bonus": gettext_lazy("Soma ao limite calculado pelo plano e pelas apps."),
+                "fixed": gettext_lazy("Substitui o limite calculado."),
+            },
+            icons={"bonus": "plus", "fixed": "lock"},
+        ),
     )
     value = forms.IntegerField(
         label=gettext_lazy("Valor"),
@@ -363,24 +485,32 @@ class LimitOverrideRemoveForm(forms.Form):
 
 
 class SettingLockForm(forms.Form):
-    """Lock one setting of one organization (#701): the key, the value typed as text and a reason."""
+    """Lock one setting of one organization (#701): the key, the value and a reason.
 
-    key = forms.ChoiceField(label=gettext_lazy("Configuração"), choices=())
-    value = forms.CharField(
-        label=gettext_lazy("Valor"),
-        required=False,
-        max_length=2000,
-        widget=forms.Textarea(attrs={"rows": 2}),
-        help_text=gettext_lazy("Sim/não para ligar e desligar; vazio no logo e no ícone (trava o atual)."),
-    )
+    With the setting chosen (``?key=`` on the page), the value takes the control of its kind.
+    """
+
+    key = forms.ChoiceField(label=gettext_lazy("Configuração"), choices=(), widget=SearchSelect)
+    value = forms.CharField(label=gettext_lazy("Valor"), required=False, max_length=2000)
     reason = forms.CharField(label=gettext_lazy("Motivo"), max_length=500)
     expected_revision = forms.IntegerField(min_value=0, widget=forms.HiddenInput)
 
     def __init__(self, *args, settings=None, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["key"].choices = [
-            (key, f"{setting.group} · {setting.label} ({key})") for key, setting in (settings or {}).items()
-        ]
+        settings = settings or {}
+        self.fields["key"].choices = _setting_choices(settings)
+        setting = settings.get(_chosen_key(self))
+        if setting is not None and setting.kind == "frozen":
+            self.fields["value"].widget = forms.HiddenInput()
+            self.fields["value"].help_text = ""
+        elif setting is not None:
+            self.fields["value"] = typed_value_field(setting.kind, label=gettext("Valor"))
+        else:
+            self.fields["value"].widget = forms.Textarea(attrs={"rows": 2})
+            self.fields["value"].help_text = gettext(
+                "Escolha a configuração na tabela para ver o campo do tipo dela; sim/não liga e desliga, "
+                "vazio no logo e no ícone trava o atual."
+            )
 
 
 class SettingUnlockForm(forms.Form):
@@ -413,13 +543,25 @@ class StorageQuotaForm(forms.Form):
             ("limited", gettext_lazy("Limite próprio")),
             ("unlimited", gettext_lazy("Ilimitada")),
         ),
+        widget=ChoiceCards(
+            descriptions={
+                "default": gettext_lazy("Segue a cota configurada na instância."),
+                "limited": gettext_lazy("Um limite só desta organização."),
+                "unlimited": gettext_lazy("Sem limite de espaço."),
+            },
+            icons={"default": "cog", "limited": "lock", "unlimited": "globe"},
+        ),
     )
-    quota_mib = forms.IntegerField(
-        label="Limite (MiB)",
-        min_value=0,
-        max_value=10**9,
-        required=False,
-        help_text=gettext_lazy("Só para limite próprio."),
+    quota_mib = show_when(
+        forms.IntegerField(
+            label=gettext_lazy("Limite (MiB)"),
+            min_value=0,
+            max_value=10**9,
+            required=False,
+            help_text=gettext_lazy("Só para limite próprio."),
+        ),
+        "mode",
+        "limited",
     )
     expected_revision = forms.IntegerField(min_value=1, required=False, widget=forms.HiddenInput)
 

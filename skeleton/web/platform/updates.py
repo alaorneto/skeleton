@@ -16,7 +16,7 @@ from django import forms
 from django.conf import settings
 from django.contrib import messages
 from django.core.files.uploadhandler import FileUploadHandler, StopUpload
-from django.http import HttpResponse, HttpResponseRedirect
+from django.http import Http404, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -55,6 +55,7 @@ from skeleton.system.releases import (
 )
 from skeleton.system.releases import update_agent as request_agent_update
 from skeleton.web.confirm import PLATFORM_TEMPLATE, Confirmation, confirmation_step
+from skeleton.web.form_widgets import ChoiceCards, show_when
 
 from .guards import platform_page
 
@@ -144,7 +145,12 @@ class UploadForm(forms.Form):
     )
 
 
+PACKAGE_ACTIONS = ("install", "update", "reinstall", "core_update")
+
+
 class PlanForm(forms.Form):
+    """The operation comes first; only the field it uses shows (packages, or the apps to take out)."""
+
     action = forms.ChoiceField(
         label=gettext_lazy("Operação"),
         choices=(
@@ -154,19 +160,44 @@ class PlanForm(forms.Form):
             ("reinstall", gettext_lazy("Reinstalar código")),
             ("core_update", gettext_lazy("Atualizar núcleo")),
         ),
-    )
-    artifacts = forms.CharField(
-        label=gettext_lazy("Digests dos pacotes"),
-        required=False,
-        widget=forms.Textarea(attrs={"rows": 2}),
-        help_text=gettext_lazy(
-            "SHA-256 devolvidos pelo envio ou pela busca de versões; separe por espaço ou vírgula para atualizar em conjunto."
+        widget=ChoiceCards(
+            descriptions={
+                "install": gettext_lazy("Uma app nova, de um pacote enviado ou buscado."),
+                "update": gettext_lazy("Uma versão nova de apps já instaladas."),
+                "uninstall": gettext_lazy("Retira o código de apps; os dados ficam."),
+                "reinstall": gettext_lazy("Devolve o código de uma app retirada."),
+                "core_update": gettext_lazy("Uma versão nova do núcleo."),
+            },
+            icons={
+                "install": "arrow-down-tray",
+                "update": "arrow-up-circle",
+                "uninstall": "archive",
+                "reinstall": "restore",
+                "core_update": "server-stack",
+            },
         ),
     )
-    app_ids = forms.CharField(
-        label=gettext_lazy("IDs das apps a desinstalar"),
-        required=False,
-        help_text=gettext_lazy("Somente para desinstalação. Dados e migrations históricas são preservados."),
+    artifacts = show_when(
+        forms.CharField(
+            label=gettext_lazy("Digests dos pacotes"),
+            required=False,
+            widget=forms.Textarea(attrs={"rows": 2, "spellcheck": "false", "autocomplete": "off"}),
+            help_text=gettext_lazy(
+                "Menos na desinstalação: os SHA-256 devolvidos pelo envio ou pela busca de versões; separe por "
+                "espaço ou vírgula para atualizar em conjunto."
+            ),
+        ),
+        "action",
+        *PACKAGE_ACTIONS,
+    )
+    app_ids = show_when(
+        forms.CharField(
+            label=gettext_lazy("IDs das apps a desinstalar"),
+            required=False,
+            help_text=gettext_lazy("Só na desinstalação. Dados e migrations históricas são preservados."),
+        ),
+        "action",
+        "uninstall",
     )
 
     def clean_artifacts(self):
@@ -183,11 +214,18 @@ class PlanForm(forms.Form):
 
     def clean(self):
         values = super().clean()
+        if "artifacts" in self.errors or "app_ids" in self.errors:
+            return values
         if values.get("action") == "uninstall":
-            if values.get("artifacts") or not values.get("app_ids"):
-                raise forms.ValidationError(gettext("Desinstalação exige IDs de apps, sem pacotes."))
-        elif not values.get("artifacts") or values.get("app_ids"):
-            raise forms.ValidationError(gettext("Instalação/atualização exige pacotes, sem IDs de retirada."))
+            if values.get("artifacts"):
+                self.add_error("artifacts", gettext("Desinstalação exige IDs de apps, sem pacotes."))
+            if not values.get("app_ids"):
+                self.add_error("app_ids", gettext("Desinstalação exige IDs de apps, sem pacotes."))
+        elif values.get("action"):
+            if values.get("app_ids"):
+                self.add_error("app_ids", gettext("Instalação/atualização exige pacotes, sem IDs de retirada."))
+            if not values.get("artifacts"):
+                self.add_error("artifacts", gettext("Instalação/atualização exige pacotes, sem IDs de retirada."))
         return values
 
 
@@ -231,7 +269,8 @@ class SourceForm(forms.Form):
     source_id = forms.RegexField(r"^[a-z][a-z0-9-]{0,31}$", label=gettext_lazy("Identificador"), max_length=32)
     repository = forms.CharField(label=gettext_lazy("Repositório do GitHub (dono/nome)"), max_length=140)
     publisher = forms.ChoiceField(label=gettext_lazy("Publicador (chave aprovada no servidor)"), choices=())
-    channel = forms.ChoiceField(label=gettext_lazy("Canal"), choices=(("stable", "stable"),), initial="stable")
+    # The only channel published: said as text on the page, not a select of one option (#958).
+    channel = forms.ChoiceField(choices=(("stable", "stable"),), initial="stable", widget=forms.HiddenInput)
     private = forms.BooleanField(
         label=gettext_lazy("Repositório privado (token configurado no servidor)"), required=False
     )
@@ -1532,7 +1571,29 @@ def sources(request):
     return redirect("platform:updates-sources")
 
 
+def _describe_remove_source(request):
+    """Removing a release source is confirmed: the agent stops reading it, and so do the checks (#955)."""
+    source_id = request.GET.get("source_id", "")
+    if not re.fullmatch("[a-z][a-z0-9-]{0,31}", source_id):
+        raise Http404
+    return Confirmation(
+        title=gettext("Remover fonte de releases"),
+        subject=source_id,
+        message=gettext(
+            "O agente deixa de consultar esta fonte, e as versões dela somem de Verificar agora. Para voltar, "
+            "cadastre a fonte de novo com o repositório e o publicador."
+        ),
+        submit_label=gettext("Remover fonte"),
+        cancel_url=reverse("platform:updates-sources"),
+        eyebrow=gettext("Atualizações da plataforma"),
+        hidden={"source_id": source_id},
+        template=PLATFORM_TEMPLATE,
+        context={"platform_section": "updates"},
+    )
+
+
 @platform_page(capability="updates.operate", writes=True)
+@confirmation_step(_describe_remove_source)
 @require_http_methods(["POST"])
 @recent_authentication_required
 def remove_source(request):

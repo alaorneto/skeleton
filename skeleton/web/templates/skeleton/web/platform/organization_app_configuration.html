@@ -15,7 +15,7 @@
     {% include "skeleton/web/components/form-errors.html" %}
     {% include "skeleton/web/components/form-fields.html" %}
     <p class="mt-2 text-sm/6 text-body-subtle">{% translate "A mudança é auditada e exige autenticação recente. Sem a app ativa, a configuração fica guardada para quando ela for ativada." %}</p>
-    <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar" %}</button><a class="btn btn-secondary" href="{% url 'platform:organization' subject.pk %}">{% translate "Voltar" %}</a></div>
+    <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar configuração" %}</button><a class="btn btn-secondary" href="{% url 'platform:organization' subject.pk %}">{% translate "Voltar" %}</a></div>
   </form>
 </section>
 </div>
