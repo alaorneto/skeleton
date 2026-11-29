@@ -242,12 +242,12 @@ def test_window_over_400_days_is_invalid_without_events(scenario):
 
 
 def test_too_many_occurrences_is_invalid_input(scenario, monkeypatch):
-    from skeleton.contrib.calendar import service_api
+    from skeleton.contrib.calendar import service_support
     from skeleton.service_api import InvalidInput
     from skeleton.testing.service_api import acting_as
 
     _events(scenario, shared(scenario).pk, 4)
-    monkeypatch.setattr(service_api, "MAX_OCCURRENCES_PER_CALL", 3)
+    monkeypatch.setattr(service_support, "MAX_OCCURRENCES_PER_CALL", 3)  # Read where occurrences expand (#929).
     with acting_as(scenario.member, scenario.a) as actor, pytest.raises(InvalidInput):
         CalendarService().upcoming(actor=actor, start=START - timedelta(days=1), end=START + timedelta(days=1))
 
@@ -308,7 +308,7 @@ def test_all_day_occurrences_carry_dates(scenario):
 
 def test_idempotent_create_returns_the_existing_event_after_a_unique_conflict(scenario, monkeypatch):
     """The lookup misses a concurrent creation; the unique conflict is resolved by reading it (#344)."""
-    from skeleton.contrib.calendar import service_api
+    from skeleton.contrib.calendar import service_events
     from skeleton.testing.service_api import acting_as
 
     calendar = shared(scenario).pk
@@ -316,13 +316,14 @@ def test_idempotent_create_returns_the_existing_event_after_a_unique_conflict(sc
         first = CalendarService().create_event(
             actor=actor, calendar_id=calendar, data=event_data(), idempotency_key="race"
         )
-    real, calls = service_api._idempotent_event, []
+    real, calls = service_events._idempotent_event, []
 
     def misses_once(uid):
         calls.append(uid)
         return None if len(calls) == 1 else real(uid)
 
-    monkeypatch.setattr(service_api, "_idempotent_event", misses_once)
+    # Looked up by create_event in the module of the event methods (#929).
+    monkeypatch.setattr(service_events, "_idempotent_event", misses_once)
     with acting_as(scenario.member, scenario.a) as actor:
         again = CalendarService().create_event(
             actor=actor, calendar_id=calendar, data=event_data(), idempotency_key="race"
