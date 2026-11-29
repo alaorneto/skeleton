@@ -193,3 +193,15 @@ def test_old_requests_and_orphan_blobs_are_cleaned(cluster):
     cluster.primary_bus.cleanup()
     assert cluster.primary.query_one("SELECT count(*) FROM skeleton_deploy.request WHERE path = '/x'")[0] == 0
     assert cluster.primary.query_one("SELECT count(*) FROM skeleton_deploy.blob_meta")[0] == 0
+
+
+def test_a_node_reports_why_it_did_not_reach_the_agent_target(cluster):
+    """#937: the closed code and the target it refers to; anything else is not recorded."""
+    cluster.follower.heartbeat(problem=("artifact_source_unreachable", "a" * 64))
+    node = next(node for node in cluster.primary.nodes() if node["node_id"] == "node-b")
+    assert (node["problem"], node["problem_target"]) == ("artifact_source_unreachable", "a" * 64)
+    cluster.follower.heartbeat(problem=("Not a code!", "a" * 64))
+    node = next(node for node in cluster.primary.nodes() if node["node_id"] == "node-b")
+    assert (node["problem"], node["problem_target"]) == ("", "")
+    status = cluster.primary.status()
+    assert "agent_target" in status and all("problem" in node for node in status["nodes"])

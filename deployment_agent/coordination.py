@@ -106,6 +106,9 @@ DDL = (
     " epoch bigint NOT NULL, created_at timestamptz NOT NULL DEFAULT now())",
     "ALTER TABLE skeleton_deploy.node ADD COLUMN IF NOT EXISTS services jsonb NOT NULL DEFAULT '{}'",
     "ALTER TABLE skeleton_deploy.rollout ADD COLUMN IF NOT EXISTS inputs jsonb",
+    # #937: why a node did not reach the agent target, and which target that was.
+    "ALTER TABLE skeleton_deploy.node ADD COLUMN IF NOT EXISTS problem text NOT NULL DEFAULT ''",
+    "ALTER TABLE skeleton_deploy.node ADD COLUMN IF NOT EXISTS problem_target text NOT NULL DEFAULT ''",
     # #935: what another node needs to build a release, and the platform page's sources (no tokens).
     "CREATE TABLE IF NOT EXISTS skeleton_deploy.release_inputs ("
     " release text PRIMARY KEY, inputs jsonb NOT NULL, epoch bigint NOT NULL,"
@@ -185,6 +188,7 @@ def settings_for(config: Any) -> ClusterSettings | None:
     )
 
 
+PROBLEM = re.compile(r"[a-z0-9_]{1,64}")
 SERVICES = ("web", "worker", "scheduler")
 SERVICE_STATES = frozenset({"running", "stopped", "waiting", "failed"})
 
@@ -244,6 +248,8 @@ class Coordinator:
         self._last_try: float | None = None
         self._last_renew = 0.0
         self.problem: str | None = None
+        # The code with which this node failed to follow an agent target, and that target (#937).
+        self.agent_problem: tuple[str, str] | None = None
 
     # ------------------------------------------------------------------ connections
 
@@ -335,6 +341,7 @@ class Coordinator:
         phase: str | None = None,
         operation_id: str | None = None,
         services: JSON | None = None,
+        problem: tuple[str, str] | None = None,
     ) -> None:
         """Register this node or refresh its row; ``phase`` (with its operation and epoch) only when given.
 
@@ -342,17 +349,20 @@ class Coordinator:
         """
         import json
 
+        code, target = problem if problem is not None and PROBLEM.fullmatch(problem[0]) else ("", "")
         with self._lock:
             self._execute(
                 "INSERT INTO skeleton_deploy.node (node_id, role, cluster_url, release, generation, phase, operation_id,"
-                " phase_epoch, agent_version, services)"
-                " VALUES (%s, %s, %s, %s, %s, COALESCE(%s, ''), COALESCE(%s, ''), %s, %s, COALESCE(%s::jsonb, '{}'))"
+                " phase_epoch, agent_version, services, problem, problem_target)"
+                " VALUES (%s, %s, %s, %s, %s, COALESCE(%s, ''), COALESCE(%s, ''), %s, %s, COALESCE(%s::jsonb, '{}'),"
+                " %s, %s)"
                 " ON CONFLICT (node_id) DO UPDATE SET role = excluded.role, cluster_url = excluded.cluster_url,"
                 " release = excluded.release, generation = excluded.generation,"
                 " phase = COALESCE(%s, skeleton_deploy.node.phase),"
                 " operation_id = COALESCE(%s, skeleton_deploy.node.operation_id),"
                 " phase_epoch = COALESCE(%s, skeleton_deploy.node.phase_epoch),"
                 " services = COALESCE(%s::jsonb, skeleton_deploy.node.services),"
+                " problem = excluded.problem, problem_target = excluded.problem_target,"
                 " agent_version = excluded.agent_version, heartbeat_at = now()",
                 (
                     self.settings.node_id,
@@ -365,6 +375,8 @@ class Coordinator:
                     self._phase_epoch if phase is not None else None,
                     self.agent_version,
                     json.dumps(services) if services is not None else None,
+                    code,
+                    target,
                     phase,
                     operation_id,
                     self._phase_epoch if phase is not None else None,
@@ -692,8 +704,8 @@ class Coordinator:
     def nodes(self) -> list[JSON]:
         rows = self.query_all(
             "SELECT node_id, role, cluster_url, release, generation, phase, phase_epoch, agent_version,"
-            " extract(epoch FROM now() - heartbeat_at), extract(epoch FROM now() - registered_at), services"
-            " FROM skeleton_deploy.node ORDER BY node_id"
+            " extract(epoch FROM now() - heartbeat_at), extract(epoch FROM now() - registered_at), services,"
+            " problem, problem_target FROM skeleton_deploy.node ORDER BY node_id"
         )
         return [
             {
@@ -709,8 +721,24 @@ class Coordinator:
                 "registered_age_s": float(registered),
                 "alive": float(age) < ALIVE_S,
                 "services": clean_services(services),
+                "problem": problem if PROBLEM.fullmatch(problem or "") else "",
+                "problem_target": problem_target if problem and PROBLEM.fullmatch(problem) else "",
             }
-            for node_id, role, url, release, generation, phase, phase_epoch, version, age, registered, services in rows
+            for (
+                node_id,
+                role,
+                url,
+                release,
+                generation,
+                phase,
+                phase_epoch,
+                version,
+                age,
+                registered,
+                services,
+                problem,
+                problem_target,
+            ) in rows
         ]
 
     def status(self) -> JSON:
@@ -723,6 +751,7 @@ class Coordinator:
                 "primary": self.primary(),
                 "nodes": [{key: value for key, value in node.items() if key != "cluster_url"} for node in self.nodes()],
                 "problem": self.problem,
+                "agent_target": self.agent_target(),
             }
 
     # ------------------------------------------------------------------ shared storage of the candidates
@@ -762,7 +791,10 @@ class Coordinator:
         """One step of the background loop of ``serve``: heartbeat, renew or try the lock."""
         state = describe() if describe else {}
         self.heartbeat(
-            release=str(state.get("release", "")), generation=state.get("generation"), services=state.get("services")
+            release=str(state.get("release", "")),
+            generation=state.get("generation"),
+            services=state.get("services"),
+            problem=self.agent_problem,
         )
         if not self.settings.candidate:
             return

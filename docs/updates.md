@@ -167,6 +167,8 @@ A prévia indica em "O site sai do ar?" o **modo de atualização**:
 - patches sem migrations, na mesma linha `major.minor` e sem alteração nas apps, executam nó a nó sem janela de manutenção (modo `rolling`), embora a tela de confirmação ofereça a opção **Forçar janela de manutenção**;
 - todas as demais mudanças utilizam janela de manutenção em todos os nós — inclusive atualizações que reinstalam triggers e guards de infraestrutura (`UpgradeRecordGuards`), pois a recriação de triggers obtém lock breve de DDL nas tabelas afetadas.
 
+Quando o passo do núcleo exige um agente mais novo, o clique atualiza primeiro o agente de todos os nós (cada um baixa o pacote da origem) e a página de espera só pede o plano do núcleo quando **todos os nós vivos** informam a versão nova. A espera lista cada nó atrasado com a versão que tem e, quando um nó informa que não vai chegar à versão pedida (por exemplo, `artifact_source_unreachable`, `package_verification_failed`, `agent_build_failed` ou `agent_update_manual`), termina na hora com a frase do problema de cada nó, sem esperar os 30 minutos ([#937](https://github.com/alaorneto/skeleton/issues/937)). Um problema de um alvo anterior não interrompe a espera de um alvo novo.
+
 O protocolo detalhado, o efeito de cada falha e os procedimentos de recuperação estão em [agente em vários nós](deployment.md#agente-em-vários-nós-678).
 
 ## Apps

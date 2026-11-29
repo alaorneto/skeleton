@@ -461,6 +461,15 @@ ERROR_TEXT = {
         "Os agentes dos nós estão em versões diferentes. Atualize o agente antes; nos containers, a imagem de cada nó."
     ),
     # Problems a node reports in its status (#678, #689).
+    "artifact_source_unreachable": gettext_lazy(
+        "O nó não conseguiu baixar o pacote da origem. Confira a rede e o acesso dele à fonte de releases."
+    ),
+    "artifact_source_unknown": gettext_lazy(
+        "A origem do pacote não é uma fonte conhecida por este nó. Confira as fontes de releases do cluster."
+    ),
+    "artifact_unavailable": gettext_lazy(
+        "O primário não registrou de onde vem este pacote. Envie o pacote de novo ou busque-o pela fonte."
+    ),
     "agent_update_manual": gettext_lazy(
         "Este nó roda o agente da imagem do container e não segue a versão do cluster sozinho: "
         "atualize a imagem dele e rode docker compose up -d."
@@ -1639,28 +1648,50 @@ def _agent_progress(required):
     try:
         inventory = agent_client().inventory()
     except (ValueError, RuntimeError, OSError):
-        return {"ready": False, "reachable": False, "current": None, "cluster": None, "problem": None}
+        return {"ready": False, "failed": False, "reachable": False, "current": None, "cluster": None, "problem": None}
     current = _text((inventory.get("agent") or {}).get("version"), 64)
     ready = _version_at_least(current, required)
     try:
         cluster = agent_client().cluster()
     except (ValueError, RuntimeError, OSError):
         cluster = {"mode": "single"}
-    nodes, problem = None, None
+    nodes, problem, failed = None, None, False
     if cluster.get("mode") == "cluster":
         alive = [node for node in cluster.get("nodes") or () if node.get("alive")]
         behind = [node for node in alive if not _version_at_least(node.get("agent_version"), required)]
         ready = ready and not behind
-        nodes = {
-            "total": len(alive),
-            "done": len(alive) - len(behind),
-            "behind": [{"node_id": node.get("node_id"), "agent_version": node.get("agent_version")} for node in behind],
-        }
+        target = (cluster.get("agent_target") or {}).get("release")
+        rows = []
+        for node in behind:
+            # A node that said it will not reach the current target ends the wait now (#937).
+            code = node.get("problem") if target and node.get("problem_target") == target else None
+            failed = failed or bool(code)
+            rows.append(
+                {
+                    "node_id": node.get("node_id"),
+                    "agent_version": node.get("agent_version"),
+                    "problem": _node_problem(code) if code else None,
+                }
+            )
+        nodes = {"total": len(alive), "done": len(alive) - len(behind), "behind": rows}
         if cluster.get("problem"):
             problem = ERROR_TEXT.get(cluster["problem"]) or gettext(
                 "O agente deste nó informou um problema (%(code)s); veja o log dele no servidor."
             ) % {"code": cluster["problem"]}
-    return {"ready": ready, "reachable": True, "current": current, "cluster": nodes, "problem": problem}
+    return {
+        "ready": ready and not failed,
+        "failed": failed,
+        "reachable": True,
+        "current": current,
+        "cluster": nodes,
+        "problem": problem,
+    }
+
+
+def _node_problem(code):
+    return ERROR_TEXT.get(code) or gettext(
+        "O agente deste nó informou um problema (%(code)s); veja o log dele no servidor."
+    ) % {"code": code}
 
 
 @platform_page(capability="updates.operate", writes=True)
@@ -1680,6 +1711,13 @@ def agent_wait(request):
             _context(PLATFORM, flow="choose", wait_state="failed", required=required),
         )
     progress = _agent_progress(required)
+    if progress["failed"]:
+        request.session.pop(AGENT_CONTINUATION_KEY, None)
+        return render(
+            request,
+            "skeleton/web/platform/updates/agent-wait.html",
+            _context(PLATFORM, flow="choose", wait_state="failed", required=required, progress=progress),
+        )
     if not progress["ready"]:
         return render(
             request,

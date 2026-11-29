@@ -423,7 +423,14 @@ class PathAgent:
         return self.fetched
 
     def cluster(self):
-        return self.cluster_status
+        from skeleton.system.deployment_client import sanitize_cluster
+
+        # The real client sanitizes ``GET /cluster``: the page only ever sees the closed shape.
+        return (
+            sanitize_cluster(self.cluster_status)
+            if self.cluster_status.get("mode") == "cluster"
+            else self.cluster_status
+        )
 
     def preview(self, action, artifacts=None, app_ids=None):
         self.calls.append(("preview", action, artifacts))
@@ -620,6 +627,48 @@ def test_the_wait_ends_only_with_every_alive_node_on_the_new_agent(admin, monkey
     cluster["nodes"][1]["agent_version"] = "0.7.1"
     response = client.get(reverse("platform:updates-agent-wait"))
     assert "Conferir o impacto" in response.content.decode() and continuation(client) is None
+
+
+TARGET = "a" * 64
+
+
+def test_a_node_that_will_not_reach_the_agent_ends_the_wait_with_its_reason(admin, monkeypatch, subtests):
+    """#937: the problem a node reports for the current target ends the wait now, with its sentence."""
+    cluster = {
+        "mode": "cluster",
+        "agent_target": {"version": "0.7.1", "release": TARGET},
+        "nodes": [
+            {"node_id": "node-a", "alive": True, "agent_version": "0.7.1"},
+            {"node_id": "node-b", "alive": True, "agent_version": "0.6.4"},
+            {
+                "node_id": "node-c",
+                "alive": True,
+                "agent_version": "0.6.4",
+                "problem": "artifact_source_unreachable",
+                "problem_target": "b" * 64,  # An older target: says nothing about this one.
+            },
+        ],
+    }
+    double = path_agent(
+        monkeypatch, agent={"version": "0.6.4", "self_update": True}, fetched=release_fetch(), cluster=cluster
+    )
+    client = support.login(admin, password=PASSWORD, csrf=False)
+    fetch(client)
+    double.agent["version"] = "0.7.1"
+    with subtests.test("a late node and a stale problem: still waiting"):
+        body = client.get(reverse("platform:updates-agent-wait")).content.decode()
+        assert 'http-equiv="refresh"' in body and "node-b" in body and "node-c" in body
+        assert "baixar o pacote da origem" not in body and continuation(client) is not None
+    with subtests.test("a code outside the pattern never reaches the page"):
+        cluster["nodes"][2].update(problem="<b>bad</b>", problem_target=TARGET)
+        body = client.get(reverse("platform:updates-agent-wait")).content.decode()
+        assert "&lt;b&gt;" not in body and "<b>bad" not in body and continuation(client) is not None
+    with subtests.test("the problem of the current target ends the wait"):
+        cluster["nodes"][2].update(problem="artifact_source_unreachable", problem_target=TARGET)
+        response = client.get(reverse("platform:updates-agent-wait"))
+        body = response.content.decode()
+        assert "A atualização do agente não terminou" in body and 'http-equiv="refresh"' not in body
+        assert "node-c" in body and "baixar o pacote da origem" in body and continuation(client) is None
 
 
 def test_a_wait_past_thirty_minutes_says_what_to_do(admin, monkeypatch):

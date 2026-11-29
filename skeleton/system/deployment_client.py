@@ -2,6 +2,7 @@
 
 import http.client
 import json
+import re
 import socket
 from pathlib import Path
 from uuid import UUID
@@ -24,6 +25,9 @@ def _bounded_text(value, maximum=200):
 
 
 _NODE_FIELDS = ("node_id", "role", "release", "generation", "phase", "heartbeat_age_s", "agent_version", "alive")
+# A closed code and the 64-hex digest of the agent target it refers to (#937); anything else is dropped.
+PROBLEM_CODE = re.compile(r"[a-z0-9_]{1,64}")
+DIGEST = re.compile(r"[0-9a-f]{64}")
 _PRIMARY_FIELDS = ("node_id", "epoch", "renewed_age_s")
 
 
@@ -45,7 +49,7 @@ def sanitize_cluster(raw):
         return {"mode": "single"}
     primary = raw.get("primary")
     nodes = raw.get("nodes") if isinstance(raw.get("nodes"), list) else []
-    clean_nodes = [_closed(node, _NODE_FIELDS) for node in nodes[:64] if isinstance(node, dict)]
+    clean_nodes = [_node(node) for node in nodes[:64] if isinstance(node, dict)]
     versions = {node.get("agent_version") for node in clean_nodes if node.get("alive") and node.get("agent_version")}
     return {
         "mode": "cluster",
@@ -55,7 +59,28 @@ def sanitize_cluster(raw):
         "primary": _closed(primary, _PRIMARY_FIELDS) if isinstance(primary, dict) else None,
         "nodes": clean_nodes,
         "problem": raw.get("problem") if _bounded_text(raw.get("problem"), 100) else None,
+        "agent_target": _target(raw.get("agent_target")),
     }
+
+
+def _node(raw):
+    node = _closed(raw, _NODE_FIELDS)
+    problem, target = raw.get("problem"), raw.get("problem_target")
+    if (
+        isinstance(problem, str)
+        and PROBLEM_CODE.fullmatch(problem)
+        and isinstance(target, str)
+        and DIGEST.fullmatch(target)
+    ):
+        node["problem"], node["problem_target"] = problem, target
+    return node
+
+
+def _target(raw):
+    if not isinstance(raw, dict) or not isinstance(raw.get("release"), str) or not DIGEST.fullmatch(raw["release"]):
+        return None
+    version = raw.get("version")
+    return {"release": raw["release"], "version": version if _bounded_text(version, 64) else ""}
 
 
 def sanitize_details(raw):

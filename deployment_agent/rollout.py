@@ -613,13 +613,23 @@ class Follower:
         from . import selfupdate
 
         target = self.coordinator.agent_target()
-        if target is None or target["release"] == self.agent_attempted:
+        if target is None or target["version"] == selfupdate.agent_version():
+            self.coordinator.agent_problem = None  # On the target, or no target: nothing to report (#937).
+            return
+        problem = self.coordinator.agent_problem
+        if problem is not None and problem[1] != target["release"]:
+            self.coordinator.agent_problem = None  # A new target: the old problem says nothing about it.
+        if target["release"] == self.agent_attempted:
             return
         self.agent_attempted = target["release"]
         try:
             selfupdate.follow_agent_target(self.service)
         except AgentError as error:
             self.coordinator.problem = error.code
+            self.coordinator.agent_problem = (error.code, target["release"])
+        else:
+            if self.coordinator.problem == "agent_update_manual":
+                self.coordinator.agent_problem = ("agent_update_manual", target["release"])
 
     def _held_services(self) -> list[str]:
         """Services whose launcher is waiting for the agent while expected running (#916)."""
