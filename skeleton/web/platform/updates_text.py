@@ -1,0 +1,220 @@
+"""What /platform/updates/ says about the agent's codes (#822, #937): closed codes to sentences.
+
+Only texts and pure functions: no request, no agent call. ``skeleton.web.platform.updates``
+re-exports every name, which stays the import path of the views and the tests (#929).
+"""
+
+from django.utils.translation import gettext, gettext_lazy
+
+# Operator-facing text of the agent update codes (#497); any other code is shown as is.
+ERROR_TEXT = {
+    # The agent did not answer on its control socket (#776): say what it means, not the code.
+    "agent_unavailable": gettext_lazy(
+        "O agente de deployment não respondeu. Confira se o serviço do agente está no ar e tente de novo."
+    ),
+    # The call passed the web deadline (#921); the agent keeps working on it.
+    "agent_busy": gettext_lazy(
+        "O agente de deployment ainda está trabalhando neste pedido. Aguarde alguns instantes e tente de novo: "
+        "o que ele já baixou ou preparou não se perde."
+    ),
+    "agent_update_required": gettext_lazy(
+        "O agente de deployment é mais antigo que a linha do núcleo de destino: atualize o agente primeiro."
+    ),
+    "agent_self_update_unavailable": gettext_lazy(
+        "Este agente não se atualiza sozinho (sem o volume agent_code): atualize a imagem do agente e recrie o serviço."
+    ),
+    "release_without_agent": gettext_lazy("O pacote de release não traz o agente de deployment."),
+    "agent_publisher_not_allowed": gettext_lazy(
+        "O publicador deste pacote não pode fornecer o agente: só o publicador do núcleo instalado ou um de agent_publishers."
+    ),
+    "agent_already_current": gettext_lazy("O agente de deployment já está nesta versão."),
+    "agent_downgrade_forbidden": gettext_lazy("O pacote traz um agente mais antigo que o instalado."),
+    "agent_target_unavailable": gettext_lazy("O pacote não traz dependências para a plataforma do agente."),
+    "agent_build_failed": gettext_lazy(
+        "A montagem do agente novo falhou; o agente atual continua em uso. Veja o diário do agente no servidor."
+    ),
+    # Sources registered on the page (#499).
+    "invalid_source": gettext_lazy("Fonte inválida: confira o identificador, o repositório e o canal."),
+    "source_id_reserved": gettext_lazy(
+        "Este identificador é de uma fonte do arquivo do agente e não pode ser usado aqui."
+    ),
+    "publisher_not_approved": gettext_lazy(
+        "O publicador escolhido não está aprovado no servidor (approved_publishers do agente)."
+    ),
+    "too_many_sources": gettext_lazy(
+        "O limite de fontes cadastradas foi atingido. Remova uma antes de cadastrar outra."
+    ),
+    "source_not_found": gettext_lazy("A fonte não está cadastrada."),
+    "invalid_managed_sources": gettext_lazy(
+        "As fontes cadastradas estão inválidas no agente (por exemplo, um publicador deixou de ser aprovado). "
+        "Corrija o arquivo sources.json do agente no servidor."
+    ),
+    "github_token_missing": gettext_lazy("Repositório privado exige o token configurado no arquivo do agente."),
+    # Update path and sources (#500).
+    "version_jump_forbidden": gettext_lazy(
+        "Esta versão está mais de uma linha à frente da instalada. Siga os passos indicados em Atualizações da plataforma."
+    ),
+    "release_environment_conflict": gettext_lazy(
+        "Este núcleo já foi recebido com outro conjunto de dependências. O publicador precisa publicar outra versão."
+    ),
+    "dependency_version_conflict": gettext_lazy(
+        "Uma dependência do projeto (project_requirements_lock) fixa outra versão de uma dependência do núcleo."
+    ),
+    "github_rate_limited": gettext_lazy(
+        "O GitHub limitou as consultas deste servidor. Tente de novo mais tarde ou configure um token no agente."
+    ),
+    "github_release_not_found": gettext_lazy("O repositório não tem release publicado (ou não está acessível)."),
+    "source_index_missing": gettext_lazy(
+        "O release mais recente ainda não tem o índice assinado. Logo depois de uma publicação, aguarde alguns minutos."
+    ),
+    "github_asset_missing": gettext_lazy("O arquivo indicado pelo índice não está no release do GitHub."),
+    "github_asset_url_rejected": gettext_lazy(
+        "O download do GitHub apontou para um endereço não permitido pelo agente."
+    ),
+    "catalogue_publisher_mismatch": gettext_lazy(
+        "O índice desta fonte foi assinado por outro publicador que não o escolhido para ela."
+    ),
+    "catalogue_artifact_path_rejected": gettext_lazy("O índice desta fonte aponta para um arquivo fora do permitido."),
+    "catalogue_unavailable": gettext_lazy(
+        "A fonte não respondeu ou respondeu em formato inesperado. Tente de novo mais tarde."
+    ),
+    "catalogue_download_too_large": gettext_lazy("O arquivo da fonte passa do limite de tamanho do agente."),
+    "catalogue_redirect_rejected": gettext_lazy("A fonte tentou redirecionar o download, o que o agente não segue."),
+    "package_verification_failed": gettext_lazy(
+        "O pacote não passou na verificação: assinatura de publicador não aprovado, conteúdo alterado ou formato inválido."
+    ),
+    "stored_artifact_corrupted": gettext_lazy(
+        "O pacote guardado no agente foi alterado. Avise o operador do servidor."
+    ),
+    # A cluster of agents (#678-#684).
+    "no_primary": gettext_lazy(
+        "Nenhum agente primário ativo: atualizações e instalação de apps ficam suspensas até um candidato assumir. "
+        "O site continua no ar."
+    ),
+    "primary_unreachable": gettext_lazy(
+        "O agente primário não respondeu a tempo pelo banco de dados. Confira se ele está no ar e conectado ao PostgreSQL."
+    ),
+    "not_primary": gettext_lazy("Este agente deixou de ser o primário; tente de novo em alguns segundos."),
+    "cluster_busy": gettext_lazy("Há uma operação em curso no cluster; espere ela terminar."),
+    "recovery_or_operation_pending": gettext_lazy(
+        "Há uma operação pendente ou interrompida (por exemplo, depois da troca do agente primário). "
+        "O operador precisa concluir a recuperação no servidor antes de outra atualização."
+    ),
+    "rolling_not_eligible": gettext_lazy("Este plano não pode trocar nó a nó: ele precisa da janela de manutenção."),
+    "follower_prepare_failed": gettext_lazy("Um nó não conseguiu receber o release; nada mudou."),
+    "follower_drain_failed": gettext_lazy("Um nó não parou a tempo; a atualização foi desfeita antes das migrations."),
+    "follower_cutover_failed": gettext_lazy(
+        "Um nó não trocou o release depois das migrations. A manutenção continua: veja a recuperação no servidor."
+    ),
+    "rolling_node_failed": gettext_lazy(
+        "Um nó falhou na troca nó a nó e voltou ao release anterior. "
+        "Para devolver o primário ao release anterior, execute recover <operação> abort no servidor."
+    ),
+    "active_pointer_conflict": gettext_lazy(
+        "O ponteiro do release ativo diverge do estado gravado pelo agente "
+        "(por exemplo, após uma troca nó a nó interrompida). "
+        "Consulte o journal e execute recover <operação> abort ou reconcile no servidor."
+    ),
+    "agent_versions_differ": gettext_lazy(
+        "Os agentes dos nós estão em versões diferentes. Atualize o agente antes; nos containers, a imagem de cada nó."
+    ),
+    # Problems a node reports in its status (#678, #689).
+    "artifact_source_unreachable": gettext_lazy(
+        "O nó não conseguiu baixar o pacote da origem. Confira a rede e o acesso dele à fonte de releases."
+    ),
+    "artifact_source_unknown": gettext_lazy(
+        "A origem do pacote não é uma fonte conhecida por este nó. Confira as fontes de releases do cluster."
+    ),
+    "artifact_unavailable": gettext_lazy(
+        "O primário não registrou de onde vem este pacote. Envie o pacote de novo ou busque-o pela fonte."
+    ),
+    "agent_update_manual": gettext_lazy(
+        "Este nó roda o agente da imagem do container e não segue a versão do cluster sozinho: "
+        "atualize a imagem dele e rode docker compose up -d."
+    ),
+    "agent_update_followers_timeout": gettext_lazy(
+        "Os nós seguidores não convergiram para a nova versão do agente dentro do prazo; "
+        "a atualização do primário foi abortada para evitar versões mistas."
+    ),
+    "cluster_storage_not_shared": gettext_lazy(
+        "Os candidatos não dividem o mesmo storage_root: nenhum deles assume como primário até a montagem "
+        "compartilhada ser corrigida."
+    ),
+}
+
+
+PROBLEM_TEXT = {
+    "missing_dependency": gettext_lazy(
+        "{component} exige {dependency} {required}, que não está instalada nem incluída no plano."
+    ),
+    "incompatible_dependency_version": gettext_lazy(
+        "{component} exige {dependency} {required}; a versão resultante seria {found}."
+    ),
+    "dependency_cycle": gettext_lazy("Dependência circular: {path}."),
+    "conflicting_release": gettext_lazy(
+        "{component} declara conflito com {dependency} {required}; a versão resultante seria {found}."
+    ),
+    "incompatible_platform": "{component} exige {dependency} {required}; o ambiente-alvo tem {found}.",
+    "identity_collision": gettext_lazy("{component} aparece mais de uma vez no plano."),
+    "namespace_collision": gettext_lazy("{component} usa um label ou pacote Python já ocupado por outra app."),
+    "wheel_pin_conflict": "{component} fixa {dependency} {required}, em conflito com {found} fixado por outro componente.",
+    "installed_dependents": gettext_lazy(
+        "{component} depende de {dependency}: retire as duas no mesmo plano ou mantenha {dependency}."
+    ),
+    "agent_update_required": gettext_lazy(
+        "{component} {found} não instala o núcleo {required}: atualize o agente antes do núcleo."
+    ),
+}
+
+
+class _Missing(dict):
+    def __missing__(self, key):
+        return "—"
+
+
+def describe_problems(details):
+    """Operator-facing text for the agent's closed problem shape; values stay autoescaped."""
+    problems = []
+    for detail in details:
+        values = _Missing(detail)
+        values["path"] = " → ".join(detail.get("path", ())) or "—"
+        text = PROBLEM_TEXT.get(detail["code"], gettext("Problema de dependência: {code} em {component}."))
+        problems.append(
+            {
+                "text": text.format_map(values),
+                "suggestions": detail.get("suggestions", ()),
+                # An out-of-range installed dependency is replaced by an update, not installed.
+                "upgrade": detail["code"] == "incompatible_dependency_version",
+            }
+        )
+    return problems
+
+
+BLOCKED_TEXT = {
+    "missing_intermediate_release": gettext_lazy(
+        "Falta publicar uma versão intermediária: esta instalação não pode pular direto para {latest}."
+    ),
+    "incompatible_runtime": gettext_lazy(
+        "As versões mais novas não são compatíveis com o Python ou o núcleo desta instalação."
+    ),
+}
+
+
+# The recovery the agent promises for a plan, in a sentence (#823); any other value is shown as is.
+RECOVERY_TEXT = {
+    "restore_database_and_previous_release_before_new_writes; operator_repair_to_complete": gettext_lazy(
+        "Se algo falhar antes de o tráfego voltar, o agente restaura o banco e a versão anterior sozinho. "
+        "Depois que o tráfego volta, a recuperação é feita pelo operador no servidor (veja o guia)."
+    ),
+}
+
+
+def problem_sentence(code):
+    """A sentence for a closed problem code of an agent, never the bare code (#937, #939)."""
+    return ERROR_TEXT.get(code) or gettext(
+        "O agente deste nó informou um problema (%(code)s); veja o log dele no servidor."
+    ) % {"code": code}
+
+
+def _text(value, maximum=200):
+    return value if isinstance(value, str) and 0 < len(value) <= maximum else None

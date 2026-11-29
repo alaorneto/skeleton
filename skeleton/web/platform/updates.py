@@ -12,10 +12,7 @@ import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from django import forms
-from django.conf import settings
 from django.contrib import messages
-from django.core.files.uploadhandler import FileUploadHandler, StopUpload
 from django.http import Http404, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -32,7 +29,6 @@ from skeleton.system.deployment_client import AgentError, sanitize_details
 from skeleton.system.models import ComponentInstallation, DeploymentOperation
 from skeleton.system.releases import (
     CLOSED_PREVIEW_STATES,
-    GITHUB_REPOSITORY,
     UPSTREAM_REPOSITORY,
     DeploymentUnavailable,
     agent_client,
@@ -55,9 +51,28 @@ from skeleton.system.releases import (
 )
 from skeleton.system.releases import update_agent as request_agent_update
 from skeleton.web.confirm import PLATFORM_TEMPLATE, Confirmation, confirmation_step
-from skeleton.web.form_widgets import ChoiceCards, show_when
 
 from .guards import platform_page
+from .updates_forms import (  # noqa: F401 - the facade of #929
+    PACKAGE_ACTIONS,
+    BoundedPackageUpload,
+    ConfirmationForm,
+    PlanForm,
+    SourceForm,
+    UploadForm,
+    _plan_values,
+    plan_heading,
+)
+from .updates_text import (  # noqa: F401 - the facade of #929
+    BLOCKED_TEXT,
+    ERROR_TEXT,
+    PROBLEM_TEXT,
+    RECOVERY_TEXT,
+    _Missing,
+    _text,
+    describe_problems,
+    problem_sentence,
+)
 
 __all__ = [
     "add_dependency",
@@ -135,195 +150,6 @@ def _area(value):
     return value if value in AREAS else PLATFORM
 
 
-class UploadForm(forms.Form):
-    package = forms.FileField(
-        label=gettext_lazy("Pacote assinado (.skapp)"),
-        help_text=gettext_lazy(
-            "Pacote de componente (app ou núcleo) ou pacote de release, assinado por um publicador autorizado. "
-            "O agente verifica assinatura e conteúdo antes de liberar o digest."
-        ),
-    )
-
-
-PACKAGE_ACTIONS = ("install", "update", "reinstall", "core_update")
-
-
-class PlanForm(forms.Form):
-    """The operation comes first; only the field it uses shows (packages, or the apps to take out)."""
-
-    action = forms.ChoiceField(
-        label=gettext_lazy("Operação"),
-        choices=(
-            ("install", gettext_lazy("Instalar")),
-            ("update", gettext_lazy("Atualizar")),
-            ("uninstall", gettext_lazy("Desinstalar código")),
-            ("reinstall", gettext_lazy("Reinstalar código")),
-            ("core_update", gettext_lazy("Atualizar núcleo")),
-        ),
-        widget=ChoiceCards(
-            descriptions={
-                "install": gettext_lazy("Uma app nova, de um pacote enviado ou buscado."),
-                "update": gettext_lazy("Uma versão nova de apps já instaladas."),
-                "uninstall": gettext_lazy("Retira o código de apps; os dados ficam."),
-                "reinstall": gettext_lazy("Devolve o código de uma app retirada."),
-                "core_update": gettext_lazy("Uma versão nova do núcleo."),
-            },
-            icons={
-                "install": "arrow-down-tray",
-                "update": "arrow-up-circle",
-                "uninstall": "archive",
-                "reinstall": "restore",
-                "core_update": "server-stack",
-            },
-        ),
-    )
-    artifacts = show_when(
-        forms.CharField(
-            label=gettext_lazy("Digests dos pacotes"),
-            required=False,
-            widget=forms.Textarea(attrs={"rows": 2, "spellcheck": "false", "autocomplete": "off"}),
-            help_text=gettext_lazy(
-                "Menos na desinstalação: os SHA-256 devolvidos pelo envio ou pela busca de versões; separe por "
-                "espaço ou vírgula para atualizar em conjunto."
-            ),
-        ),
-        "action",
-        *PACKAGE_ACTIONS,
-    )
-    app_ids = show_when(
-        forms.CharField(
-            label=gettext_lazy("IDs das apps a desinstalar"),
-            required=False,
-            help_text=gettext_lazy("Só na desinstalação. Dados e migrations históricas são preservados."),
-        ),
-        "action",
-        "uninstall",
-    )
-
-    def clean_artifacts(self):
-        values = self.cleaned_data["artifacts"].replace(",", " ").split()
-        if len(values) > 32 or any(not re.fullmatch("[0-9a-f]{64}", value) for value in values):
-            raise forms.ValidationError(gettext("Use digests SHA-256 retornados pelo upload."))
-        return list(dict.fromkeys(values))
-
-    def clean_app_ids(self):
-        values = self.cleaned_data["app_ids"].replace(",", " ").split()
-        if len(values) > 32 or any(not re.fullmatch("[a-zA-Z0-9_.-]{1,100}", value) for value in values):
-            raise forms.ValidationError(gettext("ID de app inválido."))
-        return list(dict.fromkeys(values))
-
-    def clean(self):
-        values = super().clean()
-        if "artifacts" in self.errors or "app_ids" in self.errors:
-            return values
-        if values.get("action") == "uninstall":
-            if values.get("artifacts"):
-                self.add_error("artifacts", gettext("Desinstalação exige IDs de apps, sem pacotes."))
-            if not values.get("app_ids"):
-                self.add_error("app_ids", gettext("Desinstalação exige IDs de apps, sem pacotes."))
-        elif values.get("action"):
-            if values.get("app_ids"):
-                self.add_error("app_ids", gettext("Instalação/atualização exige pacotes, sem IDs de retirada."))
-            if not values.get("artifacts"):
-                self.add_error("artifacts", gettext("Instalação/atualização exige pacotes, sem IDs de retirada."))
-        return values
-
-
-def plan_heading(values, artifact):
-    """ "Atualizar Notas para 1.4.0": the heading of a prefilled plan (#823); the action otherwise."""
-    manifest = artifact.get("manifest") if isinstance(artifact, dict) else None
-    manifest = manifest if isinstance(manifest, dict) else {}
-    version = _text(manifest.get("version"), 64)
-    if isinstance(artifact, dict) and artifact.get("kind") == "release":
-        core = artifact.get("core") if isinstance(artifact.get("core"), dict) else {}
-        version = _text((core.get("manifest") or {}).get("version"), 64) or version
-    name = _text(manifest.get("name"), 200) or _text(manifest.get("app_id"), 200)
-    action = values["action"]
-    if action == "core_update" and version:
-        return gettext("Atualizar o núcleo para %(version)s") % {"version": version}
-    if action == "update" and name and version:
-        return gettext("Atualizar %(name)s para %(version)s") % {"name": name, "version": version}
-    if action == "install" and name and version:
-        return gettext("Instalar %(name)s %(version)s") % {"name": name, "version": version}
-    if action == "uninstall" and values["app_ids"]:
-        return gettext("Retirar o código de %(apps)s") % {"apps": values["app_ids"].replace(" ", ", ")}
-    return values["action_label"]
-
-
-def _plan_values(form):
-    """``{action, action_label, artifacts, app_ids}`` of a plan form, bound or prefilled (#823)."""
-    if form.is_bound:
-        raw = {name: form.data.get(name, "") for name in ("action", "artifacts", "app_ids")}
-    else:
-        raw = {name: form.initial.get(name, "") for name in ("action", "artifacts", "app_ids")}
-    values = {
-        name: " ".join(value) if isinstance(value, (list, tuple)) else str(value or "") for name, value in raw.items()
-    }
-    values["action_label"] = dict(form.fields["action"].choices).get(values["action"], values["action"])
-    return values
-
-
-class SourceForm(forms.Form):
-    """A GitHub repository the agent consults (#499); keys and tokens stay in the agent file."""
-
-    source_id = forms.RegexField(r"^[a-z][a-z0-9-]{0,31}$", label=gettext_lazy("Identificador"), max_length=32)
-    repository = forms.CharField(label=gettext_lazy("Repositório do GitHub (dono/nome)"), max_length=140)
-    publisher = forms.ChoiceField(label=gettext_lazy("Publicador (chave aprovada no servidor)"), choices=())
-    # The only channel published: said as text on the page, not a select of one option (#958).
-    channel = forms.ChoiceField(choices=(("stable", "stable"),), initial="stable", widget=forms.HiddenInput)
-    private = forms.BooleanField(
-        label=gettext_lazy("Repositório privado (token configurado no servidor)"), required=False
-    )
-
-    def __init__(self, *args, publishers=(), private_available=False, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.fields["publisher"].choices = [(publisher, publisher) for publisher in publishers]
-        if not private_available:
-            del self.fields["private"]
-
-    def clean_repository(self):
-        value = self.cleaned_data["repository"].strip()
-        if "://" in value or value.lower().startswith(("github.com/", "www.github.com/")):
-            raise forms.ValidationError(gettext("Informe só dono/nome, sem https://github.com/."))
-        if not GITHUB_REPOSITORY.fullmatch(value):
-            raise forms.ValidationError(gettext("Repositório inválido: use dono/nome."))
-        return value
-
-
-class ConfirmationForm(forms.Form):
-    revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
-    plan_digest = forms.CharField(widget=forms.HiddenInput)
-    force_window = forms.BooleanField(
-        required=False,
-        label=gettext_lazy("Forçar janela de manutenção"),
-        help_text=gettext_lazy(
-            "O plano pode trocar o release nó a nó, sem tirar o site do ar. Marque para parar todos os nós juntos."
-        ),
-    )
-
-    def __init__(self, *args, rolling=False, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not rolling:
-            del self.fields["force_window"]  # Only a rolling-eligible plan in a cluster offers the choice (#682).
-
-
-class BoundedPackageUpload(FileUploadHandler):
-    def __init__(self, request):
-        super().__init__(request)
-        self.total = 0
-        self.exceeded = False
-
-    def receive_data_chunk(self, raw_data, start):
-        self.total += len(raw_data)
-        if self.total > getattr(settings, "SKELETON_PACKAGE_MAX_BYTES", 128 * 1024 * 1024):
-            self.exceeded = True
-            raise StopUpload(connection_reset=True)
-        return raw_data
-
-    def file_complete(self, file_size):
-        return None
-
-
 def _context(area, tab=None, *, flow=None, **values):
     """The area (menu, header and tabs) and, on the pages of one plan, its step (#822, #823)."""
     meta = AREAS[_area(area)]
@@ -348,143 +174,6 @@ def _context(area, tab=None, *, flow=None, **values):
     }
 
 
-# Operator-facing text of the agent update codes (#497); any other code is shown as is.
-ERROR_TEXT = {
-    # The agent did not answer on its control socket (#776): say what it means, not the code.
-    "agent_unavailable": gettext_lazy(
-        "O agente de deployment não respondeu. Confira se o serviço do agente está no ar e tente de novo."
-    ),
-    # The call passed the web deadline (#921); the agent keeps working on it.
-    "agent_busy": gettext_lazy(
-        "O agente de deployment ainda está trabalhando neste pedido. Aguarde alguns instantes e tente de novo: "
-        "o que ele já baixou ou preparou não se perde."
-    ),
-    "agent_update_required": gettext_lazy(
-        "O agente de deployment é mais antigo que a linha do núcleo de destino: atualize o agente primeiro."
-    ),
-    "agent_self_update_unavailable": gettext_lazy(
-        "Este agente não se atualiza sozinho (sem o volume agent_code): atualize a imagem do agente e recrie o serviço."
-    ),
-    "release_without_agent": gettext_lazy("O pacote de release não traz o agente de deployment."),
-    "agent_publisher_not_allowed": gettext_lazy(
-        "O publicador deste pacote não pode fornecer o agente: só o publicador do núcleo instalado ou um de agent_publishers."
-    ),
-    "agent_already_current": gettext_lazy("O agente de deployment já está nesta versão."),
-    "agent_downgrade_forbidden": gettext_lazy("O pacote traz um agente mais antigo que o instalado."),
-    "agent_target_unavailable": gettext_lazy("O pacote não traz dependências para a plataforma do agente."),
-    "agent_build_failed": gettext_lazy(
-        "A montagem do agente novo falhou; o agente atual continua em uso. Veja o diário do agente no servidor."
-    ),
-    # Sources registered on the page (#499).
-    "invalid_source": gettext_lazy("Fonte inválida: confira o identificador, o repositório e o canal."),
-    "source_id_reserved": gettext_lazy(
-        "Este identificador é de uma fonte do arquivo do agente e não pode ser usado aqui."
-    ),
-    "publisher_not_approved": gettext_lazy(
-        "O publicador escolhido não está aprovado no servidor (approved_publishers do agente)."
-    ),
-    "too_many_sources": gettext_lazy(
-        "O limite de fontes cadastradas foi atingido. Remova uma antes de cadastrar outra."
-    ),
-    "source_not_found": gettext_lazy("A fonte não está cadastrada."),
-    "invalid_managed_sources": gettext_lazy(
-        "As fontes cadastradas estão inválidas no agente (por exemplo, um publicador deixou de ser aprovado). "
-        "Corrija o arquivo sources.json do agente no servidor."
-    ),
-    "github_token_missing": gettext_lazy("Repositório privado exige o token configurado no arquivo do agente."),
-    # Update path and sources (#500).
-    "version_jump_forbidden": gettext_lazy(
-        "Esta versão está mais de uma linha à frente da instalada. Siga os passos indicados em Atualizações da plataforma."
-    ),
-    "release_environment_conflict": gettext_lazy(
-        "Este núcleo já foi recebido com outro conjunto de dependências. O publicador precisa publicar outra versão."
-    ),
-    "dependency_version_conflict": gettext_lazy(
-        "Uma dependência do projeto (project_requirements_lock) fixa outra versão de uma dependência do núcleo."
-    ),
-    "github_rate_limited": gettext_lazy(
-        "O GitHub limitou as consultas deste servidor. Tente de novo mais tarde ou configure um token no agente."
-    ),
-    "github_release_not_found": gettext_lazy("O repositório não tem release publicado (ou não está acessível)."),
-    "source_index_missing": gettext_lazy(
-        "O release mais recente ainda não tem o índice assinado. Logo depois de uma publicação, aguarde alguns minutos."
-    ),
-    "github_asset_missing": gettext_lazy("O arquivo indicado pelo índice não está no release do GitHub."),
-    "github_asset_url_rejected": gettext_lazy(
-        "O download do GitHub apontou para um endereço não permitido pelo agente."
-    ),
-    "catalogue_publisher_mismatch": gettext_lazy(
-        "O índice desta fonte foi assinado por outro publicador que não o escolhido para ela."
-    ),
-    "catalogue_artifact_path_rejected": gettext_lazy("O índice desta fonte aponta para um arquivo fora do permitido."),
-    "catalogue_unavailable": gettext_lazy(
-        "A fonte não respondeu ou respondeu em formato inesperado. Tente de novo mais tarde."
-    ),
-    "catalogue_download_too_large": gettext_lazy("O arquivo da fonte passa do limite de tamanho do agente."),
-    "catalogue_redirect_rejected": gettext_lazy("A fonte tentou redirecionar o download, o que o agente não segue."),
-    "package_verification_failed": gettext_lazy(
-        "O pacote não passou na verificação: assinatura de publicador não aprovado, conteúdo alterado ou formato inválido."
-    ),
-    "stored_artifact_corrupted": gettext_lazy(
-        "O pacote guardado no agente foi alterado. Avise o operador do servidor."
-    ),
-    # A cluster of agents (#678-#684).
-    "no_primary": gettext_lazy(
-        "Nenhum agente primário ativo: atualizações e instalação de apps ficam suspensas até um candidato assumir. "
-        "O site continua no ar."
-    ),
-    "primary_unreachable": gettext_lazy(
-        "O agente primário não respondeu a tempo pelo banco de dados. Confira se ele está no ar e conectado ao PostgreSQL."
-    ),
-    "not_primary": gettext_lazy("Este agente deixou de ser o primário; tente de novo em alguns segundos."),
-    "cluster_busy": gettext_lazy("Há uma operação em curso no cluster; espere ela terminar."),
-    "recovery_or_operation_pending": gettext_lazy(
-        "Há uma operação pendente ou interrompida (por exemplo, depois da troca do agente primário). "
-        "O operador precisa concluir a recuperação no servidor antes de outra atualização."
-    ),
-    "rolling_not_eligible": gettext_lazy("Este plano não pode trocar nó a nó: ele precisa da janela de manutenção."),
-    "follower_prepare_failed": gettext_lazy("Um nó não conseguiu receber o release; nada mudou."),
-    "follower_drain_failed": gettext_lazy("Um nó não parou a tempo; a atualização foi desfeita antes das migrations."),
-    "follower_cutover_failed": gettext_lazy(
-        "Um nó não trocou o release depois das migrations. A manutenção continua: veja a recuperação no servidor."
-    ),
-    "rolling_node_failed": gettext_lazy(
-        "Um nó falhou na troca nó a nó e voltou ao release anterior. "
-        "Para devolver o primário ao release anterior, execute recover <operação> abort no servidor."
-    ),
-    "active_pointer_conflict": gettext_lazy(
-        "O ponteiro do release ativo diverge do estado gravado pelo agente "
-        "(por exemplo, após uma troca nó a nó interrompida). "
-        "Consulte o journal e execute recover <operação> abort ou reconcile no servidor."
-    ),
-    "agent_versions_differ": gettext_lazy(
-        "Os agentes dos nós estão em versões diferentes. Atualize o agente antes; nos containers, a imagem de cada nó."
-    ),
-    # Problems a node reports in its status (#678, #689).
-    "artifact_source_unreachable": gettext_lazy(
-        "O nó não conseguiu baixar o pacote da origem. Confira a rede e o acesso dele à fonte de releases."
-    ),
-    "artifact_source_unknown": gettext_lazy(
-        "A origem do pacote não é uma fonte conhecida por este nó. Confira as fontes de releases do cluster."
-    ),
-    "artifact_unavailable": gettext_lazy(
-        "O primário não registrou de onde vem este pacote. Envie o pacote de novo ou busque-o pela fonte."
-    ),
-    "agent_update_manual": gettext_lazy(
-        "Este nó roda o agente da imagem do container e não segue a versão do cluster sozinho: "
-        "atualize a imagem dele e rode docker compose up -d."
-    ),
-    "agent_update_followers_timeout": gettext_lazy(
-        "Os nós seguidores não convergiram para a nova versão do agente dentro do prazo; "
-        "a atualização do primário foi abortada para evitar versões mistas."
-    ),
-    "cluster_storage_not_shared": gettext_lazy(
-        "Os candidatos não dividem o mesmo storage_root: nenhum deles assume como primário até a montagem "
-        "compartilhada ser corrigida."
-    ),
-}
-
-
 def _error(request, exc):
     if isinstance(exc, DeploymentUnavailable):
         messages.error(
@@ -499,53 +188,6 @@ def _error(request, exc):
         request,
         gettext("Não foi possível concluir a operação. Código para o suporte: %(value1)s.") % {"value1": code},
     )
-
-
-PROBLEM_TEXT = {
-    "missing_dependency": gettext_lazy(
-        "{component} exige {dependency} {required}, que não está instalada nem incluída no plano."
-    ),
-    "incompatible_dependency_version": gettext_lazy(
-        "{component} exige {dependency} {required}; a versão resultante seria {found}."
-    ),
-    "dependency_cycle": gettext_lazy("Dependência circular: {path}."),
-    "conflicting_release": gettext_lazy(
-        "{component} declara conflito com {dependency} {required}; a versão resultante seria {found}."
-    ),
-    "incompatible_platform": "{component} exige {dependency} {required}; o ambiente-alvo tem {found}.",
-    "identity_collision": gettext_lazy("{component} aparece mais de uma vez no plano."),
-    "namespace_collision": gettext_lazy("{component} usa um label ou pacote Python já ocupado por outra app."),
-    "wheel_pin_conflict": "{component} fixa {dependency} {required}, em conflito com {found} fixado por outro componente.",
-    "installed_dependents": gettext_lazy(
-        "{component} depende de {dependency}: retire as duas no mesmo plano ou mantenha {dependency}."
-    ),
-    "agent_update_required": gettext_lazy(
-        "{component} {found} não instala o núcleo {required}: atualize o agente antes do núcleo."
-    ),
-}
-
-
-class _Missing(dict):
-    def __missing__(self, key):
-        return "—"
-
-
-def describe_problems(details):
-    """Operator-facing text for the agent's closed problem shape; values stay autoescaped."""
-    problems = []
-    for detail in details:
-        values = _Missing(detail)
-        values["path"] = " → ".join(detail.get("path", ())) or "—"
-        text = PROBLEM_TEXT.get(detail["code"], gettext("Problema de dependência: {code} em {component}."))
-        problems.append(
-            {
-                "text": text.format_map(values),
-                "suggestions": detail.get("suggestions", ()),
-                # An out-of-range installed dependency is replaced by an update, not installed.
-                "upgrade": detail["code"] == "incompatible_dependency_version",
-            }
-        )
-    return problems
 
 
 def _installed_components():
@@ -1008,20 +650,6 @@ def cluster_restart(request):
     return redirect("platform:updates")
 
 
-BLOCKED_TEXT = {
-    "missing_intermediate_release": gettext_lazy(
-        "Falta publicar uma versão intermediária: esta instalação não pode pular direto para {latest}."
-    ),
-    "incompatible_runtime": gettext_lazy(
-        "As versões mais novas não são compatíveis com o Python ou o núcleo desta instalação."
-    ),
-}
-
-
-def _text(value, maximum=200):
-    return value if isinstance(value, str) and 0 < len(value) <= maximum else None
-
-
 CORE_COMPONENT = "django-skeleton"
 # The core version the operator chose (#653): only a preference of this session, never trust; the
 # agent revalidates every step, and the target is checked against the fresh paths on every use.
@@ -1280,15 +908,6 @@ def _preview_failure(request, form, exc):
         plan_action=cleaned.get("action", ""),
         plan_artifacts=" ".join(cleaned.get("artifacts", ())),
     )
-
-
-# The recovery the agent promises for a plan, in a sentence (#823); any other value is shown as is.
-RECOVERY_TEXT = {
-    "restore_database_and_previous_release_before_new_writes; operator_repair_to_complete": gettext_lazy(
-        "Se algo falhar antes de o tráfego voltar, o agente restaura o banco e a versão anterior sozinho. "
-        "Depois que o tráfego volta, a recuperação é feita pelo operador no servidor (veja o guia)."
-    ),
-}
 
 
 def plan_changes(plan, inventory):
@@ -1690,13 +1309,6 @@ def _agent_progress(required):
         "cluster": nodes,
         "problem": problem,
     }
-
-
-def problem_sentence(code):
-    """A sentence for a closed problem code of an agent, never the bare code (#937, #939)."""
-    return ERROR_TEXT.get(code) or gettext(
-        "O agente deste nó informou um problema (%(code)s); veja o log dele no servidor."
-    ) % {"code": code}
 
 
 @platform_page(capability="updates.operate", writes=True)
