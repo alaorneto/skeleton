@@ -91,14 +91,18 @@ class UnixConnection(http.client.HTTPConnection):
         self.sock.connect(self.socket_path)
 
 
-# Deadlines per kind of call (#250): reads of the agent journal and the queueing of an approved
-# plan are short; uploads, previews and catalog fetches keep the instance deadline.
+# Deadlines per kind of call (#250, #921): reads of the agent journal are short, and nothing the
+# web process asks waits more than WEB_TIMEOUT, so a web worker is never held for minutes. The
+# long work runs in the agent anyway: a preview is prepared in a thread (#298), a cluster restart
+# runs in the background (#682), and a fetched or uploaded package stays in the agent's store, so
+# asking again after ``agent_busy`` finds it there.
 STATUS_TIMEOUT = 10
 SUBMIT_TIMEOUT = 30
+WEB_TIMEOUT = 30
 
 
 class AgentClient:
-    def __init__(self, socket_path, token_file, *, timeout=1800, max_upload_bytes=128 * 1024 * 1024):
+    def __init__(self, socket_path, token_file, *, timeout=WEB_TIMEOUT, max_upload_bytes=128 * 1024 * 1024):
         if (
             not socket_path
             or not token_file
@@ -146,6 +150,9 @@ class AgentClient:
                 connection.close()
         except AgentError:
             raise
+        except TimeoutError:
+            # The agent is still at it (#921): the web gives up waiting, the agent does not.
+            raise AgentError("agent_busy") from None
         except (OSError, ValueError, http.client.HTTPException):
             raise AgentError("agent_unavailable") from None
 
@@ -159,14 +166,17 @@ class AgentClient:
             data = path.read_bytes()
         if not data or len(data) > self.max_upload_bytes:
             raise AgentError("invalid_upload_size")
-        return self._request("POST", "/uploads", data, upload=True)
+        return self._request("POST", "/uploads", data, upload=True, timeout=WEB_TIMEOUT)
 
     def inventory(self):
         return self._request("GET", "/inventory", timeout=STATUS_TIMEOUT)
 
     def preview(self, action, artifacts=None, app_ids=None):
         return self._request(
-            "POST", "/preview", {"action": action, "artifacts": artifacts or [], "app_ids": app_ids or []}
+            "POST",
+            "/preview",
+            {"action": action, "artifacts": artifacts or [], "app_ids": app_ids or []},
+            timeout=WEB_TIMEOUT,
         )
 
     def submit(self, plan_id, plan_digest, generation, operation_id, actor_id, request_id, mode=None):
@@ -203,7 +213,7 @@ class AgentClient:
         )
 
     def check_updates(self):
-        return self._request("POST", "/catalog/check")
+        return self._request("POST", "/catalog/check", timeout=WEB_TIMEOUT)
 
     def update_agent(self, digest, *, actor_id):
         """Ask the agent to replace itself with the agent of an uploaded release package (#497)."""
@@ -241,9 +251,12 @@ class AgentClient:
 
     def cluster_restart(self):
         """Restart every node with the same release, one at a time (#682)."""
-        return self._request("POST", "/cluster/restart", {})
+        return self._request("POST", "/cluster/restart", {}, timeout=WEB_TIMEOUT)
 
     def fetch_release(self, component_id, version, source_id):
         return self._request(
-            "POST", "/catalog/fetch", {"component_id": component_id, "version": version, "source_id": source_id}
+            "POST",
+            "/catalog/fetch",
+            {"component_id": component_id, "version": version, "source_id": source_id},
+            timeout=WEB_TIMEOUT,
         )

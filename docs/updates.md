@@ -47,7 +47,7 @@ Um plano salvo permanece no estado "Aguardando aprovação" até ser aprovado ou
 
 Todos os três encerramentos ficam registrados no histórico e na auditoria. Consulte os estados técnicos em [planos que não rodam](deployment.md#agente-independente-de-deployment).
 
-O agente valida a assinatura do índice e de cada pacote contra as chaves que o operador aprovou no arquivo de configuração (`approved_publishers`); o GitHub atua apenas como entregador de bytes. A interface web nunca cadastra chaves ou tokens nem baixa arquivos diretamente — ela apenas comunica-se com o agente pelo socket de controle.
+O agente valida a assinatura do índice e de cada pacote contra as chaves que o operador aprovou no arquivo de configuração (`approved_publishers`); o GitHub atua apenas como entregador de bytes. A interface web nunca cadastra chaves ou tokens nem baixa arquivos diretamente — ela apenas comunica-se com o agente pelo socket de controle. Nenhuma chamada do processo web ao agente espera mais de 30 s ([#921](https://github.com/alaorneto/skeleton/issues/921)): leituras de estado usam 10 s, e o envio de pacote, a prévia, a consulta às fontes, a busca de uma versão no catálogo e o reinício em rolagem usam 30 s. O trabalho longo continua no agente: a prévia é preparada numa thread, o reinício roda em segundo plano e um pacote baixado ou enviado fica guardado no agente. Se o prazo vence, a tela mostra que o agente ainda está trabalhando (`agent_busy`); repetir o pedido instantes depois encontra o que já foi baixado ou preparado, sem baixar de novo.
 
 ## Vocabulário
 

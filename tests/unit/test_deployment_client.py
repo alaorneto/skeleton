@@ -50,14 +50,36 @@ def test_status_calls_use_short_timeout(opened):
     assert deadlines == [10, 10, 10, 30]
 
 
-def test_long_calls_keep_instance_timeout(opened):
+def test_no_web_call_waits_more_than_30_seconds(opened):
+    """#921: the long calls are cut at WEB_TIMEOUT; the agent keeps the work going."""
     deadlines, socket, token = opened
     client = AgentClient(socket, token)
     client.upload(b"artifact")
     client.preview("install")
     client.check_updates()
     client.fetch_release("component", "1.0.0", "source")
-    assert deadlines == [1800, 1800, 1800, 1800]
+    client.cluster_restart()
+    assert deadlines == [30, 30, 30, 30, 30]
+    assert client.timeout == deployment_client.WEB_TIMEOUT == 30
+
+
+def test_a_timed_out_call_is_agent_busy(opened, monkeypatch):
+    _, socket, token = opened
+
+    class Slow:
+        def __init__(self, path, timeout):
+            pass
+
+        def request(self, *args, **kwargs):
+            raise TimeoutError("timed out")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(deployment_client, "UnixConnection", Slow)
+    with pytest.raises(deployment_client.AgentError) as busy:
+        AgentClient(socket, token).fetch_release("component", "1.0.0", "source")
+    assert busy.value.code == "agent_busy"
 
 
 def test_instance_timeout_caps_status_timeout(opened):
