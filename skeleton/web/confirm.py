@@ -20,7 +20,8 @@ the action needs no confirmation (the GET then falls through to the view, which 
 When the confirmation asks for a reason, the POST runs ``describe`` again and checks the reason
 before the view: a missing required reason, or one longer than ``reason_max_length``, shows the
 confirmation again with status 400, the error on the field and what was typed. The reason is
-never cut short in silence.
+never cut short in silence. A view whose service refuses the action shows the confirmation again
+the same way: ``confirmation_page(request, confirmation, status=400, error=..., reason=...)``.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from django.utils.translation import gettext
 
 PLATFORM_TEMPLATE = "skeleton/web/platform/confirm.html"
 ORGANIZATION_TEMPLATE = "skeleton/web/confirm.html"
+REASON_MAX_LENGTH = 500
 
 
 @dataclass(frozen=True)
@@ -53,7 +55,10 @@ class Confirmation:
     reason_label: Any = ""
     reason_required: bool = False
     # The longest reason the action keeps; a longer one is refused, never cut (since 0.11.0).
-    reason_max_length: int = 500
+    reason_max_length: int = REASON_MAX_LENGTH
+    # The help below the reason (#966). Empty: "Até N caracteres." when the limit is not the
+    # default one, so a service with a shorter limit says it before the person types.
+    reason_help: Any = ""
     template: str = ORGANIZATION_TEMPLATE
     context: dict[str, Any] = field(default_factory=dict)
 
@@ -67,27 +72,37 @@ def confirmation_page(
     reason: str = "",
     reason_error: Any = "",
 ):
-    return render(
-        request,
-        confirmation.template,
-        {
-            "title": confirmation.title,
-            "message": confirmation.message,
-            "submit_label": confirmation.submit_label,
-            "cancel_url": confirmation.cancel_url,
-            "subject_label": confirmation.subject,
-            "eyebrow": confirmation.eyebrow,
-            "hidden": _hidden_pairs(confirmation.hidden),
-            "reason_label": confirmation.reason_label,
-            "reason_required": confirmation.reason_required,
-            "reason_max_length": confirmation.reason_max_length,
-            "reason_value": reason,
-            "reason_error": reason_error,
-            "error": error,
-            **confirmation.context,
-        },
-        status=status,
-    )
+    context = page_context(confirmation, error=error, reason=reason, reason_error=reason_error)
+    return render(request, confirmation.template, context, status=status)
+
+
+def page_context(confirmation: Confirmation, *, error: Any = "", reason: str = "", reason_error: Any = "") -> dict:
+    """What ``confirm.html`` and ``components/confirm-card.html`` read of one confirmation."""
+    return {
+        "title": confirmation.title,
+        "message": confirmation.message,
+        "submit_label": confirmation.submit_label,
+        "cancel_url": confirmation.cancel_url,
+        "subject_label": confirmation.subject,
+        "eyebrow": confirmation.eyebrow,
+        "hidden": _hidden_pairs(confirmation.hidden),
+        "reason_label": confirmation.reason_label,
+        "reason_required": confirmation.reason_required,
+        "reason_max_length": confirmation.reason_max_length,
+        "reason_help": _reason_help(confirmation),
+        "reason_value": reason,
+        "reason_error": reason_error,
+        "error": error,
+        **confirmation.context,
+    }
+
+
+def _reason_help(confirmation: Confirmation) -> Any:
+    if confirmation.reason_help or not confirmation.reason_label:
+        return confirmation.reason_help
+    if confirmation.reason_max_length != REASON_MAX_LENGTH:
+        return gettext("Até %(limit)s caracteres.") % {"limit": confirmation.reason_max_length}
+    return ""
 
 
 def _hidden_pairs(hidden: dict[str, Any]) -> list[tuple[str, Any]]:

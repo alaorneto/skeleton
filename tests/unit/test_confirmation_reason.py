@@ -48,3 +48,26 @@ def test_the_post_comes_back_to_the_confirmation_before_the_view(monkeypatch):
 
 def test_a_list_value_goes_back_as_one_input_per_item():
     assert confirm._hidden_pairs({"b": "2", "a": ["x", "y"]}) == [("a", "x"), ("a", "y"), ("b", "2")]
+
+
+def _card(item, **options):
+    from django.template.loader import render_to_string
+
+    return render_to_string("skeleton/web/components/confirm-card.html", confirm.page_context(item, **options))
+
+
+def test_the_reason_field_says_the_service_limit_and_keeps_what_was_typed(subtests):
+    with subtests.test("limit of the service"):
+        html = _card(confirmation(reason_label="Motivo", reason_max_length=200))
+        assert 'maxlength="200"' in html and 'aria-describedby="confirm-reason-help"' in html
+        assert '<div class="helptext" id="confirm-reason-help">Até 200 caracteres.</div>' in html
+    with subtests.test("explicit help"):
+        html = _card(confirmation(reason_label="Motivo", reason_help="Aparece no extrato."))
+        assert ">Aparece no extrato.</div>" in html
+    with subtests.test("negative: without the new parameters the field is as before"):
+        html = _card(confirmation(reason_label="Motivo"))
+        assert 'maxlength="500"' in html and "confirm-reason-help" not in html and "aria-describedby" not in html
+    with subtests.test("the error takes the place of the help"):
+        html = _card(confirmation(reason_label="Motivo", reason_max_length=5), reason="<b>x</b>", reason_error="Longo.")
+        assert 'aria-describedby="confirm-reason-error"' in html and "confirm-reason-help" not in html
+        assert "&lt;b&gt;x&lt;/b&gt;</textarea>" in html and "<b>x</b>" not in html
