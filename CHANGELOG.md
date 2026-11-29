@@ -2,6 +2,38 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.12.0](https://github.com/alaorneto/skeleton/compare/v0.11.1...v0.12.0) — 2026-11-29
+
+### ⚠ Mudanças incompatíveis
+
+- **agent:** carry the cluster on PostgreSQL, drop the channel and pay the architecture debt (PR [#991](https://github.com/alaorneto/skeleton/pull/991)) — `!` em ee0c0e0: support only the Compose installation in containers; BREAKING CHANGE em ee0c0e0: installations outside the containers are no longer; `!` em 5630a13: drop the channel between agents for the bus in PostgreSQL; BREAKING CHANGE em 5630a13: the agent no longer listens on 9443 nor reads the; `!` em título do PR: carry the cluster on PostgreSQL, drop the channel and pay the architecture debt; label `breaking-change`; Quebra operacional: o agente só roda em containers (sem systemd, backend Compose do host nem agent-install) e deixa de escutar o canal 9443 com TLS mútuo e HMAC; quem opera um cluster precisa retirar as variáveis SKELETON_CLUSTER_URL/DIR/BIND/PORT e quem instalou fora do container precisa migrar. Para apps e derivados não há quebra: os módulos partidos mantêm os nomes públicos pelos caminhos antigos. Em 0.x, sobe o minor.
+
+### Funcionalidades
+
+- Barramento do cluster no PostgreSQL: pedidos, blobs, artefatos e avisos ([#933](https://github.com/alaorneto/skeleton/issues/933)) — PR [#991](https://github.com/alaorneto/skeleton/pull/991)
+- Cada nó baixa os pacotes e monta o próprio release ([#935](https://github.com/alaorneto/skeleton/issues/935)) — PR [#991](https://github.com/alaorneto/skeleton/pull/991)
+- Página de nós na plataforma ([#939](https://github.com/alaorneto/skeleton/issues/939)) — PR [#991](https://github.com/alaorneto/skeleton/pull/991)
+
+### Melhorias
+
+- Remover a instalação fora do container: systemd, hooks livres e backend Compose do host ([#932](https://github.com/alaorneto/skeleton/issues/932)) — PR [#991](https://github.com/alaorneto/skeleton/pull/991)
+- Tornar a montagem do release reproduzível entre nós ([#934](https://github.com/alaorneto/skeleton/issues/934)) — PR [#991](https://github.com/alaorneto/skeleton/pull/991)
+- O agente de cada nó vem da origem dos pacotes, não do primário ([#936](https://github.com/alaorneto/skeleton/issues/936)) — PR [#991](https://github.com/alaorneto/skeleton/pull/991)
+- Mostrar o problema de cada nó na atualização do agente e parar a espera quando um nó falha ([#937](https://github.com/alaorneto/skeleton/issues/937)) — PR [#991](https://github.com/alaorneto/skeleton/pull/991)
+- Remover o canal entre agentes: TLS mútuo, HMAC e certificados ([#938](https://github.com/alaorneto/skeleton/issues/938)) — PR [#991](https://github.com/alaorneto/skeleton/pull/991)
+
+### Correções
+
+- Sortear a senha das fixtures sem que ela pareça um email ([#994](https://github.com/alaorneto/skeleton/issues/994)) — PR [#991](https://github.com/alaorneto/skeleton/pull/991)
+
+### Manutenção
+
+- Remover ou vincular a issues as 12 exceções de camada ([#927](https://github.com/alaorneto/skeleton/issues/927)) — PR [#991](https://github.com/alaorneto/skeleton/pull/991)
+- Migrar chamadores internos dos caminhos históricos e expor os nomes privados usados da fachada de pacotes ([#928](https://github.com/alaorneto/skeleton/issues/928)) — PR [#991](https://github.com/alaorneto/skeleton/pull/991)
+- Decompor módulos grandes quando tocados e avaliar as consolidações propostas ([#929](https://github.com/alaorneto/skeleton/issues/929)) — PR [#991](https://github.com/alaorneto/skeleton/pull/991)
+- Ampliar a cobertura do `mypy` para `audit`, `tenancy`, `accounts/idp` e `accounts/ldap` ([#930](https://github.com/alaorneto/skeleton/issues/930)) — PR [#991](https://github.com/alaorneto/skeleton/pull/991)
+- Remover as 4 exceções de camada que exigem registro em ready() ([#976](https://github.com/alaorneto/skeleton/issues/976)) — PR [#991](https://github.com/alaorneto/skeleton/pull/991)
+
 ## [0.11.1](https://github.com/alaorneto/skeleton/compare/v0.11.0...v0.11.1) — 2026-11-29
 
 ### ⚠ Mudanças incompatíveis
