@@ -229,6 +229,7 @@ def test_html_record_grant_asks_for_one_grantee(access):
         assert (grant.group_id, grant.membership_id, grant.role_id) == (fixture.group.pk, None, None)
 
 
+@pytest.mark.needs_example_app
 def test_record_access_page_speaks_portuguese_and_shows_the_group_for_group(access):
     """ "Gerenciar acesso": translated labels, visibility as cards, the group only for "Grupo" (#945)."""
     fixture, _, _ = access
