@@ -2,6 +2,121 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.11.0](https://github.com/alaorneto/skeleton/compare/v0.10.0...v0.11.0) — 2026-11-29
+
+### ⚠ Mudanças incompatíveis
+
+- **security:** concluir correções P0 da Onda 1 da auditoria (PR [#941](https://github.com/alaorneto/skeleton/pull/941)) — register_consumer passou a exigir o argumento owner_app (com check que recusa consumidor sem dono): apps que registram consumidores de eventos precisam passar o app label. Também traz eventos de cobrança novos e as migrations sk_billing.0012 e skeleton_ledger.0006. Em 0.x a quebra sobe o minor.
+- **security:** aplicar correções e endurecimentos da Onda 2 (PR [#968](https://github.com/alaorneto/skeleton/pull/968)) — Endurecimentos com padrão novo que quebram instalações existentes sem mudança do lado delas: envelopes v1 de clientes nativos sem os assinado são recusados (opt-in temporário SKELETON_NATIVE_CLIENTS_ALLOW_V1_ENVELOPE), o Redis do servidor de dados exige TLS, certificados de nó sem node_id precisam ser reemitidos e register_instance_metric recusa prefixos reservados do núcleo. Migrations de guard_version=2 são automáticas. Em 0.x a quebra sobe o minor.
+
+### Funcionalidades
+
+- Oferecer radio cards para escolhas de 2 a 5 opções ([#950](https://github.com/alaorneto/skeleton/issues/950)) — PR [#975](https://github.com/alaorneto/skeleton/pull/975)
+- Grade de 12 colunas, seções e larguras por tipo nos formulários ([#951](https://github.com/alaorneto/skeleton/issues/951)) — PR [#975](https://github.com/alaorneto/skeleton/pull/975)
+- Campo de segredo com mostrar/ocultar e autocomplete correto ([#952](https://github.com/alaorneto/skeleton/issues/952)) — PR [#975](https://github.com/alaorneto/skeleton/pull/975)
+- Busca em listas longas e campos condicionais ([#953](https://github.com/alaorneto/skeleton/issues/953)) — PR [#975](https://github.com/alaorneto/skeleton/pull/975)
+
+### Melhorias
+
+- Campo monetário localizado e contador de caracteres ([#954](https://github.com/alaorneto/skeleton/issues/954)) — PR [#975](https://github.com/alaorneto/skeleton/pull/975)
+- Confirmar toda ação irreversível ([#955](https://github.com/alaorneto/skeleton/issues/955)) — PR [#975](https://github.com/alaorneto/skeleton/pull/975)
+- Aplicar o guia de formulários à conta, à autenticação e ao setup ([#956](https://github.com/alaorneto/skeleton/issues/956)) — PR [#975](https://github.com/alaorneto/skeleton/pull/975)
+- Aplicar o guia de formulários à área da organização ([#957](https://github.com/alaorneto/skeleton/issues/957)) — PR [#975](https://github.com/alaorneto/skeleton/pull/975)
+- Aplicar o guia de formulários à administração da plataforma ([#958](https://github.com/alaorneto/skeleton/issues/958)) — PR [#975](https://github.com/alaorneto/skeleton/pull/975)
+- Aplicar o guia de formulários à agenda, ao livro contábil, aos fluxos e ao Notes ([#959](https://github.com/alaorneto/skeleton/issues/959)) — PR [#975](https://github.com/alaorneto/skeleton/pull/975)
+- Decidir e aplicar escopos de token para inbox e comentários ([#875](https://github.com/alaorneto/skeleton/issues/875)) — PR [#981](https://github.com/alaorneto/skeleton/pull/981)
+- Criar a recifragem dos keyrings sem comando e não cifrar texto vazio ([#904](https://github.com/alaorneto/skeleton/issues/904)) — PR [#981](https://github.com/alaorneto/skeleton/pull/981)
+- Mostrar a leitura de um formulário na mesma grade e seções da edição ([#963](https://github.com/alaorneto/skeleton/issues/963)) — PR [#984](https://github.com/alaorneto/skeleton/pull/984)
+- Mostrar o erro do campo com ícone, no lugar do texto de ajuda ([#965](https://github.com/alaorneto/skeleton/issues/965)) — PR [#984](https://github.com/alaorneto/skeleton/pull/984)
+- Usar o limite do serviço no motivo da confirmação e devolver o texto após erro ([#966](https://github.com/alaorneto/skeleton/issues/966)) — PR [#984](https://github.com/alaorneto/skeleton/pull/984)
+- Aceitar links por campo no resumo de erros de páginas com vários formulários ([#967](https://github.com/alaorneto/skeleton/issues/967)) — PR [#984](https://github.com/alaorneto/skeleton/pull/984)
+
+### Correções
+
+- Escapar o `help_text` dos campos de formulário ([#909](https://github.com/alaorneto/skeleton/issues/909)) — PR [#940](https://github.com/alaorneto/skeleton/pull/940)
+- Tratar `ValidationError` sem dicionário nas views e não mudar estado em `GET` ([#910](https://github.com/alaorneto/skeleton/issues/910)) — PR [#940](https://github.com/alaorneto/skeleton/pull/940)
+- Registrar todos os chunks do editor em `VENDOR.json` ([#911](https://github.com/alaorneto/skeleton/issues/911)) — PR [#940](https://github.com/alaorneto/skeleton/pull/940)
+- Unificar o parsing de `If-Match`, escapar curingas da busca e uniformizar respostas da API de serviços ([#912](https://github.com/alaorneto/skeleton/issues/912)) — PR [#940](https://github.com/alaorneto/skeleton/pull/940)
+- Gravar a chave mestra com `fsync`, completar os keyrings do setup e corrigir os pontos de entrada ([#913](https://github.com/alaorneto/skeleton/issues/913)) — PR [#940](https://github.com/alaorneto/skeleton/pull/940)
+- Calcular métricas de fluxo fora do scrape e não excluir a API de métricas do tracing ([#914](https://github.com/alaorneto/skeleton/issues/914)) — PR [#940](https://github.com/alaorneto/skeleton/pull/940)
+- Aplicar a política de MFA da organização nas rotas agregadas ([#860](https://github.com/alaorneto/skeleton/issues/860)) — PR [#941](https://github.com/alaorneto/skeleton/pull/941)
+- Impedir que a cota de membros desfaça as desativações do `sync_directory` ([#861](https://github.com/alaorneto/skeleton/issues/861)) — PR [#941](https://github.com/alaorneto/skeleton/pull/941)
+- Usar o IP real do cliente no rate limit do login LDAP e do convite ([#862](https://github.com/alaorneto/skeleton/issues/862)) — PR [#941](https://github.com/alaorneto/skeleton/pull/941)
+- Fazer consumidores de eventos respeitarem a ativação e a suspensão da app dona ([#876](https://github.com/alaorneto/skeleton/issues/876)) — PR [#941](https://github.com/alaorneto/skeleton/pull/941)
+- Calcular o excedente de armazenamento com os itens vigentes no período fechado ([#882](https://github.com/alaorneto/skeleton/issues/882)) — PR [#941](https://github.com/alaorneto/skeleton/pull/941)
+- Impedir add-on gratuito em assinatura não paga e dois planos-base ativos ([#883](https://github.com/alaorneto/skeleton/issues/883)) — PR [#941](https://github.com/alaorneto/skeleton/pull/941)
+- Refletir reembolso e chargeback na fatura e no acesso e alertar pagamento duplicado ([#885](https://github.com/alaorneto/skeleton/issues/885)) — PR [#941](https://github.com/alaorneto/skeleton/pull/941)
+- Evitar cobrança dupla do Asaas em retentativa e endurecer a ingestão de webhooks ([#886](https://github.com/alaorneto/skeleton/issues/886)) — PR [#941](https://github.com/alaorneto/skeleton/pull/941)
+- Escopar a idempotência do livro contábil por livro e origem e reautorizar o objeto devolvido ([#888](https://github.com/alaorneto/skeleton/issues/888)) — PR [#941](https://github.com/alaorneto/skeleton/pull/941)
+- Ler membros de ZIP em streaming com teto real antes de verificar a assinatura ([#891](https://github.com/alaorneto/skeleton/issues/891)) — PR [#941](https://github.com/alaorneto/skeleton/pull/941)
+- Aceitar o modo `window` na retentativa de operação aprovada ([#915](https://github.com/alaorneto/skeleton/issues/915)) — PR [#941](https://github.com/alaorneto/skeleton/pull/941)
+- Religar serviços que caem sob `--wait-for-agent` no cluster ([#916](https://github.com/alaorneto/skeleton/issues/916)) — PR [#941](https://github.com/alaorneto/skeleton/pull/941)
+- Endurecer a troca de tokens e a revogação do provedor OIDC ([#859](https://github.com/alaorneto/skeleton/issues/859)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Corrigir a ordem de locks na desativação de pessoas e a atomicidade do `bootstrap_identity` ([#863](https://github.com/alaorneto/skeleton/issues/863)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Corrigir o convite do portal no host da organização e o `ALLOWED_HOSTS` em tupla ([#865](https://github.com/alaorneto/skeleton/issues/865)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Restringir a API servida no host de organização e conferir o site no portal ([#866](https://github.com/alaorneto/skeleton/issues/866)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Escopar por organização a detecção de ex-membro e não desfazer a confirmação de email por cota ([#867](https://github.com/alaorneto/skeleton/issues/867)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Ler `SKELETON_PUBLIC_URL` no link de pedido de ingresso ([#868](https://github.com/alaorneto/skeleton/issues/868)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Fechar corridas de cadastro, travas gerenciadas e verificação de domínio ([#869](https://github.com/alaorneto/skeleton/issues/869)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Exigir administrador ativo ao reativar organização e recusar `system_context` dentro de contexto externo ([#870](https://github.com/alaorneto/skeleton/issues/870)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Corrigir o 500 no rate limit de `/api/v1/me/join-requests/` ([#871](https://github.com/alaorneto/skeleton/issues/871)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Exigir `restore` e links vivos na auditoria de tabelas derivadas ([#872](https://github.com/alaorneto/skeleton/issues/872)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Corrigir a coerção do gateway e endurecer `require_access_management`, `users_who_can_read` e `check_limit` ([#873](https://github.com/alaorneto/skeleton/issues/873)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Exigir `platform.billing:read` nos filtros de cobrança e reordenar o middleware de tokens ([#874](https://github.com/alaorneto/skeleton/issues/874)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Respeitar a configuração e a autorização no digest e validar o destino do `open_url` ([#877](https://github.com/alaorneto/skeleton/issues/877)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Impedir filho vivo sob pai excluído na corrida entre `delete()` e `save()` ([#878](https://github.com/alaorneto/skeleton/issues/878)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Restringir `RecordQuerySet.update` às linhas validadas e corrigir atalhos de `save()` e `seal_record` ([#879](https://github.com/alaorneto/skeleton/issues/879)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Tornar `created_at`/`created_by` imutáveis no guard e gerar a PK da auditoria com `gen_random_uuid()` ([#880](https://github.com/alaorneto/skeleton/issues/880)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Eliminar a inversão de locks na criação do contador de sequência ([#881](https://github.com/alaorneto/skeleton/issues/881)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Limitar cada voucher aos produtos elegíveis no desconto acumulado ([#884](https://github.com/alaorneto/skeleton/issues/884)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Remover `float` das conversões monetárias e validar `return_url` e o dono do medidor ([#887](https://github.com/alaorneto/skeleton/issues/887)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Bloquear estorno direto de lançamentos de título, limitar a chave composta e usar a moeda do livro do título ([#889](https://github.com/alaorneto/skeleton/issues/889)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Corrigir os 500 da agenda (nome com quebra de linha, `BYSETPOS`, datas extremas) e a janela de eventos de dia inteiro ([#890](https://github.com/alaorneto/skeleton/issues/890)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Corrigir falsos negativos e lacunas de verificação de wheels, locks, núcleo instalado e fontes ([#892](https://github.com/alaorneto/skeleton/issues/892)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Fechar lacunas da análise estática da fronteira de importação ([#893](https://github.com/alaorneto/skeleton/issues/893)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Fazer E027, E032 e E013 enxergarem tabelas de tenant, campos pessoais do núcleo e rotas de portal ([#894](https://github.com/alaorneto/skeleton/issues/894)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Gravar a versão como texto no CI gerado por `skeleton_startapp --standalone` ([#895](https://github.com/alaorneto/skeleton/issues/895)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Assinar o sistema operacional do feed de clientes nativos e tirar os downloads da transação ([#896](https://github.com/alaorneto/skeleton/issues/896)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Normalizar quebras de linha no validador CSS e endurecer SVG e o cache de `/brand/` ([#897](https://github.com/alaorneto/skeleton/issues/897)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Propagar `JobTimeout` e isolar falhas por organização no scheduler ([#898](https://github.com/alaorneto/skeleton/issues/898)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Retentar timeout de DNS, tentar os demais endereços validados e limpar o cliente de saída ([#899](https://github.com/alaorneto/skeleton/issues/899)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Zerar as falhas consecutivas ao reativar um webhook ([#900](https://github.com/alaorneto/skeleton/issues/900)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Manter o envio de push dentro do prazo do job ([#901](https://github.com/alaorneto/skeleton/issues/901)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Finalizar a transferência CSV em erro de formato e reautorizar o relatório ([#905](https://github.com/alaorneto/skeleton/issues/905)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Corrigir 500 e migração de instâncias nos fluxos e apagar dados pessoais pela versão da submissão ([#906](https://github.com/alaorneto/skeleton/issues/906)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Refletir desativação de organização nos insights e isolar coletores de apps ([#908](https://github.com/alaorneto/skeleton/issues/908)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Tornar o `Coordinator` seguro entre threads e conferir linhas afetadas e liderança nas esperas ([#917](https://github.com/alaorneto/skeleton/issues/917)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Passar reinício, rollback e atualização do agente pelo lock e reiniciar mesmo com cliente desconectado ([#918](https://github.com/alaorneto/skeleton/issues/918)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Recusar symlink na raiz do release e vincular o nó ao certificado no canal do cluster ([#919](https://github.com/alaorneto/skeleton/issues/919)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Tornar o bootstrap recuperável depois de crash e a restauração atômica ([#920](https://github.com/alaorneto/skeleton/issues/920)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Exigir TLS no Redis do servidor de dados e endurecer a configuração do PgBouncer ([#922](https://github.com/alaorneto/skeleton/issues/922)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Revogar `TEMP`/`CONNECT` de `PUBLIC` e dar timeouts à role do agente em `bootstrap.sql` ([#923](https://github.com/alaorneto/skeleton/issues/923)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Confirmar a remoção de e-mail da conta e traduzir os rótulos de gestão de acesso ([#945](https://github.com/alaorneto/skeleton/issues/945)) — PR [#975](https://github.com/alaorneto/skeleton/pull/975)
+- Agrupar opções múltiplas e radios em fieldset e remover o "(opcional)" duplicado ([#946](https://github.com/alaorneto/skeleton/issues/946)) — PR [#975](https://github.com/alaorneto/skeleton/pull/975)
+- Não perder dados nem dar erro 500 nos formulários de cobrança ([#947](https://github.com/alaorneto/skeleton/issues/947)) — PR [#975](https://github.com/alaorneto/skeleton/pull/975)
+- Escolher papel, grupo e tabela sem digitar UUID nos recursos de acesso ([#948](https://github.com/alaorneto/skeleton/issues/948)) — PR [#975](https://github.com/alaorneto/skeleton/pull/975)
+- Não descartar em silêncio os campos de outra ação nas tarefas de fluxo ([#949](https://github.com/alaorneto/skeleton/issues/949)) — PR [#975](https://github.com/alaorneto/skeleton/pull/975)
+- Limpar papéis de plataforma e flags de staff ao anonimizar uma pessoa ([#864](https://github.com/alaorneto/skeleton/issues/864)) — PR [#981](https://github.com/alaorneto/skeleton/pull/981)
+- Paginar o fan-out por cursor e impedir notificação duplicada por pessoa ([#902](https://github.com/alaorneto/skeleton/issues/902)) — PR [#981](https://github.com/alaorneto/skeleton/pull/981)
+- Parar o HEAD eterno do `files.purge`, tirar o lock do stream do antivírus e endurecer a configuração de armazenamento ([#903](https://github.com/alaorneto/skeleton/issues/903)) — PR [#981](https://github.com/alaorneto/skeleton/pull/981)
+- Calcular as pessoas mencionáveis em lote, sem contas de serviço ([#907](https://github.com/alaorneto/skeleton/issues/907)) — PR [#981](https://github.com/alaorneto/skeleton/pull/981)
+- Usar prazos curtos nas chamadas do processo web ao agente ([#921](https://github.com/alaorneto/skeleton/issues/921)) — PR [#981](https://github.com/alaorneto/skeleton/pull/981)
+- Aplicar configuration_valid na efetividade de apps da inspeção de organização ([#980](https://github.com/alaorneto/skeleton/issues/980)) — PR [#984](https://github.com/alaorneto/skeleton/pull/984)
+
+### Documentação
+
+- Revisar clareza, fluidez e coerência de toda a documentação Markdown ([#942](https://github.com/alaorneto/skeleton/issues/942)) — PR [#943](https://github.com/alaorneto/skeleton/pull/943)
+- Documentar as regras de formulário em docs/ui-design.md ([#960](https://github.com/alaorneto/skeleton/issues/960)) — PR [#975](https://github.com/alaorneto/skeleton/pull/975)
+
+### Manutenção
+
+- Validar a tag antes do checkout em `release-artifacts.yml` e instalar ferramentas do CI com hashes ([#925](https://github.com/alaorneto/skeleton/issues/925)) — PR [#941](https://github.com/alaorneto/skeleton/pull/941)
+- Fixar imagens por digest e completar a política de reinício das units systemd ([#924](https://github.com/alaorneto/skeleton/issues/924)) — PR [#968](https://github.com/alaorneto/skeleton/pull/968)
+- Endurecer os workflows gerados pelo `dev-workflow` no repositório do skill e atualizar a cópia ([#926](https://github.com/alaorneto/skeleton/issues/926)) — PR [#983](https://github.com/alaorneto/skeleton/pull/983)
+- Eliminar as cópias de regras do ciclo de vida de apps em skeleton/system ([#977](https://github.com/alaorneto/skeleton/issues/977)) — PR [#984](https://github.com/alaorneto/skeleton/pull/984)
+- Extrair o cache por processo com stale e fallback fechado ([#978](https://github.com/alaorneto/skeleton/issues/978)) — PR [#984](https://github.com/alaorneto/skeleton/pull/984)
+- Unificar as regras de URL repetidas (links, referer e pré-checagem de host) ([#979](https://github.com/alaorneto/skeleton/issues/979)) — PR [#984](https://github.com/alaorneto/skeleton/pull/984)
+
 ## [0.10.0](https://github.com/alaorneto/skeleton/compare/v0.9.0...v0.10.0) — 2026-11-24
 
 ### Funcionalidades
