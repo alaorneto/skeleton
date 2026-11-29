@@ -221,6 +221,10 @@ def _step_problems(step: Step, spec: FlowSpec) -> list[str]:
         for item in out:
             if item.form is not None:
                 problems.extend(_form_problems(f"{where} transition {item.ident}", item.form))
+    if any(not isinstance(item.danger, bool) for item in out):
+        problems.append(f"{where}: danger is true or false")
+    if any(item.danger and (kind != "task" or item.on) for item in out):
+        problems.append(f"{where}: only task actions are marked as danger")
     if kind not in HUMAN_KINDS and (step.assignees or step.form is not None and kind != "wait" or step.sla is not None):
         problems.append(f"{where}: assignees, forms and SLA belong to tasks and approvals")
     if kind == "start":

@@ -52,7 +52,9 @@ def world(skeleton_db, monkeypatch):
             transitions=(
                 flows.Transition("start", "prepare"),
                 flows.Transition("prepare", "review", key="submit", label="Enviar"),
-                flows.Transition("prepare", "withdrawn", key="withdraw", label="Desistir", form=WITHDRAWAL),
+                flows.Transition(
+                    "prepare", "withdrawn", key="withdraw", label="Desistir", form=WITHDRAWAL, danger=True
+                ),
                 flows.Transition("review", "done", on="approved"),
                 flows.Transition("review", "prepare", on="rejected"),
             ),
@@ -120,24 +122,37 @@ def test_each_action_sends_only_its_fields_and_decimal_takes_the_comma(world):
     assert "withdrawal_reason" not in data
 
 
-def test_the_withdrawal_keeps_its_reason(world):
+def test_a_danger_action_is_red_and_never_the_primary_button(world):
+    html = login(world.alice).get(page_url(world)).content.decode()
+    assert 'value="withdraw" class="btn btn-danger-outline"' in html
+    assert 'value="submit" class="btn btn-primary"' in html
+    assert "data-confirms" in html
+
+
+def test_the_withdrawal_is_confirmed_before_it_runs_and_keeps_its_reason(world):
     alice = login(world.alice)
     task = open_task(world)
-    done = post(
-        alice,
-        page_url(world),
-        # The step's fields go with every action; the reason only with this one.
-        {
-            "operation": "withdraw",
-            "revision": task.revision,
-            "audience": "internal",
-            "withdrawal_reason": "Mudou o plano",
-        },
-    )
+    values = {
+        "operation": "withdraw",
+        "revision": task.revision,
+        "audience": "internal",
+        "withdrawal_reason": "Mudou o plano\nem duas linhas",
+    }
+    # The first POST only shows the confirmation, with what was typed sent back.
+    asked = post(alice, page_url(world), values)
+    html = asked.content.decode()
+    assert asked.status_code == 200 and "não pode ser desfeito" in html
+    assert 'name="confirmed" value="1"' in html and 'name="withdrawal_reason"' in html
+    assert open_task(world).status == "open"
+    # An invalid action is refused on the task page, without a confirmation.
+    refused = post(alice, page_url(world), {**values, "audience": "nenhum"})
+    assert refused.status_code == 400 and 'name="confirmed"' not in refused.content.decode()
+    # The confirmation POSTs the same values, and only then the task completes.
+    done = post(alice, page_url(world), {**values, "confirmed": "1"})
     assert done.status_code == 302
     with actor_tenant(world.admin, world.a):
         instance = FlowInstance.objects.get(pk=world.instance_id)
-    assert instance.outcome == "withdrawn" and instance.data["withdrawal_reason"] == "Mudou o plano"
+    assert instance.outcome == "withdrawn" and instance.data["withdrawal_reason"] == "Mudou o plano\nem duas linhas"
 
 
 def test_reassignment_has_its_own_form_and_shows_its_errors_there(world):

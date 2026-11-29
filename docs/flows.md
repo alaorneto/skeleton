@@ -121,12 +121,13 @@ def ready(self):
 
 ### Transições
 
-`Transition(source, target, key="", label="", on="", condition=None, default=False, form=None)`:
+`Transition(source, target, key="", label="", on="", condition=None, default=False, form=None, danger=False)`:
 
 - **`on`** indica o resultado da etapa de origem que dispara a transição: `approved`, `rejected` ou `expired` em aprovações; `expired` em tarefas; o resultado devolvido pelo handler em serviços; `received` ou `timeout` em esperas.
 - Em uma **tarefa**, as transições sem `on` representam as **ações** disponíveis para a pessoa, identificadas por `key` (obrigatória quando há mais de uma ação). Uma ação com `condition` só é oferecida quando a condição é verdadeira.
 - **`form`** define o formulário específico da transição — dados exigidos apenas para aquele caminho (como o motivo de uma desistência), somados ao formulário da etapa. O formulário da etapa aplica-se a todas as suas ações; o da transição, apenas àquela ação.
 - Uma transição pode apontar para uma etapa anterior, permitindo **devolver** o processo após uma rejeição.
+- **`danger=True`** (desde 0.11.0) marca uma ação de tarefa que não se desfaz, como desistir: o botão aparece em vermelho contornado e nunca é o principal, e o envio primeiro mostra a página de confirmação, que devolve os valores digitados; só o botão vermelho dela conclui a tarefa, com a revisão revalidada. Só ações de tarefa (sem `on`) aceitam a marca, e ela fica fora da forma canônica enquanto falsa, então o digest dos fluxos já publicados não muda. `TaskAction.danger` traz a marca para as superfícies.
 
 ### Condições
 
@@ -164,7 +165,7 @@ flows.Field("summary", "str", label="Resumo", max_length=200, width=8, section="
 - **Largura.** `width` (1 a 12 colunas da grade; `0`, o padrão, usa a largura natural do tipo: data 3, número e decimal 3, data e hora 4, pessoa 6, texto curto pelo `max_length`, texto longo, booleano e cartões 12).
 - **Seção.** `section` agrupa campos sob uma legenda (`fieldset`). Campos sem seção ficam num grupo sem título.
 
-Na página da tarefa, os campos da etapa e os que todas as ações recebem aparecem primeiro, por seção; um campo que só algumas ações recebem fica sob a legenda delas ("Para “Desistir”"), porque o servidor só aceita os campos da ação enviada. O comentário vem por último e vale para todas. A reatribuição tem formulário próprio, com a pessoa escolhida numa lista com busca (nunca um identificador digitado) e o comentário em texto longo; o erro dela aparece no próprio cartão. "Rejeitar", numa aprovação, é uma decisão que não apaga nada e não passa por confirmação. Os dados do processo aparecem com os rótulos declarados no fluxo.
+Na página da tarefa, os campos da etapa e os que todas as ações recebem aparecem primeiro, por seção; um campo que só algumas ações recebem fica sob a legenda delas ("Para “Desistir”"), porque o servidor só aceita os campos da ação enviada. O comentário vem por último e vale para todas. A reatribuição tem formulário próprio, com a pessoa escolhida numa lista com busca (nunca um identificador digitado) e o comentário em texto longo; o erro dela aparece no próprio cartão. "Rejeitar", numa aprovação, é uma decisão que não apaga nada e não passa por confirmação. Uma ação com `danger=True` passa por ela. O motivo de cancelar um processo é recusado acima de 4.000 caracteres, com o erro no campo, nunca cortado. Os dados do processo aparecem com os rótulos declarados no fluxo.
 
 - **Allowlist.** Qualquer campo não declarado no formulário da etapa ou da transição é recusado, nunca ignorado. O `help_text` dos campos é texto simples, sempre escapado no HTML.
 - **Validação no servidor.** Verifica obrigatoriedade, tipo, tamanho, mínimo e máximo, opção válida e vínculo da pessoa na organização.

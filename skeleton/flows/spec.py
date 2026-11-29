@@ -405,6 +405,9 @@ class Transition:
     condition: Expr | None = None
     default: bool = False
     form: Form | None = None
+    # An action that cannot be undone (give up, refuse for good): its button is red and the
+    # person confirms it before it runs (#949, since 0.11.0).
+    danger: bool = False
 
     @property
     def ident(self) -> str:
@@ -417,6 +420,8 @@ class Transition:
 OPTIONAL_STEP_FIELDS = {"event": "", "correlate": "", "flow": "", "flow_version": 0}
 # The same for the presentation fields of a form field (#959).
 OPTIONAL_FIELD_FIELDS = {"choice_labels": (), "width": 0, "section": ""}
+# And for the danger flag of a transition (#949).
+OPTIONAL_TRANSITION_FIELDS = {"danger": False}
 
 
 @dataclass(frozen=True)
@@ -501,6 +506,10 @@ class FlowSpec:
                     step.pop(name)
             if step.get("sla") and step["sla"].get("business_hours") is False:
                 step["sla"].pop("business_hours")  # Same rule for the SLA flag of #417.
+        for transition in raw["transitions"]:
+            for name, default in OPTIONAL_TRANSITION_FIELDS.items():
+                if transition.get(name) == default:
+                    transition.pop(name)
         # And for the retention and the personal flag of #422.
         if raw.get("retention_days") == 0:
             raw.pop("retention_days")

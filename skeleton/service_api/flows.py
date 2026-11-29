@@ -144,6 +144,8 @@ class TaskAction:
     key: str
     label: str
     fields: tuple[FormFieldInfo, ...]
+    # The action cannot be undone: the page shows it red and confirms it first (since 0.11.0).
+    danger: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -550,7 +552,12 @@ class FlowService(ServiceAPI):
         actions: tuple[TaskAction, ...] = ()
         if row.kind == "task" and live:
             actions = tuple(
-                TaskAction(item.ident, item.label or item.ident, _fields(item.form, values, reveal=can_act))
+                TaskAction(
+                    item.ident,
+                    item.label or item.ident,
+                    _fields(item.form, values, reveal=can_act),
+                    danger=item.danger,
+                )
                 for item in available_actions(execution, step)
             )
         mine = row.assignee_id is not None and row.assignee_id == actor.pk

@@ -57,7 +57,7 @@ PUBLICATION_FLOW = flows.FlowSpec(
     transitions=(
         flows.Transition("start", "prepare"),
         flows.Transition("prepare", "route", key="submit", label="Enviar para revisão"),
-        flows.Transition("prepare", "withdrawn", key="withdraw", label="Desistir", form=WITHDRAWAL),
+        flows.Transition("prepare", "withdrawn", key="withdraw", label="Desistir", form=WITHDRAWAL, danger=True),
         flows.Transition("route", "fork", condition=flows.eq("audience", "public")),
         flows.Transition("route", "review", default=True),
         flows.Transition("review", "publish", on="approved"),

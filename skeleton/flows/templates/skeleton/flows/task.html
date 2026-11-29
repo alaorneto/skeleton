@@ -13,13 +13,13 @@
   {% if detail.can_release %}<form method="post">{% csrf_token %}<input type="hidden" name="revision" value="{{ task.revision }}"><button type="submit" name="operation" value="release" class="btn btn-secondary">{% translate "Devolver à fila" %}</button></form>{% endif %}
 </div></section>{% endif %}
 {% if detail.can_act %}
-<form method="post" class="card mt-5"{% if task.kind == "approval" %} data-decision{% endif %}>
+<form method="post" class="card mt-5"{% if task.kind == "approval" %} data-decision{% elif has_danger %} data-confirms{% endif %}>
   {% csrf_token %}<input type="hidden" name="revision" value="{{ task.revision }}">
   {% include "skeleton/web/components/form-errors.html" %}
   {% include "skeleton/web/components/form-fields.html" %}
   <div class="form-actions">
   {% if task.kind == "approval" %}<button type="submit" name="operation" value="approved" class="btn btn-primary">{% translate "Aprovar" %}</button><button type="submit" name="operation" value="rejected" class="btn btn-danger-outline">{% translate "Rejeitar" %}</button>
-  {% else %}{% for action in detail.actions %}<button type="submit" name="operation" value="{{ action.key }}" class="btn {% if forloop.first %}btn-primary{% else %}btn-secondary{% endif %}">{{ action.label }}</button>{% endfor %}{% endif %}
+  {% else %}{% for action in detail.actions %}<button type="submit" name="operation" value="{{ action.key }}" class="btn {% if action.danger %}btn-danger-outline{% elif action.key == primary_action %}btn-primary{% else %}btn-secondary{% endif %}">{{ action.label }}</button>{% endfor %}{% endif %}
   <a class="btn btn-secondary" href="{% url 'flows:tasks' organization_id %}">{% translate "Voltar" %}</a></div>
 </form>
 {% elif form.non_field_errors %}<div class="card mt-5">{% include "skeleton/web/components/form-errors.html" %}</div>{% endif %}
