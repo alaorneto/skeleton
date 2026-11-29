@@ -240,3 +240,49 @@ def test_a_describedby_the_widget_declares_is_kept():
     with translation.override("pt-br"):
         html = render_to_string("skeleton/web/components/form-fields.html", {"form": Declared(data={"code": ""})})
     assert re.search(r'<input[^>]*aria-describedby="outro"', html)
+
+
+class VitalsForm(forms.Form):
+    temperature = forms.IntegerField(min_value=30, max_value=45)
+
+
+def summary(**context):
+    with translation.override("pt-br"):
+        return render_to_string("skeleton/web/components/error-summary.html", context)
+
+
+def test_an_error_summary_item_can_link_to_its_field(subtests):
+    """#967: a pair or a mapping becomes a link; plain text stays text, both escaped."""
+    with subtests.test("pair"):
+        html = summary(errors=[("id_s1-temperature", "Sinais vitais · Temperatura: Use um valor entre 30 e 45 °C.")])
+        assert '<li><a href="#id_s1-temperature">Sinais vitais · Temperatura: Use um valor' in html
+    with subtests.test("mapping"):
+        html = summary(errors=[{"anchor": "id_x", "text": "<b>X</b>"}])
+        assert '<a href="#id_x">&lt;b&gt;X&lt;/b&gt;</a>' in html
+    with subtests.test("negative: plain text has no link"):
+        html = summary(errors=["Arquivo grande demais.", "ab"])
+        assert "<li>Arquivo grande demais.</li><li>ab</li>" in html and "<a " not in html
+
+
+def test_several_forms_make_one_summary_with_a_link_per_field_error():
+    first = VitalsForm(data={"s1-temperature": "50"}, prefix="s1")
+    second = VitalsForm(data={"s2-temperature": "37"}, prefix="s2")
+    third = MarksForm(data={"name": "", "scopes": []}, prefix="m")
+    with translation.override("pt-br"):
+        html = render_to_string(
+            "skeleton/web/components/form-errors.html",
+            {"error_forms": [("Sinais vitais", first), ("Outros", second), third]},
+        )
+    assert html.count('class="error-summary"') == 1
+    assert '<a href="#id_s1-temperature">Sinais vitais · Temperature: ' in html
+    assert "Outros" not in html  # A form without errors adds nothing.
+    assert '<a href="#id_m-name">Name: ' in html
+    assert '<a href="#id_m-scopes_0">Scopes: ' in html  # A group links to its first option.
+
+
+def test_a_single_form_summary_is_as_before():
+    with translation.override("pt-br"):
+        html = render_to_string("skeleton/web/components/form-errors.html", {"form": VitalsForm(data={})})
+        clean = render_to_string("skeleton/web/components/form-errors.html", {"form": VitalsForm()})
+    assert '<a href="#id_temperature">Temperature: ' in html and "·" not in html
+    assert clean.strip() == ""

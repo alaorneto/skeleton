@@ -387,6 +387,59 @@ def is_required(bound_field) -> bool:
 
 
 @register.filter
+def summary_item(error):
+    """One item of ``error-summary.html`` (#967): ``{"anchor": ..., "text": ...}``.
+
+    An item is the text alone (no link, as before), a pair ``(anchor, text)`` or a mapping with
+    ``anchor`` and ``text``; an item with an anchor becomes a link to ``#anchor``.
+    """
+    if isinstance(error, dict):
+        return {"anchor": error.get("anchor") or "", "text": error.get("text", "")}
+    if isinstance(error, list | tuple) and len(error) == 2:
+        return {"anchor": error[0] or "", "text": error[1]}
+    return {"anchor": "", "text": error}
+
+
+def _field_anchor(bound_field) -> str:
+    """Where the link of a field error goes: its control, or the first option of a group (#946)."""
+    return bound_field.id_for_label or (f"{bound_field.auto_id}_0" if bound_field.auto_id else "")
+
+
+@register.filter
+def form_error_items(forms):
+    """The items of ``form-errors.html``: one form, or several on the same page (#967).
+
+    ``forms`` is a form, or a list whose items are forms or pairs ``(title, form)``. Errors that
+    are not of a field come first in each form, as text; each field error links to the field and reads
+    "Título · Rótulo: mensagem" (without the title for a single form, as before).
+    """
+    if forms is None or forms == "":
+        return []
+    entries = [forms] if hasattr(forms, "errors") else list(forms)
+    items = []
+    for entry in entries:
+        title, form = entry if isinstance(entry, list | tuple) else ("", entry)
+        if form is None or not form.errors:
+            continue
+        for error in form.non_field_errors():
+            items.append({"anchor": "", "text": format_html("{} · {}", title, error) if title else error})
+        for bound in form:
+            for error in bound.errors:
+                if bound.is_hidden:
+                    items.append({"anchor": "", "text": error})
+                    continue
+                label = format_html("{} · {}", title, bound.label) if title else bound.label
+                items.append({"anchor": _field_anchor(bound), "text": format_html("{}: {}", label, error)})
+    return items
+
+
+@register.simple_tag(takes_context=True)
+def page_form_errors(context):
+    """``{% page_form_errors as items %}``: ``form_error_items`` of ``error_forms``, or else of ``form``."""
+    return form_error_items(context.get("error_forms") or context.get("form"))
+
+
+@register.filter
 def field_control(bound_field):
     """``{{ field|field_control }}``: the control pointing only at what is below it (#965).
 
