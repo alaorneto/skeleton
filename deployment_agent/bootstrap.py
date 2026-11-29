@@ -190,7 +190,6 @@ def container_config(environ: Mapping[str, str]) -> tuple[JSON, dict[str, str]]:
         + apps
         + (_env_line("SKELETON_INSTANCE_MODE", "cluster") if cluster_mode else ""),
     }
-    agent = [sys.executable, "-m", "deployment_agent", "--config", str(private / "agent.json")]
     project_paths = environ.get("SKELETON_AGENT_PROJECT_PATHS", "manage.py,config,applications,examples").split(",")
     health = environ.get("SKELETON_HEALTH_URL", "http://web:8000").rstrip("/")
     values: JSON = {
@@ -210,13 +209,6 @@ def container_config(environ: Mapping[str, str]) -> tuple[JSON, dict[str, str]]:
         "project_paths": [item for item in project_paths if item],
         "approved_publishers": {publisher: publisher_key},
         "service_control": {"control_root": str(control / "services"), "state_root": str(control_state)},
-        "commands": {
-            "drain": [*agent, "control", "stop", "web"],
-            "stop": [*agent, "control", "stop", "web"],
-            "restart": [*agent, "control", "restart", "web", "--release", "{release}"],
-            "worker_stop": [*agent, "control", "stop", "worker", "scheduler"],
-            "worker_restart": [*agent, "control", "restart", "worker", "scheduler", "--release", "{release}"],
-        },
         "health_urls": [f"{health}/health/live/", f"{health}/health/ready/"],
         "python": sys.executable,
         "pg_dump": environ.get("SKELETON_PG_DUMP", "/usr/bin/pg_dump"),

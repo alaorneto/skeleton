@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shlex
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -76,7 +77,7 @@ def installed_bundled_app_ids(config: "Config | Mapping[str, Any]") -> tuple[str
 
 
 NUMERIC_SETTINGS = ("command_timeout", "health_timeout", "catalogue_timeout", "max_upload_bytes", "minimum_free_bytes")
-TOOL_SETTINGS = ("python", "pg_dump", "pg_restore", "psql", "docker")
+TOOL_SETTINGS = ("python", "pg_dump", "pg_restore", "psql")
 
 
 def _absolute(value: object) -> bool:
@@ -230,7 +231,10 @@ PATH_KEYS = (
     "wheelhouse",
     "maintenance_marker",
 )
-REQUIRED_KEYS = (*PATH_KEYS, "project_paths", "approved_publishers", "commands", "health_urls", "backend")
+REQUIRED_KEYS = (*PATH_KEYS, "project_paths", "approved_publishers", "health_urls", "backend")
+# Keys of configurations written by earlier versions that the agent no longer reads (#932): ignored
+# with a warning, never refused, so an existing container starts with a new image.
+LEGACY_KEYS = ("commands",)
 RESERVED_PROJECT_PATHS = (
     "skeleton",
     ".venv",
@@ -242,14 +246,15 @@ RESERVED_PROJECT_PATHS = (
     "owned-files.json",
     "wheels",
 )
-COMPOSE_NAME = r"[a-zA-Z0-9_-]+"
 
 
 def _validate_paths(values: JSON) -> None:
     for key in PATH_KEYS:
         if not isinstance(values[key], str) or not Path(values[key]).is_absolute():
             raise AgentError("invalid_config_path")
-    if values["backend"] not in ("directory", "compose"):
+    if values["backend"] == "compose":
+        raise AgentError("unsupported_backend")  # Only the containers of compose.yaml (#932).
+    if values["backend"] != "directory":
         raise AgentError("invalid_backend")
     if not isinstance(values["approved_publishers"], dict) or not values["approved_publishers"]:
         raise AgentError("missing_publishers")
@@ -269,20 +274,9 @@ def _validate_project_paths(values: JSON) -> None:
             raise AgentError("invalid_project_path")
 
 
-def _validate_commands(values: JSON) -> None:
-    commands = values["commands"]
-    if not isinstance(commands, dict) or any(name not in commands for name in ("drain", "restart", "stop")):
-        raise AgentError("missing_lifecycle_commands")
-    if ("worker_stop" in commands) != ("worker_restart" in commands):
-        raise AgentError("incomplete_worker_commands")
-    for command in commands.values():
-        if (
-            not isinstance(command, list)
-            or not command
-            or not all(isinstance(argument, str) and argument and "\x00" not in argument for argument in command)
-            or not Path(command[0]).is_absolute()
-        ):
-            raise AgentError("invalid_fixed_command")
+def _validate_service_control(values: JSON) -> None:
+    if "service_control" not in values:
+        raise AgentError("missing_service_control")  # The only way to stop and restart the services (#932).
 
 
 def _validate_health(values: JSON) -> None:
@@ -291,34 +285,6 @@ def _validate_health(values: JSON) -> None:
     for url in values["health_urls"]:
         if urlsplit(url).scheme not in ("http", "https") or not urlsplit(url).hostname or urlsplit(url).username:
             raise AgentError("invalid_health_url")
-
-
-def _validate_compose(values: JSON) -> None:
-    if values["backend"] != "compose":
-        return
-    compose = values.get("compose", {})
-    for key in ("file", "env_file", "dockerfile"):
-        if not Path(compose.get(key, "")).is_absolute():
-            raise AgentError("invalid_compose_config")
-    for key in ("project", "web_service", "migrator_service"):
-        if not re.fullmatch(COMPOSE_NAME, compose.get(key, "")):
-            raise AgentError("invalid_compose_service")
-    workers = compose.get("worker_services", [])
-    if (
-        not isinstance(workers, list)
-        or len(set(workers)) != len(workers)
-        or not all(isinstance(name, str) and re.fullmatch(COMPOSE_NAME, name) for name in workers)
-        or any(name in (compose.get("web_service"), compose.get("migrator_service")) for name in workers)
-    ):
-        raise AgentError("invalid_compose_worker_services")
-    if not isinstance(compose.get("base_image"), str) or not compose["base_image"]:
-        raise AgentError("missing_compose_base_image")
-    target = compose.get("target_environment")
-    if not isinstance(target, dict) or not all(
-        isinstance(target.get(key), str) and target[key]
-        for key in ("python_full_version", "python_version", "platform_machine", "sys_platform")
-    ):
-        raise AgentError("compose_target_environment_required")
 
 
 def _validate_credentials(values: JSON) -> None:
@@ -372,14 +338,17 @@ class Config:
             raise AgentError("invalid_agent_config") from None
         if not isinstance(values, dict) or any(key not in values for key in REQUIRED_KEYS):
             raise AgentError("missing_agent_config")
+        for key in LEGACY_KEYS:
+            if key in values:
+                del values[key]
+                print(json.dumps({"event": "legacy_config_key_ignored", "key": key}), file=sys.stderr, flush=True)
         # The order of the checks is part of the contract: a configuration with two problems keeps
         # reporting the same first error (#317).
         _validate_paths(values)
         _validate_project_paths(values)
-        _validate_commands(values)
+        _validate_service_control(values)
         _validate_health(values)
         _validate_optional(values)
-        _validate_compose(values)
         validate_cluster(values)
         _validate_credentials(values)
         token = private_file(values["token_file"]).read_text().strip()

@@ -320,9 +320,17 @@ def test_the_control_hook_and_its_configuration(tmp_path, subtests, capsys):
                 load_config(tmp_path, service_control=value)
             assert error.value.code == "invalid_service_control"
     with subtests.test(case="not configured"):
+        import json
+
+        from deployment_agent.config import Config
+        from tests.unit.agent_helpers import config_values, write_private
+
+        values = config_values(tmp_path)
+        del values["service_control"]
+        path = write_private(tmp_path / "no-control.json", json.dumps(values))
         with pytest.raises(AgentError) as error:
-            control_services(load_config(tmp_path), options)
-        assert error.value.code == "service_control_not_configured"
+            Config.load(path)
+        assert error.value.code == "missing_service_control"  # Required since #932.
     with subtests.test(case="timeout becomes an agent error"):
         quick = load_config(
             tmp_path, service_control={"control_root": str(control), "state_root": str(state), "timeout": 0.2}

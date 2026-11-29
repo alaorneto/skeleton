@@ -768,7 +768,7 @@ def test_finish_waits_for_a_clean_start(setup_mode, monkeypatch):
     done = post(client, "/setup/finish/", {})
     html = done.content.decode()
     assert done.status_code == 200 and setup_mode.setup_state()["status"] == "completed"
-    assert "docker compose restart web worker scheduler" in html and "sudo systemctl restart" in html
+    assert "docker compose restart web worker scheduler" in html
 
 
 def test_finish_completes_with_a_warning_when_no_child_process_starts(setup_mode, monkeypatch):

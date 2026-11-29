@@ -81,7 +81,6 @@ def prune(
             "apply": apply,
             "releases": [],
             "plans": [],
-            "images": [],
             "backups": [],
             "skipped": [],
             "errors": [],
@@ -91,8 +90,6 @@ def prune(
             result["backups"] = _backup_candidates(
                 service, operations, recoverable_ids, backup_days=backup_days, now_time=now_time
             )
-        image = getattr(service.backend, "image", None)
-        result["images"] = [image(path) for path in releases] if image else []
         if apply:
             _apply_prune(service, releases, result)
         return result
@@ -188,13 +185,6 @@ def _apply_prune(service: "DeploymentService", releases: list[Path], result: JSO
         service.store.path("plans", plan_id).unlink(missing_ok=True)
     for path in result["backups"]:
         shutil.rmtree(path)
-    for tag in result["images"]:
-        try:
-            service.backend.run(
-                [service.config.get("docker", "/usr/bin/docker"), "image", "rm", tag], code="image_remove_failed"
-            )
-        except AgentError as error:
-            result["errors"].append({"image": tag, "code": error.code})
 
 
 def recover(

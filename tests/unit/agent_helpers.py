@@ -19,7 +19,6 @@ from deployment_agent.storage import Store, atomic_json, digest
 TOKEN = "control-token-for-agent-tests-0123456789"  # 40 ASCII characters.
 RUNTIME_DSN = "postgres://skeleton_runtime:x@127.0.0.1:5432/app"
 OWNER_DSN = "postgres://skeleton_owner:y@127.0.0.1:5432/app"
-COMMANDS = {"drain": ["/bin/drain-web"], "restart": ["/bin/restart-web"], "stop": ["/bin/stop-web"]}
 
 
 def write_private(path, text, mode=0o600):
@@ -47,7 +46,11 @@ def config_values(tmp_path, **overrides):
         "maintenance_marker": str(tmp_path / "maintenance"),
         "project_paths": ["manage.py", "config"],
         "approved_publishers": {"org.example": str(tmp_path / "publisher.pem")},
-        "commands": dict(COMMANDS),
+        "service_control": {
+            "control_root": str(tmp_path / "services"),
+            "state_root": str(tmp_path / "service-state"),
+            "timeout": 1,
+        },
         "health_urls": ["http://127.0.0.1:8000/health/live/"],
         "backend": "directory",
     }

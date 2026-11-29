@@ -363,7 +363,7 @@ ERROR_TEXT = {
         "O agente de deployment é mais antigo que a linha do núcleo de destino: atualize o agente primeiro."
     ),
     "agent_self_update_unavailable": gettext_lazy(
-        "Este agente não se atualiza sozinho (agent_root não configurado): atualize-o pelo comando agent-install."
+        "Este agente não se atualiza sozinho (sem o volume agent_code): atualize a imagem do agente e recrie o serviço."
     ),
     "release_without_agent": gettext_lazy("O pacote de release não traz o agente de deployment."),
     "agent_publisher_not_allowed": gettext_lazy(
@@ -596,32 +596,15 @@ def _agent_behind(artifact):
     return None
 
 
-# A path the screen prints inside a shell command (#775): absolute and without anything a shell
-# would interpret. Anything else falls back to the generic text, never to a half-quoted command.
-SHELL_PATH = re.compile(r"/[A-Za-z0-9._/@+-]{0,400}")
-
-
 def manual_update(agent, digest=None):
     """The closed shape of the agent's ``manual_update`` (#775), or ``None`` for the generic text.
 
-    ``container``: the agent comes from the image. ``systemd``: the real paths of the one-time
-    migration to ``agent_root``, and the uploaded package's path when its ``digest`` is known.
+    Only ``container`` (#932): the agent comes from a new image or the ``agent_code`` volume.
     """
     raw = agent.get("manual_update") if isinstance(agent, dict) else None
-    if not isinstance(raw, dict):
-        return None
-    if raw.get("layout") == "container":
+    if isinstance(raw, dict) and raw.get("layout") == "container":
         return {"layout": "container"}
-    if raw.get("layout") != "systemd":
-        return None
-    paths = {key: raw.get(key) for key in ("executable", "config_path", "suggested_root", "uploads_dir")}
-    if not all(isinstance(value, str) and SHELL_PATH.fullmatch(value) for value in paths.values()):
-        return None
-    result = {"layout": "systemd", **paths}
-    if isinstance(digest, str) and DIGEST.fullmatch(digest):
-        # The same name Store.path("uploads", digest) gives the package in deployment_agent/storage.py.
-        result["package"] = f"{paths['uploads_dir'].rstrip('/')}/{digest}.skapp"
-    return result
+    return None
 
 
 def _agent_offer(artifact):
@@ -752,7 +735,7 @@ def running_core():
 
 
 # The guide section for an agent updated by hand, by layout (#775).
-AGENT_GUIDE_ANCHORS = {"container": "atualizar-o-agente-nos-containers-772", "systemd": "migrar-para-agent_root-775"}
+AGENT_GUIDE_ANCHORS = {"container": "atualizar-o-agente-nos-containers-772"}
 
 
 def agent_guide(agent):

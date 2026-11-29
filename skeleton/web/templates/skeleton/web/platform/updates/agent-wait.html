@@ -11,7 +11,7 @@
   <div class="message warning mt-3" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% blocktranslate trimmed with required=required %}O agente não chegou à versão {{ required }} em 30 minutos. Nada do núcleo mudou e o site continua no ar.{% endblocktranslate %}</div></div>
   <ul class="mt-4 list-disc space-y-2 ps-5 text-sm/6 text-body">
     <li>{% translate "Nos containers, o iniciador volta sozinho ao agente da imagem depois de 3 partidas sem sucesso da versão nova; confira o log do serviço agent." %}</li>
-    <li>{% translate "Num servidor systemd, rode agent-rollback e reinicie o serviço do agente (systemctl restart skeleton-agent); veja o diário do agente." %}</li>
+    <li>{% translate "Para voltar já ao agente anterior, rode agent-rollback no container do agente e recrie o serviço (docker compose up -d agent)." %}</li>
   </ul>
   <p class="mt-4 text-sm/6"><a href="{% url 'platform:updates' %}">{% translate "Voltar a Atualizações da plataforma" %}</a></p>
   {% else %}

@@ -138,7 +138,7 @@ def agent(approved_deployment, tmp_path, monkeypatch):
     releases_root = tmp_path / "releases"
     releases_root.mkdir()
     service.config.update(
-        {"releases_root": str(releases_root), "backend": "systemd", "active_link": str(tmp_path / "current")}
+        {"releases_root": str(releases_root), "backend": "directory", "active_link": str(tmp_path / "current")}
     )
     calls = []
 

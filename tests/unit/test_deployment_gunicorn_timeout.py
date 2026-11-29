@@ -5,11 +5,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCKERFILES = (ROOT / "Dockerfile", ROOT / "deploy" / "agent" / "Dockerfile")
-# The web unit is a file since #318; the documentation keeps the metrics example.
-DOCUMENTED = (
-    ROOT / "docs" / "deployment.md",
-    ROOT / "deploy" / "systemd" / "skeleton-web.service",
-)
+# The documentation may show a Gunicorn command line (the metrics example); only containers remain (#932).
+DOCUMENTED = (ROOT / "docs" / "deployment.md",)
 # The Compose files start Gunicorn through the launcher (#654), in exec form.
 COMPOSE = (ROOT / "compose.yaml", ROOT / "compose.sandbox.yaml")
 
@@ -40,7 +37,6 @@ def documented_commands():
         for line in path.read_text(encoding="utf-8").splitlines()
         if re.search(r"\bgunicorn config\.wsgi:application\b", line)
     ]
-    assert any(line.startswith("ExecStart=") for line in commands)
     return commands
 
 

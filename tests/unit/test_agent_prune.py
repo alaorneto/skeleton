@@ -29,10 +29,9 @@ class Agent:
         self.service.config = {
             "maintenance_marker": str(tmp_path / "maintenance"),
             "releases_root": str(self.root),
-            "docker": "/usr/bin/docker",
         }
         self.calls = []
-        self.service.backend = SimpleNamespace(image=lambda path: f"skeleton-managed:{path.name}", run=self.run)
+        self.service.backend = SimpleNamespace(run=self.run)
         self.active = self.release("active")
         self.generation = 5
         atomic_json(
@@ -106,8 +105,7 @@ def test_prune_removes_unsubmitted_preview_older_than_limit(agent):
     plan_id = agent.plan(preview)
     result = agent.prune(plan_days=7, apply=True)
     assert not preview.exists() and not agent.store.path("plans", plan_id).exists()
-    assert result["images"] == ["skeleton-managed:unsubmitted"]
-    assert agent.calls == [["/usr/bin/docker", "image", "rm", "skeleton-managed:unsubmitted"]]
+    assert "images" not in result and agent.calls == []  # No image of a host backend any more (#932).
 
 
 def test_prune_keeps_recent_unsubmitted_preview(agent):
@@ -192,17 +190,6 @@ def test_prune_removes_frozen_release(agent):
     agent.plan(preview)
     agent.prune(apply=True)
     assert not preview.exists()
-
-
-def test_image_removal_failure_is_reported_not_fatal(agent):
-    agent.plan(agent.release("unsubmitted"))
-
-    def fail(arguments, **kwargs):
-        raise AgentError("image_remove_failed", 409)
-
-    agent.service.backend.run = fail
-    result = agent.prune(apply=True)
-    assert result["errors"] == [{"image": "skeleton-managed:unsubmitted", "code": "image_remove_failed"}]
 
 
 def test_control_api_has_no_prune_route():

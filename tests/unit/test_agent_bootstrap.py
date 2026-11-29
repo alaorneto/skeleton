@@ -57,8 +57,8 @@ def test_the_configuration_comes_from_the_variables(tmp_path):
         PUBLISHER: str(tmp_path / "publisher.pub.pem")
     }
     assert values["catalogue_sources"] == [{"id": "official", "github": "org/repo", "publisher": PUBLISHER}]
-    assert values["commands"]["restart"][-4:] == ["restart", "web", "--release", "{release}"]
-    assert values["commands"]["worker_stop"][-3:] == ["stop", "worker", "scheduler"]
+    assert "commands" not in values  # The lifecycle goes through service_control only (#932).
+    assert set(values["service_control"]) == {"control_root", "state_root"}
     assert "MIGRATION_DATABASE_URL" not in files["runtime.env"] and "owner-secret" not in files["runtime.env"]
     assert "owner-secret" in files["migration.env"] and "runtime-secret" not in files["migration.env"]
     for name in ("runtime.env", "migration.env", "build.env"):

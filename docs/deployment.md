@@ -13,10 +13,12 @@ Antes de operar, leia [apps, pacotes e deployment](concepts.md#apps-pacotes-e-de
 | Schema | Espaço de nomes dentro do banco (aqui, `skeleton`), e não outro banco. Contém tabelas, funções e infraestrutura de proteção. |
 | Runtime | Processo que atende usuários com a role `skeleton_runtime`; lê e grava apenas o permitido, sem alterar o schema. |
 | Owner | Role privilegiada `skeleton_owner`, usada offline para criar ou alterar infraestrutura e recuperar dados. Nunca serve requisições. |
-| Migrator | Processo temporário que executa migrations com a credencial owner. Não é uma terceira role nem um worker web. |
-| Operador/agente | Conta de sistema que prepara releases e coordena manutenções. Seus privilégios de supervisor ou Docker não pertencem ao processo web. |
+| Migrator | Processo temporário que o agente executa com o perfil `migration` e a credencial owner para aplicar migrations. Não é uma terceira role nem um worker web. |
+| Operador/agente | O serviço `agent` dos arquivos Compose, que prepara releases, migra e coordena manutenções, e o operador que o conduz pela tela de atualizações ou por `docker compose`. Só o `agent` tem a credencial owner; nenhum container tem o socket Docker, e nada disso chega ao processo web. |
 
-**Todo deployment roda o agente.** Em containers, o serviço `agent` dos arquivos Compose instala o release publicado na [primeira partida](#primeira-partida-pelo-agente-containers) e controla os serviços de aplicação [sem o socket Docker](#serviços-em-containers-sem-socket-docker). Com systemd, a unit `skeleton-agent.service` opera sobre o [backend diretório](#agente-independente-de-deployment). Em ambos os casos, apenas releases publicados e assinados chegam à instalação, e o operador [escolhe a versão do core](updates.md#atualizar-pelo-github) com uma confirmação por passo. Somente o desenvolvimento local (`runserver`, [README](../README.md)) dispensa o agente.
+**Todo deployment roda o agente, sempre em container.** A única instalação suportada são os arquivos Compose do repositório: `compose.yaml` como nó de aplicação e `compose.sandbox.yaml` para avaliação. O serviço `agent` instala o release publicado na [primeira partida](#primeira-partida-pelo-agente-containers) e controla `web`, `worker` e `scheduler` [sem o socket Docker](#serviços-em-containers-sem-socket-docker). Apenas releases publicados e assinados chegam à instalação, e o operador [escolhe a versão do core](updates.md#atualizar-pelo-github) com uma confirmação por passo. Somente o desenvolvimento local (`runserver`, [README](../README.md)) dispensa o agente.
+
+**Instalações fora dos containers não são mais suportadas (#932).** O agente no host, com virtualenv próprio, units de serviço e hooks de linha de comando, deixou de existir: o `agent.json` aceita só o backend `directory` com `service_control` (o backend `compose` é recusado com `unsupported_backend`; sem `service_control`, `missing_service_control`), e o subcomando `agent-install` saiu. Leve uma instalação dessas para os containers pelo roteiro "Migrar de um host só para HA" de [alta disponibilidade](high-availability.md#roteiros): dump e restore do banco, `manage.py instance export-env`, cópia dos anexos e o primeiro nó do `compose.yaml` com a configuração exportada.
 
 **Ordem segura:** provisione serviços e segredos → crie roles e schema → aplique migrations como owner → valide como runtime → inicie o processo web → confirme saúde e comportamento. Um check executado como owner não comprova o isolamento do processo web.
 
@@ -75,7 +77,7 @@ As chaves do catálogo (`skeleton/instance/schema.py`: `DJANGO_SECRET_KEY`, `DJA
 - **Modo cluster:** em ambientes com múltiplos nós de aplicação, a configuração precisa ser idêntica em todos os nós — um SQLite local por nó divergiria. A variável de bootstrap `SKELETON_INSTANCE_MODE=cluster` (padrão `standalone`; qualquer outro valor impede a partida) faz a instância ler **exclusivamente do ambiente**:
   - o SQLite não é aberto para configuração e o setup nunca é acionado (se faltar `DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS` ou `DATABASE_URL`, a partida falha com `ImproperlyConfigured` listando as chaves ausentes);
   - `/platform/instance/` torna-se somente leitura (gravar ou clicar em "Pedir reinício" retorna 409 `instance_cluster_mode`) e `manage.py instance set|unset|import-env|rotate-key|setup-token` recusam alterações;
-  - para migrar uma instalação `standalone` para cluster, execute nela `manage.py instance export-env --output /caminho/cluster.env`: o comando grava um arquivo novo (`0600`) com todas as chaves efetivas e segredos decifrados no formato `NOME="valor"` compatível com `env_file` do Compose e `EnvironmentFile` do systemd, recusando sobrescrever (`export_target_exists`) ou imprimir no terminal (`export_requires_file`), e registra apenas o evento `instance.exported` e o `change_log` sem valores. Guarde o arquivo no cofre, distribua aos nós e remova a cópia local;
+  - para migrar uma instalação `standalone` para cluster, execute nela `manage.py instance export-env --output /caminho/cluster.env`: o comando grava um arquivo novo (`0600`) com todas as chaves efetivas e segredos decifrados no formato `NOME="valor"` compatível com `env_file` do Compose, recusando sobrescrever (`export_target_exists`) ou imprimir no terminal (`export_requires_file`), e registra apenas o evento `instance.exported` e o `change_log` sem valores. Guarde o arquivo no cofre, distribua aos nós e remova a cópia local;
   - em cluster, os anexos exigem armazenamento compartilhado (`SKELETON_FILES_BACKEND=s3` ou `SKELETON_FILES_SHARED=true` com `SKELETON_FILES_ROOT` em volume compartilhado como NFS, EFS ou CephFS; caso contrário, `skeleton.E048`). Chaves remanescentes no SQLite são ignoradas e disparam `skeleton.W048`. Alterações de configuração em cluster exigem atualizar o arquivo de ambiente e reiniciar os nós.
 - **Validação na gravação:** os seis keyrings (`MFA_ENCRYPTION_KEYS`, `IDENTITY_PROVIDER_ENCRYPTION_KEYS`, `INTEGRATION_ENCRYPTION_KEYS`, `BILLING_ENCRYPTION_KEYS`, `REMOTE_INSTANCE_ENCRYPTION_KEYS` e `FILES_STORAGE_ENCRYPTION_KEYS`) aceitam apenas chaves Fernet válidas, e `secret_key` exige ao menos 50 caracteres com no mínimo 5 distintos (mesmo critério de `security.W009`). Essa validação vale em `manage.py instance set`, `import-env`, no setup e em `/platform/instance/`, sem nunca ecoar o valor enviado na mensagem de erro. Valores antigos já persistidos continuam sendo lidos; a validação aplica-se a novas gravações.
 
@@ -158,7 +160,7 @@ Nesse modo não existe alias de banco de dados, a sessão utiliza cookie assinad
 
 6. **Conclusão:** com todas as etapas validadas, a tela final resume o que cada uma gravou, sem nenhuma senha, com "Editar" para voltar a ela. Ao clicar em "Conferir e concluir", o setup executa `manage.py check` no perfil de destino em um processo filho (mesmo interpretador, sem shell, `SKELETON_SETUP=off`, limite de 60 s; `skeleton/setup/preflight.py`). Se houver erro que impediria a partida (falta de Redis, SMTP ou hosts), a tela responde `400` com o diagnóstico sanitizado (trechos `esquema://…` substituídos por `[URL]`, limitado a 300 caracteres) e mantém o setup aberto para correção. Se não for possível iniciar o processo filho, conclui com um aviso.
 
-   Concluído o setup e até o processo reiniciar, toda rota fora de `/health/` e `/static/` — inclusive `/setup/` — responde `503` com `Retry-After: 5` e uma página de espera com atualização automática, sem executar nenhuma view do setup. Após o reinício em modo normal, `/setup/` passa a responder `404`. Com reinício automático, a tela redireciona ao login; com reinício manual, exibe os comandos aplicáveis (`docker compose restart web worker scheduler`, `systemctl restart`, `runserver`).
+   Concluído o setup e até o processo reiniciar, toda rota fora de `/health/` e `/static/` — inclusive `/setup/` — responde `503` com `Retry-After: 5` e uma página de espera com atualização automática, sem executar nenhuma view do setup. Após o reinício em modo normal, `/setup/` passa a responder `404`. Com reinício automático, a tela redireciona ao login; com reinício manual, exibe os comandos aplicáveis (`docker compose restart web worker scheduler`, `runserver`).
 
    O mecanismo de reinício comporta-se conforme o ambiente: `SKELETON_SETUP_RESTART=exit` encerra o processo com código `3` (`WORKER_BOOT_ERROR` do Gunicorn, encerrando o processo mestre para acionar a política de reinício do container); no Gunicorn comum envia `SIGHUP`; no `runserver` aciona recarga. Atenção: com `gunicorn --preload`, `SIGHUP` não recarrega os settings (workers herdam o modo setup), exigindo reinício completo do serviço. Falhas inesperadas nas etapas de schema, e-mail ou administrador exibem apenas a classe do erro e gravam etapa e traceback em `skeleton.setup` sem valores de formulário.
 
@@ -207,9 +209,9 @@ O healthcheck do `web` (`python -m skeleton.api.healthcheck`) consulta `/health/
 
 Por padrão, `SKELETON_BUNDLED_APPS` (`calendar,ledger`), `SKELETON_ENABLE_EXAMPLE_APP` e `SKELETON_BILLING_ENABLED` vêm ligados e podem ser desativados por variável de ambiente; a cobrança ligada não cobra nada sem produtos, preços e conta de provedor configurados.
 
-**Endurecimento dos containers.** Os serviços `agent`, `web`, `worker` e `scheduler` herdam o bloco `x-hardened`: `read_only: true`, `cap_drop: ["ALL"]`, `security_opt: ["no-new-privileges:true"]` e um `tmpfs` de 512 MiB em `/tmp` (para uploads de pacotes e anexos e heartbeat do Gunicorn). Apenas volumes montados sem `:ro` e `/tmp` permitem escrita: ao usar `PROMETHEUS_MULTIPROC_DIR`, monte um volume para esse diretório; projetos derivados que escrevam em outros caminhos devem montar seus próprios volumes. Todos os comandos do Gunicorn (imagens, Compose e systemd) incluem `--no-control-socket`, pois a partir do Gunicorn 25.1 o socket padrão em `$HOME/.gunicorn/` falha sob raiz somente leitura e `ProtectHome`; o projeto não utiliza `gunicornc`, e o agente controla o web via sinais e supervisor. A senha do Redis chega pelo ambiente do container sem figurar no `command` renderizado (`docker compose config`), mantendo o `docker-entrypoint.sh` oficial que reduz privilégios para o usuário `redis`. A app de exemplo acompanha a imagem por padrão; para excluí-la, construa com `docker build --build-arg INCLUDE_EXAMPLES=false .`, mantendo apenas `__init__.py` em `examples/`.
+**Endurecimento dos containers.** Os serviços `agent`, `web`, `worker` e `scheduler` herdam o bloco `x-hardened`: `read_only: true`, `cap_drop: ["ALL"]`, `security_opt: ["no-new-privileges:true"]` e um `tmpfs` de 512 MiB em `/tmp` (para uploads de pacotes e anexos e heartbeat do Gunicorn). Apenas volumes montados sem `:ro` e `/tmp` permitem escrita: ao usar `PROMETHEUS_MULTIPROC_DIR`, monte um volume para esse diretório; projetos derivados que escrevam em outros caminhos devem montar seus próprios volumes. Todos os comandos do Gunicorn (imagens e Compose) incluem `--no-control-socket`, pois a partir do Gunicorn 25.1 o socket padrão em `$HOME/.gunicorn/` falha sob raiz somente leitura; o projeto não utiliza `gunicornc`, e o agente controla o web pelo inicializador e pelos [arquivos de controle](#serviços-em-containers-sem-socket-docker). A senha do Redis chega pelo ambiente do container sem figurar no `command` renderizado (`docker compose config`), mantendo o `docker-entrypoint.sh` oficial que reduz privilégios para o usuário `redis`. A app de exemplo acompanha a imagem por padrão; para excluí-la, construa com `docker build --build-arg INCLUDE_EXAMPLES=false .`, mantendo apenas `__init__.py` em `examples/`.
 
-**Proxy HTTPS e IP do cliente.** Posicione um proxy HTTPS na frente do processo web. Se o proxy termina TLS, habilite `DJANGO_TRUST_PROXY=true` apenas se ele remover ou substituir qualquer `X-Forwarded-Proto` vindo do cliente — nunca confie em cabeçalhos públicos. Defina `DJANGO_ALLOWED_HOSTS` e `DJANGO_CSRF_TRUSTED_ORIGINS` com hosts e origens exatos. Essas chaves (incluindo `DJANGO_TRUST_PROXY`, falso por padrão) fazem parte da configuração da instância (definidas no setup, em `/platform/instance/` ou sobrescritas em `.env.instance`; o `compose.yaml` não as fixa). Para o setup atrás do proxy, defina `SKELETON_SETUP_TRUST_PROXY=true` no `web` (padrão `false` no `compose.yaml`; em systemd, no `runtime.env`), com as mesmas ressalvas ([setup](#primeira-instalação-pelo-setup-146)). Nunca configure CORS ou domínios de cookie com curinga. Para SSO em container, monte o JSON privado em modo somente leitura e injete `SSO_PROVIDER_CONFIG_PATH` e as referências de ambiente; o Compose base não provisiona IdP de produção.
+**Proxy HTTPS e IP do cliente.** Posicione um proxy HTTPS na frente do processo web. Se o proxy termina TLS, habilite `DJANGO_TRUST_PROXY=true` apenas se ele remover ou substituir qualquer `X-Forwarded-Proto` vindo do cliente — nunca confie em cabeçalhos públicos. Defina `DJANGO_ALLOWED_HOSTS` e `DJANGO_CSRF_TRUSTED_ORIGINS` com hosts e origens exatos. Essas chaves (incluindo `DJANGO_TRUST_PROXY`, falso por padrão) fazem parte da configuração da instância (definidas no setup, em `/platform/instance/` ou sobrescritas em `.env.instance`; o `compose.yaml` não as fixa). Para o setup atrás do proxy, defina `SKELETON_SETUP_TRUST_PROXY=true` no `web` (padrão `false` no `compose.yaml`), com as mesmas ressalvas ([setup](#primeira-instalação-pelo-setup-146)). Nunca configure CORS ou domínios de cookie com curinga. Para SSO em container, monte o JSON privado em modo somente leitura e injete `SSO_PROVIDER_CONFIG_PATH` e as referências de ambiente; o Compose base não provisiona IdP de produção.
 
 O rate limiting por IP depende da declaração explícita da topologia: configure `DJANGO_TRUSTED_PROXY_COUNT` (quantidade de proxies confiáveis no `X-Forwarded-For`) **ou** `DJANGO_TRUSTED_CLIENT_IP_HEADER` (como `X-Real-IP` sobrescrito pelo proxy), nunca ambos. Ambos exigem `DJANGO_TRUST_PROXY=true`; com os padrões (`0` e sem header), cabeçalhos forjados são ignorados e usa-se `REMOTE_ADDR`. Bloqueie acesso direto ao backend ao confiar no proxy e sanitize cabeçalhos recebidos do cliente; confiar no protocolo TLS não habilita automaticamente confiança no IP, evitando que clientes diferentes compartilhem o mesmo balde de rate limit em login e redefinição de senha.
 
@@ -388,7 +390,7 @@ rm -rf "$PROMETHEUS_MULTIPROC_DIR" && install -d -m 0700 -o skeleton "$PROMETHEU
 gunicorn config.wsgi:application --workers 3 --timeout 120 --no-control-socket
 ```
 
-O check de deploy `skeleton.W034` avisa quando as métricas estão ligadas fora de `DEBUG` sem a variável, e `skeleton.E034` reprova uma variável que não aponta para um diretório gravável; com um processo só atendendo o site, silencie o aviso com `SILENCED_SYSTEM_CHECKS = ["skeleton.W034"]` (#275). Com a variável, a coleta lê os arquivos de todos os processos (`MultiProcessCollector`) e as métricas da fila continuam vindo do banco. Só há histogramas por processo, sem gauges, então não é preciso o hook `child_exit`. Sem a variável, cada scrape vê apenas o processo que o atendeu. Em systemd, use `RuntimeDirectory=skeleton-metrics`, que o recria vazio a cada início. O worker de jobs não expõe métricas.
+O check de deploy `skeleton.W034` avisa quando as métricas estão ligadas fora de `DEBUG` sem a variável, e `skeleton.E034` reprova uma variável que não aponta para um diretório gravável; com um processo só atendendo o site, silencie o aviso com `SILENCED_SYSTEM_CHECKS = ["skeleton.W034"]` (#275). Com a variável, a coleta lê os arquivos de todos os processos (`MultiProcessCollector`) e as métricas da fila continuam vindo do banco. Só há histogramas por processo, sem gauges, então não é preciso o hook `child_exit`. Sem a variável, cada scrape vê apenas o processo que o atendeu. Nos containers, use um diretório sob o `tmpfs` de `/tmp`, que começa vazio a cada partida do container. O worker de jobs não expõe métricas.
 
 As métricas de fluxo são calculadas **fora do scrape** pelos jobs periódicos `observability.flow_snapshot_org` (um por organização ativa, a cada 5 minutos, no `system_context` da organização) e `observability.flow_snapshot` (global, soma os totais no cache compartilhado), e lidas em O(1) sem consultas SQL durante o `GET /metrics` (#914). O único rótulo é a chave de fluxo declarada em código (`skeleton.flows.registry`); chaves desconhecidas ou autoradas por organizações são agrupadas em `other`. As falhas de etapas automáticas são lidas do banco, não contadas no worker.
 
@@ -688,75 +690,63 @@ Nos arquivos Compose do repositório, a credencial owner fica só no serviço `a
 
 ## Agente independente de deployment
 
-A versão do agente é a de `deployment_agent/pyproject.toml`, igual à do núcleo. O CI constrói o wheel do agente, instala-o num virtualenv limpo com o lock e executa `skeleton-deployment-agent --help` (#309); os pins de execução dele coincidem com o lock auditado. O executável é `skeleton-deployment-agent --config /caminho/agent.json <comando>`; no checkout, o equivalente é `.venv/bin/python -m deployment_agent --config /caminho/agent.json <comando>`. Ele **não** roda dentro do Gunicorn. Instale-o em virtualenv próprio, fora de `project_root`/`releases_root`, fixando a distribuição do agente e suas dependências. A partir dos artefatos previamente produzidos e aprovados:
+A versão do agente é a de `deployment_agent/pyproject.toml`, igual à do núcleo. O CI constrói o wheel do agente, instala-o num virtualenv limpo com o lock e executa `skeleton-deployment-agent --help` (#309); os pins de execução dele coincidem com o lock auditado. O agente é um processo à parte, que **não** roda dentro do Gunicorn: ele roda no serviço `agent` dos arquivos Compose, cuja imagem é o alvo `agent` do `Dockerfile` (o wheel do agente, o do core, o cliente PostgreSQL com `pg_dump`, `pg_restore` e `psql` e a chave do publicador oficial). O entrypoint não exige inicializar Django, e a atualização do core gerenciado não muda essa imagem: o próprio agente se atualiza no volume `agent_code` ([atualizar o agente nos containers](#atualizar-o-agente-nos-containers-772)).
+
+O executável é `skeleton-deployment-agent --config /agent/private/agent.json <comando>`; no checkout de desenvolvimento, o equivalente é `.venv/bin/python -m deployment_agent --config /caminho/agent.json <comando>`. Os comandos online falam com o daemon `serve` e rodam dentro do container em execução. Os offline (`recover`, `prune`, `agent-rollback`) exigem o daemon parado e rodam num container avulso do mesmo serviço, com os mesmos volumes. Os exemplos deste guia usam estas duas formas:
 
 ```sh
-python3.14 -m venv /opt/skeleton-agent/venv
-# agent.lock é o lock com hashes da distribuição independente e dependências;
-# o wheelhouse deve conter também o wheel do próprio agente.
-/opt/skeleton-agent/venv/bin/python -m pip install --no-index \
-  --only-binary=:all: --find-links /srv/agent-wheelhouse \
-  --require-hashes -r /srv/agent.lock
+CONFIG=/agent/private/agent.json
+# Online, com o daemon no ar:
+AGENT="docker compose exec agent skeleton-deployment-agent"
+$AGENT --config "$CONFIG" journal
+# Offline, com o daemon parado:
+docker compose stop agent
+AGENT="docker compose run --rm --no-deps agent skeleton-deployment-agent"
+$AGENT --config "$CONFIG" prune
+docker compose start agent
 ```
 
-Nos containers, a imagem do alvo `agent` do `Dockerfile` já traz o wheel do agente, o do core, o cliente PostgreSQL e a chave do publicador oficial; o roteiro abaixo é o da instalação com systemd. O pacote independente é definido por `deployment_agent/pyproject.toml`; seu entrypoint não exige inicializar Django. A atualização do core gerenciado não atualiza esse virtualenv. O operador mantém `python`, `pg_dump`, `pg_restore`, `psql` e, para Compose, Docker disponíveis com versões compatíveis.
+Um arquivo citado num comando (um `.skapp` para `upload`, por exemplo) precisa estar num caminho que o container `agent` enxergue, como um volume ou bind montado nele; pela tela, "Enviar pacote" dispensa isso.
 
 ### Diretórios, secrets e configuração mínima
 
-Use uma conta `skeleton-agent` separada da conta `skeleton-web`. O agente escreve somente estado privado, releases novos, ponteiro ativo e marker; o web lê o release e seus próprios secrets, sem acesso ao armazenamento privado/owner/Docker. O projeto inicial `/srv/skeleton/base` deve ter `manage.py`, `config`, `applications` e um `.venv` válido com a distribuição do core base **já instalada**. Sem uma cópia local `skeleton/`, a adoção compara todos os arquivos efetivamente instalados com o wheel assinado. Uma cópia source somente é aceita se seu inventário exato corresponder à base assinada; forks não são sobrescritos.
-
-```sh
-sudo install -d -o skeleton-agent -g skeleton-agent -m 0700 /srv/skeleton/agent-state
-sudo install -d -o skeleton-agent -g skeleton-web -m 0750 \
-  /srv/skeleton/releases /srv/skeleton/control /srv/skeleton/private
-# PEM público aprovado, lock com hashes e wheelhouse são provisionados pelo operador.
-# Config/env: 0600; token API e smoke: 0640 com grupo skeleton-web.
-sudo chmod 0600 /srv/skeleton/private/agent.json /srv/skeleton/private/{runtime,migration,build}.env
-sudo chmod 0640 /srv/skeleton/private/{agent,smoke}.token
-```
-
-Gere tokens ASCII independentes com pelo menos 32 caracteres (por exemplo `openssl rand -hex 32` com `umask 077` e destino privado). Não use a chave de assinatura de publisher como token de controle. O JSON mínimo do backend diretório é:
+Ninguém escreve a configuração do agente à mão: na [primeira partida](#primeira-partida-pelo-agente-containers), o container `agent` a grava a partir das próprias variáveis, e um `agent.json` existente nunca é sobrescrito. Os arquivos privados ficam no volume `agent_private` (`/agent/private`, 0700): `agent.json`, `runtime.env`, `migration.env` e `build.env`, todos 0600. O estado do agente (journal, planos, uploads, backups e logs) fica em `agent_state` (`/agent/state`, 0700), os releases em `releases`, e o socket, o token, o marcador e os pedidos aos serviços em `control`. Os serviços de aplicação montam `releases` e `control` só para leitura e nunca montam `agent_private`, `agent_state` ou `agent_code`. O token de controle (`/control/agent.token`, 0640) é gerado uma vez, com 32 bytes aleatórios; não use a chave de assinatura de publisher como token de controle. Num nó só, o `agent.json` gerado tem esta forma (mais os caminhos de `python`, `pg_dump`, `pg_restore` e `psql` da imagem):
 
 ```json
 {
   "backend": "directory",
-  "storage_root": "/srv/skeleton/agent-state",
-  "releases_root": "/srv/skeleton/releases",
-  "project_root": "/srv/skeleton/base",
-  "active_link": "/srv/skeleton/current",
-  "socket_path": "/srv/skeleton/control/agent.sock",
-  "token_file": "/srv/skeleton/private/agent.token",
-  "runtime_env_file": "/srv/skeleton/private/runtime.env",
-  "migration_env_file": "/srv/skeleton/private/migration.env",
-  "build_env_file": "/srv/skeleton/private/build.env",
-  "requirements_lock": "/srv/skeleton/requirements.txt",
-  "wheelhouse": "/srv/skeleton/wheelhouse",
-  "maintenance_marker": "/srv/skeleton/control/maintenance",
-  "project_paths": ["manage.py", "config", "applications"],
-  "approved_publishers": {
-    "platform-release-key": "/srv/skeleton/private/platform-release-public.pem"
-  },
-  "commands": {
-    "drain": ["/usr/bin/sudo", "-n", "/usr/bin/systemctl", "stop", "skeleton-web.service"],
-    "restart": ["/usr/bin/sudo", "-n", "/usr/bin/systemctl", "restart", "skeleton-web.service"],
-    "stop": ["/usr/bin/sudo", "-n", "/usr/bin/systemctl", "stop", "skeleton-web.service"],
-    "worker_stop": ["/usr/bin/sudo", "-n", "/usr/bin/systemctl", "stop", "skeleton-worker.service", "skeleton-scheduler.service"],
-    "worker_restart": ["/usr/bin/sudo", "-n", "/usr/bin/systemctl", "restart", "skeleton-worker.service", "skeleton-scheduler.service"]
-  },
-  "health_urls": ["http://127.0.0.1:8000/health/live/", "http://127.0.0.1:8000/health/ready/"],
-  "health_host": "app.example.org"
+  "storage_root": "/agent/state",
+  "releases_root": "/releases",
+  "project_root": "/opt/project",
+  "active_link": "/releases/current",
+  "socket_path": "/control/agent.sock",
+  "token_file": "/control/agent.token",
+  "runtime_env_file": "/agent/private/runtime.env",
+  "migration_env_file": "/agent/private/migration.env",
+  "build_env_file": "/agent/private/build.env",
+  "requirements_lock": "/agent/private/project-requirements.lock",
+  "wheelhouse": "/agent/private/wheelhouse",
+  "maintenance_marker": "/control/maintenance",
+  "project_paths": ["manage.py", "config", "applications", "examples"],
+  "approved_publishers": {"skeleton": "/opt/agent/publishers/skeleton.pub.pem"},
+  "service_control": {"control_root": "/control/services", "state_root": "/control-state"},
+  "health_urls": ["http://web:8000/health/live/", "http://web:8000/health/ready/"],
+  "health_host": "app.example.org",
+  "agent_root": "/agent/code",
+  "catalogue_sources": [{"id": "official", "github": "alaorneto/skeleton", "publisher": "skeleton"}],
+  "recovery_paths": []
 }
 ```
 
-Todos os paths são absolutos; publisher IDs precisam corresponder aos manifests/índices assinados. `project_paths` é uma allowlist de overlays preservados: inclua `templates`, `examples` ou assets locais usados pelo derivado. Não inclua `.`, core, virtualenv, dados, secrets ou metadata gerada. `requirements_lock` tem pins `==` e SHA-256; disponibilize todos os wheels compatíveis, incluindo dependências transitivas e extras, em `wheelhouse`. O core selecionado vem de `.skapp` assinado; não use `pip` online no release. Um wheel faltante bloqueia o preview. Com um [pacote de release](#pacote-de-release) que traz o alvo do servidor, o lock e os wheels do core vêm do publicador e o `wheelhouse` só precisa das dependências do projeto (ambiente do publicador, abaixo).
+Todos os paths são absolutos; publisher IDs precisam corresponder aos manifests/índices assinados. `backend` aceita só `directory` (`compose` é recusado com `unsupported_backend`), e `service_control` é obrigatório (`missing_service_control`): é por ele que o agente para e reinicia os [serviços de aplicação](#serviços-em-containers-sem-socket-docker). Uma chave `commands` gravada por uma versão anterior do `bootstrap.py` é ignorada na partida, com o aviso estruturado `legacy_config_key_ignored` no log, nunca recusada: um container antigo sobe com a imagem nova sem editar o arquivo. `project_paths` (variável `SKELETON_AGENT_PROJECT_PATHS`) é uma allowlist dos overlays da imagem preservados em cada release: inclua `templates` ou assets locais usados pelo derivado. Não inclua `.`, core, virtualenv, dados, secrets ou metadata gerada. O core selecionado vem de um [pacote de release](#pacote-de-release) assinado, que traz o lock e os wheels do core para o alvo do servidor; o `requirements_lock` gerado começa vazio e o `wheelhouse` só precisa das dependências do projeto (ambiente do publicador, abaixo). Não use `pip` online no release: um wheel faltante bloqueia o preview.
 
-Chaves opcionais das atualizações (#491), com o padrão e o efeito:
+Para mudar uma chave depois da primeira partida, edite o `agent.json` no volume `agent_private` (num container avulso do serviço `agent`) e recrie o serviço. Chaves opcionais das atualizações (#491), com o padrão e o efeito:
 
 | Chave | Padrão | Efeito |
 |---|---|---|
 | `allow_version_jumps` | `false` | Emergência: deixa o core pular linhas minor (`version_jump_forbidden`). |
 | `project_requirements_lock` | ausente | Lock das dependências só do projeto, somado ao do publicador. |
-| `agent_root` | ausente | Liga a auto-atualização do agente (`current`, `versions/`, `state.json`); numa instalação existente, `agent-install --enable` a grava ([migrar para `agent_root`](#migrar-para-agent_root-775)). |
+| `agent_root` | ausente | Liga a auto-atualização do agente (`current`, `versions/`, `state.json`); a configuração gerada a grava quando o volume `agent_code` existe ([atualizar o agente nos containers](#atualizar-o-agente-nos-containers-772)). |
 | `agent_publishers` | `[]` | Publicadores aprovados que podem fornecer o agente além do do core instalado. |
 | `github` | `api_url` `https://api.github.com`, `download_hosts` `[".githubusercontent.com"]` | Host da API, hosts de download e `token_file` das fontes GitHub. |
 | `catalogue_sources[].github` | — | Fonte GitHub `dono/nome`, com `publisher` obrigatório e `private` opcional. |
@@ -766,20 +756,18 @@ Exemplo das chaves opcionais (acrescente ao JSON acima só o que usar; os caminh
 
 ```json
 {
-  "agent_root": "/opt/skeleton-agent",
   "agent_publishers": [],
-  "project_requirements_lock": "/srv/skeleton/project-requirements.txt",
-  "github": {"token_file": "/srv/skeleton/private/github-token"},
-  "catalogue_sources": [{"id": "skeleton", "github": "alaorneto/skeleton", "publisher": "platform-release-key"}],
+  "project_requirements_lock": "/agent/private/project-requirements.txt",
+  "github": {"token_file": "/agent/private/github-token"},
   "update_check_interval": 21600
 }
 ```
 
-**Chaves opcionais** (#246). A forma é conferida na partida do agente, com um código por chave: `recovery_paths` (lista de caminhos absolutos, `invalid_recovery_path`), `smoke_token_file` (caminho absoluto, `invalid_smoke_token_path`), `python`, `pg_dump`, `pg_restore`, `psql` e `docker` (caminhos absolutos, `invalid_tool_path`), `socket_gid` (inteiro não negativo, `invalid_socket_gid`), `status_http` (`port` de 1 a 65535, `public_url` `http`/`https`, `host` `127.0.0.1` ou `::1`; `insecure_status_listener`), `catalogue_sources` (lista de objetos com `id`, `invalid_catalogue_sources`) e `command_timeout`, `health_timeout`, `catalogue_timeout`, `max_upload_bytes`, `minimum_free_bytes` (número positivo, `invalid_numeric_setting`). Uma instalação com chave opcional malformada, que antes subia, passa a ser recusada na partida com o código específico.
+**Chaves opcionais** (#246). A forma é conferida na partida do agente, com um código por chave: `recovery_paths` (lista de caminhos absolutos, `invalid_recovery_path`), `smoke_token_file` (caminho absoluto, `invalid_smoke_token_path`), `python`, `pg_dump`, `pg_restore` e `psql` (caminhos absolutos, `invalid_tool_path`), `socket_gid` (inteiro não negativo, `invalid_socket_gid`), `status_http` (`port` de 1 a 65535, `public_url` `http`/`https`, `host` `127.0.0.1` ou `::1`; `insecure_status_listener`), `catalogue_sources` (lista de objetos com `id`, `invalid_catalogue_sources`) e `command_timeout`, `health_timeout`, `catalogue_timeout`, `max_upload_bytes`, `minimum_free_bytes` (número positivo, `invalid_numeric_setting`). Uma instalação com chave opcional malformada, que antes subia, passa a ser recusada na partida com o código específico.
 
 **Ambiente do publicador (#495).** Quando o core chega num [pacote de release](#pacote-de-release) que traz o alvo deste servidor, o lock e os wheels das dependências do core vêm do publicador, não do `requirements_lock` nem do `wheelhouse` do operador: o agente registra em `environments/<digest do core>.json` (no armazenamento privado, 0600) de qual pacote de release enviado tirá-los, e a cada montagem revalida a assinatura desse pacote em `uploads/` e lê os membros do snapshot verificado; nada fica extraído entre operações. A chave opcional `project_requirements_lock` (caminho absoluto, `invalid_config_path`) é o lock com hashes das dependências **só do projeto derivado**: ele é somado ao do publicador; uma distribuição que o publicador já fixa em outra versão falha com 409 `dependency_version_conflict`. Os wheels dessas dependências continuam no `wheelhouse`. Sem pacote de release, ou com um pacote que não traz o alvo deste servidor, valem o `requirements_lock` e o `wheelhouse` como antes.
 
-**Auto-atualização do agente (#497).** A chave opcional `agent_root` (caminho absoluto de um diretório existente, `invalid_agent_root`) liga a auto-atualização; sem ela, a atualização do agente continua manual. `agent_publishers` (lista de ids, todos em `approved_publishers`; senão `invalid_agent_publishers`) lista os publicadores autorizados a fornecer o agente **além** do publicador do core instalado. O diretório pertence ao usuário do agente (`skeleton-agent`, 0755 ou mais fechado) e nunca é gravável por `skeleton-web` nem por outros usuários: é o código do processo que guarda a credencial owner.
+**Auto-atualização do agente (#497).** A chave opcional `agent_root` (caminho absoluto de um diretório existente, `invalid_agent_root`) liga a auto-atualização; sem ela, o agente vem só da imagem. `agent_publishers` (lista de ids, todos em `approved_publishers`; senão `invalid_agent_publishers`) lista os publicadores autorizados a fornecer o agente **além** do publicador do core instalado. Nos containers, `agent_root` é o volume `agent_code` (`/agent/code`), montado só no serviço `agent` e gravável só pelo usuário dele: é o código do processo que guarda a credencial owner.
 
 ```
 <agent_root>/
@@ -789,36 +777,22 @@ Exemplo das chaves opcionais (acrescente ao JSON acima só o que usar; os caminh
     venv/  wheels/  requirements.lock  READY
 ```
 
-A unit de referência (`deploy/systemd/skeleton-agent.service`) executa `/opt/skeleton-agent/current/venv/bin/skeleton-deployment-agent` com `Restart=on-failure`: depois de trocar o link, o agente sai com o código 75 e o systemd o sobe de novo, já na versão nova.
+Depois de trocar o link, o agente sai com o código 75, o `restart: unless-stopped` do Compose sobe o container de novo e o iniciador da imagem roda a versão de `current` quando ela é mais nova que a da imagem ([atualizar o agente nos containers](#atualizar-o-agente-nos-containers-772)).
 
 **Nota de migração.** Quem mantém dependências do projeto no `requirements_lock` deve movê-las para `project_requirements_lock` **antes** do primeiro pacote de release: com o ambiente do publicador, o `requirements_lock` deixa de ser lido para o core, e essas dependências apareceriam em "Dependências que deixam de ser instaladas" na prévia.
 
-Cada env é texto `KEY=value`, uma variável por linha, com aspas opcionais; não use `export`, interpolação `$VAR`, substituições ou `source`. Exemplo de **estrutura** dos três arquivos; substitua os valores de credenciais pelo provisionamento PostgreSQL anterior:
+Cada env é texto `KEY=value`, uma variável por linha, com aspas opcionais; não use `export`, interpolação `$VAR`, substituições ou `source`. A primeira partida grava os três arquivos a partir de `SKELETON_RUNTIME_DATABASE_URL` e `SKELETON_MIGRATION_DATABASE_URL`, com esta **estrutura** (os valores de credenciais vêm do provisionamento PostgreSQL anterior):
 
 ```dotenv
-# runtime.env — somente runtime, também usado pelo supervisor web
+# runtime.env — somente runtime
 DJANGO_SETTINGS_MODULE=config.settings.production
-DATABASE_URL=postgres://skeleton_runtime:SENHA_RUNTIME@127.0.0.1:5432/skeleton
-DJANGO_SECRET_KEY=SEGREDO_DJANGO
-DJANGO_ALLOWED_HOSTS=app.example.org
-DJANGO_HEALTH_HOST=app.example.org
-CACHE_URL=rediscache://:SENHA_REDIS@127.0.0.1:6379/0
-EMAIL_URL=smtp://usuario:SENHA_SMTP@smtp.example.org:587
-DEFAULT_FROM_EMAIL=app@example.org
-MFA_ENCRYPTION_KEYS=CHAVE_FERNET_VALIDA
-IDENTITY_PROVIDER_ENCRYPTION_KEYS=OUTRA_CHAVE_FERNET_VALIDA
-SKELETON_AGENT_SOCKET=/srv/skeleton/control/agent.sock
-SKELETON_AGENT_TOKEN_FILE=/srv/skeleton/private/agent.token
-SKELETON_DEPLOYMENT_INVENTORY=/srv/skeleton/current/inventory.json
-SKELETON_MAINTENANCE_MARKER=/srv/skeleton/control/maintenance
-SKELETON_DEPLOYMENT_SMOKE_TOKEN_FILE=/srv/skeleton/private/smoke.token
-SKELETON_DEPLOYMENT_SMOKE_PATHS=/accounts/login/
+DATABASE_URL=postgres://skeleton_runtime:SENHA_RUNTIME@db.example.internal:5432/skeleton
 ```
 
 ```dotenv
 # migration.env — nunca entregue ao web
 DJANGO_SETTINGS_MODULE=config.settings.migrate
-MIGRATION_DATABASE_URL=postgres://skeleton_owner:SENHA_OWNER@127.0.0.1:5432/skeleton
+MIGRATION_DATABASE_URL=postgres://skeleton_owner:SENHA_OWNER@db.example.internal:5432/skeleton
 ```
 
 ```dotenv
@@ -826,9 +800,11 @@ MIGRATION_DATABASE_URL=postgres://skeleton_owner:SENHA_OWNER@127.0.0.1:5432/skel
 DJANGO_SETTINGS_MODULE=config.settings.build
 ```
 
-DSNs runtime e owner apontam para o **mesmo banco** com roles diferentes. URL-encode caracteres especiais de credenciais. Arquivos Fernet/SSO/uploads permanecem externos; monte-os/read-only quando necessário, e preserve as chaves antigas. O agente monta ambientes sem herdar env do seu daemon e injeta paths de release/inventário/static/archives; `MIGRATION_DATABASE_URL` em runtime ou build é rejeitada. DSNs que não sejam PostgreSQL são recusados (`unsupported_database`); sem `DATABASE_URL` no arquivo runtime, o agente lê a URL efetiva do SQLite da instância pelos caminhos `SKELETON_INSTANCE_DB` e `SKELETON_INSTANCE_KEY_FILE` desse arquivo (#148).
+Os caminhos da instância (`SKELETON_INSTANCE_DB`, `SKELETON_INSTANCE_KEY_FILE`), as chaves de funcionalidade e, num cluster, as chaves do modo cluster entram quando definidos no container ([primeira partida](#primeira-partida-pelo-agente-containers)). O resto da configuração do web (segredos, hosts, cache, email) vem da [configuração da instância](#configuração-da-instância-143), não desses arquivos.
 
-Opcionalmente acrescente `"smoke_token_file": "/srv/skeleton/private/smoke.token"` e URLs exatas da aplicação/login em `health_urls`. Em produção use URLs HTTPS do proxy (com trust de cabeçalhos corretamente provisionado), pois login HTTP redireciona. O token permite somente GET/HEAD dos paths explicitamente listados em `SKELETON_DEPLOYMENT_SMOKE_PATHS` durante manutenção; não autentica um usuário. Live/ready/release continuam internos. O smoke de login autenticado/SSO precisa de verificação operacional separada; uma página login 200 não prova autenticação.
+DSNs runtime e owner apontam para o **mesmo banco** com roles diferentes. URL-encode caracteres especiais de credenciais. Arquivos Fernet/SSO/uploads permanecem externos; monte-os somente leitura quando necessário, e preserve as chaves antigas. O agente monta ambientes sem herdar env do seu daemon e injeta paths de release/inventário/static/archives; `MIGRATION_DATABASE_URL` em runtime ou build é rejeitada. DSNs que não sejam PostgreSQL são recusados (`unsupported_database`); sem `DATABASE_URL` no arquivo runtime, o agente lê a URL efetiva do SQLite da instância pelos caminhos `SKELETON_INSTANCE_DB` e `SKELETON_INSTANCE_KEY_FILE` desse arquivo (#148).
+
+Opcionalmente acrescente `"smoke_token_file": "/agent/private/smoke.token"` (um token ASCII de pelo menos 32 caracteres, gerado por exemplo com `openssl rand -hex 32` com `umask 077`, entregue também ao `web` em `SKELETON_DEPLOYMENT_SMOKE_TOKEN_FILE`) e URLs exatas da aplicação/login em `health_urls`. Em produção use URLs HTTPS do proxy (com trust de cabeçalhos corretamente provisionado), pois login HTTP redireciona. O token permite somente GET/HEAD dos paths explicitamente listados em `SKELETON_DEPLOYMENT_SMOKE_PATHS` durante manutenção; não autentica um usuário. Live/ready/release continuam internos. O smoke de login autenticado/SSO precisa de verificação operacional separada; uma página login 200 não prova autenticação.
 
 ### Apps first-party
 
@@ -857,46 +833,36 @@ As apps first-party (`skeleton/contrib`) vêm no wheel do núcleo e não passam 
 
 ### Supervisor e primeira adoção
 
-O JSON acima usa comandos fixos do supervisor. Autorize em sudoers **somente** as ações e a unit exatas, não shell genérico. O marker HTTP sozinho não bloqueia produtores externos: um worker ativo durante as migrations escreveria com o código antigo.
+O agente não tem comandos de supervisor nem `sudo`: ele para e reinicia `web`, `worker` e `scheduler` só pelos [arquivos de controle](#serviços-em-containers-sem-socket-docker), e o container de cada serviço é supervisionado pela política de reinício do Compose (`restart: unless-stopped`). O serviço `agent` nunca está entre os serviços drenados ou reiniciados por uma operação. O marker HTTP sozinho não bloqueia produtores externos: um worker ativo durante as migrations escreveria com o código antigo, por isso o agente para `worker` e `scheduler` antes do backup e das migrations ([worker de jobs e agendador](#worker-de-jobs-e-agendador)).
+
+A primeira adoção é a [primeira partida](#primeira-partida-pelo-agente-containers): o agente instala a geração 0 de um release publicado e assinado, sem core instalado à mão nem inventário inicial escrito pelo operador. A recuperação é **offline**: pare o serviço `agent` antes de executá-la ([backup, crash e recuperação](#backup-crash-e-recuperação)).
 
 ### Sincronização de diretório LDAP
 
-Para organizações com login LDAP (#33), agende `manage.py sync_directory --all --max-deactivations <N>` com cron ou um systemd timer, com o mesmo ambiente do `web` e a mesma chave `IDENTITY_PROVIDER_ENCRYPTION_KEYS`. Rode antes `--dry-run --format json` para conferir o efeito. Um código de saída diferente de zero indica que alguma organização abortou (diretório vazio, erro de busca ou limite de desativações) sem gravar; o relatório traz só contagens e UUIDs ([autenticação](authentication-sso.md#sincronização-do-diretório-33)). Exemplo de timer diário:
+Para organizações com login LDAP (#33), agende `manage.py sync_directory --all --max-deactivations <N>`: como um job periódico do agendador, quando houver um, ou num cron do host que rode o comando no container `web` (`docker compose exec web python manage.py ...`), com o mesmo ambiente e a mesma chave `IDENTITY_PROVIDER_ENCRYPTION_KEYS` do `web`. Rode antes `--dry-run --format json` para conferir o efeito. Um código de saída diferente de zero indica que alguma organização abortou (diretório vazio, erro de busca ou limite de desativações) sem gravar; o relatório traz só contagens e UUIDs ([autenticação](authentication-sso.md#sincronização-do-diretório-33)). Exemplo de crontab diário do host, no diretório do projeto Compose:
 
-```ini
-# /etc/systemd/system/skeleton-directory-sync.service
-[Service]
-Type=oneshot
-EnvironmentFile=/etc/skeleton/web.env
-ExecStart=/opt/skeleton/.venv/bin/python /opt/skeleton/manage.py sync_directory --all --max-deactivations 50
-
-# /etc/systemd/system/skeleton-directory-sync.timer
-[Timer]
-OnCalendar=*-*-* 03:30:00
-Persistent=true
-[Install]
-WantedBy=timers.target
+```sh
+30 3 * * * cd /caminho/do/projeto && docker compose exec -T web python manage.py sync_directory --all --max-deactivations 50
 ```
 
 ### Reverificação de domínios
 
-Organizações que admitem por domínio de email verificado (#28), e as que servem o endereço próprio num domínio comprovado (#488), dependem do registro TXT continuar publicado; o mesmo comando reverifica os dois. Agende `manage.py verify_domains --recheck` uma vez por dia com cron ou um systemd timer, com o mesmo ambiente do `web`. O comando consulta o DNS fora das transações (3 s por domínio) e imprime só contagens; três falhas seguidas suspendem a admissão por aquele domínio ([autenticação](authentication-sso.md#domínio-de-email-verificado)).
+Organizações que admitem por domínio de email verificado (#28), e as que servem o endereço próprio num domínio comprovado (#488), dependem do registro TXT continuar publicado; o mesmo comando reverifica os dois. Agende `manage.py verify_domains --recheck` uma vez por dia, como a [sincronização de diretório](#sincronização-de-diretório-ldap): um job periódico do agendador, quando houver um, ou um cron do host com `docker compose exec -T web python manage.py verify_domains --recheck`. O comando consulta o DNS fora das transações (3 s por domínio) e imprime só contagens; três falhas seguidas suspendem a admissão por aquele domínio ([autenticação](authentication-sso.md#domínio-de-email-verificado)).
 
 ### Worker de jobs e agendador
 
-O worker (`manage.py run_worker`) e o agendador de periódicos (`manage.py run_scheduler`) são serviços operados como o web (#40). Notificações por email e push, antivírus de anexos, cota, webhooks, consumidores de eventos e as retenções dependem deles. As units de exemplo estão em `deploy/systemd/skeleton-worker.service` e `deploy/systemd/skeleton-scheduler.service`; no Compose, são os serviços `worker` e `scheduler` de `compose.yaml`, com a mesma imagem, ambiente e volume da instância do `web`.
+O worker (`manage.py run_worker`) e o agendador de periódicos (`manage.py run_scheduler`) são os serviços `worker` e `scheduler` dos arquivos Compose, com a mesma imagem, ambiente e volumes do `web` (#40). Notificações por email e push, antivírus de anexos, cota, webhooks, consumidores de eventos e as retenções dependem deles.
 
 | Momento | O que o agente faz |
 |---|---|
-| `drain` (antes do backup e das migrations) | Executa o hook `drain` e depois `worker_stop`. O SIGTERM termina o job atual e sai sem reivindicar outro; dê ao worker um `TimeoutStopSec` maior que o `timeout_s` dos seus jobs |
-| `start` (depois do cutover) | Executa o hook `restart` e depois `worker_restart`: o worker sobe com o código do release novo |
-| Compose | Liste os serviços em `"compose": {"worker_services": ["worker", "scheduler"]}`. O agente gera para eles o mesmo override de imagem e ambiente runtime do web (recusa `MIGRATION_DATABASE_URL`), para-os com `compose stop` no `drain` e os recria com `compose up --force-recreate` no `start` |
+| `drain` (antes do backup e das migrations) | Pede `stop` ao `web` e depois a `worker` e `scheduler`. O SIGTERM termina o job atual e sai sem reivindicar outro; dê ao worker um `--grace` do inicializador (e um `stop_grace_period` do container) maior que o `timeout_s` dos seus jobs |
+| `start` (depois do cutover) | Pede `restart` ao `web` no release novo e depois a `worker` e `scheduler`: o worker sobe com o código do release novo |
 
 ### Primeira partida pelo agente (containers)
 
 Num deployment em container, ninguém instala o core à mão (#652): na primeira partida, o agente instala uma **release publicada**. A imagem do agente é o alvo `agent` do `Dockerfile` (mesmo Python e bibliotecas do runtime, cliente PostgreSQL 18, o agente em `/opt/agent` e os arquivos do projeto em `/opt/project`), e o comando dela é `python -m deployment_agent.entry`, que roda o agente do volume `agent_code` quando uma auto-atualização pôs ali um mais novo, senão o da imagem ([atualizar o agente nos containers](#atualizar-o-agente-nos-containers-772)), e segue em `deployment_agent.bootstrap`:
 
-1. **Configuração**, escrita uma vez a partir das variáveis do container (um `agent.json` existente nunca é sobrescrito; só ganha `agent_root` quando ainda não tem e o volume `agent_code` existe, #772): `agent.json`, `runtime.env`, `migration.env` e `build.env` em `SKELETON_AGENT_PRIVATE` (0600) e o token de controle em `<SKELETON_CONTROL>/agent.token` (0640, gerado uma vez). Obrigatórias: `SKELETON_RUNTIME_DATABASE_URL` e `SKELETON_MIGRATION_DATABASE_URL` (só neste container). O publicador é o oficial, cuja chave pública está versionada em `deploy/release/publishers/skeleton.pub.pem` e vai na imagem do agente: `SKELETON_AGENT_PUBLISHER` (padrão `skeleton`), `SKELETON_AGENT_PUBLISHER_KEY` (padrão `/opt/agent/publishers/skeleton.pub.pem`, caminho absoluto de um PEM) e `SKELETON_AGENT_SOURCE` (padrão `alaorneto/skeleton`, fixado nesse publicador; `none` deixa sem fonte GitHub); um fork troca as três ([usar um fork](updates.md#usar-um-fork)). Opcionais: `SKELETON_CORE_VERSION` (a versão a instalar; padrão a mais nova publicada), `SKELETON_AGENT_RELEASE_FILE` (um pacote de release local, sem rede), `SKELETON_HEALTH_URL`, `SKELETON_PUBLIC_HOST`, os caminhos da instância e as chaves de funcionalidade: `SKELETON_BUNDLED_APPS` e `SKELETON_ENABLE_EXAMPLE_APP`, que mudam as apps instaladas, vão para todo perfil; `SKELETON_BILLING_ENABLED` vai só para o runtime, onde está o keyring da cobrança (no build e nas migrations o check `skeleton.E037` recusaria). `SKELETON_AGENT_CODE` (padrão `/agent/code`, o volume `agent_code`; `none` desliga) vira `agent_root` quando o diretório existe. Falta ou valor inseguro: `missing_bootstrap_variable`, `invalid_bootstrap_path`, `invalid_bootstrap_value`. A configuração gerada usa o backend diretório com os hooks `control` de [serviços em containers](#serviços-em-containers-sem-socket-docker).
+1. **Configuração**, escrita uma vez a partir das variáveis do container (um `agent.json` existente nunca é sobrescrito; só ganha `agent_root` quando ainda não tem e o volume `agent_code` existe, #772): `agent.json`, `runtime.env`, `migration.env` e `build.env` em `SKELETON_AGENT_PRIVATE` (0600) e o token de controle em `<SKELETON_CONTROL>/agent.token` (0640, gerado uma vez). Obrigatórias: `SKELETON_RUNTIME_DATABASE_URL` e `SKELETON_MIGRATION_DATABASE_URL` (só neste container). O publicador é o oficial, cuja chave pública está versionada em `deploy/release/publishers/skeleton.pub.pem` e vai na imagem do agente: `SKELETON_AGENT_PUBLISHER` (padrão `skeleton`), `SKELETON_AGENT_PUBLISHER_KEY` (padrão `/opt/agent/publishers/skeleton.pub.pem`, caminho absoluto de um PEM) e `SKELETON_AGENT_SOURCE` (padrão `alaorneto/skeleton`, fixado nesse publicador; `none` deixa sem fonte GitHub); um fork troca as três ([usar um fork](updates.md#usar-um-fork)). Opcionais: `SKELETON_CORE_VERSION` (a versão a instalar; padrão a mais nova publicada), `SKELETON_AGENT_RELEASE_FILE` (um pacote de release local, sem rede), `SKELETON_HEALTH_URL`, `SKELETON_PUBLIC_HOST`, os caminhos da instância e as chaves de funcionalidade: `SKELETON_BUNDLED_APPS` e `SKELETON_ENABLE_EXAMPLE_APP`, que mudam as apps instaladas, vão para todo perfil; `SKELETON_BILLING_ENABLED` vai só para o runtime, onde está o keyring da cobrança (no build e nas migrations o check `skeleton.E037` recusaria). `SKELETON_AGENT_CODE` (padrão `/agent/code`, o volume `agent_code`; `none` desliga) vira `agent_root` quando o diretório existe. Falta ou valor inseguro: `missing_bootstrap_variable`, `invalid_bootstrap_path`, `invalid_bootstrap_value`. A configuração gerada usa o backend diretório com o `service_control` de [serviços em containers](#serviços-em-containers-sem-socket-docker).
 2. **Instalação inicial** (`install_initial`, também `skeleton-deployment-agent --config … bootstrap [--release-file F] [--version V] [--source S]`), só quando ainda não há release ativo: o pacote de release vem do arquivo ou da fonte (a versão fixada ou a mais nova publicada), é verificado contra `approved_publishers` antes de qualquer extração e precisa trazer o alvo deste servidor (`release_package_required`, `release_target_unavailable`, `package_verification_failed`). O agente monta a geração 0 a partir de `project_root` com o core, o lock e os wheels do pacote; aplica as migrations e o catálogo com o owner; confere o schema; espelha o inventário no banco (`sync_deployment_state`); congela o release; e só então troca o ponteiro ativo. Antes do setup a instância não tem configuração runtime, então essa conferência usa o perfil migration, como a migração do próprio setup.
 3. **`serve`**, em toda partida. Com release ativo, a partida não reinstala nada.
 
@@ -916,36 +882,30 @@ Em containers (Compose, Coolify), o agente controla `web`, `worker` e `scheduler
 O inicializador resolve o ponteiro do release ativo e recusa um que saia da raiz de releases (`active_release_outside_root`) ou que não tenha `.venv` (`active_release_incomplete`); executa o comando em sessão própria (`start_new_session=True` em POSIX) com o virtualenv e o ambiente que o agente dá a um release (`SKELETON_PROJECT_ROOT`, `SKELETON_DEPLOYMENT_INVENTORY`, `STATIC_ROOT`, `PYTHONPATH`), trocando `{release}`, `{venv}` e `{python}` no comando, e tira `MIGRATION_DATABASE_URL` do ambiente do processo filho. Falha de execução (`OSError` ao subir o processo) é registrada e publicada como `failed` (`exec_failed`). Com `--wait-for-agent` (cluster, #681), ele não inicia o release do ponteiro por conta própria na partida inicial do container: publica `waiting` (`reason: agent`) até o agente local pedir `restart`, o que o agente faz depois de conferir que o nó roda o release do cluster. O `state.json` persiste também `wanted` (`running`/`stopped`): após queda e reinício do container sob `--wait-for-agent` (#916), se o último pedido aplicado coincide com o `request.json` de `restart` e `wanted` era `running`, o inicializador retoma o serviço sozinho; além disso, o seguidor reconcilia serviços em `waiting (agent)` fora de manutenção a cada heartbeat. Sem release ativo, espera (`waiting`) e sobe assim que houver um. Cada pedido é aplicado uma vez só (pelo `id`): `stop` manda SIGTERM ao grupo de processos (`os.killpg` em POSIX, sem órfãos), espera `--grace` segundos (depois SIGKILL no grupo) e fica parado, também depois de o container reiniciar; `restart` para o filho e sobe o release que o ponteiro indica agora. Um pedido malformado vai para o log e é ignorado. Um filho que termina sozinho encerra o inicializador com o código dele, e vale a política de reinício do container.
 
 ```sh
-python -m deployment_agent.launcher --service worker --control /control --state /control-state \
+python -m deployment_agent.launcher --service worker --control /control/services --state /control-state \
   --releases-root /releases --active /releases/current --grace 300 \
   -- {python} manage.py run_worker --queues default
 ```
 
-No agente, a chave opcional `service_control` (`control_root` e `state_root` absolutos e diferentes, `timeout` positivo em segundos, padrão `command_timeout`; senão `invalid_service_control`) liga o subcomando `control`, usado como hook fixo do backend diretório. Ele grava um pedido por serviço e só retorna quando todos confirmaram, ou falha com `service_control_timeout` ou `service_control_failed` (sem `service_control`, `service_control_not_configured`):
+No agente, a chave obrigatória `service_control` (`control_root` e `state_root` absolutos e diferentes, `timeout` positivo em segundos; senão `invalid_service_control`) é o único caminho do ciclo de vida dos serviços. Os passos de uma operação gravam um pedido por serviço e só seguem quando todos confirmaram, sempre com o mesmo mapeamento:
 
-```json
-{
-  "service_control": {"control_root": "/control", "state_root": "/control-state", "timeout": 1800},
-  "commands": {
-    "drain": ["/opt/agent/bin/skeleton-deployment-agent", "--config", "/agent/agent.json", "control", "stop", "web"],
-    "stop": ["/opt/agent/bin/skeleton-deployment-agent", "--config", "/agent/agent.json", "control", "stop", "web"],
-    "restart": ["/opt/agent/bin/skeleton-deployment-agent", "--config", "/agent/agent.json", "control", "restart", "web", "--release", "{release}"],
-    "worker_stop": ["/opt/agent/bin/skeleton-deployment-agent", "--config", "/agent/agent.json", "control", "stop", "worker", "scheduler"],
-    "worker_restart": ["/opt/agent/bin/skeleton-deployment-agent", "--config", "/agent/agent.json", "control", "restart", "worker", "scheduler"]
-  }
-}
-```
+| Passo | Pedido | Recusa |
+|---|---|---|
+| `drain` e `stop` | `stop` ao `web` | `drain_failed`, `stop_failed` |
+| `restart` | `restart` ao `web`, no release novo | `restart_failed` |
+| `worker_stop` | `stop` a `worker` e `scheduler` | `worker_stop_failed` |
+| `worker_restart` | `restart` a `worker` e `scheduler`, no release novo | `worker_restart_failed` |
 
-Ninguém recebe privilégio Docker: o agente só pede parar e reiniciar os serviços de aplicação, e o container de aplicação só lê o volume de releases e o próprio diretório de controle. Instalações com systemd continuam com os hooks de `systemctl`.
+O subcomando `control` faz o mesmo pedido à mão (`skeleton-deployment-agent --config /agent/private/agent.json control stop worker scheduler`, ou `control restart web --release <release>`) e falha com `service_control_timeout` ou `service_control_failed`; sem `service_control`, `service_control_not_configured`. Nenhum passo executa linha de comando vinda da configuração ou do pacote.
 
-`worker_stop` e `worker_restart` são opcionais, mas vêm juntos: só um deles é recusado (`incomplete_worker_commands`). Um nome inválido ou repetido em `worker_services`, ou igual ao do web ou do migrator, é recusado (`invalid_compose_worker_services`). Sem eles, o worker só pausa pelo marcador de manutenção (heartbeat `paused`), o que não interrompe um job em execução.
+Ninguém recebe privilégio Docker: o agente só pede parar e reiniciar os serviços de aplicação, e o container de aplicação só lê o volume de releases e o próprio diretório de controle.
 
 **Recuperação manual** (agente indisponível, com o operador conduzindo): pare o worker e o agendador **antes** de `migrate` e suba-os depois do restart do web:
 
 ```sh
-sudo systemctl stop skeleton-worker.service skeleton-scheduler.service
+docker compose stop worker scheduler
 # migrate, sync_table_catalog, check_skeleton_schema, restart do web
-sudo systemctl start skeleton-worker.service skeleton-scheduler.service
+docker compose start worker scheduler
 ```
 
 Um worker que morreu no meio de um job deixa o lease vencer: o próximo worker recoloca o job na fila uma vez (`lease_expired`). Para conferir a fila, use `manage.py check_jobs`:
@@ -954,26 +914,11 @@ Um worker que morreu no meio de um job deixa o lease vencer: o próximo worker r
 python manage.py check_jobs --max-lag 300 --max-dead 0 --require-worker
 ```
 
-O comando imprime só contagens (`due`, atraso do job vencido mais antigo, `dead`, workers vivos e sem heartbeat) e sai com 1 quando o atraso passa de `--max-lag` segundos, quando há mais jobs esgotados que `--max-dead` ou quando `--require-worker` não encontra worker com heartbeat recente. Use-o num probe do supervisor; o `compose.yaml` o usa como healthcheck do `worker`.
+O comando imprime só contagens (`due`, atraso do job vencido mais antigo, `dead`, workers vivos e sem heartbeat) e sai com 1 quando o atraso passa de `--max-lag` segundos, quando há mais jobs esgotados que `--max-dead` ou quando `--require-worker` não encontra worker com heartbeat recente. Use-o num probe do container; o `compose.yaml` o usa como healthcheck do `worker`.
 
-A tela `/platform/jobs/` mostra a fila e os jobs esgotados; veja [jobs](jobs.md#operar-a-fila-platformjobs). A retenção dos jobs (`SKELETON_JOB_SUCCEEDED_RETENTION_DAYS`, padrão 7, e `SKELETON_JOB_DEAD_RETENTION_DAYS`, padrão 30) roda como job periódico global. Hooks aceitam substituições `{release}`, `{active}`, `{operation}` em argumentos, nunca comandos vindos do pacote.
+A tela `/platform/jobs/` mostra a fila e os jobs esgotados; veja [jobs](jobs.md#operar-a-fila-platformjobs). A retenção dos jobs (`SKELETON_JOB_SUCCEEDED_RETENTION_DAYS`, padrão 7, e `SKELETON_JOB_DEAD_RETENTION_DAYS`, padrão 30) roda como job periódico global.
 
-As units de exemplo, provisionadas pelo operador (não pelos pacotes), ficam em `deploy/systemd/`: `skeleton-web.service`, `skeleton-agent.service`, `skeleton-worker.service` e `skeleton-scheduler.service` (#318). Web, worker e agendador rodam com `NoNewPrivileges=yes`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `PrivateDevices`, `ProtectKernelTunables`, `ProtectControlGroups` e `RestrictAddressFamilies`; com `ProtectSystem=strict` o sistema de arquivos inteiro é somente leitura, menos `ReadWritePaths`, que precisa listar exatamente o que o serviço grava (arquivos privados, SQLite e chave mestra da instância, `PROMETHEUS_MULTIPROC_DIR`; o `-` à frente ignora um caminho inexistente). A unit do agente tem só `ProtectHome`, `PrivateTmp` e `ProtectControlGroups`: os hooks chamam `sudo`, que não funciona com `NoNewPrivileges=yes` (e `PrivateDevices=`/`ProtectKernelTunables=` o implicam numa unit com `User=`), e o agente grava em `releases_root`, `storage_root` e no diretório do ponteiro ativo.
-
-Mantenha a unit do agente fora dos serviços reiniciados/drenados. A primeira adoção e a recuperação são **offline**: pare o daemon do agente antes de executá-las. Prepare/provisione DB e aplique `migrate`, `sync_table_catalog` e `check_skeleton_schema` do release base como nas seções anteriores; `initialize` não cria banco nem aplica migrations. Para um projeto sem apps locais/gerenciadas, salve `{"apps":[]}` como `/srv/skeleton/private/initial-inventory.json`:
-
-```sh
-/opt/skeleton-agent/venv/bin/skeleton-deployment-agent \
-  --config /srv/skeleton/private/agent.json initialize \
-  --inventory /srv/skeleton/private/initial-inventory.json \
-  --core-package /srv/skeleton/artifacts/core-base.skapp
-sudo systemctl daemon-reload
-sudo systemctl start skeleton-web.service skeleton-agent.service
-```
-
-Com apps existentes, cada entrada de `apps` declara o manifesto canônico completo e `state`. Para `installed`, informe `digest` SHA-256 do `.skapp` e repita `--app-package /caminho/app.skapp`: o código deve existir em `applications/<package_name>` com inventário **exato**, sem arquivos extras/divergentes. Para `project-local`, informe `path` relativo ao projeto (default `applications/<package_name>`), mantenha seu AppConfig em `PROJECT_APPS` e inclua sua raiz em `project_paths`; não é necessário um digest de artefato. Apps locais participam de compatibilidade/dependências, mas não podem ser substituídas/removidas por coincidência de ID. Adoção de `schema_retained` sem journal existente é recusada.
-
-Ao receber `SIGTERM` (ou `SIGINT`), o agente para de aceitar requisições, espera a operação em curso chegar ao estado final e sai (#280). Os tratadores são instalados antes de o socket de controle existir: um sinal recebido enquanto ele é criado também leva a essa parada ordenada, sem deixar o socket no disco (#616). `TimeoutStopSec` precisa ser pelo menos o `command_timeout` configurado (padrão 1800 s). Se o supervisor matar o processo antes, a operação aparece como `interrupted` na próxima partida, com a manutenção ativa, e segue o procedimento de recuperação. O socket nasce no máximo `0660` (a `umask` é restringida só durante a criação), e um cabeçalho `Authorization` com qualquer byte responde 401, nunca 500.
+Ao receber `SIGTERM` (ou `SIGINT`), o agente para de aceitar requisições, espera a operação em curso chegar ao estado final e sai (#280). Os tratadores são instalados antes de o socket de controle existir: um sinal recebido enquanto ele é criado também leva a essa parada ordenada, sem deixar o socket no disco (#616). O `stop_grace_period` do serviço `agent` (30 min nos arquivos Compose) precisa ser pelo menos o `command_timeout` configurado (padrão 1800 s). Se o Docker matar o processo antes, a operação aparece como `interrupted` na próxima partida, com a manutenção ativa, e segue o procedimento de recuperação. O socket nasce no máximo `0660` (a `umask` é restringida só durante a criação), e um cabeçalho `Authorization` com qualquer byte responde 401, nunca 500.
 
 O socket é `0660`, no grupo do processo do agente; use `socket_gid` numérico se o grupo web for diferente. Só o grupo de controle pode ler o token e atravessar o diretório do socket. O status independente é opcional:
 
@@ -993,22 +938,23 @@ Esses campos são adicionados ao JSON principal. O proxy encaminha **somente** `
 
 **Pré-requisitos:** agente inicializado e ativo, pacote assinado por chave aprovada, geração conhecida e armazenamento privado para respostas. **Procedimento:** enviar artefato → examinar o plano → aprovar o vínculo exato de ID/digest/geração → acompanhar a operação. O digest é o resumo criptográfico que identifica bytes; copiar só a versão ou o nome do arquivo não identifica o pacote.
 
-Com o daemon `serve` ativo, os demais comandos online usam sua API autenticada. Salve as respostas em diretório privado externo ao release; não edite um plano aprovado:
+Com o daemon `serve` ativo, os demais comandos online usam sua API autenticada, dentro do container `agent` (`$AGENT` e `$CONFIG` como em [agente independente de deployment](#agente-independente-de-deployment)). Salve as respostas em diretório privado externo ao release; não edite um plano aprovado:
 
 ```sh
-AGENT=/opt/skeleton-agent/venv/bin/skeleton-deployment-agent
-CONFIG=/srv/skeleton/private/agent.json
-"$AGENT" --config "$CONFIG" inventory
-"$AGENT" --config "$CONFIG" upload /srv/skeleton/artifacts/notes-1.0.0.skapp
+AGENT="docker compose exec agent skeleton-deployment-agent"
+CONFIG=/agent/private/agent.json
+$AGENT --config "$CONFIG" inventory
+# /import: um diretório montado só leitura no serviço agent, com o pacote a enviar.
+$AGENT --config "$CONFIG" upload /import/notes-1.0.0.skapp
 # Use o digest retornado por upload, não o hash de manifest.json.
-"$AGENT" --config "$CONFIG" preview install --artifact "$ARTIFACT_DIGEST"
+$AGENT --config "$CONFIG" preview install --artifact "$ARTIFACT_DIGEST"
 # Leia files/resources/migrations/impact e registre id, digest e generation do plano.
 # OPERATION_UUID, ACTOR_UUID e REQUEST_UUID são UUIDs reais do operador/solicitação.
-"$AGENT" --config "$CONFIG" submit --plan-id "$PLAN_UUID" \
+$AGENT --config "$CONFIG" submit --plan-id "$PLAN_UUID" \
   --plan-digest "$PLAN_DIGEST" --generation "$GENERATION" \
   --operation-id "$OPERATION_UUID" --actor-id "$ACTOR_UUID" --request-id "$REQUEST_UUID"
-"$AGENT" --config "$CONFIG" operation "$OPERATION_UUID"
-"$AGENT" --config "$CONFIG" journal
+$AGENT --config "$CONFIG" operation "$OPERATION_UUID"
+$AGENT --config "$CONFIG" journal
 ```
 
 `submit` apenas entrega uma solicitação assíncrona. **Sucesso final** exige `state=succeeded`, `stage=ready` e geração/core reais em `/health/release/`; exit code de envio ou estado `queued` não bastam.
@@ -1017,7 +963,7 @@ O vínculo aprovado reúne `plan_id`, `plan_digest`, `generation`, `operation_id
 
 Um plano/geração antigo é rejeitado para uma nova submissão. O preview prepara ambiente isolado e carrega o grafo Django real, mas não aplica migrations. Hashes e estado das migrations são novamente conferidos na execução e após drenar os escritores.
 
-**A prévia é assíncrona (#298).** `POST /preview` faz só as conferências rápidas (formato, alvos, journal, ponteiro ativo, deriva dos arquivos, preflight, regras por ação e dependências) e responde em poucos segundos com `{"id": "<uuid>", "state": "preparing"}`. A cópia do projeto, a extração dos pacotes, o virtualenv, o `pip install`, os checks, o `collectstatic` e, no Compose, a imagem rodam numa thread do agente, que toma o lock de novo e repete as conferências antes de começar. `GET /plans/<uuid>` responde `preparing`, `ready` (com o plano) ou `failed` (com `error` e, nos problemas de dependência, `details`); nunca devolve inventário, hashes dos arquivos nem o release anterior. Os erros de dependência continuam síncronos: `POST /preview` responde 409 `dependency_unsatisfied` com `details`, e a tela de sugestões é a mesma. Enquanto um plano está `preparing`, outra prévia, `submit` e `prune` recebem 409 `recovery_or_operation_pending`; `submit` de um plano `preparing` ou `failed` recebe 409 `plan_not_ready`. Uma preparação que falha remove o release parcial. Se o agente reiniciar no meio dela, o plano vira `failed` com `agent_interrupted` e o release parcial é apagado, sem marcador de manutenção: a preparação não toca o release ativo. Planos gravados antes desta versão, sem `state`, valem como prontos.
+**A prévia é assíncrona (#298).** `POST /preview` faz só as conferências rápidas (formato, alvos, journal, ponteiro ativo, deriva dos arquivos, preflight, regras por ação e dependências) e responde em poucos segundos com `{"id": "<uuid>", "state": "preparing"}`. A cópia do projeto, a extração dos pacotes, o virtualenv, o `pip install`, os checks, e o `collectstatic` rodam numa thread do agente, que toma o lock de novo e repete as conferências antes de começar. `GET /plans/<uuid>` responde `preparing`, `ready` (com o plano) ou `failed` (com `error` e, nos problemas de dependência, `details`); nunca devolve inventário, hashes dos arquivos nem o release anterior. Os erros de dependência continuam síncronos: `POST /preview` responde 409 `dependency_unsatisfied` com `details`, e a tela de sugestões é a mesma. Enquanto um plano está `preparing`, outra prévia, `submit` e `prune` recebem 409 `recovery_or_operation_pending`; `submit` de um plano `preparing` ou `failed` recebe 409 `plan_not_ready`. Uma preparação que falha remove o release parcial. Se o agente reiniciar no meio dela, o plano vira `failed` com `agent_interrupted` e o release parcial é apagado, sem marcador de manutenção: a preparação não toca o release ativo. Planos gravados antes desta versão, sem `state`, valem como prontos.
 
 No admin, "Conferir o impacto" leva a uma página de acompanhamento que se atualiza sozinha (`<meta http-equiv="refresh">`, sem JavaScript) e só lê o estado; quando o plano fica pronto, "Continuar para a aprovação" (POST, com autenticação recente) cria o `DeploymentOperation` e abre a tela da operação. Reenviar "Continuar" para o mesmo plano reabre a mesma operação. A CLI `preview` consulta o plano a cada 2 s e imprime o plano final; uma falha sai no stderr com código 1.
 
@@ -1034,14 +980,14 @@ O link do canal de acompanhamento de um plano aguardando aprovação é pedido a
 **Compatibilidade:** o agente precisa estar na linha do núcleo de destino ou acima: a prévia recusa com `agent_update_required`, e o [guia de atualização](updates.md#atualizar-o-agente) mostra como atualizá-lo. Um núcleo novo com agente antigo de antes da prévia assíncrona recusa a prévia com "Deployment agent is older than this core."; um núcleo antigo com agente novo trata `{id, state}` como resposta inválida e mostra o erro, sem efeito colateral.
 
 ```sh
-"$AGENT" --config "$CONFIG" preview update --artifact "$NEW_APP_DIGEST"
-"$AGENT" --config "$CONFIG" preview uninstall --app-id notes
-"$AGENT" --config "$CONFIG" preview reinstall --artifact "$REINSTALL_DIGEST"
-"$AGENT" --config "$CONFIG" preview core_update --artifact "$NEW_CORE_DIGEST"
+$AGENT --config "$CONFIG" preview update --artifact "$NEW_APP_DIGEST"
+$AGENT --config "$CONFIG" preview uninstall --app-id notes
+$AGENT --config "$CONFIG" preview reinstall --artifact "$REINSTALL_DIGEST"
+$AGENT --config "$CONFIG" preview core_update --artifact "$NEW_CORE_DIGEST"
 # Para atualização conjunta, repita --artifact; para retirada conjunta, --app-id.
 # Cada preview exige novo submit com seu próprio id/digest/generation.
-"$AGENT" --config "$CONFIG" check-updates
-"$AGENT" --config "$CONFIG" fetch-release notes 1.1.0 platform-stable
+$AGENT --config "$CONFIG" check-updates
+$AGENT --config "$CONFIG" fetch-release notes 1.1.0 platform-stable
 ```
 
 IDs de app são os `app_id` dos manifests, não labels Django.
@@ -1072,19 +1018,19 @@ O inventário grava as apps em ordem de dependência e registra em `runtime` as 
 Na listagem, uma entrada do **core** é comparada só com o core instalado (`compatibility.skeleton`) e com o Python do runtime: o release do core traz o próprio Django, então a faixa `compatibility.django` dele não é comparada com o Django instalado hoje. A prévia continua conferindo tudo contra o runtime alvo. As entradas de apps seguem comparando as três faixas.
 
 ```sh
-"$AGENT" --config "$CONFIG" update-status
+$AGENT --config "$CONFIG" update-status
 ```
 
 Retirada não usa `migrate zero`: preserva schema, AppInstallation/configuração, ACLs/auditoria e o pacote assinado. As migrations históricas são copiadas byte-exact para archives sem modelos/rotas/hooks; apenas migrator carrega os labels. Preview rejeita imports de negócio retirado, histórico alterado e qualquer migration histórica retida ainda não aplicada. Reinstalação confere identidade/histórico/schema e deixa reativação organizacional explícita. Downgrade é recusado.
 
 Atualização/reinstalação não transforma configuração de tenants: mudança incompatível de `runtime.configuration_fields` é bloqueada com `configuration_upgrade_requires_review`; `runtime.default_enabled` é ignorado em todo núcleo publicado (0.1.0 em diante). Publique um release com contrato compatível ou realize primeiro procedimento de evolução versionada revisado; o agente não substitui configuração persistida por defaults novos nem ativa organizações silenciosamente.
 
-`catalogue_sources` é uma lista opcional de fontes fixas do operador, por exemplo `{"id":"platform-stable","path":"/srv/skeleton/catalog/index.json","channels":["stable"]}` ou `{"id":"platform-stable","url":"https://releases.example.org/index.json","channels":["stable"]}`. O índice é assinado, não expirado e monotônico; download HTTPS fica na mesma origem, sem redirects. Sem fontes configuradas a consulta retorna listas vazias, não uma alegação de atualização. Estados `available`, `incompatible`, `current` e source `unavailable` são distintos. Cada fonte tem no máximo uma de `path`, `url` ou `github` (duas juntas são `invalid_catalogue_sources` na carga; nenhuma deixa a fonte `unavailable` com `invalid_catalogue_source` na consulta).
+`catalogue_sources` é uma lista opcional de fontes fixas do operador, por exemplo `{"id":"platform-stable","path":"/agent/private/catalog/index.json","channels":["stable"]}` ou `{"id":"platform-stable","url":"https://releases.example.org/index.json","channels":["stable"]}`. O índice é assinado, não expirado e monotônico; download HTTPS fica na mesma origem, sem redirects. Sem fontes configuradas a consulta retorna listas vazias, não uma alegação de atualização. Estados `available`, `incompatible`, `current` e source `unavailable` são distintos. Cada fonte tem no máximo uma de `path`, `url` ou `github` (duas juntas são `invalid_catalogue_sources` na carga; nenhuma deixa a fonte `unavailable` com `invalid_catalogue_source` na consulta).
 
 **Fonte GitHub (#498).** `{"id": "skeleton", "github": "alaorneto/skeleton", "publisher": "skeleton", "channels": ["stable"], "private": false}` lê o índice `skeleton-index.json` do release mais recente do repositório (o oficial ou um fork) e baixa os pacotes pela API. `publisher` é obrigatório, tem de estar em `approved_publishers` e fica **fixado** na fonte: um índice assinado por outro publicador, mesmo aprovado para outra coisa, deixa a fonte `unavailable` com `catalogue_publisher_mismatch`. A integridade não depende do GitHub: o índice é assinado e cada entrada fixa o SHA-256 e a assinatura do pacote; um repositório comprometido sem a chave do publicador não instala nada. A seção opcional `github` da configuração ajusta a API e o download:
 
 ```json
-"github": {"api_url": "https://api.github.com", "download_hosts": [".githubusercontent.com"], "token_file": "/srv/skeleton/private/github-token"}
+"github": {"api_url": "https://api.github.com", "download_hosts": [".githubusercontent.com"], "token_file": "/agent/private/github-token"}
 ```
 
 `api_url` é HTTPS, sem usuário, senha, query nem fragmento; `download_hosts` é a lista de hosts para onde o download de um asset pode redirecionar (uma entrada com `.` na frente é sufixo); `token_file` é o arquivo privado (0600, do usuário do agente) com um token de escopo mínimo — leitura de conteúdo só dos repositórios consultados — usado só pelas fontes com `"private": true` e só nas requisições ao host de `api_url`. Erros de forma: `invalid_github_settings`; uma fonte `private` sem `token_file` é `invalid_catalogue_sources`. O cache de uma fonte GitHub é chaveado pelo repositório e pelo publicador, não pelo id: o piso de geração acompanha o repositório, e remover e recadastrar a fonte não o zera. No índice de uma fonte GitHub, `artifact` é sempre `<tag>/<asset>`; outra forma é `catalogue_artifact_path_rejected`.
@@ -1113,52 +1059,32 @@ API equivalente pelo socket (todas as chamadas exigem `Authorization: Bearer <to
 | POST `/agent/update` | `{"release":"<sha256 do pacote de release>","actor_id":"<uuid>"}`; responde `{"state":"restarting"}` e o agente sai com 75; num cluster, `{"state":"rolling"}`, e o primário reinicia depois dos outros nós (#689) |
 | POST `/catalog/fetch` | `{"component_id":"notes","version":"1.1.0","source_id":"platform-stable"}` |
 
-Não existe API HTTP de `initialize` ou `recover`. Para curl, provisione arquivo privado `control-header` com a linha `Authorization: Bearer ...` (0600), evitando token em argv/history:
+Não existe API HTTP de `initialize` ou `recover`. Para curl, de um container que monte o volume `control`, provisione arquivo privado `control-header` com a linha `Authorization: Bearer ...` (0600), evitando token em argv/history:
 
 ```sh
-curl --unix-socket /srv/skeleton/control/agent.sock \
-  --header @/srv/skeleton/private/control-header http://localhost/inventory
-curl --unix-socket /srv/skeleton/control/agent.sock \
-  --header @/srv/skeleton/private/control-header \
+curl --unix-socket /control/agent.sock \
+  --header @/agent/private/control-header http://localhost/inventory
+curl --unix-socket /control/agent.sock \
+  --header @/agent/private/control-header \
   --header 'Content-Type: application/octet-stream' \
-  --data-binary @/srv/skeleton/artifacts/notes-1.0.0.skapp http://localhost/uploads
-curl --unix-socket /srv/skeleton/control/agent.sock \
-  --header @/srv/skeleton/private/control-header --header 'Content-Type: application/json' \
-  --data-binary @/srv/skeleton/private/preview-request.json http://localhost/preview
+  --data-binary @/import/notes-1.0.0.skapp http://localhost/uploads
+curl --unix-socket /control/agent.sock \
+  --header @/agent/private/control-header --header 'Content-Type: application/json' \
+  --data-binary @/agent/private/preview-request.json http://localhost/preview
 ```
 
 ### Atualizar o agente
 
 O agente informa a própria versão em `GET /inventory` (`agent.version`, `null` quando roda de um checkout de código, e `agent.self_update`, verdadeiro com `agent_root`), e o cartão "Agente de deployment" de "Atualizações da plataforma" a mostra. Como o agente valida e instala o core, a prévia de um `core_update` para uma linha acima da do agente é recusada com 409 `agent_update_required` (os `details` dizem a versão do agente e a linha exigida); diferença só de patch não bloqueia, e um agente de versão desconhecida não é travado.
 
-- **Pela tela.** Ao enviar (ou buscar) um pacote de release que traz um agente mais novo, a tela oferece "Atualizar agente" (POST com CSRF, `updates.operate` e autenticação recente; só o digest do pacote segue pelo socket, para `POST /agent/update` com `{"release", "actor_id"}`). O agente, sob o lock de deployment e sem operação pendente, revalida o pacote, exige que ele traga o agente (`release_without_agent`), que o publicador seja o do core instalado ou um de `agent_publishers` (403 `agent_publisher_not_allowed`), que a versão seja maior (`agent_already_current`, `agent_downgrade_forbidden`) e que haja alvo para o interpretador do próprio agente (`agent_target_unavailable`). Monta `versions/<nome>` sem rede (`pip install --no-index --only-binary=:all: --require-hashes` do lock do alvo mais o core e o agente, `pip check`) e roda `selfcheck` do agente novo com a mesma configuração; qualquer falha apaga o diretório parcial, mantém o agente atual e responde `agent_build_failed` (a saída do pip fica fora da resposta, da tela e do journal). Depois troca `current` atomicamente (`os.replace`), registra o evento em `agent-updates/` no armazenamento privado, responde `{"state": "restarting", "version"}` e sai com 75. **Continuação automática (#773):** quando o pedido parte de "Preparar atualização para X" (um passo do núcleo de linha acima da do agente) ou do botão do plano, a sessão guarda só identificadores (`platform.updates.agent_continuation`: o digest do pacote, a versão esperada, o passo do catálogo ou o digest do core e o início) e a tela vai para `/platform/updates/agent/wait/`. Essa página só lê o agente (`GET /inventory` e `GET /cluster`), se recarrega a cada 5 s e, com o agente (e, num cluster, todo nó vivo) na versão esperada, apaga a continuação e mostra o plano do núcleo: com um passo do catálogo, `POST /catalog/fetch` de novo, que reaproveita o pacote em `uploads/` e o revalida no agente novo. Passados 30 minutos, a continuação é apagada e a página diz o que fazer (rollback). Sem `self_update`, nada é pedido ao agente e a tela mostra "Atualize o agente primeiro" com as instruções do leiaute (`agent.manual_update`, #775).
-- **Pelo servidor.** `agent-install --release <pacote de release> [--root <diretório>] [--enable]` instala ou atualiza a partir de um arquivo, com o serviço parado ou não, e imprime os próximos passos (o drop-in do systemd que roda o agente de `<raiz>/current`); não reinicia nada sozinho. `--enable` também grava a raiz como `agent_root` no `agent.json` ([migrar para `agent_root`](#migrar-para-agent_root-775)). `agent-rollback [--root <diretório>]` aponta `current` de volta para a versão anterior (recusa com `agent_rollback_unavailable` quando não há anterior pronta). Downgrade só existe por esse comando offline.
+- **Pela tela.** Ao enviar (ou buscar) um pacote de release que traz um agente mais novo, a tela oferece "Atualizar agente" (POST com CSRF, `updates.operate` e autenticação recente; só o digest do pacote segue pelo socket, para `POST /agent/update` com `{"release", "actor_id"}`). O agente, sob o lock de deployment e sem operação pendente, revalida o pacote, exige que ele traga o agente (`release_without_agent`), que o publicador seja o do core instalado ou um de `agent_publishers` (403 `agent_publisher_not_allowed`), que a versão seja maior (`agent_already_current`, `agent_downgrade_forbidden`) e que haja alvo para o interpretador do próprio agente (`agent_target_unavailable`). Monta `versions/<nome>` sem rede (`pip install --no-index --only-binary=:all: --require-hashes` do lock do alvo mais o core e o agente, `pip check`) e roda `selfcheck` do agente novo com a mesma configuração; qualquer falha apaga o diretório parcial, mantém o agente atual e responde `agent_build_failed` (a saída do pip fica fora da resposta, da tela e do journal). Depois troca `current` atomicamente (`os.replace`), registra o evento em `agent-updates/` no armazenamento privado, responde `{"state": "restarting", "version"}` e sai com 75. **Continuação automática (#773):** quando o pedido parte de "Preparar atualização para X" (um passo do núcleo de linha acima da do agente) ou do botão do plano, a sessão guarda só identificadores (`platform.updates.agent_continuation`: o digest do pacote, a versão esperada, o passo do catálogo ou o digest do core e o início) e a tela vai para `/platform/updates/agent/wait/`. Essa página só lê o agente (`GET /inventory` e `GET /cluster`), se recarrega a cada 5 s e, com o agente (e, num cluster, todo nó vivo) na versão esperada, apaga a continuação e mostra o plano do núcleo: com um passo do catálogo, `POST /catalog/fetch` de novo, que reaproveita o pacote em `uploads/` e o revalida no agente novo. Passados 30 minutos, a continuação é apagada e a página diz o que fazer (rollback). Sem `self_update`, nada é pedido ao agente e a tela mostra "Atualize o agente primeiro" com as instruções do leiaute (`agent.manual_update`, que é sempre `{"layout": "container"}`: uma imagem nova do agente, #775).
+- **Pelo servidor.** Não há instalação do agente a partir de um arquivo: uma versão nova chega pela tela (no volume `agent_code`) ou por uma imagem nova. `agent-rollback [--root <diretório>]`, offline, aponta `current` de volta para a versão anterior no volume (recusa com `agent_rollback_unavailable` quando não há anterior pronta) e responde com o próximo passo, `docker compose up -d --force-recreate agent`. Downgrade só existe por esse comando.
 
-**Regra de compatibilidade de formato.** O agente da linha N precisa conseguir validar o pacote de release da linha N+1 para se atualizar a partir dele. Por isso, um formato novo de manifesto, de pacote ou de índice só pode ser **emitido** a partir da linha seguinte àquela em que os leitores passaram a aceitá-lo. Limite aceito: se o agente novo não subir por um erro que o `selfcheck` não pegou, o systemd fica reiniciando; a volta é `agent-rollback` seguido de `systemctl restart skeleton-agent`. Um supervisor que não reinicia em saída diferente de zero não serve: use `Restart=on-failure` ou equivalente.
-
-#### Migrar para `agent_root` (#775)
-
-Uma instalação systemd antiga roda o agente de um virtualenv fixo (`/opt/skeleton-agent/venv`) e não tem `agent_root`: o agente não se atualiza sozinho. O inventário dela informa `agent.manual_update` (`{"layout": "systemd", "executable", "config_path", "suggested_root", "uploads_dir"}`, só caminhos; numa configuração de containers, `{"layout": "container"}`), e a tela mostra este bloco com os caminhos reais e o pacote já enviado. É uma migração única, feita como root:
-
-```sh
-sudo install -d -o skeleton-agent -g skeleton-agent -m 0755 /opt/skeleton-agent
-sudo -u skeleton-agent /opt/skeleton-agent/venv/bin/skeleton-deployment-agent \
-  --config /srv/skeleton/private/agent.json agent-install \
-  --release /srv/skeleton/artifacts/skeleton-<versão>.release.skapp --root /opt/skeleton-agent --enable
-sudo install -d /etc/systemd/system/skeleton-agent.service.d
-sudo tee /etc/systemd/system/skeleton-agent.service.d/agent-root.conf >/dev/null <<'EOF'
-[Service]
-ExecStart=
-ExecStart=/opt/skeleton-agent/current/venv/bin/skeleton-deployment-agent --config /srv/skeleton/private/agent.json serve
-EOF
-sudo systemctl daemon-reload && sudo systemctl restart skeleton-agent
-```
-
-`--enable` confere, antes de montar qualquer coisa, que o `agent.json` pode ser gravado pelo usuário que roda o comando (`agent_config_not_writable`) e que não há outro `agent_root` gravado (`agent_root_conflict`); qualquer recusa não muda nada. Depois de trocar `current`, acrescenta só a chave `agent_root`, numa gravação atômica que preserva o modo e o dono do arquivo; com a mesma raiz já gravada, não grava nada. A unit continua a do operador: o agente nunca edita o systemd. Depois do reinício, o inventário informa `self_update: true`, e o próximo passo do núcleo atualiza o agente sozinho. A volta é `agent-rollback --root /opt/skeleton-agent` e remover o drop-in (`daemon-reload` e `restart`).
+**Regra de compatibilidade de formato.** O agente da linha N precisa conseguir validar o pacote de release da linha N+1 para se atualizar a partir dele. Por isso, um formato novo de manifesto, de pacote ou de índice só pode ser **emitido** a partir da linha seguinte àquela em que os leitores passaram a aceitá-lo. Limite aceito: se o agente novo não subir por um erro que o `selfcheck` não pegou, o container fica reiniciando até o iniciador voltar ao agente da imagem (depois de 3 partidas sem sucesso, abaixo); a volta explícita é `agent-rollback` seguido de `docker compose up -d --force-recreate agent`.
 
 #### Atualizar o agente nos containers (#772)
 
-Num container, só os volumes sobrevivem à recriação, e o agente que vem na imagem nunca muda. Por isso o serviço `agent` monta o volume `agent_code` em `/agent/code`, que a configuração gerada usa como `agent_root` (variável `SKELETON_AGENT_CODE`; `none` desliga). "Atualizar agente" funciona como no systemd: monta `versions/<nome>` no volume, testa com `selfcheck`, troca `current` e sai com 75; o `restart: unless-stopped` do Compose sobe o container de novo. Uma instalação feita antes desta versão ganha `agent_root` no `agent.json` na primeira partida com a imagem nova (nenhuma outra chave muda); até lá, o agente dela não se atualiza sozinho, e a primeira atualização para esta versão é uma imagem nova (no Coolify, Redeploy).
+Num container, só os volumes sobrevivem à recriação, e o agente que vem na imagem nunca muda. Por isso o serviço `agent` monta o volume `agent_code` em `/agent/code`, que a configuração gerada usa como `agent_root` (variável `SKELETON_AGENT_CODE`; `none` desliga). "Atualizar agente" monta `versions/<nome>` no volume, testa com `selfcheck`, troca `current` e sai com 75; o `restart: unless-stopped` do Compose sobe o container de novo. Uma instalação feita antes desta versão ganha `agent_root` no `agent.json` na primeira partida com a imagem nova (nenhuma outra chave muda); até lá, o agente dela não se atualiza sozinho, e a primeira atualização para esta versão é uma imagem nova (no Coolify, Redeploy).
 
 O comando da imagem é o iniciador `python -m deployment_agent.entry`, que escolhe qual agente roda:
 
@@ -1224,56 +1150,9 @@ O seguidor nunca monta um release sozinho: montar exige o perfil `migration` (o 
 
 **Atualização nó a nó e reinício em rolagem (#682).** A prévia diz se o plano pode trocar o release nó a nó, sem janela (`rollout_mode: "rolling"`), ou precisa da janela (`"window"`, com `rollout_reason`): só um patch da mesma linha `major.minor`, sem nenhuma migration e sem app instalada ou removida, roda em rolagem, porque o release antigo e o novo servem o mesmo banco. O operador pode forçar a janela no envio (`mode: "window"`); forçar a rolagem num plano que não pode é recusado (`rolling_not_eligible`), e num nó só a janela vale sempre. Na rolagem, todos os nós recebem o release primeiro, os checks rodam uma vez no primário e cada nó, o primário primeiro, sai do balanceador, para, troca, sobe e confere a saúde antes do próximo: o agente grava o marcador de drenagem (`drain_marker` no `agent.json`; no web, a variável de bootstrap `SKELETON_DRAIN_MARKER`, com o mesmo arquivo), e com ele `/health/ready/` responde 503 `{"status": "draining"}` enquanto o resto continua atendendo; depois de `drain_grace` segundos (padrão 20, de 0 a 600) o nó para. O balanceador precisa checar `/health/ready/` com intervalo menor que `drain_grace`. Um nó que falha volta ao release que tinha e a operação termina `failed` com `rolling_node_failed` (o detalhe traz o nó); os nós já trocados ficam no release novo, que serve o mesmo banco, e `recover ... abort` devolve o primário ao anterior. `cluster restart` (CLI do primário, ou `POST /cluster/restart` da API de controle) reinicia os serviços nó a nó com o mesmo release, para aplicar uma configuração nova sem tirar o site do ar; com operação ou recuperação em curso, recusa com `cluster_busy`.
 
-**Versão dos agentes (#689).** Uma operação só começa com todos os nós vivos na mesma versão do agente: senão o primário recusa com `agent_versions_differ`, antes de qualquer fase. `POST /agent/update` num cluster (pedido em qualquer nó, encaminhado ao primário) confere o pacote como num nó só, grava a versão e o digest do pacote em `skeleton_deploy.agent_target` (só o primário, com a cerca da época) e responde `{"state": "rolling"}` sem reiniciar. Em segundo plano, o primário espera os outros nós vivos informarem a versão nova (até 15 min): se todos convergirem, monta a própria versão, troca `current`, registra o evento em `agent-updates/` e reinicia (75); se algum seguidor vivo não convergir no prazo, o primário aborta a própria troca e registra `agent_update_followers_timeout` em `cluster status` para evitar versões mistas. Em um único nó, após trocar `current`, o reinício ocorre mesmo se o cliente desconectar antes de receber a resposta. `cluster restart` e `agent-rollback` também operam sob `deployment_lock` (e `cluster restart` registra uma operação no journal). Cada outro nó, no laço de coordenação e fora de uma operação, compara o alvo com a própria versão: com `agent_root`, baixa o pacote pelo canal (o primário serve o digest do alvo), confere o SHA-256, a assinatura, que o pacote é o do alvo e que o publicador é o do core instalado ou de `agent_publishers`, monta, troca e reinicia; uma falha fica no estado do nó (`cluster status`) e o mesmo alvo não é tentado de novo até o agente reiniciar. Sem `agent_root` (um nó systemd antigo, ou um container sem o volume `agent_code`), o nó não muda nada e o estado mostra `agent_update_manual`: atualize esse nó à mão (no container, a imagem). Nos containers com o volume `agent_code` (#772), o nó segue a versão sozinho, como no systemd. Se o primário reiniciar e outro candidato assumir, o alvo continua gravado. A volta é `agent-rollback` em cada nó.
+**Versão dos agentes (#689).** Uma operação só começa com todos os nós vivos na mesma versão do agente: senão o primário recusa com `agent_versions_differ`, antes de qualquer fase. `POST /agent/update` num cluster (pedido em qualquer nó, encaminhado ao primário) confere o pacote como num nó só, grava a versão e o digest do pacote em `skeleton_deploy.agent_target` (só o primário, com a cerca da época) e responde `{"state": "rolling"}` sem reiniciar. Em segundo plano, o primário espera os outros nós vivos informarem a versão nova (até 15 min): se todos convergirem, monta a própria versão, troca `current`, registra o evento em `agent-updates/` e reinicia (75); se algum seguidor vivo não convergir no prazo, o primário aborta a própria troca e registra `agent_update_followers_timeout` em `cluster status` para evitar versões mistas. Em um único nó, após trocar `current`, o reinício ocorre mesmo se o cliente desconectar antes de receber a resposta. `cluster restart` e `agent-rollback` também operam sob `deployment_lock` (e `cluster restart` registra uma operação no journal). Cada outro nó, no laço de coordenação e fora de uma operação, compara o alvo com a própria versão: com `agent_root`, baixa o pacote pelo canal (o primário serve o digest do alvo), confere o SHA-256, a assinatura, que o pacote é o do alvo e que o publicador é o do core instalado ou de `agent_publishers`, monta, troca e reinicia; uma falha fica no estado do nó (`cluster status`) e o mesmo alvo não é tentado de novo até o agente reiniciar. Sem `agent_root` (um container sem o volume `agent_code`), o nó não muda nada e o estado mostra `agent_update_manual`: atualize a imagem do agente nesse nó. Com o volume `agent_code` (#772), o nó segue a versão sozinho. Se o primário reiniciar e outro candidato assumir, o alvo continua gravado. A volta é `agent-rollback` em cada nó.
 
 **Comandos.** `cluster status` mostra o primário, a época, a idade da última renovação e cada nó (papel, release ativo, fase, último sinal), sem segredos; `cluster forget <node_id>` remove um nó desativado (nunca o primário: `cannot_forget_primary`). A API de controle responde `GET /cluster` com o mesmo conteúdo (`{"mode": "single"}` num nó só).
-
-### Backend Compose
-
-Os arquivos Compose do repositório **não** usam este backend: o serviço `agent` roda o backend diretório e controla os serviços pelos [arquivos de controle](#serviços-em-containers-sem-socket-docker), sem socket Docker (#654). Este backend fica para quem roda o agente no host, com acesso ao Docker dele, e continua com os limites abaixo.
-
-O backend **diretório** prepara um virtualenv por release, troca o ponteiro `current` e usa o supervisor configurado. O backend **Compose** prepara uma imagem por release, roda um container migrator separado e recria o serviço web. São duas formas de executar o mesmo contrato, não duas evidências equivalentes: um ensaio bem-sucedido em diretório não valida Docker, permissões de volumes ou recuperação Compose.
-
-**Overrides temporários** (#245): cada comando do Compose recebe um override privado (0600, nome único em `storage_root`) com a imagem, o volume e o ambiente do perfil, inclusive a credencial owner no perfil `migration`, e o arquivo é removido assim que o comando termina, com sucesso ou falha. Overrides deixados por uma parada abrupta são apagados quando o daemon (`serve`) parte.
-
-**Pré-requisitos adicionais:** Docker acessível pela conta do agente, Compose e imagem base provisionados, serviços/volumes privados e endpoints de backup acessíveis no host. A configuração abaixo é um exemplo a adaptar; não é prova de que a stack foi executada.
-
-Troque `backend` para `compose` e adicione ao mesmo JSON:
-
-```json
-{
-  "compose": {
-    "file": "/srv/skeleton/compose.yaml",
-    "env_file": "/srv/skeleton/private/compose.env",
-    "dockerfile": "/opt/skeleton-agent/deploy/agent/Dockerfile",
-    "project": "skeleton",
-    "web_service": "web",
-    "migrator_service": "migrator",
-    "base_image": "skeleton-python-xmlsec:3.14",
-    "image_repository": "skeleton-managed",
-    "runtime_uid": 10001,
-    "migration_uid": 1000,
-    "target_environment": {
-      "python_full_version": "3.14.0",
-      "python_version": "3.14",
-      "platform_machine": "x86_64",
-      "sys_platform": "linux",
-      "implementation_name": "cpython"
-    }
-  },
-  "backup_env_file": "/srv/skeleton/private/backup.env"
-}
-```
-
-`target_environment` deve refletir o Python/platform **reais** da imagem base provisionada, não copiar o exemplo sem conferir. A imagem base já contém as bibliotecas nativas XML/xmlsec dos wheels SAML; ela é acessível localmente e não contém código/secrets do projeto. `RELEASE_BASE` é passado ao Dockerfile; builds de release usam `--network=none` e wheels/lock aprovados. O agente prepara imagem provisória para checks/preflight, depois sela a imagem selecionada com static e metadata finais. Não extrai código num container em execução.
-
-`compose.env` contém os valores necessários à interpolação do Compose inteiro (inclusive PostgreSQL/Redis/Keycloak quando `${...:?}` exigir), mas o agente limpa as variáveis herdadas dos serviços e aplica **somente** o perfil privado escolhido. Runtime nunca recebe DSN owner; migrator é um job separado. `migration_uid` deve ser o UID numérico do agente no host, pois precisa escrever resultados de probes no diretório 0700 montado. As raízes release/marker/probes/operations usam o mesmo path absoluto dentro e fora do container; não mude os paths só num dos ambientes.
-
-Em runtime/migration envs, use DSNs acessíveis ao container (`postgres`, `redis` da rede Compose, por exemplo). `pg_dump`/`pg_restore`/`psql` são executados **no host**: se os nomes internos não resolvem nele, `backup.env` contém `MIGRATION_DATABASE_URL` owner com endpoint publicado em loopback do **mesmo banco/role**. O agente compara banco/usuário; o operador confirma que ambos endpoints chegam à mesma instância. Esse segredo não é passado a containers. Sem `backup_env_file`, os utilitários usam o DSN de migration.
-
-O Compose base deve montar secrets runtime/SSO/smoke e socket de controle read-only, dados externos nos paths de runtime necessários e jamais owner/Docker no web. Esses binds fixos são provisionados no Compose, não no pacote. Garanta que UID 10001/grupo do web lê secrets e atravessa o socket/marker. Para inicialização de base existente, sua imagem com os wheels verificados deve estar disponível na tag `skeleton-managed:<nome-do-diretório-base>` (neste exemplo `skeleton-managed:base`).
-
-O backend já faz `stop web` no drain e `up --detach --no-deps --no-build --force-recreate web` no restart. Configure hooks fixos reais para drenar/parar/reabrir jobs/proxy externos; se só há web, hooks podem operar o gate do proxy. Não use hooks de systemd do exemplo diretório para serviços inexistentes nem comandos fictícios/no-op. O agente precisa de acesso Docker delimitado operacionalmente (socket Docker equivale a privilégios elevados); isso nunca é concedido ao web.
 
 ### Backup, crash e recuperação
 
@@ -1281,9 +1160,9 @@ Esta seção é o backup que o agente faz antes de cada migration, para desfazer
 
 **Backup** é a cópia consistente de banco e recursos necessários; **restore** é a reposição dessa cópia; **rollback** é retornar a um estado anterior. A restauração combina `DROP SCHEMA IF EXISTS skeleton CASCADE` e a saída SQL do `pg_restore --no-owner` dentro de uma única transação do `psql --single-transaction --set ON_ERROR_STOP=1`, de modo que uma falha no meio desfaz tudo em vez de deixar o schema vazio. Na primeira partida em containers (`bootstrap`), arquivos privados (`agent.json`, `.env`, lock) são gravados de forma atômica já em modo `0600` com `fsync`, diretórios parciais congelados (`0555`) têm as permissões restauradas antes da limpeza e uma queda entre o `cutover` e a escrita de `active.json` é recuperada de forma idempotente na partida seguinte. Só trocar arquivos ou o ponteiro de release não desfaz migrations ou escritas. A indisponibilidade planejada começa quando o tráfego é bloqueado e os escritores são drenados, e termina somente após verificar banco, release e workers.
 
-**Conferência antes da manutenção** (#246). A prévia e o início da execução conferem, antes de criar o marcador de manutenção ou drenar o web, que cada caminho de `recovery_paths` existe, é absoluto e não é nem contém symlink (`invalid_recovery_path`, `recovery_path_symlink`), que `pg_dump`, `pg_restore` e `psql` (e o `docker`, no backend Compose: `docker_unavailable`) são executáveis (`backup_tool_unavailable`) e que o `smoke_token_file` passa pela mesma regra de permissão do token de controle (`insecure_private_file`). Um erro desses termina a operação `failed` sem manutenção: corrija a configuração e submeta de novo. As conferências dentro do backup continuam como segunda barreira.
+**Conferência antes da manutenção** (#246). A prévia e o início da execução conferem, antes de criar o marcador de manutenção ou drenar o web, que cada caminho de `recovery_paths` existe, é absoluto e não é nem contém symlink (`invalid_recovery_path`, `recovery_path_symlink`), que `pg_dump`, `pg_restore` e `psql` são executáveis (`backup_tool_unavailable`) e que o `smoke_token_file` passa pela mesma regra de permissão do token de controle (`insecure_private_file`). Um erro desses termina a operação `failed` sem manutenção: corrija a configuração e submeta de novo. As conferências dentro do backup continuam como segunda barreira.
 
-**Logs da operação** (#244). Cada comando que uma operação executa (backup, `migrate`, `pip`, `docker`, hooks) grava a saída em `storage_root/logs/<operation_id>/NN-<código>.log`, com os últimos 256 KiB, e o evento `failed` do journal cita só o nome do arquivo (`"log": "03-migration_failed.log"`). Esses arquivos podem conter o que um comando imprimiu com a credencial owner no ambiente: o diretório é 0700 e os arquivos 0600, legíveis só pela conta do agente, e nem a API de controle nem a página de status mostram o conteúdo ou o nome. Ao investigar uma operação `failed`, leia o arquivo citado no último evento do journal (`storage_root/operations/<operation_id>.json`). Comandos fora de uma operação (prévia, ambiente alvo) não gravam log.
+**Logs da operação** (#244). Cada comando que uma operação executa (backup, `migrate`, `pip`, pedidos aos serviços) grava a saída em `storage_root/logs/<operation_id>/NN-<código>.log`, com os últimos 256 KiB, e o evento `failed` do journal cita só o nome do arquivo (`"log": "03-migration_failed.log"`). Esses arquivos podem conter o que um comando imprimiu com a credencial owner no ambiente: o diretório é 0700 e os arquivos 0600, legíveis só pela conta do agente, e nem a API de controle nem a página de status mostram o conteúdo ou o nome. Ao investigar uma operação `failed`, leia o arquivo citado no último evento do journal (`storage_root/operations/<operation_id>.json`). Comandos fora de uma operação (prévia, ambiente alvo) não gravam log.
 
 Antes de escolher recuperação, identifique no journal a primeira migration e a intenção de reabrir tráfego:
 
@@ -1297,7 +1176,7 @@ Antes de escolher recuperação, identifique no journal a primeira migration e a
 
 **Barreira antes de recuperar:** confirme que o release/geração ativos ainda correspondem à origem ou ao destino da aprovação escolhida. Uma operação antiga não pode desfazer um deployment posterior: `operation_superseded` recusa esse caso antes de manutenção, drain ou restore. Se existir outra operação `queued`, `running` ou `interrupted`, resolva seu estado primeiro; `recovery_or_operation_pending` impede recuperar em paralelo. Não contorne essas recusas alterando inventário/journal nem escolhendo outra operação sem examinar seu vínculo.
 
-Adicione `recovery_paths`, por exemplo `["/srv/skeleton/uploads","/srv/skeleton/private/mfa-keys.json"]`, para recursos mutáveis/chaves que precisam acompanhar o DB. Eles devem existir, ser externos a releases e não conter symlinks. Pare todos os escritores antes do snapshot. Não inclua diretório de estado/journal do agente, o marker ou o próprio backup em `recovery_paths`.
+Adicione `recovery_paths`, por exemplo `["/files","/agent/private/mfa-keys.json"]` (cada caminho montado no serviço `agent`), para recursos mutáveis/chaves que precisam acompanhar o DB. Eles devem existir, ser externos a releases e não conter symlinks. Pare todos os escritores antes do snapshot. Não inclua diretório de estado/journal do agente, o marker ou o próprio backup em `recovery_paths`.
 
 **Backup externo (PITR, #683).** Com o banco crescendo, o dump do schema inteiro alonga a janela de manutenção. Quem tem backup contínuo do PostgreSQL (arquivamento de WAL com pgBackRest ou WAL-G, ou o serviço gerenciado) declara `"backup": {"mode": "external", "acknowledge_continuous_backup": true}` no `agent.json` (sem a confirmação, `external_backup_not_acknowledged`). Então o passo de backup não faz dump: com a owner, cria o ponto de restauração `skeleton-<operação>` (`pg_create_restore_point`) e registra o nome, o LSN e a hora no `backup.json` (`"kind": "external"`), além de copiar os `recovery_paths`. `pg_create_restore_point` exige superusuário ou o `GRANT EXECUTE ON FUNCTION pg_create_restore_point(text) TO skeleton_owner` dado pelo administrador do banco: sem ele, a conferência prévia recusa antes de qualquer manutenção (`restore_point_not_permitted`); `"restore_point": false` dispensa o ponto e confia só no relógio do PITR. Com backup externo, `recover <op> restore` recusa (`external_restore_required`) e informa o ponto, o LSN e a hora; depois de restaurar o banco até esse ponto pelo seu PITR, rode `recover <op> abort --external-restored`: o agente confere que as migrations aplicadas voltaram às do release anterior (senão, `external_restore_incomplete`) e só então reabre com ele. Com arquivos no S3, ligue o versionamento do bucket: os `recovery_paths` não cobrem o armazenamento de objetos.
 
@@ -1308,28 +1187,33 @@ Antes da primeira migration, o journal registra `backup` apontando para `agent-s
 O agente nunca apaga nada sozinho: a limpeza é uma decisão do operador, offline, com o daemon parado ou ocioso (#245):
 
 ```sh
-skeleton-deployment-agent --config /etc/skeleton/agent.json prune                       # só lista
-skeleton-deployment-agent --config /etc/skeleton/agent.json prune --plan-days 7 --apply # remove
-skeleton-deployment-agent --config /etc/skeleton/agent.json prune --backup-days 30 --apply
+docker compose stop agent
+AGENT="docker compose run --rm --no-deps agent skeleton-deployment-agent"
+$AGENT --config /agent/private/agent.json prune                       # só lista
+$AGENT --config /agent/private/agent.json prune --plan-days 7 --apply # remove
+$AGENT --config /agent/private/agent.json prune --backup-days 30 --apply
+docker compose start agent
 ```
 
-Sem `--apply`, nada muda. O comando é recusado com marcador de manutenção ou com operação `queued`, `running` ou `interrupted`, e nunca está na API de controle. Candidatos: prévias não submetidas mais velhas que `--plan-days` (plano e release), releases de operações `succeeded`, `restored` ou `cancelled` que não são a mais recente, e as imagens `<image_repository>:<release>` do Compose (uma falha ao remover a imagem só entra em `errors`). Backups e logs de operação (`backups/<operação>`, `logs/<operação>`) só saem com `--backup-days`, e só de operações concluídas. Ficam sempre: o release ativo, o `release` e o `previous_release` da última operação `succeeded`, o `release`, o `previous_release` e o backup de toda operação `failed` que `recover` ainda aceitaria (uma operação superada por um deployment posterior deixa de proteger), o `project_root`, o journal (`operations/`) e os artefatos `uploads/`. Um release cujo caminho está fora de `releases_root` não é apagado e aparece em `skipped`.
+Sem `--apply`, nada muda. O comando é recusado com marcador de manutenção ou com operação `queued`, `running` ou `interrupted`, e nunca está na API de controle. Candidatos: prévias não submetidas mais velhas que `--plan-days` (plano e release), e releases de operações `succeeded`, `restored` ou `cancelled` que não são a mais recente. Backups e logs de operação (`backups/<operação>`, `logs/<operação>`) só saem com `--backup-days`, e só de operações concluídas. Ficam sempre: o release ativo, o `release` e o `previous_release` da última operação `succeeded`, o `release`, o `previous_release` e o backup de toda operação `failed` que `recover` ainda aceitaria (uma operação superada por um deployment posterior deixa de proteger), o `project_root`, o journal (`operations/`) e os artefatos `uploads/`. Um release cujo caminho está fora de `releases_root` não é apagado e aparece em `skipped`.
 
-Falha/crash sob manutenção mantém o marker; ao reiniciar `serve`, queued/running/commit interrompidos tornam-se `interrupted`. **Não remova o marker à mão para esconder divergência.** Pare o daemon, consulte `journal`, escolha a operação e execute como conta do agente:
+Falha/crash sob manutenção mantém o marker; ao reiniciar `serve`, queued/running/commit interrompidos tornam-se `interrupted`. **Não remova o marker à mão para esconder divergência.** Pare o daemon, consulte `journal`, escolha a operação e execute num container avulso do serviço `agent`:
 
 ```sh
-sudo systemctl stop skeleton-agent.service
-"$AGENT" --config "$CONFIG" journal
+docker compose stop agent
+AGENT="docker compose run --rm --no-deps agent skeleton-deployment-agent"
+CONFIG=/agent/private/agent.json
+$AGENT --config "$CONFIG" journal
 # Antes de qualquer migration: abort verifica/reinicia o release anterior.
-"$AGENT" --config "$CONFIG" recover "$OPERATION_UUID" abort
+$AGENT --config "$CONFIG" recover "$OPERATION_UUID" abort
 # Depois de migrations: restore repõe DB + recursos + release anterior.
-"$AGENT" --config "$CONFIG" recover "$OPERATION_UUID" restore
+$AGENT --config "$CONFIG" recover "$OPERATION_UUID" restore
 # Alternativa revisada pelo operador: reaplica somente migrations restantes
 # do plano aprovado, checks runtime, cutover e confirmação de workers.
-"$AGENT" --config "$CONFIG" recover "$OPERATION_UUID" complete
-sudo systemctl start skeleton-agent.service
+$AGENT --config "$CONFIG" recover "$OPERATION_UUID" complete
+docker compose start agent
 ```
 
 São alternativas, não três comandos em sequência. `abort` é recusado depois do início de migrations; `restore` exige backup íntegro. Restore PostgreSQL **remove o schema `skeleton` com CASCADE**, depois restaura o dump, reinstala a infraestrutura congelada e valida com runtime antes de abrir tráfego: isso também elimina objetos criados pela tentativa que não existiam no backup. Projetos com dados em outros schemas precisam de procedimento offline revisado e ensaiado; não presumir restauração exata fora do schema suportado. Restore de recursos substitui a árvore inteira, preservando a árvore deslocada como evidência.
 
-Após intenção de liberar tráfego, `restore`/`abort` exigem `--acknowledge-new-writes`: essa flag registra decisão explícita do operador, **não** reconcilia escritas nem impede perda de dados. Só use depois de plano de perda/reconciliação aprovado. `complete` valida o grafo restante contra a aprovação; não permite comandos arbitrários nem cria nós fake. Se falhar novamente, manutenção/journal permanecem disponíveis para nova intervenção. Faça o smoke install → update → uninstall → reinstall → core_update e ensaie restore em clone com PostgreSQL runtime e, separadamente, Compose real; esta documentação não afirma que esses checks foram executados.
+Após intenção de liberar tráfego, `restore`/`abort` exigem `--acknowledge-new-writes`: essa flag registra decisão explícita do operador, **não** reconcilia escritas nem impede perda de dados. Só use depois de plano de perda/reconciliação aprovado. `complete` valida o grafo restante contra a aprovação; não permite comandos arbitrários nem cria nós fake. Se falhar novamente, manutenção/journal permanecem disponíveis para nova intervenção. Faça o smoke install → update → uninstall → reinstall → core_update e ensaie restore em clone com PostgreSQL runtime e com os containers reais; esta documentação não afirma que esses checks foram executados.

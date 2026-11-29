@@ -1,4 +1,4 @@
-"""Deploy artifacts apply the hardening the project expects (#318); no Docker, systemd or database."""
+"""Deploy artifacts apply the hardening the project expects (#318); no Docker or database."""
 
 import re
 from pathlib import Path
@@ -7,7 +7,6 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 APPLICATION_SERVICES = ("agent", "web", "worker", "scheduler")
-UNITS = ROOT / "deploy" / "systemd"
 
 
 def compose_blocks(name="compose.yaml"):
@@ -103,38 +102,19 @@ def test_examples_are_optional_in_the_image():
     assert re.search(r'if \[ "\$INCLUDE_EXAMPLES" != "true" \]; then rm -rf \./examples', dockerfile)
 
 
-def unit(name):
-    return (UNITS / name).read_text(encoding="utf-8").splitlines()
-
-
-def test_systemd_units_exist_and_restrict_privileges():
-    names = ("skeleton-web.service", "skeleton-worker.service", "skeleton-scheduler.service", "skeleton-agent.service")
-    assert sorted(path.name for path in UNITS.glob("*.service")) == sorted(names)
-    for name in names[:3]:
-        lines = unit(name)
-        for directive in (
-            "NoNewPrivileges=yes",
-            "ProtectSystem=strict",
-            "ProtectHome=yes",
-            "PrivateTmp=yes",
-            "PrivateDevices=yes",
-            "ProtectKernelTunables=yes",
-            "ProtectControlGroups=yes",
-            "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6",
-        ):
-            assert directive in lines, (name, directive)
-        writable = next(line for line in lines if line.startswith("ReadWritePaths="))
-        assert all(path.startswith("-/") for path in writable.removeprefix("ReadWritePaths=").split()), writable
-    agent = unit("skeleton-agent.service")
-    assert "ProtectHome=yes" in agent and "PrivateTmp=yes" in agent
-    for directive in ("NoNewPrivileges=", "ProtectSystem=", "PrivateDevices=", "ProtectKernelTunables="):
-        assert not any(line.startswith(directive) for line in agent), directive
-    assert "sudo does not work under NoNewPrivileges=yes" in "\n".join(agent)  # The exception is explained.
-    assert {"KillSignal=SIGTERM", "KillMode=mixed", "TimeoutStopSec=1800"} <= set(agent)  # Kept from #280.
-    for name in names:
-        lines = set(unit(name))
-        assert "Restart=on-failure" in lines, name
-        assert any(line.startswith("RestartSec=") for line in lines), name
+def test_only_the_container_installation_ships(subtests):
+    """#932: no host service units, no host Compose backend; the agent runs in its container."""
+    with subtests.test("only container artifacts under deploy/"):
+        assert sorted(path.name for path in (ROOT / "deploy").iterdir()) == [
+            "agent",
+            "coolify",
+            "data-server",
+            "postgres",
+            "release",
+        ]
+    with subtests.test("no host backend"):
+        backends = (ROOT / "deployment_agent" / "backends.py").read_text(encoding="utf-8")
+        assert "class ComposeBackend" not in backends and "docker.sock" not in backends
 
 
 def test_deploy_images_are_pinned_by_sha256_digest():
@@ -147,12 +127,6 @@ def test_deploy_images_are_pinned_by_sha256_digest():
         text = (ROOT / rel).read_text(encoding="utf-8")
         image_lines = [line.strip() for line in text.splitlines() if line.strip().startswith("image:")]
         assert image_lines and all(pin_re.search(line) for line in image_lines), (rel, image_lines)
-
-
-def test_deployment_doc_references_unit_files():
-    doc = (ROOT / "docs" / "deployment.md").read_text(encoding="utf-8")
-    assert "skeleton-web.service" in doc and "skeleton-agent.service" in doc and "deploy/systemd/" in doc
-    assert "# skeleton-web.service" not in doc and "# skeleton-agent.service" not in doc
 
 
 def test_bootstrap_bounds_only_the_runtime_role():

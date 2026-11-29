@@ -168,7 +168,7 @@ def backend(tmp_path, **config):
         def environment(self, profile, release):
             return {"MIGRATION_DATABASE_URL": OWNER_DSN}
 
-    values = Values({"storage_root": str(tmp_path / "state"), "commands": {}, "active_link": str(tmp_path), **config})
+    values = Values({"storage_root": str(tmp_path / "state"), "active_link": str(tmp_path), **config})
     store = type("FakeStore", (), {"root": tmp_path / "state"})()
     (tmp_path / "state" / "backups").mkdir(parents=True)
 

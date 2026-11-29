@@ -1,4 +1,4 @@
-"""Sync LDAP providers with their directories (#33); schedule it with cron or a systemd timer."""
+"""Sync LDAP providers with their directories (#33); schedule it with a host cron (``docker compose exec web ...``)."""
 
 import json
 

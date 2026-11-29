@@ -156,7 +156,7 @@ def test_release_upload_offers_the_agent_update(admin, monkeypatch):
     agent_double(monkeypatch, self_update=False)
     package = SimpleUploadedFile("release.skapp", b"PK\x05\x06" + b"\0" * 18)
     body = client.post(reverse("platform:updates-upload"), {"package": package}).content.decode()
-    assert "Atualizar agente" not in body and "agent-install" in body
+    assert "Atualizar agente" not in body and "docker compose pull agent" in body
 
 
 def test_agent_update_posts_the_digest_and_redirects(admin, monkeypatch):
@@ -552,7 +552,7 @@ def test_step_needing_a_newer_agent_stops_before_the_preview(admin, monkeypatch)
     double = path_agent(monkeypatch, agent={"version": "0.6.4", "self_update": False}, fetched=release_fetch())
     body = fetch(client).content.decode()
     assert "Atualize o agente primeiro" in body and "O agente instalado é 0.6.4" in body
-    assert "agent-install" in body and reverse("platform:updates-agent") not in body
+    assert "docker compose pull agent" in body and reverse("platform:updates-agent") not in body
     assert not any(call[0] == "update_agent" for call in double.calls if isinstance(call, tuple))
 
 
@@ -733,22 +733,13 @@ def test_available_warns_when_the_step_starts_with_the_agent(admin, monkeypatch,
         assert "começa atualizando o agente" not in body
 
 
-SYSTEMD = {
-    "layout": "systemd",
-    "executable": "/opt/skeleton-agent/venv/bin/skeleton-deployment-agent",
-    "config_path": "/srv/skeleton/private/agent.json",
-    "suggested_root": "/opt/skeleton-agent",
-    "uploads_dir": "/srv/skeleton/agent-state/uploads",
-}
-
-
 @pytest.mark.parametrize(
     ("manual", "expected", "absent"),
     [
         ({"layout": "container"}, "docker compose pull agent", "agent-install"),
-        (SYSTEMD, f"--release /srv/skeleton/agent-state/uploads/{RELEASE_DIGEST}.skapp", "docker compose"),
-        (None, "agent-install --release &lt;pacote&gt;", "docker compose"),
-        ({**SYSTEMD, "config_path": "/srv/x; rm -rf /"}, "agent-install --release &lt;pacote&gt;", "rm -rf"),
+        (None, "docker compose pull agent", "agent-install"),
+        # An older agent that still reports a host layout: only the container guidance (#932).
+        ({"layout": "host", "executable": "/opt/x"}, "docker compose pull agent", "/opt/x"),
     ],
 )
 def test_agent_first_says_what_to_do_for_each_layout(admin, monkeypatch, manual, expected, absent):
@@ -757,10 +748,6 @@ def test_agent_first_says_what_to_do_for_each_layout(admin, monkeypatch, manual,
     client = support.login(admin, password=PASSWORD, csrf=False)
     body = fetch(client).content.decode()
     assert "Atualize o agente primeiro" in body and expected in body and absent not in body
-    if manual == SYSTEMD:
-        assert "--root /opt/skeleton-agent --enable" in body and "--config /srv/skeleton/private/agent.json" in body
-        assert "ExecStart=/opt/skeleton-agent/current/venv/bin/skeleton-deployment-agent" in body
-        assert "se atualiza sozinho nos próximos passos" in body
 
 
 def test_plan_page_shows_the_manual_layout(admin, monkeypatch):
@@ -774,10 +761,10 @@ def test_plan_page_shows_the_manual_layout(admin, monkeypatch):
 
 def test_installed_links_the_guide_of_the_layout(admin, monkeypatch):
     agent_double(monkeypatch, self_update=False)
-    updates.agent_client().inventory()["agent"]["manual_update"] = SYSTEMD
+    updates.agent_client().inventory()["agent"]["manual_update"] = {"layout": "container"}
     client = support.login(admin, password=PASSWORD, csrf=False)
     body = client.get(reverse("platform:updates")).content.decode()
-    assert "docs/deployment.md#migrar-para-agent_root-775" in body
+    assert "docs/deployment.md#atualizar-o-agente-nos-containers-772" in body
 
 
 def test_step_with_a_current_agent_goes_to_the_plan(admin, monkeypatch):

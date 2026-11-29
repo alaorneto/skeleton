@@ -107,7 +107,7 @@ def _core_origin(service: "DeploymentService", source: Path, core: JSON, files: 
     service.backend.python(
         source,
         ["-c", script, result_path],
-        "export" if service.config["backend"] == "compose" else "runtime",
+        "runtime",
         code="core_adoption_failed",
     )
     actual = load_json(result_path)

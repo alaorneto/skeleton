@@ -15,14 +15,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from socketserver import ThreadingMixIn, UnixStreamServer
 from types import FrameType
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from .storage import AgentError, artifact_id, atomic_bytes, canonical, identifier, log_internal_error, private_file
 from .types import JSON
 
 if TYPE_CHECKING:
-    from .backends import ComposeBackend
     from .service import DeploymentService
 
 
@@ -458,8 +457,6 @@ def serve(service: "DeploymentService") -> int:
             else:
                 raise AgentError("agent_already_running", 409)
     service.reconcile_interrupted()
-    if service.config.get("backend") == "compose":
-        cast("ComposeBackend", service.backend).remove_stale_overrides()  # Abrupt stop overrides hold secrets (#245).
     tickets = StatusTickets(service)
     # Handlers before the socket exists: a signal from now on stops the agent in order (#616).
     shutdown_request = install_signal_handlers() if threading.current_thread() is threading.main_thread() else None

@@ -3,7 +3,7 @@
 import shutil
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from skeleton.versioning import release_line
@@ -36,7 +36,6 @@ from .storage import (
 from .types import JSON, Plan
 
 if TYPE_CHECKING:
-    from .backends import ComposeBackend
     from .service import DeploymentService
 
 
@@ -199,10 +198,6 @@ def prepare(service: "DeploymentService", plan_id: str) -> Plan | None:
             service.backend.export_infrastructure(release, infrastructure)
             target["frozen_infrastructure"] = {"path": str(infrastructure), "sha256": file_hash(infrastructure)}
             atomic_json(release / "inventory.json", target, 0o644)
-            if service.config["backend"] == "compose":
-                # Seal the selected image with final static and schema metadata,
-                # not merely the provisional payload needed to run preflight.
-                cast("ComposeBackend", service.backend).build_image(release)
             owned = owned_snapshot(release)
             atomic_json(release / "owned-files.json", owned, 0o644)
             components = [
@@ -264,16 +259,6 @@ def prepare(service: "DeploymentService", plan_id: str) -> Plan | None:
                 },
                 {"resource": "maintenance", "owner": "deployment", "action": "gate_and_drain"},
             ]
-            if service.config["backend"] == "compose":
-                plan["resources"].append(
-                    {
-                        "resource": "compose_image",
-                        "owner": "deployment",
-                        "action": "replace",
-                        "before": cast("ComposeBackend", service.backend).image(source),
-                        "after": cast("ComposeBackend", service.backend).image(release),
-                    }
-                )
             plan["digest"] = digest(plan)
             service.store.put(
                 "plans",

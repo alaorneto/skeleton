@@ -335,16 +335,19 @@ def test_execution_stops_workers_before_migrations_and_restarts_them_after_cutov
     record = service.store.get("plans", values["plan_id"])
     record["inventory"] = {"generation": 1, "core": {"version": "0.5.0"}}
     service.store.put("plans", values["plan_id"], record)
+    from deployment_agent import control
+
     calls = []
-    commands = {
-        "drain": ["/bin/drain-web"],
-        "restart": ["/bin/restart-web"],
-        "stop": ["/bin/stop-web"],
-        "worker_stop": ["/bin/stop-worker"],
-        "worker_restart": ["/bin/start-worker"],
-    }
-    lifecycle = Backend({"commands": commands, "active_link": "/srv/current", "storage_root": "/srv/state"}, None)
-    lifecycle.run = lambda arguments, **kwargs: calls.append(arguments[0])
+    names = {("web", "stop"): "drain-web", ("web", "restart"): "restart-web", ("worker", "stop"): "stop-worker"}
+    names[("worker", "restart")] = "start-worker"
+
+    def request_and_wait(control_root, state_root, services, action, **kwargs):
+        calls.append(names[(services[0], action)])
+        return {}
+
+    monkeypatch.setattr(control, "request_and_wait", request_and_wait)
+    service_control = {"control_root": "/c", "state_root": "/s"}
+    lifecycle = Backend({"service_control": service_control, "active_link": "/srv/current"}, None)
     service.backend.drain = lifecycle.drain
     service.backend.start = lifecycle.start
     service.backend.manage = lambda release, arguments, profile, **kwargs: calls.append(arguments[0])
@@ -353,9 +356,9 @@ def test_execution_stops_workers_before_migrations_and_restarts_them_after_cutov
     service.submit(**values)
     service.execute(values["operation_id"])
     assert service.store.get("operations", values["operation_id"])["state"] == "succeeded"
-    assert calls.index("/bin/drain-web") < calls.index("/bin/stop-worker") < calls.index("migrate")
-    assert calls.index("migrate") < calls.index("cutover") < calls.index("/bin/restart-web")
-    assert calls.index("/bin/restart-web") < calls.index("/bin/start-worker") < calls.index("health")
+    assert calls.index("drain-web") < calls.index("stop-worker") < calls.index("migrate")
+    assert calls.index("migrate") < calls.index("cutover") < calls.index("restart-web")
+    assert calls.index("restart-web") < calls.index("start-worker") < calls.index("health")
 
 
 def test_a_forwarded_approval_journals_the_node_and_never_binds_it(approved_deployment):

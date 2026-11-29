@@ -76,16 +76,17 @@ O agente valida a assinatura do índice e de cada pacote contra as chaves que o 
 3. Clique em "Conferir o impacto" para gerar a prévia. Revise "O que muda" e os detalhes de componentes, migrations, arquivos e, quando houver, "Dependências que deixam de ser instaladas".
 4. Clique em "Continuar para a aprovação", abra o acompanhamento, aprove (com autenticação recente) e aguarde o estado `succeeded`.
 
-Pelo shell do servidor, o mesmo procedimento equivale a:
+Pelo shell do servidor, dentro do container `agent` ([comandos do agente](deployment.md#agente-independente-de-deployment)), o mesmo procedimento equivale a:
 
 ```sh
-AGENT=/opt/skeleton-agent/current/venv/bin/skeleton-deployment-agent
-CONFIG=/srv/skeleton/private/agent.json
-"$AGENT" --config "$CONFIG" upload /srv/skeleton/artifacts/skeleton-0.6.1.release.skapp
-"$AGENT" --config "$CONFIG" preview core_update --artifact "$CORE_DIGEST"   # o core.digest da resposta
-"$AGENT" --config "$CONFIG" submit --plan-id "$PLAN_UUID" --plan-digest "$PLAN_DIGEST" \
+AGENT="docker compose exec agent skeleton-deployment-agent"
+CONFIG=/agent/private/agent.json
+# /import: um diretório montado só leitura no serviço agent, com o pacote a enviar.
+$AGENT --config "$CONFIG" upload /import/skeleton-0.6.1.release.skapp
+$AGENT --config "$CONFIG" preview core_update --artifact "$CORE_DIGEST"   # o core.digest da resposta
+$AGENT --config "$CONFIG" submit --plan-id "$PLAN_UUID" --plan-digest "$PLAN_DIGEST" \
   --generation "$GENERATION" --operation-id "$OPERATION_UUID" --actor-id "$ACTOR_UUID" --request-id "$REQUEST_UUID"
-"$AGENT" --config "$CONFIG" operation "$OPERATION_UUID"
+$AGENT --config "$CONFIG" operation "$OPERATION_UUID"
 ```
 
 ## Atualizar pelo GitHub
@@ -125,7 +126,7 @@ Trocar o publicador do núcleo altera apenas a origem e a chave confiável: o c�
 
 Crie um token de acesso com escopo mínimo (somente leitura de conteúdo nos repositórios desejados) e salve-o em um arquivo pertencente ao usuário do agente, com permissão `0600` e fora do diretório de releases.
 
-Referencie o arquivo em `"github": {"token_file": "/srv/skeleton/private/github-token"}` e marque a fonte com `"private": true` (no arquivo do agente ou pela interface web, que só exibe essa opção quando há token configurado). O token é enviado exclusivamente ao host de `api_url`, nunca acompanha o redirecionamento de download e nunca aparece em erros, logs ou telas.
+Referencie o arquivo em `"github": {"token_file": "/agent/private/github-token"}` e marque a fonte com `"private": true` (no arquivo do agente ou pela interface web, que só exibe essa opção quando há token configurado). O token é enviado exclusivamente ao host de `api_url`, nunca acompanha o redirecionamento de download e nunca aparece em erros, logs ou telas.
 
 ## Atualizar o agente
 
@@ -141,23 +142,20 @@ Quando `agent_root` está configurado, o agente se auto-atualiza a partir do pac
 
 O botão "Atualizar agente" em um plano de pacote enviado manualmente segue o mesmo fluxo e desembarca no plano do núcleo contido no pacote. A confirmação final do plano continua nas mãos do operador.
 
-Se o novo agente não responder na versão esperada em até 30 minutos, a espera é encerrada com orientações de recuperação: em containers, o iniciador volta automaticamente ao agente da imagem após 3 partidas sem sucesso (verifique o log do serviço `agent`); em servidores systemd, execute `agent-rollback` e `systemctl restart skeleton-agent`. Caso o agente recuse a atualização (por exemplo, `agent_build_failed`), o erro é exibido em "Atualize o agente primeiro" sem deixar estado preso na sessão.
+Se o novo agente não responder na versão esperada em até 30 minutos, a espera é encerrada com orientações de recuperação: em containers, o iniciador volta automaticamente ao agente da imagem após 3 partidas sem sucesso (verifique o log do serviço `agent`); para voltar à versão anterior do volume, execute `agent-rollback` e `docker compose up -d --force-recreate agent`. Caso o agente recuse a atualização (por exemplo, `agent_build_failed`), o erro é exibido em "Atualize o agente primeiro" sem deixar estado preso na sessão.
 
-**Sem `agent_root`.** O agente expõe `agent.manual_update` no inventário, e as telas ("Atualize o agente primeiro", plano e "Atualizações da plataforma") adaptam as instruções ao ambiente:
+**Sem `agent_root`.** O agente expõe `agent.manual_update` no inventário (sempre `{"layout": "container"}`), e as telas ("Atualize o agente primeiro", plano e "Atualizações da plataforma") mostram a mesma instrução: atualize a imagem do agente e recrie o serviço (`docker compose pull agent && docker compose up -d agent`; no Coolify, use Redeploy). A partir da imagem que utiliza o volume `agent_code`, o agente passa a se auto-atualizar ([atualizar o agente nos containers](deployment.md#atualizar-o-agente-nos-containers-772)). Instalações fora dos containers não são mais suportadas (#932).
 
-- **Containers:** atualize a imagem do agente e recrie o serviço (`docker compose pull agent && docker compose up -d agent`; no Coolify, use Redeploy). A partir da imagem que utiliza o volume `agent_code`, o agente passa a se auto-atualizar.
-- **systemd com virtualenv fixo:** a tela gera os comandos exatos de migração única para `agent_root` com os caminhos reais do servidor (executável, `agent.json`, raiz sugerida `/opt/skeleton-agent` e pacote já enviado), usando `agent-install --enable` e o drop-in do systemd ([migrar para `agent_root`](deployment.md#migrar-para-agent_root-775)). Feita a migração, passos futuros do núcleo atualizarão o agente automaticamente.
-- Agentes antigos que não informam `manual_update` exibem o texto genérico de `agent-install`.
-
-Para atualizar ou reverter manualmente em um servidor que já usa `agent_root`:
+Para reverter manualmente à versão anterior do volume `agent_code`, com o serviço parado:
 
 ```sh
-"$AGENT" --config "$CONFIG" agent-install --release /srv/skeleton/artifacts/skeleton-0.7.0.release.skapp --root /opt/skeleton-agent
-sudo systemctl restart skeleton-agent
-"$AGENT" --config "$CONFIG" agent-rollback --root /opt/skeleton-agent    # volta à versão anterior
+docker compose stop agent
+docker compose run --rm --no-deps agent skeleton-deployment-agent \
+  --config /agent/private/agent.json agent-rollback    # volta à versão anterior
+docker compose up -d --force-recreate agent
 ```
 
-**Em um cluster**, clicar em "Atualizar agente" em qualquer nó encaminha o pedido ao primário, que valida o pacote, grava a versão-alvo para todo o cluster e responde que a atualização entrou em rolagem. Cada outro nó com `agent_root` baixa o pacote do primário, revalida assinatura e publicador, monta o novo ambiente e reinicia; o primário se atualiza por último, após os demais nós vivos informarem a nova versão (ou após 15 minutos). Em containers com o volume `agent_code`, cada nó acompanha automaticamente como no systemd; em containers sem esse volume, o agente vem da imagem e precisa ser atualizado com uma imagem nova e `docker compose up -d`. A coluna **Agente** do painel de nós mostra a versão de cada nó e exibe um aviso quando há divergência — enquanto os nós vivos estiverem em versões diferentes, nenhuma atualização é iniciada (`agent_versions_differ`).
+**Em um cluster**, clicar em "Atualizar agente" em qualquer nó encaminha o pedido ao primário, que valida o pacote, grava a versão-alvo para todo o cluster e responde que a atualização entrou em rolagem. Cada outro nó com `agent_root` baixa o pacote do primário, revalida assinatura e publicador, monta o novo ambiente e reinicia; o primário se atualiza por último, após os demais nós vivos informarem a nova versão (ou após 15 minutos). Com o volume `agent_code`, cada nó acompanha automaticamente; sem esse volume, o agente vem da imagem e precisa ser atualizado com uma imagem nova e `docker compose up -d`. A coluna **Agente** do painel de nós mostra a versão de cada nó e exibe um aviso quando há divergência — enquanto os nós vivos estiverem em versões diferentes, nenhuma atualização é iniciada (`agent_versions_differ`).
 
 ## Atualizar um cluster de vários nós
 
@@ -210,17 +208,15 @@ Antes de adotar o primeiro pacote de release, mova as dependências específicas
 |---|---|---|
 | `version_jump_forbidden` | O pacote está mais de uma linha minor à frente do núcleo instalado. | Siga o caminho indicado em "Atualizações da plataforma", um passo por vez. |
 | `agent_update_required` | O agente está em uma linha anterior à do núcleo de destino. | Atualize o agente primeiro. |
-| `agent_self_update_unavailable` | `agent_root` não está configurado. | Execute `agent-install` no servidor. |
+| `agent_self_update_unavailable` | `agent_root` não está configurado. | Monte o volume `agent_code` no serviço `agent` (`SKELETON_AGENT_CODE`) e recrie-o com a imagem nova. |
 | `release_without_agent` | O pacote de release não inclui o wheel do agente. | Utilize um pacote completo ou atualize o agente manualmente. |
 | `agent_publisher_not_allowed` | O publicador do pacote difere do publicador do núcleo instalado e não consta em `agent_publishers`. | Verifique a procedência e adicione o ID em `agent_publishers` apenas se confiar nele. |
 | `agent_already_current`, `agent_downgrade_forbidden` | A versão do agente no pacote é igual ou anterior à instalada. | Nenhuma ação necessária; reversões só ocorrem via `agent-rollback`. |
 | `agent_target_unavailable` | O pacote não contempla a plataforma do interpretador do agente. | Solicite o alvo ao publicador ou instale o agente manualmente. |
 | `agent_build_failed` | Falha na montagem ou no `selfcheck` do novo agente; o agente atual permanece ativo. | Consulte o log do agente no servidor. |
-| `agent_rollback_unavailable` | Não existe versão anterior pronta para reversão. | Instale a versão desejada via `agent-install`. |
-| `agent_config_not_writable` | `agent-install --enable` não tem permissão para gravar `agent.json`; nada foi alterado. | Execute o comando como o dono de `agent.json` (`skeleton-agent`), ou adicione `"agent_root"` manualmente e rode sem `--enable`. |
-| `agent_root_conflict` | `agent-install --enable` recebeu uma raiz diferente do `agent_root` já configurado; nada foi alterado. | Informe a raiz gravada em `agent.json` ou execute sem `--enable`. |
+| `agent_rollback_unavailable` | Não existe versão anterior pronta para reversão. | Use o agente da imagem (`SKELETON_AGENT_USE_IMAGE=1`) ou uma imagem nova com a versão desejada. |
 | `agent_versions_differ` | Em um cluster, nós vivos rodam versões diferentes do agente; novas atualizações ficam bloqueadas. | Atualize o agente (via "Atualizar agente" nos nós com `agent_root`, incluindo containers com `agent_code`; manualmente nos demais). |
-| `agent_update_manual` | Em um cluster, um nó sem `agent_root` (systemd antigo ou container sem `agent_code`) não acompanha a atualização sozinho. | Atualize o agente manualmente nesse nó (em containers, atualize a imagem e rode `docker compose up -d`). |
+| `agent_update_manual` | Em um cluster, um nó sem `agent_root` (container sem o volume `agent_code`) não acompanha a atualização sozinho. | Atualize o agente manualmente nesse nó (em containers, atualize a imagem e rode `docker compose up -d`). |
 | `release_environment_conflict` | O mesmo núcleo foi recebido com outro conjunto de dependências. | O publicador precisa lançar uma nova versão. |
 | `dependency_version_conflict` | `project_requirements_lock` fixa uma versão conflitante com uma dependência do núcleo. | Alinhe a versão com o lock do publicador. |
 | `locked_wheel_unavailable` | Alvo ausente no pacote e wheel faltando no `wheelhouse`. | Disponibilize o wheel no `wheelhouse` ou use um pacote que inclua o alvo. |
@@ -243,7 +239,7 @@ Antes de adotar o primeiro pacote de release, mova as dependências específicas
 
 **"O plano mudou ou a instalação mudou desde a prévia" ao aprovar:** a revisão do plano ou a geração da instalação mudou. Recarregue a página do plano e, se tiver vencido, prepare uma nova atualização.
 
-**Agente não sobe após auto-atualização:** execute `agent-rollback` e `sudo systemctl restart skeleton-agent`, e investigue o log do serviço.
+**Agente não sobe após auto-atualização:** depois de 3 partidas sem sucesso, o iniciador volta sozinho ao agente da imagem; para voltar à versão anterior do volume, execute `agent-rollback` e `docker compose up -d --force-recreate agent`, e investigue o log do serviço (`docker compose logs agent`).
 
 ## Clientes nativos (#606)
 
@@ -302,7 +298,7 @@ As respostas servem os bytes verificados com `ETag` (o SHA-256), `Content-Length
 ## Limites desta versão
 
 - Não há aplicação automática de atualizações; cada passo tem sua própria janela de manutenção.
-- Em servidores systemd sem `agent_root`, o agente não se auto-atualiza até a migração única (`agent-install --enable` e drop-in, executados como root); em containers, o recurso vale a partir da versão que inclui o volume `agent_code`.
+- O agente só se auto-atualiza com o volume `agent_code`, a partir da versão que o inclui; sem ele, cada versão nova do agente chega por uma imagem nova.
 - A espera automática pelo novo agente dura até 30 minutos; em um cluster, um nó cujo agente não informa `agent_version` em `GET /cluster` faz a espera aguardar até esse limite.
 - Alvos ausentes no pacote de release continuam dependendo do lock e do wheelhouse mantidos pelo operador.
 - Apps locais do projeto e apps first-party não possuem fonte de catálogo própria.
@@ -312,17 +308,17 @@ As respostas servem os bytes verificados com `ETag` (o SHA-256), `Content-Length
 
 ## Roteiro de verificação manual
 
-Em um servidor de teste Linux com systemd e PostgreSQL, usando um repositório de teste (ou fork) e uma chave própria:
+Em um servidor de teste Linux com Docker Compose (`compose.yaml` e o servidor de dados, ou `compose.sandbox.yaml`), usando um repositório de teste (ou fork) e uma chave própria:
 
 1. Publique dois releases de teste em linhas minor distintas pelo workflow "Artefatos de release".
-2. Instale a primeira versão configurando o agente com `agent_root` (`agent-install`).
+2. Suba os containers com `SKELETON_CORE_VERSION` fixado na primeira versão e confirme que o agente tem `agent_root` (o volume `agent_code`).
 3. Envie pela tela o pacote de release da versão seguinte; confira o plano (`core_update`, "O que muda", dependências e migrations), aprove e aguarde a conclusão.
 4. Cadastre em "Fontes" o `dono/nome` do repositório de teste, clique em "Verificar agora" e confirme o caminho com dois passos e o botão habilitado apenas no primeiro.
 5. Prepare o mesmo passo duas vezes até "Continuar para a aprovação" e confirme que o primeiro plano aparece como "Substituída" no histórico. Descarte o segundo e confirme "Descartada"; prepare novamente, aprove e confirme que um plano de app preparado antes passa para "Vencida".
 6. Tente enviar diretamente o pacote da segunda linha e confirme a recusa por salto de versão.
-7. Com um pacote contendo um agente de linha mais nova, confira o aviso no cartão do núcleo em "Atualizações da plataforma" e clique em "Preparar atualização para X": a tela de espera deve recarregar enquanto apenas o agente reinicia (com o site no ar) e desembocar no plano do núcleo; confira a nova versão no cartão do agente. Em um servidor com a unit antiga (virtualenv fixo), execute o bloco sugerido em "Atualize o agente primeiro" e confirme que o passo seguinte já atualiza o agente sozinho.
+7. Com um pacote contendo um agente de linha mais nova, confira o aviso no cartão do núcleo em "Atualizações da plataforma" e clique em "Preparar atualização para X": a tela de espera deve recarregar enquanto apenas o agente reinicia (com o site no ar) e desembocar no plano do núcleo; confira a nova versão no cartão do agente. Com `SKELETON_AGENT_CODE=none`, confirme que "Atualize o agente primeiro" pede uma imagem nova do agente.
 8. Conclua os dois passos e verifique que a tela da operação oferece o passo seguinte e que a faixa de aviso desaparece no final. Com três releases em linhas consecutivas, selecione a linha intermediária em "Atualizar até a versão", conclua os passos até ela e confirme que nenhum passo adicional do núcleo é sugerido ao alcançá-la.
-9. Execute `agent-rollback`, reinicie o agente e confirme o retorno à versão anterior.
+9. Execute `agent-rollback` com o serviço parado, recrie o agente (`docker compose up -d --force-recreate agent`) e confirme o retorno à versão anterior.
 10. No sandbox (`compose.sandbox.yaml`, [sandbox no Coolify](deployment.md#sandbox-no-coolify-369)) recriado do zero, confirme que a primeira partida instalou o release publicado mais recente, que "Atualizações da plataforma" exibe agente, core e fonte oficial, que agenda, livro contábil e app de exemplo estão instaladas e que a cobrança sobe sem `skeleton.E037`. Após publicar um novo release, escolha-o como alvo e conclua os passos.
 11. No sandbox, atualize o agente pela tela e confirme que o container reinicia automaticamente na nova versão e a preserva após `docker compose up -d --force-recreate agent`; com `SKELETON_AGENT_USE_IMAGE=1`, confirme que o agente da imagem é usado; remova o virtualenv da versão no volume e confirme que, após 3 partidas, o container recorre ao agente da imagem registrando `agent.entry_fallback` no log.
 12. Em "Atualizações de aplicativos", instale uma app publicada, retire seu código e reinstale-a; confira em 390 px e em largura de desktop que nenhuma tela apresenta rolagem horizontal.

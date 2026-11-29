@@ -81,7 +81,7 @@ Cada nó executa seu próprio agente, e exatamente um deles assume como **primá
 
 *Resultado esperado:* `cluster status` lista o primário e todos os nós vivos, e `/health/release/` retorna a mesma geração em todos. *Se falhar:* inspecione `docker compose logs agent` no nó afetado e os logs da operação em `storage_root/logs/`.
 
-**Migrar de um host só para HA.** Pare o `compose.yaml` antigo (ou o sandbox); gere `pg_dump --format=custom` com a role owner e restaure com `pg_restore` no novo PostgreSQL do servidor de dados (já provisionado pelo bootstrap); execute `manage.py instance export-env` na instalação antiga; copie os anexos locais para o bucket S3 (preservando os caminhos de chave) ou para o volume compartilhado; suba o primeiro nó apontado para o novo banco com a configuração exportada.
+**Migrar de um host só para HA.** Este é também o caminho de uma instalação fora dos containers, que deixou de ser suportada (#932). Pare o `compose.yaml` antigo (ou o sandbox, ou os serviços da instalação antiga); gere `pg_dump --format=custom` com a role owner e restaure com `pg_restore` no novo PostgreSQL do servidor de dados (já provisionado pelo bootstrap); execute `manage.py instance export-env` na instalação antiga; copie os anexos locais para o bucket S3 (preservando os caminhos de chave) ou para o volume compartilhado; suba o primeiro nó apontado para o novo banco com a configuração exportada.
 
 *Resultado esperado:* login e anexos antigos funcionam normalmente no novo nó. *Se falhar:* a instalação original permanece intacta e pode ser retomada.
 
