@@ -21,7 +21,7 @@
       {% csrf_token %}
       {% with form=mode_form %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}{% endwith %}
       <p class="mt-2 text-sm/6 text-body-subtle">A mudança é auditada e exige autenticação recente. As concessões ficam guardadas no modo "todas" e voltam a valer no modo "selecionadas".</p>
-      <div class="form-actions"><button type="submit" class="btn btn-primary">Salvar modo</button></div>
+      <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar disponibilidade" %}</button></div>
     </form>
   </section>
   <section class="card" aria-labelledby="availability-dependencies">
@@ -43,7 +43,7 @@
     <form method="post" action="{% url 'platform:app-limits' application.app_label %}" class="mt-5">
       {% csrf_token %}
       {% with form=limits_form %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}{% endwith %}
-      <div class="form-actions"><button type="submit" class="btn btn-primary">Salvar acréscimos</button></div>
+      <div class="form-actions"><button type="submit" class="btn btn-secondary">{% translate "Salvar acréscimos" %}</button></div>
     </form>
     {% else %}<p class="mt-4 text-sm/6 text-body-subtle">Defina a disponibilidade da app antes.</p>{% endif %}
   </section>
@@ -58,7 +58,7 @@
       <td data-label="{% translate "Ações" %}" class="col-actions">{% if grant.blocked_by %}<span class="text-sm text-body-subtle">Bloqueada por {{ grant.blocked_by|join:", " }}</span>{% else %}
         <form method="post" action="{% url 'platform:app-revoke' application.app_label %}" class="row-actions" data-reversible>
           {% csrf_token %}<input type="hidden" name="organization" value="{{ grant.organization_id }}"><input type="hidden" name="expected_revision" value="{{ grant.revision }}">
-          <button type="submit" class="btn btn-danger-outline btn-sm">Revogar<span class="sr-only"> {{ grant.name }}</span></button>
+          <button type="submit" class="btn btn-danger-outline btn-sm">{% translate "Revogar" %}<span class="sr-only"> {{ grant.name }}</span></button>
         </form>{% endif %}</td>
     </tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message="Nenhuma organização concedida." icon="organization"|concept_icon %}{% endfor %}
     </tbody></table></div>
@@ -66,7 +66,7 @@
       {% csrf_token %}
       {% with form=grant_form %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}{% endwith %}
       <p class="mt-2 text-sm/6 text-body-subtle">Conceder não abre a app para as demais organizações; no modo "todas", a concessão só passa a valer quando o modo voltar a "selecionadas".</p>
-      <div class="form-actions"><button type="submit" class="btn btn-primary">Conceder</button></div>
+      <div class="form-actions"><button type="submit" class="btn btn-secondary">{% translate "Conceder acesso" %}</button></div>
     </form>
   </section>
 </div>

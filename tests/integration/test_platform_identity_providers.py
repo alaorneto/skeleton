@@ -138,7 +138,35 @@ def test_create_validates_protocol_options(setup):
     }
     assert post(client, create + "?protocol=saml", saml).status_code == 400  # Neither certificate nor metadata.
     saml["idp_x509cert"] = "MIIC-cert"
+    refused = post(client, create + "?protocol=saml", saml)  # Not a certificate: said on its field (#958).
+    html = refused.content.decode()
+    assert refused.status_code == 400 and 'id="id_idp_x509cert_error"' in html and 'value="Target SAML"' in html
+    saml["idp_x509cert"] = _certificate_pem()
     assert post(client, create + "?protocol=saml", saml).status_code == 302
+
+
+def _certificate_pem():
+    from datetime import UTC, datetime, timedelta
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "idp.example.test")])
+    now = datetime.now(UTC)
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now)
+        .not_valid_after(now + timedelta(days=1))
+        .sign(key, hashes.SHA256())
+    )
+    return certificate.public_bytes(serialization.Encoding.PEM).decode()
 
 
 def test_guards_csrf_reauthentication_and_outsiders(setup):

@@ -1314,6 +1314,11 @@ def _setting_locks_page(request, organization, *, form=None, error=None, status=
     initial = {"key": chosen, "expected_revision": lock.revision if lock else 0}
     if lock is not None:
         initial["reason"] = lock.reason
+    row = next((row for row in rows if row.setting.key == chosen), None)
+    if row is not None and row.setting.kind in ("bool", "int", "str"):
+        from .forms import form_value
+
+        initial["value"] = form_value(row.setting.kind, lock.value if lock else row.current)
     return render(
         request,
         "skeleton/web/platform/organization_settings.html",
@@ -1494,7 +1499,11 @@ def _policy_page(request, *, form=None, error=None, status=200):
     rule = next((row["rule"] for row in rows if row["rule"].key == chosen), None)
     initial = {"key": chosen, "expected_revision": rule.revision if rule else 0, "mode": "default"}
     if rule is not None:
-        initial.update(mode=rule.mode, value=rule.value, locked=rule.locked, reason=rule.reason)
+        from .forms import form_value
+
+        target = targets.get(rule.key)
+        value = form_value(target.kind, rule.value) if target else rule.value
+        initial.update(mode=rule.mode, value=value, locked=rule.locked, reason=rule.reason)
     return render(
         request,
         "skeleton/web/platform/organization_policy.html",

@@ -16,7 +16,7 @@
       {% csrf_token %}
       {% include "skeleton/web/components/form-errors.html" %}
       {% include "skeleton/web/components/form-fields.html" %}
-      <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar" %}</button><a class="btn btn-secondary" href="{% url 'platform:organizations' %}">{% translate "Cancelar" %}</a></div>
+      <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar organização" %}</button><a class="btn btn-secondary" href="{% url 'platform:organizations' %}">{% translate "Cancelar" %}</a></div>
     </form>
   </section>
   <section class="card" aria-labelledby="organization-meta">
@@ -45,7 +45,7 @@
       {% csrf_token %}
       {% with form=admin_form %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}{% endwith %}
       <p class="mt-2 text-sm/6 text-body-subtle">{% translate "A designação é auditada em nome de quem a fez e exige autenticação recente. Ela não dá à administração da plataforma acesso à organização." %}</p>
-      <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Designar administrador" %}</button></div>
+      <div class="form-actions"><button type="submit" class="btn btn-secondary">{% translate "Designar administrador" %}</button></div>
     </form>
     {% else %}
     <p class="mt-4 text-sm/6 text-body-subtle">{% translate "Reative a organização para designar administradores." %}</p>
@@ -68,9 +68,9 @@
       <td data-label="{% translate "Em uso" %}">{% if app.effective %}{{ "active"|status_badge:"Sim" }}{% elif app.enabled %}{{ "past_due"|status_badge:"Bloqueada" }}{% else %}{{ "inactive"|status_badge:"Não" }}{% endif %}</td>
       <td data-label="{% translate "Membros" %}" class="col-num">{% if row.members %}+{{ row.members }}{% else %}—{% endif %}</td>
       <td data-label="{% translate "Ações" %}" class="col-actions">{% if subject.is_active and row.offered %}<div class="row-actions">{% if app.effective %}
-        <form method="post" action="{% url 'platform:organization-app-unassign' subject.pk app.app_label %}" data-reversible>{% csrf_token %}<button type="submit" class="btn btn-danger-outline btn-sm">Retirar<span class="sr-only"> {{ app.label }}</span></button></form>
+        <form method="post" action="{% url 'platform:organization-app-unassign' subject.pk app.app_label %}" data-reversible>{% csrf_token %}<button type="submit" class="btn btn-danger-outline btn-sm">{% translate "Retirar" %}<span class="sr-only"> {{ app.label }}</span></button></form>
       {% else %}
-        <form method="post" action="{% url 'platform:organization-app-assign' subject.pk app.app_label %}">{% csrf_token %}<button type="submit" class="btn btn-secondary btn-sm">Atribuir<span class="sr-only"> {{ app.label }}</span></button></form>
+        <form method="post" action="{% url 'platform:organization-app-assign' subject.pk app.app_label %}">{% csrf_token %}<button type="submit" class="btn btn-secondary btn-sm">{% translate "Atribuir" %}<span class="sr-only"> {{ app.label }}</span></button></form>
       {% endif %}</div>{% elif not row.offered %}<span class="text-sm text-body-subtle">Sem disponibilidade</span>{% endif %}</td>
     </tr>{% endwith %}{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=6 message="Nenhum aplicativo instalado." icon="apps"|concept_icon %}{% endfor %}
     </tbody></table></div>
@@ -110,7 +110,7 @@
       {% csrf_token %}
       {% with form=quota_form %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}{% endwith %}
       <p class="mt-2 text-sm/6 text-body-subtle">{% translate "A alteração é auditada e exige autenticação recente." %}</p>
-      <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar cota" %}</button></div>
+      <div class="form-actions"><button type="submit" class="btn btn-secondary">{% translate "Salvar cota" %}</button></div>
     </form>
   </section>
 </div>

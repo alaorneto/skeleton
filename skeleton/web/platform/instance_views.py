@@ -39,6 +39,37 @@ class SettingForm(forms.Form):
 
 
 ORIGINS = ("env", "instance", "default")
+TRUE_TEXT = ("true", "1", "yes", "on")
+
+
+def _options(spec):
+    """Closed options of a key (#958): the catalog's own, the languages and the time zones."""
+    if spec.choices:
+        return list(spec.choices)
+    if spec.key == "default_language":
+        return [(code, str(name)) for code, name in settings.LANGUAGES]
+    if spec.key == "default_timezone":
+        from zoneinfo import available_timezones
+
+        return [(name, name) for name in sorted(available_timezones())]
+    return []
+
+
+def _control(spec, options):
+    """How a key is typed on the page: by its kind and by the shape of its value."""
+    if spec.secret:
+        return "secret"
+    if spec.kind == "bool":
+        return "bool"
+    if options:
+        return "radio" if len(options) <= 5 else "select"
+    if spec.kind == "int":
+        return "int"
+    if spec.kind == "url":
+        return "url"
+    if spec.key.endswith("_email"):
+        return "email"
+    return "list" if spec.kind == "list" else "text"
 
 
 def _rows(cluster: bool, form=None):
@@ -53,12 +84,17 @@ def _rows(cluster: bool, form=None):
             shown = MASK
         else:
             shown = item.value or ""
+        options = _options(spec)
         rows.append(
             {
                 "key": item.key,
                 "env": item.env,
                 "description": spec.description,
                 "kind": spec.kind,
+                "control": _control(spec, options),
+                "options": options,
+                "checked": str(item.value or "").strip().lower() in TRUE_TEXT,
+                "many": len(options) > 15,
                 "secret": spec.secret,
                 "origin": item.origin,
                 "value": shown,
