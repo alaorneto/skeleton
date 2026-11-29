@@ -7,9 +7,17 @@ launcher (``deployment_agent.launcher``), and the two sides talk through files o
     Written only by the agent, atomically: ``{"id", "action", "release", "operation"}``, with
     ``action`` ``stop`` or ``restart``. The application container mounts this directory read-only.
 ``<state_root>/<service>/state.json``
-    Written only by the launcher of that service: ``{"id", "state", "release", "pid"}``, where
-    ``id`` is the last request it applied and ``state`` is ``running``, ``stopped``, ``waiting``
-    (no active release yet) or ``failed``. The agent mounts this directory read-only.
+    Written only by the launcher of that service: ``{"id", "state", "release", "pid", "heartbeat_at"}``,
+    where ``id`` is the last request it applied and ``state`` is ``running``, ``stopped``,
+    ``waiting`` (no active release yet) or ``failed``. ``heartbeat_at`` (wall-clock seconds) is
+    rewritten every ``HEARTBEAT_SECONDS`` by a thread of the launcher, also while it waits for a
+    child to stop (#1003). The agent mounts this directory read-only.
+
+A service whose launcher shows no sign of life for ``STALE_SECONDS`` (its container is not running)
+never holds a request for the whole timeout (#1003): a ``stop`` counts as done (the request stays in
+``request.json`` and the launcher applies it when the container starts), a ``restart`` fails at once
+with ``service_not_running``. A launcher of an earlier version, without ``heartbeat_at``, keeps the
+full timeout.
 
 A request is applied once: the launcher remembers the ``id`` it applied, so reading the same file
 again changes nothing. ``request_and_wait`` is what the agent's fixed hooks run (``drain``,
@@ -33,6 +41,7 @@ from typing import Any
 
 __all__ = [
     "ACTIONS",
+    "STALE_SECONDS",
     "SERVICE",
     "ControlError",
     "read_json",
@@ -45,6 +54,9 @@ ACTIONS = ("stop", "restart")
 SERVICE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 EXPECTED = {"stop": "stopped", "restart": "running"}
 MAX_FILE_BYTES = 16 * 1024
+HEARTBEAT_SECONDS = 5.0
+# Generous against the clocks of the containers (the same host in Compose) and a slow disk.
+STALE_SECONDS = 20.0
 
 
 class ControlError(ValueError):
@@ -90,6 +102,25 @@ def valid_request(value: dict[str, Any] | None) -> bool:
     )
 
 
+def clock() -> float:
+    return time.time()
+
+
+def not_running(state: dict[str, Any] | None, *, waited: float, now: float) -> bool:
+    """No launcher answers for this service (#1003): its container is not running.
+
+    With a ``heartbeat_at``, when the last one is older than ``STALE_SECONDS``. Without any
+    ``state.json``, once the agent waited ``STALE_SECONDS`` for one (a container that never started).
+    A ``state.json`` of an earlier launcher, without ``heartbeat_at``, is never judged: full timeout.
+    """
+    if state is None:
+        return waited >= STALE_SECONDS
+    beat = state.get("heartbeat_at")
+    if not isinstance(beat, (int, float)) or isinstance(beat, bool):
+        return False
+    return now - beat > STALE_SECONDS
+
+
 def write_request(control_root: Path, service: str, action: str, *, release: str = "", operation: str = "") -> str:
     """Write the request of one service; returns its id."""
     if not SERVICE.fullmatch(service) or action not in ACTIONS:
@@ -119,11 +150,18 @@ def request_and_wait(
         for service in services
     }
     confirmed: dict[str, dict[str, Any]] = {}
-    deadline = time.monotonic() + timeout
+    started = time.monotonic()
+    deadline = started + timeout
     while pending:
         for service, request_id in list(pending.items()):
             state = read_json(Path(state_root) / service / "state.json")
             if state is None or state.get("id") != request_id:
+                if not_running(state, waited=time.monotonic() - started, now=clock()):
+                    if action == "restart":
+                        raise ControlError("service_not_running", service)
+                    # Stopped already, as far as anything runs: the launcher applies it when it starts.
+                    confirmed[service] = {"state": "stopped", "reason": "not_running"}
+                    del pending[service]
                 continue
             if state.get("state") == EXPECTED[action]:
                 confirmed[service] = state

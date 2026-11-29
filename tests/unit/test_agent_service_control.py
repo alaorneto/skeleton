@@ -227,7 +227,9 @@ def test_a_stop_of_a_stopped_service_is_confirmed_under_its_own_id(tmp_path, sub
     with subtests.test("a second stop"):
         second = write_request(tmp_path / "control", "worker", "stop")
         runner.step()
-        assert state_of(tmp_path) == {"id": second, "pid": None, "release": "", "state": "stopped", "wanted": "stopped"}
+        state = state_of(tmp_path)
+        assert isinstance(state.pop("heartbeat_at"), float)  # The sign of life of the launcher (#1003).
+        assert state == {"id": second, "pid": None, "release": "", "state": "stopped", "wanted": "stopped"}
     with subtests.test("after a restart of the container"):
         again, _ = make_launcher(tmp_path)
         again.step()
@@ -495,3 +497,112 @@ def test_follower_reconciles_held_services_under_wait_for_agent(tmp_path):
     marker.write_text("{}", encoding="utf-8")
     follower.ensure_started()
     assert len(started) == 2
+
+
+# --------------------------------------------------------------------------- #1003: the sign of life
+
+
+def test_a_service_without_a_sign_of_life_is_judged_and_an_earlier_launcher_never(subtests):
+    from deployment_agent.control import STALE_SECONDS, not_running
+
+    now = 1_000_000.0
+    cases = {
+        "a fresh heartbeat": ({"heartbeat_at": now - 2}, 0, False),
+        "a stale heartbeat": ({"heartbeat_at": now - STALE_SECONDS - 1}, 0, True),
+        "an earlier launcher, without heartbeat": ({"state": "running"}, 999, False),
+        "no state yet, the agent just asked": (None, 1, False),
+        "no state after the wait": (None, STALE_SECONDS, True),
+    }
+    for case, (state, waited, expected) in cases.items():
+        with subtests.test(case=case):
+            assert not_running(state, waited=waited, now=now) is expected
+
+
+def stale_state(tmp_path, service="worker"):
+    from deployment_agent.control import STALE_SECONDS
+
+    path = tmp_path / "state" / service / "state.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"id": "0" * 32, "state": "running", "heartbeat_at": time.time() - STALE_SECONDS - 5}))
+
+
+def test_a_stop_for_a_service_that_is_not_running_answers_at_once_and_stays_pending(tmp_path):
+    stale_state(tmp_path)
+    started = time.monotonic()
+    states = request_and_wait(tmp_path / "control", tmp_path / "state", ["worker"], "stop", timeout=600)
+    assert time.monotonic() - started < 5 and states == {"worker": {"state": "stopped", "reason": "not_running"}}
+    request = read_json(tmp_path / "control" / "worker" / "request.json")
+    assert request["action"] == "stop"  # Applied by the launcher when its container starts.
+
+
+def test_a_restart_for_a_service_that_is_not_running_fails_at_once(tmp_path):
+    stale_state(tmp_path)
+    started = time.monotonic()
+    with pytest.raises(ControlError) as failed:
+        request_and_wait(tmp_path / "control", tmp_path / "state", ["worker"], "restart", timeout=600)
+    assert (failed.value.code, failed.value.service) == ("service_not_running", "worker")
+    assert time.monotonic() - started < 5
+
+
+def test_a_live_slow_service_keeps_the_whole_timeout(tmp_path):
+    """Negative: a launcher that beats but has not confirmed yet is waited for, never judged."""
+    import threading
+
+    path = tmp_path / "state" / "worker" / "state.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stop = threading.Event()
+
+    def beat():
+        while not stop.is_set():
+            path.write_text(json.dumps({"id": "0" * 32, "state": "running", "heartbeat_at": time.time()}))
+            stop.wait(0.05)
+
+    thread = threading.Thread(target=beat, daemon=True)
+    thread.start()
+    started = time.monotonic()
+    try:
+        with pytest.raises(ControlError, match="service_control_timeout"):
+            request_and_wait(tmp_path / "control", tmp_path / "state", ["worker"], "stop", timeout=1.0)
+    finally:
+        stop.set()
+        thread.join(2)
+    assert time.monotonic() - started >= 1.0
+
+
+def test_the_launcher_beats_without_changing_what_it_published(tmp_path):
+    runner, _ = make_launcher(tmp_path)
+    runner.step()
+    first = state_of(tmp_path)
+    time.sleep(0.02)
+    runner.beat()
+    second = state_of(tmp_path)
+    assert second.pop("heartbeat_at") > first.pop("heartbeat_at") and second == first
+
+
+@POSIX
+def test_the_heartbeat_goes_on_while_a_stop_waits_for_the_child(tmp_path, monkeypatch):
+    """A stop that waits --grace seconds never looks like a dead container."""
+    from deployment_agent import launcher as launcher_module
+
+    monkeypatch.setattr(launcher_module, "HEARTBEAT_SECONDS", 0.05)
+    stubborn = tmp_path / "stubborn.py"
+    stubborn.write_text(
+        "import signal, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nwhile True: time.sleep(0.05)\n"
+    )
+    runner, root = make_launcher(tmp_path, grace=1.0, command=[sys.executable, str(stubborn)])
+    point(root / "current", release(root, "r1"))
+    runner.step()
+    thread = threading.Thread(target=runner._beat_forever, daemon=True)
+    thread.start()
+    try:
+        write_request(tmp_path / "control", "worker", "stop")
+        before = state_of(tmp_path)["heartbeat_at"]
+        stopping = threading.Thread(target=runner.step)
+        stopping.start()
+        time.sleep(0.5)  # Inside the grace: the child ignores SIGTERM.
+        assert stopping.is_alive() and state_of(tmp_path)["heartbeat_at"] > before
+        stopping.join(5)
+    finally:
+        runner._beat_stop.set()
+        thread.join(2)
+    assert state_of(tmp_path)["state"] == "stopped"

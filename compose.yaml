@@ -117,8 +117,8 @@ services:
       - control:/control
       - control_state:/control-state:ro
     healthcheck:
-      # Healthy once the first installation is done and the control socket is served.
-      test: ["CMD", "python", "-c", "import os, stat, sys; sys.exit(not stat.S_ISSOCK(os.stat('/control/agent.sock').st_mode))"]
+      # Healthy once the first installation is done and the control socket accepts a connection (#1003).
+      test: ["CMD", "python", "-c", "import socket; s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect('/control/agent.sock')"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -130,6 +130,7 @@ services:
     ports: ["${SKELETON_WEB_BIND:-127.0.0.1}:${SKELETON_WEB_PORT:-8000}:8000"]
     # Waits for the agent, which starts it once this node runs the cluster's release; the agent stops
     # and restarts it through the control files around each update.
+    stop_grace_period: 45s  # Above the launcher's --grace 30 (#1003).
     command: ["python", "-m", "deployment_agent.launcher", "--service", "web", "--control", "/control/services", "--state", "/control-state", "--releases-root", "/releases", "--active", "/releases/current", "--grace", "30", "--wait-for-agent", "--", "{venv}/bin/gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "${SKELETON_WEB_WORKERS:-3}", "--threads", "${SKELETON_WEB_THREADS:-1}", "--timeout", "120", "--no-control-socket"]
     restart: unless-stopped
     env_file: *instance-env-file
@@ -156,13 +157,15 @@ services:
     build: .
     command: ["python", "-m", "deployment_agent.launcher", "--service", "worker", "--control", "/control/services", "--state", "/control-state", "--releases-root", "/releases", "--active", "/releases/current", "--grace", "300", "--wait-for-agent", "--", "{python}", "manage.py", "run_worker", "--queues", "default"]
     restart: unless-stopped
-    stop_grace_period: 5m
+    stop_grace_period: 330s  # Above the launcher's --grace 300 (#1003).
     env_file: *instance-env-file
     environment: *app-environment
     volumes: *app-volumes
     extra_hosts: ["host.docker.internal:host-gateway"]
     depends_on:
-      web: {condition: service_healthy}
+      # Never the web's health (#1003): the web stays stopped during a maintenance, and the launcher
+      # already waits for a release (--wait-for-agent).
+      agent: {condition: service_started}
     healthcheck:
       # With the paths the launcher gives the release (deployment_agent.launcher.release_environment).
       test: ["CMD", "sh", "-c", "cd /releases/current && SKELETON_PROJECT_ROOT=$$PWD SKELETON_DEPLOYMENT_INVENTORY=$$PWD/inventory.json PYTHONPATH=$$PWD exec .venv/bin/python manage.py check_jobs --max-lag 900"]
@@ -176,12 +179,13 @@ services:
     build: .
     command: ["python", "-m", "deployment_agent.launcher", "--service", "scheduler", "--control", "/control/services", "--state", "/control-state", "--releases-root", "/releases", "--active", "/releases/current", "--grace", "30", "--wait-for-agent", "--", "{python}", "manage.py", "run_scheduler", "--interval", "30"]
     restart: unless-stopped
+    stop_grace_period: 45s  # Above the launcher's --grace 30 (#1003).
     env_file: *instance-env-file
     environment: *app-environment
     volumes: *app-volumes
     extra_hosts: ["host.docker.internal:host-gateway"]
     depends_on:
-      web: {condition: service_healthy}
+      agent: {condition: service_started}  # Never the web's health (#1003).
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.2-3
     profiles: ["integrations"]
