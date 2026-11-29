@@ -99,6 +99,33 @@ def test_updates_and_failed_operations_reach_who_operates_updates(admin, monkeyp
     assert receivers == {admin.pk, operator.pk} and plain.pk not in receivers
 
 
+def test_an_update_that_went_back_and_one_with_nodes_out_of_the_pool_are_told(admin):
+    """#999 and #1001: a cancelled operation that keeps its failure, and the nodes left out."""
+    from skeleton.system.models import DeploymentOperation
+
+    def operation(state, *, error="", result=None):
+        row = DeploymentOperation(
+            operation="update", expected_generation=1, plan_digest=uuid4().hex * 2, plan={"generation": 1}
+        )
+        row.save()
+        row.state, row.error_code, row.result = state, error, result or {}
+        row.save(update_fields={"state", "error_code", "result"})
+        return row
+
+    with request_context(actor=admin, request_id=uuid4(), source="test:platform-alerts-outcomes"):
+        reverted = operation("cancelled", error="migration_failed")
+        operation("cancelled")  # Cancelled without a failure: nothing to tell.
+        partial = operation(
+            "succeeded",
+            result={"out_of_pool": [{"node": "node-c", "code": "node_timeout"}, {"node": "node-b", "code": "x"}]},
+        )
+        operation("succeeded", result={"out_of_pool": []})
+    watch()
+    watch()
+    assert notices(alerts.OPERATION_FAILED) == [{"operation": str(reverted.pk)}]
+    assert notices(alerts.OPERATION_NODES_OUT) == [{"operation": str(partial.pk), "nodes": "node-b, node-c"}]
+
+
 def test_a_suspended_organization_is_told_to_who_operates_billing(admin):
     from skeleton.insights.collect import refresh_organization
     from skeleton.insights.models import OrganizationSnapshot

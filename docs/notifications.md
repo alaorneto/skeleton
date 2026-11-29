@@ -208,7 +208,8 @@ A plataforma monitora automaticamente condições operacionais e avisa os respon
 | `platform.jobs_dead` | Existem jobs `dead`; dispara novamente ao cruzar 1, 10, 100 e 1 000 | Administradores | Dia e faixa |
 | `platform.queue_lagging` | O job vencido mais antigo espera além de `SKELETON_PLATFORM_ALERT_QUEUE_LAG_S` (900 s); nunca dispara com a fila pausada por manutenção | Administradores | Hora |
 | `platform.update_available` | O verificador detecta versão nova do núcleo ou de apps | `updates.operate` | Par de versões |
-| `platform.operation_failed` | Uma operação de atualização terminou `failed`, `interrupted` ou `restored` nas últimas 24 h | `updates.operate` | Operação |
+| `platform.operation_failed` | Uma operação de atualização terminou `failed`, `interrupted` ou `restored`, ou voltou sozinha à versão anterior (`cancelled` com o código da falha, #999), nas últimas 24 h | `updates.operate` | Operação |
+| `platform.operation_nodes_out` | Uma atualização de cluster terminou `succeeded` com nós fora do pool (#1001), nas últimas 24 h; o corpo nomeia os nós | `updates.operate` | Operação |
 | `platform.erasure_requested` | Uma pessoa solicita a eliminação dos dados (disparado na própria requisição, sem esperar o vigia) | Administradores | Pedido |
 | `platform.organization_suspended` | O resumo de gestão da organização (`OrganizationSnapshot`) está `suspended` por cobrança | `billing.operate` | Organização e dia |
 | `platform.billing_payment_refunded` | Um pagamento de fatura recebe estorno (parcial ou integral) ou chargeback | `billing.operate` | Pagamento e tipo (`partial` ou `full`) |

@@ -85,6 +85,10 @@ def test_the_third_of_three_migrations_failing_leaves_nothing_applied(skeleton_d
                 migrations.RunSQL(
                     "DO $$ BEGIN IF current_setting('skeleton.system', true) = 'on' THEN"
                     " RAISE EXCEPTION 'skeleton.system leaked'; END IF; END $$;"
+                    # The run holds the migration lock a new primary of a cluster checks (#1001).
+                    "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory'"
+                    " AND pid = pg_backend_pid() AND classid = 1936416621 AND objid = 1768387169) THEN"
+                    " RAISE EXCEPTION 'no migration lock'; END IF; END $$;"
                     "ALTER TABLE test_atomic_child ADD COLUMN extra int;"
                 )
             ],
