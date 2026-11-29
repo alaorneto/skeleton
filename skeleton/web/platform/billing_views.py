@@ -311,7 +311,9 @@ def _describe_invoice_action(request, sysid, action):
         return None
     organization = _organization(sysid)
     invoices = operations.account_snapshot(request.user, organization.pk).get("invoices") or ()
-    invoice = next((row for row in invoices if str(row.pk) == request.GET.get("invoice", "")), None)
+    # The invoice of the link (GET), or the one the confirmation sends back (POST).
+    chosen = request.GET.get("invoice") or request.POST.get("invoice", "")
+    invoice = next((row for row in invoices if str(row.pk) == chosen), None)
     if invoice is None:
         raise Http404
     void = action == "void"
