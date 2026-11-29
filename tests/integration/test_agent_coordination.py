@@ -48,7 +48,6 @@ def make(tmp_path):
         settings = ClusterSettings(
             node_id=node_id,
             role=role,
-            cluster_url=f"https://{node_id}.cluster.test:9443",
             preferred=preferred,
             database_url=url or OWNER,
         )

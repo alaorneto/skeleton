@@ -26,7 +26,6 @@ def coordinator(node_id, tmp_path):
     settings = ClusterSettings(
         node_id=node_id,
         role="candidate",
-        cluster_url=f"https://{node_id}.cluster.test:9443",
         preferred=True,
         database_url=OWNER,
     )

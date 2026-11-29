@@ -517,11 +517,9 @@ def serve(service: "DeploymentService") -> int:
             daemon=True,
             name="deployment-update-check",
         ).start()
-    channel: Any = None
     coordinator = getattr(service, "coordinator", None)
     if coordinator is not None:
         from .bus import Bus, run_requests
-        from .cluster_channel import ClusterChannel
 
         service.bus = Bus(coordinator, max_upload_bytes=service.config.get("max_upload_bytes", 128 * 1024 * 1024))
         threading.Thread(
@@ -530,15 +528,10 @@ def serve(service: "DeploymentService") -> int:
         threading.Thread(
             target=run_requests, args=(service, tickets, service.bus, stop_checks), daemon=True, name="deployment-bus"
         ).start()
-        channel = ClusterChannel(service, tickets)
-        channel.start()  # The channel between agents (#680), on the private address of cluster.listen.
-        service.channel = channel
     try:
         server.serve_forever()
     finally:
         stop_checks.set()
-        if channel is not None:
-            channel.stop()
         server.server_close()
         if status_server:
             status_server.shutdown()

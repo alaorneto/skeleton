@@ -14,13 +14,12 @@
 # SKELETON_INSTANCE_ENV_FILE names a private file made by `manage.py instance export-env` (database,
 # cache with SKELETON_CACHE_KEY_PREFIX, email, keys, files in S3 or a declared shared volume).
 #
-# Required: SKELETON_INSTANCE_ENV_FILE, SKELETON_NODE_ID, SKELETON_CLUSTER_URL (https://<this node's
-# private address>:9443), SKELETON_CLUSTER_DIR (ca.crt, node.crt, node.key and the channel secret of
-# `cluster keygen`), SKELETON_RUNTIME_DATABASE_URL; on a candidate SKELETON_MIGRATION_DATABASE_URL, on
-# a follower (SKELETON_AGENT_ROLE=follower) SKELETON_COORDINATION_DATABASE_URL instead. Use
-# sslmode=verify-full in the URLs to the data server. Optional: SKELETON_AGENT_ROLE (candidate),
-# SKELETON_CLUSTER_PREFERRED, SKELETON_CLUSTER_BIND/PORT (where the channel is published),
-# SKELETON_WEB_BIND/PORT, SKELETON_WEB_WORKERS/THREADS, SKELETON_FILES_SOURCE (a host path of the shared
+# Required: SKELETON_INSTANCE_ENV_FILE, SKELETON_NODE_ID, SKELETON_RUNTIME_DATABASE_URL; on a candidate
+# SKELETON_MIGRATION_DATABASE_URL, on a follower (SKELETON_AGENT_ROLE=follower)
+# SKELETON_COORDINATION_DATABASE_URL instead. The agents talk through the bus in PostgreSQL (#933, #938):
+# no certificate, secret or port between the nodes. Use sslmode=verify-full in the URLs to the data
+# server, and a direct connection (not a transaction pooler) for the agent's URLs. Optional:
+# SKELETON_AGENT_ROLE (candidate), SKELETON_CLUSTER_PREFERRED, SKELETON_WEB_BIND/PORT, SKELETON_WEB_WORKERS/THREADS, SKELETON_FILES_SOURCE (a host path of the shared
 # files volume), SKELETON_AGENT_STATE_SOURCE (a host path shared by the candidates), SKELETON_CORE_VERSION,
 # SKELETON_AGENT_RELEASE_FILE and, for a fork, SKELETON_AGENT_SOURCE/PUBLISHER/PUBLISHER_KEY.
 #
@@ -99,8 +98,6 @@ services:
       SKELETON_NODE_ID: ${SKELETON_NODE_ID:?Define the name of this node}
       SKELETON_AGENT_ROLE: ${SKELETON_AGENT_ROLE:-candidate}
       SKELETON_CLUSTER_PREFERRED: ${SKELETON_CLUSTER_PREFERRED:-false}
-      SKELETON_CLUSTER_URL: ${SKELETON_CLUSTER_URL:?Define the private address of this node's channel}
-      SKELETON_CLUSTER_DIR: /run/cluster
       SKELETON_PUBLIC_HOST: ${SKELETON_PUBLIC_HOST:-localhost}
       SKELETON_HEALTH_URL: http://web:8000
       SKELETON_CORE_VERSION: ${SKELETON_CORE_VERSION:-}
@@ -108,8 +105,6 @@ services:
       SKELETON_AGENT_SOURCE: ${SKELETON_AGENT_SOURCE:-alaorneto/skeleton}
       SKELETON_AGENT_PUBLISHER: ${SKELETON_AGENT_PUBLISHER:-skeleton}
       SKELETON_AGENT_PUBLISHER_KEY: ${SKELETON_AGENT_PUBLISHER_KEY:-/opt/agent/publishers/skeleton.pub.pem}
-    # The channel between agents (#680), on the private network of the nodes only.
-    ports: ["${SKELETON_CLUSTER_BIND:-127.0.0.1}:${SKELETON_CLUSTER_PORT:-9443}:9443"]
     extra_hosts: ["host.docker.internal:host-gateway"]
     volumes:
       - agent_private:/agent/private
@@ -121,7 +116,6 @@ services:
       - releases:/releases
       - control:/control
       - control_state:/control-state:ro
-      - ${SKELETON_CLUSTER_DIR:?Define the directory of the channel certificates and secret}:/run/cluster:ro
     healthcheck:
       # Healthy once the first installation is done and the control socket is served.
       test: ["CMD", "python", "-c", "import os, stat, sys; sys.exit(not stat.S_ISSOCK(os.stat('/control/agent.sock').st_mode))"]

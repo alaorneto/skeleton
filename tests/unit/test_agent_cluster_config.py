@@ -13,18 +13,19 @@ pytestmark = pytest.mark.posix
 AGENT_DSN = "postgres://skeleton_agent:z@127.0.0.1:5432/app"
 
 
+# The keys of the channel between agents that earlier versions wrote (#680), gone with #938.
+LEGACY = {
+    "cluster_url": "https://node-a.internal:9443",
+    "listen": "10.0.1.5:9443",
+    "tls_cert": "/agent/cluster/node.crt",
+    "tls_key": "/agent/cluster/node.key",
+    "tls_ca": "/agent/cluster/ca.crt",
+    "secret_file": "/agent/cluster/secret",
+}
+
+
 def candidate(**extra):
-    return {
-        "node_id": "node-a",
-        "role": "candidate",
-        "cluster_url": "https://node-a.internal:9443",
-        "listen": "10.0.1.5:9443",
-        "tls_cert": "/agent/cluster/node.crt",
-        "tls_key": "/agent/cluster/node.key",
-        "tls_ca": "/agent/cluster/ca.crt",
-        "secret_file": "/agent/cluster/secret",
-        **extra,
-    }
+    return {"node_id": "node-a", "role": "candidate", **extra}
 
 
 def refused(code, values):
@@ -39,12 +40,17 @@ def test_cluster_shapes_are_validated():
     refused("invalid_cluster_config", {"cluster": "node-a"})
     refused("invalid_cluster_node_id", {"cluster": candidate(node_id="Node A")})
     refused("invalid_cluster_role", {"cluster": candidate(role="leader")})
-    refused("invalid_cluster_url", {"cluster": candidate(cluster_url="http://node-a:9443")})
     refused("invalid_cluster_config", {"cluster": candidate(preferred="yes")})
     refused("missing_coordination_credentials", {"cluster": candidate(role="follower")})
-    refused("invalid_cluster_channel", {"cluster": candidate(listen="0.0.0.0")})
-    refused("invalid_cluster_channel", {"cluster": candidate(tls_ca="ca.crt")})
-    refused("invalid_cluster_channel", {"cluster": candidate(cluster_url="")})
+
+
+def test_the_keys_of_the_old_channel_are_ignored_with_a_warning(capsys):
+    values = {"cluster": candidate(**{**LEGACY, "listen": "0.0.0.0", "cluster_url": "http://anything"})}
+    validate_cluster(values)  # Never refused: an agent.json of an earlier version still loads (#938).
+    assert values["cluster"] == candidate()
+    warned = capsys.readouterr().err
+    for key in LEGACY:
+        assert f'"key": "cluster.{key}"' in warned
 
 
 def test_a_candidate_coordinates_with_the_owner(tmp_path):

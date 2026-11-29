@@ -86,8 +86,6 @@ def build_parser() -> argparse.ArgumentParser:
     forget = cluster_actions.add_parser("forget", help="Remove a node that left the cluster (never the primary)")
     forget.add_argument("node_id")
     cluster_actions.add_parser("restart", help="Restart every node with the same release, one at a time (#682)")
-    keygen = cluster_actions.add_parser("keygen", help="Write a new secret of the channel between agents (0600)")
-    keygen.add_argument("--output", required=True)
     prune = commands.add_parser(
         "prune", help="Offline: list, and with --apply remove, releases, plans, images and backups no operation needs"
     )
@@ -174,12 +172,9 @@ def control_services(config: Config, options: argparse.Namespace) -> JSON:
 
 def cluster_command(config: Config, options: argparse.Namespace) -> JSON:
     """``cluster status|handover|forget``: straight to the coordination state, without the daemon."""
-    from .cluster_channel import write_secret
     from .coordination import coordinator_for
     from .storage import AgentError, Store
 
-    if options.cluster_action == "keygen":
-        return write_secret(options.output)
     if options.cluster_action == "restart":  # Through the daemon, which holds the primary's lock.
         from skeleton.system.deployment_client import AgentClient
 

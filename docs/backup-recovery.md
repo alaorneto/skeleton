@@ -88,8 +88,6 @@ Mantenha todos os segredos abaixo no cofre, identificados por nome, ambiente e d
 | `IDP_OIDC_PRIVATE_KEY` / `IDP_OIDC_PRIVATE_KEYS` (ou arquivos `_FILE`) | Ambiente ou arquivo privado | Ambos, com clientes nativos | Tokens emitidos a clientes nativos perdem validade | Gere nova chave; clientes autenticam novamente |
 | Chave privada VAPID (`WEBPUSH_VAPID_PRIVATE_KEY_FILE`) | Arquivo privado | Com web push | Inscrições de push existentes invalidam | Gere nova chave; cada pessoa reativa as notificações |
 | `SKELETON_METRICS_TOKEN`, `SKELETON_SENTRY_DSN` | Configuração da instância | Opcionais | Métricas e relato de erros param | Defina novos valores |
-| Segredo do canal do cluster (`cluster keygen`) | Arquivo `secret` de cada nó | Produção | Nós deixam de se comunicar | Execute `cluster keygen` e distribua o novo arquivo a todos os nós |
-| Chave da CA privada do cluster (`ca.key`) | Fora dos nós, no cofre | Produção | Impossível emitir certificados para novos nós | Crie nova CA e reemita os certificados de todos os nós |
 | Chave TLS do servidor de dados (`server.key` em `DATA_TLS_DIR`) | Servidor de dados | Produção | PostgreSQL e PgBouncer falham ao subir com TLS | Emita novo certificado; nos nós com `sslmode=verify-full`, atualize a CA |
 | Token do GitHub de fonte privada (`github.token_file` no `agent.json`) | Arquivo privado do agente | Com fonte privada | O agente deixa de consultar a fonte | Gere novo token no GitHub |
 | Chave pública de publicador próprio (`SKELETON_AGENT_PUBLISHER_KEY`) | Imagem ou arquivo montado | Fork com publicador próprio | O agente recusa pacotes do fork | Não é segredo, mas guarde-a: sem ela nenhum pacote do fork pode ser instalado |

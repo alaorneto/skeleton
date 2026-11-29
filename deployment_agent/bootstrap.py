@@ -103,22 +103,18 @@ def _instance_lines(environ: Mapping[str, str]) -> str:
 
 
 def _cluster_values(environ: Mapping[str, str], private: Path, control: Path) -> tuple[JSON | None, dict[str, str]]:
-    """The ``cluster`` key of agent.json (#678, #680) from the container variables; None on one node."""
+    """The ``cluster`` key of agent.json (#678) from the container variables; None on one node.
+
+    The agents talk through the bus in PostgreSQL (#933, #938): no address, certificate or secret.
+    """
     node_id = environ.get("SKELETON_NODE_ID", "")
     if not node_id:
         return None, {}
     role = environ.get("SKELETON_AGENT_ROLE") or "candidate"
-    directory = Path(environ.get("SKELETON_CLUSTER_DIR", "/run/cluster"))
     cluster: JSON = {
         "node_id": node_id,
         "role": role,
-        "cluster_url": _required(environ, "SKELETON_CLUSTER_URL"),
-        "listen": environ.get("SKELETON_CLUSTER_LISTEN") or "0.0.0.0:9443",  # noqa: S104 - the private channel
         "preferred": (environ.get("SKELETON_CLUSTER_PREFERRED") or "").lower() in ("1", "true", "yes", "on"),
-        "tls_cert": str(directory / "node.crt"),
-        "tls_key": str(directory / "node.key"),
-        "tls_ca": str(directory / "ca.crt"),
-        "secret_file": str(directory / "secret"),
     }
     files = {}
     if role == "follower":

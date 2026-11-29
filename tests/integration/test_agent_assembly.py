@@ -80,7 +80,7 @@ def cluster(tmp_path):
     made = []
 
     def coordinator(node_id, role, url):
-        settings = ClusterSettings(node_id=node_id, role=role, cluster_url="", preferred=True, database_url=url)
+        settings = ClusterSettings(node_id=node_id, role=role, preferred=True, database_url=url)
         made.append(Coordinator(settings, storage_root=tmp_path / "shared"))
         return made[-1]
 

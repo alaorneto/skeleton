@@ -29,14 +29,15 @@ and ``psycopg``: no Django here.
 
 from __future__ import annotations
 
+import json
 import re
+import sys
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 from .storage import AgentError
 from .types import JSON
@@ -47,6 +48,8 @@ LOCK_KEY = 0x736B5F6465706C79  # "sk_deply"
 SCHEMA_VERSION = 4
 NODE_ID = re.compile(r"[a-z0-9-]{1,40}")
 ROLES = ("candidate", "follower")
+# Keys of the channel between agents (#680), written by earlier versions of bootstrap.py (#938).
+LEGACY_CLUSTER_KEYS = ("cluster_url", "listen", "tls_cert", "tls_key", "tls_ca", "secret_file")
 RENEW_S = 10.0
 RETRY_S = 15.0
 FIRST_WAIT_S = 60.0
@@ -132,7 +135,6 @@ DDL = (
 class ClusterSettings:
     node_id: str
     role: str
-    cluster_url: str
     preferred: bool
     database_url: str
 
@@ -152,14 +154,15 @@ def validate_cluster(values: JSON) -> None:
         raise AgentError("invalid_cluster_node_id")
     if cluster.get("role") not in ROLES:
         raise AgentError("invalid_cluster_role")
-    url = cluster.get("cluster_url", "")
-    if not isinstance(url, str) or (url and (urlsplit(url).scheme != "https" or not urlsplit(url).hostname)):
-        raise AgentError("invalid_cluster_url")
     if not isinstance(cluster.get("preferred", False), bool):
         raise AgentError("invalid_cluster_config")
-    from .cluster_channel import validate_channel
-
-    validate_channel(cluster)
+    for key in LEGACY_CLUSTER_KEYS:
+        if key in cluster:
+            # The channel between agents is gone (#938): ignored with a warning, never refused.
+            del cluster[key]
+            print(
+                json.dumps({"event": "legacy_config_key_ignored", "key": f"cluster.{key}"}), file=sys.stderr, flush=True
+            )
     if cluster["role"] == "follower":
         path = cluster.get("coordination_env_file")
         if not isinstance(path, str) or not Path(path).is_absolute():
@@ -182,7 +185,6 @@ def settings_for(config: Any) -> ClusterSettings | None:
     return ClusterSettings(
         node_id=cluster["node_id"],
         role=cluster["role"],
-        cluster_url=cluster.get("cluster_url", ""),
         preferred=bool(cluster.get("preferred", False)),
         database_url=url,
     )
@@ -352,11 +354,12 @@ class Coordinator:
         code, target = problem if problem is not None and PROBLEM.fullmatch(problem[0]) else ("", "")
         with self._lock:
             self._execute(
-                "INSERT INTO skeleton_deploy.node (node_id, role, cluster_url, release, generation, phase, operation_id,"
+                # cluster_url stays in the table with its default, unused since the channel left (#938).
+                "INSERT INTO skeleton_deploy.node (node_id, role, release, generation, phase, operation_id,"
                 " phase_epoch, agent_version, services, problem, problem_target)"
-                " VALUES (%s, %s, %s, %s, %s, COALESCE(%s, ''), COALESCE(%s, ''), %s, %s, COALESCE(%s::jsonb, '{}'),"
+                " VALUES (%s, %s, %s, %s, COALESCE(%s, ''), COALESCE(%s, ''), %s, %s, COALESCE(%s::jsonb, '{}'),"
                 " %s, %s)"
-                " ON CONFLICT (node_id) DO UPDATE SET role = excluded.role, cluster_url = excluded.cluster_url,"
+                " ON CONFLICT (node_id) DO UPDATE SET role = excluded.role, cluster_url = '',"
                 " release = excluded.release, generation = excluded.generation,"
                 " phase = COALESCE(%s, skeleton_deploy.node.phase),"
                 " operation_id = COALESCE(%s, skeleton_deploy.node.operation_id),"
@@ -367,7 +370,6 @@ class Coordinator:
                 (
                     self.settings.node_id,
                     self.settings.role,
-                    self.settings.cluster_url,
                     release,
                     generation,
                     phase,
@@ -577,16 +579,15 @@ class Coordinator:
 
     def primary(self) -> JSON | None:
         row = self.query_one(
-            'SELECT node_id, epoch, cluster_url, handover_to, extract(epoch FROM now() - renewed_at) FROM skeleton_deploy."primary"'
+            'SELECT node_id, epoch, handover_to, extract(epoch FROM now() - renewed_at) FROM skeleton_deploy."primary"'
             " WHERE id = 1"
         )
         if row is None:
             return None
-        node_id, epoch, url, handover_to, age = row
+        node_id, epoch, handover_to, age = row
         return {
             "node_id": node_id,
             "epoch": int(epoch),
-            "cluster_url": url,
             "handover_to": handover_to,
             "renewed_age_s": float(age),
         }
@@ -609,14 +610,14 @@ class Coordinator:
                 with connection.transaction():
                     row = connection.execute(
                         'UPDATE skeleton_deploy."primary" SET node_id = %s, epoch = epoch + 1, acquired_at = now(),'
-                        " renewed_at = now(), cluster_url = %s, handover_to = NULL WHERE id = 1 RETURNING epoch",
-                        (self.settings.node_id, self.settings.cluster_url),
+                        " renewed_at = now(), cluster_url = '', handover_to = NULL WHERE id = 1 RETURNING epoch",
+                        (self.settings.node_id,),
                     ).fetchone()
                     if row is None:
                         row = connection.execute(
-                            'INSERT INTO skeleton_deploy."primary" (id, node_id, epoch, acquired_at, renewed_at, cluster_url)'
-                            " VALUES (1, %s, 1, now(), now(), %s) RETURNING epoch",
-                            (self.settings.node_id, self.settings.cluster_url),
+                            'INSERT INTO skeleton_deploy."primary" (id, node_id, epoch, acquired_at, renewed_at)'
+                            " VALUES (1, %s, 1, now(), now()) RETURNING epoch",
+                            (self.settings.node_id,),
                         ).fetchone()
             except Exception:
                 connection.close()
@@ -703,7 +704,7 @@ class Coordinator:
 
     def nodes(self) -> list[JSON]:
         rows = self.query_all(
-            "SELECT node_id, role, cluster_url, release, generation, phase, phase_epoch, agent_version,"
+            "SELECT node_id, role, release, generation, phase, phase_epoch, agent_version,"
             " extract(epoch FROM now() - heartbeat_at), extract(epoch FROM now() - registered_at), services,"
             " problem, problem_target FROM skeleton_deploy.node ORDER BY node_id"
         )
@@ -711,7 +712,6 @@ class Coordinator:
             {
                 "node_id": node_id,
                 "role": role,
-                "cluster_url": url,
                 "release": Path(release).name if release else "",
                 "generation": generation,
                 "phase": phase,
@@ -727,7 +727,6 @@ class Coordinator:
             for (
                 node_id,
                 role,
-                url,
                 release,
                 generation,
                 phase,
@@ -749,7 +748,7 @@ class Coordinator:
                 "role": self.settings.role,
                 "is_primary": self.is_primary,
                 "primary": self.primary(),
-                "nodes": [{key: value for key, value in node.items() if key != "cluster_url"} for node in self.nodes()],
+                "nodes": self.nodes(),
                 "problem": self.problem,
                 "agent_target": self.agent_target(),
             }

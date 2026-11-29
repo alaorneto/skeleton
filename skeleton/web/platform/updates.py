@@ -434,7 +434,7 @@ ERROR_TEXT = {
         "O site continua no ar."
     ),
     "primary_unreachable": gettext_lazy(
-        "O agente primário não respondeu pelo canal entre agentes. Confira a rede privada entre os nós."
+        "O agente primário não respondeu a tempo pelo banco de dados. Confira se ele está no ar e conectado ao PostgreSQL."
     ),
     "not_primary": gettext_lazy("Este agente deixou de ser o primário; tente de novo em alguns segundos."),
     "cluster_busy": gettext_lazy("Há uma operação em curso no cluster; espere ela terminar."),
