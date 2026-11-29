@@ -94,7 +94,6 @@ def _rows(cluster: bool, form=None):
                 "control": _control(spec, options),
                 "options": options,
                 "checked": str(item.value or "").strip().lower() in TRUE_TEXT,
-                "many": len(options) > 15,
                 "secret": spec.secret,
                 "origin": item.origin,
                 "value": shown,

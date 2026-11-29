@@ -1,7 +1,8 @@
 """Form controls of the interface (#944), public to apps (``skeleton.system.import_boundary``).
 
-Every control is a plain HTML control first: radio cards are radios, the search box filters a
-native ``<select>``, the reveal button only flips ``type=password``, and conditional fields are
+Every control is a plain HTML control first: radio cards are radios, every ``<select>`` becomes a
+field one types in to filter its options (#996) while the select stays the control sent, the
+reveal button only flips ``type=password``, and conditional fields are
 always submitted and validated by the server. ``site.js`` adds the behaviour progressively, and
 the page works the same without JavaScript (docs/ui-design.md, "Formulários").
 """
@@ -94,16 +95,15 @@ class SecretInput(forms.PasswordInput):
 
 
 def _searchable(attrs: dict[str, Any] | None) -> dict[str, Any]:
-    return {
-        "data-combobox": "",
-        "data-combobox-label": _("Filtrar as opções"),
-        "data-combobox-empty": _("Nenhuma opção encontrada."),
-        **(attrs or {}),
-    }
+    return {"data-combobox": "", **(attrs or {})}
 
 
 class SearchSelect(forms.Select):
-    """A ``select`` with many options (#953): ``site.js`` adds a box that filters them as one types."""
+    """A ``select`` marked as a long list (#953).
+
+    Every ``select`` is searchable in the field itself (#996), so this widget only marks the list as
+    long: ``form_layout`` gives the field the room left on its row. Any ``forms.Select`` is enough.
+    """
 
     def __init__(self, attrs: dict[str, Any] | None = None, choices: Iterable[Any] = ()) -> None:
         super().__init__(_searchable(attrs), choices)

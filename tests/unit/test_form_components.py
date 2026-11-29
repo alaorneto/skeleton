@@ -4,7 +4,7 @@ import re
 
 import pytest
 from django import forms
-from django.template.loader import render_to_string
+from django.template.loader import get_template, render_to_string
 from django.utils import translation
 
 from skeleton.common import money
@@ -162,6 +162,8 @@ def test_secret_input_autocomplete_by_purpose_and_never_rendered_back():
 def test_search_select_and_show_when_are_plain_attributes():
     html = SearchSelect(choices=[("a", "A")]).render("zone", "a")
     assert "data-combobox" in html and re.search(r"<select [^>]*name=\"zone\"", html)
+    # The texts of the searchable field come once from the script tag, not from each select (#996).
+    assert "data-combobox-label" not in html and "data-combobox-empty" not in html
     field = show_when(forms.CharField(), "backend", "s3", "gcs")
     assert field.widget.attrs["data-show-when"] == "backend=s3|gcs"
     with pytest.raises(ValueError):
@@ -337,3 +339,12 @@ def test_a_conditional_section_reads_only_when_it_applies():
 
 def test_reading_without_a_form_renders_nothing():
     assert read(None).strip() == ""
+
+
+@pytest.mark.parametrize("template", ["skeleton/web/base.html", "skeleton/setup/base.html"])
+def test_site_script_carries_the_texts_of_the_lists_of_choices(template):
+    # Every select becomes a searchable field in site.js (#996); its texts are translated here.
+    source = get_template(template).template.source
+    tag = re.search(r"<script src=\"\{% static 'skeleton/web/site.js' %\}\"[^>]*>", source).group(0)
+    for name in ("empty", "count", "count-one", "remove", "placeholder"):
+        assert re.search(rf'data-combobox-{name}="\{{% translate "[^"]+" %\}}"', tag), name

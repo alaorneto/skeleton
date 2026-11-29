@@ -4,6 +4,16 @@ Registro do que rodou em cada rodada, com os comandos da época. As rodadas ante
 
 As rodadas anteriores à primeira release publicada (`v0.1.0`, #569) citam números de versão do desenvolvimento ("core/agente 0.3.0", "0.4.0", "0.5.0"), que nunca foram publicados e não correspondem às releases de mesmo número: são marcos internos daquela época, conservados como foram registrados. As versões publicadas e o que cada uma trouxe estão no [CHANGELOG](../CHANGELOG.md).
 
+## Busca no próprio campo de toda lista de escolha (#996) e descrição de Notificações (#997)
+
+Rodada de 2026-11-29, Windows, PostgreSQL de `tools/dev_postgres.py` com a role runtime.
+
+- **#997:** novo `test_every_settings_item_says_what_it_is_for` falha sem a descrição (`['notifications:organization-settings']`) e passa com ela.
+- **#996:** `test_search_select_and_show_when_are_plain_attributes` confere que o `SearchSelect` não traz mais `data-combobox-label`/`-empty`, e o novo `test_site_script_carries_the_texts_of_the_lists_of_choices` (shell e setup) confere os cinco textos traduzidos na tag do `site.js`. A suíte não roda JavaScript.
+- `SKELETON_ENABLE_EXAMPLE_APP=true SKELETON_TEST_REQUIRE_EXAMPLE_APP=1 pytest tests/unit tests/integration/test_flow_task_page.py tests/accounts/test_account_forms.py tests/integration/test_i18n_coverage.py -n 8` → 2398 passed, 199 skipped; `SKELETON_BUNDLED_APPS=calendar,ledger pytest tests/contrib/calendar/test_calendar_pages.py tests/contrib/ledger/test_ledger_pages.py -n 8` → 37 passed. `ruff check` e `ruff format --check` limpos; `npm run check` confere o `site.css`.
+- Navegador, página de teste com o `site.css` e o `site.js` reais: fuso com 600 opções ("sao pa" acha `America/Sao_Paulo`, Enter escolhe), pessoa obrigatória com erro do servidor ("silva joao" acha "João Silva"; o link do resumo foca o campo visível; Esc e Tab sem escolher voltam à escolha; envio vazio bloqueado com a mensagem do navegador no campo visível), conta com `optgroup`, escolha múltipla (chips "Remover …", Backspace tira a última), `show_when` controlado por um `select` (campo aparece e ganha `required`), campo desabilitado, lista dentro de `.table-scroll` sem corte, digitar num campo com escolha substitui o texto, filtrar não marca `data-warn-unsaved` e escolher marca; claro, escuro e 375 px; sem o script, os nove `select` aparecem nativos.
+- Navegador, `runserver` sobre um banco migrado e `bootstrap_skeleton`: fuso do perfil escolhido digitando e gravado (volta após recarregar); "Fuso horário padrão" da organização e o filtro "Origem" da configuração da instância como um campo só; cartão "Notificações" do hub com a descrição. Não exercitado: o campo "Pessoa" da reatribuição de tarefa de fluxo (o mesmo `select`, sem fluxo no banco do smoke).
+
 ## Sinais de atenção, processamento e confirmação por MFA (epic #819: #815, #816, #817, #818)
 
 - **#815:** `test_inbox_pages` ganhou o subteste do ponto de atenção (link "Plataforma" do cabeçalho e "Notificações" do menu com `attention-dot` e o texto "há avisos não lidos", sem `counter` nem número; depois de marcar todas como lidas, sem ponto) e `test_platform_banner_for_release_operators` o do ponto em "Versões e atualizações" com atualização disponível; `test_overview_says_up_to_date` confere que não há ponto sem atualização.

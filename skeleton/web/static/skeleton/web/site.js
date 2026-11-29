@@ -64,7 +64,7 @@ for (const navigation of document.querySelectorAll("[data-tabs]")) {
     if (target) {
       reveal(target);
       event.preventDefault();
-      target.focus();
+      (comboboxes.get(target) || target).focus();
       target.scrollIntoView({block: "center"});
     }
   });
@@ -105,7 +105,7 @@ window.addEventListener("message", event => {
   if (checkbox) { checkbox.checked = true; checkbox.dispatchEvent(new Event("change", {bubbles: true})); }
   input.value = message.sysid;
   input.dispatchEvent(new Event("change", {bubbles: true}));
-  input.focus();
+  (comboboxes.get(input) || input).focus();
   picker.popup.close();
   picker = null;
 });
@@ -310,61 +310,391 @@ for (const input of document.querySelectorAll("input[type=password][data-reveal]
   wrapper.append(button);
 }
 
-// Long lists (#953): a box above a select[data-combobox] filters its options as one types. The
-// select stays the real control (keyboard, submission, validation); Enter goes to the list.
-const fold = text => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-for (const select of document.querySelectorAll("select[data-combobox]")) {
-  const filter = document.createElement("input");
-  filter.type = "search";
-  filter.className = "combobox-filter";
-  filter.autocomplete = "off";
-  const prompt = select.dataset.comboboxLabel || "Filtrar as opções";
-  const label = select.id ? document.querySelector("label[for='" + CSS.escape(select.id) + "']") : null;
-  const name = label ? label.textContent.replace(/\s*\(opcional\)\s*$/, "").trim() : "";
-  filter.setAttribute("aria-label", name ? prompt + ": " + name : prompt);
-  filter.placeholder = prompt;
-  if (select.id) filter.setAttribute("aria-controls", select.id);
+// Lists of choices (#996): every select becomes one field where one types to filter and picks from
+// the list right under it (WAI-ARIA combobox with list autocomplete). The select stays the real
+// control: it keeps its name, value, required and disabled, is what the form sends and what other
+// scripts read and listen to (change), and is shown as it is without JavaScript. The texts come
+// from the server on this script's own tag (data-combobox-*).
+const uiTexts = (document.currentScript && document.currentScript.dataset) || {};
+const uiText = (key, fallback, values = {}) =>
+  (uiTexts[key] || fallback).replace(/\{(\w+)\}/g, (match, name) => (name in values ? String(values[name]) : match));
+// Case, accents and separators do not count: "sao paulo" finds America/Sao_Paulo, and every word
+// typed must appear, in any order ("silva joao" finds João Silva).
+const fold = value => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+  .replace(/[_/.,;:()\-]+/g, " ").replace(/\s+/g, " ").trim();
+const comboboxes = new WeakMap();
+let comboboxSerial = 0;
+const enhanceSelect = select => {
+  if (comboboxes.has(select)) return;
+  comboboxSerial += 1;
+  const base = "combobox-" + comboboxSerial;
+  const multiple = select.multiple;
+  const wrapper = document.createElement("div");
+  wrapper.className = multiple ? "combobox combobox-multiple" : "combobox";
+  const input = document.createElement("input");
+  input.type = "text";
+  input.id = select.id ? select.id + "_combobox" : base + "-input";
+  input.className = "combobox-input";
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  input.setAttribute("autocapitalize", "none");
+  input.setAttribute("role", "combobox");
+  input.setAttribute("aria-autocomplete", "list");
+  input.setAttribute("aria-expanded", "false");
+  const popup = document.createElement("div");
+  popup.className = "combobox-popup";
+  popup.hidden = true;
+  const list = document.createElement("ul");
+  list.id = base + "-list";
+  list.className = "combobox-list";
+  list.setAttribute("role", "listbox");
+  if (multiple) list.setAttribute("aria-multiselectable", "true");
+  const empty = document.createElement("p");
+  empty.className = "combobox-empty";
+  empty.textContent = uiText("comboboxEmpty", "Nenhuma opção encontrada.");
+  empty.hidden = true;
+  popup.append(list, empty);
+  input.setAttribute("aria-controls", list.id);
   const status = document.createElement("span");
-  status.className = "combobox-status";
+  status.className = "sr-only";
   status.setAttribute("aria-live", "polite");
-  status.id = (select.id || select.name) + "_filter_status";
-  filter.setAttribute("aria-describedby", status.id);
-  select.before(filter);
-  select.after(status);
-  const options = [...select.options];
-  const apply = () => {
-    const query = fold(filter.value.trim());
-    let shown = 0;
-    let first = null;
-    for (const option of options) {
-      const match = !query || option.value === "" || fold(option.textContent).includes(query);
-      option.hidden = !match;
-      option.disabled = !match && !option.selected;
-      if (match && option.value !== "") {
-        shown += 1;
-        first = first || option;
-      }
+  const chips = multiple ? document.createElement("ul") : null;
+  if (chips) chips.className = "combobox-chips";
+
+  // The field's label and the server's error state move to the visible field.
+  const label = select.id ? document.querySelector("label[for='" + CSS.escape(select.id) + "']") : null;
+  if (label) label.htmlFor = input.id;
+  for (const name of ["aria-label", "aria-labelledby", "aria-describedby", "aria-invalid"]) {
+    if (select.hasAttribute(name)) input.setAttribute(name, select.getAttribute(name));
+  }
+
+  const entries = [];
+  const byItem = new Map();
+  const addOption = (option, group) => {
+    if (multiple && option.value === "") return;
+    const item = document.createElement("li");
+    item.id = base + "-" + entries.length;
+    item.className = "combobox-option";
+    item.setAttribute("role", "option");
+    item.textContent = option.label;
+    const entry = {option, item, group, key: fold(option.label)};
+    entries.push(entry);
+    byItem.set(item, entry);
+    list.append(item);
+  };
+  for (const child of select.children) {
+    if (child.tagName === "OPTGROUP") {
+      const heading = document.createElement("li");
+      heading.className = "combobox-group";
+      heading.setAttribute("role", "presentation");
+      heading.textContent = child.label;
+      list.append(heading);
+      for (const option of child.children) if (option.tagName === "OPTION") addOption(option, heading);
+    } else if (child.tagName === "OPTION") {
+      addOption(child, null);
     }
-    status.textContent = query && !shown ? (select.dataset.comboboxEmpty || "Nenhuma opção encontrada.") : "";
-    if (select.multiple || !first) return;
-    const current = select.selectedOptions[0];
-    if (!current || current.hidden || current.value === "") {
-      select.value = first.value;
-      select.dispatchEvent(new Event("change", {bubbles: true}));
+  }
+  const headings = [...list.querySelectorAll(".combobox-group")];
+
+  let active = null;
+  let typed = false;
+  const isOpen = () => !popup.hidden;
+  const choosable = entry => !entry.option.disabled;
+  const shown = () => entries.filter(entry => !entry.item.hidden && choosable(entry));
+  const reveal = item => {
+    const top = item.offsetTop;
+    const bottom = top + item.offsetHeight;
+    if (top < popup.scrollTop) popup.scrollTop = top;
+    else if (bottom > popup.scrollTop + popup.clientHeight) popup.scrollTop = bottom - popup.clientHeight;
+  };
+  const setActive = (entry, scroll = true) => {
+    if (active) delete active.item.dataset.active;
+    active = entry || null;
+    if (active) {
+      active.item.dataset.active = "";
+      input.setAttribute("aria-activedescendant", active.item.id);
+      if (scroll) reveal(active.item);
+    } else {
+      input.removeAttribute("aria-activedescendant");
     }
   };
-  filter.addEventListener("input", apply);
-  filter.addEventListener("keydown", event => {
-    if (event.key === "Enter" || event.key === "ArrowDown") {
+  const chip = entry => {
+    const item = document.createElement("li");
+    item.className = "combobox-chip";
+    const name = document.createElement("span");
+    name.textContent = entry.option.label;
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "combobox-chip-remove";
+    remove.setAttribute("aria-label", uiText("comboboxRemove", "Remover {label}", {label: entry.option.label}));
+    remove.textContent = "×";
+    remove.disabled = select.disabled || entry.option.disabled;
+    remove.addEventListener("click", () => {
+      entry.option.selected = false;
+      changed();
+      input.focus();
+    });
+    item.append(name, remove);
+    return item;
+  };
+  // Show what the select holds: its option in the field (an empty value as the placeholder), or
+  // the chips of a multiple choice.
+  const showChoice = () => {
+    typed = false;
+    input.setCustomValidity("");
+    for (const entry of entries) {
+      entry.item.setAttribute("aria-selected", String(entry.option.selected));
+      if (entry.option.disabled) entry.item.setAttribute("aria-disabled", "true");
+      else entry.item.removeAttribute("aria-disabled");
+    }
+    if (multiple) {
+      input.value = "";
+      input.placeholder = uiText("comboboxPlaceholder", "Digite para buscar");
+      chips.replaceChildren(...entries.filter(entry => entry.option.selected).map(chip));
+      return;
+    }
+    const current = select.selectedOptions[0];
+    const blank = !current || current.value === "";
+    input.value = blank ? "" : current.label;
+    input.placeholder = current && blank ? current.label : "";
+  };
+  const filter = query => {
+    const words = query ? query.split(" ") : [];
+    let count = 0;
+    for (const entry of entries) {
+      const match = words.every(word => entry.key.includes(word));
+      entry.item.hidden = !match;
+      if (match) count += 1;
+    }
+    for (const heading of headings) {
+      heading.hidden = !entries.some(entry => entry.group === heading && !entry.item.hidden);
+    }
+    list.hidden = count === 0;
+    empty.hidden = count > 0;
+    return count;
+  };
+  let announcement = 0;
+  const announce = count => {
+    clearTimeout(announcement);
+    announcement = setTimeout(() => {
+      status.textContent = count === 0
+        ? uiText("comboboxEmpty", "Nenhuma opção encontrada.")
+        : count === 1 ? uiText("comboboxCountOne", "1 opção") : uiText("comboboxCount", "{count} opções", {count});
+    }, 500);
+  };
+  // The list floats over the page (fixed), so a table or panel that scrolls never cuts it.
+  const place = () => {
+    const box = input.getBoundingClientRect();
+    const below = window.innerHeight - box.bottom - 8;
+    const above = box.top - 8;
+    const up = below < 200 && above > below;
+    popup.style.left = box.left + "px";
+    popup.style.width = box.width + "px";
+    popup.style.maxHeight = Math.max(120, Math.min(320, up ? above : below)) + "px";
+    popup.style.top = up ? "" : box.bottom + 4 + "px";
+    popup.style.bottom = up ? window.innerHeight - box.top + 4 + "px" : "";
+  };
+  const open = () => {
+    if (isOpen() || input.disabled) return;
+    popup.hidden = false;
+    input.setAttribute("aria-expanded", "true");
+    place();
+    window.addEventListener("scroll", place, true);
+    window.addEventListener("resize", place);
+  };
+  const close = () => {
+    if (!isOpen()) return;
+    popup.hidden = true;
+    input.setAttribute("aria-expanded", "false");
+    setActive(null);
+    window.removeEventListener("scroll", place, true);
+    window.removeEventListener("resize", place);
+  };
+  const showAll = () => {
+    filter("");
+    open();
+    const current = multiple ? null : entries.find(entry => entry.option.selected && choosable(entry));
+    setActive(current || shown()[0]);
+  };
+  const changed = () => {
+    select.dispatchEvent(new Event("input", {bubbles: true}));
+    select.dispatchEvent(new Event("change", {bubbles: true}));
+  };
+  const choose = entry => {
+    if (!entry || !choosable(entry)) return;
+    if (multiple) {
+      entry.option.selected = !entry.option.selected;
+      changed();
+      filter("");
+      setActive(entry, false);
+      return;
+    }
+    const before = select.value;
+    entry.option.selected = true;
+    close();
+    if (select.value !== before) changed();
+    else showChoice();
+  };
+  // Leaving the field never sends typed text: it goes back to the choice, or, when the text was
+  // erased, to the empty option if the list has one.
+  const leave = () => {
+    close();
+    if (!typed) return;
+    if (!multiple && input.value.trim() === "") {
+      const blank = entries.find(entry => entry.option.value === "" && choosable(entry));
+      if (blank && !blank.option.selected) {
+        choose(blank);
+        return;
+      }
+    }
+    showChoice();
+  };
+
+  select.addEventListener("change", showChoice);
+  if (select.form) select.form.addEventListener("reset", () => setTimeout(showChoice, 0));
+  input.addEventListener("click", () => {
+    if (!isOpen()) showAll();
+  });
+  const search = () => {
+    typed = true;
+    const count = filter(fold(input.value));
+    open();
+    setActive(shown()[0]);
+    announce(count);
+  };
+  input.addEventListener("input", search);
+  // The text of the current choice is not a search: the first key typed replaces it, and the
+  // first deletion clears it.
+  const startTyping = event => {
+    if (typed || multiple || input.value === "") return;
+    input.value = "";
+    if (event.type === "beforeinput" && event.inputType.startsWith("delete")) {
       event.preventDefault();
-      select.focus();
+      search();
+    }
+  };
+  input.addEventListener("beforeinput", event => {
+    if (event.inputType !== "insertCompositionText") startTyping(event);
+  });
+  input.addEventListener("compositionstart", startTyping);
+  input.addEventListener("keydown", event => {
+    const move = step => {
+      const items = shown();
+      if (!items.length) return;
+      const index = active ? items.indexOf(active) : -1;
+      const next = index < 0 ? (step > 0 ? 0 : items.length - 1) : Math.min(items.length - 1, Math.max(0, index + step));
+      setActive(items[next]);
+    };
+    switch (event.key) {
+      case "ArrowDown":
+        event.preventDefault();
+        if (!isOpen()) {
+          if (typed) open();
+          else showAll();
+        } else if (!event.altKey) move(1);
+        break;
+      case "ArrowUp":
+        event.preventDefault();
+        if (!isOpen()) showAll();
+        else if (event.altKey) close();
+        else move(-1);
+        break;
+      case "PageDown":
+      case "PageUp":
+        if (isOpen()) {
+          event.preventDefault();
+          move(event.key === "PageDown" ? 10 : -10);
+        }
+        break;
+      case "Enter":
+        // Enter picks the highlighted option; it only sends the form once nothing is pending.
+        if (isOpen()) {
+          event.preventDefault();
+          if (active) choose(active);
+        } else if (typed) {
+          event.preventDefault();
+          open();
+        }
+        break;
+      case "Escape":
+        if (isOpen() || typed) {
+          event.preventDefault();
+          event.stopPropagation();
+          close();
+          showChoice();
+        }
+        break;
+      case "Backspace":
+        if (multiple && input.value === "") {
+          const last = entries.filter(entry => entry.option.selected && choosable(entry)).pop();
+          if (last) {
+            event.preventDefault();
+            last.option.selected = false;
+            changed();
+          }
+        }
+        break;
+      case "Tab":
+        close();
+        break;
     }
   });
-  // A filtered-out option is only disabled while filtering: re-enable them before the form is sent.
-  if (select.form) select.form.addEventListener("submit", () => {
-    for (const option of options) option.disabled = false;
+  wrapper.addEventListener("focusout", event => {
+    if (!wrapper.contains(event.relatedTarget)) leave();
   });
-}
+  popup.addEventListener("mousedown", event => event.preventDefault());
+  list.addEventListener("click", event => {
+    const item = event.target.closest("[role=option]");
+    if (item) choose(byItem.get(item));
+  });
+  list.addEventListener("mousemove", event => {
+    const item = event.target.closest("[role=option]");
+    const entry = item && byItem.get(item);
+    if (entry && entry !== active && choosable(entry)) setActive(entry, false);
+  });
+
+  // disabled and required stay on the select (bulk edit's "change" box, show_when): follow them.
+  const sync = () => {
+    input.disabled = select.disabled;
+    if (select.required) input.setAttribute("aria-required", "true");
+    else input.removeAttribute("aria-required");
+    if (!select.required) input.setCustomValidity("");
+    if (select.disabled) close();
+    if (chips) for (const button of chips.querySelectorAll("button")) button.disabled = select.disabled;
+  };
+  new MutationObserver(sync).observe(select, {attributes: true, attributeFilter: ["disabled", "required"]});
+  // The browser checks the hidden select on submit; its message is shown on the visible field.
+  select.addEventListener("invalid", event => {
+    event.preventDefault();
+    // Only the first invalid field of the form speaks, as the browser does.
+    const form = select.form;
+    const first = form && [...form.elements].find(element => element.willValidate && !element.validity.valid);
+    input.setCustomValidity(select.validationMessage);
+    if (!form || first === select) setTimeout(() => input.reportValidity(), 0);
+  });
+
+  select.before(wrapper);
+  wrapper.append(input, popup, status);
+  if (chips) wrapper.append(chips);
+  wrapper.append(select);
+  select.hidden = true;
+  select.tabIndex = -1;
+  comboboxes.set(select, input);
+  sync();
+  showChoice();
+};
+for (const select of document.querySelectorAll("select")) enhanceSelect(select);
+// A link to a field (error summary, #id) lands on the visible field of a list of choices.
+document.addEventListener("click", event => {
+  const link = event.target instanceof Element && event.target.closest("a[href^='#']");
+  if (!link || event.defaultPrevented || link.hash.length < 2) return;
+  const target = document.getElementById(decodeURIComponent(link.hash.slice(1)));
+  const input = target && comboboxes.get(target);
+  if (!input) return;
+  event.preventDefault();
+  input.focus();
+  input.scrollIntoView({block: "center"});
+});
 
 // Conditional fields (#953): data-show-when="controller=value|value" on a control shows its field
 // only while the controller (another field of the same form) has one of the values. A hidden field
@@ -445,7 +775,7 @@ for (const area of document.querySelectorAll("textarea[maxlength]")) {
 // length) shown under the field when the person leaves it, never while typing and never for an
 // empty field on the way past. Once shown, it is checked on every key and goes away when fixed.
 // The server still validates everything on submit.
-const checkable = "input:not([type=hidden], [type=checkbox], [type=radio], [type=submit], [type=button], [type=file], [type=search]), textarea";
+const checkable = "input:not([type=hidden], [type=checkbox], [type=radio], [type=submit], [type=button], [type=file], [type=search], [role=combobox]), textarea";
 const clientList = input => {
   const field = input.closest(".form-field, .field");
   return field ? field.querySelector("ul.errorlist[data-client]") : null;
@@ -495,7 +825,10 @@ document.addEventListener("input", event => {
 // Unsaved changes (#944): a form marked data-warn-unsaved asks before the page is left with edits.
 for (const form of document.querySelectorAll("form[data-warn-unsaved]")) {
   let dirty = false;
-  const touch = () => { dirty = true; };
+  // Typing in a list of choices only filters it; the choice itself comes as the select's change.
+  const touch = event => {
+    if (!event.target.matches("[role=combobox]")) dirty = true;
+  };
   form.addEventListener("input", touch);
   form.addEventListener("change", touch);
   form.addEventListener("submit", () => { dirty = false; });

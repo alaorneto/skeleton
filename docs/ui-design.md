@@ -396,8 +396,8 @@ Um nome solto recebe a largura natural do tipo; `("campo", N)` fixa a largura. U
 | Escolha | Controle |
 |---|---|
 | 2 a 5 opções | `ChoiceCards(descriptions={…}, icons={…})`: radio cards com ícone, título e uma linha que ajuda a decidir, em `fieldset`; a opção sensata vem marcada |
-| 6 a ~15 opções | `select` |
-| Mais de ~15 (fuso, pessoas, contas) | `SearchSelect` ou `SearchSelectMultiple`: o `site.js` acrescenta uma caixa que filtra as opções enquanto se digita |
+| 6 opções ou mais | `select` (`forms.Select`, `ChoiceField`, `ModelChoiceField`): vira um campo com busca ([listas de escolha](#listas-de-escolha)) |
+| Várias escolhas da mesma lista | `select multiple` (`forms.SelectMultiple`, `MultipleChoiceField`): o mesmo campo com busca, e cada escolha vira um chip removível |
 | Um campo que só vale para uma escolha | `show_when(campo, "controlador", "valor")`: o campo some enquanto o controlador tem outro valor e perde o `required` enquanto oculto; sem JavaScript fica à vista, e a ajuda diz quando vale |
 | Segredo | `SecretInput(purpose="service" \| "new" \| "current")`: nunca volta ao HTML, `autocomplete` certo (credencial de serviço `off`, senha nova `new-password`, login `current-password`) e botão mostrar/ocultar |
 | Valor monetário | `MoneyField(currency="BRL")`: aceita `1.234,56`, `1234,56` e `1234.56`, mostra o valor inicial como `1.234,56` e grava inteiros da menor unidade (`skeleton.common.money.parse_localized`, nunca `float`) |
@@ -407,6 +407,19 @@ Use o `type` e o `inputmode` do dado (`EmailField`, `URLField`, `DateField`, `ty
 **Validação.** O servidor valida tudo no envio, devolve a página com status 400, os valores digitados (menos segredos) e a mensagem no campo, que diz o que fazer ("Use vírgula para os centavos…"), nunca só "Valor inválido". O `site.js` mostra as verificações de formato do navegador (tipo, padrão, mínimo e máximo) quando a pessoa sai do campo, nunca enquanto digita nem para um campo vazio, e tira a mensagem assim que o valor fica certo. O resumo `components/form-errors.html` lista os erros com links no topo.
 
 **Ações.** Uma única ação primária por formulário, com verbo e objeto ("Salvar perfil", "Enviar convite", "Emitir token"), e as demais secundárias. O botão de envio nunca fica desabilitado esperando o formulário ficar certo. Formulários de edição com `data-warn-unsaved` avisam ao sair da página com alterações não salvas. Toda ação irreversível passa pela [confirmação](#ações-pela-intenção).
+
+### Listas de escolha
+
+Todo `select` de uma página que carrega o `site.js` (o shell do núcleo, o setup e as páginas de apps que estendem `skeleton/web/base.html`), simples ou múltiplo, vira um único campo em que se digita para filtrar e se escolhe na lista logo abaixo ([#996](https://github.com/alaorneto/skeleton/issues/996)). Não há atributo para ligar: basta um `select` com rótulo. Não existe mais uma caixa "Filtrar as opções" separada.
+
+- **O que a pessoa vê.** Clicar no campo ou apertar ↓ abre a lista inteira, com a escolha atual marcada; digitar filtra sem diferenciar maiúsculas, acentos e separadores, por palavras em qualquer ordem ("sao paulo" acha `America/Sao_Paulo`, "silva joao" acha "João Silva"). ↑/↓ e PageUp/PageDown percorrem, Enter escolhe, Esc fecha e volta à escolha anterior, Tab sai sem trocar. Sem resultado, a lista diz "Nenhuma opção encontrada.", e um leitor de tela ouve a quantidade de opções. `optgroup` vira cabeçalho na lista; opção `disabled` aparece e não é escolhível.
+- **O que vale.** Só a escolha explícita muda o valor: filtrar não escolhe nada, e o texto digitado sem escolher nunca é enviado (ao sair do campo, volta ao da escolha atual; apagado, escolhe a opção de valor vazio quando a lista tem uma). A opção de valor vazio (`"Selecione"`, `"Todas"`, `"Padrão da instância"`) continua escolhível e aparece como texto de exemplo quando escolhida.
+- **Escolha múltipla.** O campo fica livre para buscar; cada escolha vira um chip abaixo dele com botão "Remover", e Backspace no campo vazio tira a última.
+- **O `select` continua sendo o controle.** Ele fica oculto, mas mantém `id`, `name`, valor, `required` e `disabled`; é ele que o formulário envia e o servidor valida. O rótulo (`label for`) e o estado de erro do servidor (`aria-invalid`, `aria-describedby`) passam ao campo visível, a mensagem do `required` do navegador aparece no campo visível, e o link do resumo de erros (`#<id do select>`) leva a ele. Mudanças posteriores em `disabled` e `required` (caixa "alterar" da edição em lote, `show_when`) são acompanhadas.
+- **O que a app faz.** Usa um `select` comum, com `label for` ou `aria-label`. Para reagir a uma escolha, escute `change` no `select` (o campo dispara `input` e `change` nele). Para mudar o valor por script, altere o `select` e dispare `change` nele, que o campo visível se atualiza. Não crie outro filtro, não esconda o `select` nem acrescente opções depois que a página carregou (a lista é lida uma vez). CSS que depende da escolha pode continuar lendo o `select` (`option:checked`).
+- **Sem JavaScript**, o `select` aparece como é, e a página funciona igual.
+- **Textos.** Os textos do campo ("Nenhuma opção encontrada.", "Digite para buscar", a contagem e "Remover …") vêm traduzidos nos atributos `data-combobox-*` da tag `<script>` do `site.js` em `skeleton/web/base.html` e `skeleton/setup/base.html`.
+- **`SearchSelect` e `SearchSelectMultiple`** continuam aceitos, mas não são mais necessários para a busca: só marcam a lista como longa, e `form_layout` dá ao campo a sobra da linha. Os atributos `data-combobox-label` e `data-combobox-empty` deixaram de existir.
 
 ## Páginas em blocos
 

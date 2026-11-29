@@ -18,7 +18,7 @@
 <form method="get" class="filter-bar" aria-label="{% translate "Período" %}">
   <div class="field"><label for="start">{% translate "De" %}</label><input id="start" type="date" name="start" value="{{ start|date:'Y-m-d' }}"></div>
   <div class="field"><label for="end">{% translate "Até" %}</label><input id="end" type="date" name="end" value="{{ end|date:'Y-m-d' }}"></div>
-  {% if current == "statement" %}<div class="field"><label for="account">{% translate "Conta" %}</label><select id="account" name="account" data-combobox data-combobox-label="{% translate "Filtrar as opções" %}" data-combobox-empty="{% translate "Nenhuma opção encontrada." %}"><option value="">—</option>{% for item in accounts %}<option value="{{ item.sysid }}"{% if account == item.sysid|stringformat:"s" %} selected{% endif %}>{{ item.code }} {{ item.name }}</option>{% endfor %}</select></div>{% endif %}
+  {% if current == "statement" %}<div class="field"><label for="account">{% translate "Conta" %}</label><select id="account" name="account"><option value="">—</option>{% for item in accounts %}<option value="{{ item.sysid }}"{% if account == item.sysid|stringformat:"s" %} selected{% endif %}>{{ item.code }} {{ item.name }}</option>{% endfor %}</select></div>{% endif %}
   <div class="filter-actions"><button type="submit" class="btn btn-secondary">{% translate "Filtrar" %}</button></div>
 </form>
 {% if trial %}
