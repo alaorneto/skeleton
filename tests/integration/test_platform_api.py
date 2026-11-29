@@ -325,6 +325,8 @@ def test_pages(setup):
         or "no-cache" in page["Cache-Control"]
     )
     assert client.get(reverse("platform:api-client", args=[created.pk])).context["issued"] is None
+    issue_page = client.get(reverse("platform:api-client", args=[created.pk])).content.decode()
+    assert "<fieldset" in issue_page and "<legend>Escopos" in issue_page  # The scopes are one group (#958).
     # Revoking a token goes through the confirmation; only its POST revokes.
     token = clients.platform_tokens(created.pk).get()
     url = reverse("platform:api-client", args=[created.pk])

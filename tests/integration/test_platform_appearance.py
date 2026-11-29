@@ -167,6 +167,13 @@ def test_full_flow_through_the_interface(admin_client, caplog):
 def test_negatives(admin_client, subtests):
     admin, client = admin_client
     create = reverse("platform:appearance-theme-create")
+    with subtests.test(case="a color input always sends a color: without a color of its own, none is stored"):
+        from skeleton.appearance.services import list_themes
+
+        data = {"name": "Sem cor", "brand_color": "#123456", "radius": "default", "font": "default"}
+        assert post(client, create, data).status_code == 302
+        with acting(admin):
+            assert next(theme for theme in list_themes() if theme.name == "Sem cor").brand_color == ""
     with subtests.test(case="no csrf"):
         assert (
             client.post(reverse("platform:appearance-brand"), {"product_name": "X", "revision": 0}).status_code == 403
