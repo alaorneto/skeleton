@@ -528,10 +528,18 @@ def serve(service: "DeploymentService") -> int:
         threading.Thread(
             target=run_requests, args=(service, tickets, service.bus, stop_checks), daemon=True, name="deployment-bus"
         ).start()
+    # What an agent crash left in maintenance goes back to its previous release by itself, once the
+    # socket answers (#999): the restore of a backup can take minutes, never before serving status.
+    rollback: threading.Thread | None = None
+    if callable(getattr(service, "rollback_interrupted", None)):
+        rollback = threading.Thread(target=service.rollback_interrupted, daemon=False, name="deployment-rollback")
+        rollback.start()
     try:
         server.serve_forever()
     finally:
         stop_checks.set()
+        if rollback is not None:
+            rollback.join()  # A rollback in progress reaches its final state before the agent exits.
         server.server_close()
         if status_server:
             status_server.shutdown()

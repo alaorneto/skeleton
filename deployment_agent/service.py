@@ -367,6 +367,8 @@ class DeploymentService:
             "backup",
             "release",
             "error",
+            "rollback",
+            "rollback_error",
             "created_at",
             "updated_at",
             "traffic_released",
@@ -405,6 +407,12 @@ class DeploymentService:
 
     def reconcile_interrupted(self) -> None:
         return recovery.reconcile_interrupted(self)
+
+    def rollback_automatically(self, operation: JSON, record: JSON) -> bool:
+        return recovery.rollback_automatically(self, operation, record)
+
+    def rollback_interrupted(self) -> None:
+        return recovery.rollback_interrupted(self)
 
     @staticmethod
     def _recoverable(operation: JSON, record: JSON, state: ActiveState) -> bool:

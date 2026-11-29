@@ -1,0 +1,196 @@
+"""The automatic rollback of a failed update (#999): the previous release, by the agent itself.
+
+Before traffic returns, a failure goes back on its own: the previous release as it was when no
+migration started, or the backup restored first once one did. The same happens at the daemon's
+start for an operation an agent crash left in maintenance.
+"""
+
+import json
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("fcntl", reason="O agente de deployment exige fcntl (Linux ou macOS).")
+
+from deployment_agent.storage import AgentError, atomic_json  # noqa: E402
+from tests.unit.agent_helpers import Calls, bare_service, journal_operation  # noqa: E402
+from tests.unit.test_deployment_journal import approved_deployment  # noqa: E402, F401 - the fixture
+
+pytestmark = pytest.mark.posix
+
+BEFORE_MIGRATIONS = ["approved", "maintenance_entering", "drained", "backup_ready"]
+AFTER_MIGRATIONS = [*BEFORE_MIGRATIONS, "migration_started"]
+
+
+@pytest.fixture
+def service(tmp_path):
+    result = bare_service(tmp_path)
+    result.health = lambda inventory: None
+    return result
+
+
+def events(*stages):
+    return [{"stage": stage, "at": "2026-11-29T00:00:00+00:00"} for stage in stages]
+
+
+def backup_file(tmp_path, **metadata):
+    path = tmp_path / "backup.json"
+    path.write_text(json.dumps({"database": str(tmp_path / "database.dump"), **metadata}))
+    return str(path)
+
+
+def failed(service, tmp_path, stages, **fields):
+    fields.setdefault("error", "migration_failed")
+    operation = journal_operation(service, tmp_path, state="failed", stage="failed", events=events(*stages), **fields)
+    return operation, service.store.get("plans", operation["binding"]["plan_id"])
+
+
+def marker(service):
+    path = Path(service.config["maintenance_marker"])
+    return json.loads(path.read_text()) if path.exists() else None
+
+
+def manage_commands(service):
+    return [call[1][0] for call in service.backend.manage.calls]
+
+
+def test_a_failure_before_any_migration_goes_back_without_a_restore(service, tmp_path):
+    operation, record = failed(service, tmp_path, BEFORE_MIGRATIONS, error="backup_failed")
+    assert service.rollback_automatically(operation, record) is True
+    row = service.store.get("operations", operation["id"])
+    assert (row["state"], row["stage"], row["error"], row["rollback"]) == (
+        "cancelled",
+        "aborted",
+        "backup_failed",
+        "abort",
+    )
+    assert "auto_rollback_started" in [event["stage"] for event in row["events"]]
+    assert service.backend.restore.calls == []
+    assert service.backend.cutover.calls == [(service.source,)] and service.backend.start.calls
+    assert marker(service) is None
+
+
+def test_a_failure_after_the_migrations_started_restores_the_backup_first(service, tmp_path):
+    backup = backup_file(tmp_path)
+    operation, record = failed(service, tmp_path, AFTER_MIGRATIONS, backup=backup)
+    assert service.rollback_automatically(operation, record) is True
+    row = service.store.get("operations", operation["id"])
+    assert (row["state"], row["stage"], row["error"], row["rollback"]) == (
+        "restored",
+        "restored",
+        "migration_failed",
+        "restore",
+    )
+    assert service.backend.restore.calls == [(backup, service.source)]
+    assert manage_commands(service).index("reinstall_record_infrastructure") < manage_commands(service).index(
+        "check_skeleton_schema"
+    )
+    assert service.backend.cutover.calls == [(service.source,)]
+    assert marker(service) is None
+
+
+def test_what_stays_with_the_operator(service, tmp_path, subtests):
+    backup = backup_file(tmp_path)
+    (tmp_path / "external").mkdir()
+    cases = {
+        "traffic already released (new writes)": (AFTER_MIGRATIONS, {"traffic_released": True, "backup": backup}),
+        "committed before the traffic release": ([*AFTER_MIGRATIONS, "committed"], {"backup": backup}),
+        "nothing was stopped yet": (["approved"], {}),
+        "no backup after the migrations started": (AFTER_MIGRATIONS, {"backup": None}),
+        "the operator's continuous backup": (
+            AFTER_MIGRATIONS,
+            {"backup": backup_file(tmp_path / "external", kind="external")},
+        ),
+    }
+    for case, (stages, fields) in cases.items():
+        with subtests.test(case=case):
+            operation, record = failed(service, tmp_path, stages, **fields)
+            assert service.rollback_automatically(operation, record) is False
+            assert service.store.get("operations", operation["id"]) == operation
+    with subtests.test(case="switched off"):
+        service.config["auto_rollback"] = False
+        operation, record = failed(service, tmp_path, BEFORE_MIGRATIONS)
+        assert service.rollback_automatically(operation, record) is False
+        service.config["auto_rollback"] = True
+    with subtests.test(case="a cluster (its own phases, #1001)"):
+        service.coordinator = object()
+        operation, record = failed(service, tmp_path, BEFORE_MIGRATIONS)
+        assert service.rollback_automatically(operation, record) is False
+        del service.coordinator
+    with subtests.test(case="superseded: the active release moved on"):
+        state = service.state()
+        state["inventory"]["generation"] = 7
+        atomic_json(service.store.root / "active.json", state)
+        operation, record = failed(service, tmp_path, BEFORE_MIGRATIONS)
+        assert service.rollback_automatically(operation, record) is False
+    assert service.backend.restore.calls == [] and service.backend.cutover.calls == []
+
+
+def test_a_rollback_that_fails_keeps_the_maintenance_and_says_why(service, tmp_path):
+    operation, record = failed(service, tmp_path, BEFORE_MIGRATIONS)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("segredo")
+
+    service.backend.manage = broken
+    assert service.rollback_automatically(operation, record) is False
+    row = service.store.get("operations", operation["id"])
+    assert (row["state"], row["stage"], row["error"], row["rollback_error"]) == (
+        "failed",
+        "auto_rollback_failed",
+        "migration_failed",
+        "RuntimeError",
+    )
+    assert marker(service)["operation"] == operation["id"]
+    assert "segredo" not in json.dumps(row)
+    # The operator's recover runs the same rollback again, from the same journal.
+    service.backend.manage = Calls()
+    assert service.recover(operation["id"], "abort")["state"] == "cancelled"
+
+
+def test_an_operation_an_agent_crash_left_behind_goes_back_at_the_next_start(service, tmp_path):
+    backup = backup_file(tmp_path)
+    operation = journal_operation(
+        service, tmp_path, state="running", stage="migration_started", events=events(*AFTER_MIGRATIONS), backup=backup
+    )
+    service.reconcile_interrupted()
+    assert service.store.get("operations", operation["id"])["state"] == "interrupted"
+    assert marker(service) is not None
+    service.rollback_interrupted()
+    row = service.store.get("operations", operation["id"])
+    assert (row["state"], row["stage"], row["error"]) == ("restored", "restored", "agent_interrupted")
+    assert service.backend.restore.calls == [(backup, service.source)]
+    assert marker(service) is None
+
+
+def test_execute_rolls_back_a_migration_that_fails(approved_deployment, tmp_path, monkeypatch):  # noqa: F811
+    """The 0.11.0 case: migrate fails under maintenance, the agent restores and reopens by itself."""
+    service, values, _ = approved_deployment
+    backup = backup_file(tmp_path)
+    service.backend.backup = lambda *args: backup
+    service.backend.restore = Calls()
+    service.backend.cutover = Calls()
+    service.backend.start = Calls()
+    calls = []
+
+    def manage(release, arguments, profile, **kwargs):
+        calls.append(arguments[0])
+        if arguments[0] == "migrate":
+            raise AgentError("migration_failed", 409)
+
+    service.backend.manage = manage
+    monkeypatch.setattr(service, "health", lambda inventory: None)
+    service.submit(**values)
+    service.execute(values["operation_id"])
+    row = service.store.get("operations", values["operation_id"])
+    assert (row["state"], row["stage"], row["error"]) == ("restored", "restored", "migration_failed")
+    assert service.backend.restore.calls == [(backup, Path(service.state()["release"]))]
+    assert calls.index("migrate") < calls.index("reinstall_record_infrastructure")
+    assert not Path(service.config["maintenance_marker"]).exists()
+
+
+def test_the_public_operation_says_what_the_rollback_did(service, tmp_path):
+    operation, record = failed(service, tmp_path, BEFORE_MIGRATIONS)
+    service.rollback_automatically(operation, record)
+    public = service.operation(operation["id"])
+    assert (public["rollback"], public["rollback_error"], public["error"]) == ("abort", None, "migration_failed")

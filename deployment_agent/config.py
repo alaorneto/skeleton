@@ -123,6 +123,8 @@ def _validate_optional(values: JSON) -> None:
             raise AgentError("external_backup_not_acknowledged")  # The operator owns the PITR (#683).
     if "drain_marker" in values and not _absolute(values["drain_marker"]):
         raise AgentError("invalid_drain_marker")  # The rolling update's marker (#682).
+    if not isinstance(values.get("auto_rollback", True), bool):
+        raise AgentError("invalid_auto_rollback")  # The automatic rollback of a failed update (#999).
     grace = values.get("drain_grace", 20)
     if isinstance(grace, bool) or not isinstance(grace, int | float) or not 0 <= grace <= 600:
         raise AgentError("invalid_drain_grace")
