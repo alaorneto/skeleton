@@ -30,6 +30,8 @@ from skeleton.tenancy.organization_settings import (
     update_settings,
 )
 
+from .confirm import Confirmation, confirmation_step
+from .form_widgets import ChoiceCards, SearchSelect
 from .views import tenant_page
 
 
@@ -42,7 +44,8 @@ class OrganizationSettingsForm(forms.Form):
         label=gettext_lazy("Nome de exibição"),
         max_length=200,
         required=False,
-        help_text=gettext_lazy("Aparece no menu e nos emails. Em branco, vale o nome da organização."),
+        help_text=gettext_lazy("Aparece no menu e nos e-mails. Em branco, vale o nome da organização."),
+        widget=forms.TextInput(attrs={"autocomplete": "organization"}),
     )
     default_language = forms.ChoiceField(
         label=gettext_lazy("Idioma padrão"),
@@ -53,6 +56,7 @@ class OrganizationSettingsForm(forms.Form):
         label=gettext_lazy("Fuso horário padrão"),
         required=False,
         help_text=gettext_lazy("Vale para quem não escolheu um fuso no perfil."),
+        widget=SearchSelect,
     )
     brand_color = forms.CharField(
         label=gettext_lazy("Cor da marca"),
@@ -66,29 +70,48 @@ class OrganizationSettingsForm(forms.Form):
     business_hours = forms.CharField(
         label=gettext_lazy("Expediente"),
         required=False,
-        widget=forms.Textarea(attrs={"rows": 5, "placeholder": "seg 09:00-12:00 13:00-18:00"}),
+        widget=forms.Textarea(attrs={"rows": 5, "placeholder": "seg 09:00-12:00 13:00-18:00\nsex 08:00-12:00"}),
         help_text=gettext_lazy(
-            "Uma linha por dia (seg, ter, qua, qui, sex, sab, dom) com os intervalos. Usado nos prazos em horas úteis."
+            "Uma linha por dia (seg, ter, qua, qui, sex, sab, dom) com os intervalos, como seg 09:00-12:00 "
+            "13:00-18:00. Dia sem linha não tem expediente. Usado nos prazos em horas úteis."
         ),
     )
     holidays = forms.CharField(
         label=gettext_lazy("Feriados"),
         required=False,
-        widget=forms.Textarea(attrs={"rows": 4, "placeholder": "2026-12-25"}),
-        help_text=gettext_lazy("Uma data por linha, no formato AAAA-MM-DD."),
+        widget=forms.Textarea(attrs={"rows": 4, "placeholder": "2026-12-25\n2027-01-01"}),
+        help_text=gettext_lazy("Uma data por linha, no formato AAAA-MM-DD (2026-12-25 para 25 de dezembro)."),
     )
     revision = forms.IntegerField(min_value=0, widget=forms.HiddenInput)
+    sections = (
+        (gettext_lazy("Identidade e marca"), (("display_name", 8), ("brand_color", 4))),
+        (gettext_lazy("Regionalização"), ("default_language", "default_timezone")),
+        (gettext_lazy("Calendário"), (("business_hours", 6), ("holidays", 6))),
+    )
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["default_language"].choices = [("", gettext("Padrão da instância")), *settings.LANGUAGES]
+        languages = [("", gettext("Padrão da instância")), *settings.LANGUAGES]
+        language = self.fields["default_language"]
+        language.choices = languages
+        if len(languages) <= 5:
+            # Few languages: radio cards (#957); a derived project with many keeps the select.
+            language.widget = ChoiceCards(
+                choices=languages,
+                descriptions={"": gettext_lazy("Segue o idioma da instância.")},
+                icons={code: "globe" for code, _ in languages},
+            )
         self.fields["default_timezone"].choices = _timezone_choices()
 
 
 class SiteAddressForm(forms.Form):
     """The organization's own address (#480), shown only when the instance and the slug allow it."""
 
-    site_enabled = forms.BooleanField(label=gettext_lazy("Ativar endereço próprio"), required=False)
+    site_enabled = forms.BooleanField(
+        label=gettext_lazy("Ativar endereço próprio"),
+        required=False,
+        help_text=gettext_lazy("Abre a página pública da organização nesse endereço."),
+    )
 
 
 class OrganizationSlugForm(forms.Form):
@@ -338,8 +361,46 @@ def organization_slug_check(request, organization_id):
     return slug_check_response(request, organization_id=organization_id)
 
 
+def _describe_image_removal(kind):
+    """The removed image is gone: getting it back means uploading the file again (#955)."""
+    texts = {
+        "logo": (
+            gettext_lazy("Remover logo"),
+            gettext_lazy(
+                "O logo sai do menu e dos e-mails da organização. Para voltar a tê-lo, envie o arquivo de novo."
+            ),
+        ),
+        "icon": (
+            gettext_lazy("Remover ícone"),
+            gettext_lazy(
+                "O ícone sai da aba do navegador e dos atalhos; volta o ícone padrão. Para tê-lo de novo, envie o "
+                "arquivo outra vez."
+            ),
+        ),
+    }
+
+    def describe(request, organization_id):
+        if request.GET.get("action") != "remove":
+            return None
+        record = current_settings()
+        if record is None or not getattr(record, f"{kind}_key") or kind in _locked():
+            raise Http404
+        title, message = texts[kind]
+        return Confirmation(
+            title=title,
+            message=message,
+            submit_label=title,
+            cancel_url=reverse("web:organization-settings", kwargs={"organization_id": organization_id}),
+            hidden={"action": "remove", "revision": revision_of(record)},
+            context={"organization_id": organization_id},
+        )
+
+    return describe
+
+
 @tenant_page(admin=True)
 @never_cache
+@confirmation_step(_describe_image_removal("logo"))
 @require_POST
 def organization_logo_update(request, organization_id):
     action = request.POST.get("action")
@@ -509,6 +570,7 @@ def organization_icon(request, organization_id):
 
 @tenant_page(admin=True)
 @never_cache
+@confirmation_step(_describe_image_removal("icon"))
 @require_POST
 def organization_icon_update(request, organization_id):
     from skeleton.tenancy.branding import remove_icon, replace_icon
@@ -553,6 +615,14 @@ class MFAPolicyForm(forms.Form):
         help_text=gettext_lazy(
             "Quem estiver obrigado e ainda não configurou só vê a página de configuração do MFA ao entrar "
             "nesta organização. A regra da plataforma continua valendo por cima desta."
+        ),
+        widget=ChoiceCards(
+            descriptions={
+                "": gettext_lazy("Só o que a plataforma já exige."),
+                "admins": gettext_lazy("Quem tem o papel de administrador desta organização."),
+                "all": gettext_lazy("Todas as pessoas desta organização."),
+            },
+            icons={"": "globe", "admins": "shield", "all": "users"},
         ),
     )
     revision = forms.IntegerField(min_value=0, widget=forms.HiddenInput)
