@@ -43,6 +43,7 @@ A pessoa pede a eliminação na mesma página, `/profile/privacy/` ([#191](https
 Um administrador da plataforma decide em `/platform/privacy/`, por POST com CSRF, autenticação recente e a revisão que viu (CAS). Ninguém decide o próprio pedido. Recusar só marca `rejected`. Aprovar anonimiza a identidade na mesma transação da decisão:
 
 - email `anon-<sysid>@erased.invalid`, nomes vazios, `is_active=False`, senha inutilizável e senha local desligada;
+- `is_staff` e `is_superuser` desligados e todos os papéis limitados de plataforma revogados (exclusão lógica auditada pelos triggers), para que uma reativação futura, por qualquer caminho, não devolva poderes de plataforma a uma identidade anonimizada;
 - `auth_version` incrementado, então toda sessão aberta termina na próxima requisição;
 - perfil de volta ao padrão (nome de exibição, idioma, fuso e tema vazios);
 - emails, contas sociais e autenticadores MFA da allauth apagados;

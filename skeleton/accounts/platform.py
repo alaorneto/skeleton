@@ -197,6 +197,24 @@ def revoke_platform_role(*, actor: Any, assignment_id: Any, expected_revision: A
         return record
 
 
+def revoke_all_platform_roles(user_id: Any, *, using: str = "default") -> int:
+    """Lifecycle path (#864): soft-delete every live role of ``user_id``, audited by the triggers.
+
+    For the erasure of an identity, inside the caller's transaction; the caller renews the
+    identity's ``auth_version``. Returns how many roles were revoked.
+    """
+    from skeleton.accounts.models import PlatformRoleAssignment
+
+    if not transaction.get_connection(using).in_atomic_block:
+        raise RuntimeError("revoke_all_platform_roles() requires a transaction.")
+    rows = list(
+        PlatformRoleAssignment.objects.using(using).select_for_update().filter(user_id=user_id).order_by("sysid")
+    )
+    for row in rows:
+        row.delete()
+    return len(rows)
+
+
 def require_context_actor(actor: Any) -> None:
     from skeleton.tenancy.context import InvalidContext, current_context
 
