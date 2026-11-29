@@ -172,12 +172,12 @@ def test_platform_sidebar_groups_by_subject_and_hides_empty_groups(setup):
         ("Identidade", ["users", "identity-providers", "privacy"]),
         ("Aplicativos", ["apps", "bundles", "updates/apps", "native-clients"]),
         ("Dados", ["catalog", "storage", "audit"]),
-        ("Operação", ["insights", "domains", "billing", "appearance", "jobs"]),
+        ("Operação", ["insights", "nodes", "domains", "billing", "appearance", "jobs"]),
     ]
     assert sidebar(login(setup["auditor"]), reverse("platform:notifications")) == [
         (None, ["notifications"]),
         ("Dados", ["catalog", "audit"]),
-        ("Operação", ["insights"]),
+        ("Operação", ["insights", "nodes"]),
     ]
     assert sidebar(login(setup["operator"]), reverse("platform:notifications")) == [
         (None, ["updates", "notifications"]),
