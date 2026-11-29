@@ -228,62 +228,14 @@ def recover(
                     service.stage(operation, "operator_completion", state="running", error=None)
                     service.finish(operation, record)
                 else:
-                    writes = operation["traffic_released"]
-                    if writes and not acknowledge_new_writes:
-                        raise AgentError("new_writes_require_explicit_reconciliation", 409)
-                    changed_db = any(
-                        event["stage"] in ("migration_started", "migrated", "operator_completion")
-                        for event in operation["events"]
-                    )
-                    if action == "abort" and changed_db:
-                        if not external_restored:
-                            raise AgentError("database_restore_required", 409)
-                        # The operator restored the database to the restore point (#683): prove it.
-                        backup = load_json(operation["backup"]) if operation.get("backup") else {}
-                        if backup.get("kind") != "external":
-                            raise AgentError("external_backup_required", 409)
-                        graph = service.backend.probe(operation["previous_release"])
-                        if graph["applied"] != operation["plan"]["applied_migrations"]:
-                            raise AgentError("external_restore_incomplete", 409)
-                    previous = Path(operation["previous_release"])
-                    if action == "restore":
-                        if not operation["backup"]:
-                            raise AgentError("backup_not_available", 409)
-                        service.stage(operation, "restore_started", state="running")
-                        service.backend.restore(operation["backup"], previous)
-                    previous_inventory = record["previous_inventory"]
-                    previous_owned = record["previous_owned_files"]
-                    if action == "restore":
-                        service.backend.manage(
-                            previous,
-                            ["reinstall_record_infrastructure", "--database", "default"],
-                            "migration",
-                            code="restored_infrastructure_failed",
-                        )
-                    check_drift(previous, previous_owned)
-                    service.backend.manage(
-                        previous, ["check_skeleton_schema"], "runtime", code="restored_schema_failed"
-                    )
-                    service.backend.manage(
-                        previous,
-                        ["validate_provider_bindings", "--database", "default"],
-                        "runtime",
-                        code="restored_bindings_failed",
-                    )
-                    service.backend.manage(previous, ["check", "--deploy"], "runtime", code="restored_checks_failed")
-                    service.backend.cutover(previous)
-                    service.backend.start(previous, operation["id"])
-                    service.health(previous_inventory)
-                    service._write_active(previous, previous_inventory, previous_owned)
-                    service.stage(
+                    back_to_previous(
+                        service,
                         operation,
-                        "restored" if action == "restore" else "aborted",
-                        state="restored" if action == "restore" else "cancelled",
-                        error=None,
-                        generation=previous_inventory["generation"],
+                        record,
+                        action,
+                        acknowledge_new_writes=acknowledge_new_writes,
+                        external_restored=external_restored,
                     )
-                    sync_state(service, previous, operation)
-                    Path(service.config["maintenance_marker"]).unlink(missing_ok=True)
                 return service.public_operation(operation)
             except Exception as error:
                 if not isinstance(error, AgentError):
@@ -296,3 +248,146 @@ def recover(
                     log=getattr(error, "log", None),
                 )
                 raise
+
+
+DATABASE_STAGES = ("migration_started", "migrated", "operator_completion")
+
+
+def back_to_previous(
+    service: "DeploymentService",
+    operation: JSON,
+    record: JSON,
+    action: str,
+    *,
+    acknowledge_new_writes: bool = False,
+    external_restored: bool = False,
+    error: str | None = None,
+) -> None:
+    """``abort`` or ``restore``: the previous release serving again, out of maintenance.
+
+    The caller holds ``deployment_lock`` and has drained the services. ``error`` is what the
+    operation keeps as its error once back (the automatic rollback keeps the original failure).
+    """
+    writes = operation["traffic_released"]
+    if writes and not acknowledge_new_writes:
+        raise AgentError("new_writes_require_explicit_reconciliation", 409)
+    changed_db = any(event["stage"] in DATABASE_STAGES for event in operation["events"])
+    if action == "abort" and changed_db:
+        if not external_restored:
+            raise AgentError("database_restore_required", 409)
+        # The operator restored the database to the restore point (#683): prove it.
+        backup = load_json(operation["backup"]) if operation.get("backup") else {}
+        if backup.get("kind") != "external":
+            raise AgentError("external_backup_required", 409)
+        graph = service.backend.probe(operation["previous_release"])
+        if graph["applied"] != operation["plan"]["applied_migrations"]:
+            raise AgentError("external_restore_incomplete", 409)
+    previous = Path(operation["previous_release"])
+    if action == "restore":
+        if not operation["backup"]:
+            raise AgentError("backup_not_available", 409)
+        service.stage(operation, "restore_started", state="running")
+        service.backend.restore(operation["backup"], previous)
+    previous_inventory = record["previous_inventory"]
+    previous_owned = record["previous_owned_files"]
+    if action == "restore":
+        service.backend.manage(
+            previous,
+            ["reinstall_record_infrastructure", "--database", "default"],
+            "migration",
+            code="restored_infrastructure_failed",
+        )
+    check_drift(previous, previous_owned)
+    service.backend.manage(previous, ["check_skeleton_schema"], "runtime", code="restored_schema_failed")
+    service.backend.manage(
+        previous,
+        ["validate_provider_bindings", "--database", "default"],
+        "runtime",
+        code="restored_bindings_failed",
+    )
+    service.backend.manage(previous, ["check", "--deploy"], "runtime", code="restored_checks_failed")
+    service.backend.cutover(previous)
+    service.backend.start(previous, operation["id"])
+    service.health(previous_inventory)
+    service._write_active(previous, previous_inventory, previous_owned)
+    service.stage(
+        operation,
+        "restored" if action == "restore" else "aborted",
+        state="restored" if action == "restore" else "cancelled",
+        error=error,
+        generation=previous_inventory["generation"],
+    )
+    sync_state(service, previous, operation)
+    Path(service.config["maintenance_marker"]).unlink(missing_ok=True)
+
+
+def rollback_action(service: "DeploymentService", operation: JSON, record: JSON) -> str | None:
+    """What the automatic rollback does for this failed operation (#999): ``abort``, ``restore`` or None.
+
+    None leaves the operation to the operator, as before: the rollback is switched off; nothing was
+    stopped yet; traffic was released or the operation committed (new writes may exist); the backup
+    is the operator's continuous one (PITR); a cluster (its own phases, #1001); or the active release
+    is neither the one before nor the one after this operation.
+    """
+    if not service.config.get("auto_rollback", True) or getattr(service, "coordinator", None) is not None:
+        return None
+    stages = {event["stage"] for event in operation["events"]}
+    if operation["traffic_released"] or "committed" in stages or "maintenance_entering" not in stages:
+        return None
+    if not recoverable(operation, record, service.state()):
+        return None
+    if not stages & set(DATABASE_STAGES):
+        return "abort"  # The database was never changed: the previous release, as it was.
+    backup = operation.get("backup")
+    if not backup or load_json(backup).get("kind") == "external":
+        return None
+    return "restore"
+
+
+def rollback_automatically(service: "DeploymentService", operation: JSON, record: JSON) -> bool:
+    """Back to the previous release after a failure before traffic returns (#999); True when done.
+
+    The caller holds ``deployment_lock`` and logs under the operation. The operation keeps the
+    original failure as its ``error``; a rollback that fails leaves the maintenance on and records
+    ``rollback_error``, for the operator's ``recover`` (the same restore, from the same backup).
+    """
+    action = rollback_action(service, operation, record)
+    if action is None:
+        return False
+    failure = operation["error"]
+    service.stage(operation, "auto_rollback_started", state="running", rollback=action)
+    try:
+        service.maintain(operation)
+        service.backend.drain(service.backend.active(), operation["id"])
+        back_to_previous(service, operation, record, action, error=failure)
+    except Exception as error:  # noqa: BLE001 - journaled; the maintenance stays for the operator
+        if not isinstance(error, AgentError):
+            log_internal_error(error)
+        service.stage(
+            operation,
+            "auto_rollback_failed",
+            state="failed",
+            error=failure,
+            rollback_error=error.code if isinstance(error, AgentError) else type(error).__name__,
+            log=getattr(error, "log", None),
+        )
+        return False
+    return True
+
+
+def rollback_interrupted(service: "DeploymentService") -> None:
+    """At the daemon's start, the automatic rollback of what an agent crash left behind (#999).
+
+    ``reconcile_interrupted`` marked those operations ``interrupted`` under maintenance; each one
+    the rollback covers goes back to its previous release here, in a thread of the running daemon.
+    """
+    with deployment_lock(service.store.root, blocking=True):
+        for operation in service.store.operations():
+            if operation["state"] != "interrupted":
+                continue
+            try:
+                record = service.store.get("plans", operation["binding"]["plan_id"])
+            except AgentError:
+                continue
+            with service.backend.logging_to(operation["id"]):
+                rollback_automatically(service, operation, record)

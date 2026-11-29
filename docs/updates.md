@@ -206,6 +206,8 @@ Antes de adotar o primeiro pacote de release, mova as dependências específicas
 
 ## Solução de problemas
 
+**Quando a atualização falha.** Se algo falha antes de o tráfego voltar, o agente reverte sozinho ([rollback automático](deployment.md#rollback-automático-999)): sem migrations, religa a versão anterior; depois delas, restaura antes o backup que fez no início. Na tela, a operação aparece como cancelada ou restaurada, com o código da falha original; a instalação volta a servir a versão anterior e pode ser atualizada de novo assim que a causa for corrigida. Só quando o próprio rollback falha (`auto_rollback_failed`) a manutenção continua e o operador precisa agir, com `recover` no servidor.
+
 | Código | O que significa | O que fazer |
 |---|---|---|
 | `version_jump_forbidden` | O pacote está mais de uma linha minor à frente do núcleo instalado. | Siga o caminho indicado em "Atualizações da plataforma", um passo por vez. |

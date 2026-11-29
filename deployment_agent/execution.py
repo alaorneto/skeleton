@@ -69,6 +69,7 @@ def execute(service: "DeploymentService", operation_id: str) -> None:
         if operation["state"] != "queued":
             return
         with service.backend.logging_to(operation_id):
+            record: JSON | None = None
             try:
                 record = service.store.get("plans", operation["binding"]["plan_id"])
                 plan = record["plan"]
@@ -133,6 +134,10 @@ def execute(service: "DeploymentService", operation_id: str) -> None:
                     log_internal_error(error)  # Class and stack only, never the message (#244).
                 code = error.code if isinstance(error, AgentError) else type(error).__name__
                 service.stage(operation, "failed", state="failed", error=code, log=getattr(error, "log", None))
+                if record is not None:
+                    # Before traffic returns, the agent goes back by itself: the previous release
+                    # as it was, or the backup restored first once migrations started (#999).
+                    service.rollback_automatically(operation, record)
 
 
 def finish(service: "DeploymentService", operation: JSON, record: JSON) -> None:
