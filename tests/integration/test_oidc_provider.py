@@ -168,6 +168,12 @@ def test_connected_devices_page_lists_and_revokes(provider):
     assert page.status_code == 200 and "Acme Desktop" in page.content.decode()
     other = session_of(provider.bob)
     (device,) = page.context["devices"]
+    assert device["revoke_url"] in page.content.decode() and "<form" not in page.content.decode().split("<table")[1]
+    confirmation = session.get(device["revoke_url"])  # The link asks first (#769) and revokes nothing.
+    assert confirmation.status_code == 200 and "Acme Desktop" in confirmation.content.decode()
+    assert "btn-danger" in confirmation.content.decode()
+    assert other.get(device["revoke_url"]).status_code == 404  # Bob cannot see Alice's device.
+    assert len(session.get(reverse("connected-devices")).context["devices"]) == 1
     assert other.post(device["revoke_url"]).status_code == 302  # Bob revokes nothing of Alice's.
     assert oidc.refresh(tokens["refresh_token"]).status_code == 200
     renewed = session.get(reverse("connected-devices")).context["devices"]
