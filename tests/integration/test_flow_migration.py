@@ -107,3 +107,60 @@ def test_the_check_refuses_a_migration_to_a_missing_step(scenario, monkeypatch):
         KEY, from_version=1, to_version=2, steps={"fill": "nowhere"}, owner_app="example_notes"
     )
     assert any("not in v2" in item for item in flows.flow_problems())
+
+
+def test_suspended_instance_migration_defers_activation_until_resume(upgraded):
+    from skeleton.flows.services import resume_instance, suspend_instance
+
+    scenario, at_fill, *_ = upgraded
+    with scenario.acting(scenario.admin_a, scenario.a):
+        inst = FlowInstance.objects.get(pk=at_fill.sysid)
+        suspend_instance(inst.pk, actor=scenario.admin_a, expected_revision=inst.revision, reason="pause")
+    admin = support.login(scenario.admin_a, password=FIXTURE_PASSWORD, csrf=False)
+    url = reverse("flows:api-migration", args=[scenario.a.pk, KEY, 1])
+    assert admin.post(url, data=json.dumps({}), content_type="application/json").status_code == 202
+    run_pending_jobs()
+    with system_context(reason="test:migration-suspended", organization_id=scenario.a.pk):
+        migrated = FlowInstance.objects.get(pk=at_fill.sysid)
+        tasks = {row.step_key: row.status for row in FlowTask.objects.filter(instance=migrated)}
+        assert migrated.flow_version == 2 and migrated.status == "suspended"
+        assert "draft" not in tasks  # Must not open new tasks while suspended (#906).
+    with scenario.acting(scenario.admin_a, scenario.a):
+        resume_instance(migrated.pk, actor=scenario.admin_a, expected_revision=migrated.revision)
+    version, tasks_after = state(scenario, at_fill)
+    assert version == 2 and tasks_after["draft"][1] == "open"
+
+
+def test_kind_change_is_skipped_and_instance_failure_is_isolated(upgraded, monkeypatch):
+    from skeleton.flows import migration as migration_module
+    from skeleton.flows import registry
+    from skeleton.flows.errors import FlowFailure
+
+    scenario, at_fill, at_review, _ = upgraded
+    # Change kind of "review" from approval to task in v2 -> skipped with kind_changed:review (#906).
+    v2 = version_two()
+    changed_steps = tuple(replace(step, kind="task", policy="") if step.key == "review" else step for step in v2.steps)
+    monkeypatch.setitem(registry._flows, KEY, replace(v2, steps=changed_steps, _index={}))
+    with scenario.acting(scenario.admin_a, scenario.a):
+        items = {
+            item.instance_id: item.skipped
+            for item in migration_module.preview(scenario.admin_a, flow_key=KEY, from_version=1)
+        }
+    assert items[at_review.sysid] == "kind_changed:review"
+    assert items[at_fill.sysid] == ""
+
+    # Restore valid v2 and make one instance fail during _apply: the other still migrates in its own savepoint.
+    monkeypatch.setitem(registry._flows, KEY, v2)
+    real_apply = migration_module._apply
+
+    def flaky_apply(instance_id, mig, target):
+        if instance_id == at_fill.sysid:
+            raise FlowFailure("boom", "fill")
+        return real_apply(instance_id, mig, target)
+
+    monkeypatch.setattr(migration_module, "_apply", flaky_apply)
+    with system_context(reason="test:migration-isolate", organization_id=scenario.a.pk):
+        result = migration_module.migrate_instances(flow_key=KEY, from_version=1)
+    assert result["migrated"] == 1 and result["failed"] == [str(at_fill.sysid)]
+    assert state(scenario, at_review)[0] == 2
+    assert state(scenario, at_fill)[0] == 1

@@ -183,3 +183,40 @@ def test_applying_an_import_is_confirmed_with_the_row_count(scenario):
     assert apply(client, scenario.a, item).status_code == 302
     run_pending_jobs()
     assert client.get(url).status_code == 404  # Applied: nothing left to confirm.
+
+
+def test_oversized_csv_field_fails_job_with_report_and_notification(scenario):
+    from skeleton.notifications.models import NotificationRecipient
+
+    client = login(scenario.member)
+    huge = "a" * (200 * 1024)
+    assert upload(client, scenario.a, f"code;title\nBIG-1;{huge}\n").status_code == 302
+    run_pending_jobs()
+    run_pending_jobs()  # transfer.notify -> fanout
+    item = transfer(scenario.a)
+    assert item.state == "failed" and item.error_code == "format_csv" and item.report_key
+    with system_context(reason="test:csv-error-notify", organization_id=scenario.a.pk):
+        assert NotificationRecipient.objects.filter(user=scenario.member).exists()
+
+
+def test_report_download_reauthorizes_table_read_permission(scenario):
+    from skeleton.access.models import TablePermission
+
+    client = login(scenario.member)
+    upload(client, scenario.a, "code;title\n;Sem código\n")
+    run_pending_jobs()
+    item = transfer(scenario.a)
+    report = reverse("transfer:report", kwargs={"organization_id": scenario.a.pk, "sysid": item.pk})
+    assert client.get(report).status_code == 200
+    with system_context(reason="test:report-revoke", organization_id=scenario.a.pk):
+        TablePermission.objects.filter(table__model_label=TABLE, action="read").delete()
+    assert client.get(report).status_code == 404
+
+
+def test_upload_exceeded_returns_413_with_clear_message(scenario):
+    client = login(scenario.member)
+    url = reverse("transfer:import", kwargs={"organization_id": scenario.a.pk, "table_key": TABLE})
+    with override_settings(SKELETON_UPLOAD_MAX_BYTES=10):
+        response = client.post(url, {"file": SimpleUploadedFile("big.csv", b"code;title\n1;" + b"x" * (70 * 1024))})
+    assert response.status_code == 413
+    assert "limite" in response.content.decode().lower()

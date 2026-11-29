@@ -21,6 +21,7 @@ refused at the first request.
 
 from __future__ import annotations
 
+import concurrent.futures
 import functools
 import http.client
 import ipaddress
@@ -57,6 +58,10 @@ class OutboundRequestRefused(Exception):
 
 class OutboundRequestFailed(Exception):
     """The allowed destination did not answer in time or broke the connection (retryable)."""
+
+    def __init__(self, message: str, *, code: str = ""):
+        super().__init__(message)
+        self.code = code
 
 
 @dataclass(frozen=True)
@@ -127,25 +132,32 @@ def _settings() -> tuple[tuple[int, ...], bool]:
     return ports, override
 
 
+DNS_MAX_WORKERS = 8
+_dns_pool_lock = threading.Lock()
+_dns_pool: concurrent.futures.ThreadPoolExecutor | None = None
+
+
+def _dns_executor() -> concurrent.futures.ThreadPoolExecutor:
+    """Bounded thread pool for ``getaddrinfo`` calls so slow resolvers cannot spawn unbounded threads (#899)."""
+    global _dns_pool
+    with _dns_pool_lock:
+        if _dns_pool is None:
+            _dns_pool = concurrent.futures.ThreadPoolExecutor(
+                max_workers=DNS_MAX_WORKERS, thread_name_prefix="outbound-dns"
+            )
+        return _dns_pool
+
+
 def _resolve(host: str, port: int, resolver: Resolver, timeout: float) -> Sequence[tuple[Any, ...]]:
-    """Run the resolver in a daemon thread: ``getaddrinfo`` has no timeout of its own (#224)."""
-    outcome: list[tuple[str, Any]] = []
-
-    def work() -> None:
-        try:
-            outcome.append(("ok", resolver(host, port, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)))
-        except (OSError, UnicodeError) as exc:
-            outcome.append(("error", exc))
-
-    thread = threading.Thread(target=work, name="outbound-dns", daemon=True)
-    thread.start()
-    thread.join(timeout)
-    if not outcome:
-        raise OutboundRequestRefused("unresolvable", gettext("O nome do destino não resolveu a tempo."))
-    kind, value = outcome[0]
-    if kind == "error":
-        raise OutboundRequestRefused("unresolvable", gettext("O nome do destino não resolve.")) from value
-    answers: Sequence[tuple[Any, ...]] = value
+    """Run the resolver in a bounded worker pool: ``getaddrinfo`` has no timeout of its own (#224, #899)."""
+    future = _dns_executor().submit(resolver, host, port, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
+    try:
+        answers: Sequence[tuple[Any, ...]] = future.result(timeout=timeout)
+    except concurrent.futures.TimeoutError:
+        future.cancel()
+        raise OutboundRequestFailed(gettext("O nome do destino não resolveu a tempo."), code="dns_timeout") from None
+    except (OSError, UnicodeError) as exc:
+        raise OutboundRequestRefused("unresolvable", gettext("O nome do destino não resolve.")) from exc
     return answers
 
 
@@ -169,7 +181,8 @@ class Destination:
     host: str
     port: int
     target: str  # path and query sent on the request line
-    address: Address  # the validated address the connection goes to
+    address: Address  # first validated address (kept for callers inspecting a single IP)
+    addresses: tuple[Address, ...] = ()  # all validated addresses tried in order (#899)
 
 
 def validate_url(url: str, *, resolver: Resolver | None = None, timeout: float = DNS_TIMEOUT) -> Destination:
@@ -177,7 +190,7 @@ def validate_url(url: str, *, resolver: Resolver | None = None, timeout: float =
     ports, override = _settings()
     try:
         parts = urlsplit(url)
-        port = parts.port
+        raw_port = parts.port
     except ValueError as exc:
         raise OutboundRequestRefused("invalid_url", gettext("URL inválida.")) from exc
     allowed_schemes = {"https", "http"} if override else {"https"}
@@ -185,7 +198,9 @@ def validate_url(url: str, *, resolver: Resolver | None = None, timeout: float =
         raise OutboundRequestRefused("scheme", gettext("Somente HTTPS é permitido."))
     if not parts.hostname or parts.username is not None or parts.password is not None:
         raise OutboundRequestRefused("invalid_url", gettext("A URL precisa de um host e não pode ter credenciais."))
-    port = port or (443 if parts.scheme == "https" else 80)
+    if raw_port == 0:
+        raise OutboundRequestRefused("port", gettext("Porta de destino não permitida."))
+    port = raw_port if raw_port is not None else (443 if parts.scheme == "https" else 80)
     if port not in ports and not override:
         raise OutboundRequestRefused("port", gettext("Porta de destino não permitida."))
     # Looked up at call time, so tests and callers may replace the module-level resolver.
@@ -195,7 +210,22 @@ def validate_url(url: str, *, resolver: Resolver | None = None, timeout: float =
             "blocked_address", gettext("O destino aponta para um endereço interno ou reservado.")
         )
     target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
-    return Destination(parts.scheme, parts.hostname, port, target, addresses[0])
+    return Destination(parts.scheme, parts.hostname, port, target, addresses[0], tuple(addresses))
+
+
+def _connect_any(destination: Destination, port: int, connection: _AbortableConnection) -> socket.socket:
+    """Try every validated address in order until one accepts the TCP connection (#899)."""
+    candidates = destination.addresses or (destination.address,)
+    last_error: OSError | None = None
+    for address in candidates:
+        if connection.aborted:
+            raise OutboundRequestFailed(gettext("Prazo total da requisição excedido."))
+        try:
+            return socket.create_connection((str(address), port), timeout=CONNECT_TIMEOUT)
+        except OSError as exc:
+            last_error = exc
+    assert last_error is not None  # noqa: S101 - candidates is non-empty
+    raise last_error
 
 
 class _PinnedHTTPSConnection(_AbortableConnection, http.client.HTTPSConnection):
@@ -207,7 +237,7 @@ class _PinnedHTTPSConnection(_AbortableConnection, http.client.HTTPSConnection):
         self._context = context
 
     def connect(self) -> None:
-        raw = socket.create_connection((str(self._destination.address), self.port), timeout=CONNECT_TIMEOUT)
+        raw = _connect_any(self._destination, self.port, self)
         try:
             # The handshake is a separate step so the deadline timer can reach the socket during it.
             secured = self._context.wrap_socket(raw, server_hostname=self.host, do_handshake_on_connect=False)
@@ -232,7 +262,7 @@ class _PinnedHTTPConnection(_AbortableConnection, http.client.HTTPConnection):
         self._destination = destination
 
     def connect(self) -> None:
-        self.sock = socket.create_connection((str(self._destination.address), self.port), timeout=CONNECT_TIMEOUT)
+        self.sock = _connect_any(self._destination, self.port, self)
         self._abortable = self.sock
         self.sock.settimeout(READ_TIMEOUT)
 

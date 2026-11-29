@@ -30,6 +30,7 @@ and ``psycopg``: no Django here.
 from __future__ import annotations
 
 import re
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -177,6 +178,7 @@ class Coordinator:
         self.agent_version = agent_version
         self._connect = connect
         self._clock = clock
+        self._lock = threading.RLock()
         self._conn: Any = None
         self._lock_conn: Any = None
         self.epoch: int | None = None
@@ -188,24 +190,54 @@ class Coordinator:
     # ------------------------------------------------------------------ connections
 
     def _db(self) -> Any:
-        if self._conn is None or self._conn.closed:
-            self._conn = self._connect(self.settings.database_url)
-        return self._conn
+        with self._lock:
+            if self._conn is None or self._conn.closed:
+                self._conn = self._connect(self.settings.database_url)
+            return self._conn
 
     def _execute(self, sql: str, params: tuple[Any, ...] = ()) -> Any:
-        try:
-            return self._db().execute(sql, params)
-        except Exception:
-            if self._conn is not None:
-                self._conn.close()
-            self._conn = None
-            raise
+        with self._lock:
+            try:
+                return self._db().execute(sql, params)
+            except Exception:
+                conn, self._conn = self._conn, None
+                if conn is not None:
+                    conn.close()
+                raise
+
+    def query_one(self, sql: str, params: tuple[Any, ...] = ()) -> Any:
+        with self._lock:
+            return self._execute(sql, params).fetchone()
+
+    def query_all(self, sql: str, params: tuple[Any, ...] = ()) -> list[Any]:
+        with self._lock:
+            return list(self._execute(sql, params).fetchall())
+
+    def primary_execute(self, sql: str, params: tuple[Any, ...] = (), *, expect_row: bool = False) -> Any:
+        """Execute a write on the primary's lock connection under ``_lock``; release on error or 0 rows."""
+        with self._lock:
+            if not self.is_primary or self._lock_conn is None:
+                raise AgentError("not_primary", 409)
+            try:
+                cursor = self._lock_conn.execute(sql, params)
+            except Exception:  # noqa: BLE001 - a lost session is a lost lock: become a follower
+                self.release()
+                raise AgentError("not_primary", 409) from None
+            if expect_row and cursor.rowcount != 1:
+                self.release()
+                raise AgentError("not_primary", 409)
+            return cursor
+
+    def fenced_update(self, sql: str, params: tuple[Any, ...] = ()) -> None:
+        """Primary write that must affect exactly one row (fenced by epoch), else ``not_primary``."""
+        self.primary_execute(sql, params, expect_row=True)
 
     def close(self) -> None:
-        self.release()
-        if self._conn is not None:
-            self._conn.close()
-            self._conn = None
+        with self._lock:
+            self.release()
+            conn, self._conn = self._conn, None
+            if conn is not None:
+                conn.close()
 
     # ------------------------------------------------------------------ schema and nodes
 
@@ -213,17 +245,18 @@ class Coordinator:
         """Create the coordination tables (candidates, with the owner); idempotent."""
         if not self.settings.candidate:
             return
-        connection = self._db()
-        with connection.transaction():
-            for statement in DDL:
-                connection.execute(statement)
-            row = connection.execute("SELECT max(version) FROM skeleton_deploy.schema_version").fetchone()
-            if row[0] is None:
-                connection.execute(
-                    "INSERT INTO skeleton_deploy.schema_version (version) VALUES (%s)", (SCHEMA_VERSION,)
-                )
-            elif row[0] < SCHEMA_VERSION:
-                connection.execute("UPDATE skeleton_deploy.schema_version SET version = %s", (SCHEMA_VERSION,))
+        with self._lock:
+            connection = self._db()
+            with connection.transaction():
+                for statement in DDL:
+                    connection.execute(statement)
+                row = connection.execute("SELECT max(version) FROM skeleton_deploy.schema_version").fetchone()
+                if row[0] is None:
+                    connection.execute(
+                        "INSERT INTO skeleton_deploy.schema_version (version) VALUES (%s)", (SCHEMA_VERSION,)
+                    )
+                elif row[0] < SCHEMA_VERSION:
+                    connection.execute("UPDATE skeleton_deploy.schema_version SET version = %s", (SCHEMA_VERSION,))
 
     def heartbeat(
         self,
@@ -234,87 +267,155 @@ class Coordinator:
         operation_id: str | None = None,
     ) -> None:
         """Register this node or refresh its row; ``phase`` (with its operation and epoch) only when given."""
-        self._execute(
-            "INSERT INTO skeleton_deploy.node (node_id, role, cluster_url, release, generation, phase, operation_id,"
-            " phase_epoch, agent_version) VALUES (%s, %s, %s, %s, %s, COALESCE(%s, ''), COALESCE(%s, ''), %s, %s)"
-            " ON CONFLICT (node_id) DO UPDATE SET role = excluded.role, cluster_url = excluded.cluster_url,"
-            " release = excluded.release, generation = excluded.generation,"
-            " phase = COALESCE(%s, skeleton_deploy.node.phase),"
-            " operation_id = COALESCE(%s, skeleton_deploy.node.operation_id),"
-            " phase_epoch = COALESCE(%s, skeleton_deploy.node.phase_epoch),"
-            " agent_version = excluded.agent_version, heartbeat_at = now()",
-            (
-                self.settings.node_id,
-                self.settings.role,
-                self.settings.cluster_url,
-                release,
-                generation,
-                phase,
-                operation_id,
-                self._phase_epoch if phase is not None else None,
-                self.agent_version,
-                phase,
-                operation_id,
-                self._phase_epoch if phase is not None else None,
-            ),
-        )
+        with self._lock:
+            self._execute(
+                "INSERT INTO skeleton_deploy.node (node_id, role, cluster_url, release, generation, phase, operation_id,"
+                " phase_epoch, agent_version) VALUES (%s, %s, %s, %s, %s, COALESCE(%s, ''), COALESCE(%s, ''), %s, %s)"
+                " ON CONFLICT (node_id) DO UPDATE SET role = excluded.role, cluster_url = excluded.cluster_url,"
+                " release = excluded.release, generation = excluded.generation,"
+                " phase = COALESCE(%s, skeleton_deploy.node.phase),"
+                " operation_id = COALESCE(%s, skeleton_deploy.node.operation_id),"
+                " phase_epoch = COALESCE(%s, skeleton_deploy.node.phase_epoch),"
+                " agent_version = excluded.agent_version, heartbeat_at = now()",
+                (
+                    self.settings.node_id,
+                    self.settings.role,
+                    self.settings.cluster_url,
+                    release,
+                    generation,
+                    phase,
+                    operation_id,
+                    self._phase_epoch if phase is not None else None,
+                    self.agent_version,
+                    phase,
+                    operation_id,
+                    self._phase_epoch if phase is not None else None,
+                ),
+            )
 
     _phase_epoch: int | None = None
 
     def acknowledge(self, operation_id: str, phase: str, epoch: int, **state: Any) -> None:
         """A follower's answer to the primary's phase (#681): ``prepared``, ``drained``, ``healthy``..."""
-        self._phase_epoch = epoch
-        self.heartbeat(phase=phase, operation_id=operation_id, **state)
+        with self._lock:
+            self._phase_epoch = epoch
+            self.heartbeat(phase=phase, operation_id=operation_id, **state)
 
     def publish_release(self, release: str, generation: int, release_digest: str) -> None:
         """The release the cluster runs now (#681), fenced by the epoch: what a joining node installs."""
-        if not self.is_primary:
-            raise AgentError("not_primary", 409)
-        self._lock_conn.execute(
-            'UPDATE skeleton_deploy."primary" SET release = %s, generation = %s, release_digest = %s'
-            " WHERE id = 1 AND epoch = %s AND node_id = %s",
-            (Path(release).name, generation, release_digest, self.epoch, self.settings.node_id),
-        )
+        with self._lock:
+            if not self.is_primary:
+                raise AgentError("not_primary", 409)
+            self.fenced_update(
+                'UPDATE skeleton_deploy."primary" SET release = %s, generation = %s, release_digest = %s'
+                " WHERE id = 1 AND epoch = %s AND node_id = %s",
+                (Path(release).name, generation, release_digest, self.epoch, self.settings.node_id),
+            )
 
     def set_agent_target(self, version: str, release: str) -> None:
         """The agent version every node follows (#689), fenced by the epoch."""
-        self.assert_primary()
-        self._lock_conn.execute(
-            "INSERT INTO skeleton_deploy.agent_target (id, version, release, epoch) VALUES (1, %s, %s, %s)"
-            " ON CONFLICT (id) DO UPDATE SET version = excluded.version, release = excluded.release,"
-            " epoch = excluded.epoch, set_at = now()",
-            (version, release, self.epoch),
-        )
+        with self._lock:
+            self.assert_primary()
+            self.fenced_update(
+                "INSERT INTO skeleton_deploy.agent_target (id, version, release, epoch) VALUES (1, %s, %s, %s)"
+                " ON CONFLICT (id) DO UPDATE SET version = excluded.version, release = excluded.release,"
+                " epoch = excluded.epoch, set_at = now()",
+                (version, release, self.epoch),
+            )
+
+    def begin_rollout(
+        self,
+        *,
+        operation_id: str,
+        mode: str,
+        release_name: str,
+        release_digest: str,
+        base_generation: int,
+        target_generation: int,
+        nodes_json: str,
+    ) -> None:
+        """Announce a rollout row fenced by the primary's lock connection and epoch."""
+        with self._lock:
+            self.assert_primary()
+            self.fenced_update(
+                "INSERT INTO skeleton_deploy.rollout (operation_id, epoch, mode, phase, release, release_digest,"
+                " base_generation, target_generation, nodes) VALUES (%s, %s, %s, 'prepare', %s, %s, %s, %s, %s)"
+                " ON CONFLICT (operation_id) DO UPDATE SET epoch = excluded.epoch, nodes = excluded.nodes",
+                (
+                    operation_id,
+                    self.epoch,
+                    mode,
+                    release_name,
+                    release_digest,
+                    base_generation,
+                    target_generation,
+                    nodes_json,
+                ),
+            )
+
+    def set_rollout_phase(self, operation_id: str, phase: str, *, current_node: str | None = None) -> None:
+        """Clear prior node answers and advance the rollout phase under the primary's lock."""
+        with self._lock:
+            self.assert_primary()
+            if current_node is None:
+                self.primary_execute(
+                    "UPDATE skeleton_deploy.node SET phase = '' WHERE operation_id = %s", (operation_id,)
+                )
+                self.fenced_update(
+                    "UPDATE skeleton_deploy.rollout SET phase = %s, epoch = %s, phase_started_at = now()"
+                    " WHERE operation_id = %s",
+                    (phase, self.epoch, operation_id),
+                )
+            else:
+                self.primary_execute(
+                    "UPDATE skeleton_deploy.node SET phase = '' WHERE operation_id = %s AND node_id = %s",
+                    (operation_id, current_node),
+                )
+                self.fenced_update(
+                    "UPDATE skeleton_deploy.rollout SET phase = %s, current_node = %s, epoch = %s,"
+                    " phase_started_at = now() WHERE operation_id = %s",
+                    (phase, current_node, self.epoch, operation_id),
+                )
+
+    def rollout_answers(self, operation_id: str) -> dict[str, str]:
+        with self._lock:
+            rows = self.query_all(
+                "SELECT node_id, phase FROM skeleton_deploy.node WHERE operation_id = %s AND phase_epoch = %s",
+                (operation_id, self.epoch),
+            )
+            return {node_id: phase for node_id, phase in rows}
 
     def agent_target(self) -> JSON | None:
-        row = self._execute("SELECT version, release, epoch FROM skeleton_deploy.agent_target WHERE id = 1").fetchone()
+        row = self.query_one("SELECT version, release, epoch FROM skeleton_deploy.agent_target WHERE id = 1")
         return None if row is None else {"version": row[0], "release": row[1], "epoch": int(row[2])}
 
     def cluster_release(self) -> JSON | None:
-        row = self._execute(
+        row = self.query_one(
             'SELECT release, generation, release_digest, epoch FROM skeleton_deploy."primary" WHERE id = 1'
-        ).fetchone()
+        )
         if row is None or not row[0]:
             return None
         return {"release": row[0], "generation": row[1], "release_digest": row[2], "epoch": int(row[3])}
 
     def forget(self, node_id: str) -> None:
-        primary = self.primary()
-        if primary and primary["node_id"] == node_id:
-            raise AgentError("cannot_forget_primary", 409)
-        self._execute("DELETE FROM skeleton_deploy.node WHERE node_id = %s", (node_id,))
+        with self._lock:
+            primary = self.primary()
+            if primary and primary["node_id"] == node_id:
+                raise AgentError("cannot_forget_primary", 409)
+            self._execute("DELETE FROM skeleton_deploy.node WHERE node_id = %s", (node_id,))
 
     # ------------------------------------------------------------------ the primary
 
     @property
     def is_primary(self) -> bool:
-        return self.epoch is not None
+        with self._lock:
+            return self.epoch is not None and self._lock_conn is not None
 
     def primary(self) -> JSON | None:
-        row = self._execute(
+        row = self.query_one(
             'SELECT node_id, epoch, cluster_url, handover_to, extract(epoch FROM now() - renewed_at) FROM skeleton_deploy."primary"'
             " WHERE id = 1"
-        ).fetchone()
+        )
         if row is None:
             return None
         node_id, epoch, url, handover_to, age = row
@@ -328,113 +429,120 @@ class Coordinator:
 
     def try_acquire(self) -> bool:
         """Take the lock and the next epoch; False when another candidate holds it."""
-        if not self.settings.candidate or self.is_primary:
-            return self.is_primary
-        connection = self._connect(self.settings.database_url)
-        try:
-            acquired = connection.execute("SELECT pg_try_advisory_lock(%s)", (LOCK_KEY,)).fetchone()[0]
-        except Exception:
-            connection.close()
-            raise
-        if not acquired:
-            connection.close()
-            return False
-        try:
-            with connection.transaction():
-                row = connection.execute(
-                    'UPDATE skeleton_deploy."primary" SET node_id = %s, epoch = epoch + 1, acquired_at = now(),'
-                    " renewed_at = now(), cluster_url = %s, handover_to = NULL WHERE id = 1 RETURNING epoch",
-                    (self.settings.node_id, self.settings.cluster_url),
-                ).fetchone()
-                if row is None:
+        with self._lock:
+            if not self.settings.candidate or self.is_primary:
+                return self.is_primary
+            connection = self._connect(self.settings.database_url)
+            try:
+                acquired = connection.execute("SELECT pg_try_advisory_lock(%s)", (LOCK_KEY,)).fetchone()[0]
+            except Exception:
+                connection.close()
+                raise
+            if not acquired:
+                connection.close()
+                return False
+            try:
+                with connection.transaction():
                     row = connection.execute(
-                        'INSERT INTO skeleton_deploy."primary" (id, node_id, epoch, acquired_at, renewed_at, cluster_url)'
-                        " VALUES (1, %s, 1, now(), now(), %s) RETURNING epoch",
+                        'UPDATE skeleton_deploy."primary" SET node_id = %s, epoch = epoch + 1, acquired_at = now(),'
+                        " renewed_at = now(), cluster_url = %s, handover_to = NULL WHERE id = 1 RETURNING epoch",
                         (self.settings.node_id, self.settings.cluster_url),
                     ).fetchone()
-        except Exception:
-            connection.close()
-            raise
-        self._lock_conn = connection
-        self.epoch = int(row[0])
-        self._last_renew = self._clock()
-        return True
+                    if row is None:
+                        row = connection.execute(
+                            'INSERT INTO skeleton_deploy."primary" (id, node_id, epoch, acquired_at, renewed_at, cluster_url)'
+                            " VALUES (1, %s, 1, now(), now(), %s) RETURNING epoch",
+                            (self.settings.node_id, self.settings.cluster_url),
+                        ).fetchone()
+            except Exception:
+                connection.close()
+                raise
+            self._lock_conn = connection
+            self.epoch = int(row[0])
+            self._last_renew = self._clock()
+            return True
 
     def renew(self) -> bool:
         """Refresh ``renewed_at``; False (and released) when the epoch moved or a handover asks for it."""
-        if not self.is_primary:
-            return False
-        try:
-            row = self._lock_conn.execute(
-                'UPDATE skeleton_deploy."primary" SET renewed_at = now() WHERE id = 1 AND epoch = %s AND node_id = %s'
-                " RETURNING handover_to",
-                (self.epoch, self.settings.node_id),
-            ).fetchone()
-        except Exception:  # noqa: BLE001 - a lost session is a lost lock: become a follower
-            self.release()
-            return False
-        if row is None or (row[0] and row[0] != self.settings.node_id):
-            self.release()
-            return False
-        self._last_renew = self._clock()
-        return True
+        with self._lock:
+            if not self.is_primary or self._lock_conn is None:
+                return False
+            try:
+                row = self._lock_conn.execute(
+                    'UPDATE skeleton_deploy."primary" SET renewed_at = now() WHERE id = 1 AND epoch = %s AND node_id = %s'
+                    " RETURNING handover_to",
+                    (self.epoch, self.settings.node_id),
+                ).fetchone()
+            except Exception:  # noqa: BLE001 - a lost session is a lost lock: become a follower
+                self.release()
+                return False
+            if row is None or (row[0] and row[0] != self.settings.node_id):
+                self.release()
+                return False
+            self._last_renew = self._clock()
+            return True
 
     def release(self) -> None:
         """Give the lock back (or let the closed session do it) and become a follower."""
-        connection, self._lock_conn, self.epoch = self._lock_conn, None, None
-        if connection is None:
-            return
-        try:
-            connection.execute("SELECT pg_advisory_unlock(%s)", (LOCK_KEY,))
-        except Exception:  # noqa: BLE001, S110 - closing the session releases the lock anyway
-            pass
-        connection.close()
+        with self._lock:
+            connection, self._lock_conn, self.epoch = self._lock_conn, None, None
+            if connection is None:
+                return
+            try:
+                connection.execute("SELECT pg_advisory_unlock(%s)", (LOCK_KEY,))
+            except Exception:  # noqa: BLE001, S110 - closing the session releases the lock anyway
+                pass
+            connection.close()
 
     def assert_primary(self) -> None:
         """Before every step that changes the database: still the lock holder, still the epoch."""
-        if not self.is_primary:
-            raise AgentError("not_primary", 409)
-        try:
-            self._lock_conn.execute("SELECT 1").fetchone()
-            row = self._lock_conn.execute(
-                'SELECT epoch, node_id FROM skeleton_deploy."primary" WHERE id = 1'
-            ).fetchone()
-        except Exception:  # noqa: BLE001 - a lost session is a lost lock: refuse the step
-            self.release()
-            raise AgentError("not_primary", 409) from None
-        if row is None or int(row[0]) != self.epoch or row[1] != self.settings.node_id:
-            self.release()
-            raise AgentError("not_primary", 409)
+        with self._lock:
+            if not self.is_primary or self._lock_conn is None:
+                raise AgentError("not_primary", 409)
+            try:
+                self._lock_conn.execute("SELECT 1").fetchone()
+                row = self._lock_conn.execute(
+                    'SELECT epoch, node_id FROM skeleton_deploy."primary" WHERE id = 1'
+                ).fetchone()
+            except Exception:  # noqa: BLE001 - a lost session is a lost lock: refuse the step
+                self.release()
+                raise AgentError("not_primary", 409) from None
+            if row is None or int(row[0]) != self.epoch or row[1] != self.settings.node_id:
+                self.release()
+                raise AgentError("not_primary", 409)
 
     def request_handover(self, target: str, *, busy: bool) -> JSON:
         """Ask the primary to give the lock to ``target`` (an alive candidate), only when idle."""
         if busy:
             raise AgentError("cluster_busy", 409)
-        primary = self.primary()
-        nodes = {node["node_id"]: node for node in self.nodes()}
-        node = nodes.get(target)
-        if (
-            primary is None
-            or node is None
-            or node["role"] != "candidate"
-            or not node["alive"]
-            or target == primary["node_id"]
-        ):
-            raise AgentError("handover_target_invalid", 409)
-        self._execute(
-            'UPDATE skeleton_deploy."primary" SET handover_to = %s WHERE id = 1 AND epoch = %s',
-            (target, primary["epoch"]),
-        )
-        return {"state": "requested", "from": primary["node_id"], "to": target, "epoch": primary["epoch"]}
+        with self._lock:
+            primary = self.primary()
+            nodes = {node["node_id"]: node for node in self.nodes()}
+            node = nodes.get(target)
+            if (
+                primary is None
+                or node is None
+                or node["role"] != "candidate"
+                or not node["alive"]
+                or target == primary["node_id"]
+            ):
+                raise AgentError("handover_target_invalid", 409)
+            cursor = self._execute(
+                'UPDATE skeleton_deploy."primary" SET handover_to = %s WHERE id = 1 AND epoch = %s',
+                (target, primary["epoch"]),
+            )
+            if cursor.rowcount != 1:
+                raise AgentError("stale_epoch", 409)
+            return {"state": "requested", "from": primary["node_id"], "to": target, "epoch": primary["epoch"]}
 
     # ------------------------------------------------------------------ status
 
     def nodes(self) -> list[JSON]:
-        rows = self._execute(
+        rows = self.query_all(
             "SELECT node_id, role, cluster_url, release, generation, phase, phase_epoch, agent_version,"
             " extract(epoch FROM now() - heartbeat_at), extract(epoch FROM now() - registered_at)"
             " FROM skeleton_deploy.node ORDER BY node_id"
-        ).fetchall()
+        )
         return [
             {
                 "node_id": node_id,
@@ -453,15 +561,16 @@ class Coordinator:
         ]
 
     def status(self) -> JSON:
-        return {
-            "mode": "cluster",
-            "node_id": self.settings.node_id,
-            "role": self.settings.role,
-            "is_primary": self.is_primary,
-            "primary": self.primary(),
-            "nodes": [{key: value for key, value in node.items() if key != "cluster_url"} for node in self.nodes()],
-            "problem": self.problem,
-        }
+        with self._lock:
+            return {
+                "mode": "cluster",
+                "node_id": self.settings.node_id,
+                "role": self.settings.role,
+                "is_primary": self.is_primary,
+                "primary": self.primary(),
+                "nodes": [{key: value for key, value in node.items() if key != "cluster_url"} for node in self.nodes()],
+                "problem": self.problem,
+            }
 
     # ------------------------------------------------------------------ shared storage of the candidates
 

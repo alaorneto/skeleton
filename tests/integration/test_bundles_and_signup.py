@@ -263,3 +263,37 @@ def test_pages(setup, settings):
     listing = admin.get(reverse("platform:organizations"), {"signup": "1"})
     assert [row.slug for row in listing.context["rows"]] == ["signup-carla"]
     assert pro.code == "pro"
+
+
+def test_concurrent_signup_respects_per_person_ceiling(setup, settings):
+    import threading
+
+    from django.db import connections
+
+    from skeleton.tenancy.models import OrganizationSignup
+
+    settings.SKELETON_ORGANIZATION_SIGNUP_ENABLED = True
+    settings.SKELETON_ORGANIZATION_SIGNUP_MAX_PER_PERSON = 1
+    user = person("concurrent@signup.example.test")
+    barrier = threading.Barrier(2)
+    outcomes: list[str] = []
+
+    def worker(slug: str) -> None:
+        try:
+            barrier.wait(timeout=5)
+            with request_context(actor=user, request_id=uuid4(), source="test:concurrent-signup"):
+                signup.signup_organization(user=user, name=slug, slug=slug, bundle_code="basico")
+            outcomes.append("ok")
+        except ValidationError as exc:
+            outcomes.append(getattr(exc, "code", "validation"))
+        finally:
+            connections.close_all()
+
+    t1 = threading.Thread(target=worker, args=("race-one",))
+    t2 = threading.Thread(target=worker, args=("race-two",))
+    t1.start()
+    t2.start()
+    t1.join(timeout=15)
+    t2.join(timeout=15)
+    assert sorted(outcomes) == ["ok", "signup_ceiling"]
+    assert OrganizationSignup.objects.filter(signup_user=user).count() == 1

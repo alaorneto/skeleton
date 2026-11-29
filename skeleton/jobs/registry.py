@@ -34,6 +34,8 @@ class JobType:
     owner_app: str = ""
     # Delivery channel for metrics ("webhook", "email", "push"); empty for other jobs (#346).
     channel: str = ""
+    # False only for system jobs that perform long external I/O and open their own short transactions (#896).
+    transactional: bool = True
 
     def enqueue(self, **kwargs: Any):
         """``django.tasks``-like entry point: ``JobType.enqueue(...)`` returns a receipt with ``id``."""
@@ -75,6 +77,8 @@ def job_type_problems() -> list[str]:
             problems.append(f"{job_type.code}: scope must be organization or global")
         if job_type.scope == "global" and job_type.run_as == "actor":
             problems.append(f"{job_type.code}: actor jobs need an organization")
+        if not job_type.transactional and job_type.run_as != "system":
+            problems.append(f"{job_type.code}: non-transactional jobs must run_as=system")
         if any(kind not in PAYLOAD_TYPES for kind in job_type.payload_schema.values()):
             problems.append(f"{job_type.code}: payload types must be uuid, int, bool or str")
         if not 1 <= job_type.max_attempts <= 100 or job_type.backoff <= 0 or job_type.timeout_s <= 0:

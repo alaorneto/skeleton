@@ -184,13 +184,23 @@ def send_signal(instance_id: Any, name: str, *, actor: Any, data: Any = None) ->
     """Deliver a signal to the waits of a running instance; ``False`` when nothing was waiting for it."""
     system = _system_call(actor)
     instance = _locked(instance_id, actor, system=system)
+    execution = Execution(instance)
+    if not system:
+        # Match docs/flows.md: signaling requires ``start_action`` on the business subject (#906).
+        from skeleton.access.policies import authorized_queryset, require_record_action
+        from skeleton.system.registry import get_spec
+
+        model = get_spec(instance.subject_table).model
+        subject = authorized_queryset(model, user=actor, action="read").filter(pk=instance.subject_sysid).first()
+        if subject is None:
+            raise PermissionDenied("Action on flow subject required.")
+        require_record_action(subject, user=actor, action=execution.spec.start_action)
     if not isinstance(name, str) or not name:
         raise ValidationError({"name": gettext("Informe o nome do sinal.")})
     if instance.status == "suspended":
         raise FlowConflict("instance_suspended", gettext("A instância está suspensa."))
     if instance.status != "running":
         return False
-    execution = Execution(instance)
     waiting = [
         run
         for run in execution.open_runs()

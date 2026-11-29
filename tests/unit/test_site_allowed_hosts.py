@@ -40,6 +40,18 @@ def test_dynamic_entries_never_bring_a_wildcard(monkeypatch):
     assert not validate_host("anything.test", hosts)
 
 
+def test_static_allowed_hosts_accepts_tuple_list_and_site_allowed_hosts(settings, monkeypatch):
+    from skeleton.tenancy.site import _static_allowed_hosts
+
+    monkeypatch.setattr(site_domains, "custom_hosts", lambda: {"portal.cliente.test": ORGANIZATION})
+    settings.ALLOWED_HOSTS = ("example.test", ".example.test")
+    assert _static_allowed_hosts() == ["example.test", ".example.test"]
+    settings.ALLOWED_HOSTS = ["example.test"]
+    assert _static_allowed_hosts() == ["example.test"]
+    settings.ALLOWED_HOSTS = SiteAllowedHosts(["example.test"])
+    assert _static_allowed_hosts() == ["example.test"]
+
+
 def test_cache_is_empty_when_the_feature_is_off_or_apps_are_not_ready(settings, monkeypatch):
     settings.SKELETON_ORGANIZATION_CUSTOM_DOMAINS = False
     assert site_domains.custom_hosts() == {}

@@ -18,6 +18,14 @@ BEGIN
     END IF;
 END
 $roles$;
+DO $db_privs$
+DECLARE
+    db_name text := current_database();
+BEGIN
+    EXECUTE format('REVOKE CONNECT, TEMP ON DATABASE %I FROM PUBLIC', db_name);
+    EXECUTE format('GRANT CONNECT ON DATABASE %I TO skeleton_owner, skeleton_runtime, skeleton_agent', db_name);
+END
+$db_privs$;
 CREATE SCHEMA IF NOT EXISTS skeleton AUTHORIZATION skeleton_owner;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 REVOKE ALL ON SCHEMA skeleton FROM PUBLIC;
@@ -25,19 +33,21 @@ GRANT USAGE ON SCHEMA skeleton TO skeleton_runtime, skeleton_audit_writer;
 -- Reviewed migrations transfer SECURITY DEFINER functions to the audit writer.
 -- Runtime must NEVER be a member of either privileged role.
 GRANT skeleton_audit_writer TO skeleton_owner;
-ALTER ROLE skeleton_owner SET search_path TO skeleton, public;
-ALTER ROLE skeleton_runtime SET search_path TO skeleton, public;
+ALTER ROLE skeleton_owner SET search_path TO skeleton, public, pg_temp;
+ALTER ROLE skeleton_runtime SET search_path TO skeleton, public, pg_temp;
 -- Coordination of the deployment agents of a cluster (#678): the primary's lock row, the nodes and
 -- the rollout phases. Owned by the owner (the candidates create the tables); the followers read and
 -- report through skeleton_agent; the runtime role never sees it.
 CREATE SCHEMA IF NOT EXISTS skeleton_deploy AUTHORIZATION skeleton_owner;
 REVOKE ALL ON SCHEMA skeleton_deploy FROM PUBLIC;
 GRANT USAGE ON SCHEMA skeleton_deploy TO skeleton_agent;
-ALTER ROLE skeleton_agent SET search_path TO skeleton_deploy;
--- Bounded waits for the application role only (#318): a row lock held by a stuck transaction no
--- longer blocks web, worker and scheduler without limit. The owner migrates and restores without them.
+ALTER ROLE skeleton_agent SET search_path TO skeleton_deploy, pg_temp;
+-- Bounded waits for the application and follower agent roles (#318, #923): a stuck transaction no
+-- longer blocks web, worker, scheduler or agent heartbeats without limit. The owner migrates and restores without them.
 ALTER ROLE skeleton_runtime SET lock_timeout = '10s';
 ALTER ROLE skeleton_runtime SET idle_in_transaction_session_timeout = '60s';
+ALTER ROLE skeleton_agent SET lock_timeout = '10s';
+ALTER ROLE skeleton_agent SET idle_in_transaction_session_timeout = '60s';
 -- All table grants/policies are installed by reviewed migrations, not blanket DML.
 -- With an external continuous backup (#683), let the owner mark restore points:
 -- GRANT EXECUTE ON FUNCTION pg_create_restore_point(text) TO skeleton_owner;

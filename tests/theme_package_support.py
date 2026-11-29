@@ -12,7 +12,7 @@ from typing import Any
 
 NS = 'xmlns="http://www.w3.org/2000/svg"'
 LOGO_SVG = f'<svg {NS} viewBox="0 0 120 40"><title>Aurora</title><rect width="120" height="40" fill="#1d4ed8"/></svg>'
-FONT = b"wOF2" + b"\x00" * 252
+FONT = struct.pack(">4sIIHHIIHHIIIII", b"wOF2", 0x00010000, 256, 1, 0, 128, 100, 1, 0, 0, 0, 0, 0, 0) + b"\x00" * 208
 
 
 def png(width: int = 512, height: int = 512, grey: int = 0x80) -> bytes:

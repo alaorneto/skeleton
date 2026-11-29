@@ -488,6 +488,45 @@ def _weight(value: Any) -> str:
     return ""
 
 
+_WOFF2_FLAVORS = frozenset({0x00010000, 0x4F54544F, 0x74746366})
+
+
+def _valid_woff2(content: bytes) -> bool:
+    """Validate the 48-byte WOFF2 header (signature, flavor, length, numTables, reserved, offsets) (#892)."""
+    if len(content) < 48 or len(content) > FONT_MAX_BYTES:
+        return False
+    (
+        signature,
+        flavor,
+        length,
+        num_tables,
+        reserved,
+        total_sfnt_size,
+        total_compressed_size,
+        _major,
+        _minor,
+        meta_offset,
+        meta_length,
+        _meta_orig_length,
+        priv_offset,
+        priv_length,
+    ) = struct.unpack(">4sIIHHIIHHIIIII", content[:48])
+    if (
+        signature != b"wOF2"
+        or flavor not in _WOFF2_FLAVORS
+        or length != len(content)
+        or num_tables == 0
+        or reserved != 0
+        or total_sfnt_size == 0
+        or total_compressed_size == 0
+        or 48 + total_compressed_size > length
+    ):
+        return False
+    if meta_length and (meta_offset < 48 or meta_offset + meta_length > length):
+        return False
+    return not (priv_length and (priv_offset < 48 or priv_offset + priv_length > length))
+
+
 def _fonts(files: dict[str, bytes], manifest: dict[str, Any]) -> tuple[PackageFont, ...]:
     entries = manifest.get("fonts", [])
     if not isinstance(entries, list):
@@ -509,7 +548,7 @@ def _fonts(files: dict[str, bytes], manifest: dict[str, Any]) -> tuple[PackageFo
         path, content = _declared(files, entry.get("file"), "fonts", "font_file")
         if PurePosixPath(path).suffix != ".woff2" or path.count("/") != 1 or path in seen:  # Flat: the name is the URL.
             _fail("font_file", path=path)
-        if len(content) > FONT_MAX_BYTES or not content.startswith(b"wOF2"):
+        if not _valid_woff2(content):
             _fail("font_file", path=path)
         seen.add(path)
         weight = _weight(entry.get("weight"))

@@ -20,8 +20,15 @@ def clean_transfers(*, now: Any = None) -> int:
     from .models import TransferJob
 
     now = now or timezone.now()
+    active_states = (
+        TransferJob.State.QUEUED,
+        TransferJob.State.RUNNING,
+        TransferJob.State.APPLYING,
+    )
     removed = 0
-    for transfer in TransferJob.objects.filter(expires_at__lte=now).order_by("expires_at"):
+    for transfer in (
+        TransferJob.objects.filter(expires_at__lte=now).exclude(state__in=active_states).order_by("expires_at")
+    ):
         for key in (transfer.file_key, transfer.report_key):
             if key:
                 try:

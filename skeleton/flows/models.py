@@ -291,10 +291,20 @@ class FlowSubmission(OrganizationRecord):
     step_key = models.CharField(max_length=64, blank=True, default="")
     transition_key = models.CharField(max_length=140, blank=True, default="")
     origin = models.CharField(max_length=16)
+    # Version of the flow definition active when this form was submitted (for erasure after migration, #906).
+    definition_version = models.PositiveIntegerField(default=0)
     values = models.JSONField(default=dict, blank=True)
     sensitive_values = models.JSONField(default=dict, blank=True)
     # The values change only through the retention purge and the erasure of the person (#422).
-    immutable_fields = ("instance_id", "step_run_id", "task_id", "step_key", "transition_key", "origin")
+    immutable_fields = (
+        "instance_id",
+        "step_run_id",
+        "task_id",
+        "step_key",
+        "transition_key",
+        "origin",
+        "definition_version",
+    )
 
     class Meta(OrganizationRecord.Meta):
         constraints = OrganizationRecord.Meta.constraints + [

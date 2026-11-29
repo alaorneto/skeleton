@@ -316,11 +316,13 @@ def users_who_can_read(record: Any, user_ids: Iterable[UUID]) -> set[UUID]:
 
     from .models import GroupMember, GroupRole, MemberRole, RecordGrant, Role, TablePermission
 
-    if current_context().organization_id is None:
+    refuse_external()
+    tenant_id = current_context().organization_id
+    if tenant_id is None:
         raise MissingTenantContext("Authorization requires a tenant context.")
     wanted = set(user_ids)
     model = type(record)
-    if not wanted or record.deleted_at is not None:
+    if not wanted or record.deleted_at is not None or getattr(record, "organization_id", None) != tenant_id:
         return set()
     route = access_route(model)
     if route is None:
@@ -370,15 +372,14 @@ def users_who_can_read(record: Any, user_ids: Iterable[UUID]) -> set[UUID]:
         for group in member_groups:
             roles[membership] |= by_group.get(group, set())
     every_role = set().union(*roles.values())
-    live_roles = set(Role.objects.filter(pk__in=every_role).values_list("pk", flat=True))
+    role_rows = list(Role.objects.filter(pk__in=every_role).values_list("pk", "code", "is_builtin"))
+    live_roles = {pk for pk, _, _ in role_rows}
     readers = set(
         TablePermission.objects.filter(table=table, role_id__in=live_roles, action="read").values_list(
             "role_id", flat=True
         )
     )
-    admins = set(
-        Role.objects.filter(pk__in=live_roles, code="organization_admin", is_builtin=True).values_list("pk", flat=True)
-    )
+    admins = {pk for pk, code, is_builtin in role_rows if is_builtin and code == "organization_admin"}
     grants = list(
         RecordGrant.objects.filter(table=table, action="read", record_sysid=record.pk).values_list(
             "membership_id", "group_id", "role_id"
@@ -444,6 +445,7 @@ def authorized_audit_queryset(user: User) -> QuerySet[AuditEvent]:
         route = access_route(model)
         if route is not None and route.path:
             # A derived row (#564): audit on the anchor table and read on its anchor record.
+            # Tombstones of derived rows or rows under deleted intermediates also require restore on the anchor.
             anchor = route.anchor
             if not allows(anchor, "audit") or not allows(anchor, "read"):
                 continue
@@ -452,7 +454,17 @@ def authorized_audit_queryset(user: User) -> QuerySet[AuditEvent]:
             except PermissionDenied:
                 continue
             anchors = _authorized(anchor, subject, "read", False).values("sysid")
-            rows = model.objects.with_deleted().filter(**{f"{route.path}__in": anchors}).values_list("sysid", flat=True)
+            if allows(anchor, "restore"):
+                rows = (
+                    model.objects.with_deleted()
+                    .filter(**{f"{route.path}__in": anchors})
+                    .values_list("sysid", flat=True)
+                )
+            else:
+                live_links = {f"{link}__deleted_at__isnull": True for link in route.links}
+                rows = model.objects.filter(**{f"{route.path}__in": anchors}, **live_links).values_list(
+                    "sysid", flat=True
+                )
             allowed |= Q(model_label=model._meta.label_lower, record_sysid__in=rows)
             continue
         if not spec.expose_api or not issubclass(model, SecuredRecord) or not allows(model, "audit"):

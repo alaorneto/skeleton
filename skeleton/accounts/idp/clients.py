@@ -15,15 +15,17 @@ tokens of its grant; revoking a client deletes all of them.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import F, Func, JSONField, Q, Value
 from django.utils import timezone
 
 OIDC_SCOPES = ("openid", "profile", "email")
@@ -93,9 +95,14 @@ def validate_redirect_uri(value: Any) -> str:
     return value
 
 
+def has_control_chars(value: Any) -> bool:
+    """True when ``value`` is a string containing ASCII control characters (0x00–0x1F or 0x7F)."""
+    return isinstance(value, str) and any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
+
+
 def redirect_uri_allowed(value: Any, registered: list[str]) -> bool:
     """The RFC 8252 match: a registered loopback URI with the same host and path, on any port."""
-    if not isinstance(value, str):
+    if not isinstance(value, str) or has_control_chars(value):
         return False
     try:
         parts = urlsplit(value)
@@ -218,7 +225,7 @@ def usable(token: Any) -> bool:
     )
 
 
-def lookup(value: Any, *, types: tuple[str, ...], client_id: str | None = None) -> Any | None:
+def lookup(value: Any, *, types: tuple[str, ...], client_id: str | None = None, lock: bool = False) -> Any | None:
     """The live (not expired) token whose hash matches ``value``; the unique (type, hash) index serves it."""
     from allauth.idp.oidc.models import Token
 
@@ -227,7 +234,46 @@ def lookup(value: Any, *, types: tuple[str, ...], client_id: str | None = None) 
     queryset = Token.objects.valid().by_value(value).filter(type__in=types).select_related("user")
     if client_id is not None:
         queryset = queryset.filter(client_id=client_id)
+    if lock:
+        queryset = queryset.select_for_update(of=("self",))
     return queryset.first()
+
+
+def _code_auth_version_key(code: str) -> str:
+    digest = hashlib.sha256(code.encode("utf-8")).hexdigest()
+    return f"skeleton:oidc-code-av:{digest}"
+
+
+def record_code_auth_version(code: str, *, user: Any) -> None:
+    """Bind an authorization code to the user's ``auth_version`` at issue time (#859)."""
+    from allauth.idp.oidc import app_settings
+
+    ttl = int(getattr(app_settings, "AUTHORIZATION_CODE_EXPIRES_IN", 60)) + 60
+    cache.set(
+        _code_auth_version_key(code),
+        {"user_id": str(user.pk), "auth_version": user.auth_version},
+        timeout=ttl,
+    )
+
+
+def code_auth_version_state(code: Any) -> tuple[bool, int | None]:
+    """Return ``(still_valid, issued_auth_version)`` for an authorization code."""
+    from skeleton.accounts.models import User
+
+    if not isinstance(code, str) or not code or len(code) > 512:
+        return True, None
+    record = cache.get(_code_auth_version_key(code))
+    if not isinstance(record, dict) or "user_id" not in record or "auth_version" not in record:
+        return True, None
+    user = User.all_objects.filter(pk=record["user_id"]).only("is_active", "deleted_at", "auth_version").first()
+    if user is None or not user.is_active or user.deleted_at is not None:
+        return False, record["auth_version"]
+    return user.auth_version == record["auth_version"], record["auth_version"]
+
+
+def clear_code_auth_version(code: Any) -> None:
+    if isinstance(code, str) and code and len(code) <= 512:
+        cache.delete(_code_auth_version_key(code))
 
 
 def grant_tokens(token: Any) -> Any:
@@ -246,8 +292,18 @@ def revoke_grant(token: Any) -> int:
     return deleted
 
 
-def stamp_issued(*, access_token: str, refresh_token: str | None, previous: dict[str, Any] | None) -> None:
-    """Stamp the tokens allauth just issued; a renewal keeps the grant and its start."""
+def stamp_issued(
+    *,
+    access_token: str,
+    refresh_token: str | None,
+    previous: dict[str, Any] | None,
+    expected_auth_version: int | None = None,
+) -> bool:
+    """Stamp the tokens allauth just issued; a renewal keeps the grant and its start.
+
+    Returns ``False`` when ``expected_auth_version`` no longer matches the user's current
+    ``auth_version`` (caller rolls back the transaction and answers ``invalid_grant``).
+    """
     from allauth.idp.oidc.adapter import get_adapter
     from allauth.idp.oidc.models import Token
 
@@ -264,6 +320,8 @@ def stamp_issued(*, access_token: str, refresh_token: str | None, previous: dict
     ]
     if len(rows) != len(hashes) or any(row.user is None for row in rows):
         raise RuntimeError("Issued OIDC tokens not found.")
+    if expected_auth_version is not None and rows[0].user.auth_version != expected_auth_version:
+        return False
     stamp = {
         "grant": (previous or {}).get("grant") or uuid.uuid4().hex,
         "connected_at": (previous or {}).get("connected_at") or timezone.now().isoformat(),
@@ -274,22 +332,41 @@ def stamp_issued(*, access_token: str, refresh_token: str | None, previous: dict
         data[META] = stamp
         row.data = data
         row.save(update_fields=["data"])
+    return True
+
+
+def _utc_iso(moment: datetime) -> str:
+    return moment.astimezone(timezone.UTC).strftime("%Y-%m-%dT%H:%M:%S.%f+00:00")
 
 
 def touch(token: Any) -> None:
-    """Record the last use of an access token, at most once per window (cache marker first)."""
+    """Record the last use of an access token, at most once per window (cache + DB guard)."""
     from allauth.idp.oidc.models import Token
 
+    now = timezone.now()
+    stamp = meta(token)
+    if stamp is None:
+        return
+    used = _moment(stamp.get("last_used_at"))
+    if used is not None and (now - used).total_seconds() < TOUCH_WINDOW_S:
+        return
     try:
         if not cache.add(f"skeleton:oidc-used:{token.pk}", 1, timeout=TOUCH_WINDOW_S):
             return
-    except Exception:  # noqa: BLE001, S110 - without the cache, write anyway: one small update
+    except Exception:  # noqa: BLE001, S110 - without the cache, fall back to the DB temporal guard
         pass
-    data = dict(token.data) if isinstance(token.data, dict) else {}
-    stamp = dict(data.get(META) or {})
-    stamp["last_used_at"] = timezone.now().isoformat()
-    data[META] = stamp
-    Token.objects.filter(pk=token.pk).update(data=data)
+    iso_now = _utc_iso(now)
+    iso_cutoff = _utc_iso(now - timedelta(seconds=TOUCH_WINDOW_S))
+    Token.objects.filter(pk=token.pk, data__has_key=META).filter(
+        Q(**{f"data__{META}__last_used_at__isnull": True}) | Q(**{f"data__{META}__last_used_at__lt": iso_cutoff})
+    ).update(
+        data=Func(
+            F("data"),
+            Value([META, "last_used_at"]),
+            Value(iso_now, output_field=JSONField()),
+            function="jsonb_set",
+        )
+    )
 
 
 # --------------------------------------------------------------------------- connected devices

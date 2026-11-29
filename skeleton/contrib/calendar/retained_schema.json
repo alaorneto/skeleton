@@ -189,7 +189,7 @@
     }
    ],
    "db_table": "skeleton_calendar_calendar",
-   "description": "Calend\u00e1rios pessoais e compartilhados da organiza\u00e7\u00e3o; eventos herdam a autoriza\u00e7\u00e3o deles.",
+   "description": "Calendários pessoais e compartilhados da organização; eventos herdam a autorização deles.",
    "infrastructure": {
     "columns": [
      {
@@ -293,13 +293,14 @@
       "type": "CharField"
      }
     ],
+    "guard_version": 2,
     "immutable_fields": [
      "kind"
     ],
     "scope": "organization",
     "sensitive_fields": []
    },
-   "label": "Calend\u00e1rios",
+   "label": "Calendários",
    "model_label": "skeleton_calendar.calendar",
    "scope": "organization",
    "sensitive_fields": []
@@ -604,7 +605,7 @@
     }
    ],
    "db_table": "skeleton_calendar_event",
-   "description": "Eventos dos calend\u00e1rios; leitura e escrita derivadas do calend\u00e1rio.",
+   "description": "Eventos dos calendários; leitura e escrita derivadas do calendário.",
    "infrastructure": {
     "columns": [
      {
@@ -778,6 +779,7 @@
       "type": "CharField"
      }
     ],
+    "guard_version": 2,
     "immutable_fields": [
      "calendar_id",
      "uid",
@@ -997,6 +999,7 @@
       "type": "BooleanField"
      }
     ],
+    "guard_version": 2,
     "immutable_fields": [
      "event_id",
      "membership_id"
@@ -1121,7 +1124,7 @@
     }
    ],
    "db_table": "skeleton_calendar_eventreminder",
-   "description": "Lembretes de evento em minutos antes de cada ocorr\u00eancia.",
+   "description": "Lembretes de evento em minutos antes de cada ocorrência.",
    "infrastructure": {
     "columns": [
      {
@@ -1185,6 +1188,7 @@
       "type": "CharField"
      }
     ],
+    "guard_version": 2,
     "immutable_fields": [
      "event_id"
     ],

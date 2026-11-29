@@ -179,12 +179,12 @@ def update_settings(*, actor: Any, data: dict[str, Any], expected_revision: int)
     values = _clean(data)
     from .setting_locks import require_unlocked
 
-    # A setting the platform locked (#701) keeps its value: a form sends it unchanged.
-    require_unlocked(
-        {f"organization.{name}": value for name, value in values.items()},
-        field_of={f"organization.{name}": name for name in values},
-    )
     with organization_lock(actor) as organization:
+        # A setting the platform locked (#701) keeps its value: checked under organization_lock.
+        require_unlocked(
+            {f"organization.{name}": value for name, value in values.items()},
+            field_of={f"organization.{name}": name for name in values},
+        )
         record = OrganizationSettings.objects.select_for_update().filter(organization=organization).first()
         if revision_of(record) != expected_revision:
             raise ConcurrentUpdate("Organization settings changed.")

@@ -343,3 +343,61 @@ def test_rest_api_refuses_a_locked_app(setup):
         headers={"If-Match": f'"{state.json()["revision"]}"', "X-CSRFToken": client.cookies["csrftoken"].value},
     )
     assert response.status_code == 409 and response.json()["code"] == "setting_locked"
+
+
+def test_concurrent_lock_and_organization_write_serialize(setup):
+    import threading
+
+    from django.core.exceptions import ValidationError
+    from django.db import connections
+
+    from skeleton.common.exceptions import ConcurrentUpdate
+    from skeleton.tenancy import organization_settings, setting_locks
+
+    platform, org_a, _, _ = setup
+    initial = settings_of(org_a)
+    expected_rev = initial.revision if initial is not None else 0
+    barrier = threading.Barrier(2)
+    results: dict[str, str] = {}
+
+    def apply_lock() -> None:
+        try:
+            barrier.wait(timeout=5)
+            with request_context(actor=platform, request_id=uuid4(), source="test:lock-race"):
+                setting_locks.lock_setting(
+                    actor=platform,
+                    organization=org_a,
+                    key="organization.brand_color",
+                    value="#112233",
+                    reason="Plataforma",
+                    expected_revision=0,
+                )
+            results["lock"] = "ok"
+        finally:
+            connections.close_all()
+
+    def write_org() -> None:
+        try:
+            barrier.wait(timeout=5)
+            with tenant_context(organization_id=org_a.pk, actor=platform, source="test:org-write-race"):
+                organization_settings.update_settings(
+                    actor=platform,
+                    data={"brand_color": "#abcdef"},
+                    expected_revision=expected_rev,
+                )
+            results["write"] = "ok"
+        except (ValidationError, ConcurrentUpdate):
+            results["write"] = "refused"
+        finally:
+            connections.close_all()
+
+    t1 = threading.Thread(target=apply_lock)
+    t2 = threading.Thread(target=write_org)
+    t1.start()
+    t2.start()
+    t1.join(timeout=15)
+    t2.join(timeout=15)
+    assert results["lock"] == "ok"
+    assert results["write"] in ("ok", "refused")
+    # Regardless of execution order, the locked value always wins and is never overwritten.
+    assert settings_of(org_a).brand_color == "#112233"

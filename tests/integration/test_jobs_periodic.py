@@ -187,3 +187,25 @@ def test_window_is_passed_only_to_types_that_declare_it(organizations):
     plain = list(Job.all_objects.filter(job_type="test.tick").values_list("payload", flat=True))
     assert windowed and all(payload == {"window": "20261109T100000Z"} for payload in windowed)
     assert all(not payload for payload in plain)
+
+
+def test_organization_scheduling_error_is_isolated_and_logged(organizations, monkeypatch, caplog):
+    import logging
+
+    from skeleton.jobs import services as job_services
+
+    alpha, beta = organizations
+    register_periodic("tick", "test.tick", every=timedelta(minutes=5))
+    real_enqueue = job_services.enqueue
+
+    def flaky_enqueue(code, *, organization_id=None, **kwargs):
+        if organization_id == alpha.pk:
+            raise RuntimeError("boom-alpha")
+        return real_enqueue(code, organization_id=organization_id, **kwargs)
+
+    monkeypatch.setattr(job_services, "enqueue", flaky_enqueue)
+    with caplog.at_level(logging.ERROR, logger="skeleton.security"):
+        created = schedule_due(now=NOW)
+    assert created == 1
+    assert [row[0] for row in ticks()] == [beta.pk]
+    assert any(getattr(record, "event", None) == "job.schedule_failed" for record in caplog.records)

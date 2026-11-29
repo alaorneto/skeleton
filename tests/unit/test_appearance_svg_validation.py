@@ -76,6 +76,34 @@ REFUSED = [
     ("too large", b" " * (MAX_BYTES + 1), SvgProblem("too_large")),
     ("not bytes", "texto", SvgProblem("too_large")),
     ("too deep", svg("<g>" * 32 + "</g>" * 32), SvgProblem("too_complex")),
+    (
+        "style image-set",
+        svg("<rect style=\"background:image-set('https://x/y.png' 1x)\"/>"),
+        SvgProblem("style", "style"),
+    ),
+    ("style image()", svg("<rect style=\"background:image('https://x/y.png')\"/>"), SvgProblem("style", "style")),
+    ("style src()", svg("<rect style=\"background:src('https://x/y.png')\"/>"), SvgProblem("style", "style")),
+    (
+        "style cr breakout",
+        svg("<rect style=\"fill:'x&#13;'/*&#10;background:url(https://evil/x)*/\"/>"),
+        SvgProblem("style", "style"),
+    ),
+    ("use self cycle", svg('<g id="a"><use href="#a"/></g>'), SvgProblem("too_complex")),
+    (
+        "use mutual cycle",
+        svg('<defs><g id="a"><use href="#b"/></g><g id="b"><use href="#a"/></g></defs><use href="#a"/>'),
+        SvgProblem("too_complex"),
+    ),
+    (
+        "use exponential expansion",
+        svg(
+            "<defs>"
+            '<g id="g0"><rect/></g>'
+            + "".join(f'<g id="g{i}"><use href="#g{i - 1}"/><use href="#g{i - 1}"/></g>' for i in range(1, 14))
+            + '</defs><use href="#g13"/>'
+        ),
+        SvgProblem("too_complex"),
+    ),
 ]
 
 

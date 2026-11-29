@@ -172,6 +172,9 @@ def _validate_application_routes(manifest):
 
     from skeleton.tenancy.routing import ORG
 
+    if not any((manifest.urls, manifest.api_urls, manifest.portal_urls, manifest.user_urls)):
+        return None
+    package = apps.get_app_config(manifest.app_label).name
     routes = None
     if manifest.urls:
         module, app_name, namespace = include(manifest.urls)
@@ -179,7 +182,7 @@ def _validate_application_routes(manifest):
             raise ValidationError("Application URLs require their own app-label namespace.")
         patterns = module.urlpatterns if hasattr(module, "urlpatterns") else module
         _validate_reserved_routes(patterns)
-        _validate_owned_routes(patterns, apps.get_app_config(manifest.app_label).name)
+        _validate_owned_routes(patterns, package)
         routes = (
             path(
                 ORG + "apps/" + manifest.app_label + "/",
@@ -192,7 +195,32 @@ def _validate_application_routes(manifest):
         if app_name not in own_names or namespace not in (None, app_name):
             raise ValidationError("Application API URLs require their own app-label namespace.")
         patterns = module.urlpatterns if hasattr(module, "urlpatterns") else module
-        _validate_owned_routes(patterns, apps.get_app_config(manifest.app_label).name)
+        _validate_owned_routes(patterns, package)
+    if manifest.portal_urls:
+        module, app_name, namespace = include(manifest.portal_urls)
+        own_names = (None, manifest.app_label, manifest.app_label + "_portal")
+        if app_name not in own_names or namespace not in (None, app_name):
+            raise ValidationError("Application portal URLs require their own app-label namespace.")
+        patterns = module.urlpatterns if hasattr(module, "urlpatterns") else module
+        _validate_reserved_routes(patterns)
+        _validate_owned_routes(patterns, package)
+    if manifest.portal_api_urls:
+        module, app_name, namespace = include(manifest.portal_api_urls)
+        own_names = (None, manifest.app_label, manifest.app_label + "_portal", manifest.app_label + "_portal_api")
+        if app_name not in own_names or namespace not in (None, app_name):
+            raise ValidationError("Application portal API URLs require their own app-label namespace.")
+        patterns = module.urlpatterns if hasattr(module, "urlpatterns") else module
+        _validate_owned_routes(patterns, package)
+    if manifest.user_urls:
+        if not manifest.bundled:
+            raise ValidationError("Only bundled first-party apps may declare user_urls.")
+        module, app_name, namespace = include(manifest.user_urls)
+        own_names = (manifest.app_label, manifest.app_label + "_me")
+        if app_name not in own_names or namespace not in (None, app_name):
+            raise ValidationError("Application user URLs require their own app-label namespace.")
+        patterns = module.urlpatterns if hasattr(module, "urlpatterns") else module
+        _validate_reserved_routes(patterns)
+        _validate_owned_routes(patterns, package)
     return routes
 
 

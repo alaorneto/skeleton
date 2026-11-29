@@ -21,7 +21,7 @@ import json
 import logging
 import re
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
@@ -80,10 +80,13 @@ def authorize(request):
 
     _enabled()
     if request.method == "GET":
+        raw_redirect = request.GET.get("redirect_uri")
+        if clients.has_control_chars(raw_redirect):
+            return HttpResponseBadRequest(gettext("Redirect inválido."), content_type="text/plain; charset=utf-8")
         native = clients.active_client(request.GET.get("client_id"))
         if native is None:
             return _authorization_refused(request, None, gettext("Cliente desconhecido ou desativado."))
-        if not clients.redirect_uri_allowed(request.GET.get("redirect_uri"), list(native.redirect_uris)):
+        if not clients.redirect_uri_allowed(raw_redirect, list(native.redirect_uris)):
             return _authorization_refused(request, None, gettext("Redirect não registrado para este cliente."))
         if request.GET.get("code_challenge_method") != "S256" or not CHALLENGE.fullmatch(
             request.GET.get("code_challenge", "")
@@ -93,13 +96,20 @@ def authorize(request):
             return _authorization_refused(request, native, gettext("Use response_type=code."))
     if request.user.is_authenticated and _needs_mfa(request.user):
         return redirect("mfa_index")
-    return idp.authorization(request)
+    response = idp.authorization(request)
+    if response.status_code == 302 and request.user.is_authenticated:
+        location = response.get("Location", "")
+        codes = parse_qs(urlsplit(location).query).get("code")
+        if codes:
+            clients.record_code_auth_version(codes[0], user=request.user)
+    return response
 
 
 @csrf_exempt
 @require_POST
 def token(request):
     from allauth.idp.oidc import views as idp
+    from allauth.idp.oidc.internal.oauthlib import authorization_codes
     from allauth.idp.oidc.models import Token
 
     _enabled()
@@ -110,22 +120,44 @@ def token(request):
     if clients.active_client(client_id) is None:
         return _oauth_error("invalid_client", "Cliente desconhecido ou desativado.", 401)
     previous = None
+    expected_auth_version: int | None = None
+    code = request.POST.get("code") if grant_type == "authorization_code" else None
     with transaction.atomic():
         if grant_type == "refresh_token":
             current = clients.lookup(
-                request.POST.get("refresh_token"), types=(Token.Type.REFRESH_TOKEN,), client_id=client_id
+                request.POST.get("refresh_token"),
+                types=(Token.Type.REFRESH_TOKEN,),
+                client_id=client_id,
+                lock=True,
             )
             if current is not None and not clients.usable(current):
                 clients.revoke_grant(current)
                 logger.info("oidc_grant_invalidated", extra={"event": "oidc_grant_invalidated"})
                 return _oauth_error("invalid_grant", "Sessão do dispositivo encerrada.")
             previous = clients.meta(current) if current is not None else None
+        elif grant_type == "authorization_code" and code:
+            valid, expected_auth_version = clients.code_auth_version_state(code)
+            if not valid:
+                authorization_codes.invalidate(client_id, code)
+                clients.clear_code_auth_version(code)
+                logger.info("oidc_grant_invalidated", extra={"event": "oidc_grant_invalidated"})
+                return _oauth_error("invalid_grant", "Sessão do dispositivo encerrada.")
         response = idp.token(request)
         if response.status_code == 200:
             body = json.loads(response.content)
-            clients.stamp_issued(
-                access_token=body["access_token"], refresh_token=body.get("refresh_token"), previous=previous
+            stamped = clients.stamp_issued(
+                access_token=body["access_token"],
+                refresh_token=body.get("refresh_token"),
+                previous=previous,
+                expected_auth_version=expected_auth_version,
             )
+            if not stamped:
+                transaction.set_rollback(True)
+                clients.clear_code_auth_version(code)
+                logger.info("oidc_grant_invalidated", extra={"event": "oidc_grant_invalidated"})
+                return _oauth_error("invalid_grant", "Sessão do dispositivo encerrada.")
+            if code:
+                clients.clear_code_auth_version(code)
     return response
 
 

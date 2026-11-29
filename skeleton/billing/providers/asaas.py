@@ -56,8 +56,8 @@ _REFUNDED = {"REFUNDED", "REFUND_REQUESTED", "REFUND_IN_PROGRESS", "PARTIALLY_RE
 _METHODS = {"PIX": "pix", "BOLETO": "boleto", "CREDIT_CARD": "card"}
 
 
-def _decimal(amount: int) -> float:
-    return float(Decimal(money.format_amount(amount, "BRL")))
+def _decimal(amount: int) -> Decimal:
+    return Decimal(money.format_amount(amount, "BRL"))
 
 
 def _minor(value: Any) -> int:

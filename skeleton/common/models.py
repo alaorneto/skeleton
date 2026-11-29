@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import models, router, transaction
+from django.db import connections, models, router, transaction
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext, gettext_lazy
@@ -158,6 +158,8 @@ class SystemRecord(models.Model):
             raise RecordSealed("The parent record is sealed: its children cannot change.")
 
     def _ensure_snapshot(self, using: str) -> dict[str, Any]:
+        if "revision" in self.get_deferred_fields():
+            raise ConcurrentUpdate("Cannot save a record whose revision field was deferred.")
         tracked = {"sysid", "revision", "created_at", "created_by", *self.immutable_fields, *self._seal_tracked()}
         parent = self._parent_attname()
         if parent is not None:
@@ -200,28 +202,70 @@ class SystemRecord(models.Model):
                     "(command_context in a management command, or a global system job)."
                 )
 
+    def _read_parent_reference(
+        self, target: type["SystemRecord"], pk: Any, *, using: str, has_organization: bool
+    ) -> dict[str, Any] | None:
+        if (
+            getattr(self, "_locking_references", False)
+            and target.soft_delete_reference_policy != "retain"
+            and not target.append_only
+            and connections[using].vendor == "postgresql"
+            and transaction.get_connection(using).in_atomic_block
+        ):
+            conn = connections[using]
+            q = conn.ops.quote_name
+            cols = [q("deleted_at")]
+            if has_organization:
+                cols.append(q("organization_id"))
+            pk_col = target._meta.pk.column or "sysid"
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    f"SELECT {', '.join(cols)} FROM {q(target._meta.db_table)} WHERE {q(pk_col)} = %s FOR SHARE",  # noqa: S608 - identifiers quoted via quote_name
+                    [pk],
+                )
+                row = cursor.fetchone()
+            if row is None:
+                return None
+            return {"deleted_at": row[0], "organization_id": row[1]} if has_organization else {"deleted_at": row[0]}
+        return (
+            target.all_objects.using(using)
+            .filter(pk=pk)
+            .values("deleted_at", *(("organization_id",) if has_organization else ()))
+            .first()
+        )
+
     def clean(self) -> None:
         super().clean()
         self._validate_context()
-        if self.deleted_at is not None and not self._state.adding:
-            using = self._state.db or "default"
-            if type(self).all_objects.using(using).filter(pk=self.pk, deleted_at__isnull=True).exists():
+        using = self._state.db or "default"
+        if self.deleted_at is not None and not self._state.adding and not getattr(self, "_skip_reference_check", False):
+            qs = type(self).all_objects.using(using).filter(pk=self.pk, deleted_at__isnull=True)
+            if (
+                getattr(self, "_locking_references", False)
+                and connections[using].vendor == "postgresql"
+                and transaction.get_connection(using).in_atomic_block
+            ):
+                qs = qs.select_for_update(no_key=True)
+            if qs.exists():
                 self._check_live_references(using)
         if self.deleted_at is None:
+            references: list[tuple[str, str, models.Field[Any, Any], type[SystemRecord], Any]] = []
             for field in self._meta.concrete_fields:
-                if not field.is_relation or not getattr(self, field.attname, None):
+                if not field.is_relation:
+                    continue
+                pk = getattr(self, field.attname, None)
+                if not pk:
                     continue
                 target = field.remote_field.model if field.remote_field is not None else None
                 if not isinstance(target, type) or not issubclass(target, SystemRecord):
                     continue
+                references.append((target._meta.db_table, str(pk), field, target, pk))
+            # Lock parents in deterministic (table, pk) order so multi-parent saves never deadlock.
+            references.sort(key=lambda item: (item[0], item[1]))
+            for _, _, field, target, pk in references:
                 # Only the two columns the checks read, never the whole target row (#341).
                 has_organization = hasattr(target, "organization_id")
-                related = (
-                    target.all_objects.using(self._state.db or "default")
-                    .filter(pk=getattr(self, field.attname))
-                    .values("deleted_at", *(("organization_id",) if has_organization else ()))
-                    .first()
-                )
+                related = self._read_parent_reference(target, pk, using=using, has_organization=has_organization)
                 if related is None:
                     continue  # The FK field validator supplies the missing-target error.
                 if related["deleted_at"] is not None and target.soft_delete_reference_policy != "retain":
@@ -269,7 +313,11 @@ class SystemRecord(models.Model):
                 self._prepare_create()
                 self._check_seal(None)
                 self._check_sealed_parent(using, None)
-                self.full_clean()
+                self._locking_references = True
+                try:
+                    self.full_clean()
+                finally:
+                    self._locking_references = False
                 super().save(force_insert=True, using=using)
             else:
                 if force_insert:
@@ -295,7 +343,11 @@ class SystemRecord(models.Model):
                     self.updated_at = timezone.now()
                     self.updated_by = context().actor
                     self.revision = expected_revision + 1
-                    self.full_clean()
+                    self._locking_references = True
+                    try:
+                        self.full_clean()
+                    finally:
+                        self._locking_references = False
                     fields = [field for field in self._meta.concrete_fields if not field.primary_key]
                     if update_fields is not None:
                         allowed = {"updated_at", "updated_by", "revision"} | update_fields
@@ -348,11 +400,20 @@ class SystemRecord(models.Model):
         state = self._memory_state()
         try:
             with transaction.atomic(using=using):
+                # Lock self FOR NO KEY UPDATE before checking live children so concurrent child saves
+                # (which lock PROTECT parents FOR SHARE) serialize and never leave a live child under a tombstone.
+                type(self).all_objects.using(using).select_for_update(no_key=True).filter(pk=self.pk).values_list(
+                    "pk", flat=True
+                ).first()
                 self._check_live_references(using)
                 self.deleted_at = timezone.now()
                 self.deleted_by = context().actor
                 fields = self._prepare_soft_delete()
-                self.save(using=using, update_fields={"deleted_at", "deleted_by"} | fields)
+                self._skip_reference_check = True
+                try:
+                    self.save(using=using, update_fields={"deleted_at", "deleted_by"} | fields)
+                finally:
+                    self._skip_reference_check = False
         except BaseException:
             self._restore_memory_state(state)
             raise
@@ -483,16 +544,21 @@ class SecuredRecord(OrganizationRecord):
         if self.deleted_at is None and self.owner_id and self.organization_id:
             from skeleton.tenancy.models import Membership
 
-            if not Membership.all_objects.filter(
-                organization_id=self.organization_id,
-                user_id=self.owner_id,
-                is_active=True,
-                deleted_at__isnull=True,
-                user__is_active=True,
-                user__deleted_at__isnull=True,
-                organization__is_active=True,
-                organization__deleted_at__isnull=True,
-            ).exists():
+            using = self._state.db or "default"
+            if (
+                not Membership.all_objects.using(using)
+                .filter(
+                    organization_id=self.organization_id,
+                    user_id=self.owner_id,
+                    is_active=True,
+                    deleted_at__isnull=True,
+                    user__is_active=True,
+                    user__deleted_at__isnull=True,
+                    organization__is_active=True,
+                    organization__deleted_at__isnull=True,
+                )
+                .exists()
+            ):
                 raise ValidationError({"owner": gettext("O responsável precisa ter vínculo ativo na organização.")})
 
 
@@ -555,11 +621,14 @@ class OperationalRecord(models.Model):
     def save(self, *args: Any, **kwargs: Any) -> None:
         if args:
             raise TypeError("Use keyword arguments for record save().")
+        using = kwargs.get("using") or router.db_for_write(type(self), instance=self)
         if self._state.adding:
             self._validate_context()
             self.created_at = self.updated_at = timezone.now()
+            super().save(**kwargs)
         else:
-            using = kwargs.get("using") or router.db_for_write(type(self), instance=self)
+            if kwargs.get("force_insert"):
+                raise ValueError("An existing record cannot be force-inserted.")
             names = self._identity_names()
             loaded = getattr(self, "_loaded_values", {})
             # The identity read when the instance was loaded or saved; the database only without it (#341).
@@ -571,8 +640,14 @@ class OperationalRecord(models.Model):
                 raise ImmutableRecord("Operational identity cannot change.")
             self._validate_context()
             self.updated_at = timezone.now()
-            if kwargs.get("update_fields") is not None:
-                kwargs["update_fields"] = set(kwargs["update_fields"]) | {"updated_at"}
-        super().save(**kwargs)
+            update_fields = kwargs.get("update_fields")
+            fields = [field for field in self._meta.concrete_fields if not field.primary_key]
+            if update_fields is not None:
+                allowed = {"updated_at"} | set(update_fields)
+                fields = [field for field in fields if field.name in allowed or field.attname in allowed]
+            values = {field.attname: getattr(self, field.attname) for field in fields}
+            queryset = type(self).all_objects.using(using).filter(pk=self.pk)
+            if models.QuerySet.update(queryset, **values) != 1:
+                raise ConcurrentUpdate("The operational record no longer exists.")
         identity = {name: getattr(self, name) for name in self._identity_names()}
         self._loaded_values = {**getattr(self, "_loaded_values", {}), **identity}

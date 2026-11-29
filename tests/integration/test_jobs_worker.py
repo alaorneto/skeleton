@@ -162,10 +162,12 @@ def test_expired_lease_is_requeued_once(tenant):
     job = claim("crashed-worker")
     assert job.pk == receipt.id
     Job.all_objects.filter(pk=job.pk).update(locked_until=timezone.now() - timedelta(seconds=1))
+    before_reap = timezone.now()
     assert reap_expired_leases() == 1
     assert reap_expired_leases() == 0
     job = Job.all_objects.get(pk=receipt.id)
     assert (job.state, job.locked_by, job.last_error_code) == ("queued", "", "lease_expired")
+    assert job.run_after > before_reap  # Requeued with backoff + jitter (#898).
     # The crashed worker cannot mark the job anymore: it lost the lease.
     stale = Job.all_objects.get(pk=receipt.id)
     stale.state = Job.State.RUNNING
@@ -316,3 +318,32 @@ def test_job_transaction_has_a_lock_timeout(tenant):
     make_due()
     Worker(worker_id="lock").run(once=True)
     assert seen_lock_timeouts == ["7s"]
+
+
+def test_job_timeout_escapes_handler_except_exception_and_rolls_back(tenant):
+    from skeleton.jobs.worker import JobTimeout
+
+    _, organization = tenant
+
+    def catching_handler(*, code, fail=False):
+        write_role(code=code)
+        try:
+            raise JobTimeout()
+        except Exception:  # noqa: BLE001 - handlers catching Exception must not swallow JobTimeout (#898)
+            return
+
+    register_job_type(JobType("test.catch_timeout", catching_handler, {"code": "str", "fail": "bool"}, max_attempts=2))
+    with system_context(reason="test:catch-timeout", organization_id=organization.pk):
+        receipt = enqueue(
+            "test.catch_timeout", organization_id=organization.pk, payload={"code": "timed", "fail": False}
+        )
+    make_due()
+    [outcome] = Worker(worker_id="timeout-worker").run(once=True)
+    job = Job.all_objects.get(pk=receipt.id)
+    assert (outcome.state, job.state, job.last_error_class, job.last_error_code) == (
+        "queued",
+        "queued",
+        "JobTimeout",
+        "timeout",
+    )
+    assert "timed" not in role_codes(organization)

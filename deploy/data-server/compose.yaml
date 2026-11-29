@@ -60,27 +60,31 @@ services:
       - postgres_socket:/var/run/postgresql
       - postgres_access:/var/lib/postgresql/skeleton
       - ./postgres-entrypoint.sh:/opt/data-server/entrypoint.sh:ro
+      - ./sync-pgbouncer-userlist.sh:/opt/data-server/sync-pgbouncer-userlist.sh:ro
       - ${DATA_TLS_DIR:?Define the directory with server.crt and server.key}:/opt/data-server/tls:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h /var/run/postgresql -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      test: ["CMD-SHELL", "pg_isready -h /var/run/postgresql -U $$POSTGRES_USER -d $$POSTGRES_DB && /bin/sh /opt/data-server/sync-pgbouncer-userlist.sh"]
       interval: 5s
       timeout: 5s
       retries: 20
 
   redis:
-    image: redis:8.10.3
+    image: redis:8.10.3@sha256:91cc9227bca4d2f717b1ad33d2ebba8127c16b0c2ca731dd9e6010d7629227a5
     restart: unless-stopped
-    # The password comes from the container environment ($$ escapes Compose interpolation), never the
-    # rendered command. volatile-lru evicts only keys with a TTL (every key of the core and of allauth
-    # has one); allkeys-lru could evict a TOTP anti-replay marker.
-    command: ["sh", "-c", "exec docker-entrypoint.sh redis-server --requirepass \"$$REDIS_PASSWORD\" --maxmemory \"$$REDIS_MAXMEMORY\" --maxmemory-policy volatile-lru"]
+    # TLS-only (port 0, tls-port 6379) and requirepass written to a 0600 redis.conf by the
+    # entrypoint, never passed in argv (#922). volatile-lru evicts only keys with a TTL (every key
+    # of the core and of allauth has one); allkeys-lru could evict a TOTP anti-replay marker.
+    entrypoint: ["/bin/sh", "/opt/data-server/redis-entrypoint.sh"]
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?Define the Redis password}
       REDIS_MAXMEMORY: ${REDIS_MAXMEMORY:-256mb}
     ports:
       - "${DATA_BIND_ADDRESS:?Define the private address of the data server}:${REDIS_PORT:?Define the Redis port of this instance}:6379"
+    volumes:
+      - ./redis-entrypoint.sh:/opt/data-server/redis-entrypoint.sh:ro
+      - ${DATA_TLS_DIR:?Define the directory with server.crt and server.key}:/opt/data-server/tls:ro
     healthcheck:
-      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli --tls --insecure ping | grep -q PONG"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -93,7 +97,7 @@ services:
   # entrypoint). It reads server.crt and server.key of DATA_TLS_DIR as its own user (uid 70): make
   # the key readable to it. Pin the image to the version you validated.
   pgbouncer:
-    image: edoburu/pgbouncer:v1.26.1-p0
+    image: edoburu/pgbouncer:v1.26.1-p0@sha256:488422e38cff912895d0d65d8963fcd306e6ac589a724398b6eb8e294e94d624
     profiles: ["pooler"]
     restart: unless-stopped
     environment:

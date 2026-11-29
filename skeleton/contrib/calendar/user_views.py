@@ -11,12 +11,14 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 
-from django.http import HttpResponse
+from django.http import HttpResponse, HttpResponseBadRequest
 from django.shortcuts import render
 from django.urls import reverse
+from django.utils.translation import gettext
 
 from skeleton.tenancy.aggregate import aggregate_route, for_each_organization, user_context
 
+from .recurrence import YEARS
 from .service_api import CalendarService
 from .views import _zone
 
@@ -31,12 +33,22 @@ APP_LABEL = "skeleton_calendar"
 def my_agenda(request: Any) -> HttpResponse:
     with user_context(request, source="http:calendar-mine-zone"):  # The profile zone needs the person's context.
         zone = _zone(request.user)
-    try:
-        day = date.fromisoformat(request.GET["date"]) if request.GET.get("date") else datetime.now(zone).date()
-    except ValueError:
+    raw_date = request.GET.get("date")
+    if raw_date:
+        try:
+            day = date.fromisoformat(raw_date)
+        except ValueError:
+            return HttpResponseBadRequest(gettext("Data inválida."))
+        if not YEARS[0] <= day.year <= YEARS[1]:
+            return HttpResponseBadRequest(gettext("Data fora do intervalo aceito."))
+    else:
         day = datetime.now(zone).date()
-    start = datetime.combine(day, time(), tzinfo=zone)
-    end = start + timedelta(days=14)
+    try:
+        start = datetime.combine(day, time(), tzinfo=zone)
+        end = start + timedelta(days=14)
+        last_day = day + timedelta(days=14)
+    except OverflowError:
+        return HttpResponseBadRequest(gettext("Data fora do intervalo aceito."))
 
     def read(organization_id: UUID) -> Any:
         from skeleton.service_api import InvalidInput
@@ -49,7 +61,6 @@ def my_agenda(request: Any) -> HttpResponse:
     results = for_each_organization(
         request.user, read, source="http:calendar-mine", request_id=request.request_id, app_label=APP_LABEL
     )
-    last_day = day + timedelta(days=14)
     items = sorted(
         (
             {

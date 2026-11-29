@@ -59,8 +59,8 @@ _METHODS = {"bank_transfer": "pix", "ticket": "boleto", "credit_card": "card", "
 CURRENCIES = frozenset({"ARS", "BRL", "CLP", "COP", "MXN", "PEN", "UYU"})
 
 
-def _decimal(amount: int, currency: str) -> float:
-    return float(Decimal(money.format_amount(amount, currency)))
+def _decimal(amount: int, currency: str) -> Decimal:
+    return Decimal(money.format_amount(amount, currency))
 
 
 def _minor(value: Any, currency: str) -> int:

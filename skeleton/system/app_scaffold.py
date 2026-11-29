@@ -185,7 +185,7 @@ def render_files(scaffold, *, standalone=False):
         "table_key": scaffold.table_key,
         "verbose_name": scaffold.verbose_name,
         "package_name": scaffold.package_name,
-        "skeleton_version": core_version(),
+        "skeleton_version": core_version()["version"],
     }
     layout = {
         "__init__.py": "__init__.py-tpl",

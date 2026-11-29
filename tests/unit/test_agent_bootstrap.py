@@ -294,6 +294,40 @@ def test_an_interrupted_first_start_leaves_no_active_pointer_and_starts_again(tm
     assert len(left) == 1  # The partial release was removed before the new one.
 
 
+def test_crash_after_freeze_and_between_cutover_and_active_recovers_cleanly(tmp_path, monkeypatch):
+    # Crash after freeze (0555 top dir) -> next bootstrap discards frozen partial dir and succeeds (#920).
+    service = service_for(tmp_path / "after-freeze")
+    package = str(signed_release(tmp_path / "after-freeze"))
+    real_cutover = service.backend.cutover
+
+    def fail_cutover(release):
+        raise RuntimeError("boom after freeze")
+
+    service.backend.cutover = fail_cutover
+    with pytest.raises(RuntimeError, match="boom after freeze"):
+        install_initial(service, release_file=package)
+    service.backend.cutover = real_cutover
+    assert install_initial(service, release_file=package)["state"] == "installed"
+
+    # Crash between cutover and _write_active -> next bootstrap completes _write_active idempotently (#920).
+    service2 = service_for(tmp_path / "after-cutover")
+    package2 = str(signed_release(tmp_path / "after-cutover"))
+    real_write_active = service2._write_active
+
+    def fail_write_active(*args, **kwargs):
+        raise RuntimeError("boom after cutover")
+
+    monkeypatch.setattr(service2, "_write_active", fail_write_active)
+    with pytest.raises(RuntimeError, match="boom after cutover"):
+        install_initial(service2, release_file=package2)
+    assert Path(service2.config["active_link"]).is_symlink()
+    assert not (service2.store.root / "active.json").exists()
+    monkeypatch.setattr(service2, "_write_active", real_write_active)
+    recovered = install_initial(service2, release_file=package2)
+    assert recovered["state"] == "installed" and recovered["generation"] == 0
+    assert (service2.store.root / "active.json").exists()
+
+
 def test_untrusted_or_unusable_packages_are_refused_before_any_migration(tmp_path, subtests):
     service = service_for(tmp_path)
     with subtests.test(case="publisher not approved"):

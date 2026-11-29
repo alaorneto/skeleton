@@ -196,7 +196,8 @@ def test_retention_deletes_only_terminal_states_past_their_window(platform):
     assert selected == {old_success.pk, old_cancelled.pk, old_dead.pk}
     now = timezone.now()
     WorkerHeartbeat(worker_id="gone", state="stopped", last_seen=now - timedelta(days=40)).save()
-    WorkerHeartbeat(worker_id="alive", state="running", last_seen=now - timedelta(days=40)).save()
+    WorkerHeartbeat(worker_id="abandoned", state="running", last_seen=now - timedelta(days=40)).save()
+    WorkerHeartbeat(worker_id="alive", state="running", last_seen=now).save()
     # The real path: the registered global job, run by the worker as the runtime role.
     from skeleton.testing.jobs import run_pending_jobs
 

@@ -6,6 +6,7 @@ the declared field type before any comparison, so ``"900" < "1000"`` never compa
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -18,6 +19,7 @@ from .spec import Field
 MAX_TEXT = 20000
 MAX_STR = 500
 ORDERED_TYPES = ("int", "decimal", "date", "datetime", "str", "text", "choice")
+_INT = re.compile(r"^[+-]?\d+\Z", re.ASCII)
 
 
 class InvalidValue(ValueError):
@@ -86,7 +88,7 @@ def parse(field: Field, raw: Any) -> Any:
             return raw
         if isinstance(raw, str):
             text = raw.strip()
-            if text.lstrip("+-").isdigit() and text.isascii() and len(text) <= 20:
+            if _INT.fullmatch(text) and len(text) <= 20:
                 return int(text)
         raise InvalidValue(gettext("Use um número inteiro."))
     if kind == "decimal":

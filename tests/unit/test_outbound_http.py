@@ -108,6 +108,7 @@ def test_a_name_with_any_internal_address_is_refused():
         ("http://hooks.example/x", "scheme"),
         ("ftp://hooks.example/x", "scheme"),
         ("https://hooks.example:8080/x", "port"),
+        ("https://hooks.example:0/x", "port"),
         ("https://user:pass@hooks.example/x", "invalid_url"),
         ("https:///x", "invalid_url"),
         ("https://hooks.example:99999/x", "invalid_url"),
@@ -261,9 +262,30 @@ def test_name_resolution_has_its_own_timeout():
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (PUBLIC, 443))]
 
     started = time.monotonic()
-    with pytest.raises(OutboundRequestRefused) as refused:
+    with pytest.raises(outbound_http.OutboundRequestFailed) as failed:
         validate_url("https://slow.example/x", resolver=slow, timeout=0.3)
-    assert refused.value.code == "unresolvable" and time.monotonic() - started < 2
+    assert failed.value.code == "dns_timeout" and time.monotonic() - started < 2
+
+
+def test_dual_stack_tries_remaining_validated_addresses(receiver, monkeypatch):
+    """When the first validated IP refuses connection, the next validated IP is tried (#899)."""
+    second_ip = "127.0.0.1"
+    first_ip = "198.51.100.1"
+    attempted = []
+    real_create = socket.create_connection
+
+    def flaky_connect(address, timeout=None, *args, **kwargs):
+        attempted.append(address)
+        if address[0] == first_ip:
+            raise ConnectionRefusedError("first IP unreachable")
+        return real_create(address, timeout, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "create_connection", flaky_connect)
+    url = f"http://dual.example:{receiver.server_port}/hook"
+    with override_settings(DEBUG=True, SKELETON_OUTBOUND_HTTP_DEVELOPMENT_OVERRIDE=True):
+        response = request("POST", url, body=b"{}", resolver=resolver_for([first_ip, second_ip]))
+    assert response.status == 200
+    assert attempted == [(first_ip, receiver.server_port), (second_ip, receiver.server_port)]
 
 
 def test_deadline_timer_is_cancelled_after_the_request(receiver):

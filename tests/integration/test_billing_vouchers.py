@@ -133,7 +133,7 @@ def test_refusals_are_uniform_and_limits_hold(billing, settings):
             assert codes(refused) == ["invalid_voucher"], code
         with pytest.raises(ValidationError) as trial:
             vouchers.redeem("EXT", now=MAR1)
-        assert codes(trial) == ["not_trialing"]
+        assert codes(trial) == ["invalid_voucher"]
         vouchers.redeem("ONE", now=MAR1)
         with pytest.raises(ValidationError) as twice:
             vouchers.redeem("ONE", now=MAR1)
@@ -171,3 +171,30 @@ def test_catalog_validation(billing, subtests):
     voucher(code="DUP", kind="percent", value=100, duration="once")
     with pytest.raises(ValidationError):
         voucher(code="dup", kind="percent", value=100, duration="once")  # Codes ignore case.
+
+
+def test_stacked_scoped_vouchers_never_spill_and_preserve_unused_cycles(billing):
+    scenario, prices = billing
+    voucher(code="NOTES50", kind="percent", value=5000, duration="once", applies_to=["notes"])
+    voucher(code="NOTES100", kind="percent", value=10000, duration="once", applies_to=["notes"])
+    voucher(code="NOTES_EXTRA", kind="fixed", value=1000, currency="BRL", duration="once", applies_to=["notes"])
+    with system_context(reason="test:voucher-stack", organization_id=scenario.a.pk):
+        subscribed(scenario, prices, notes=True)
+        # Plan = 10000, Notes = 2000. Redeemed in order: 50% on notes (-1000), 100% on notes (-1000), fixed (-0).
+        r1 = vouchers.redeem("NOTES50", now=MAR1)
+        r2 = vouchers.redeem("NOTES100", now=MAR1 + timedelta(seconds=1))
+        r3 = vouchers.redeem("NOTES_EXTRA", now=MAR1 + timedelta(seconds=2))
+
+        first = engine.renew_due(now=month(1))
+        assert first.total == 10000  # Plan untouched; notes fully discounted (2000 total discount).
+        engine.settle_invoice(first, now=month(1))
+        r1.refresh_from_db()
+        r2.refresh_from_db()
+        r3.refresh_from_db()
+        assert (r1.remaining_cycles, r2.remaining_cycles, r3.remaining_cycles) == (0, 0, 1)
+
+        # Next cycle: NOTES_EXTRA now applies -1000 to notes (10000 + 2000 - 1000 = 11000) and consumes its cycle.
+        second = engine.renew_due(now=month(2))
+        assert second.total == 11000
+        r3.refresh_from_db()
+        assert r3.remaining_cycles == 0

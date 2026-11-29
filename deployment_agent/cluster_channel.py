@@ -29,10 +29,13 @@ import http.client
 import json
 import os
 import re
+import secrets
 import shutil
 import ssl
 import threading
 import time
+from collections import OrderedDict
+from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -49,6 +52,8 @@ HEADER = "X-Skeleton-Cluster"
 MAX_SKEW_S = 60
 SECRET_MIN_BYTES = 32
 DIGEST = re.compile(r"[0-9a-f]{64}")
+NONCE_RE = re.compile(r"[0-9a-f]{16,64}")
+NONCE_CACHE_MAX = 10_000
 # Requests a follower's socket answers itself; everything else goes to the primary.
 LOCAL_GETS = frozenset({"/inventory", "/cluster"})
 FORWARD_TIMEOUT_S = 30
@@ -94,36 +99,86 @@ def write_secret(path: str) -> JSON:
     return {"state": "written", "path": path}
 
 
-def signature(secret: bytes, *, method: str, path: str, timestamp: int, node_id: str, epoch: int, body: bytes) -> str:
+def signature(
+    secret: bytes, *, method: str, path: str, timestamp: int, node_id: str, epoch: int, nonce: str, body: bytes
+) -> str:
     message = "\n".join(
-        (method.upper(), path, str(timestamp), node_id, str(epoch), hashlib.sha256(body).hexdigest())
+        (method.upper(), path, str(timestamp), node_id, str(epoch), nonce, hashlib.sha256(body).hexdigest())
     ).encode()
     return hmac.new(secret, message, hashlib.sha256).hexdigest()
 
 
 def sign(
-    secret: bytes, *, method: str, path: str, node_id: str, epoch: int, body: bytes, now: float | None = None
+    secret: bytes,
+    *,
+    method: str,
+    path: str,
+    node_id: str,
+    epoch: int,
+    body: bytes,
+    now: float | None = None,
+    nonce: str | None = None,
 ) -> str:
     timestamp = int(time.time() if now is None else now)
-    digest = signature(secret, method=method, path=path, timestamp=timestamp, node_id=node_id, epoch=epoch, body=body)
-    return f"{node_id};{epoch};{timestamp};{digest}"
+    nonce_value = secrets.token_hex(16) if nonce is None else nonce
+    digest = signature(
+        secret,
+        method=method,
+        path=path,
+        timestamp=timestamp,
+        node_id=node_id,
+        epoch=epoch,
+        nonce=nonce_value,
+        body=body,
+    )
+    return f"{node_id};{epoch};{timestamp};{nonce_value};{digest}"
+
+
+def verify_request(
+    secret: bytes, header: str, *, method: str, path: str, body: bytes, now: float | None = None
+) -> tuple[str, int, str]:
+    """``(node_id, epoch, nonce)`` of a valid signature; anything else is the same 401."""
+    parts = header.split(";")
+    if (
+        len(parts) != 5
+        or not parts[1].lstrip("-").isdigit()
+        or not parts[2].isdigit()
+        or not NONCE_RE.fullmatch(parts[3])
+    ):
+        raise AgentError("unauthorized", 401)
+    node_id, epoch, timestamp, nonce, supplied = parts[0], int(parts[1]), int(parts[2]), parts[3], parts[4]
+    current = time.time() if now is None else now
+    if abs(current - timestamp) > MAX_SKEW_S:
+        raise AgentError("unauthorized", 401)
+    expected = signature(
+        secret, method=method, path=path, timestamp=timestamp, node_id=node_id, epoch=epoch, nonce=nonce, body=body
+    )
+    if not hmac.compare_digest(expected.encode(), supplied.encode("utf-8", "replace")):
+        raise AgentError("unauthorized", 401)
+    return node_id, epoch, nonce
 
 
 def verify(
     secret: bytes, header: str, *, method: str, path: str, body: bytes, now: float | None = None
 ) -> tuple[str, int]:
     """``(node_id, epoch)`` of a valid signature; anything else is the same 401."""
-    parts = header.split(";")
-    if len(parts) != 4 or not parts[1].lstrip("-").isdigit() or not parts[2].isdigit():
-        raise AgentError("unauthorized", 401)
-    node_id, epoch, timestamp, supplied = parts[0], int(parts[1]), int(parts[2]), parts[3]
-    current = time.time() if now is None else now
-    if abs(current - timestamp) > MAX_SKEW_S:
-        raise AgentError("unauthorized", 401)
-    expected = signature(secret, method=method, path=path, timestamp=timestamp, node_id=node_id, epoch=epoch, body=body)
-    if not hmac.compare_digest(expected.encode(), supplied.encode("utf-8", "replace")):
-        raise AgentError("unauthorized", 401)
+    node_id, epoch, _ = verify_request(secret, header, method=method, path=path, body=body, now=now)
     return node_id, epoch
+
+
+def _peer_identities(cert: Mapping[str, Any] | None) -> set[str]:
+    """Node identifiers present in the mTLS peer certificate's CN or DNS SANs (#919)."""
+    if not isinstance(cert, Mapping):
+        return set()
+    identities: set[str] = set()
+    for rdn in cert.get("subject", ()):
+        for key, value in rdn:
+            if key == "commonName" and isinstance(value, str):
+                identities.add(value)
+    for kind, value in cert.get("subjectAltName", ()):
+        if kind == "DNS" and isinstance(value, str):
+            identities.add(value)
+    return identities
 
 
 def server_context(cluster: JSON) -> ssl.SSLContext:
@@ -228,11 +283,16 @@ class ChannelHandler(BaseHTTPRequestHandler):
 
     def _authenticated(self, body: bytes) -> tuple[str, int]:
         channel: ClusterChannel = self.server.channel
-        node_id, epoch = verify(
+        node_id, epoch, nonce = verify_request(
             channel.secret, self.headers.get(HEADER, ""), method=self.command, path=self.path, body=body
         )
         if not channel.known_node(node_id):
             raise AgentError("unauthorized", 401)
+        cert = self.connection.getpeercert() if hasattr(self.connection, "getpeercert") else None
+        if node_id not in _peer_identities(cert):
+            raise AgentError("forbidden", 403)
+        if self.command != "GET":
+            channel.record_nonce(node_id, nonce)
         return node_id, epoch
 
     def _primary(self) -> None:
@@ -246,12 +306,21 @@ class ChannelHandler(BaseHTTPRequestHandler):
         try:
             maximum = service.config.get("max_upload_bytes", 128 * 1024 * 1024)
             body = self._body(maximum if self.path == "/v1/uploads" else 1024 * 1024)
-            node_id, _ = self._authenticated(body)
+            node_id, req_epoch = self._authenticated(body)
+            self.request_epoch = req_epoch
             if self.command == "GET" and self.path == "/v1/health":
                 coordinator = service.coordinator
                 self._json({"node_id": channel.node_id, "is_primary": bool(coordinator and coordinator.is_primary)})
                 return
             self._primary()
+            coordinator = service.coordinator
+            if (
+                req_epoch
+                and coordinator is not None
+                and coordinator.epoch is not None
+                and req_epoch != coordinator.epoch
+            ):
+                raise AgentError("stale_epoch", 409)
             if self.command == "GET" and self.path.startswith("/v1/artifacts/"):
                 digest = self.path.removeprefix("/v1/artifacts/")
                 path = service.store.path("uploads", digest) if DIGEST.fullmatch(digest) else None
@@ -322,10 +391,29 @@ class ClusterChannel:
         self.node_id = cluster["node_id"]
         self.secret = read_secret(cluster["secret_file"])
         self._known: tuple[float, set[str]] = (0.0, set())
+        self._nonce_lock = threading.Lock()
+        self._nonces: OrderedDict[tuple[str, str], float] = OrderedDict()
         self._forwards = threading.BoundedSemaphore(MAX_CONCURRENT_FORWARDS)
         self.server: ThreadingHTTPServer | None = None
 
     # ------------------------------------------------------------------ listener
+
+    def record_nonce(self, node_id: str, nonce: str, *, now: float | None = None) -> None:
+        """Reject replayed nonces on mutable requests within the HMAC skew window (#919)."""
+        current = time.monotonic() if now is None else now
+        cutoff = current - (MAX_SKEW_S * 2)
+        key = (node_id, nonce)
+        with self._nonce_lock:
+            while self._nonces:
+                first_key, stamp = next(iter(self._nonces.items()))
+                if stamp >= cutoff:
+                    break
+                del self._nonces[first_key]
+            if key in self._nonces:
+                raise AgentError("replay_detected", 401)
+            while len(self._nonces) >= NONCE_CACHE_MAX:
+                self._nonces.popitem(last=False)
+            self._nonces[key] = current
 
     def known_node(self, node_id: str) -> bool:
         stamp, known = self._known
@@ -360,12 +448,20 @@ class ClusterChannel:
             raise AgentError("primary_unreachable", 503)
         return str(primary["cluster_url"])
 
+    def _request_epoch(self) -> int:
+        coordinator = self.service.coordinator
+        if coordinator is None:
+            return 0
+        if coordinator.epoch is not None:
+            return int(coordinator.epoch)
+        primary = coordinator.primary()
+        return int(primary["epoch"]) if primary and primary.get("epoch") is not None else 0
+
     def request(
         self, method: str, path: str, body: bytes = b"", *, url: str | None = None, timeout: float = FORWARD_TIMEOUT_S
     ) -> tuple[int, bytes]:
         target = urlsplit(url or self._primary_url())
-        coordinator = self.service.coordinator
-        epoch = (coordinator.epoch if coordinator and coordinator.epoch is not None else 0) if coordinator else 0
+        epoch = self._request_epoch()
         headers = {
             HEADER: sign(self.secret, method=method, path=path, node_id=self.node_id, epoch=epoch, body=body),
             "Content-Length": str(len(body)),
@@ -431,8 +527,7 @@ class ClusterChannel:
             raise AgentError("invalid_release_name")
         target = urlsplit(self._primary_url())
         path = f"/v1/releases/{name}"
-        coordinator = self.service.coordinator
-        epoch = coordinator.epoch if coordinator and coordinator.epoch is not None else 0
+        epoch = self._request_epoch()
         headers = {HEADER: sign(self.secret, method="GET", path=path, node_id=self.node_id, epoch=epoch, body=b"")}
         probe = self.service.store.root / "probe"
         probe.mkdir(exist_ok=True, mode=0o700)

@@ -87,3 +87,28 @@ def test_lookups_and_transition_identity():
     assert spec.outgoing("legal")[1].ident == "legal>joined:rejected"
     assert set(spec.data_fields()) == {"audience", "amount", "remark", "reviewer", "notify", "reason", "reference"}
     assert spec.data_fields()["remark"].sensitive
+
+
+def test_integer_parse_rejects_malformed_signs_with_invalid_value(subtests):
+    from skeleton.flows.values import InvalidValue, parse
+
+    field = flows.Field("qty", "int")
+    assert parse(field, "42") == 42 and parse(field, "-7") == -7 and parse(field, "+3") == 3
+    for raw in ("+-1", "--5", "+", "-", "++0", "1.5", "abc"):
+        with subtests.test(raw=raw), pytest.raises(InvalidValue):
+            parse(field, raw)
+
+
+def test_deeply_nested_expression_returns_structured_problem_without_recursion_error():
+    from skeleton.flows.definitions import problems_of
+
+    spec_json = review_spec().to_json()
+    nested: dict = {"op": "eq", "field": "amount", "value": "1"}
+    for _ in range(1000):
+        nested = {"op": "not", "items": [nested]}
+    spec_json["key"] = "example_notes.deep_draft"
+    spec_json["transitions"][2]["condition"] = nested
+    with pytest.raises(ValueError, match="maximum depth"):
+        FlowSpec.from_json(spec_json)
+    problems = problems_of(spec_json, key="example_notes.deep_draft")
+    assert problems and "malformed" in problems[0]

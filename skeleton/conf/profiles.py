@@ -1,6 +1,44 @@
 """Apply environment profiles to a project overlay without copying defaults."""
 
 
+def _apply_dev_apps(base):
+    """Register SKELETON_DEV_APPS and their required bundled libraries (development and test profiles only, #894)."""
+    dev_apps = tuple(base.get("SKELETON_DEV_APPS", ()))
+    if not dev_apps:
+        return {}
+    from skeleton.conf.bundled import (
+        bundled_app_configs,
+        installed_bundled_names,
+        libraries_required_by,
+        retained_snapshot_paths,
+    )
+    from skeleton.conf.dev_apps import dev_app_configs, dev_app_manifests
+
+    extra_libs = libraries_required_by(dev_app_manifests(dev_apps))
+    bundled_installed = installed_bundled_names(base.get("SKELETON_BUNDLED_INSTALLED", ()), extra_libs)
+    new_bundled = [name for name in bundled_installed if name not in set(base.get("SKELETON_BUNDLED_INSTALLED", ()))]
+    dev_configs = dev_app_configs(dev_apps)
+    installed_apps = list(base["INSTALLED_APPS"])
+    managed = list(base["SKELETON_DEPLOYMENT_STATE"].installed_apps)
+    insert_at = (
+        len(installed_apps) - len(managed)
+        if managed and installed_apps[-len(managed) :] == managed
+        else len(installed_apps)
+    )
+    installed_apps[insert_at:insert_at] = [*bundled_app_configs(new_bundled), *dev_configs]
+    retained_names = [name for name in base.get("SKELETON_BUNDLED_RETAINED", ()) if name not in set(bundled_installed)]
+    retained_paths = (
+        *tuple(base["SKELETON_DEPLOYMENT_STATE"].retained_schema_paths),
+        *retained_snapshot_paths(retained_names, installed=bundled_installed),
+    )
+    return {
+        "INSTALLED_APPS": installed_apps,
+        "SKELETON_BUNDLED_INSTALLED": bundled_installed,
+        "SKELETON_BUNDLED_RETAINED": retained_names,
+        "SKELETON_RETAINED_SCHEMA_PATHS": retained_paths,
+    }
+
+
 def development_settings(base):
     env = base["env"]
     BASE_DIR = base["BASE_DIR"]
@@ -16,6 +54,7 @@ def development_settings(base):
     SKELETON_PROVIDER_CONFIGURATION = load_provider_config(env("SSO_PROVIDER_CONFIG_PATH", default=None), debug=DEBUG)
     SOCIALACCOUNT_PROVIDERS = SKELETON_PROVIDER_CONFIGURATION.settings
     result = {key: value for key, value in locals().items() if key.isupper()}
+    result.update(_apply_dev_apps(base))
     return result
 
 
@@ -162,6 +201,7 @@ def test_settings(base):
     SKELETON_PROVIDER_CONFIGURATION = load_provider_config(env("SSO_PROVIDER_CONFIG_PATH", default=None), debug=DEBUG)
     SOCIALACCOUNT_PROVIDERS = SKELETON_PROVIDER_CONFIGURATION.settings
     result = {key: value for key, value in locals().items() if key.isupper()}
+    result.update(_apply_dev_apps(base))
     return result
 
 

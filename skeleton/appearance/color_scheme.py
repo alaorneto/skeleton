@@ -17,6 +17,8 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 
+from .css_validation import normalize_newlines
+
 __all__ = ["SCHEMES", "force_color_scheme"]
 
 SCHEMES = ("light", "dark")
@@ -60,6 +62,7 @@ def force_color_scheme(css: str, scheme: str) -> str:
     """``css`` with every ``prefers-color-scheme`` media feature fixed to ``scheme`` (``light``/``dark``)."""
     if scheme not in SCHEMES:
         raise ValueError(f"unknown colour scheme: {scheme!r}")
+    css = normalize_newlines(css)
     if "prefers-color-scheme" not in css.lower():
         return css
     masked = _masked(css)

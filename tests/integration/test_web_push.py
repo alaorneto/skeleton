@@ -332,3 +332,81 @@ def test_send_push_never_contacts_more_than_the_cap(scenario, monkeypatch):
     mention(scenario, note)
     run_pending_jobs()
     assert len(service.calls) == 2
+
+
+def test_ten_slow_subscriptions_stay_within_job_timeout_without_duplicates(scenario, monkeypatch):
+    from skeleton.jobs.models import Job
+    from skeleton.notifications.channels import push
+
+    now = {"t": 0.0}
+    monkeypatch.setattr(push.time, "monotonic", lambda: now["t"])
+    service = FakePushService(monkeypatch)
+    real_request = service.request
+    job_durations = []
+
+    def slow_request(method, url, *, headers=None, body=None, resolver=None):
+        now["t"] += 20.0
+        return real_request(method, url, headers=headers, body=body, resolver=resolver)
+
+    monkeypatch.setattr(outbound_http, "request", slow_request)
+    client = login(scenario.member)
+    expected_endpoints = {f"https://fcm.googleapis.com/fcm/send/slow-{i}" for i in range(10)}
+    for endpoint in sorted(expected_endpoints):
+        assert subscribe(client, endpoint=endpoint).status_code == 201
+    note = scenario.create(scenario.a, owner=scenario.admin_a, code="P-SLOW", title="Slow")
+    mention(scenario, note)
+    # Run each job one at a time and record its simulated duration against timeout_s=120 (#901).
+    from skeleton.jobs.worker import Worker
+
+    worker = Worker(worker_id="push-budget")
+    while True:
+        before = now["t"]
+        outcome = worker.run_once()
+        if outcome is None:
+            break
+        if outcome.job_type == "notifications.push":
+            elapsed = now["t"] - before
+            job_durations.append(elapsed)
+            assert elapsed < 120.0
+    assert len(job_durations) >= 2  # Split across continuation batches.
+    called_urls = [call["url"] for call in service.calls]
+    assert len(called_urls) == 10
+    assert set(called_urls) == expected_endpoints
+    assert not Job.all_objects.filter(job_type="notifications.push", state=Job.State.DEAD).exists()
+    with system_context(reason="test:push-budget", organization_id=scenario.a.pk):
+        [delivery] = NotificationDelivery.objects.filter(channel="push")
+    assert delivery.state == "sent" and len(delivery.delivered_subscriptions) == 10
+
+
+def test_retry_only_resends_failed_subscription_never_delivered_one(scenario, monkeypatch):
+    from datetime import timedelta
+
+    from skeleton.notifications.channels import delivery as delivery_module
+
+    monkeypatch.setattr(delivery_module, "RETRY_SCHEDULE", (timedelta(0),) * 4)
+    service = FakePushService(monkeypatch)
+    ep_ok = "https://fcm.googleapis.com/fcm/send/sub-ok"
+    ep_flaky = "https://fcm.googleapis.com/fcm/send/sub-flaky"
+    flaky_attempts = 0
+
+    def selective_request(method, url, *, headers=None, body=None, resolver=None):
+        nonlocal flaky_attempts
+        service.calls.append({"method": method, "url": url, "headers": dict(headers), "body": body})
+        if url == ep_flaky and flaky_attempts == 0:
+            flaky_attempts += 1
+            return outbound_http.OutboundResponse(status=503, headers={}, body=b"", truncated=False)
+        return outbound_http.OutboundResponse(status=201, headers={}, body=b"", truncated=False)
+
+    monkeypatch.setattr(outbound_http, "request", selective_request)
+    client = login(scenario.member)
+    assert subscribe(client, endpoint=ep_ok).status_code == 201
+    assert subscribe(client, endpoint=ep_flaky).status_code == 201
+    note = scenario.create(scenario.a, owner=scenario.admin_a, code="P-FLAKY", title="Flaky")
+    mention(scenario, note)
+    run_pending_jobs()
+    urls = [call["url"] for call in service.calls]
+    assert urls.count(ep_ok) == 1
+    assert urls.count(ep_flaky) == 2
+    with system_context(reason="test:push-flaky", organization_id=scenario.a.pk):
+        [row] = NotificationDelivery.objects.filter(channel="push")
+    assert row.state == "sent"

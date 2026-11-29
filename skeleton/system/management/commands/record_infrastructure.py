@@ -32,6 +32,8 @@ def _differences(frozen, specification, model):
     for key in ("seal", "seal_parent", "writes"):  # #526, #528, #576
         if current.get(key) != specification.get(key):
             reasons.append(key)
+    if frozen.guard_version() != specification.get("guard_version", 1):
+        reasons.append("guard_version")
     columns = current.get("columns")
     if columns is None or {column["name"] for column in columns} != {
         column["name"] for column in specification["columns"]

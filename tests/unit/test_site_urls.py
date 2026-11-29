@@ -53,3 +53,18 @@ def test_port_must_match_the_public_url(settings):
     settings.SKELETON_PUBLIC_URL = "http://app.example.test:8000"
     assert site_module.is_site_url("http://acme.example.test:8000/")
     assert not site_module.is_site_url("http://acme.example.test/")
+
+
+def test_custom_domain_is_accepted_only_for_its_active_organization(settings, monkeypatch):
+    import uuid
+
+    from skeleton.tenancy import site_domains
+
+    org_a = uuid.UUID("11111111-2222-4333-8444-555555555555")
+    org_b = uuid.UUID("22222222-2222-4333-8444-555555555555")
+    settings.SKELETON_ORGANIZATION_CUSTOM_DOMAINS = True
+    monkeypatch.setattr(site_domains, "custom_hosts", lambda: {"portal.cliente.test": org_a})
+    monkeypatch.setattr(site_module, "site_of", lambda oid: object() if oid == org_a else None)
+    assert not site_module.is_site_url("https://portal.cliente.test/tables/x/")
+    assert site_module.is_site_url("https://portal.cliente.test/tables/x/", organization_id=org_a)
+    assert not site_module.is_site_url("https://portal.cliente.test/tables/x/", organization_id=org_b)

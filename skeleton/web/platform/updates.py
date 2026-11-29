@@ -443,7 +443,15 @@ ERROR_TEXT = {
     "follower_cutover_failed": gettext_lazy(
         "Um nó não trocou o release depois das migrations. A manutenção continua: veja a recuperação no servidor."
     ),
-    "rolling_node_failed": gettext_lazy("Um nó falhou na troca nó a nó e voltou ao release anterior."),
+    "rolling_node_failed": gettext_lazy(
+        "Um nó falhou na troca nó a nó e voltou ao release anterior. "
+        "Para devolver o primário ao release anterior, execute recover <operação> abort no servidor."
+    ),
+    "active_pointer_conflict": gettext_lazy(
+        "O ponteiro do release ativo diverge do estado gravado pelo agente "
+        "(por exemplo, após uma troca nó a nó interrompida). "
+        "Consulte o journal e execute recover <operação> abort ou reconcile no servidor."
+    ),
     "agent_versions_differ": gettext_lazy(
         "Os agentes dos nós estão em versões diferentes. Atualize o agente antes; nos containers, a imagem de cada nó."
     ),
@@ -451,6 +459,10 @@ ERROR_TEXT = {
     "agent_update_manual": gettext_lazy(
         "Este nó roda o agente da imagem do container e não segue a versão do cluster sozinho: "
         "atualize a imagem dele e rode docker compose up -d."
+    ),
+    "agent_update_followers_timeout": gettext_lazy(
+        "Os nós seguidores não convergiram para a nova versão do agente dentro do prazo; "
+        "a atualização do primário foi abortada para evitar versões mistas."
     ),
     "cluster_storage_not_shared": gettext_lazy(
         "Os candidatos não dividem o mesmo storage_root: nenhum deles assume como primário até a montagem "

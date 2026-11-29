@@ -249,3 +249,100 @@ def test_command_registers_lists_revokes_and_audits(skeleton_db, settings):
         )
     assert [operation for operation, _ in operations] == ["create", "update"]
     assert {source for _, source in operations} == {"system:native-client:register", "system:native-client:revoke"}
+
+
+def test_redirect_uri_with_control_chars_returns_400_plain_text(provider, subtests):
+    from skeleton.accounts.idp.clients import redirect_uri_allowed
+
+    session = session_of(provider.alice)
+    _, challenge = oidc.pkce()
+    authorize = reverse("oidc-authorize")
+    for label, bad_uri in (
+        ("crlf", "http://127.0.0.1:5000/callback\r\nX-Injected: 1"),
+        ("lf", "http://127.0.0.1:5000/callback\nX: 1"),
+        ("tab", "http://127.0.0.1:5000/callback\tfoo"),
+        ("del", "http://127.0.0.1:5000/callback\x7f"),
+    ):
+        with subtests.test(label):
+            assert not redirect_uri_allowed(bad_uri, [oidc.REDIRECT])
+            response = session.get(authorize, oidc.authorize_params(challenge, redirect_uri=bad_uri))
+            assert response.status_code == 400
+            assert "Location" not in response
+            assert response["Content-Type"].startswith("text/plain")
+
+
+def test_authorization_code_is_rejected_after_auth_version_change(provider):
+    from skeleton.accounts.services import revoke_sessions
+
+    session = session_of(provider.alice)
+    verifier, challenge = oidc.pkce()
+    response = session.get(reverse("oidc-authorize"), oidc.authorize_params(challenge))
+    code = oidc.code_from(response)
+    assert code is not None
+    with system_context(reason="test:code-auth-version"):
+        revoke_sessions(provider.alice)
+    exchanged = oidc.exchange(code, verifier)
+    assert exchanged.status_code == 400
+    assert exchanged.json()["error"] == "invalid_grant"
+
+
+def test_touch_writes_at_most_once_per_window_without_cache(provider, monkeypatch):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from skeleton.accounts.idp import clients as idp_clients
+
+    class _DownCache:
+        def add(self, *args, **kwargs):
+            raise RuntimeError("cache down")
+
+        def get(self, *args, **kwargs):
+            return None
+
+        def set(self, *args, **kwargs):
+            return None
+
+        def delete(self, *args, **kwargs):
+            return None
+
+    tokens = oidc.sign_in(session_of(provider.alice))
+    monkeypatch.setattr(idp_clients, "cache", _DownCache())
+    client = Client()
+    headers = {"HTTP_AUTHORIZATION": f"Bearer {tokens['access_token']}"}
+    with CaptureQueriesContext(connection) as captured:
+        for _ in range(10):
+            resp = client.get("/api/v1/me/", **headers)
+            assert resp.status_code == 200
+    token_updates = [q["sql"] for q in captured if "UPDATE" in q["sql"] and "oidc_token" in q["sql"]]
+    assert len(token_updates) <= 1
+
+
+def test_concurrent_refresh_token_allows_only_one_winner(provider):
+    import threading
+
+    from django.db import connections
+
+    tokens = oidc.sign_in(session_of(provider.alice))
+    barrier = threading.Barrier(2)
+    results: list[tuple[int, dict]] = []
+    lock = threading.Lock()
+
+    def worker():
+        try:
+            barrier.wait(timeout=10)
+            resp = oidc.refresh(tokens["refresh_token"])
+            with lock:
+                results.append((resp.status_code, resp.json()))
+        finally:
+            connections.close_all()
+
+    threads = [threading.Thread(target=worker) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=20)
+    assert len(results) == 2
+    statuses = sorted(status for status, _ in results)
+    assert statuses == [200, 400], results
+    failed = [body for status, body in results if status == 400][0]
+    assert failed["error"] == "invalid_grant"

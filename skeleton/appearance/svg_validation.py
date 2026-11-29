@@ -19,6 +19,10 @@ import xml.etree.ElementTree as ElementTree
 from dataclasses import dataclass
 from typing import Any
 
+from .css_validation import FORBIDDEN as CSS_FORBIDDEN
+from .css_validation import normalize_newlines
+from .css_validation import normalized as normalize_css
+
 __all__ = ["MAX_BYTES", "SvgProblem", "svg_problem"]
 
 MAX_BYTES = 256 * 1024
@@ -113,19 +117,32 @@ def _prolog_problem(text: str) -> SvgProblem | None:
 
 
 def _value_problem(value: str) -> bool:
-    """A value that loads or runs something: ``javascript:``, ``data:``, ``vbscript:`` or ``url(`` not local."""
-    compact = re.sub(r"\s+", "", value).lower()
+    """A value that loads or runs something: ``javascript:``, ``data:``, ``vbscript:`` or forbidden CSS loaders."""
+    text = normalize_newlines(value)
+    compact = re.sub(r"\s+", "", text).lower()
     if any(scheme in compact for scheme in ("javascript:", "data:", "vbscript:")):
         return True
-    without_local = _LOCAL_URL.sub("", value.lower())
-    return "url(" in re.sub(r"\s+", "", without_local)
+    without_local = _LOCAL_URL.sub("", text.lower())
+    compact_no_local = re.sub(r"\s+", "", without_local)
+    return any(loader in compact_no_local for loader in ("url(", "image-set(", "image(", "src("))
 
 
 def _style_problem(value: str) -> bool:
-    lowered = value.lower()
-    if any(mark in lowered for mark in ("@", "expression", "javascript:", "\\", "<")):
+    text = normalize_newlines(value)
+    if "\x00" in text or "<" in text or "\\" in text:
         return True
-    return _value_problem(value)
+    try:
+        form = normalize_css(text)
+    except ValueError:
+        return True
+    if "\x00" in form or "<" in form or "@" in form:
+        return True
+    compact = re.sub(r"\s+", "", form)
+    if any(scheme in compact for scheme in ("javascript:", "data:", "vbscript:")):
+        return True
+    without_local = _LOCAL_URL.sub("", form)
+    compact_no_local = re.sub(r"\s+", "", without_local)
+    return any(item in without_local or item in compact_no_local for item in CSS_FORBIDDEN)
 
 
 def _attribute_problem(element: str, name: str, value: str) -> SvgProblem | None:
@@ -147,8 +164,52 @@ def _attribute_problem(element: str, name: str, value: str) -> SvgProblem | None
     return None
 
 
+def _use_target(node: Any) -> str | None:
+    """The local fragment id referenced by a ``<use>`` element, if any."""
+    for name, value in node.attrib.items():
+        namespace, local = _local(name)
+        if local == "href" and namespace in ("", XLINK):
+            stripped = value.strip()
+            if stripped.startswith("#"):
+                return stripped[1:]
+    return None
+
+
+def _use_expansion_problem(root: Any, by_id: dict[str, Any]) -> SvgProblem | None:
+    """Reject cyclic ``<use>`` references and exponential expansion exceeding ``MAX_ELEMENTS`` (#897)."""
+    memo: dict[str, int] = {}
+
+    def node_weight(node: Any, visiting: frozenset[str]) -> int:
+        if not isinstance(node.tag, str):
+            return 0
+        total = 1
+        _, local = _local(node.tag)
+        if local == "use":
+            target_id = _use_target(node)
+            if target_id is not None and target_id in by_id:
+                if target_id in visiting:
+                    return MAX_ELEMENTS + 1
+                cached = memo.get(target_id)
+                if cached is None:
+                    cached = node_weight(by_id[target_id], visiting | {target_id})
+                    memo[target_id] = cached
+                total += cached
+                if total > MAX_ELEMENTS:
+                    return MAX_ELEMENTS + 1
+        for child in node:
+            total += node_weight(child, visiting)
+            if total > MAX_ELEMENTS:
+                return MAX_ELEMENTS + 1
+        return total
+
+    if node_weight(root, frozenset()) > MAX_ELEMENTS:
+        return SvgProblem("too_complex")
+    return None
+
+
 def _walk(root: Any) -> SvgProblem | None:
     count = 0
+    by_id: dict[str, Any] = {}
     stack: list[tuple[Any, int]] = [(root, 1)]
     while stack:
         node, depth = stack.pop()
@@ -160,6 +221,9 @@ def _walk(root: Any) -> SvgProblem | None:
         namespace, local = _local(node.tag)
         if namespace != SVG or local not in ELEMENTS:
             return SvgProblem("element", local)
+        node_id = node.attrib.get("id")
+        if isinstance(node_id, str) and node_id and node_id not in by_id:
+            by_id[node_id] = node
         for name, value in node.attrib.items():
             problem = _attribute_problem(local, name, value)
             if problem is not None:
@@ -170,7 +234,7 @@ def _walk(root: Any) -> SvgProblem | None:
             if any((child.tail or "").strip() for child in node):
                 return SvgProblem("text", local)
         stack.extend((child, depth + 1) for child in reversed(list(node)))
-    return None
+    return _use_expansion_problem(root, by_id)
 
 
 def svg_problem(content: Any) -> SvgProblem | None:

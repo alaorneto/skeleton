@@ -8,12 +8,15 @@ recovers at most the window in progress, never a backlog.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
 from django.utils import timezone
 from django.utils.translation import gettext
+
+from skeleton.common.logging import security_event
 
 _EPOCH = datetime(2000, 1, 1, tzinfo=UTC)
 
@@ -120,6 +123,43 @@ def _window_memory(seen: dict[str, tuple[str, set[Any]]] | None, code: str, stam
     return done
 
 
+def _platform_available_organizations(owner_app: str, organizations: list[Any], using: str) -> list[Any]:
+    """Pre-filter active organizations using global availability tables without opening per-org transactions (#898)."""
+    if not owner_app or not organizations:
+        return organizations
+    from skeleton.system.app_registry import get_app, required_app_labels
+    from skeleton.system.models import AppAvailability, AppOrganizationGrant
+
+    try:
+        manifest = get_app(owner_app)
+    except KeyError:
+        return organizations  # Core subsystem, not a registered tenant app.
+    if manifest.library:
+        return organizations
+    required = [owner_app, *(label for label in required_app_labels(owner_app) if not get_app(label).library)]
+    rows = {
+        row.app_label: row
+        for row in AppAvailability.objects.using(using).filter(app_label__in=required).only("pk", "app_label", "mode")
+    }
+    if any(label not in rows for label in required):
+        return []
+    allowed: set[Any] | None = None
+    for label in required:
+        row = rows[label]
+        if row.mode == AppAvailability.Mode.SELECTED:
+            granted = set(
+                AppOrganizationGrant.objects.using(using)
+                .filter(availability_id=row.pk)
+                .values_list("granted_organization_id", flat=True)
+            )
+            allowed = granted if allowed is None else allowed & granted
+            if not allowed:
+                return []
+    if allowed is None:
+        return organizations
+    return [organization_id for organization_id in organizations if organization_id in allowed]
+
+
 def schedule_due(
     *, now: datetime | None = None, using: str = "default", seen: dict[str, tuple[str, set[Any]]] | None = None
 ) -> int:
@@ -151,40 +191,60 @@ def schedule_due(
         if periodic.per_organization:
             if organizations is None:
                 organizations = _active_organization_ids(using)
-            pending = [organization_id for organization_id in organizations if organization_id not in done]
+            candidates = _platform_available_organizations(job_type.owner_app, organizations, using)
+            pending = [organization_id for organization_id in candidates if organization_id not in done]
             keys = {
                 f"periodic:{periodic.code}:{organization_id}:{stamp}": organization_id for organization_id in pending
             }
             existing = _existing_keys(periodic.job_type, list(keys), using) if keys else set()
             for key, organization_id in keys.items():
                 if key not in existing:
-                    # One independent transaction per organization.
-                    with system_context(
-                        reason=f"periodic:{periodic.code}", organization_id=organization_id, using=using
-                    ):
-                        if not owner_app_enabled(job_type) or owner_app_suspended(job_type):
-                            # The app is off here (#337), or its organization is suspended (#395):
-                            # not remembered, so reopening it schedules this same window on the next tick.
-                            continue
+                    try:
+                        # One independent transaction per organization; a failure in one never stops the others (#898).
+                        with system_context(
+                            reason=f"periodic:{periodic.code}", organization_id=organization_id, using=using
+                        ):
+                            if not owner_app_enabled(job_type) or owner_app_suspended(job_type):
+                                # The app is off here (#337), or its organization is suspended (#395):
+                                # not remembered, so reopening it schedules this same window on the next tick.
+                                continue
+                            receipt = enqueue(
+                                periodic.job_type,
+                                organization_id=organization_id,
+                                payload=payload,
+                                idempotency_key=key,
+                                run_after=window,
+                            )
+                    except Exception as error:  # noqa: BLE001 - isolate per-organization scheduling failure
+                        security_event(
+                            "job.schedule_failed",
+                            level=logging.ERROR,
+                            source=f"periodic:{periodic.code}",
+                            exc_info=error,
+                            error_class=type(error).__name__[:200],
+                        )
+                        continue
+                    created += receipt.created
+                done.add(organization_id)
+        elif None not in done:
+            key = f"periodic:{periodic.code}:{stamp}"
+            try:
+                if not _existing_keys(periodic.job_type, [key], using):
+                    with system_context(reason=f"periodic:{periodic.code}", using=using):
                         receipt = enqueue(
                             periodic.job_type,
-                            organization_id=organization_id,
                             payload=payload,
                             idempotency_key=key,
                             run_after=window,
                         )
                     created += receipt.created
-                done.add(organization_id)
-        elif None not in done:
-            key = f"periodic:{periodic.code}:{stamp}"
-            if not _existing_keys(periodic.job_type, [key], using):
-                with system_context(reason=f"periodic:{periodic.code}", using=using):
-                    receipt = enqueue(
-                        periodic.job_type,
-                        payload=payload,
-                        idempotency_key=key,
-                        run_after=window,
-                    )
-                created += receipt.created
-            done.add(None)
+                done.add(None)
+            except Exception as error:  # noqa: BLE001 - isolate global periodic scheduling failure
+                security_event(
+                    "job.schedule_failed",
+                    level=logging.ERROR,
+                    source=f"periodic:{periodic.code}",
+                    exc_info=error,
+                    error_class=type(error).__name__[:200],
+                )
     return created

@@ -1,0 +1,106 @@
+"""PostgreSQL integration test for atomic single-transaction restore (#920)."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import psycopg
+import pytest
+
+from deployment_agent.backends import Backend
+from deployment_agent.storage import AgentError
+
+OWNER = os.environ.get("TEST_MIGRATION_DATABASE_URL", "")
+PG_DUMP = os.environ.get("SKELETON_TEST_PG_DUMP", "") or (shutil.which("pg_dump") or "")
+PG_BIN = Path(PG_DUMP).parent if PG_DUMP else None
+PG_RESTORE = str(PG_BIN / ("pg_restore.exe" if os.name == "nt" else "pg_restore")) if PG_BIN else ""
+PSQL = str(PG_BIN / ("psql.exe" if os.name == "nt" else "psql")) if PG_BIN else ""
+
+pytestmark = pytest.mark.skipif(
+    not (OWNER and PG_DUMP and Path(PG_RESTORE).is_file() and Path(PSQL).is_file()),
+    reason="PostgreSQL owner URL and pg_dump/pg_restore/psql binaries are required.",
+)
+
+
+class _DummyStore:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        (root / "backups").mkdir(parents=True, exist_ok=True)
+        (root / "probe").mkdir(parents=True, exist_ok=True)
+
+
+class _DummyConfig(dict):
+    def environment(self, profile: str, release: object) -> dict[str, str]:
+        return {"MIGRATION_DATABASE_URL": OWNER}
+
+
+def test_atomic_restore_rolls_back_on_error_and_restores_cleanly(tmp_path):
+    store = _DummyStore(tmp_path / "state")
+    config = _DummyConfig(
+        storage_root=str(store.root),
+        operator_path=os.environ.get("PATH", "/usr/bin:/bin"),
+        pg_dump=PG_DUMP,
+        pg_restore=PG_RESTORE,
+        psql=PSQL,
+    )
+    backend = Backend(config, store)  # type: ignore[arg-type]
+    if os.name == "nt":
+        real_op_env = backend.operator_env
+        backend.operator_env = lambda: {  # type: ignore[method-assign]
+            **real_op_env(),
+            "SystemRoot": os.environ.get("SystemRoot", r"C:\Windows"),
+        }
+
+    # Seed schema skeleton with a simple table.
+    with psycopg.connect(OWNER, autocommit=True) as conn:
+        conn.execute("DROP SCHEMA IF EXISTS skeleton CASCADE")
+        conn.execute("CREATE SCHEMA skeleton")
+        conn.execute("CREATE TABLE skeleton.k6_probe (id integer PRIMARY KEY, label text NOT NULL)")
+        conn.execute("INSERT INTO skeleton.k6_probe (id, label) VALUES (1, 'before')")
+
+    # Create a real custom-format dump via Backend.backup().
+    backup_json = Path(backend.backup(tmp_path / "rel", "op-k6"))
+    metadata = json.loads(backup_json.read_text(encoding="utf-8"))
+
+    # Mutate schema after backup (simulate a failed migration adding a new table and modifying data).
+    with psycopg.connect(OWNER, autocommit=True) as conn:
+        conn.execute("CREATE TABLE skeleton.k6_after (id integer PRIMARY KEY)")
+        conn.execute("UPDATE skeleton.k6_probe SET label = 'mutated' WHERE id = 1")
+
+    # Case 1: An interrupted/failing restore inside the transaction rolls back DROP SCHEMA too.
+    real_run = backend.run
+
+    def inject_bad_sql(arguments, **kwargs):
+        real_run(arguments, **kwargs)
+        if Path(str(arguments[0])).name.startswith("pg_restore") and "--file" in arguments:
+            dump_sql = Path(str(arguments[arguments.index("--file") + 1]))
+            with dump_sql.open("ab") as stream:
+                stream.write(b"\nSELECT 1 / 0;\n")
+
+    backend.run = inject_bad_sql  # type: ignore[method-assign]
+    with pytest.raises(AgentError, match="restore_failed"):
+        backend.restore(backup_json, tmp_path / "rel")
+
+    with psycopg.connect(OWNER, autocommit=True) as conn:
+        row = conn.execute("SELECT label FROM skeleton.k6_probe WHERE id = 1").fetchone()
+        extra = conn.execute("SELECT to_regclass('skeleton.k6_after')").fetchone()
+    assert row == ("mutated",)
+    assert extra is not None and extra[0] is not None  # Schema was NOT left empty after failure!
+
+    # Case 2: Valid restore atomically drops k6_after and restores 'before'.
+    backend.run = real_run  # type: ignore[method-assign]
+    backend.restore(backup_json, tmp_path / "rel")
+
+    with psycopg.connect(OWNER, autocommit=True) as conn:
+        row = conn.execute("SELECT label FROM skeleton.k6_probe WHERE id = 1").fetchone()
+        extra = conn.execute("SELECT to_regclass('skeleton.k6_after')").fetchone()
+    assert row == ("before",)
+    assert extra == (None,)
+    assert Path(metadata["database"]).is_file()
+    assert urlsplit(OWNER).scheme.startswith("postgres")
+    assert isinstance(subprocess.CompletedProcess, type)

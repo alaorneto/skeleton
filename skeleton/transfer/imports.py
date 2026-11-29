@@ -28,6 +28,7 @@ from django.utils.translation import gettext
 PREVIEW_JOB = "transfer.import_preview"
 APPLY_JOB = "transfer.import_apply"
 DEFAULT_MAX_ROWS = 10_000
+BATCH_SIZE = 500
 CONTROL_COLUMNS = ("sysid", "revision")
 
 
@@ -133,56 +134,103 @@ def _messages(error: ValidationError) -> list[tuple[str, str]]:
     return [("", str(message)) for message in error.messages]
 
 
-def _apply_rows(*, user: Any, spec: Any, header: list[str], rows: Any, outcome: Outcome) -> None:
-    from skeleton.common.exceptions import ConcurrentUpdate, RecordSealed
+def _write_one(*, user: Any, spec: Any, values: dict[str, str], data: dict[str, Any]) -> None:
     from skeleton.records.services import create_record, record_queryset, update_record
+
+    sysid = (values.get("sysid") or "").strip()
+    if not sysid:
+        create_record(spec, user=user, data=data)
+        return
+    revision = (values.get("revision") or "").strip()
+    if not revision.isdigit():
+        raise ValidationError({"revision": gettext("Informe a revisão do registro.")})
+    record = record_queryset(spec, user=user, action="update").filter(pk=sysid).first()
+    if record is None:
+        raise ValidationError({"sysid": gettext("Registro indisponível.")})
+    if record.revision != int(revision):
+        raise ValidationError({"revision": gettext("O registro mudou depois da exportação.")})
+    update_record(record, spec, user=user, data=data)
+
+
+def _record_row_error(outcome: Outcome, line: int, error: Exception) -> None:
+    from skeleton.common.exceptions import ConcurrentUpdate, RecordSealed
+
+    if isinstance(error, ValidationError):
+        outcome.errors.extend((line, column, message) for column, message in _messages(error))
+    elif isinstance(error, RecordSealed):
+        # A sealed record (#527) is a row error, never the end of the job.
+        outcome.errors.append((line, "record_sealed", gettext("O registro está selado e não pode mais ser alterado.")))
+    elif isinstance(error, PermissionDenied | ConcurrentUpdate):
+        outcome.errors.append((line, "", gettext("Sem permissão ou registro alterado.")))
+    elif isinstance(error, IntegrityError):
+        outcome.errors.append((line, "", gettext("A linha conflita com os dados existentes.")))
+    else:
+        raise error
+
+
+def _apply_batch(
+    *, user: Any, spec: Any, prepared: list[tuple[int, dict[str, str], dict[str, Any]]], outcome: Outcome
+) -> None:
+    """Apply a batch of up to ``BATCH_SIZE`` rows in one savepoint; replay row-by-row only on failure (#905)."""
+    from skeleton.common.exceptions import ConcurrentUpdate, RecordSealed
+
+    if not prepared:
+        return
+    row_errors = (ValidationError, RecordSealed, PermissionDenied, ConcurrentUpdate, IntegrityError)
+    try:
+        with transaction.atomic():
+            for _line, values, data in prepared:
+                _write_one(user=user, spec=spec, values=values, data=data)
+        return
+    except row_errors:
+        pass
+    for line, values, data in prepared:
+        try:
+            with transaction.atomic():
+                _write_one(user=user, spec=spec, values=values, data=data)
+        except row_errors as error:
+            _record_row_error(outcome, line, error)
+
+
+def _apply_rows(*, user: Any, spec: Any, header: list[str], rows: Any, outcome: Outcome) -> None:
+    from .csvio import CsvFormatError
 
     model = spec.model
     columns = importable_columns(spec)
     limit = max_rows()
-    for line, row in enumerate(rows, start=2):
-        outcome.rows += 1
-        if outcome.rows > limit:
-            outcome.fatal = "too_many_rows"
-            return
-        if len(row) != len(header):
-            outcome.errors.append(
-                (
-                    line,
-                    "",
-                    gettext("A linha tem %(found)s colunas; o cabeçalho tem %(expected)s.")
-                    % {"found": len(row), "expected": len(header)},
+    batch: list[tuple[int, dict[str, str], dict[str, Any]]] = []
+    line = 1
+    try:
+        for line, row in enumerate(rows, start=2):
+            outcome.rows += 1
+            if outcome.rows > limit:
+                outcome.fatal = "too_many_rows"
+                return
+            if len(row) != len(header):
+                outcome.errors.append(
+                    (
+                        line,
+                        "",
+                        gettext("A linha tem %(found)s colunas; o cabeçalho tem %(expected)s.")
+                        % {"found": len(row), "expected": len(header)},
+                    )
                 )
-            )
-            continue
-        values = dict(zip(header, row, strict=True))
-        try:
-            data = {name: _value(model, name, values[name]) for name in columns if name in values}
-            with transaction.atomic():
-                sysid = (values.get("sysid") or "").strip()
-                if not sysid:
-                    create_record(spec, user=user, data=data)
-                    continue
-                revision = (values.get("revision") or "").strip()
-                if not revision.isdigit():
-                    raise ValidationError({"revision": gettext("Informe a revisão do registro.")})
-                record = record_queryset(spec, user=user, action="update").filter(pk=sysid).first()
-                if record is None:
-                    raise ValidationError({"sysid": gettext("Registro indisponível.")})
-                if record.revision != int(revision):
-                    raise ValidationError({"revision": gettext("O registro mudou depois da exportação.")})
-                update_record(record, spec, user=user, data=data)
-        except ValidationError as error:
-            outcome.errors.extend((line, column, message) for column, message in _messages(error))
-        except RecordSealed:
-            # A sealed record (#527) is a row error, never the end of the job.
-            outcome.errors.append(
-                (line, "record_sealed", gettext("O registro está selado e não pode mais ser alterado."))
-            )
-        except (PermissionDenied, ConcurrentUpdate):
-            outcome.errors.append((line, "", gettext("Sem permissão ou registro alterado.")))
-        except IntegrityError:
-            outcome.errors.append((line, "", gettext("A linha conflita com os dados existentes.")))
+                continue
+            values = dict(zip(header, row, strict=True))
+            try:
+                data = {name: _value(model, name, values[name]) for name in columns if name in values}
+            except ValidationError as error:
+                outcome.errors.extend((line, column, message) for column, message in _messages(error))
+                continue
+            batch.append((line, values, data))
+            if len(batch) >= BATCH_SIZE:
+                _apply_batch(user=user, spec=spec, prepared=batch, outcome=outcome)
+                batch.clear()
+        if batch:
+            _apply_batch(user=user, spec=spec, prepared=batch, outcome=outcome)
+    except CsvFormatError as error:
+        outcome.fatal = f"format_{error}"
+        outcome.errors.append((line + 1, "", gettext("Arquivo CSV inválido ou campo acima do limite permitido.")))
 
 
 def _process(*, user: Any, transfer: Any) -> tuple[Any, Outcome]:

@@ -79,7 +79,7 @@ Uma tabela que declara `access_parent` é uma **tabela derivada**. A **âncora**
 | `read` | `read` |
 | `create`, `update`, `delete`, `restore` | `update` |
 | `manage_access` | sempre negada: o acesso é gerido na âncora |
-| `audit` | `audit` na tabela âncora e `read` no registro âncora ([histórico](#auditoria-autorizada)) |
+| `audit` | `audit` na tabela âncora e `read` no registro âncora; tombstones de filhos ou filhos sob elos intermediários excluídos exigem também `restore` na tabela âncora ([histórico](#auditoria-autorizada)) |
 
 Regras estruturais (verificadas pelo check [`skeleton.E042`](checks.md)):
 
@@ -225,7 +225,7 @@ Uma pessoa externa — como um cliente que consulta seus próprios documentos �
 | `skeleton/records` | Toda entrada do gateway (especificação exposta, tabelas legíveis, queryset, criação, edição, acesso, exclusão, restauração, seletor de referência, além de exportação e importação) recusa |
 | `service_method` | Sem `allow_external=True`, o método responde `Forbidden(code="external_not_allowed")`. No núcleo, possuem essa marca `ExternalAccessService.me` e `FileService.external_download_url`; além disso, quando chamados a partir de um método `allow_external` da app dona, também são aceitos `SequenceService.next_number`, `EventService.publish` e os eventos gerenciados da agenda. Qualquer outra chamada no portal continua retornando `external_not_allowed` ([portal](portal.md#superfícies-do-núcleo-para-os-recursos-da-própria-app-741)) |
 
-A capacidade `external.manage` (do administrador) gere pessoas externas, e a métrica de plano `external_people` contabiliza os acessos ativos. Escritas realizadas no portal registram a pessoa como ator e `source="http:portal"` na auditoria. Detalhes sobre convite, aceite e `ExternalAccessService` estão em [portal](portal.md); o aceite executa em `system_context(reason="external:validated")`, parte de `VALIDATED_IDENTITY_REASONS`. Em testes, `skeleton.testing.external` disponibiliza `external_scenario` (organizações A e B com portal ligado, uma pessoa externa e uma administradora que também é externa) e `acting_external`.
+A capacidade `external.manage` (do administrador) gere pessoas externas, e a métrica de plano `external_people` contabiliza os acessos ativos. Um `system_context` nunca pode ser aberto dentro de `external_context` (`InvalidContext`), mesmo com razões admitidas. Escritas realizadas no portal registram a pessoa como ator e `source="http:portal"` na auditoria. Detalhes sobre convite, aceite e `ExternalAccessService` estão em [portal](portal.md); o aceite executa em `system_context(reason="external:validated")`, parte de `VALIDATED_IDENTITY_REASONS`. Em testes, `skeleton.testing.external` disponibiliza `external_scenario` (organizações A e B com portal ligado, uma pessoa externa e uma administradora que também é externa) e `acting_external`.
 
 ### Direitos da assinatura
 
@@ -279,7 +279,9 @@ Não existe escrita agregada entre organizações: toda operação de escrita oc
 
 ### Ordem dos bloqueios administrativos
 
-Um bloqueio de linha (`SELECT ... FOR UPDATE`) impede que outras transações modifiquem aquela linha até o término da transação atual. Em alterações administrativas, adquira sempre o bloqueio de `Organization` primeiro via `skeleton.access.services.organization_lock(user, capability=...)` (sem `capability`, exige o administrador) e só depois carregue ou bloqueie o vínculo, papel, grupo ou link a ser modificado. Requisições HTTP sempre informam o ator autenticado; omitir o ator é reservado ao provisionamento interno.
+Um bloqueio de linha (`SELECT ... FOR UPDATE`) impede que outras transações modifiquem aquela linha até o término da transação atual. Em alterações administrativas dentro de uma organização, adquira sempre o bloqueio de `Organization` primeiro via `skeleton.access.services.organization_lock(user, capability=...)` (sem `capability`, exige o administrador) e só depois carregue ou bloqueie o vínculo, papel, grupo ou link a ser modificado. Requisições HTTP sempre informam o ator autenticado; omitir o ator é reservado ao provisionamento interno.
+
+Nos serviços de ciclo de vida de identidade que travam tanto `User` quanto `Organization` (`deactivate_user` e `deactivate_service_account` em `skeleton/accounts/services.py`), a ordem canônica é sempre **`User` antes de `Organization` antes de `Membership`** (alinhada à função SQL `skeleton.assert_user_deactivation`), evitando inversão de locks e deadlocks sob desativação concorrente.
 
 O bloqueio da organização utiliza `SELECT ... FOR NO KEY UPDATE`: dois bloqueios sobre a mesma organização continuam se excluindo mutuamente, mas não conflitam com o `FOR KEY SHARE` adquirido por chaves estrangeiras ao inserir ou confirmar registros da organização. Assim, commits de outras transações não ficam esperando operações administrativas, e transações que já inseriram registros não entram em deadlock ao solicitar o bloqueio. A API dedicada e os `POST`s administrativos HTML seguem rigorosamente essa ordem, os serviços reutilizam o mesmo bloqueio e a revisão é verificada **depois** da aquisição dos locks. Inverter a ordem — uma transação travando o vínculo à espera da organização e outra travando a organização à espera do vínculo — provoca deadlock. Abortar transações no banco não é estratégia de concorrência, e não há retry automático para mascarar esse erro.
 

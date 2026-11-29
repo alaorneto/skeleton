@@ -102,8 +102,13 @@ class TenantContextMiddleware:
         from django.http import HttpResponseNotFound
 
         user = request.user
+        from .routing import site_organization_id
+
+        site = site_organization_id()
         try:
             if token is not None or not user.is_authenticated:
+                raise PermissionDenied
+            if site is not None and str(organization_id) != str(site):
                 raise PermissionDenied
             with external_context(organization_id=organization_id, actor=user, source="http:portal"):
                 response = portal_access_response(request, organization_id) or self._handle(request)

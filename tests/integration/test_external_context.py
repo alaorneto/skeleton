@@ -92,6 +92,10 @@ def test_contexts_never_nest(scenario):
     with acting_external(scenario.dual, scenario.a), pytest.raises(InvalidContext):
         with system_context(reason="test:promote", organization_id=scenario.a.pk):
             pass
+    # Even an admitted identity/join reason never opens system_context inside external_context.
+    with acting_external(scenario.dual, scenario.a), pytest.raises(InvalidContext):
+        with system_context(reason="join:link", organization_id=scenario.a.pk):
+            pass
 
 
 @pytest.mark.needs_example_app
@@ -115,6 +119,7 @@ def test_member_powers_are_denied_even_to_the_administrator_who_is_also_external
             lambda: policies.active_membership(user),
             lambda: policies.authorized_queryset(Note, user=user),
             lambda: policies.require_record_action(Note(organization_id=scenario.a.pk), user=user, action="read"),
+            lambda: policies.users_who_can_read(Note(organization_id=scenario.a.pk), [user.pk]),
             lambda: policies.authorized_audit_queryset(user),
         ):
             with pytest.raises(PermissionDenied):

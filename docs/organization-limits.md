@@ -115,4 +115,4 @@ Reduzir um limite nunca remove membros existentes. Se o uso atual ultrapassar o 
 
 `skeleton.system.limits.limit_status(métrica)` retorna, para a organização no contexto atual, `used`, `limit` (`None` quando ilimitado), `base`, `contributions` (fonte e valor de cada contribuição), `over_limit` e `remaining`.
 
-Passar uma métrica desconhecida levanta `ValueError`; chamar fora do contexto de uma organização levanta `MissingTenantContext`. Chamar `check_limit` para uma organização diferente da que está no contexto atual não confere nada, pois suas linhas não são legíveis ali.
+Passar uma métrica desconhecida levanta `ValueError`; chamar `limit_status` ou `check_limit` fora do contexto da organização alvo (sem tenant ou com outra organização no contexto) falha fechado levantando `MissingTenantContext`.

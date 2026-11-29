@@ -8,6 +8,7 @@ from rest_framework.views import exception_handler as drf_exception_handler
 
 class BoundaryError(APIException):
     def __init__(self, code, detail, status=400, fields=None):
+        self.code = code
         self.status_code = status
         self.detail = {"code": code, "detail": detail}
         if fields:

@@ -91,6 +91,8 @@ class Calendar(SecuredRecord):
 
     def clean(self) -> None:
         super().clean()
+        if any(ord(char) < 32 or ord(char) == 127 for char in (self.name or "")):
+            raise ValidationError({"name": gettext("Não use quebras de linha nem caracteres de controle no nome.")})
         if self.kind == self.Kind.PERSONAL:
             if self.visibility != self.Visibility.PRIVATE:
                 raise ValidationError(

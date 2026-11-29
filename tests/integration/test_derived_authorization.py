@@ -179,6 +179,7 @@ def test_users_who_can_read_a_child_are_those_of_the_anchor(world, subtests):
     tables, scenario, spaces, items, lines, _ = world
     people = [scenario.member, scenario.denied, scenario.admin_a, scenario.outsider]
     ids = [person.pk for person in people]
+    foreign = scenario.create(scenario.b, owner=scenario.admin_b, visibility="organization", title="Foreign")
     with acting_as(scenario.admin_a, scenario.a):
         for name in ("own", "private", "organization", "read_grant"):
             with subtests.test(workspace=name):
@@ -187,3 +188,17 @@ def test_users_who_can_read_a_child_are_those_of_the_anchor(world, subtests):
         with subtests.test("empty when the anchor has a tombstone"):
             assert users_who_can_read(items["gone"], ids) == set()
             assert users_who_can_read(lines["gone"], ids) == set()
+        with subtests.test("empty for a record belonging to another organization"):
+            assert users_who_can_read(foreign, ids) == set()
+
+
+def test_require_access_management_refuses_deleted_record(world):
+    from django.core.exceptions import PermissionDenied
+
+    from skeleton.records.services import require_access_management
+
+    tables, scenario, spaces, _items, _lines, _ = world
+    gone = spaces["gone"]
+    with acting_as(scenario.admin_a, scenario.a):
+        with pytest.raises(PermissionDenied):
+            require_access_management(gone, user=scenario.admin_a)

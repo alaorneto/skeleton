@@ -46,8 +46,16 @@ updates:
     directory: /frontend
     schedule:
       interval: weekly
+  - package-ecosystem: docker
+    directory: /deploy/coolify
+    schedule:
+      interval: weekly
   - package-ecosystem: docker-compose
     directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker-compose
+    directory: /deploy/data-server
     schedule:
       interval: weekly
   - package-ecosystem: pip

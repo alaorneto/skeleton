@@ -316,7 +316,7 @@ Quem escolhe `daily` ou `weekly` no canal `email` recebe um resumo consolidado e
 
 Os templates são `notifications/digest/subject.txt`, `body.txt` e `body.html` (com variantes por idioma), listando título e corpo de cada linha. Como o resumo lê da caixa in-app, um tipo com `in_app` desligado não gera linha e não entra no resumo. Uma pessoa presente em várias organizações recebe um resumo por organização.
 
-O job recebe a janela agendada (`window`), de modo que mesmo atrasado ainda envia o resumo referente àquela hora; ficam puladas apenas janelas nunca agendadas (agendador parado) ou horas locais inexistentes em mudanças de horário de verão, cujos itens seguem para o próximo resumo. No momento do envio, cada item é reautorizado exatamente como no email imediato: alvos que a pessoa deixou de ler são omitidos, e um resumo sem itens legíveis termina `skipped` (`empty_digest`).
+O job recebe a janela agendada (`window`), de modo que mesmo atrasado ainda envia o resumo referente àquela hora; ficam puladas apenas janelas nunca agendadas (agendador parado) ou horas locais inexistentes em mudanças de horário de verão, cujos itens seguem para o próximo resumo. Tanto na montagem quanto no envio do resumo, cada item reavalia se o tipo continua habilitado (na instância e na organização), se o alvo segue legível e se `NotificationType.authorize` continua autorizando a pessoa: tipos desabilitados ou itens cuja autorização foi revogada são omitidos, e um resumo sem itens elegíveis termina `skipped` (`empty_digest`).
 
 ## Web push
 
@@ -324,7 +324,7 @@ Quando o push está configurado na instância, `/profile/notifications/` exibe a
 
 | Rota | O que faz |
 |---|---|
-| `POST /api/v1/me/push-subscriptions/` | `{"endpoint", "keys": {"p256dh", "auth"}}` registra o navegador da pessoa autenticada (201). Endpoints fora de `WEBPUSH_ALLOWED_HOSTS`, sem HTTPS, com porta ou com credenciais na URL retornam 400. Se o endpoint pertencia a outra conta no mesmo navegador, a assinatura antiga é excluída |
+| `POST /api/v1/me/push-subscriptions/` | `{"endpoint", "keys": {"p256dh", "auth"}}` registra o navegador da pessoa autenticada (201). Endpoints fora de `WEBPUSH_ALLOWED_HOSTS`, sem HTTPS, com porta ou com credenciais na URL e chaves `p256dh` que não sejam um ponto P-256 não comprimido (65 bytes, prefixo `0x04`) retornam 400. Se o endpoint pertencia a outra conta no mesmo navegador, a assinatura antiga é excluída |
 | `POST /api/v1/me/push-subscriptions/unsubscribe/` | `{"endpoint"}` exclui logicamente a assinatura da própria pessoa (204) |
 | `GET /sw.js` | Entrega o service worker apenas quando o push está configurado (404 caso contrário) |
 
@@ -336,6 +336,7 @@ Para quem tem `push` em `immediate`, cada notificação cria uma `NotificationDe
 - O payload mínimo é `{"title": <rótulo do tipo>, "url": <link de abertura>}`. O texto do aviso (título e corpo renderizados, ou snapshot em linhas antigas) só entra em `body` quando o tipo declara `push_snapshot=True`, evitando expor dados do alvo na tela bloqueada sem consentimento explícito do tipo.
 - O corpo é cifrado com `aes128gcm` (RFC 8291) e assinado com VAPID ES256 (RFC 8292) usando `cryptography` (já presente no lock), sem depender de `pywebpush` nem adicionar `aiohttp` ou `requests`. Todas as saídas passam por `skeleton.common.outbound_http` (proteção anti-SSRF) e restringem-se aos hosts da allowlist.
 - Cada pessoa mantém no máximo 10 assinaturas vivas: uma nova assinatura exclui logicamente a mais antiga, e o envio considera apenas as 10 mais recentes. `last_success_at` é atualizado no máximo uma vez por dia, evitando que cada push gere uma escrita auditada.
+- **Orçamento de tempo e lotes.** Para nunca exceder o prazo do job `notifications.push` (`timeout_s=120`), cada execução controla o tempo restante antes de iniciar o envio seguinte; se restar menos que a reserva de uma chamada externa (`25 s` antes da margem de encerramento), a execução grava as assinaturas já concluídas em `NotificationDelivery.delivered_subscriptions` e enfileira uma continuação imediata (payload apenas com `delivery_id`). Em continuações ou retentativas, assinaturas já entregues ou removidas nunca recebem um segundo envio.
 - Respostas `2xx` confirmam o envio; `404` ou `410` excluem logicamente a assinatura sem retentativa; `429` e `5xx` seguem o mesmo calendário de retentativas do email até `dead`.
 
 ## Retenção

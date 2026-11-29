@@ -235,6 +235,66 @@ def test_metrics_and_app_collectors(setup):
     assert not any(code.startswith("billing.") for code, _ in values)  # Billing off: no billing metric.
 
 
+def test_metrics_reconcile_deactivated_org_and_isolate_failing_collectors(setup, caplog):
+    from skeleton.insights import collect
+    from skeleton.insights.models import InstanceMetric, OrganizationSnapshot
+    from skeleton.tenancy.services import update_organization
+
+    platform, org_a, _, org_b = setup
+
+    def broken(_organization_id):
+        raise RuntimeError("boom")
+
+    def noisy(_organization_id):
+        return {"ok": 3, "x" * 130: 99, "bad-key": 1}
+
+    collect._collectors.pop("broken_app", None)
+    collect._collectors.pop("noisy_app", None)
+    collect.register_instance_metric("broken_app", broken)
+    collect.register_instance_metric("noisy_app", noisy)
+    try:
+        with caplog.at_level("WARNING", logger="skeleton.security"):
+            refresh(org_a)
+            refresh(org_b)
+        events = [getattr(rec, "event", "") for rec in caplog.records]
+        assert "insights.collector_failed" in events
+        assert "insights.metric_invalid" in events
+
+        with system_context(reason="test:papi-seed-billing"):
+            OrganizationSnapshot.all_objects.filter(subject_organization=org_a).update(
+                billing={"currency": "BRL", "mrr": 1000, "open_amount": 200, "overdue_amount": 0}
+            )
+            OrganizationSnapshot.all_objects.filter(subject_organization=org_b).update(
+                billing={"currency": "BRL", "mrr": 2500, "open_amount": 0, "overdue_amount": 0}
+            )
+            today = timezone.now().date()
+            collect.refresh_metrics(today)
+            before = {(row.code, row.currency): row.value for row in InstanceMetric.all_objects.filter(day=today)}
+        assert before[("organizations.active", "")] == 2
+        assert before[("noisy_app.ok", "")] == 6
+        assert before[("billing.mrr", "BRL")] == 3500
+
+        as_platform(
+            platform,
+            lambda: update_organization(
+                org_a, actor=platform, data={"is_active": False}, expected_revision=org_a.revision
+            ),
+        )
+        with system_context(reason="test:papi-after-deactivate"):
+            collect.refresh_metrics(today)
+            after = {(row.code, row.currency): row.value for row in InstanceMetric.all_objects.filter(day=today)}
+            snap_a = OrganizationSnapshot.all_objects.get(subject_organization=org_a)
+        assert snap_a.is_active is False
+        assert after[("organizations.total", "")] == 2
+        assert after[("organizations.active", "")] == 1
+        assert after[("noisy_app.ok", "")] == 3
+        assert after[("billing.mrr", "BRL")] == 2500
+        assert after[("billing.open", "BRL")] == 200
+    finally:
+        collect._collectors.pop("broken_app", None)
+        collect._collectors.pop("noisy_app", None)
+
+
 def test_billing_reporting_mrr():
     from types import SimpleNamespace
 
@@ -266,6 +326,55 @@ def test_organizations_api_pages_by_signed_cursor(setup):
     metrics = api.get(reverse("api:platform-metrics"), {"since": "2025-01-01", "until": "2026-12-31"})
     assert metrics.status_code == 400  # More than 400 days.
     assert api.get(reverse("api:platform-metrics"), {"code": "billing.*"}).json() == {"results": []}
+
+
+def test_billing_filters_require_billing_scope_and_support_has_overdue_false(setup, subtests):
+    from skeleton.insights.models import OrganizationSnapshot
+
+    platform, org_a, _, org_b = setup
+    refresh(org_a)
+    refresh(org_b)
+    with system_context(reason="test:papi-billing-filters"):
+        OrganizationSnapshot.all_objects.filter(subject_organization=org_a).update(
+            billing={"access_state": "restricted", "overdue_amount": 500}
+        )
+        OrganizationSnapshot.all_objects.filter(subject_organization=org_b).update(
+            billing={"access_state": "ok", "overdue_amount": 0}
+        )
+    url = reverse("api:platform-organizations")
+    _, org_only = token(platform, scopes=["platform.organizations:read"])
+    _, with_billing = token(platform, scopes=["platform.organizations:read", "platform.billing:read"])
+    for params in ({"access_state": "restricted"}, {"has_overdue": "true"}, {"has_overdue": "false"}):
+        with subtests.test("without billing scope refused", params=params):
+            resp = bearer(org_only.text).get(url, params)
+            assert resp.status_code == 403 and resp.json()["code"] == "insufficient_scope"
+    with subtests.test("with billing scope has_overdue=true"):
+        ids = [item["id"] for item in bearer(with_billing.text).get(url, {"has_overdue": "true"}).json()["results"]]
+        assert ids == [str(org_a.pk)]
+    with subtests.test("with billing scope has_overdue=false"):
+        ids = [item["id"] for item in bearer(with_billing.text).get(url, {"has_overdue": "false"}).json()["results"]]
+        assert ids == [str(org_b.pk)]
+    with subtests.test("with billing scope access_state"):
+        ids = [item["id"] for item in bearer(with_billing.text).get(url, {"access_state": "ok"}).json()["results"]]
+        assert ids == [str(org_b.pk)]
+
+
+def test_token_middleware_checks_network_and_rate_limit_before_method_and_scope(setup, settings):
+    platform, _, _, _ = setup
+    _, issued = token(platform, scopes=["platform.instance:read"], networks=["203.0.113.0/24"])
+    # Outside allowlist on a disallowed route/method -> still 401 (never 403) and counts as IP failure.
+    outside_disallowed = bearer(issued.text).get(reverse("api:platform-metrics"), REMOTE_ADDR="198.51.100.8")
+    assert outside_disallowed.status_code == 401 and outside_disallowed.json()["code"] == "invalid_token"
+    outside_post = bearer(issued.text).post(reverse("api:platform-instance"), REMOTE_ADDR="198.51.100.8")
+    assert outside_post.status_code == 401 and outside_post.json()["code"] == "invalid_token"
+    # IPv4-mapped IPv6 address inside IPv4 allowlist succeeds.
+    mapped_ok = bearer(issued.text).get(reverse("api:platform-instance"), REMOTE_ADDR="::ffff:203.0.113.9")
+    assert mapped_ok.status_code == 200
+    # Valid token from allowed IP hitting 403 consumes token rate limit.
+    settings.SKELETON_API_TOKEN_RATE_PER_MINUTE = 2
+    assert bearer(issued.text).get(reverse("api:platform-metrics"), REMOTE_ADDR="203.0.113.9").status_code == 403
+    limited = bearer(issued.text).get(reverse("api:platform-metrics"), REMOTE_ADDR="203.0.113.9")
+    assert limited.status_code == 429
 
 
 def test_billing_routes_need_their_scopes(setup, settings):
