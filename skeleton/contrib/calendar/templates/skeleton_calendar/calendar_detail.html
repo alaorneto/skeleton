@@ -13,7 +13,7 @@
 {% if rename_form %}
 <form method="post" action="{% url 'skeleton_calendar:calendar-rename' organization_id calendar.pk %}" class="card mt-6" aria-labelledby="calendar-rename">
   <h2 id="calendar-rename">{% translate "Nome" %}</h2>
-  {% csrf_token %}<input type="hidden" name="revision" value="{{ calendar.revision }}">
+  {% csrf_token %}<input type="hidden" name="revision" value="{{ rename_revision }}">
   {% include "skeleton/web/components/form-fields.html" with form=rename_form hide_marks=True %}
   <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Renomear" %}</button></div>
 </form>
@@ -21,9 +21,10 @@
 {% if sharing_form %}
 <form method="post" action="{% url 'skeleton_calendar:calendar-sharing' organization_id calendar.pk %}" class="card mt-6" aria-labelledby="calendar-sharing">
   <h2 id="calendar-sharing">{% translate "Compartilhamento" %}</h2>
-  <p class="mt-1 text-sm/6">{% translate "Quem escreve também lê. A mudança vale no pedido seguinte." %}</p>
+  <p class="mt-1 text-sm/6">{% translate "Cada grupo ou pessoa fica em uma lista só: quem escreve também lê. A mudança vale no pedido seguinte." %}</p>
   {% csrf_token %}
-  {% include "skeleton/web/components/form-fields.html" with form=sharing_form hide_marks=True %}
+  {% include "skeleton/web/components/form-errors.html" with form=sharing_form %}
+  {% include "skeleton/web/components/form-fields.html" with form=sharing_form %}
   <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar compartilhamento" %}</button></div>
 </form>
 {% endif %}
