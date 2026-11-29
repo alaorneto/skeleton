@@ -42,7 +42,7 @@ from skeleton.service_api.dto import MAX_OFFSET
 from skeleton.system.registry import get_spec
 from skeleton.tenancy.context import current_context
 from skeleton.web.color_scheme import store_cookie
-from skeleton.web.errors import error_response
+from skeleton.web.errors import error_response, safe_referer
 from skeleton.web.forms import (
     ColorSchemeForm,
     ProfileForm,
@@ -456,18 +456,13 @@ def color_scheme(request):
     the form never carries the path, so a page does not depend on where it was opened (#483).
     """
     from django.http import HttpResponseBadRequest
-    from django.utils.http import url_has_allowed_host_and_scheme
 
     from skeleton.service_api.identity import IdentityService
 
     form = ColorSchemeForm(request.POST)
     if set(request.POST) - (set(form.fields) | {"csrfmiddlewaretoken"}) or not form.is_valid():
         return HttpResponseBadRequest(gettext("Tema não suportado."), content_type="text/plain; charset=utf-8")
-    target = request.headers.get("Referer", "")
-    if not url_has_allowed_host_and_scheme(
-        target, allowed_hosts={request.get_host()}, require_https=request.is_secure()
-    ):
-        target = reverse("web:profile")
+    target = safe_referer(request) or reverse("web:profile")
     response = redirect(target)
     response.status_code = 303
     try:

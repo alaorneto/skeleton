@@ -15,11 +15,12 @@ from __future__ import annotations
 
 from functools import cache
 from typing import Literal
-from urllib.parse import urlsplit
 
 from markdown_it import MarkdownIt
 from markdown_it.rules_inline.state_inline import Delimiter, StateInline
 from markdown_it.token import Token
+
+from .links import is_allowed_link
 
 __all__ = [
     "FEATURES",
@@ -105,20 +106,6 @@ def _source(text) -> str:
     if len(text) > MAX_SOURCE_LENGTH:
         raise MarkdownTooLong(f"Markdown text is limited to {MAX_SOURCE_LENGTH} characters.")
     return text
-
-
-def is_allowed_link(url: str) -> bool:
-    """``https://`` with a host, or a local path (``/…``, never ``//`` nor a backslash)."""
-    if any(ord(character) < 0x20 or character == "\\" for character in url):
-        return False
-    if url.startswith("/"):
-        return not url.startswith("//")
-    if url[:8].lower() != "https://":
-        return False
-    try:
-        return bool(urlsplit(url).hostname)
-    except ValueError:
-        return False
 
 
 class _DialectMarkdown(MarkdownIt):

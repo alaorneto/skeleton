@@ -743,20 +743,13 @@ def _allowed_return_hosts(organization_id: UUID | None) -> set[str]:
 
 
 def _validate_return_url(return_url: str, *, organization_id: UUID | None) -> None:
-    from urllib.parse import urlsplit
-
     from django.conf import settings
     from django.utils.http import url_has_allowed_host_and_scheme
 
-    if (
-        not isinstance(return_url, str)
-        or not return_url
-        or "\\" in return_url
-        or any(ord(char) < 32 or ord(char) == 127 for char in return_url)
-    ):
-        raise InvalidInput({"return_url": ("Use uma URL absoluta de um host permitido.",)})
-    parts = urlsplit(return_url)
-    if parts.scheme not in ("https", "http") or not parts.netloc or "@" in parts.netloc:
+    from skeleton.common.links import absolute_url_parts
+
+    parts = absolute_url_parts(return_url)
+    if parts is None or parts.scheme not in ("https", "http"):
         raise InvalidInput({"return_url": ("Use uma URL absoluta de um host permitido.",)})
     allowed = _allowed_return_hosts(organization_id)
     if not url_has_allowed_host_and_scheme(return_url, allowed_hosts=allowed, require_https=not settings.DEBUG):
