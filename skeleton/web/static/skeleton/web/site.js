@@ -398,6 +398,12 @@ for (const control of document.querySelectorAll("[data-show-when]")) {
     if (current === null) return;
     const visible = current.some(value => accepted.includes(value));
     field.hidden = !visible;
+    // A section whose fields are all hidden goes away with its legend.
+    const section = field.parentElement && field.parentElement.closest("fieldset.form-section");
+    if (section && section !== field) {
+      const fields = [...section.querySelectorAll(".form-field, .field")].filter(item => item !== section);
+      section.hidden = fields.length > 0 && fields.every(item => item.hidden);
+    }
     for (const input of inputs) {
       if (!visible && input.required) {
         input.dataset.requiredWhenShown = "";
