@@ -104,6 +104,10 @@ def _parse_links(text: str) -> list[dict[str, str]]:
     return items
 
 
+class _TelInput(forms.TextInput):
+    input_type = "tel"
+
+
 def block_form_class(block_type: str, widget_choices: tuple[tuple[str, Any], ...] = ()) -> type[forms.Form]:
     """A Django form with one field per ``FIELDS[block_type]``; limits stay in ``validate_page``."""
     fields: dict[str, forms.Field] = {}
@@ -116,19 +120,27 @@ def block_form_class(block_type: str, widget_choices: tuple[tuple[str, Any], ...
                 label=spec.label, choices=[("", gettext_lazy("Escolha um quadro")), *widget_choices], required=False
             )
         elif spec.kind in ("text", "links"):
+            # The limit shows as a counter (#957); validate_page still enforces it.
+            area: dict[str, Any] = {"rows": 6 if spec.kind == "text" else 4, "spellcheck": "true"}
+            if spec.max_length:
+                area["maxlength"] = spec.max_length
             fields[spec.name] = forms.CharField(
-                label=spec.label,
-                required=False,
-                strip=False,
-                help_text=help_text,
-                widget=forms.Textarea(attrs={"rows": 6 if spec.kind == "text" else 4, "spellcheck": "true"}),
+                label=spec.label, required=False, strip=False, help_text=help_text, widget=forms.Textarea(attrs=area)
             )
         else:
             attrs: dict[str, Any] = {"maxlength": spec.max_length} if spec.max_length else {}
+            widget: forms.Widget
             if spec.kind == "email":
-                attrs["autocomplete"] = "email"
+                # The contact address of the page, not the editor's own: no autofill of the person (#957).
+                attrs.update(autocomplete="off", placeholder="contato@empresa.com.br")
+                widget = forms.EmailInput(attrs=attrs)
+            elif spec.kind == "phone":
+                attrs.update(autocomplete="off", placeholder="+55 (11) 0000-0000")
+                widget = _TelInput(attrs=attrs)
+            else:
+                widget = forms.TextInput(attrs=attrs)
             fields[spec.name] = forms.CharField(
-                label=spec.label, required=False, strip=False, help_text=help_text, widget=forms.TextInput(attrs=attrs)
+                label=spec.label, required=False, strip=False, help_text=help_text, widget=widget
             )
         # The * mark of the form (#474); the limits and the requirement stay in validate_page.
         fields[spec.name].marked_required = spec.required  # type: ignore[attr-defined]

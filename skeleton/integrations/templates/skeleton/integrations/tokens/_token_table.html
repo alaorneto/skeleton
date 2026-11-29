@@ -6,6 +6,6 @@
   <td data-label="{% translate "Válido até" %}" class="col-date">{{ token.expires_at|moment }}</td>
   <td data-label="{% translate "Último uso" %}" class="col-date">{{ token.last_used_at|moment }}</td>
   <td data-label="{% translate "Estado" %}">{% if token.expires_at < now %}{{ "expired"|status_badge }}{% elif not token.usable %}{{ "inactive"|status_badge:_("Inválido") }}{% else %}{{ "active"|status_badge }}{% endif %}</td>
-  <td data-label="" class="col-actions"><form method="post" action="{{ token.revoke_url }}" class="row-actions">{% csrf_token %}<input type="hidden" name="revision" value="{{ token.revision }}"><button type="submit" class="btn btn-danger-outline btn-sm">{% include "skeleton/web/components/icon.html" with name="trash" %}{% translate "Revogar" %}</button></form></td>
+  <td data-label="" class="col-actions"><div class="row-actions"><a class="btn btn-danger-outline btn-sm" href="{{ token.revoke_url }}">{% include "skeleton/web/components/icon.html" with name="trash" %}{% translate "Revogar" %}<span class="sr-only"> {{ token.name }}</span></a></div></td>
 </tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=7 message=_("Nenhum token.") icon="api_tokens"|concept_icon %}{% endfor %}
 </tbody></table></div>

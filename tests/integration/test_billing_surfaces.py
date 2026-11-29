@@ -158,3 +158,64 @@ def test_the_apps_page_offers_to_contract_an_unpaid_app(billing):
     admin = login(scenario, scenario.admin_a)
     page = admin.get(reverse("application-list", kwargs={"organization_id": scenario.a.pk})).content.decode()
     assert "Contratar" in page and reverse("billing-overview", kwargs={"organization_id": scenario.a.pk}) in page
+
+
+def test_billing_account_form_keeps_what_was_typed_and_checks_the_tax_id(billing):
+    """Errors come back on the field with status 400 and the values typed, never a redirect (#947)."""
+    from skeleton.billing.models import BillingAccount
+
+    scenario, _, _ = billing
+    admin = login(scenario, scenario.admin_a)
+    csrf = admin.cookies["csrftoken"].value
+    url = reverse("billing-action", kwargs={"organization_id": scenario.a.pk, "action": "account"})
+    values = {"legal_name": "Empresa Exemplo Ltda", "billing_email": "fin@empresa.example.test", "country": "BR"}
+    wrong = admin.post(url, {**values, "tax_id": "12.345.678/0001-00", "csrfmiddlewaretoken": csrf})
+    assert wrong.status_code == 400
+    form = wrong.context["account_form"]
+    assert "dígitos verificadores do CNPJ" in form.errors["tax_id"][0]
+    html = wrong.content.decode()
+    assert "Empresa Exemplo Ltda" in html and "fin@empresa.example.test" in html and "12.345.678/0001-00" in html
+    assert 'autocomplete="organization"' in html and 'autocomplete="email"' in html
+    for tax_id, message in (("111.111.111-11", "todos os dígitos iguais"), ("123", "foram 3 caracteres")):
+        refused = admin.post(url, {**values, "tax_id": tax_id, "csrfmiddlewaretoken": csrf})
+        assert refused.status_code == 400 and message in refused.context["account_form"].errors["tax_id"][0]
+    with system_context(reason="test:account-untouched", organization_id=scenario.a.pk):
+        assert not BillingAccount.objects.filter(legal_name="Empresa Exemplo Ltda").exists()
+    # A valid CNPJ (numeric and alphanumeric) and CPF are saved; abroad the number is free.
+    for country, tax_id in (
+        ("BR", "11.222.333/0001-81"),
+        ("BR", "12.ABC.345/01DE-35"),
+        ("BR", "529.982.247-25"),
+        ("PT", "PT123"),
+    ):
+        saved = admin.post(url, {**values, "country": country, "tax_id": tax_id, "csrfmiddlewaretoken": csrf})
+        assert saved.status_code == 302, (tax_id, saved.context and saved.context["account_form"].errors)
+    with system_context(reason="test:account-saved", organization_id=scenario.a.pk):
+        account = BillingAccount.objects.get()
+        assert (account.legal_name, account.country, account.tax_id) == ("Empresa Exemplo Ltda", "PT", "PT123")
+
+
+def test_removing_a_subscription_item_is_confirmed(billing):
+    scenario, prices, _ = billing
+    service = BillingService()
+    with scenario.acting(scenario.admin_a) as admin:
+        service.contract(actor=admin, price_id=prices["plan"].pk, terms_version="1")
+        [initial] = service.list_invoices(actor=admin).items
+        engine.settle_invoice(engine.current_subscription().invoices.get(pk=initial.sysid))
+        summary = service.contract(actor=admin, price_id=prices["notes"].pk)
+    item = next(item for item in summary.items if item.kind == "app")
+    client = login(scenario, scenario.admin_a)
+    overview = client.get(reverse("billing-overview", kwargs={"organization_id": scenario.a.pk})).content.decode()
+    url = reverse("billing-action", kwargs={"organization_id": scenario.a.pk, "action": "remove"})
+    assert f'href="{url}?item={item.sysid}"' in overview
+    page = client.get(url, {"item": str(item.sysid)})
+    assert page.status_code == 200 and "Remover item" in page.content.decode()
+    assert client.get(url, {"item": str(scenario.a.pk)}).status_code == 404
+    other = login(scenario, scenario.admin_b)
+    assert (
+        other.get(
+            reverse("billing-action", kwargs={"organization_id": scenario.b.pk, "action": "remove"}),
+            {"item": str(item.sysid)},
+        ).status_code
+        == 404
+    )

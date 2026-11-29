@@ -286,3 +286,22 @@ def test_email_domain_admission_is_a_different_proof(scenario):
     record = add(scenario, "mixed.cliente.test")
     dns.records[CHALLENGE_PREFIX + record.domain] = [record.challenge]
     assert verify(scenario, record, dns).status == "pending"
+
+
+def test_removing_a_custom_domain_is_confirmed_and_b_answers_404(scenario):
+    """Removing drops the claim and its proof (#955): a confirmation page, found by the tenant lookup."""
+    mine = add(scenario, "confirma.cliente.test")
+    theirs = add(scenario, "outra.cliente.test", scenario.b)
+    client = support.login(scenario.admin_a, password=FIXTURE_PASSWORD)
+    action = reverse("web:site-domain-action", args=[scenario.a.pk, mine.pk])
+    listing = client.get(reverse("web:site-domains", args=[scenario.a.pk])).content.decode()
+    assert f'href="{action}?action=revoke"' in listing
+    page = client.get(action + "?action=revoke")
+    assert page.status_code == 200 and "Remover domínio" in page.content.decode()
+    assert dict(page.context["hidden"]) == {"action": "revoke", "revision": mine.revision}
+    foreign = reverse("web:site-domain-action", args=[scenario.a.pk, theirs.pk])
+    assert client.get(foreign + "?action=revoke").status_code == 404
+    token = client.cookies["csrftoken"].value
+    done = client.post(action, {"action": "revoke", "revision": mine.revision, "csrfmiddlewaretoken": token})
+    assert done.status_code == 302 and rows(scenario) == []
+    assert len(rows(scenario, scenario.b)) == 1

@@ -34,16 +34,50 @@ from .scopes import named_scopes, table_scopes
 TEMPLATES = "skeleton/integrations/tokens/"
 
 
+ACTION_LABELS = {
+    "read": gettext_lazy("Ler"),
+    "create": gettext_lazy("Criar"),
+    "update": gettext_lazy("Alterar"),
+    "delete": gettext_lazy("Remover"),
+    "restore": gettext_lazy("Restaurar"),
+}
+
+
 def scope_choices(*, feed: bool = False):
-    named = [(scope.name, f"{scope.name} — {scope.description}") for scope in named_scopes() if scope.feed == feed]
-    tables = [] if feed else [(scope, scope) for scope in table_scopes()]
-    return tables + named
+    """The scopes grouped by table, each action by its name (#957); the value stays the scope code."""
+    from skeleton.system.registry import get_spec
+
+    named = [(scope.name, f"{scope.description} ({scope.name})") for scope in named_scopes() if scope.feed == feed]
+    if feed:
+        return named
+    groups: dict[str, list[tuple[str, str]]] = {}
+    for scope in table_scopes():
+        table, _, action = scope.rpartition(":")
+        groups.setdefault(table, []).append((scope, str(ACTION_LABELS.get(action, action))))
+    choices: list = []
+    for table, options in groups.items():
+        spec = get_spec(table)
+        label = str(spec.label or spec.model._meta.verbose_name_plural) if spec is not None else table
+        choices.append((f"{label} ({table})", options))
+    if named:
+        choices.append((gettext("Outros escopos"), named))
+    return choices
 
 
 class TokenForm(forms.Form):
-    name = forms.CharField(label=gettext_lazy("Nome"), max_length=150)
-    scopes = forms.MultipleChoiceField(label=gettext_lazy("Escopos"), widget=forms.CheckboxSelectMultiple)
-    days = forms.IntegerField(label="Validade (dias)", min_value=1, initial=90)
+    name = forms.CharField(
+        label=gettext_lazy("Nome"),
+        max_length=150,
+        help_text=gettext_lazy("Para reconhecer o token na lista, como “Integração do ERP”."),
+        widget=forms.TextInput(attrs={"autocomplete": "off"}),
+    )
+    scopes = forms.MultipleChoiceField(
+        label=gettext_lazy("Escopos"),
+        widget=forms.CheckboxSelectMultiple,
+        help_text=gettext_lazy("O que o token pode fazer, por tabela. Escolha só o necessário."),
+    )
+    days = forms.IntegerField(label=gettext_lazy("Validade (dias)"), min_value=1, initial=90)
+    sections = ((None, (("name", 9), ("days", 3), "scopes")),)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -138,8 +172,36 @@ def personal_tokens(request):
     return render(request, TEMPLATES + "personal.html", context, status=status)
 
 
+def _revoke_confirmation(token, *, cancel_url, organization_id=None):
+    """Revoking cannot be undone (#955): a new token has another secret."""
+    return Confirmation(
+        title=gettext("Revogar token"),
+        subject=token.name,
+        message=gettext(
+            "O token deixa de valer na próxima requisição, e quem o usa recebe erro de autenticação. "
+            "Para voltar a integrar, emita outro token."
+        ),
+        submit_label=gettext("Revogar token"),
+        cancel_url=cancel_url,
+        hidden={"revision": token.revision},
+        context={"organization_id": organization_id} if organization_id else {},
+    )
+
+
+def _describe_personal_revoke(request, sysid):
+    from django.urls import reverse
+
+    if request.user.account_type != "human":
+        raise Http404
+    token = services.personal_tokens(request.user).filter(pk=sysid).first()
+    if token is None:
+        raise Http404
+    return _revoke_confirmation(token, cancel_url=reverse("integrations:personal-tokens"))
+
+
 @login_required
 @never_cache
+@confirmation_step(_describe_personal_revoke)
 @require_POST
 @recent_authentication_required
 @transaction.atomic
@@ -292,7 +354,21 @@ def service_account_deactivate(request, organization_id, sysid):
     return redirect("integrations:service-account", organization_id=organization_id, sysid=sysid)
 
 
+def _describe_service_revoke(request, organization_id, sysid, token_id):
+    from django.urls import reverse
+
+    token = services.service_tokens(organization_id, account=_account(sysid)).filter(pk=token_id).first()
+    if token is None:
+        raise Http404
+    return _revoke_confirmation(
+        token,
+        cancel_url=reverse("integrations:service-account", kwargs={"organization_id": organization_id, "sysid": sysid}),
+        organization_id=organization_id,
+    )
+
+
 @integrations_page
+@confirmation_step(_describe_service_revoke)
 @require_POST
 @recent_authentication_required
 @transaction.atomic

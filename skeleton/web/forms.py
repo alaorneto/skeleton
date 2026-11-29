@@ -3,6 +3,7 @@ from django.db import models
 from django.utils.translation import gettext, gettext_lazy
 
 from skeleton.access.resources import dedicated_model
+from skeleton.web import form_widgets
 
 
 class ProfileForm(forms.Form):
@@ -104,7 +105,7 @@ def _model_form_field(field):
     return form_field
 
 
-def explicit_form(model, names, *, user, data=None, instance=None, revision=False):
+def explicit_form(model, names, *, user, data=None, instance=None, revision=False, base=forms.Form):
     fields = {name: _model_form_field(model._meta.get_field(name)) for name in names}
     initial = {}
     if instance is not None:
@@ -116,7 +117,7 @@ def explicit_form(model, names, *, user, data=None, instance=None, revision=Fals
         fields["revision"] = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
         if instance is not None:
             initial["revision"] = instance.revision
-    form_class = type("ExplicitRecordForm", (forms.Form,), fields)
+    form_class = type("ExplicitRecordForm", (base,), fields)
     return form_class(data=data, initial=initial)
 
 
@@ -128,13 +129,37 @@ DEDICATED_LABELS = {
     "code": gettext_lazy("Código"),
     "name": gettext_lazy("Nome"),
     "description": gettext_lazy("Descrição"),
-    "email": gettext_lazy("Email"),
+    "email": gettext_lazy("E-mail"),
     "role": gettext_lazy("Papel"),
-    "membership": gettext_lazy("Vínculo"),
+    "membership": gettext_lazy("Pessoa"),
     "group": gettext_lazy("Grupo"),
     "table": gettext_lazy("Tabela"),
     "action": gettext_lazy("Ação"),
     "record_sysid": gettext_lazy("Registro"),
+}
+DEDICATED_HELP = {
+    ("memberships", "user"): gettext_lazy("Identificador (UUID) da conta que entra na organização."),
+    ("invitations", "email"): gettext_lazy("A pessoa recebe o convite neste endereço."),
+    ("invitations", "role"): gettext_lazy("Papel que a pessoa recebe ao aceitar o convite."),
+    ("record-grants", "record_sysid"): gettext_lazy("Identificador (UUID) do registro, na tabela escolhida."),
+    ("record-grants", "membership"): gettext_lazy("Vale quando a concessão é para uma pessoa."),
+    ("record-grants", "group"): gettext_lazy("Vale quando a concessão é para um grupo."),
+    ("record-grants", "role"): gettext_lazy("Vale quando a concessão é para um papel."),
+}
+DEDICATED_PLACEHOLDERS = {
+    ("memberships", "user"): "00000000-0000-0000-0000-000000000000",
+    ("record-grants", "record_sysid"): "00000000-0000-0000-0000-000000000000",
+    ("invitations", "email"): "nome@empresa.com.br",
+}
+# Relations offered as a list of the organization's items (#948). The person of a new
+# membership is not listed (there is no global identity list): it stays an account identifier.
+CHOICE_LIMIT = 500
+SEARCH_THRESHOLD = 15
+GRANTEES = ("membership", "group", "role")
+GRANTEE_LABELS = {
+    "membership": gettext_lazy("Pessoa"),
+    "group": gettext_lazy("Grupo"),
+    "role": gettext_lazy("Papel"),
 }
 
 
@@ -142,13 +167,131 @@ def dedicated_label(model, name):
     return DEDICATED_LABELS.get(name) or model._meta.get_field(name).verbose_name
 
 
+def relation_choices(model, name, *, user):
+    """The options of a relation of an access resource, from the path that validates it (#948).
+
+    ``coerce_fields`` resolves the submitted identifier with ``target_queryset``; the options come
+    from that same queryset (the current organization, what the actor may administer), so the
+    list never shows what the server would refuse. ``None`` when the list is too long to offer:
+    the field then stays an identifier, validated the same way.
+    """
+    from django.core.exceptions import PermissionDenied
+
+    from skeleton.records.references import label_field, target_queryset
+
+    field = model._meta.get_field(name)
+    try:
+        queryset = target_queryset(field, user=user, source_model=model)
+    except PermissionDenied:
+        return []
+    related = queryset.model
+    if related._meta.label_lower == "sk_tenancy.membership":
+        rows = queryset.order_by("user__email", "pk").values_list("pk", "user__email")
+    else:
+        title = label_field(related)
+        if title is None:
+            return None
+        rows = queryset.order_by(title, "pk").values_list("pk", title)
+    rows = list(rows[: CHOICE_LIMIT + 1])
+    if len(rows) > CHOICE_LIMIT:
+        return None
+    return [(str(pk), str(label) if label else str(pk)) for pk, label in rows]
+
+
+def _choice_field(field, choices):
+    widget = forms.Select if len(choices) <= SEARCH_THRESHOLD else form_widgets.SearchSelect
+    return forms.TypedChoiceField(
+        choices=[("", gettext("Selecione"))] + choices,
+        coerce=str,
+        empty_value=None,
+        required=field.required,
+        label=field.label,
+        help_text=field.help_text,
+        widget=widget,
+    )
+
+
+class RecordGrantForm(forms.Form):
+    """A record grant goes to one person, group or role (#948): "Conceder a" and the field it asks for.
+
+    The three targets stay fields of the form (without JavaScript all are shown); only the chosen
+    one is kept, and it is required.
+    """
+
+    def clean(self):
+        cleaned = super().clean()
+        chosen = cleaned.pop("grantee", None)
+        for name in GRANTEES:
+            if name != chosen:
+                cleaned.pop(name, None)
+        if chosen in GRANTEES and not cleaned.get(chosen) and not self.has_error(chosen):
+            self.add_error(chosen, gettext("Escolha a quem conceder o acesso."))
+        return cleaned
+
+
+def _offer_relations(form, model, fields, *, user):
+    for name in fields:
+        if name == "user" or not model._meta.get_field(name).is_relation:
+            continue
+        choices = relation_choices(model, name, user=user)
+        if choices is not None:
+            form.fields[name] = _choice_field(form.fields[name], choices)
+
+
+def _record_grant_fields(form):
+    form.fields["grantee"] = forms.ChoiceField(
+        label=gettext_lazy("Conceder a"),
+        choices=[(name, GRANTEE_LABELS[name]) for name in GRANTEES],
+        initial="membership",
+        widget=form_widgets.ChoiceCards(
+            descriptions={
+                "membership": gettext_lazy("Uma pessoa da organização."),
+                "group": gettext_lazy("Todos os membros de um grupo."),
+                "role": gettext_lazy("Quem tem o papel, agora ou depois."),
+            },
+            icons={"membership": "user", "group": "users", "role": "key"},
+        ),
+    )
+    for name in GRANTEES:
+        form.fields[name].required = False
+        form_widgets.show_when(form.fields[name], "grantee", name)
+    action = form.fields["action"]
+    form.fields["action"] = forms.ChoiceField(
+        label=action.label,
+        choices=[(value, label) for value, label in action.choices if value != ""],
+        initial="read",
+        widget=form_widgets.ChoiceCards(
+            descriptions={
+                "read": gettext_lazy("Ver o registro."),
+                "update": gettext_lazy("Ver e alterar o registro."),
+                "delete": gettext_lazy("Ver e remover o registro."),
+            },
+            icons={"read": "eye", "update": "pencil", "delete": "trash"},
+        ),
+    )
+    form.order_fields(["table", "record_sysid", "grantee", *GRANTEES, "action"])
+
+
 def dedicated_form(resource, *, user, data=None, instance=None):
     model, fields = dedicated_model(resource)
     if resource == "memberships" and instance is not None:
         fields = ("is_active",)
-    form = explicit_form(model, fields, user=user, data=data, instance=instance, revision=instance is not None)
+    base = RecordGrantForm if resource == "record-grants" and instance is None else forms.Form
+    form = explicit_form(
+        model, fields, user=user, data=data, instance=instance, revision=instance is not None, base=base
+    )
     for name in fields:
         form.fields[name].label = dedicated_label(model, name)
+        help_text = DEDICATED_HELP.get((resource, name))
+        if help_text:
+            form.fields[name].help_text = help_text
+        placeholder = DEDICATED_PLACEHOLDERS.get((resource, name))
+        if placeholder:
+            form.fields[name].widget.attrs["placeholder"] = placeholder
+    if instance is None:
+        _offer_relations(form, model, fields, user=user)
+        if resource == "record-grants":
+            _record_grant_fields(form)
     return form
 
 

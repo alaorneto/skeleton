@@ -2,13 +2,13 @@
 {% load i18n skeleton_format %}{% block head_title %}{% translate "Notificações" %}{% endblock %}
 {% block content %}
 <h1>{% translate "Notificações" %}</h1>
-<p class="mt-2 text-sm/6 text-body">{% if site_mode %}{% translate "Escolha como receber cada aviso: na aplicação, por email ou por push no navegador." %}{% else %}{% translate "Escolha como receber cada aviso, em todas as organizações: na aplicação, por email ou por push no navegador." %}{% endif %}</p>
+<p class="mt-2 text-sm/6 text-body">{% if site_mode %}{% translate "Escolha como receber cada aviso: na aplicação, por e-mail ou por push no navegador." %}{% else %}{% translate "Escolha como receber cada aviso, em todas as organizações: na aplicação, por email ou por push no navegador." %}{% endif %}</p>
 {% include "skeleton/web/components/error-summary.html" with errors=errors title=_("Verifique as preferências") extra_class="mt-4" %}
 <form method="post" class="pref-form mt-6">
 {% csrf_token %}
 {% if default_row %}<section class="pref-card" aria-labelledby="pref-default">
   <h2 id="pref-default" class="pref-card-title">{% translate "Padrão para todos os avisos" %}</h2>
-  <p class="pref-card-text">{% translate "Vale para todo aviso em que você não fizer uma escolha própria abaixo. Os resumos por email usam o seu fuso horário; o semanal sai às segundas-feiras." %}</p>
+  <p class="pref-card-text">{% translate "Vale para todo aviso em que você não fizer uma escolha própria abaixo. Os resumos por e-mail usam o seu fuso horário; o semanal sai às segundas-feiras." %}</p>
   <div class="pref-default-grid">{% for cell in default_row.cells %}{% include "account/notification_preference_cell.html" with row=default_row show_label=True %}{% endfor %}</div>
 </section>{% endif %}
 {% for group in groups %}<section class="pref-card" aria-labelledby="pref-group-{{ forloop.counter }}">

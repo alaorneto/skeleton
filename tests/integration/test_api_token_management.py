@@ -258,3 +258,22 @@ def test_token_and_service_account_lists_are_paginated(access):
         assert refused.status_code == 400 and refused.json()["code"] == "invalid_filter", url
     html = admin.get(reverse("integrations:service-accounts", kwargs={"organization_id": access.a.pk}))
     assert html.status_code == 200 and "ERP" in html.content.decode()
+
+
+def test_revoking_a_token_goes_through_the_confirmation_and_scopes_are_grouped(access):
+    """Revoking cannot be undone (#955); the scopes are grouped by table with action names (#957)."""
+    alice = login(access.alice)
+    url = reverse("integrations:personal-tokens")
+    form = alice.get(url)
+    html = form.content.decode()
+    assert f'value="{NOTE_READ}"' in html and " Ler</label>" in html
+    assert "example_notes.note)" in html  # The group names the table, its code in parentheses.
+    assert create_html(alice, url).status_code == 201
+    token = ApiToken.all_objects.get(user=access.alice)
+    revoke = reverse("integrations:personal-token-revoke", args=[token.pk])
+    assert f'href="{revoke}"' in alice.get(url).content.decode()
+    page = alice.get(revoke)
+    assert page.status_code == 200 and "Revogar token" in page.content.decode()
+    assert page.context["hidden"] == [("revision", token.revision)]
+    assert login(access.bob).get(revoke).status_code == 404  # Someone else's token: the neutral 404.
+    assert ApiToken.all_objects.get(pk=token.pk).revoked_at is None

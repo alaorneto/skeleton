@@ -18,6 +18,7 @@ from django.utils.translation import gettext
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
 
+from skeleton.web.confirm import Confirmation, confirmation_step
 from skeleton.web.errors import error_response
 from skeleton.web.views import tenant_page
 
@@ -153,7 +154,32 @@ def import_request(request, organization_id, table_key):
     )
 
 
+def _describe_import(request, organization_id, sysid):
+    """Applying an import writes every row at once and is not undone in one step (#955)."""
+    from django.urls import reverse
+
+    from .models import TransferJob
+
+    transfer = TransferJob.objects.filter(pk=sysid, requester=request.user, expires_at__gt=timezone.now()).first()
+    if transfer is None or transfer.kind != "import" or transfer.state != TransferJob.State.PREVIEWED:
+        raise Http404
+    return Confirmation(
+        title=gettext("Aplicar importação"),
+        subject=transfer.table_key,
+        message=gettext(
+            "As %(rows)s linhas da prévia são gravadas na tabela: linhas sem identificador criam registros e as "
+            "outras alteram os existentes. Não há como desfazer de uma vez; cada registro teria de ser corrigido "
+            "ou removido."
+        )
+        % {"rows": transfer.row_count},
+        submit_label=gettext("Aplicar importação"),
+        cancel_url=reverse("transfer:list", kwargs={"organization_id": organization_id}),
+        context={"organization_id": organization_id},
+    )
+
+
 @tenant_page()
+@confirmation_step(_describe_import)
 @require_POST
 def import_confirm(request, organization_id, sysid):
     from .imports import confirm_import
