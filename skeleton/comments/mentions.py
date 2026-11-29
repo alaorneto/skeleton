@@ -49,12 +49,24 @@ def reads(spec: Any, record_id: Any, user: Any) -> bool:
         return False
 
 
-def _members(ids: list[UUID]) -> Any:
+def _members(ids: Any = None) -> Any:
+    """Active people (never service accounts, #907) with an active membership here."""
     from skeleton.accounts.models import User
     from skeleton.tenancy.models import Membership
 
-    active = Membership.objects.filter(is_active=True, user_id__in=ids).values("user_id")
-    return User.objects.filter(pk__in=active, is_active=True)
+    memberships = Membership.objects.filter(is_active=True)
+    if ids is not None:
+        memberships = memberships.filter(user_id__in=ids)
+    return User.objects.filter(
+        pk__in=memberships.values("user_id"), is_active=True, deleted_at__isnull=True, account_type="human"
+    )
+
+
+def _readers(record: Any, ids: list[UUID]) -> set[UUID]:
+    """Who of ``ids`` reads ``record``: one batch decision, never one query per person (#907)."""
+    from skeleton.access.policies import users_who_can_read
+
+    return users_who_can_read(record, ids) if ids else set()
 
 
 def validate(spec: Any, record: Any, body: str) -> list[UUID]:
@@ -64,7 +76,7 @@ def validate(spec: Any, record: Any, body: str) -> list[UUID]:
         raise ValidationError({"body": gettext("Mencione até %(count)d pessoas.") % {"count": MAX_MENTIONS}})
     if not ids:
         return []
-    readers = {user.pk for user in _members(ids) if reads(spec, record.pk, user)}
+    readers = _readers(record, list(_members(ids).values_list("pk", flat=True)))
     if set(ids) - readers:
         # One message for every failure: whether the person exists is not revealed.
         raise ValidationError({"body": gettext("Só é possível mencionar membros que leem este registro.")})
@@ -133,7 +145,7 @@ def open_url(user: Any, row: Any) -> str | None:
         return None
 
 
-#: Members examined for the picker; each one costs an authorization query.
+#: Members examined for the picker, decided in one batch (``users_who_can_read``, #907).
 SCAN_LIMIT = 500
 
 
@@ -143,18 +155,31 @@ def _name(user: Any, profile: Any) -> str:
     return name or gettext("Membro")
 
 
-def mentionable(spec: Any, record: Any, *, limit: int = 50) -> list[dict[str, Any]]:
-    """Active members who read the record, with the token the picker inserts."""
-    from skeleton.accounts.models import User, UserProfile
-    from skeleton.tenancy.models import Membership
+def mentionable(spec: Any, record: Any, *, limit: int = 50, prefix: str = "") -> list[dict[str, Any]]:
+    """Active people who read the record, with the token the picker inserts.
 
-    ids = Membership.objects.filter(is_active=True).values("user_id")
-    people = []
-    users = list(User.objects.filter(pk__in=ids, is_active=True).order_by("sysid")[:SCAN_LIMIT])
+    A fixed number of queries whatever the size of the organization (#907): the candidates,
+    their profiles and one ``users_who_can_read`` batch. Service accounts are never offered.
+    ``prefix`` narrows by the start of the display name, first or last name.
+    """
+    from django.db.models import Q
+
+    from skeleton.accounts.models import UserProfile
+
+    candidates = _members()
+    prefix = (prefix or "").strip()[:100]
+    if prefix:
+        candidates = candidates.filter(
+            Q(profile__display_name__istartswith=prefix)
+            | Q(first_name__istartswith=prefix)
+            | Q(last_name__istartswith=prefix)
+        )
+    users = list(candidates.order_by("sysid")[:SCAN_LIMIT])
+    readers = _readers(record, [user.pk for user in users])
+    users = [user for user in users if user.pk in readers]
     profiles = {profile.user_id: profile for profile in UserProfile.objects.filter(user__in=users)}
+    people = []
     for user in users:
-        if not reads(spec, record.pk, user):
-            continue
         name = _name(user, profiles.get(user.pk))
         people.append({"sysid": user.pk, "name": name, "token": token(name, user.pk)})
         if len(people) >= limit:

@@ -87,4 +87,7 @@ class MentionableView(TenantAPI):
 
         spec = exposed_spec(table_key)
         record = services.readable_target(spec, sysid, user=request.user)
-        return Response({"results": mentionable(spec, record)})
+        prefix = request.query_params.get("q", "")
+        if len(prefix) > 100:
+            raise BoundaryError("invalid_filter", "Use até 100 caracteres em q.")
+        return Response({"results": mentionable(spec, record, prefix=prefix)})

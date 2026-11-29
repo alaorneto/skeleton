@@ -25,3 +25,10 @@ def test_rendering_escapes_the_label_and_keeps_the_sysid_out_of_the_text():
     html = linkify(f"oi @[Ana & <b>Bia</b>]({A})")
     assert "<b>" not in html
     assert f'<span class="mention" data-mention="{A}">@Ana &amp; &lt;b&gt;Bia&lt;/b&gt;</span>' in html
+
+
+def test_a_url_inside_a_mention_label_is_not_a_link():
+    """#907: only the text outside mentions gets links."""
+    html = str(linkify(f"veja @[https://evil.example/x]({A}) e https://ok.example/y"))
+    assert html.count("<a ") == 1 and 'href="https://ok.example/y"' in html
+    assert '<span class="mention"' in html and "@https://evil.example/x</span>" in html

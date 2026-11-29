@@ -149,3 +149,55 @@ def test_picker_lists_only_reader_members(scenario):
         ).status_code
         == 404
     )
+
+
+def _many_members(scenario, count, start=0):
+    from skeleton.access.models import Role
+    from skeleton.access.services import provision_membership
+    from skeleton.accounts.services import create_identity
+    from skeleton.tenancy.context import system_context
+
+    with system_context(reason="test:mentions-members", organization_id=scenario.a.pk):
+        role = Role.objects.get(code="service-contract")
+        for index in range(start, start + count):
+            user = create_identity(email=f"mention-{index}@mentions.example.test", password=None)
+            provision_membership(organization=scenario.a, user=user, role=role)
+
+
+def _picker_queries(scenario):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from skeleton.comments.mentions import mentionable
+    from skeleton.system.registry import get_spec
+
+    with acting_as(scenario.member, scenario.a), CaptureQueriesContext(connection) as captured:
+        people = mentionable(get_spec(TABLE), scenario.note)
+    return len(captured), people
+
+
+def test_picker_costs_the_same_queries_with_more_members(scenario):
+    """#907: one batch authorization, not one query per member."""
+    _many_members(scenario, 3)
+    few, people = _picker_queries(scenario)
+    _many_members(scenario, 30, start=100)
+    many, more = _picker_queries(scenario)
+    assert many == few
+    assert len(more) == len(people) + 30
+
+
+def test_picker_never_offers_service_accounts_and_filters_by_prefix(scenario):
+    from skeleton.accounts.services import create_service_account
+    from skeleton.comments.mentions import mentionable
+    from skeleton.system.registry import get_spec
+
+    with acting_as(scenario.admin_a, scenario.a) as actor:
+        robot = create_service_account(actor=actor, name="Robô")
+    with acting_as(scenario.member, scenario.a):
+        everyone = {person["sysid"] for person in mentionable(get_spec(TABLE), scenario.note)}
+        assert robot.pk not in everyone
+        assert scenario.member.pk in everyone
+        narrowed = mentionable(get_spec(TABLE), scenario.note, prefix="zzz-nobody")
+    assert narrowed == []
+    with pytest.raises(InvalidInput):
+        _add(scenario, scenario.member, f"oi {token('Robô', robot.pk)}")  # Not mentionable either.
