@@ -71,7 +71,9 @@ def test_the_platform_price_form_keeps_what_was_typed_and_lists_the_meters(meter
         plan = Product(code="pro", kind=Product.Kind.BASE_PLAN, name="Pro")
         plan.save()
     page = client.get(reverse("platform:billing")).content.decode()
-    assert M in page and "Pacote de uso" in page
+    assert "Uso: Mensagens" in page and "Pacote de uso" in page
+
+    key = "usage-acme_reminders-messages"
 
     def post(terms):
         return client.post(
@@ -80,21 +82,38 @@ def test_the_platform_price_form_keeps_what_was_typed_and_lists_the_meters(meter
                 "product": plan.pk,
                 "currency": "BRL",
                 "amount": "99.00",
+                "interval": "month",
+                "interval_count": "1",
                 "trial_days": "7",
-                "usage": terms,
+                "storage_overage": "block",
+                **terms,
                 "csrfmiddlewaretoken": client.cookies["csrftoken"].value,
             },
         )
 
-    refused = post('{"acme_reminders.unknown": {"included": 1}}')
+    # Billing the overage needs the block and its amount, said on their fields.
+    refused = post({f"{key}-mode": "bill", f"{key}-included": "1000"})
     html = refused.content.decode()
     assert refused.status_code == 400
-    assert "Medidor não registrado" in html and M in html
-    assert "acme_reminders.unknown" in html and 'value="99.00"' in html and 'value="7"' in html
-    assert post('{"acme_reminders.messages": {"included": 1000, "overage": "bill"}}').status_code == 400
-    assert post("not json").status_code == 400
-    import json
-
-    assert post(json.dumps(TERMS)).status_code == 302
+    assert f'id="price_{key}-unit_error"' in html and f'id="price_{key}-unit_amount_error"' in html
+    assert 'value="99.00"' in html and 'value="7"' in html and 'value="1000"' in html
+    capped = post(
+        {
+            f"{key}-mode": "bill",
+            f"{key}-included": "1000",
+            f"{key}-unit": "100",
+            f"{key}-unit_amount": "9,00",
+            f"{key}-hard_cap": "10",
+        }
+    )
+    assert capped.status_code == 400 and f'id="price_{key}-hard_cap_error"' in capped.content.decode()
+    terms = {
+        f"{key}-mode": "bill",
+        f"{key}-included": "1000",
+        f"{key}-unit": "100",
+        f"{key}-unit_amount": "9,00",
+        f"{key}-hard_cap": "20000",
+    }
+    assert post(terms).status_code == 302
     with system_context(reason="test:billing-usage-form"):
         assert Price.objects.get(product=plan).usage == TERMS

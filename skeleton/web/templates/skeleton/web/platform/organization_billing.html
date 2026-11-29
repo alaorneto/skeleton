@@ -31,13 +31,11 @@
 
 <section class="mb-8" aria-labelledby="extend-heading"><h2 id="extend-heading" class="section-heading">{% translate "Prorrogação de acesso" %}</h2>
 <form method="post" class="record-form" action="{% url 'platform:organization-billing-action' organization.pk 'extend' %}">{% csrf_token %}
-<p><label for="extend-until">{% translate "Manter ativa até (AAAA-MM-DD; vazio encerra a prorrogação)" %}</label><input id="extend-until" name="until"></p>
-<p><label for="extend-reason">{% translate "Motivo" %}</label><input id="extend-reason" name="reason" required maxlength="500"></p>
+{% include "skeleton/web/components/form-errors.html" with form=extend_form %}{% include "skeleton/web/components/form-fields.html" with form=extend_form %}
 <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar prorrogação" %}</button></div></form></section>
 
 <section class="mb-8" aria-labelledby="courtesy-heading"><h2 id="courtesy-heading" class="section-heading">{% translate "Cortesia" %}</h2>
 <form method="post" class="record-form" action="{% url 'platform:organization-billing-action' organization.pk 'courtesy' %}">{% csrf_token %}
-<p><label for="courtesy-price">{% translate "Preço concedido sem custo" %}</label><select id="courtesy-price" name="price">{% for price in prices %}<option value="{{ price.pk }}">{{ price.product.code }} · {{ price.unit_amount|money:price.currency }}</option>{% endfor %}</select></p>
-<p><label for="courtesy-reason">{% translate "Motivo" %}</label><input id="courtesy-reason" name="reason" required maxlength="500"></p>
-<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Conceder cortesia" %}</button></div></form></section>
+{% include "skeleton/web/components/form-errors.html" with form=courtesy_form %}{% include "skeleton/web/components/form-fields.html" with form=courtesy_form %}
+<div class="form-actions"><button type="submit" class="btn btn-secondary">{% translate "Conceder cortesia" %}</button></div></form></section>
 {% endblock %}
