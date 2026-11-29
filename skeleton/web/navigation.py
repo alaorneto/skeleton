@@ -264,6 +264,7 @@ _SETTINGS_DESCRIPTIONS = {
     "site_domains": gettext_lazy("Endereços próprios da organização, comprovados por DNS."),
     "public_page": gettext_lazy("O que quem não entrou vê no endereço da organização."),
     "home": gettext_lazy("O que os membros veem ao abrir a organização."),
+    "notifications": gettext_lazy("Quais avisos a organização envia e como cada um é escrito."),
     "people": gettext_lazy("Membros, convites e os papéis de cada pessoa."),
     "groups": gettext_lazy("Grupos de pessoas e os papéis de cada grupo."),
     "roles": gettext_lazy("Papéis, permissões nas tabelas e concessões de registros."),
