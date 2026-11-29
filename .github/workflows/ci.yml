@@ -580,11 +580,14 @@ jobs:
             echo "owner no agente seguidor" >&2
             exit 1
           fi
-          # O agente não escuta em nenhuma porta TCP: os nós conversam só pelo PostgreSQL (#938).
+          # O agente não escuta em nenhuma porta TCP: os nós conversam só pelo PostgreSQL (#938). O DNS
+          # embutido do Docker escuta em 127.0.0.11 (0B00007F em /proc/net/tcp) em todo container de uma
+          # rede própria; ele não é do agente e fica de fora.
           for project in node-a node-b; do
-            listening=$(node "$project" exec -T agent python -c 'import pathlib; print(sum(1 for name in ("tcp", "tcp6") for line in pathlib.Path("/proc/net", name).read_text().splitlines()[1:] if line.split()[3] == "0A"))')
+            listening=$(node "$project" exec -T agent python -c 'import pathlib; print(sum(1 for name in ("tcp", "tcp6") for line in pathlib.Path("/proc/net", name).read_text().splitlines()[1:] if line.split()[3] == "0A" and not line.split()[1].startswith("0B00007F:")))')
             if [ "$listening" != 0 ]; then
               echo "o agente de $project escuta em $listening porta(s) TCP" >&2
+              node "$project" exec -T agent cat /proc/net/tcp /proc/net/tcp6 >&2
               exit 1
             fi
             [ -z "$(docker port "$(node "$project" ps -q agent)")" ] || { echo "porta publicada no agente de $project" >&2; exit 1; }

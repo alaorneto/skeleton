@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from uuid import uuid4
 
 from .config import read_environment
+from .restore_sql import write_script
 from .storage import (
     AgentError,
     atomic_bytes,
@@ -504,7 +505,8 @@ class Backend:
         if metadata["database_kind"] not in ("postgres", "postgresql"):
             raise AgentError("unsupported_database", 409)  # Only pg_dump snapshots are restorable.
         # Combine schema reset and restore in ONE PostgreSQL transaction so an interrupted
-        # restore rolls back completely instead of leaving an empty schema (#920).
+        # restore rolls back completely instead of leaving an empty schema (#920). The schema is
+        # emptied, never recreated, and the dump's settings fit the server (restore_sql, #989).
         probe = self.store.root / "probe"
         probe.mkdir(exist_ok=True, mode=0o700)
         dump_sql = probe / f"restore-dump-{uuid4().hex}.sql"
@@ -525,10 +527,10 @@ class Backend:
             with os.fdopen(descriptor, "wb") as output:
                 if hasattr(os, "fchmod"):
                     os.fchmod(output.fileno(), 0o600)
-                output.write(b"DROP SCHEMA IF EXISTS skeleton CASCADE;\n")
-                if dump_sql.exists():
-                    with dump_sql.open("rb") as source_sql:
-                        shutil.copyfileobj(source_sql, output, 1024 * 1024)
+                if not dump_sql.is_file():
+                    raise AgentError("restore_failed", 409)  # Never an emptied schema without the dump.
+                with dump_sql.open("rb") as source_sql:
+                    write_script(source_sql, output)
             self.run(
                 [
                     self.config.get("psql", "/usr/bin/psql"),

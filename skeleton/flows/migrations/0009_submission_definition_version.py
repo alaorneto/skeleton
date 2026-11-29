@@ -65,8 +65,9 @@ class Migration(migrations.Migration):
             sql=(
                 "SET LOCAL skeleton.system = 'on';"
                 "SET LOCAL skeleton.source = 'migration:sk_flows.0009';"
+                # The v2 guard (0008) refuses an UPDATE that keeps the revision, also here (#987).
                 "UPDATE sk_flows_flowsubmission AS s "
-                "SET definition_version = i.flow_version "
+                "SET definition_version = i.flow_version, revision = s.revision + 1 "
                 "FROM sk_flows_flowinstance AS i "
                 "WHERE s.instance_id = i.sysid AND s.definition_version = 0;"
             ),

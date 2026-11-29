@@ -32,9 +32,13 @@ def version(root, name, *, number="0.8.0", python="3.14.10", ready=True, current
     return directory / "venv" / "bin" / "python"
 
 
-def choose(root, **environ):
+def choose(root, command=None, **environ):
     return entry.choose(
-        {"SKELETON_AGENT_CODE": str(root), **environ}, image=IMAGE, python=PYTHON, executable=IMAGE_PYTHON
+        {"SKELETON_AGENT_CODE": str(root), **environ},
+        image=IMAGE,
+        python=PYTHON,
+        executable=IMAGE_PYTHON,
+        command=command,
     )
 
 
@@ -167,3 +171,29 @@ def test_main_executes_the_choice_and_falls_back_to_the_image_when_exec_fails(tm
         (str(python), [str(python), "-m", "deployment_agent.bootstrap"]),
         (sys.executable, [sys.executable, "-m", "deployment_agent.bootstrap"]),
     ]
+
+
+def test_a_command_runs_the_same_agent_as_the_daemon_and_is_never_counted(tmp_path, subtests):
+    """#990: the operator's commands never run an older image's agent after a self-update."""
+    command = ["--config", "/agent/private/agent.json", "journal"]
+    image_cli = (IMAGE_PYTHON, [IMAGE_PYTHON, "-m", "deployment_agent", *command])
+    python = version(tmp_path, "0.8.0-aaaaaaaaaaaa")
+    with subtests.test("the volume's newer agent, with the same arguments"):
+        assert choose(tmp_path, command=command) == (str(python), [str(python), "-m", "deployment_agent", *command])
+        assert not (tmp_path / entry.BOOT_FILE).exists()  # A command is not a start.
+    with subtests.test("the image's agent where the daemon would run it"):
+        assert choose(tmp_path, SKELETON_AGENT_USE_IMAGE="1", command=command) == image_cli
+        for _attempt in range(entry.MAX_ATTEMPTS):
+            choose(tmp_path)
+        assert choose(tmp_path, command=command) == image_cli
+        assert boot(tmp_path)["attempts"] == entry.MAX_ATTEMPTS
+
+
+def test_main_with_arguments_executes_the_command(tmp_path, monkeypatch):
+    monkeypatch.setattr(entry, "image_version", lambda: IMAGE)
+    running = f"{sys.version_info.major}.{sys.version_info.minor}.0"
+    python = version(tmp_path, "0.8.0-aaaaaaaaaaaa", python=running)
+    calls = []
+    entry.main({"SKELETON_AGENT_CODE": str(tmp_path)}, execv=lambda *call: calls.append(call), arguments=["journal"])
+    assert calls == [(str(python), [str(python), "-m", "deployment_agent", "journal"])]
+    assert not (tmp_path / entry.BOOT_FILE).exists()
