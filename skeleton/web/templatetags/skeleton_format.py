@@ -387,6 +387,35 @@ def is_required(bound_field) -> bool:
 
 
 @register.filter
+def field_control(bound_field):
+    """``{{ field|field_control }}``: the control pointing only at what is below it (#965).
+
+    With an error, the message takes the place of the help (``form-field-note.html``), so the
+    control is described by the error alone, never by a help id that is not on the page; without
+    one, by the help. An ``aria-describedby`` the widget declares is kept, as Django does.
+    """
+    field = getattr(bound_field, "field", None)
+    if (
+        field is None
+        or not bound_field.auto_id
+        or bound_field.is_hidden
+        or bound_field.use_fieldset
+        or field.widget.attrs.get("aria-describedby")
+    ):
+        return bound_field
+    if bound_field.errors:
+        describedby = f"{bound_field.auto_id}_error"
+    elif bound_field.help_text:
+        describedby = f"{bound_field.auto_id}_helptext"
+    else:
+        return bound_field
+    html = bound_field.as_widget(attrs={"aria-describedby": describedby})
+    if field.show_hidden_initial:
+        html += bound_field.as_hidden(only_initial=True)
+    return html
+
+
+@register.filter
 def form_layout(form):
     """``{% for group in form|form_layout %}``: the groups and grid widths of a plain form (#951)."""
     from skeleton.web.form_layout import form_layout as layout

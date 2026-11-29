@@ -219,3 +219,24 @@ def test_a_section_can_be_shown_only_for_a_choice():
 
     with pytest.raises(ValueError):
         form_layout(Wrong())
+
+
+def test_the_control_points_only_at_what_is_below_it():
+    """#965: with an error the control is described by the message alone; without, by the help."""
+    clean = re.search(r'<input[^>]*name="name"[^>]*>', render_marks()).group(0)
+    assert 'aria-describedby="id_name_helptext"' in clean and "aria-invalid" not in clean
+    errors = render_marks({"name": "", "scopes": ["a"]})
+    control = re.search(r'<input[^>]*name="name"[^>]*>', errors).group(0)
+    assert 'aria-invalid="true"' in control and 'aria-describedby="id_name_error"' in control
+    assert '<ul class="errorlist" id="id_name_error">' in errors
+    # Negative: the errors that are not of a field do not change.
+    assert 'class="errorlist nonfield"' not in errors
+
+
+def test_a_describedby_the_widget_declares_is_kept():
+    class Declared(forms.Form):
+        code = forms.CharField(help_text="Formato 000.", widget=forms.TextInput(attrs={"aria-describedby": "outro"}))
+
+    with translation.override("pt-br"):
+        html = render_to_string("skeleton/web/components/form-fields.html", {"form": Declared(data={"code": ""})})
+    assert re.search(r'<input[^>]*aria-describedby="outro"', html)
