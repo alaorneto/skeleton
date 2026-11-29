@@ -166,7 +166,7 @@ def comment_data(comment: Any) -> dict[str, Any]:
 
 def comment_schema() -> dict[str, Any]:
     """OpenAPI schema of :func:`comment_data`, typed by ``_meta``."""
-    from skeleton.api.openapi import UUID, model_fields, nullable
+    from skeleton.common.schema import UUID, model_fields, nullable
 
     names = tuple(name for name in COMMENT_FIELDS if name != "created_by")
     return model_fields(_model(), names, author_id=nullable(UUID))

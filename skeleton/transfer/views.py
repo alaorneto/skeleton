@@ -81,7 +81,7 @@ def transfer_list(request, organization_id):
 @tenant_page()
 @require_safe
 def transfer_download(request, organization_id, sysid):
-    from skeleton.common.responses import DetachedFileResponse
+    from skeleton.files.responses import DetachedFileResponse
     from skeleton.records.services import record_queryset
 
     from .exports import exportable_spec
@@ -178,7 +178,7 @@ def import_confirm(request, organization_id, sysid):
 @tenant_page()
 @require_safe
 def report_download(request, organization_id, sysid):
-    from skeleton.common.responses import DetachedFileResponse
+    from skeleton.files.responses import DetachedFileResponse
     from skeleton.records.services import record_queryset
 
     from .exports import exportable_spec

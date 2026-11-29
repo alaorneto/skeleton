@@ -280,7 +280,7 @@ def setup_settings(base):
         "django.middleware.security.SecurityMiddleware",
         "django.middleware.csp.ContentSecurityPolicyMiddleware",
         "whitenoise.middleware.WhiteNoiseMiddleware",
-        "skeleton.api.health.HealthProbeMiddleware",
+        "skeleton.common.health.HealthProbeMiddleware",
         "skeleton.setup.middleware.SetupOnlyMiddleware",
         "django.middleware.clickjacking.XFrameOptionsMiddleware",
         "django.contrib.sessions.middleware.SessionMiddleware",

@@ -11,7 +11,7 @@ class CommentsConfig(AppConfig):
         from django.utils.translation import gettext_lazy
 
         from skeleton.integrations.tokens.scopes import register_token_scope
-        from skeleton.web.timeline import register_timeline_source
+        from skeleton.records.timeline import register_timeline_source
 
         from .scopes import COMMENTS_READ, COMMENTS_WRITE
 
