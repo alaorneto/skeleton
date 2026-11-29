@@ -1,7 +1,8 @@
 """Pages of the ledger (#542, #549): every read and write goes through ``LedgerService``.
 
 The pages work on the default book of the organization. Amounts are typed and shown in the major
-unit of the book's currency (``money.parse`` refuses more decimals than the currency has); dates
+unit of the book's currency, the Brazilian way (``skeleton.web.form_widgets.MoneyField``: ``1.234,56``,
+never a float; more decimals than the currency has are refused); dates
 and filters in the query string are validated and answer 400 when invalid. Every change carries the
 revision it was based on, and a conflict comes back as a readable message.
 """
@@ -14,7 +15,6 @@ from uuid import UUID as UUIDValue
 
 from django import forms
 from django.contrib import messages
-from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
@@ -23,8 +23,9 @@ from django.utils import timezone
 from django.utils.translation import gettext, gettext_lazy
 from django.views.decorators.http import require_POST
 
-from skeleton.common import money
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
+from skeleton.web.confirm import Confirmation, confirmation_step
+from skeleton.web.form_widgets import ChoiceCards, MoneyField, SearchSelect, show_when
 from skeleton.web.views import tenant_page
 
 from .service_api import LedgerService, PostingLine
@@ -60,6 +61,32 @@ FREQUENCIES = (
     ("yearly", gettext_lazy("Anual")),
 )
 MANUAL_LINES = 6
+REASON_MAX = 300
+KIND_CARDS = ChoiceCards(
+    descriptions={
+        "asset": gettext_lazy("Bens e direitos: caixa, bancos, valores a receber."),
+        "liability": gettext_lazy("Obrigações: fornecedores, impostos, empréstimos."),
+        "equity": gettext_lazy("Capital e resultados acumulados."),
+        "revenue": gettext_lazy("Entradas do resultado: vendas e serviços."),
+        "expense": gettext_lazy("Saídas do resultado: custos e despesas."),
+    },
+    icons={"asset": "building", "liability": "credit-card", "equity": "shield", "revenue": "arrow-down-tray"},
+)
+DIRECTION_CARDS = ChoiceCards(
+    descriptions={
+        "receivable": gettext_lazy("Alguém deve pagar à organização."),
+        "payable": gettext_lazy("A organização deve pagar a alguém."),
+    },
+    icons={"receivable": "arrow-down-tray", "payable": "arrow-up-tray"},
+)
+FREQUENCY_CARDS = ChoiceCards(
+    descriptions={
+        "monthly": gettext_lazy("Um título por mês, no dia escolhido."),
+        "weekly": gettext_lazy("Um título por semana, no dia da semana do início."),
+        "yearly": gettext_lazy("Um título por ano, na data do início."),
+    },
+    icons={"monthly": "calendar", "weekly": "clock", "yearly": "refresh"},
+)
 
 
 class BadParameter(Exception):
@@ -141,34 +168,13 @@ def _window(request: HttpRequest) -> tuple[dt.date, dt.date]:
     return start, end
 
 
-def _amount_text(value: str) -> str:
-    """Accept the decimal comma: ``1.234,56`` and ``1234,56`` mean ``1234.56``."""
-    text = value.strip().replace(" ", "")
-    if "," in text:
-        text = text.replace(".", "").replace(",", ".")
-    return text
+def _amount(currency: str, label: Any, *, required: bool = True, help_text: Any = "") -> MoneyField:
+    """An amount of the book: typed with comma (``1.234,56``), cleaned to the minor unit, never negative."""
+    return MoneyField(currency=currency, min_value=0, label=label, required=required, help_text=help_text)
 
 
-class AmountField(forms.CharField):
-    """An amount in the major unit of ``currency``, cleaned to an integer of the minor unit."""
-
-    def __init__(self, *, currency: str, **kwargs: Any) -> None:
-        self.currency = currency
-        kwargs.setdefault("max_length", 24)
-        super().__init__(**kwargs)
-        self.widget.attrs.update({"inputmode": "decimal", "autocomplete": "off"})
-
-    def clean(self, value: Any) -> Any:
-        text = super().clean(value)
-        if text in (None, ""):
-            return None if not self.required else 0
-        try:
-            amount = money.parse(_amount_text(text), self.currency)
-        except ValidationError as error:
-            raise forms.ValidationError(error.messages) from None
-        if amount < 0:
-            raise forms.ValidationError(gettext("Use um valor positivo."))
-        return amount
+def _account_choices(accounts: list[Any], *, keep: Any = None) -> list[tuple[str, str]]:
+    return [(str(item.sysid), f"{item.code} {item.name}") for item in accounts if keep is None or keep(item)]
 
 
 def _apply_errors(form: forms.Form, error: InvalidInput) -> None:
@@ -273,19 +279,39 @@ def _all_accounts(request: HttpRequest) -> list[Any]:
 
 
 class AccountForm(forms.Form):
-    code = forms.CharField(label=gettext_lazy("Código"), max_length=32)
+    sections = (
+        (gettext_lazy("Conta"), (("code", 3), ("name", 9))),
+        (gettext_lazy("Classificação"), ("kind", "parent", "is_group")),
+    )
+
+    code = forms.CharField(
+        label=gettext_lazy("Código"),
+        max_length=32,
+        widget=forms.TextInput(attrs={"placeholder": "5.9"}),
+        help_text=gettext_lazy("Ordena o plano: 5.9 fica depois de 5.8."),
+    )
     name = forms.CharField(label=gettext_lazy("Nome"), max_length=150)
-    kind = forms.ChoiceField(label=gettext_lazy("Tipo"), choices=KINDS)
-    parent = forms.ChoiceField(label=gettext_lazy("Conta-grupo"), required=False)
-    is_group = forms.BooleanField(label=gettext_lazy("É conta-grupo"), required=False)
+    kind = forms.ChoiceField(label=gettext_lazy("Tipo"), choices=KINDS, widget=KIND_CARDS)
+    parent = forms.ChoiceField(
+        label=gettext_lazy("Conta-grupo"),
+        required=False,
+        widget=SearchSelect,
+        help_text=gettext_lazy("A conta que soma esta nos relatórios."),
+    )
+    is_group = forms.BooleanField(
+        label=gettext_lazy("Conta-grupo"),
+        required=False,
+        help_text=gettext_lazy("Só agrupa outras contas e não recebe lançamentos."),
+    )
 
     def __init__(self, *args: Any, accounts: list[Any], **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        groups = [(str(item.sysid), f"{item.code} {item.name}") for item in accounts if item.is_group]
-        _set_choices(self, "parent", [("", "—"), *groups])
+        _set_choices(self, "parent", [("", "—"), *_account_choices(accounts, keep=lambda item: item.is_group)])
 
 
 class CostCenterForm(forms.Form):
+    sections = ((None, (("code", 3), ("name", 9))),)
+
     code = forms.CharField(label=gettext_lazy("Código"), max_length=32)
     name = forms.CharField(label=gettext_lazy("Nome"), max_length=150)
 
@@ -446,20 +472,62 @@ def entry_detail(request: HttpRequest, organization_id: UUID, sysid: UUID) -> Ht
     )
 
 
-@require_POST
+def _writable_book(request: HttpRequest) -> Any:
+    """The default book when the person writes in it; the same neutral 404 as the POST otherwise."""
+    book = _default_book(request)
+    if book is None or not book.writable:
+        raise Http404
+    return book
+
+
+def _confirmation_date(request: HttpRequest) -> dt.date:
+    """The date chosen before the confirmation (GET), or the one it sent back (POST)."""
+    try:
+        return _day(request.GET.get("date") or request.POST.get("date"), timezone.localdate())
+    except BadParameter:
+        raise Http404 from None
+
+
+def _describe_entry_reverse(request: HttpRequest, organization_id: UUID, sysid: UUID) -> Confirmation:
+    _writable_book(request)
+    try:
+        entry = _service().entry(actor=request.user, entry_id=sysid)
+    except (Forbidden, NotFound, InvalidInput):
+        raise Http404 from None
+    day = _confirmation_date(request)
+    return Confirmation(
+        title=gettext("Estornar lançamento"),
+        subject=gettext("Lançamento %(year)s/%(number)s · %(description)s")
+        % {"year": entry.year, "number": entry.number, "description": entry.description},
+        eyebrow=gettext("Livro contábil"),
+        message=gettext(
+            "Um lançamento de estorno com as partidas invertidas é registrado em %(date)s. O lançamento "
+            "original continua no livro, selado, e o estorno não pode ser desfeito."
+        )
+        % {"date": day.strftime("%d/%m/%Y")},
+        submit_label=gettext("Estornar lançamento"),
+        cancel_url=reverse("skeleton_ledger:entry", args=(organization_id, sysid)),
+        hidden={"revision": entry.revision, "date": day.isoformat()},
+        reason_label=gettext("Motivo"),
+    )
+
+
 @tenant_page()
+@confirmation_step(_describe_entry_reverse)
+@require_POST
 @transaction.atomic
 def entry_reverse(request: HttpRequest, organization_id: UUID, sysid: UUID) -> HttpResponse:
     try:
         day = _day(request.POST.get("date"), timezone.localdate())
     except BadParameter as error:
         return _bad_request(request, organization_id, str(error))
+    reason = request.POST.get("reason", "").strip()[:REASON_MAX]
     try:
         reversal = _service().reverse(
             actor=request.user,
             entry_id=sysid,
             date=day,
-            reason=request.POST.get("reason", "")[:300],
+            reason=reason,
             expected_revision=_revision(request),
         )
     except (Forbidden, NotFound):
@@ -480,19 +548,27 @@ class ManualEntryForm(forms.Form):
 
     def __init__(self, *args: Any, accounts: list[Any], currency: str, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        choices = [("", "—")] + [
-            (str(item.sysid), f"{item.code} {item.name}") for item in accounts if not item.is_group and item.is_active
-        ]
+        choices = [("", "—"), *_account_choices(accounts, keep=lambda item: not item.is_group and item.is_active)]
         for number in range(1, MANUAL_LINES + 1):
             self.fields[f"account_{number}"] = forms.ChoiceField(
-                label=gettext("Conta da partida %(number)s") % {"number": number}, choices=choices, required=False
+                label=gettext("Conta da partida %(number)s") % {"number": number},
+                choices=choices,
+                required=False,
+                widget=SearchSelect,
             )
-            self.fields[f"debit_{number}"] = AmountField(
-                label=gettext("Débito da partida %(number)s") % {"number": number}, currency=currency, required=False
+            self.fields[f"debit_{number}"] = _amount(
+                currency, gettext("Débito da partida %(number)s") % {"number": number}, required=False
             )
-            self.fields[f"credit_{number}"] = AmountField(
-                label=gettext("Crédito da partida %(number)s") % {"number": number}, currency=currency, required=False
+            self.fields[f"credit_{number}"] = _amount(
+                currency, gettext("Crédito da partida %(number)s") % {"number": number}, required=False
             )
+
+    def totals(self) -> tuple[int, int]:
+        """Debits and credits of what was typed and read, for the totals row of the page."""
+        data = getattr(self, "cleaned_data", {}) or {}
+        debit = sum(data.get(f"debit_{number}") or 0 for number in range(1, MANUAL_LINES + 1))
+        credit = sum(data.get(f"credit_{number}") or 0 for number in range(1, MANUAL_LINES + 1))
+        return debit, credit
 
     def line_rows(self) -> list[tuple[Any, Any, Any]]:
         return [
@@ -510,8 +586,11 @@ class ManualEntryForm(forms.Form):
             if not account:
                 self.add_error(f"account_{number}", gettext("Escolha a conta da partida."))
                 continue
-            if bool(debit) == bool(credit):
-                self.add_error(f"debit_{number}", gettext("Informe débito ou crédito, não os dois."))
+            if not debit and not credit:
+                self.add_error(f"debit_{number}", gettext("Informe o valor a débito ou a crédito."))
+                continue
+            if debit and credit:
+                self.add_error(f"debit_{number}", gettext("Preencha só débito ou só crédito."))
                 continue
             lines.append(PostingLine(UUIDValue(account), debit=debit or 0, credit=credit or 0))
         if len(lines) < 2 and not self.errors:
@@ -612,19 +691,33 @@ def _category_choices(request: HttpRequest) -> list[tuple[str, str]]:
 
 
 class TitleForm(forms.Form):
-    direction = forms.ChoiceField(label=gettext_lazy("Tipo"), choices=DIRECTIONS)
+    sections = (
+        (gettext_lazy("Título"), ("direction", ("description", 7), ("counterparty_name", 5), "category_key")),
+        (
+            gettext_lazy("Valor e vencimento"),
+            (("amount", 3), ("installments", 3), ("issue_date", 3), ("due_date", 3)),
+        ),
+    )
+
+    direction = forms.ChoiceField(label=gettext_lazy("Tipo"), choices=DIRECTIONS, widget=DIRECTION_CARDS)
     description = forms.CharField(label=gettext_lazy("Descrição"), max_length=300)
     counterparty_name = forms.CharField(label=gettext_lazy("Contraparte"), max_length=200, required=False)
-    category_key = forms.ChoiceField(label=gettext_lazy("Categoria"))
+    category_key = forms.ChoiceField(label=gettext_lazy("Categoria"), widget=SearchSelect)
     issue_date = forms.DateField(label=gettext_lazy("Emissão"), widget=_date_input())
-    due_date = forms.DateField(label=gettext_lazy("Vencimento (da primeira parcela)"), widget=_date_input())
+    due_date = forms.DateField(
+        label=gettext_lazy("Vencimento"),
+        widget=_date_input(),
+        help_text=gettext_lazy("Com parcelas, o da primeira."),
+    )
     installments = forms.IntegerField(label=gettext_lazy("Parcelas"), min_value=1, max_value=120, initial=1)
 
     def __init__(self, *args: Any, categories: list[tuple[str, str]], currency: str, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         _set_choices(self, "category_key", categories)
-        self.fields["amount"] = AmountField(
-            label=gettext("Valor total (%(currency)s)") % {"currency": currency}, currency=currency
+        self.fields["amount"] = _amount(
+            currency,
+            gettext("Valor total"),
+            help_text=gettext("Em %(currency)s. Com parcelas, é dividido entre elas.") % {"currency": currency},
         )
 
 
@@ -688,8 +781,17 @@ def title_new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
 
 
 class SettleForm(forms.Form):
+    sections = (
+        (gettext_lazy("Baixa"), (("date", 3), ("amount", 3), ("method", 6), "payment_account")),
+        (gettext_lazy("Desconto, juros e tarifa"), (("discount", 4), ("interest", 4), ("fee", 4))),
+    )
+
     date = forms.DateField(label=gettext_lazy("Data"), widget=_date_input())
-    payment_account = forms.ChoiceField(label=gettext_lazy("Conta de pagamento"))
+    payment_account = forms.ChoiceField(
+        label=gettext_lazy("Conta de pagamento"),
+        widget=SearchSelect,
+        help_text=gettext_lazy("Caixa ou banco por onde o dinheiro passou."),
+    )
     method = forms.ChoiceField(label=gettext_lazy("Forma"), choices=METHODS)
 
     def __init__(self, *args: Any, accounts: list[Any], currency: str, **kwargs: Any) -> None:
@@ -697,21 +799,17 @@ class SettleForm(forms.Form):
         _set_choices(
             self,
             "payment_account",
-            [
-                (str(item.sysid), f"{item.code} {item.name}")
-                for item in accounts
-                if item.kind == "asset" and not item.is_group and item.is_active
-            ],
+            _account_choices(accounts, keep=lambda item: item.kind == "asset" and not item.is_group and item.is_active),
         )
-        self.fields["amount"] = AmountField(
-            label=gettext("Valor baixado (%(currency)s)") % {"currency": currency}, currency=currency
+        self.fields["amount"] = _amount(
+            currency, gettext("Valor"), help_text=gettext("Em %(currency)s.") % {"currency": currency}
         )
         for name, label in (
             ("discount", gettext("Desconto")),
             ("interest", gettext("Juros")),
             ("fee", gettext("Tarifa")),
         ):
-            self.fields[name] = AmountField(label=label, currency=currency, required=False)
+            self.fields[name] = _amount(currency, label, required=False)
 
 
 @tenant_page()
@@ -730,7 +828,7 @@ def title_detail(request: HttpRequest, organization_id: UUID, sysid: UUID) -> Ht
         request.POST or None,
         accounts=found,
         currency=currency,
-        initial={"date": timezone.localdate(), "method": "pix", "amount": money.format_amount(title.balance, currency)},
+        initial={"date": timezone.localdate(), "method": "pix", "amount": title.balance},
     )
     status = 200
     if request.method == "POST":
@@ -779,16 +877,39 @@ def title_detail(request: HttpRequest, organization_id: UUID, sysid: UUID) -> Ht
     )
 
 
-@require_POST
+def _describe_title_cancel(request: HttpRequest, organization_id: UUID, sysid: UUID) -> Confirmation:
+    _writable_book(request)
+    try:
+        title = _service().title(actor=request.user, title_id=sysid)
+    except (Forbidden, NotFound, InvalidInput):
+        raise Http404 from None
+    return Confirmation(
+        title=gettext("Cancelar título"),
+        subject=title.description,
+        eyebrow=gettext("Livro contábil"),
+        message=gettext(
+            "O título deixa de ser cobrado e sai do que está a receber ou a pagar. O cancelamento não "
+            "pode ser desfeito: para cobrar de novo, registre outro título."
+        ),
+        submit_label=gettext("Cancelar título"),
+        cancel_url=reverse("skeleton_ledger:title", args=(organization_id, sysid)),
+        hidden={"revision": title.revision},
+        reason_label=gettext("Motivo"),
+    )
+
+
 @tenant_page()
+@confirmation_step(_describe_title_cancel)
+@require_POST
 @transaction.atomic
 def title_cancel(request: HttpRequest, organization_id: UUID, sysid: UUID) -> HttpResponse:
+    reason = request.POST.get("reason", "").strip()[:REASON_MAX]
     try:
         _service().cancel_title(
             actor=request.user,
             title_id=sysid,
             expected_revision=_revision(request),
-            reason=request.POST.get("reason", "")[:300],
+            reason=reason,
             date=timezone.localdate(),
         )
     except (Forbidden, NotFound):
@@ -802,21 +923,59 @@ def title_cancel(request: HttpRequest, organization_id: UUID, sysid: UUID) -> Ht
     return redirect("skeleton_ledger:title", organization_id=organization_id, sysid=sysid)
 
 
-@require_POST
+def _describe_settlement_reverse(
+    request: HttpRequest, organization_id: UUID, sysid: UUID, settlement_id: UUID
+) -> Confirmation:
+    from .templatetags.ledger_money import ledger_label, money
+
+    book = _writable_book(request)
+    try:
+        title = _service().title(actor=request.user, title_id=sysid)
+        settlements = _service().settlements(actor=request.user, title_id=sysid)
+    except (Forbidden, NotFound, InvalidInput):
+        raise Http404 from None
+    settlement = next((item for item in settlements if item.sysid == settlement_id), None)
+    if settlement is None:
+        raise Http404
+    day = _confirmation_date(request)
+    return Confirmation(
+        title=gettext("Estornar baixa"),
+        subject=title.description,
+        eyebrow=gettext("Livro contábil"),
+        message=gettext(
+            "A baixa de %(amount)s (%(method)s, %(paid)s) é estornada em %(date)s: o valor volta ao saldo do "
+            "título e um lançamento de estorno é registrado. O estorno não pode ser desfeito."
+        )
+        % {
+            "amount": money(settlement.amount, book.currency),
+            "method": ledger_label(settlement.method, "method"),
+            "paid": settlement.date.strftime("%d/%m/%Y"),
+            "date": day.strftime("%d/%m/%Y"),
+        },
+        submit_label=gettext("Estornar baixa"),
+        cancel_url=reverse("skeleton_ledger:title", args=(organization_id, sysid)),
+        hidden={"revision": title.revision, "date": day.isoformat()},
+        reason_label=gettext("Motivo"),
+    )
+
+
 @tenant_page()
+@confirmation_step(_describe_settlement_reverse)
+@require_POST
 @transaction.atomic
 def settlement_reverse(request: HttpRequest, organization_id: UUID, sysid: UUID, settlement_id: UUID) -> HttpResponse:
     try:
         day = _day(request.POST.get("date"), timezone.localdate())
     except BadParameter as error:
         return _bad_request(request, organization_id, str(error))
+    reason = request.POST.get("reason", "").strip()[:REASON_MAX]
     try:
         _service().reverse_settlement(
             actor=request.user,
             settlement_id=settlement_id,
             date=day,
             expected_revision=_revision(request),
-            reason=request.POST.get("reason", "")[:300],
+            reason=reason,
         )
     except (Forbidden, NotFound):
         raise Http404 from None
@@ -832,40 +991,90 @@ def settlement_reverse(request: HttpRequest, organization_id: UUID, sysid: UUID,
 # --------------------------------------------------------------------------- recurrences
 
 
+DAYS_AHEAD_HELP = gettext_lazy("Quantos dias antes do vencimento o título é gerado.")
+
+
 class RecurrenceForm(forms.Form):
-    direction = forms.ChoiceField(label=gettext_lazy("Tipo"), choices=DIRECTIONS)
+    sections = (
+        (
+            gettext_lazy("Título gerado"),
+            ("direction", ("description", 9), ("amount", 3), ("counterparty_name", 6), ("category_key", 6)),
+        ),
+        (
+            gettext_lazy("Repetição"),
+            ("frequency", ("interval", 3), ("day_of_month", 3), ("start_date", 3), ("days_ahead", 3)),
+        ),
+        (gettext_lazy("Fim"), (("end_date", 6), ("max_occurrences", 6))),
+    )
+
+    direction = forms.ChoiceField(label=gettext_lazy("Tipo"), choices=DIRECTIONS, widget=DIRECTION_CARDS)
     description = forms.CharField(label=gettext_lazy("Descrição"), max_length=300)
     counterparty_name = forms.CharField(label=gettext_lazy("Contraparte"), max_length=200, required=False)
-    category_key = forms.ChoiceField(label=gettext_lazy("Categoria"))
-    frequency = forms.ChoiceField(label=gettext_lazy("Frequência"), choices=FREQUENCIES)
-    interval = forms.IntegerField(label=gettext_lazy("A cada"), min_value=1, max_value=52, initial=1)
-    day_of_month = forms.IntegerField(
-        label=gettext_lazy("Dia do mês (mensal)"), min_value=1, max_value=31, required=False
+    category_key = forms.ChoiceField(label=gettext_lazy("Categoria"), widget=SearchSelect)
+    frequency = forms.ChoiceField(
+        label=gettext_lazy("Frequência"), choices=FREQUENCIES, initial="monthly", widget=FREQUENCY_CARDS
+    )
+    interval = forms.IntegerField(
+        label=gettext_lazy("A cada"),
+        min_value=1,
+        max_value=52,
+        initial=1,
+        help_text=gettext_lazy("2 com Mensal: um título a cada dois meses."),
+    )
+    day_of_month = show_when(
+        forms.IntegerField(
+            label=gettext_lazy("Dia do mês"),
+            min_value=1,
+            max_value=31,
+            required=False,
+            help_text=gettext_lazy("Só para Mensal; vazio usa o dia do início."),
+        ),
+        "frequency",
+        "monthly",
     )
     start_date = forms.DateField(label=gettext_lazy("Início"), widget=_date_input())
-    end_date = forms.DateField(label=gettext_lazy("Fim"), widget=_date_input(), required=False)
-    max_occurrences = forms.IntegerField(label=gettext_lazy("Número máximo de títulos"), min_value=1, required=False)
+    end_date = forms.DateField(
+        label=gettext_lazy("Data final"),
+        widget=_date_input(),
+        required=False,
+        help_text=gettext_lazy("Vazio: sem data para acabar."),
+    )
+    max_occurrences = forms.IntegerField(
+        label=gettext_lazy("Máximo de títulos"),
+        min_value=1,
+        required=False,
+        help_text=gettext_lazy("Vazio: sem limite de títulos."),
+    )
     days_ahead = forms.IntegerField(
-        label=gettext_lazy("Gerar com antecedência de (dias)"), min_value=0, max_value=366, initial=30
+        label=gettext_lazy("Antecedência (dias)"), min_value=0, max_value=366, initial=30, help_text=DAYS_AHEAD_HELP
     )
 
     def __init__(self, *args: Any, categories: list[tuple[str, str]], currency: str, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         _set_choices(self, "category_key", categories)
-        self.fields["amount"] = AmountField(
-            label=gettext("Valor (%(currency)s)") % {"currency": currency}, currency=currency
+        self.fields["amount"] = _amount(
+            currency, gettext("Valor"), help_text=gettext("Em %(currency)s.") % {"currency": currency}
         )
 
 
 class RecurrenceChangeForm(forms.Form):
+    sections = ((None, (("description", 9), ("amount", 3), ("end_date", 6), ("days_ahead", 6))),)
+
     description = forms.CharField(label=gettext_lazy("Descrição"), max_length=300)
-    end_date = forms.DateField(label=gettext_lazy("Fim"), widget=_date_input(), required=False)
-    days_ahead = forms.IntegerField(label=gettext_lazy("Gerar com antecedência de (dias)"), min_value=0, max_value=366)
+    end_date = forms.DateField(
+        label=gettext_lazy("Data final"),
+        widget=_date_input(),
+        required=False,
+        help_text=gettext_lazy("Vazio: sem data para acabar."),
+    )
+    days_ahead = forms.IntegerField(
+        label=gettext_lazy("Antecedência (dias)"), min_value=0, max_value=366, help_text=DAYS_AHEAD_HELP
+    )
 
     def __init__(self, *args: Any, currency: str, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.fields["amount"] = AmountField(
-            label=gettext("Valor (%(currency)s)") % {"currency": currency}, currency=currency
+        self.fields["amount"] = _amount(
+            currency, gettext("Valor"), help_text=gettext("Em %(currency)s.") % {"currency": currency}
         )
 
 
@@ -941,7 +1150,7 @@ def recurrence_detail(request: HttpRequest, organization_id: UUID, sysid: UUID) 
         "description": rule.description,
         "end_date": rule.end_date,
         "days_ahead": rule.days_ahead,
-        "amount": money.format_amount(rule.amount, currency),
+        "amount": rule.amount,
     }
     form = RecurrenceChangeForm(request.POST or None, currency=currency, initial=initial)
     status = 200

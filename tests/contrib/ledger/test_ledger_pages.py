@@ -260,3 +260,130 @@ def test_unreadable_records_are_never_rendered(scenario, ready, client):
     denied.force_login(scenario.denied)
     for name in ("home", "accounts", "titles", "reports"):
         assert denied.get(url(scenario, name)).status_code == 404, name
+
+
+def test_amounts_show_localized_and_read_the_thousands_dot(scenario, ready, client):
+    """#954, #959: the suggested amount is 1.234,56 (never 1234.56) and 1.234 means one thousand."""
+    title = call(
+        scenario,
+        "create_title",
+        direction="receivable",
+        amount=123456,
+        due_date=dt.date(2027, 5, 10),
+        description="Serviço",
+        category_key="ledger.revenue",
+        idempotency_key="loc",
+    )
+    page = client.get(url(scenario, "title", title.sysid))
+    assert 'value="1.234,56"' in page.content.decode()
+    assert page.context["form"].fields["amount"].widget.attrs["placeholder"] == "0,00"
+    form = {
+        "date": "2027-05-10",
+        "payment_account": str(ready["1.2"].sysid),
+        "method": "pix",
+        "amount": "1.234",
+        "idempotency_key": "thousand",
+        "revision": str(title.revision),
+    }
+    assert client.post(url(scenario, "title", title.sysid), form).status_code == 302
+    assert call(scenario, "title", title_id=title.sysid).balance == 123456 - 123400
+
+
+def test_manual_entry_lines_say_what_to_fix_and_show_totals(scenario, ready, client):
+    form = {"date": "2027-05-02", "description": "Ajuste", "idempotency_key": "m9"}
+    form |= {"account_1": str(ready["1.1"].sysid), "debit_1": "10,00", "credit_1": "10,00"}
+    form |= {"account_2": str(ready["4.1"].sysid)}
+    response = client.post(url(scenario, "entry-new"), form)
+    assert response.status_code == 400
+    errors = response.context["form"].errors
+    assert errors["debit_1"] == ["Preencha só débito ou só crédito."]
+    assert errors["debit_2"] == ["Informe o valor a débito ou a crédito."]
+    html = response.content.decode()
+    assert "<tfoot>" in html and 'value="10,00"' in html
+
+
+def test_irreversible_actions_go_through_the_confirmation_with_a_reason(scenario, ready, client):
+    title = call(
+        scenario,
+        "create_title",
+        direction="receivable",
+        amount=10000,
+        due_date=dt.date(2027, 5, 10),
+        description="Venda confirmada",
+        category_key="ledger.revenue",
+        idempotency_key="c1",
+    )
+    page = client.get(url(scenario, "title", title.sysid)).content.decode()
+    assert f'href="{url(scenario, "title-cancel", title.sysid)}"' in page
+    confirm = client.get(url(scenario, "title-cancel", title.sysid))
+    html = confirm.content.decode()
+    assert confirm.status_code == 200 and "btn-danger" in html and 'name="reason"' in html
+    assert f'name="revision" value="{title.revision}"' in html
+    settle = {
+        "date": "2027-05-10",
+        "payment_account": str(ready["1.2"].sysid),
+        "method": "pix",
+        "amount": "40,00",
+        "idempotency_key": "c2",
+        "revision": str(title.revision),
+    }
+    client.post(url(scenario, "title", title.sysid), settle)
+    [settlement] = call(scenario, "settlements", title_id=title.sysid)
+    # The entry page chooses the date with a GET form; the confirmation sends it back.
+    entry_page = client.get(url(scenario, "entry", settlement.entry_id)).content.decode()
+    assert 'method="get"' in entry_page and "<dd>Baixa" in entry_page
+    confirmation = client.get(url(scenario, "entry-reverse", settlement.entry_id) + "?date=2027-05-12")
+    assert 'name="date" value="2027-05-12"' in confirmation.content.decode()
+    assert "12/05/2027" in confirmation.content.decode()
+    reverse_url = url(scenario, "settlement-reverse", title.sysid, settlement.sysid)
+    assert f'href="{reverse_url}"' in client.get(url(scenario, "title", title.sysid)).content.decode()
+    shown = client.get(reverse_url + "?date=2027-05-11").content.decode()
+    assert "Estornar baixa" in shown and "40,00" in shown and "Pix" in shown and 'value="2027-05-11"' in shown
+    current = call(scenario, "title", title_id=title.sysid)
+    done = client.post(reverse_url, {"revision": str(current.revision), "date": "2027-05-11", "reason": "Duplicada"})
+    assert done.status_code == 302 and call(scenario, "title", title_id=title.sysid).status == "open"
+
+
+def test_confirmations_answer_404_outside_the_organization(scenario, ready, client):
+    call(scenario, "create_default_book", organization=scenario.b)
+    call(scenario, "apply_chart", organization=scenario.b)
+    other = call(
+        scenario,
+        "create_title",
+        organization=scenario.b,
+        direction="receivable",
+        amount=500,
+        due_date=dt.date(2027, 5, 10),
+        description="Título de B",
+        category_key="ledger.revenue",
+        idempotency_key="b404",
+    )
+    assert client.get(url(scenario, "title-cancel", other.sysid)).status_code == 404
+    assert client.get(url(scenario, "entry-reverse", uuid.uuid4())).status_code == 404
+    assert client.get(url(scenario, "settlement-reverse", other.sysid, uuid.uuid4())).status_code == 404
+
+
+def test_reading_pages_show_labels_and_forms_use_cards_and_search(scenario, ready, client):
+    accounts = client.get(url(scenario, "accounts"))
+    html = accounts.content.decode()
+    assert "<td>Despesa</td>" in html and "<td>expense</td>" not in html
+    assert "data-reversible" in html
+    form = accounts.context["account_form"]
+    assert form.fields["kind"].widget.__class__.__name__ == "ChoiceCards"
+    assert form.fields["parent"].widget.attrs.get("data-combobox") == ""
+    title_form = client.get(url(scenario, "title-new")).context["form"]
+    assert title_form.fields["direction"].widget.__class__.__name__ == "ChoiceCards"
+    recurrence = client.get(url(scenario, "recurrences"))
+    assert recurrence.context["form"].fields["frequency"].widget.__class__.__name__ == "ChoiceCards"
+    assert 'data-show-when="frequency=monthly"' in recurrence.content.decode()
+    call(
+        scenario,
+        "create_title",
+        direction="payable",
+        amount=500,
+        due_date=dt.date(2027, 5, 10),
+        description="Aberto",
+        category_key="ledger.expenses",
+        idempotency_key="lbl",
+    )
+    assert 'badge-brand badge-dot">Aberto' in client.get(url(scenario, "titles")).content.decode()

@@ -79,9 +79,29 @@ class Field:
     help_text: str = ""
     # Personal data of who submits it: removed from their submissions on erasure (#422).
     personal: bool = False
+    # Presentation only, since 0.11.0 (#959): the label of each choice (same order as ``choices``;
+    # empty shows the values), the width on the 12-column grid (0 = the default of the type) and
+    # the title of the section the field goes in. Out of the canonical form while at the default.
+    choice_labels: tuple[str, ...] = ()
+    width: int = 0
+    section: str = ""
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "choices", tuple(self.choices))
+        # ``choices`` takes plain values or ``(value, label)`` pairs; they are kept apart, so every
+        # value check (and the digest of the flows declared before the labels) stays the same.
+        values: list[Any] = []
+        labels: list[Any] = []
+        paired = False
+        for choice in tuple(self.choices):
+            if isinstance(choice, tuple | list) and len(choice) == 2:
+                paired = True
+                values.append(choice[0])
+                labels.append(choice[1])
+            else:
+                values.append(choice)
+                labels.append(choice)
+        object.__setattr__(self, "choices", tuple(values))
+        object.__setattr__(self, "choice_labels", tuple(labels) if paired else tuple(self.choice_labels))
         for name in ("minimum", "maximum"):
             value = getattr(self, name)
             if value is None:
@@ -395,6 +415,8 @@ class Transition:
 # Step fields added after the first release, with the default that keeps them out of the
 # canonical form (and so out of the digest of every flow frozen before them).
 OPTIONAL_STEP_FIELDS = {"event": "", "correlate": "", "flow": "", "flow_version": 0}
+# The same for the presentation fields of a form field (#959).
+OPTIONAL_FIELD_FIELDS = {"choice_labels": (), "width": 0, "section": ""}
 
 
 @dataclass(frozen=True)
@@ -489,6 +511,11 @@ class FlowSpec:
             for item in (form or {}).get("fields", ()):
                 if item.get("personal") is False:
                     item.pop("personal")
+                # And for the presentation fields of #959.
+                for name, default in OPTIONAL_FIELD_FIELDS.items():
+                    value = item.get(name)
+                    if value == default or (isinstance(value, list | tuple) and not value and not default):
+                        item.pop(name, None)
         return json.loads(json.dumps(raw))
 
     def canonical(self) -> str:
@@ -519,7 +546,18 @@ class FlowSpec:
 def _form(data: Any) -> Form | None:
     if data is None:
         return None
-    return Form(*(Field(**{**item, "choices": tuple(item.get("choices", ()))}) for item in data["fields"]))
+    return Form(
+        *(
+            Field(
+                **{
+                    **item,
+                    "choices": tuple(item.get("choices", ())),
+                    "choice_labels": tuple(item.get("choice_labels", ())),
+                }
+            )
+            for item in data["fields"]
+        )
+    )
 
 
 def _assignment(data: dict[str, Any]) -> Assignment:

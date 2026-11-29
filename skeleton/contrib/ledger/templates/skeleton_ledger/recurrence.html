@@ -3,7 +3,7 @@
 <div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Livro contábil" %}</p><h1>{{ rule.description }}</h1><p class="page-description">{% translate "Alterações valem para as próximas ocorrências; os títulos já gerados não mudam." %}</p></div></div>
 {% include "skeleton_ledger/_nav.html" with section="recurrences" %}
 <dl class="meta-list mb-6">
-  <dt>{% translate "Frequência" %}</dt><dd>{{ rule.frequency }}{% if rule.interval > 1 %} × {{ rule.interval }}{% endif %}{% if rule.day_of_month %} · {% blocktranslate with day=rule.day_of_month %}dia {{ day }}{% endblocktranslate %}{% endif %}</dd>
+  <dt>{% translate "Frequência" %}</dt><dd>{{ rule.frequency|ledger_label:"frequency" }}{% if rule.interval > 1 %} × {{ rule.interval }}{% endif %}{% if rule.day_of_month %} · {% blocktranslate with day=rule.day_of_month %}dia {{ day }}{% endblocktranslate %}{% endif %}</dd>
   <dt>{% translate "Início" %}</dt><dd><time datetime="{{ rule.start_date|date:'Y-m-d' }}">{{ rule.start_date|date:"SHORT_DATE_FORMAT" }}</time></dd>
   <dt>{% translate "Próxima" %}</dt><dd>{% if rule.next_due %}<time datetime="{{ rule.next_due|date:'Y-m-d' }}">{{ rule.next_due|date:"SHORT_DATE_FORMAT" }}</time>{% else %}—{% endif %}</dd>
   <dt>{% translate "Títulos gerados" %}</dt><dd>{{ rule.generated_count }}{% if rule.max_occurrences %} / {{ rule.max_occurrences }}{% endif %}</dd>
