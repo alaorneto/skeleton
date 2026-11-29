@@ -38,10 +38,10 @@ from collections import OrderedDict
 from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
+from .routes import Routes
 from .storage import AgentError, log_internal_error
 from .types import JSON
 
@@ -221,35 +221,6 @@ def allowed_artifacts(service: Any) -> set[str]:
             if isinstance(entry.get(key), str):
                 allowed.add(entry[key])
     return {item for item in allowed if DIGEST.fullmatch(item)}
-
-
-class Routes:
-    """The routes of the control socket, run for a forwarded request (no socket, no token)."""
-
-    def __init__(self, service: Any, tickets: Any, *, source: str | None = None) -> None:
-        self.server = SimpleNamespace(service=service, tickets=tickets)
-        self.restart_after_response = False
-        self.source = source  # ``node:<id>`` of the node that forwarded the request, journaled by submit.
-
-    def call(self, method: str, path: str, body: Any) -> Any:
-        from .server import ControlHandler
-
-        if urlsplit(path).query or urlsplit(path).fragment:
-            raise AgentError("invalid_control_path")
-        if method == "GET":
-            return ControlHandler._get(self, path)  # type: ignore[arg-type]
-        if method == "POST":
-            if not isinstance(body, dict):
-                raise AgentError("invalid_json")
-            route = ControlHandler.POST_ROUTES.get(path)
-            if route is not None:
-                return route(self, body)  # type: ignore[arg-type]
-        raise AgentError("not_found", 404)
-
-    def operation(self, operation_id: str) -> JSON:
-        from .server import ControlHandler
-
-        return ControlHandler.operation(self, operation_id)  # type: ignore[arg-type]
 
 
 class ChannelHandler(BaseHTTPRequestHandler):

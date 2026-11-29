@@ -363,7 +363,7 @@ def test_execution_stops_workers_before_migrations_and_restarts_them_after_cutov
 
 def test_a_forwarded_approval_journals_the_node_and_never_binds_it(approved_deployment):
     """#680: the primary records which node's web delivered the approval; the body cannot claim one."""
-    from deployment_agent.cluster_channel import Routes
+    from deployment_agent.routes import Routes
 
     service, values, pending = approved_deployment
     result = Routes(service, None, source="node:node-b").call("POST", "/submit", values)

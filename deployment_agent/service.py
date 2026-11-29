@@ -58,6 +58,7 @@ class DeploymentService:
         # Cluster of agents (#678): None on a single node, which works exactly as before.
         self.coordinator = coordination.coordinator_for(config, agent_version=selfupdate.agent_version() or "")
         self.channel: Any = None  # The channel between agents, started by serve (#680).
+        self.bus: Any = None  # The bus between agents in PostgreSQL, started by serve (#933).
         self.rollout: Any = None  # The operation in flight across the cluster (#681).
         self.request_restart: Any = None  # Set by serve(): restart outside a request (#689).
 
@@ -148,11 +149,14 @@ class DeploymentService:
 
     def describe_node(self) -> JSON:
         """The active release of this node, for the heartbeat."""
+        from .coordination import read_services
+
+        services = read_services((self.config.get("service_control") or {}).get("state_root"))
         try:
             state = self.state()
         except AgentError:
-            return {"release": "", "generation": None}
-        return {"release": state["release"], "generation": state["inventory"].get("generation")}
+            return {"release": "", "generation": None, "services": services}
+        return {"release": state["release"], "generation": state["inventory"].get("generation"), "services": services}
 
     def state(self) -> ActiveState:
         path = self.store.root / "active.json"

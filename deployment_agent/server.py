@@ -150,13 +150,13 @@ class ControlHandler(QuietHandler):
         path = urlsplit(self.path)
         if path.query or path.fragment:
             raise AgentError("invalid_control_path")
-        channel = getattr(self.server.service, "channel", None)
-        if channel is not None and channel.should_forward(self.command, path.path):
-            # A follower (#680): the primary runs the request; this node keeps only its own state.
+        bus = getattr(self.server.service, "bus", None)
+        if bus is not None and bus.should_forward(self.command, path.path):
+            # A follower (#680, #933): the primary runs the request over the bus; this node keeps only its own state.
             forwarded = (
                 self.body(upload=True) if path.path == "/uploads" else self.body() if self.command == "POST" else None
             )
-            return channel.forward(self.command, path.path, forwarded)
+            return bus.forward(self.command, path.path, forwarded)
         if self.command == "GET":
             return self._get(path.path)
         if self.command == "POST":
@@ -374,16 +374,24 @@ def run_coordination(service: "DeploymentService", stop: threading.Event, *, int
         service.reconcile_interrupted()
         service.publish_cluster_release()
 
+    bus = getattr(service, "bus", None)
     while not stop.is_set():
         try:
             coordinator.tick(describe=service.describe_node, on_acquired=acquired)
             if coordinator.is_primary:
                 follower.ensure_started()
+                if bus is not None:
+                    bus.cleanup()
             else:
                 follower.tick()  # Answer the primary's phases, or join the cluster's release (#681).
         except Exception as error:  # noqa: BLE001 - one failed tick never stops the agent
             log_internal_error(error)
-        stop.wait(interval)
+        if bus is not None:
+            bus.wait(interval)  # Wakes at a notice of the bus (#933); the interval stays the ceiling.
+        else:
+            stop.wait(interval)
+    if bus is not None:
+        bus.close()
     coordinator.close()
 
 
@@ -498,11 +506,17 @@ def serve(service: "DeploymentService") -> int:
             name="deployment-update-check",
         ).start()
     channel: Any = None
-    if getattr(service, "coordinator", None) is not None:
+    coordinator = getattr(service, "coordinator", None)
+    if coordinator is not None:
+        from .bus import Bus, run_requests
         from .cluster_channel import ClusterChannel
 
+        service.bus = Bus(coordinator, max_upload_bytes=service.config.get("max_upload_bytes", 128 * 1024 * 1024))
         threading.Thread(
             target=run_coordination, args=(service, stop_checks), daemon=True, name="deployment-cluster"
+        ).start()
+        threading.Thread(
+            target=run_requests, args=(service, tickets, service.bus, stop_checks), daemon=True, name="deployment-bus"
         ).start()
         channel = ClusterChannel(service, tickets)
         channel.start()  # The channel between agents (#680), on the private address of cluster.listen.

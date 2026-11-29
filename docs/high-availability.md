@@ -27,7 +27,8 @@ Este guia orienta quem opera uma instância distribuída em vários nós de apli
 | Configuração da instância | Ambiente de cada nó, a partir do mesmo arquivo (modo cluster) | Um SQLite local por nó causaria divergência ([modo cluster](deployment.md#configuração-da-instância-143)) |
 | Releases (código e virtualenv) | Local em cada nó, no mesmo caminho absoluto | Cada nó executa seu próprio processo e o agente instala o mesmo release em todos |
 | Journal, planos, uploads e backups do agente | `storage_root`, compartilhado entre os candidatos | Permite que o candidato que assume leia o journal deixado pelo primário perdido |
-| Estado do cluster de agentes | Schema `skeleton_deploy` no PostgreSQL da instância | Registra o primário atual, os nós conhecidos e as fases de cada atualização |
+| Estado do cluster de agentes | Schema `skeleton_deploy` no PostgreSQL da instância | Registra o primário atual, os nós conhecidos (com o estado dos serviços de cada um) e as fases de cada atualização |
+| Pedidos entre agentes e pacotes enviados num seguidor | Barramento no mesmo schema (`request`, `blob`) com `LISTEN/NOTIFY` | Leva ao primário o que o web de um seguidor pede, sem porta nem certificado entre os nós ([barramento](deployment.md#agente-em-vários-nós-678)) |
 
 Os caches por processo do núcleo (aparência, página inicial e domínios próprios) releem o PostgreSQL a cada 5 a 30 segundos, propagando alterações a todos os nós dentro desse prazo, sem necessidade de reinício.
 
