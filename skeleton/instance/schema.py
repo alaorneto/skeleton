@@ -579,6 +579,17 @@ _SPECS = (
         True,
     ),
     SettingSpec(
+        "server_timing",
+        "SKELETON_SERVER_TIMING",
+        "str",
+        "Cabeçalho Server-Timing com o tempo de cada etapa da requisição",
+        _choice(
+            ("off", "Desligado"),
+            ("platform_admins", "Só para administradores da plataforma"),
+            ("everyone", "Para todos (apenas com DEBUG)"),
+        ),
+    ),
+    SettingSpec(
         "sentry_dsn",
         "SKELETON_SENTRY_DSN",
         "url",
@@ -722,7 +733,7 @@ SETTING_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         ),
     ),
     ("apps", "Aplicativos e atualizações", ("bundled_apps", "bundled_retained", "update_repository")),
-    ("observability", "Observabilidade", ("insights_enabled", "metrics_token", "sentry_dsn")),
+    ("observability", "Observabilidade", ("insights_enabled", "metrics_token", "server_timing", "sentry_dsn")),
 )
 _GROUP_OF = {key: group for group, _, keys in SETTING_GROUPS for key in keys}
 _GROUPED = tuple(replace(spec, group=_GROUP_OF.get(spec.key, "")) for spec in _SPECS)
