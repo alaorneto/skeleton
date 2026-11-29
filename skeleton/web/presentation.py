@@ -21,6 +21,25 @@ from skeleton.web.form_layout import natural_form_span, natural_model_span, pack
 from skeleton.web.forms import CHANGE_PREFIX
 
 UNAVAILABLE = gettext_lazy("Referência indisponível")
+# The access fields of SecuredRecord keep Django's default verbose names in the abstract model
+# (changing them would touch every migration); the screens name them here (#945).
+ACCESS_LABELS = {
+    "owner": gettext_lazy("Responsável"),
+    "visibility": gettext_lazy("Visibilidade"),
+    "owning_group": gettext_lazy("Grupo responsável"),
+}
+ACCESS_HELP = {
+    "owner": gettext_lazy("Pessoa da organização que responde pelo registro."),
+    "owning_group": gettext_lazy("Só vale com a visibilidade Grupo: os membros dele leem o registro."),
+}
+VISIBILITY_CARDS = {
+    "descriptions": {
+        "private": gettext_lazy("O responsável e quem recebeu concessão."),
+        "group": gettext_lazy("Também os membros do grupo responsável."),
+        "organization": gettext_lazy("Todos os membros da organização."),
+    },
+    "icons": {"private": "lock", "group": "users", "organization": "building"},
+}
 
 
 def _title_field(spec):
@@ -59,6 +78,8 @@ def _field_label(spec, name):
         for field in section.fields:
             if field.name == name and field.label is not None:
                 return field.label
+    if name in ACCESS_LABELS:
+        return ACCESS_LABELS[name]
     return str(spec.model._meta.get_field(name).verbose_name).capitalize()
 
 
@@ -265,17 +286,40 @@ def _width(item_span, natural):
     return (item_span, *natural)
 
 
+def _access_controls(form):
+    """Translated labels, visibility as radio cards and the group shown only for "Grupo" (#945, #957).
+
+    Presentation only: the access service still validates the combination of visibility and group.
+    """
+    from skeleton.web.form_widgets import ChoiceCards, show_when
+
+    for name, label in ACCESS_LABELS.items():
+        if name in form.fields:
+            form.fields[name].label = label
+            if name in ACCESS_HELP:
+                form.fields[name].help_text = ACCESS_HELP[name]
+    visibility = form.fields.get("visibility")
+    if visibility is not None and not isinstance(visibility.widget, ChoiceCards):
+        visibility.widget = ChoiceCards(
+            choices=[(value, label) for value, label in visibility.choices if value != ""], **VISIBILITY_CARDS
+        )
+    group = form.fields.get("owning_group")
+    if group is not None:
+        show_when(group, "visibility", "group")
+
+
 def form_sections(form, spec, *, instance=None, user, operation="edit"):
     if operation in ("delete", "restore"):
         return {"sections": [], "tabs": [], "active_tab": None}
     if operation == "access":
+        _access_controls(form)
         fields = []
         for bound in form.visible_fields():
             _accessible(bound)
             entry = {
                 "bound": bound,
-                "label": bound.label,
-                "help_text": bound.help_text,
+                "label": ACCESS_LABELS.get(bound.name, bound.label),
+                "help_text": ACCESS_HELP.get(bound.name, bound.help_text),
                 "read_only": False,
                 "col_span": resolve_field_span(None, 1),
                 "_width": _width(None, natural_form_span(bound.field)),
