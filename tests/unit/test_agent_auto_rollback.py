@@ -12,7 +12,7 @@ import pytest
 
 pytest.importorskip("fcntl", reason="O agente de deployment exige fcntl (Linux ou macOS).")
 
-from deployment_agent.storage import AgentError, atomic_json  # noqa: E402
+from deployment_agent.storage import AgentError, atomic_json, digest  # noqa: E402
 from tests.unit.agent_helpers import Calls, bare_service, journal_operation  # noqa: E402
 from tests.unit.test_deployment_journal import approved_deployment  # noqa: E402, F401 - the fixture
 
@@ -194,3 +194,101 @@ def test_the_public_operation_says_what_the_rollback_did(service, tmp_path):
     service.rollback_automatically(operation, record)
     public = service.operation(operation["id"])
     assert (public["rollback"], public["rollback_error"], public["error"]) == ("abort", None, "migration_failed")
+
+
+APPLIED = [["sk_flows", "0008_upgrade_record_guards_v2"]]
+
+
+def atomic_failure(service, tmp_path, *, mode="atomic", stages=AFTER_MIGRATIONS):
+    """A migrate that failed under one transaction (#1000), with the backup of the operation."""
+    operation, record = failed(service, tmp_path, stages, backup=backup_file(tmp_path))
+    operation["plan"] = {**operation["plan"], "migration_mode": mode, "applied_migrations": APPLIED}
+    service.store.put("operations", operation["id"], operation)
+    return operation, record
+
+
+def probe_reading(applied):
+    def probe(release):
+        if isinstance(applied, Exception):
+            raise applied
+        return {"migrations": [], "applied": applied, "targets": []}
+
+    return probe
+
+
+def test_a_single_transaction_that_rolled_back_goes_back_without_a_restore(service, tmp_path):
+    """#1000: django_migrations as approved proves the transaction never committed."""
+    service.backend.probe = probe_reading(APPLIED)
+    operation, record = atomic_failure(service, tmp_path)
+    assert service.rollback_automatically(operation, record) is True
+    row = service.store.get("operations", operation["id"])
+    assert (row["state"], row["stage"], row["error"], row["rollback"]) == (
+        "cancelled",
+        "aborted",
+        "migration_failed",
+        "abort",
+    )
+    assert service.backend.restore.calls == []
+    assert "check_skeleton_schema" in manage_commands(service)  # The previous release still checks its schema.
+    assert marker(service) is None
+
+
+def test_any_doubt_about_the_transaction_restores_the_backup(service, tmp_path, subtests):
+    cases = {
+        "the transaction committed": ({"stages": AFTER_MIGRATIONS}, [*APPLIED, ["sk_flows", "0009_x"]]),
+        "migrations applied one by one": ({"mode": "one_by_one"}, APPLIED),
+        "the probe fails": ({}, RuntimeError("database down")),
+        "the failure came after migrate": ({"stages": [*AFTER_MIGRATIONS, "migrated"]}, APPLIED),
+    }
+    for case, (options, applied) in cases.items():
+        with subtests.test(case=case):
+            service.backend.probe = probe_reading(applied)
+            service.backend.restore = Calls()
+            operation, record = atomic_failure(service, tmp_path, **options)
+            assert service.rollback_automatically(operation, record) is True
+            row = service.store.get("operations", operation["id"])
+            assert (row["state"], row["rollback"]) == ("restored", "restore")
+            assert service.backend.restore.calls == [(operation["backup"], service.source)]
+            atomic_json(service.store.root / "active.json", {**service.state(), "release": str(service.source)})
+
+
+def test_the_operator_may_abort_an_untouched_database(service, tmp_path):
+    service.config["auto_rollback"] = False
+    service.backend.probe = probe_reading(APPLIED)
+    operation, _ = atomic_failure(service, tmp_path)
+    assert service.recover(operation["id"], "abort")["state"] == "cancelled"
+    assert service.backend.restore.calls == []
+
+
+def plan_mode(service, values, mode):
+    record = service.store.get("plans", values["plan_id"])
+    plan = {key: value for key, value in record["plan"].items() if key != "digest"}
+    plan["migration_mode"] = mode
+    plan["digest"] = digest(plan)
+    service.store.put("plans", values["plan_id"], {**record, "plan": plan})
+    values["plan_digest"] = plan["digest"]
+
+
+def test_execute_runs_migrate_atomic_and_goes_back_without_a_restore(approved_deployment, tmp_path, monkeypatch):  # noqa: F811
+    service, values, _ = approved_deployment
+    plan_mode(service, values, "atomic")
+    service.backend.backup = lambda *args: backup_file(tmp_path)
+    service.backend.restore = Calls()
+    service.backend.cutover = Calls()
+    service.backend.start = Calls()
+    calls = []
+
+    def manage(release, arguments, profile, **kwargs):
+        calls.append([str(argument) for argument in arguments])
+        if arguments[0] == "migrate_atomic":
+            raise AgentError("migration_failed", 409)
+
+    service.backend.manage = manage
+    monkeypatch.setattr(service, "health", lambda inventory: None)
+    service.submit(**values)
+    service.execute(values["operation_id"])
+    row = service.store.get("operations", values["operation_id"])
+    assert (row["state"], row["stage"], row["error"]) == ("cancelled", "aborted", "migration_failed")
+    assert ["migrate_atomic", "--noinput", "--lock-timeout", "60"] in calls
+    assert ["migrate", "--noinput"] not in calls
+    assert service.backend.restore.calls == []

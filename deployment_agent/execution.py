@@ -36,6 +36,9 @@ if TYPE_CHECKING:
 # First core release whose apps are closed by default and that ships ``upgrade_app_activation`` (#22):
 # the first published release (#569).
 APP_ACTIVATION_UPGRADE_CORE = Version("0.1.0")
+# First core release that ships ``migrate_atomic``: every pending migration in one transaction (#1000).
+MIGRATE_ATOMIC_CORE = Version("0.13.0")
+MIGRATION_LOCK_TIMEOUT_S = 60
 
 
 def graph_matches(graph: JSON, plan: JSON) -> bool:
@@ -143,7 +146,12 @@ def execute(service: "DeploymentService", operation_id: str) -> None:
 def finish(service: "DeploymentService", operation: JSON, record: JSON) -> None:
     release = Path(operation["release"])
     service.assert_primary()
-    service.backend.manage(release, ["migrate", "--noinput"], "migration", code="migration_failed")
+    if operation["plan"].get("migration_mode") == "atomic":
+        # One transaction: a failure leaves the database as it was, and the way back needs no restore.
+        arguments = ["migrate_atomic", "--noinput", "--lock-timeout", str(MIGRATION_LOCK_TIMEOUT_S)]
+    else:
+        arguments = ["migrate", "--noinput"]
+    service.backend.manage(release, arguments, "migration", code="migration_failed")
     service.stage(operation, "migrated")
     service.assert_primary()
     service.backend.manage(release, ["sync_table_catalog"], "migration", code="catalogue_sync_failed")
