@@ -12,13 +12,14 @@ from skeleton.billing.providers.asaas import _decimal as asaas_decimal
 from skeleton.billing.providers.mercadopago import _decimal as mp_decimal
 from skeleton.service_api.billing import _validate_return_url
 from skeleton.service_api.errors import InvalidInput
-from skeleton.web.platform.billing_views import _parse_percent_bps
+from skeleton.web.platform.billing_forms import _decimal
 
 
 def test_no_float_in_billing_paths():
     root = Path(__file__).resolve().parents[2]
     files = list((root / "skeleton" / "billing").rglob("*.py")) + [
-        root / "skeleton" / "web" / "platform" / "billing_views.py"
+        root / "skeleton" / "web" / "platform" / "billing_views.py",
+        root / "skeleton" / "web" / "platform" / "billing_forms.py",
     ]
     hits = [
         f"{path.relative_to(root)}:{lineno}"
@@ -38,15 +39,15 @@ def test_exact_decimal_json_encoding_for_two_and_three_decimal_currencies():
     assert payload == '{"brl":12.34,"kwd":12.345,"tiny":0.001}'
 
 
-def test_parse_percent_bps_uses_decimal():
-    assert _parse_percent_bps("12.34") == 1234
-    assert _parse_percent_bps("12,35") == 1235
-    assert _parse_percent_bps("19.99") == 1999
-    assert _parse_percent_bps("") == 0
-    with pytest.raises(ValidationError):
-        _parse_percent_bps("NaN")
-    with pytest.raises(ValidationError):
-        _parse_percent_bps("abc")
+def test_voucher_percent_is_parsed_as_decimal():
+    # The voucher form (#958) reads the percent with _decimal and stores basis points.
+    message = "inválido"
+    assert int(_decimal("12.34", places=2, message=message) * 100) == 1234
+    assert int(_decimal("12,35", places=2, message=message) * 100) == 1235
+    assert int(_decimal("19.99", places=2, message=message) * 100) == 1999
+    for bad in ("NaN", "abc", "1.234", "-5"):
+        with pytest.raises(ValidationError):
+            _decimal(bad, places=2, message=message)
 
 
 def test_validate_return_url_allows_instance_and_own_org_hosts_only(settings, monkeypatch):
