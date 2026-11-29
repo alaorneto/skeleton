@@ -468,7 +468,7 @@ class EmailForm(SetupSections, forms.Form):
         max_value=65535,
         initial=587,
         required=False,
-        help_text=gettext_lazy("587 para STARTTLS (o mais comum) ou 465 para SSL/TLS."),
+        help_text=gettext_lazy("Normalmente 587 ou 465."),
     )
     smtp_security = forms.ChoiceField(
         label=gettext_lazy("Segurança da conexão"),
@@ -541,6 +541,8 @@ class EmailForm(SetupSections, forms.Form):
             mode.choices = [("smtp", gettext_lazy("Usar um servidor SMTP"))]
             mode.widget = forms.HiddenInput()
         else:
+            # Always sent (a card is marked); not required only for a scripted POST without it.
+            self.fields["email_mode"].marked_required = True
             for name in self.smtp_fields:
                 show_when(self.fields[name], "email_mode", "smtp")
         for name in (*self.smtp_required, "smtp_port", "smtp_security"):
