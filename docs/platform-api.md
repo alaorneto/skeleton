@@ -79,7 +79,7 @@ A página `/platform/insights/` (acessível ao administrador da plataforma e a p
 Na instância central, o administrador da plataforma cadastra uma **conexão** por instância remota em `/platform/remote-instances/` (tabela global `RemoteInstanceConnection`). Cada cadastro informa:
 
 - o endereço base (`https://host[:porta]`, sem caminho nem credenciais);
-- o token de plataforma emitido na instância remota (cifrado com `REMOTE_INSTANCE_ENCRYPTION_KEYS`, nunca exibido novamente; deixá-lo em branco na edição preserva o valor gravado);
+- o token de plataforma emitido na instância remota (cifrado com `REMOTE_INSTANCE_ENCRYPTION_KEYS`, recifrável com `rotate_encryption_keys` ([rotação das chaves](maintenance.md#rotação-das-chaves-de-cifra)), nunca exibido novamente; deixá-lo em branco na edição preserva o valor gravado);
 - a única organização autorizada a consultar essa conexão.
 
 A ação **Testar** chama `instance/` na remota e fixa o `instance_id` no primeiro sucesso. A partir desse momento, qualquer resposta com identificador diferente falha com `remote_instance_mismatch`.

@@ -97,3 +97,20 @@ def test_checks_require_sensitive_declaration_and_valid_keys(monkeypatch):
         assert encrypted_secret_checks(apps_registry=isolated) == []
         with override_settings(IDENTITY_PROVIDER_ENCRYPTION_KEYS=["bad"]):
             assert [error.id for error in encrypted_secret_checks(apps_registry=isolated)] == ["skeleton.E026"]
+
+
+def test_the_empty_text_is_never_encrypted_and_needs_no_keyring():
+    """#904: a blank default (``default=""``) works without the keyring configured."""
+    with override_settings(IDENTITY_PROVIDER_ENCRYPTION_KEYS=[]):
+        assert FIELD.get_prep_value("") == ""
+        assert FIELD.from_db_value("", None, None) == ""
+        assert FIELD.get_prep_value(None) is None
+
+
+def test_rotating_an_encrypted_empty_text_stores_the_empty_text():
+    key = Fernet.generate_key().decode()
+    with override_settings(IDENTITY_PROVIDER_ENCRYPTION_KEYS=[key]):
+        legacy = SealedSecret(Fernet(key.encode()).encrypt(b"").decode(), keyring=FIELD.keyring)
+        assert FIELD.rotate(legacy) == ""
+        rotated = FIELD.rotate(FIELD.from_db_value(FIELD.get_prep_value("x"), None, None))
+        assert isinstance(rotated, SealedSecret) and rotated.reveal() == "x"

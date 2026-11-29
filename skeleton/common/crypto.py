@@ -71,7 +71,8 @@ class EncryptedTextField(models.TextField):
     """A write-only secret column: assign plaintext, read a ``SealedSecret``.
 
     Assigning a ``str`` encrypts it with the first key of ``keyring`` before it
-    reaches the database; loading yields a ``SealedSecret``. Declare the field in
+    reaches the database; loading yields a ``SealedSecret``. The empty text is stored and read
+    as the empty text, never encrypted (#904): a blank default needs no keyring. Declare the field in
     the table's ``sensitive_fields`` so the audit trail redacts it entirely
     (check ``skeleton.E026``); the core does not detect secrets automatically.
     """
@@ -88,8 +89,10 @@ class EncryptedTextField(models.TextField):
             kwargs["keyring"] = self.keyring
         return name, path, args, kwargs
 
-    def from_db_value(self, value: str | None, expression: Any, connection: Any) -> SealedSecret | None:
-        return None if value is None else SealedSecret(value, keyring=self.keyring)
+    def from_db_value(self, value: str | None, expression: Any, connection: Any) -> SealedSecret | str | None:
+        if value is None or value == "":
+            return value
+        return SealedSecret(value, keyring=self.keyring)
 
     def to_python(self, value: Any) -> SealedSecret | str | None:
         if value is None or isinstance(value, SealedSecret | str):
@@ -97,8 +100,8 @@ class EncryptedTextField(models.TextField):
         raise TypeError("Encrypted fields accept text or a SealedSecret.")
 
     def get_prep_value(self, value: Any) -> str | None:
-        if value is None:
-            return None
+        if value is None or value == "":
+            return value
         if isinstance(value, SealedSecret):
             if value.keyring != self.keyring:
                 raise ImproperlyConfigured("A secret cannot move between keyrings without decrypting it.")
@@ -112,10 +115,15 @@ class EncryptedTextField(models.TextField):
         value = self.value_from_object(obj)
         return value.token if isinstance(value, SealedSecret) else REDACTED
 
-    def rotate(self, value: SealedSecret) -> SealedSecret:
-        """Re-encrypt a stored secret with the first key; InvalidToken means an old key is missing."""
-        token = multifernet(self.keyring, purpose="secret").rotate(value.token.encode()).decode()
-        return SealedSecret(token, keyring=self.keyring)
+    def rotate(self, value: SealedSecret) -> SealedSecret | str:
+        """Re-encrypt a stored secret with the first key; InvalidToken means an old key is missing.
+
+        A stored encryption of the empty text (written before #904) becomes the empty text.
+        """
+        fernet = multifernet(self.keyring, purpose="secret")
+        if fernet.decrypt(value.token.encode()) == b"":
+            return ""
+        return SealedSecret(fernet.rotate(value.token.encode()).decode(), keyring=self.keyring)
 
 
 def encrypted_fields(keyring: str, *, registry: Any = None) -> list[tuple[type[models.Model], EncryptedTextField]]:

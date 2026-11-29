@@ -46,7 +46,6 @@ def provider_table(monkeypatch):
             )
             admin.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON skeleton.sk_test_providersecret TO skeleton_runtime")
             admin.execute("GRANT USAGE, SELECT ON SEQUENCE skeleton.sk_test_providersecret_id_seq TO skeleton_runtime")
-        from skeleton.accounts.management.commands import rotate_identity_provider_keys
         from skeleton.common.crypto import IDENTITY_PROVIDER_KEYS
 
         found = [(ProviderSecret, ProviderSecret._meta.get_field("client_secret"))]
@@ -54,7 +53,6 @@ def provider_table(monkeypatch):
         def fields(keyring, registry=None):
             return found if keyring == IDENTITY_PROVIDER_KEYS else []
 
-        monkeypatch.setattr(rotate_identity_provider_keys, "encrypted_fields", fields)
         monkeypatch.setattr("skeleton.common.crypto.encrypted_fields", fields)
         try:
             yield ProviderSecret
