@@ -376,3 +376,81 @@ def test_storage_step_renders_both_file_sections_with_the_css_hooks(subtests):
     for chosen, hidden in (("s3", "local"), ("local", "s3")):
         with subtests.test(css=chosen):
             assert f".setup-files:has(input[type=radio][value={chosen}]:checked) [data-files-section={hidden}]" in css
+
+
+def _rendered(form):
+    from django.template.loader import render_to_string
+
+    return render_to_string("skeleton/setup/fields.html", {"form": form})
+
+
+def _tag(html, name):
+    import re
+
+    found = re.search(rf'<(?:input|select)[^>]*name="{name}"[^>]*>', html)
+    assert found, name
+    return found.group(0)
+
+
+def test_the_steps_follow_the_form_guide(subtests):
+    """Sections with legends, widths, secrets, URLs and conditional groups (#956)."""
+    import re
+
+    pages = {
+        "instance": _rendered(forms.InstanceForm(strict=False)),
+        "database": _rendered(forms.DatabaseForm()),
+        "schema": _rendered(forms.SchemaForm()),
+        "email": _rendered(forms.EmailForm(strict=False)),
+        "storage": _rendered(forms.StorageForm(strict=False)),
+        "admin": _rendered(forms.AdminForm()),
+    }
+    legends = {
+        "instance": ("Endereços", "Datas e horas"),
+        "database": ("Servidor", "Role de aplicação"),
+        "email": ("Servidor SMTP", "Remetente e teste"),
+        "storage": ("Cache (Redis)", "Arquivos anexados", "Pasta neste servidor", "Armazenamento S3"),
+        "admin": ("Administrador da plataforma", "Primeira organização"),
+    }
+    for step, titles in legends.items():
+        for title in titles:
+            with subtests.test(step=step, legend=title):
+                assert f"<legend>{title}</legend>" in pages[step]
+    with subtests.test("service credentials are neither filled nor saved by the browser"):
+        for step, name in (
+            ("database", "db_password"),
+            ("database", "database_url"),
+            ("schema", "owner_password"),
+            ("schema", "owner_url"),
+            ("email", "smtp_password"),
+            ("email", "email_url"),
+            ("storage", "cache_password"),
+        ):
+            control = _tag(pages[step], name)
+            assert 'type="password"' in control and 'autocomplete="off"' in control and "data-reveal" in control
+    with subtests.test("new-password only on the administrator"):
+        assert all("new-password" not in html for step, html in pages.items() if step != "admin")
+        assert 'autocomplete="new-password"' in _tag(pages["admin"], "password1")
+    with subtests.test("addresses are URLs with an example"):
+        assert 'type="url"' in _tag(pages["instance"], "public_url")
+        assert 'type="url"' in _tag(pages["storage"], "files_s3_endpoint")
+    with subtests.test("server and port share a row"):
+        assert re.search(r'field-span-9">\s*<label for="id_db_host"', pages["database"])
+        assert re.search(r'field-span-3">\s*<label for="id_db_port"', pages["database"])
+    with subtests.test("the time zone filters as one types"):
+        assert "data-combobox" in _tag(pages["instance"], "default_timezone")
+    with subtests.test("the help never repeats the mark"):
+        for html in pages.values():
+            assert "Obrigatório." not in html and "Opcional." not in html and "Opcional," not in html
+    with subtests.test("SMTP hides with 'Configurar depois', legend included"):
+        assert pages["email"].count('data-show-when="email_mode=smtp"') >= 3
+        assert re.search(
+            r'<fieldset class="form-section form-field" data-show-when="email_mode=smtp"><legend>Servidor SMTP',
+            pages["email"],
+        )
+    with subtests.test("the advanced URL stays under 'Avançado'"):
+        assert re.search(r"<details[^>]*>\s*<summary[^>]*>Avançado", pages["database"])
+
+
+def test_production_email_has_no_choice_and_nothing_hidden():
+    html = _rendered(forms.EmailForm(strict=True))
+    assert 'type="hidden" name="email_mode" value="smtp"' in html and "data-show-when" not in html

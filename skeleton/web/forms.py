@@ -6,24 +6,43 @@ from skeleton.access.resources import dedicated_model
 
 
 class ProfileForm(forms.Form):
-    first_name = forms.CharField(max_length=150, required=False, label=gettext_lazy("Nome"))
-    last_name = forms.CharField(max_length=150, required=False, label=gettext_lazy("Sobrenome"))
-    display_name = forms.CharField(max_length=150, required=False, label=gettext_lazy("Nome de exibição"))
+    """The person's profile (#956): the name, then the preferences of the interface."""
+
+    sections = (
+        (gettext_lazy("Nome"), (("first_name", 6), ("last_name", 6), "display_name")),
+        (gettext_lazy("Preferências"), ("timezone", "language", "color_scheme")),
+    )
+
+    first_name = forms.CharField(
+        max_length=150,
+        required=False,
+        label=gettext_lazy("Nome"),
+        widget=forms.TextInput(attrs={"autocomplete": "given-name"}),
+    )
+    last_name = forms.CharField(
+        max_length=150,
+        required=False,
+        label=gettext_lazy("Sobrenome"),
+        widget=forms.TextInput(attrs={"autocomplete": "family-name"}),
+    )
+    display_name = forms.CharField(
+        max_length=150,
+        required=False,
+        label=gettext_lazy("Nome de exibição"),
+        widget=forms.TextInput(attrs={"autocomplete": "nickname"}),
+        help_text=gettext_lazy("Como você aparece para as outras pessoas. Em branco, aparecem o nome e o sobrenome."),
+    )
     timezone = forms.ChoiceField(
         label=gettext_lazy("Fuso horário"),
         required=False,
-        help_text=gettext_lazy("Em branco, vale o padrão da organização ou da instância."),
+        help_text=gettext_lazy("Padrão: o da organização ou o da instância."),
     )
     language = forms.ChoiceField(
         label=gettext_lazy("Idioma"),
         required=False,
-        help_text=gettext_lazy("Em branco, vale o padrão da organização ou da instância."),
+        help_text=gettext_lazy("Padrão: o da organização ou o da instância."),
     )
-    color_scheme = forms.ChoiceField(
-        label=gettext_lazy("Tema"),
-        required=False,
-        help_text=gettext_lazy("Seguir o sistema usa o modo claro ou escuro do seu dispositivo."),
-    )
+    color_scheme = forms.ChoiceField(label=gettext_lazy("Tema"), required=False)
     user_revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
     profile_revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
 
@@ -32,14 +51,31 @@ class ProfileForm(forms.Form):
 
         from django.conf import settings
 
-        super().__init__(*args, **kwargs)
-        self.fields["timezone"].choices = [("", gettext("Padrão"))] + [
-            (zone, zone) for zone in sorted(available_timezones())
-        ]
-        self.fields["language"].choices = [("", gettext("Padrão")), *settings.LANGUAGES]
         from skeleton.accounts.models import ColorScheme
+        from skeleton.web.form_widgets import ChoiceCards, SearchSelect
 
-        self.fields["color_scheme"].choices = ColorScheme.choices
+        super().__init__(*args, **kwargs)
+        # Each choice always sends a value ("Padrão" included): none of them is "(opcional)".
+        timezone = self.fields["timezone"]
+        timezone.widget = SearchSelect()
+        timezone.choices = [("", gettext("Padrão"))] + [(zone, zone) for zone in sorted(available_timezones())]
+        timezone.marked_required = True
+        language = self.fields["language"]
+        language.choices = [("", gettext("Padrão")), *settings.LANGUAGES]
+        language.marked_required = True
+        if len(settings.LANGUAGES) < 2:  # Nothing to choose: the profile keeps its value, out of sight.
+            language.widget = forms.HiddenInput()
+        scheme = self.fields["color_scheme"]
+        scheme.widget = ChoiceCards(
+            descriptions={
+                ColorScheme.SYSTEM: gettext("Claro ou escuro, como o seu dispositivo estiver."),
+                ColorScheme.LIGHT: gettext("Fundo claro em qualquer horário."),
+                ColorScheme.DARK: gettext("Fundo escuro, que cansa menos à noite."),
+            },
+            icons={ColorScheme.SYSTEM: "computer", ColorScheme.LIGHT: "sun", ColorScheme.DARK: "moon"},
+        )
+        scheme.choices = ColorScheme.choices
+        scheme.marked_required = True
 
 
 class ColorSchemeForm(forms.Form):

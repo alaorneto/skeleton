@@ -1,0 +1,32 @@
+{% extends "account/base_manage.html" %}
+{% load i18n skeleton_format %}{% comment %}Os e-mails da conta (#945), no lugar da página do allauth: uma linha por endereço com as
+ações dela, "Remover" leva à página de confirmação (o POST de remoção nunca sai desta página) e o
+e-mail principal não tem "Remover". A única ação primária é "Adicionar e-mail".{% endcomment %}
+{% block head_title %}{% translate "E-mail" %}{% endblock %}
+{% block content %}
+<h1>{% translate "E-mail" %}</h1>
+<p class="mt-1 text-sm/6 text-body-subtle">{% translate "Endereços da sua conta. O principal recebe as mensagens do sistema e serve para recuperar a senha; qualquer endereço confirmado serve para entrar." %}</p>
+{% url 'account_email' as email_url %}
+<div class="mt-4 table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "E-mail" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead><tbody>
+{% for address in emailaddresses %}<tr>
+  <td data-label="{% translate "E-mail" %}"><span class="cell-primary break-all">{{ address.email }}</span></td>
+  <td data-label="{% translate "Situação" %}">{% if address.verified %}{{ "verified"|status_badge }}{% else %}{{ "pending"|status_badge:_("Não confirmado") }}{% endif %}{% if address.primary %} {{ "primary"|marker:_("Principal") }}{% endif %}</td>
+  <td data-label="" class="col-actions"><div class="row-actions">
+    {% if not address.verified %}<form method="post" action="{{ email_url }}">{% csrf_token %}<input type="hidden" name="email" value="{{ address.email }}"><button type="submit" name="action_send" class="btn btn-secondary btn-sm">{% translate "Reenviar confirmação" %}<span class="sr-only"> {% blocktranslate with email=address.email %}para {{ email }}{% endblocktranslate %}</span></button></form>{% endif %}
+    {% if address.verified and not address.primary %}<form method="post" action="{{ email_url }}">{% csrf_token %}<input type="hidden" name="email" value="{{ address.email }}"><button type="submit" name="action_primary" class="btn btn-secondary btn-sm">{% translate "Tornar principal" %}<span class="sr-only"> {{ address.email }}</span></button></form>{% endif %}
+    {% if not address.primary %}<a class="btn btn-danger-outline btn-sm" href="{% url 'account_email_remove' address.pk %}">{% include "skeleton/web/components/icon.html" with name="trash" %}{% translate "Remover" %}<span class="sr-only"> {{ address.email }}</span></a>{% endif %}
+  </div></td>
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhum e-mail na conta.") icon="email"|concept_icon %}{% endfor %}
+</tbody></table></div>
+{% if can_add_email %}
+<section class="mt-8" aria-labelledby="add-email-heading">
+<h2 id="add-email-heading" class="section-heading">{% translate "Adicionar e-mail" %}</h2>
+<p class="mt-1 text-sm/6 text-body-subtle">{% translate "Enviamos um link de confirmação para o novo endereço; ele passa a valer depois de confirmado." %}</p>
+<form method="post" action="{{ email_url }}" class="mt-4">{% csrf_token %}
+{% include "skeleton/web/components/form-errors.html" with form=add_email_form %}
+{% include "skeleton/web/components/form-fields.html" with form=add_email_form hide_marks=True %}
+<div class="form-actions"><button type="submit" name="action_add" class="btn btn-primary">{% translate "Adicionar e-mail" %}</button></div>
+</form>
+</section>
+{% endif %}
+{% endblock %}

@@ -3,8 +3,12 @@
 {% if email_skipped %}<div class="message warning mt-4 mb-4" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% translate "E-mail não configurado. Para configurar depois: Plataforma › Configuração da instância, chaves email_url e default_from_email." %}</div></div>{% endif %}
 {% if pending %}<p class="page-description">{% translate "Ainda faltam etapas:" %}</p>
 <ul class="mt-2 list-disc space-y-1 ps-5">{% for item in pending %}<li><a href="{% url 'setup:'|add:item.name %}">{{ item.label }}</a></li>{% endfor %}</ul>
-{% else %}<p class="page-description">{% translate "Tudo validado. Antes de concluir, o setup confere se a instância sobe com o que foi gravado. Se faltar algo, você continua aqui para corrigir." %}</p>
+{% else %}<p class="page-description">{% translate "Tudo validado. Confira o que foi gravado em cada etapa; antes de concluir, o setup confere se a instância sobe com isso. Se faltar algo, você continua aqui para corrigir." %}</p>
 {% include "skeleton/web/components/error-summary.html" with errors=problems title=_("A instância ainda não sobe") extra_class="mt-4" %}
+{% for section in review %}<section class="mt-6 border-t border-default pt-4" aria-labelledby="review-{{ section.name }}">
+<div class="flex flex-wrap items-baseline justify-between gap-2"><h2 id="review-{{ section.name }}" class="text-base/6">{{ section.label }}</h2><a class="btn btn-secondary btn-sm" href="{% url 'setup:'|add:section.name %}">{% translate "Editar" %}<span class="sr-only"> {{ section.label }}</span></a></div>
+<dl class="mt-3 grid gap-x-6 gap-y-3 sm:grid-cols-2">{% for label, value in section.items %}<div class="field min-w-0"><dt>{{ label }}</dt><dd class="break-all">{{ value|default:_("Não informado") }}</dd></div>{% endfor %}</dl>
+</section>{% endfor %}
 <p class="mt-4 text-sm/6 text-body-subtle">{% translate "Ao concluir, a configuração é encerrada e a instância reinicia em modo normal." %}</p>
 <form method="post" class="mt-6">{% csrf_token %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Conferir e concluir" %}</button></div></form>{% endif %}
 {% endblock %}

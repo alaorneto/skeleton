@@ -5,6 +5,7 @@ changing it withdraws the apps it does not keep; the signup creates the person's
 with a free bundle, applies the policy, and refuses everything that is not allowed.
 """
 
+import re
 from dataclasses import replace
 from uuid import uuid4
 
@@ -244,6 +245,10 @@ def test_pages(setup, settings):
     settings.SKELETON_ORGANIZATION_SIGNUP_ENABLED = True
     page = client.get(reverse("web:organization-signup"))
     assert page.status_code == 200 and "Inclui até 3 membros" in page.content.decode()
+    html = page.content.decode()
+    # The bundles are the choice itself (#956): one card per bundle, no second list of cards.
+    assert "choice-card" in html and html.count('type="radio" name="bundle"') == len(page.context["bundles"])
+    assert re.search(r'<input type="radio" name="bundle" value="[^"]+"[^>]*checked', html)
     assert "web:organization-signup" not in page.content.decode()
     created = client.post(
         reverse("web:organization-signup"),

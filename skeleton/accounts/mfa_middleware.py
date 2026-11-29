@@ -34,6 +34,7 @@ ALLOWED_ROUTES = frozenset(
         "account_inactive",
         "account_reauthenticate",
         "account_email",
+        "account_email_remove",
         "account_email_verification_sent",
         "account_confirm_email",
         # The instance's and the organization's brand, drawn by the reduced page itself.
