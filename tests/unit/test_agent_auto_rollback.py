@@ -7,6 +7,7 @@ start for an operation an agent crash left in maintenance.
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -112,11 +113,20 @@ def test_what_stays_with_the_operator(service, tmp_path, subtests):
         operation, record = failed(service, tmp_path, BEFORE_MIGRATIONS)
         assert service.rollback_automatically(operation, record) is False
         service.config["auto_rollback"] = True
-    with subtests.test(case="a cluster (its own phases, #1001)"):
-        service.coordinator = object()
-        operation, record = failed(service, tmp_path, BEFORE_MIGRATIONS)
-        assert service.rollback_automatically(operation, record) is False
-        del service.coordinator
+    cluster_cases = {
+        "a cluster node that is not the primary (#1001)": SimpleNamespace(is_primary=False),
+        "another primary already settled the cluster (#1001)": SimpleNamespace(
+            is_primary=True, rollout_state=lambda operation_id: {"phase": "done", "epoch": 7}
+        ),
+    }
+    for case, coordinator in cluster_cases.items():
+        with subtests.test(case=case):
+            service.coordinator = coordinator
+            try:
+                operation, record = failed(service, tmp_path, AFTER_MIGRATIONS, backup=backup)
+                assert service.rollback_automatically(operation, record) is False
+            finally:
+                del service.coordinator
     with subtests.test(case="superseded: the active release moved on"):
         state = service.state()
         state["inventory"]["generation"] = 7
@@ -124,6 +134,17 @@ def test_what_stays_with_the_operator(service, tmp_path, subtests):
         operation, record = failed(service, tmp_path, BEFORE_MIGRATIONS)
         assert service.rollback_automatically(operation, record) is False
     assert service.backend.restore.calls == [] and service.backend.cutover.calls == []
+
+
+def test_a_new_primary_waits_while_a_lost_primarys_migration_is_still_open(service, tmp_path):
+    """#1001: a network partition may leave its migrate running; nothing is decided until it ends."""
+    service.coordinator = SimpleNamespace(
+        is_primary=True, problem=None, rollout_state=lambda operation_id: None, migration_running=lambda: True
+    )
+    operation, record = failed(service, tmp_path, AFTER_MIGRATIONS, backup=backup_file(tmp_path))
+    assert service.rollback_automatically(operation, record) is False
+    assert service.coordinator.problem == "migration_in_progress"
+    assert service.store.get("operations", operation["id"]) == operation and service.backend.restore.calls == []
 
 
 def test_a_rollback_that_fails_keeps_the_maintenance_and_says_why(service, tmp_path):

@@ -25,6 +25,7 @@ JOBS_DEAD = "platform.jobs_dead"
 QUEUE_LAGGING = "platform.queue_lagging"
 UPDATE_AVAILABLE = "platform.update_available"
 OPERATION_FAILED = "platform.operation_failed"
+OPERATION_NODES_OUT = "platform.operation_nodes_out"
 ERASURE_REQUESTED = "platform.erasure_requested"
 ORGANIZATION_SUSPENDED = "platform.organization_suspended"
 BILLING_PAYMENT_REFUNDED = "platform.billing_payment_refunded"
@@ -122,6 +123,27 @@ def register_platform_alerts() -> None:
             description=gettext_lazy("Quando uma operação de atualização falha, é interrompida ou revertida"),
             title=gettext_lazy("Uma operação de atualização não terminou"),
             body=gettext_lazy("Abra a operação para ver o que aconteceu."),
+            open_url=_url("platform:updates-operation", "updates.operate", operation_id="operation"),
+            **platform,
+        )
+    )
+    register_notification_type(
+        NotificationType(
+            OPERATION_NODES_OUT,
+            gettext_lazy("Atualização concluída com nós fora do pool"),
+            payload_fields=("operation", "nodes"),
+            fields=(NotificationField("nodes", gettext_lazy("Nós")),),
+            default_channels=("in_app", "email"),
+            owner_app="sk_system",
+            platform_capability="updates.operate",
+            description=gettext_lazy(
+                "Quando uma atualização de cluster termina, mas um nó não trocou de versão e ficou fora do pool"
+            ),
+            title=gettext_lazy("Atualização concluída; nós fora do pool: {nodes}"),
+            body=gettext_lazy(
+                "Esses nós ficaram parados, fora do balanceador, e tentam se atualizar sozinhos a cada minuto. "
+                "Veja o motivo em Nós."
+            ),
             open_url=_url("platform:updates-operation", "updates.operate", operation_id="operation"),
             **platform,
         )
@@ -251,16 +273,36 @@ def check_updates(now: Any) -> None:
 
 
 def check_operations(now: Any) -> None:
+    from django.db.models import Q
+
     from skeleton.system.models import DeploymentOperation
 
     from .platform import notify_platform
 
     since = now - timedelta(hours=24)
-    rows = DeploymentOperation.objects.filter(state__in=FAILED_OPERATION_STATES, updated_at__gte=since)
+    # A cancelled operation that keeps its error went back by itself after a failure (#999).
+    reverted = Q(state="cancelled") & ~Q(error_code="")
+    rows = DeploymentOperation.objects.filter(Q(state__in=FAILED_OPERATION_STATES) | reverted, updated_at__gte=since)
     for operation_id in rows.values_list("pk", flat=True):
         notify_platform(
             OPERATION_FAILED, payload={"operation": str(operation_id)}, dedupe_key=f"operation:{operation_id}"
         )
+    # A cluster update that succeeded with followers out of the pool (#1001): node ids only.
+    for operation_id, result in DeploymentOperation.objects.filter(
+        state="succeeded", updated_at__gte=since
+    ).values_list("pk", "result"):
+        out = (result or {}).get("out_of_pool") if isinstance(result, dict) else None
+        nodes = sorted(
+            item["node"]
+            for item in out or ()
+            if isinstance(item, dict) and isinstance(item.get("node"), str) and 0 < len(item["node"]) <= 40
+        )
+        if nodes:
+            notify_platform(
+                OPERATION_NODES_OUT,
+                payload={"operation": str(operation_id), "nodes": ", ".join(nodes)},
+                dedupe_key=f"operation-nodes-out:{operation_id}",
+            )
 
 
 def check_suspended(now: Any) -> None:

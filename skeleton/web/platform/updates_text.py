@@ -140,6 +140,21 @@ ERROR_TEXT = {
         "Os nós seguidores não convergiram para a nova versão do agente dentro do prazo; "
         "a atualização do primário foi abortada para evitar versões mistas."
     ),
+    "out_of_pool": gettext_lazy(
+        "Este nó não conseguiu trocar para a versão do cluster e está fora do pool, com os serviços parados; "
+        "ele tenta de novo sozinho a cada minuto. Veja o log do agente deste nó."
+    ),
+    "previous_primary_holds_operation": gettext_lazy(
+        "O primário anterior caiu no meio de uma atualização que já alterou o banco, e o journal dela não está "
+        "neste primário: os nós continuam em manutenção até o operador rodar recover no nó que tem o journal."
+    ),
+    "migration_in_progress": gettext_lazy(
+        "Uma migration do primário anterior ainda está aberta no banco; o novo primário decide assim que ela terminar."
+    ),
+    "cluster_settled_elsewhere": gettext_lazy(
+        "Outro primário já concluiu esta operação no cluster; restaurar o backup deste nó apagaria o que foi "
+        "gravado depois."
+    ),
     "cluster_storage_not_shared": gettext_lazy(
         "Os candidatos não dividem o mesmo storage_root: nenhum deles assume como primário até a montagem "
         "compartilhada ser corrigida."

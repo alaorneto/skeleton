@@ -8,11 +8,27 @@ when the operation started to answer it through its own row of ``skeleton_deploy
               maintenance: a node that cannot fails the operation with no marker and no migration.
 ``drain``     each node writes its own maintenance marker and stops its services (``drained``),
               before the backup and the migrations; a silent node aborts with no migration.
-``cutover``   after the primary's own switch and health check: each follower switches its pointer,
-              restarts and checks its own health (``healthy``); a silent node leaves the operation
-              ``failed`` under maintenance on every node, for the operator's ``recover``.
-``resume``    after the commit: each node removes its marker (``resumed``); then ``done``.
-``abort``     the old release again, without the marker, on every node (``aborted``).
+``cutover``   after the primary's commit and its own traffic release: each follower switches its
+              pointer, restarts and checks its own health (``healthy``). A follower that fails or
+              stays silent leaves the pool (#1001): its services stopped, its marker kept, never
+              the old release against the migrated database; the operation still succeeds, with the
+              node in ``out_of_pool``, and the node converges on its own at its next ticks.
+``resume``    each follower that switched removes its marker (``resumed``); then ``done``.
+``abort``     after the primary went back (#999): the old release again, without the marker, on
+              every node (``aborted``); then ``done``.
+
+``done`` settles the rollout: a follower still holding its drain marker (``cluster_drain``) then
+converges to the release the cluster runs (``skeleton_deploy."primary".release``), checks its health
+and only then takes its marker away, retrying every ``OUT_OF_POOL_RETRY_S``.
+
+A primary lost in the middle of a window update (#1001) leaves its rollout unsettled; the candidate
+that takes over decides with ``adopt``: committed already (the cluster runs the new release) or
+nothing stopped yet, ``done``; the database as the plan was approved (``base_applied``, the
+migrations of one transaction rolled back, #1000), ``done`` too, and every node converges back to the
+old release. The candidates share ``storage_root``, so an operation of the lost primary is normally
+in this primary's journal too: then its own automatic rollback (#999), with the same backup, settles
+it, and ``adopt`` leaves it alone. Without that journal and with the database changed, the nodes wait
+in maintenance for the operator (``previous_primary_holds_operation``).
 
 The follower never builds a release itself: building one needs the owner profile (the migration
 graph probe and the infrastructure export). The build itself is byte-reproducible between nodes with
@@ -54,6 +70,10 @@ PREPARE_TIMEOUT_S = 1800.0
 DRAIN_TIMEOUT_S = 600.0
 CUTOVER_TIMEOUT_S = 900.0
 RESUME_TIMEOUT_S = 120.0
+ABORT_TIMEOUT_S = 300.0
+OUT_OF_POOL_RETRY_S = 60.0
+DRAIN_STAGE = "cluster_drain"  # The stage of a follower's own maintenance marker.
+SETTLED = ("done", "abort")
 POLL_S = 2.0
 ACKS = {
     "prepare": "prepared",
@@ -101,6 +121,7 @@ class Rollout:
             raise AgentError("agent_versions_differ", 409, [{"code": "agent_version", "found": ", ".join(versions)}])
         nodes = sorted(node["node_id"] for node in alive if node["node_id"] != coordinator.settings.node_id)
         plan = record["plan"]
+        applied = plan.get("applied_migrations")
         coordinator.begin_rollout(
             operation_id=operation["id"],
             mode=mode,
@@ -109,6 +130,7 @@ class Rollout:
             base_generation=plan["generation"],
             target_generation=record["inventory"]["generation"],
             nodes_json=json.dumps(nodes),
+            base_applied_json=json.dumps(applied) if applied is not None else None,
         )
         return cls(service, operation["id"], nodes)
 
@@ -150,6 +172,31 @@ class Rollout:
     def answers(self) -> dict[str, str]:
         return self.coordinator.rollout_answers(self.operation_id)
 
+    def wait_some(
+        self, phase: str, *, timeout: float, nodes: list[str] | None = None, sleep: Any = time.sleep
+    ) -> dict[str, str]:
+        """Announce ``phase`` and wait for ``nodes`` (all by default); the ones that failed or stayed silent.
+
+        Never raises for a node: after the commit a follower's failure only takes it out of the pool (#1001).
+        """
+        self.phase(phase)
+        waited = self.nodes if nodes is None else nodes
+        expected, deadline = ACKS[phase], time.monotonic() + timeout
+        while True:
+            self.coordinator.assert_primary()
+            answers = self.answers()
+            failed = {
+                node: answers[node].removeprefix("failed:")
+                for node in waited
+                if answers.get(node, "").startswith("failed:")
+            }
+            missing = [node for node in waited if node not in failed and answers.get(node) != expected]
+            if not missing:
+                return failed
+            if time.monotonic() >= deadline:
+                return {**failed, **dict.fromkeys(missing, "node_timeout")}
+            sleep(POLL_S)
+
     def wait(self, phase: str, *, timeout: float, code: str, sleep: Any = time.sleep) -> None:
         """Announce ``phase`` and wait for every node's answer; ``AgentError(code)`` naming the nodes that failed."""
         self.phase(phase)
@@ -180,6 +227,84 @@ def begin(service: DeploymentService, operation: JSON, record: JSON, *, mode: st
     rollout = Rollout.begin(service, operation, record, mode=mode)
     service.rollout = rollout
     return rollout
+
+
+def release_followers(service: DeploymentService, operation: JSON) -> None:
+    """After a failure, settle the rollout of an operation that never stopped a node (#1001)."""
+    if "maintenance_entering" in {event["stage"] for event in operation["events"]}:
+        return
+    try:
+        cluster = current(service, operation)
+        if cluster is not None:
+            cluster.phase("done")
+    except Exception as error:  # noqa: BLE001 - the followers only prepared; the next update settles it
+        log_internal_error(error)
+
+
+def abort_followers(service: DeploymentService, operation: JSON) -> dict[str, str]:
+    """The primary went back (#999): every follower serves its old release again (#1001).
+
+    Called only after the database is the one before the operation (restored, or never changed).
+    The nodes that do not answer keep their marker and converge on their own after ``done``.
+    """
+    cluster = current(service, operation)
+    if cluster is None:
+        return {}
+    failed = cluster.wait_some("abort", timeout=ABORT_TIMEOUT_S)
+    cluster.phase("done")
+    return failed
+
+
+def adopt(service: DeploymentService, follower: Follower | None = None) -> str | None:
+    """A new primary settles the window update a lost primary left on the bus (#1001).
+
+    Returns what it did (``done``, ``back``) or None when there was nothing to settle or it must wait;
+    the reason to wait stays in ``coordinator.problem``. It takes ``deployment_lock`` without waiting
+    and does nothing while an operation or a recovery of this node runs.
+    """
+    from .storage import deployment_lock
+
+    coordinator = getattr(service, "coordinator", None)
+    if coordinator is None or not coordinator.is_primary:
+        return None
+    row = coordinator.last_rollout()
+    if row is None or row["mode"] != "window" or row["phase"] == "done" or row["epoch"] == coordinator.epoch:
+        return None
+    try:
+        with deployment_lock(service.store.root):
+            return _adopt(service, coordinator, row, follower)
+    except AgentError as error:
+        if error.code == "deployment_busy":
+            return None  # An operation or a recovery of this node runs: it settles its own rollout.
+        raise
+
+
+def _adopt(service: DeploymentService, coordinator: Coordinator, row: JSON, follower: Follower | None) -> str | None:
+    try:
+        own = service.store.get("operations", row["operation_id"])
+    except AgentError:
+        own = None
+    if own is not None and own["state"] in ("queued", "running", "interrupted", "failed"):
+        return None  # This node's own journal (and backup): rollback_interrupted or recover (#999).
+    cluster = coordinator.cluster_release()
+    if row["phase"] == "prepare" or (cluster is not None and cluster["release"] == row["release"]):
+        outcome = "done"  # Nothing stopped yet, or committed: every node converges to the cluster's release.
+    elif row["phase"] == "abort" or (own is not None and own["state"] in ("cancelled", "restored")):
+        outcome = "back"
+    elif coordinator.migration_running():
+        coordinator.problem = "migration_in_progress"
+        return None
+    else:
+        graph = service.backend.probe(service.state()["release"])
+        if row["base_applied"] is None or graph["applied"] != row["base_applied"]:
+            coordinator.problem = "previous_primary_holds_operation"
+            return None
+        outcome = "back"  # The one transaction of the migrations rolled back with the lost primary (#1000).
+    coordinator.problem = None
+    coordinator.set_rollout_phase(row["operation_id"], "done")  # Every node converges on its own.
+    if follower is not None:
+        follower.converge()  # This node too, when it was drained as a follower.
+    return outcome
 
 
 def current(service: DeploymentService, operation: JSON) -> Rollout | None:
@@ -521,6 +646,7 @@ class Follower:
         self._round = ""
         self.started_services = False
         self.agent_attempted: str | None = None  # The agent target already tried, once per target (#689).
+        self.retry_at = 0.0  # When a node out of the pool tries to converge again (#1001).
 
     def _active(self) -> tuple[Path | None, JSON]:
         try:
@@ -534,6 +660,61 @@ class Follower:
         generation = (state.get("inventory") or {}).get("generation") if state else None
         self.coordinator.acknowledge(operation_id, answer, epoch, release=str(release or ""), generation=generation)
         self.done.add((operation_id, phase, self._round))
+
+    def _stop(self, release: Path | None, operation: str) -> None:
+        """Out of the pool: the services stopped, whatever release the pointer names (#1001)."""
+        if release is None:
+            return
+        try:
+            self.service.backend.drain(release, operation)
+        except Exception as error:  # noqa: BLE001 - the marker stays; the readiness keeps the node out
+            log_internal_error(error)
+
+    def drained(self) -> bool:
+        """This node holds its own drain marker of a cluster update (``cluster_drain``)."""
+        try:
+            value = json.loads(Path(self.service.config["maintenance_marker"]).read_text())
+        except (OSError, ValueError):
+            return False
+        return isinstance(value, dict) and value.get("stage") == DRAIN_STAGE
+
+    def converge(self) -> bool:
+        """Back into the pool on the release the cluster runs, once every rollout is settled (#1001).
+
+        True when the node serves again. On a failure the services stop, the marker stays and the
+        node reports ``out_of_pool``; it tries again after ``OUT_OF_POOL_RETRY_S``.
+        """
+        if not self.drained():
+            return True
+        last = self.coordinator.last_rollout()
+        cluster = self.coordinator.cluster_release()
+        if (last is not None and last["phase"] not in SETTLED) or cluster is None:
+            return False  # An update in progress, or one a primary still has to decide: wait.
+        now = time.monotonic()
+        if now < self.retry_at:
+            return False
+        active, _ = self._active()
+        release: Path | None = active
+        try:
+            if active is None or active.name != cluster["release"]:
+                from .assembly import joined_release
+
+                release = joined_release(self.service, cluster["release"], cluster["release_digest"])
+            if release is None:
+                raise AgentError("active_release_missing", 409)
+            self._switch(release, "cluster-rejoin")
+        except Exception as error:  # noqa: BLE001 - reported on the node row, retried later
+            if not isinstance(error, AgentError):
+                log_internal_error(error)
+            self._stop(release, "cluster-rejoin")
+            self.retry_at = now + OUT_OF_POOL_RETRY_S
+            self.coordinator.agent_problem = ("out_of_pool", cluster["release"])
+            return False
+        Path(self.service.config["maintenance_marker"]).unlink(missing_ok=True)
+        self.started_services = True
+        self.retry_at = 0.0
+        self.coordinator.agent_problem = None
+        return True
 
     def _switch(self, release: Path, operation: str) -> None:
         from .execution import health
@@ -573,16 +754,23 @@ class Follower:
             local_release(self.service, name, release_digest)  # Built here from the plan's inputs (#935).
             answer = "prepared"
         elif phase == "drain":
-            atomic_json(marker, {"stage": "cluster_drain", "operation": operation_id}, 0o644)
+            atomic_json(marker, {"stage": DRAIN_STAGE, "operation": operation_id}, 0o644)
             if active is not None:
                 self.service.backend.drain(active, operation_id)
             answer = "drained"
         elif phase == "cutover":
             target = Path(self.service.config["releases_root"]) / name
             if active is None or active.name != name:
-                self._switch(target, operation_id)
+                try:
+                    self._switch(target, operation_id)
+                except Exception:
+                    # Out of the pool (#1001): never back to the old release against the migrated database.
+                    self._stop(target, operation_id)
+                    raise
             answer = "healthy"
         elif phase == "resume":
+            if active is None or active.name != name:
+                return  # Its cutover failed: the marker stays until converge() succeeds (#1001).
             marker.unlink(missing_ok=True)
             answer = "resumed"
         elif phase == "abort":
@@ -596,6 +784,9 @@ class Follower:
 
     def _join(self) -> None:
         """No update in progress: install the release the cluster runs, then start the services once."""
+        if self.drained():
+            self.converge()  # Out of the pool since an update: back on the cluster's release (#1001).
+            return
         cluster = self.coordinator.cluster_release()
         active, _ = self._active()
         if cluster is not None and (active is None or active.name != cluster["release"]):
@@ -650,6 +841,9 @@ class Follower:
 
     def ensure_started(self) -> None:
         """Start this node's services on boot and reconcile launchers held under --wait-for-agent (#681, #916)."""
+        if self.drained():
+            self.converge()  # A primary that was a drained follower (#1001).
+            return
         if Path(self.service.config["maintenance_marker"]).exists():
             return
         active, _ = self._active()
