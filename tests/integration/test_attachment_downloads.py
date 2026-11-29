@@ -7,7 +7,8 @@ from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
-from skeleton.common.responses import DetachedFileResponse, content_disposition
+from skeleton.common.responses import content_disposition
+from skeleton.files.responses import DetachedFileResponse
 from skeleton.system.registry import AttachmentPolicy
 from skeleton.tenancy.context import system_context
 from skeleton.testing.registries import table_spec_override

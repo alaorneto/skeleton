@@ -287,9 +287,14 @@ def _settings_value(name: str) -> Callable[[], Any]:
 
         record = current_settings()
         if record is None:
+            from django.db.models import Field
+
             from .models import OrganizationSettings
 
-            return OrganizationSettings._meta.get_field(name).get_default()
+            model_field = OrganizationSettings._meta.get_field(name)
+            if not isinstance(model_field, Field):
+                raise LookupError(f"{name} is not a column of OrganizationSettings.")
+            return model_field.get_default()
         return getattr(record, name)
 
     return read

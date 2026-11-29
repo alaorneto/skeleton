@@ -29,7 +29,7 @@ def test_only_a_patch_without_migrations_and_with_the_same_apps_rolls(migrations
 
 
 def test_the_readiness_answers_draining_while_the_marker_exists(tmp_path, settings, monkeypatch):
-    from skeleton.api import health
+    from skeleton.common import health
 
     marker = tmp_path / "drain"
     settings.SKELETON_DRAIN_MARKER = str(marker)

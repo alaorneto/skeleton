@@ -10,7 +10,7 @@ from django.utils.translation import gettext
 
 
 def comment_items(user: Any, spec: Any, record: Any) -> Iterable[Any]:
-    from skeleton.web.timeline import LIMIT, TimelineItem
+    from skeleton.records.timeline import LIMIT, TimelineItem
 
     from . import services
 

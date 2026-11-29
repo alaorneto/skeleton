@@ -69,7 +69,7 @@ def parse_audit_filters(params: Any) -> dict[str, Any]:
     return result
 
 
-def operation_choices() -> list[tuple[str, str]]:
+def operation_choices() -> list[tuple[str, Any]]:
     """The operations a person can filter by, with their labels (for the filter forms)."""
     from .models import AuditEvent
 

@@ -6,8 +6,8 @@ from rest_framework.response import Response
 from skeleton.access.capabilities import INVITATIONS_MANAGE, require_resource_capability
 from skeleton.api.errors import BoundaryError, parse_revision
 from skeleton.api.openapi import Operation, ref
-from skeleton.api.serializers import dedicated_data
 from skeleton.api.views import TenantAPI, etag, request_fields
+from skeleton.records.dedicated import dedicated_data
 from skeleton.tenancy.invitations import resend_invitation
 from skeleton.tenancy.models import Invitation
 

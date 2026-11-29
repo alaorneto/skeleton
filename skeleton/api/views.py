@@ -31,8 +31,9 @@ from skeleton.api.openapi import (
     results,
     string,
 )
-from skeleton.api.serializers import audit_data, dedicated_data, dedicated_input
+from skeleton.audit.presentation import audit_data
 from skeleton.integrations.tokens.authentication import ApiTokenAuthentication
+from skeleton.records.dedicated import dedicated_data, dedicated_input
 from skeleton.records.services import (
     change_record_access,
     create_record,

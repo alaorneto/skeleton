@@ -20,10 +20,10 @@ from . import limits, zipio
 from .errors import PackageError, _fail
 from .limits import INTERPRETER_LAUNCHER, RESERVED_LAUNCHERS
 from .primitives import _path, _python_version, _specifier
-from .zipio import _read_member, _zip_members
+from .zipio import read_member, zip_members
 
 
-def _target_environment(value=None):
+def resolve_target_environment(value=None):
     environment = default_environment()
     environment["extra"] = ""
     if value is not None:
@@ -43,7 +43,7 @@ def _target_environment(value=None):
     return environment
 
 
-def _marker_active(marker, environment):
+def marker_active(marker, environment):
     try:
         return not marker or Marker(marker).evaluate(environment=environment)
     except (ValueError, TypeError, KeyError) as exc:
@@ -57,7 +57,7 @@ def _wheel_scripts(archive, files, dist_info, distribution):
     parser = ConfigParser(interpolation=None, strict=True)
     parser.optionxform = str
     try:
-        parser.read_string(_read_member(archive, files[entry_path], limits.MAX_METADATA_BYTES).decode("utf-8"))
+        parser.read_string(read_member(archive, files[entry_path], limits.MAX_METADATA_BYTES).decode("utf-8"))
     except (ConfigParserError, UnicodeError) as exc:
         raise PackageError("Invalid wheel entry points.") from exc
     scripts = set()
@@ -106,7 +106,7 @@ def _dist_info_matches(root, distribution, version):
 def _wheel(data, dependency, *, core=False):
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            files = _zip_members(archive, limits.MAX_WHEEL_MEMBERS)
+            files = zip_members(archive, limits.MAX_WHEEL_MEMBERS)
             distribution = canonicalize_name(dependency["name"])
             metadata_paths = [p for p in files if p.endswith(".dist-info/METADATA")]
             if len(metadata_paths) != 1 or not _dist_info_matches(
@@ -115,7 +115,7 @@ def _wheel(data, dependency, *, core=False):
                 _fail("Wheel metadata identity mismatch.")
             dist_info = metadata_paths[0].split("/")[0]
             metadata = BytesParser().parsebytes(
-                _read_member(archive, files[metadata_paths[0]], limits.MAX_METADATA_BYTES)
+                read_member(archive, files[metadata_paths[0]], limits.MAX_METADATA_BYTES)
             )
             if (
                 canonicalize_name(metadata.get("Name", "")) != distribution
@@ -149,7 +149,7 @@ def _wheel(data, dependency, *, core=False):
                     _fail("Wheel startup hooks and precompiled interpreter files are forbidden.")
                 if folded_root == "django" and distribution != "django":
                     _fail("Only Django may own the framework namespace.")
-                _read_member(archive, info)
+                read_member(archive, info)
             if is_core and "skeleton/__init__.py" not in files:
                 _fail("Core wheel lacks skeleton namespace.")
             roots = {
@@ -198,7 +198,7 @@ def validate_wheel_set(paths, target_environment=None):
     is allowed; .pth startup hooks and bootstrap/operator launchers are not.
     Marker and Requires-Python evaluation uses the explicit target environment.
     """
-    environment = _target_environment(target_environment)
+    environment = resolve_target_environment(target_environment)
     ownership, namespaces, distributions = {}, {}, {}
     expanded_total = member_total = 0
     for path in paths:
@@ -207,7 +207,7 @@ def validate_wheel_set(paths, target_environment=None):
             name, version, _, _ = parse_wheel_filename(path.name)
         except ValueError as exc:
             raise PackageError("Invalid wheel filename.") from exc
-        data = zipio._protected_snapshot(path, limits.MAX_FILE_BYTES)
+        data = zipio.protected_snapshot(path, limits.MAX_FILE_BYTES)
         owner = {"name": name, "version": str(version), "sha256": hashlib.sha256(data).hexdigest()}
         if name in distributions:
             if distributions[name][0] != owner:
@@ -251,3 +251,8 @@ def validate_wheel_set(paths, target_environment=None):
                     extras[dependency].update(requested)
                     changed = True
     return ownership
+
+
+# Historical private spellings (#928): same objects, kept for existing imports.
+_target_environment = resolve_target_environment
+_marker_active = marker_active

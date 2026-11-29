@@ -68,7 +68,7 @@ MIDDLEWARE = [
     "skeleton.common.http_logging.RequestCompletionMiddleware",
     # Serves /metrics before session, auth and tenant; removes itself without SKELETON_METRICS_TOKEN (#175).
     "skeleton.observability.metrics.MetricsMiddleware",
-    "skeleton.api.health.HealthProbeMiddleware",
+    "skeleton.common.health.HealthProbeMiddleware",
     "skeleton.deployment.MaintenanceMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     # <slug>.<base domain>: binds the site scope, rewrites clean URLs and refuses the rest (#482).

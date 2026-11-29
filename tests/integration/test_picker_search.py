@@ -26,9 +26,9 @@ def scenario():
 
 def picker(user, organization, term):
     from examples.notes.models import Note
+    from skeleton.records.references import label_field
+    from skeleton.records.services import record_queryset
     from skeleton.system.search import apply_label_search
-    from skeleton.web.references import label_field
-    from skeleton.web.services import record_queryset
 
     with acting_as(user, organization):
         rows = apply_label_search(record_queryset(registry.get_spec(KEY), user=user), label_field(Note), term)

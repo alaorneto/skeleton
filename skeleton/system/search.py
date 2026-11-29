@@ -29,37 +29,19 @@ from django.db.models import BooleanField, FloatField
 from django.db.models.expressions import RawSQL
 from django.utils.translation import gettext
 
-UNACCENT = "skeleton.immutable_unaccent"
-CONFIG = "portuguese"
+from skeleton.common.search_sql import (  # noqa: F401 - re-exported, the public names of this module
+    ACCENTED,
+    CONFIG,
+    PLAIN,
+    UNACCENT,
+    _column,
+    label_sql,
+    unaccent_function_sql,
+    vector_sql,
+)
+
 MIN_TERM = 2
 MAX_TERM = 200
-ACCENTED = "áàâãäåéèêëíìîïóòôõöúùûüçñýÿÁÀÂÃÄÅÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇÑÝ"
-PLAIN = "aaaaaaeeeeiiiiooooouuuucnyyAAAAAAEEEEIIIIOOOOOUUUUCNY"
-
-
-def unaccent_function_sql() -> str:
-    """DDL of the immutable unaccent function (lower-cased, accents removed)."""
-    return (
-        f"CREATE OR REPLACE FUNCTION {UNACCENT}(value text) RETURNS text "
-        "LANGUAGE sql IMMUTABLE PARALLEL SAFE STRICT "
-        f"AS $$ SELECT translate(lower(value), '{ACCENTED}', '{PLAIN}') $$"
-    )
-
-
-def _column(model: Any, name: str, *, qualified: bool) -> str:
-    column = model._meta.get_field(name).column
-    if qualified:
-        return f'"{model._meta.db_table}"."{column}"'
-    return f'"{column}"'
-
-
-def vector_sql(model: Any, fields: tuple[str, ...], *, qualified: bool = True) -> str:
-    joined = " || ' ' || ".join(f"coalesce({_column(model, name, qualified=qualified)}, '')" for name in fields)
-    return f"to_tsvector('{CONFIG}'::regconfig, {UNACCENT}({joined}))"
-
-
-def label_sql(model: Any, name: str, *, qualified: bool = True) -> str:
-    return f"{UNACCENT}({_column(model, name, qualified=qualified)})"
 
 
 def clean_term(term: Any) -> str:

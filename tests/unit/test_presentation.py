@@ -747,9 +747,9 @@ def test_nullable_boolean_form_and_gateway_agree_on_null_and_reject_coercion():
     from django.test.utils import isolate_apps
 
     from skeleton.common.models import SecuredRecord
+    from skeleton.records.services import coerce_fields
     from skeleton.system.registry import TableSpec
     from skeleton.web.forms import record_form, wire_values
-    from skeleton.web.services import coerce_fields
 
     with isolate_apps():
 

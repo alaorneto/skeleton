@@ -27,7 +27,7 @@ def scenario():
 
 
 def search(user, organization, term):
-    from skeleton.web.services import filter_records, record_queryset
+    from skeleton.records.services import filter_records, record_queryset
 
     spec = registry.get_spec(KEY)
     with acting_as(user, organization):

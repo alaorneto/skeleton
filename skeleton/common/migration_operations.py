@@ -730,7 +730,7 @@ class InstallSearchIndex(Operation):
         return f"Install the search index of {self.app_label}.{self.model_name}"
 
     def database_forwards(self, app_label, schema_editor, from_state, to_state):
-        from skeleton.system.search import label_sql, vector_sql
+        from skeleton.common.search_sql import label_sql, vector_sql
 
         model = to_state.apps.get_model(self.app_label, self.model_name)
         if not self.allow_migrate_model(schema_editor.connection.alias, model):

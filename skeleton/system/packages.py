@@ -37,13 +37,13 @@ from .packaging.template import (
     default_service_class, manifest_template,
 )
 from .packaging.zipio import (
-    _zip_members, _read_member, _protected_snapshot,
+    zip_members, read_member, protected_snapshot, _zip_members, _read_member, _protected_snapshot,
 )
 from .packaging.wheels import (
-    _target_environment, _marker_active, _wheel_scripts, _wheel, _claim_wheel, validate_wheel_set,
+    resolve_target_environment, marker_active, _target_environment, _marker_active, _wheel_scripts, _wheel, _claim_wheel, validate_wheel_set,
 )
 from .packaging.archive import (
-    VerifiedPackage, _module_path, _documentation, _entrypoint, _validate_archive, validate_package, inspect_package,
+    VerifiedPackage, _module_path, _documentation, _entrypoint, validate_archive, _validate_archive, validate_package, inspect_package,
     extract_package,
 )
 from .packaging.build import (
@@ -84,9 +84,11 @@ __all__ = [
     "build_artifact", "build_catalog", "build_package", "build_release", "canonical_json", "catalog_entry",
     "check_migration_leaves", "configure_parser", "default_service_class", "doctor", "export_git_tree", "exported_git_tree", "extract_package",
     "initialize_keys", "inspect_package", "inspect_release", "load_manifest", "load_trust_store", "main",
-    "manifest_template", "match_release_target", "package_kind", "read_release_member", "release_catalog_entry", "required_documents",
-    "run_command", "sign_package", "static_migration_leaves", "validate_catalog", "validate_dependency_graph",
+    "manifest_template", "marker_active", "match_release_target", "package_kind", "protected_snapshot", "read_member", "read_release_member", "release_catalog_entry", "required_documents", "resolve_target_environment",
+    "run_command", "sign_package", "static_migration_leaves", "validate_archive",
+    "validate_catalog", "validate_dependency_graph",
     "validate_manifest", "validate_package", "validate_release", "validate_release_manifest", "validate_wheel_set",
+    "zip_members",
 ]
 # fmt: on
 

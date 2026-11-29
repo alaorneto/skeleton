@@ -16,9 +16,9 @@ from packaging.version import Version
 from skeleton.system.packages import (
     MAX_METADATA_BYTES,
     PackageError,
-    _read_member,
     build_artifact,
     load_trust_store,
+    read_member,
     validate_manifest,
     validate_package,
 )
@@ -45,13 +45,13 @@ def wheel_inventory(wheel):
             if (info.external_attr >> 16) & 0o170000 == 0o120000:
                 raise PackageError("Core wheel cannot contain symlinks.")
             if name.startswith("skeleton/"):
-                inventory[name] = {"sha256": _digest(_read_member(archive, info)), "size": info.file_size}
+                inventory[name] = {"sha256": _digest(read_member(archive, info)), "size": info.file_size}
             elif ".dist-info/" not in name or "/" not in name:
                 raise PackageError("Core wheel contains project-owned files.")
             if name.endswith(".dist-info/METADATA"):
                 from email.parser import BytesParser
 
-                metadata.append(BytesParser().parsebytes(_read_member(archive, info, MAX_METADATA_BYTES)))
+                metadata.append(BytesParser().parsebytes(read_member(archive, info, MAX_METADATA_BYTES)))
         if len(metadata) != 1 or canonicalize_name(metadata[0]["Name"]) != "django-skeleton":
             raise PackageError("Expected a django-skeleton core wheel.")
         if "skeleton/__init__.py" not in inventory or "skeleton/conf/base.py" not in inventory:
@@ -170,7 +170,7 @@ def _release_wheel(verified, destination):
         if len(core_candidates) != 1:
             raise PackageError("Core release must contain exactly one core wheel.")
         target = destination / Path(core_candidates[0]).name
-        target.write_bytes(_read_member(archive, archive.getinfo(core_candidates[0])))
+        target.write_bytes(read_member(archive, archive.getinfo(core_candidates[0])))
         return target
 
 
