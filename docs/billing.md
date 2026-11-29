@@ -168,7 +168,7 @@ O código deve seguir `<app_label>.<nome>`, com ponto obrigatório. Um mesmo có
 | `unit`, `unit_amount` | obrigatórios e ≥ 1 com `bill`; proibidos com `block`. O excedente é cobrado em blocos de `unit` a `unit_amount` (menor unidade da moeda) |
 | `hard_cap` | opcional com `bill`: teto máximo no período (≥ `included`); omitido, não há teto |
 
-O produto `usage_pack` vende franquia recorrente, de modo análogo ao `storage_pack`: seu preço aceita apenas `included`. Medidores não registrados são recusados ao criar o preço (a mensagem informa os códigos registrados); o formulário de preço da plataforma traz o campo **Termos de uso por medidor** (JSON) e preserva o texto digitado em caso de erro.
+O produto `usage_pack` vende franquia recorrente, de modo análogo ao `storage_pack`: seu preço aceita apenas `included`. Medidores não registrados são recusados ao criar o preço (a mensagem informa os códigos registrados); o formulário de preço da plataforma traz uma seção por medidor registrado (fora do preço, franquia, ou franquia e excedente, com o bloco, o valor do bloco e o teto aparecendo só quando valem) e preserva o que foi digitado em caso de erro.
 
 **Resolução dos termos** de um medidor `M` da app `a` em uma assinatura (`skeleton/billing/usage.py`, função pura `resolve_terms` sobre os itens vivos):
 
@@ -298,6 +298,7 @@ Em testes, `skeleton.testing.billing.use_fake_provider()` registra um provedor e
 A administração da cobrança fica em `/platform/billing/` (`skeleton/web/platform/billing_views.py` sobre `skeleton/billing/platform.py`):
 
 - **Catálogo:** gerencia produtos, preços (termos imutáveis: para mudar valor, cria-se novo preço e desativa-se o antigo; um preço de plano base pode ser marcado como **padrão** da moeda para novas organizações), vouchers (criar, ativar e desativar) e contas de provedor (segredos nunca são exibidos; campo vazio mantém o segredo atual; salvar exige autenticação recente; a tela mostra a URL de webhook de cada conta). Tanto o administrador da plataforma quanto o papel limitado **Operador de cobrança** (`billing`, capacidade `billing.operate`) operam o catálogo.
+- **Formulários ([#947](https://github.com/alaorneto/skeleton/issues/947)):** são formulários Django em `skeleton/web/platform/billing_forms.py`. Valores aceitam vírgula para os centavos (`skeleton.common.money.parse_localized`, nunca `float`), gigabytes e percentuais são lidos como `Decimal`, datas usam `type=date`, e as apps incluídas, os limites por métrica e os termos de cada medidor têm um campo cada, em vez de JSON digitado. Entrada inválida — inclusive o que o serviço recusa — volta ao formulário com status 400, os valores digitados (menos os segredos) e a mensagem no campo, nunca com erro 500. A data de expiração de um voucher vale a partir das 0h (UTC) do dia escolhido. Desativar um voucher não pede confirmação, porque ele pode ser reativado na mesma linha.
 - **Conta de uma organização (`/platform/organizations/<id>/billing/`, restrito ao administrador):** exibe assinatura, faturas e pagamentos e oferece quatro ações, todas com **motivo obrigatório** gravado junto ao registro alterado:
   - **baixa manual:** registra um pagamento `offline` com a nota e quita a fatura, mesmo se incobrável;
   - **anular:** cancela a fatura gravando o motivo em `Invoice.status_note`;
