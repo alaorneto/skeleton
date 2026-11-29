@@ -67,3 +67,44 @@ def test_records_is_imported_only_above_the_kernel():
                 if any(name.startswith("skeleton.records") for name in names):
                     offenders.append(path.relative_to(root).as_posix())
     assert offenders == []
+
+
+HISTORICAL = {
+    "skeleton.web.services",
+    "skeleton.web.references",
+    "skeleton.api.serializers",
+    "skeleton.billing.money",
+    "skeleton.web.timeline",
+    "skeleton.api.health",
+}
+# Only the shims themselves and the tests that prove the re-exports may name a historical path.
+ALLOWED = {
+    "tests/unit/test_record_gateway_paths.py",
+    "tests/unit/test_money.py",
+    "tests/unit/test_table_spec.py",
+}
+
+
+def test_the_core_and_its_tests_import_only_current_paths():
+    """#928: nothing inside the repository depends on a historical path; they stay for derived code."""
+    import ast
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    shims = {name.replace(".", "/") + ".py" for name in HISTORICAL}
+    offenders = []
+    for base in ("skeleton", "tests", "examples", "tools"):
+        for path in (root / base).rglob("*.py"):
+            relative = path.relative_to(root).as_posix()
+            if relative in shims or relative in ALLOWED or "/migrations/" in relative:
+                continue
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.ImportFrom) and node.module:
+                    names = {node.module, *(f"{node.module}.{alias.name}" for alias in node.names)}
+                elif isinstance(node, ast.Import):
+                    names = {alias.name for alias in node.names}
+                else:
+                    continue
+                if names & HISTORICAL:
+                    offenders.append(relative)
+    assert sorted(set(offenders)) == []

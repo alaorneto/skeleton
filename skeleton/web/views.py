@@ -916,7 +916,7 @@ def record_detail(request, organization_id, table_key, sysid):
     ]
     from skeleton.comments.views import panel_context as comments_panel
     from skeleton.files.views import panel_context
-    from skeleton.web.timeline import timeline_for
+    from skeleton.records.timeline import timeline_for
 
     timeline = timeline_for(request.user, spec, item)
     return render(

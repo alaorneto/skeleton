@@ -99,7 +99,7 @@ def create_organization(*, owner, slug, name, settings=None, storage_location="d
         with system_context(reason="organization:bootstrap", organization_id=organization.pk, using=using):
             roles = {}
             for code, builtin in BUILTIN_ROLES.items():
-                roles[code] = Role(organization=organization, code=code, name=builtin.name, is_builtin=True)
+                roles[code] = Role(organization=organization, code=code, name=str(builtin.name), is_builtin=True)
                 roles[code].save(using=using)
             provision_membership(organization=organization, user=owner, role=roles["organization_admin"])
         reconcile_builtin_roles(organization_id=organization.pk, using=using)

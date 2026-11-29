@@ -42,7 +42,7 @@ def _set_ui(monkeypatch, ui):
 @pytest.mark.needs_example_app
 def test_detail_list_and_form_of_a_markdown_field(records, monkeypatch, subtests):
     from examples.notes.models import Note
-    from skeleton.web.services import create_record
+    from skeleton.records.services import create_record
 
     spec = get_spec(Note._meta.label_lower)
     with actor_tenant(records.alice, records.a):

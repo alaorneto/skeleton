@@ -15,6 +15,7 @@ Take a backup first: the rewrite cannot be undone.
 from __future__ import annotations
 
 import os
+from typing import Any
 
 from django.core.management.base import BaseCommand, CommandError
 
@@ -35,11 +36,11 @@ def _redaction(column: str) -> str:
 class Command(BaseCommand):
     help = "Redact personal_fields in audit events written before their declaration (owner only)."
 
-    def add_arguments(self, parser):
+    def add_arguments(self, parser: Any) -> None:
         parser.add_argument("--database-url", default=None, help="Owner URL; defaults to MIGRATION_DATABASE_URL.")
         parser.add_argument("--confirm", action="store_true", help="Required: the rewrite cannot be undone.")
 
-    def handle(self, *args, database_url=None, confirm=False, **options):
+    def handle(self, *args: Any, database_url: str | None = None, confirm: bool = False, **options: Any) -> None:
         import psycopg
         from psycopg import sql
 

@@ -28,7 +28,7 @@ from .primitives import (
 )
 from .release import VerifiedRelease, validate_release
 from .signing import _private_key, _trusted_key, _verify
-from .zipio import _read_member
+from .zipio import read_member
 
 CATALOG_ENTRY_FIELDS = (
     "component_id",
@@ -181,7 +181,7 @@ def catalog_entry(package, *, artifact, channel="stable", notes=""):
     if fresh.digest != package.digest or fresh.manifest != package.manifest:
         _fail("Catalog artifact changed after verification.")
     with zipfile.ZipFile(io.BytesIO(fresh._snapshot)) as archive:
-        signature = _read_member(archive, archive.getinfo("manifest.sig"), limits.MAX_METADATA_BYTES).decode("ascii")
+        signature = read_member(archive, archive.getinfo("manifest.sig"), limits.MAX_METADATA_BYTES).decode("ascii")
     m = fresh.manifest
     return {
         "component_id": m.get("app_id", m.get("component_id")),
@@ -213,7 +213,7 @@ def release_catalog_entry(release, *, artifact, channel="stable", notes=""):
     if fresh.digest != release.digest or fresh.manifest != release.manifest:
         _fail("Catalog artifact changed after verification.")
     with zipfile.ZipFile(io.BytesIO(fresh._snapshot)) as archive:
-        signature = _read_member(archive, archive.getinfo("manifest.sig"), limits.MAX_METADATA_BYTES).decode("ascii")
+        signature = read_member(archive, archive.getinfo("manifest.sig"), limits.MAX_METADATA_BYTES).decode("ascii")
     m, core = fresh.manifest, fresh.core_manifest
     return {
         "component_id": "django-skeleton",

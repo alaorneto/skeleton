@@ -9,6 +9,8 @@ from types import MappingProxyType
 
 from django.utils.translation import gettext_lazy
 
+from skeleton.common.exceptions import ServiceRefusal
+
 
 class ServiceError(Exception):
     """Base of every error a service method may raise to its consumer."""
@@ -29,7 +31,7 @@ class NotFound(ServiceError):
     default_detail = gettext_lazy("Não encontrado.")
 
 
-class Forbidden(ServiceError):
+class Forbidden(ServiceError, ServiceRefusal):
     """The actor may read the target but not perform the action, or diverges from the context."""
 
     default_code = "forbidden"
@@ -61,7 +63,7 @@ class Conflict(ServiceError):
         super().__init__(detail, code=code)
 
 
-class Unavailable(ServiceError):
+class Unavailable(ServiceError, ServiceRefusal):
     """The provider application is disabled, unavailable or not installed in the organization."""
 
     default_code = "unavailable"

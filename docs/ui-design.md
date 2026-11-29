@@ -342,7 +342,7 @@ A página de detalhe exibe uma **linha do tempo** unificada com eventos de audit
 - **Auditoria:** consultada via `AuditService.history`, exigindo administração da organização ou `TablePermission audit` somada à leitura do registro; exibe apenas os nomes das colunas alteradas.
 - **Anexos:** respeitam a autorização do registro alvo.
 
-Novas fontes podem ser conectadas via `skeleton.web.timeline.register_timeline_source`, devolvendo apenas dados que o ator já teria permissão para ver isoladamente.
+Novas fontes podem ser conectadas via `skeleton.records.timeline.register_timeline_source`, devolvendo apenas dados que o ator já teria permissão para ver isoladamente.
 
 ### Título e marca no endereço da organização
 

@@ -2,7 +2,7 @@
 
 from django.urls import include, path
 
-from skeleton.api.health import probe_response
+from skeleton.common.health import probe_response
 
 from . import views
 

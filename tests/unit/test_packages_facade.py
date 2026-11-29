@@ -51,16 +51,23 @@ SHARED_NAMES = (
     "MAX_METADATA_BYTES",
     "MAX_EXPANSION_RATIO",
     "MAX_SERVICE_CLASSES",
-    # Private names used outside the package (app_scaffold, dependencies, distribution, tests).
-    "_identifier",
-    "_stable_id",
+    # Names used outside the package by their public spelling (#928); the private one stays an alias.
+    "marker_active",
+    "resolve_target_environment",
+    "validate_archive",
+    "protected_snapshot",
+    "zip_members",
+    "read_member",
     "_marker_active",
     "_target_environment",
-    "_catalog",
     "_validate_archive",
     "_protected_snapshot",
     "_zip_members",
     "_read_member",
+    # Private names used outside the package (app_scaffold, tests).
+    "_identifier",
+    "_stable_id",
+    "_catalog",
 )
 
 
@@ -83,3 +90,16 @@ def test_packaging_modules_do_not_import_django():
         "assert 'django' not in sys.modules"
     )
     subprocess.run([sys.executable, "-c", code], check=True, capture_output=True, text=True)
+
+
+def test_the_private_spellings_are_the_same_objects():
+    public = {"_target_environment": "resolve_target_environment"}
+    for name in (
+        "_marker_active",
+        "_target_environment",
+        "_validate_archive",
+        "_protected_snapshot",
+        "_zip_members",
+        "_read_member",
+    ):
+        assert getattr(packages, name) is getattr(packages, public.get(name, name[1:]))

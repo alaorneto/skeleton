@@ -109,7 +109,7 @@ def test_every_core_route_is_documented_with_unique_operation_ids(document):
 
 
 def test_no_component_or_path_names_a_sensitive_field(document):
-    from skeleton.api.serializers import DEDICATED
+    from skeleton.access.resources import DEDICATED
     from skeleton.system.registry import all_specs, get_spec
 
     schemas = document["components"]["schemas"]

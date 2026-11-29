@@ -257,7 +257,7 @@ ATTACHMENT_FIELDS = (
 
 def attachment_schema() -> dict[str, Any]:
     """OpenAPI schema of :func:`attachment_data` (#178), typed by ``_meta``."""
-    from skeleton.api.openapi import model_fields
+    from skeleton.common.schema import model_fields
 
     from .models import Attachment
 

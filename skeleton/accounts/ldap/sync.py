@@ -125,7 +125,15 @@ def sync_provider(
     return report
 
 
-def _provision(organization, row, staying, report, admit_member, admission_model, join_request_model) -> None:
+def _provision(
+    organization: Any,
+    row: Any,
+    staying: Any,
+    report: Any,
+    admit_member: Any,
+    admission_model: Any,
+    join_request_model: Any,
+) -> None:
     from django.contrib.auth import get_user_model
     from django.core.exceptions import ValidationError
 

@@ -99,7 +99,7 @@ class WorkingCursor:
 
 
 def test_readiness_degrades_without_the_cache_and_fails_without_the_database(monkeypatch):
-    from skeleton.api import health
+    from skeleton.common import health
 
     request = RequestFactory().get("/health/ready/")
     monkeypatch.setattr(health, "cache", BrokenCache())

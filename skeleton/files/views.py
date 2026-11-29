@@ -160,7 +160,7 @@ def download(request, organization_id, table_key, sysid, attachment_id):
     """Authorize on every request; the bytes stream only after the transaction (DetachedFileResponse)."""
     from django.http import Http404
 
-    from skeleton.common.responses import DetachedFileResponse
+    from skeleton.files.responses import DetachedFileResponse
 
     from .models import Attachment
 
@@ -178,7 +178,7 @@ def download(request, organization_id, table_key, sysid, attachment_id):
 @require_safe
 def portal_download(request, organization_id, attachment_id):
     """An attachment for an external person (#534): the table's external reader decides, on every request."""
-    from skeleton.common.responses import DetachedFileResponse
+    from skeleton.files.responses import DetachedFileResponse
 
     attachment = services.external_attachment(attachment_id, user=request.user)
     return DetachedFileResponse(

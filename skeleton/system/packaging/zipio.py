@@ -13,7 +13,7 @@ from .primitives import _path
 READ_CHUNK_BYTES = 65536
 
 
-def _zip_members(archive, maximum=None):
+def zip_members(archive, maximum=None):
     members = archive.infolist()
     if len(members) > (limits.MAX_MEMBERS if maximum is None else maximum):  # Read at call time.
         _fail("Archive contains too many members.")
@@ -99,13 +99,13 @@ def read_bounded(archive, info, limit, *, max_expansion_ratio=None):
     return bytes(out)
 
 
-def _read_member(archive, info, maximum=None, *, max_expansion_ratio=None):
+def read_member(archive, info, maximum=None, *, max_expansion_ratio=None):
     """One member, streamed once within its real byte and expansion limits (#255, #891)."""
     maximum = limits.MAX_FILE_BYTES if maximum is None else maximum  # Read at call time.
     return read_bounded(archive, info, maximum, max_expansion_ratio=max_expansion_ratio)
 
 
-def _protected_snapshot(path, maximum=None):
+def protected_snapshot(path, maximum=None):
     """Read once from a regular no-follow descriptor into immutable bytes."""
     maximum = limits.MAX_ARCHIVE_BYTES if maximum is None else maximum
     if not hasattr(os, "O_NOFOLLOW"):
@@ -132,3 +132,9 @@ def _protected_snapshot(path, maximum=None):
             return data
     except OSError as exc:
         raise PackageError("Package file is unavailable.") from exc
+
+
+# Historical private spellings (#928): same objects, kept for existing imports.
+_zip_members = zip_members
+_read_member = read_member
+_protected_snapshot = protected_snapshot
