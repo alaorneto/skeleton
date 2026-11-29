@@ -1,0 +1,283 @@
+"""Applications of the instance: list, detail, availability, grants, limits, documentation and screens (#929)."""
+
+from pathlib import Path
+
+from django.contrib import messages
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.http import Http404
+from django.shortcuts import redirect, render
+from django.utils.translation import gettext
+from django.views.decorators.http import require_http_methods, require_safe
+
+from skeleton.accounts.reauthentication import recent_authentication_required
+from skeleton.common.exceptions import ConcurrentUpdate
+from skeleton.web.views import form_error
+
+from .forms import (
+    AppAvailabilityForm,
+    AppGrantForm,
+    AppLimitsForm,
+    AppRevokeForm,
+)
+from .guards import platform_page
+
+# --------------------------------------------------------------------------- applications
+
+
+def _manifest(app_label):
+    from skeleton.system.administration import application_manifest
+
+    return application_manifest(app_label)
+
+
+def _app_manifest(app_label):
+    """An app with a gate of its own; a first-party library has no availability page (#792)."""
+    manifest = _manifest(app_label)
+    if manifest.library:
+        raise Http404
+    return manifest
+
+
+@platform_page
+@require_safe
+def app_list(request):
+    from skeleton.system.administration import application_identity
+    from skeleton.system.app_registry import all_apps, dependent_app_labels
+
+    def card(manifest):
+        # One card for apps and libraries (#807): kind, version, origin and dependencies; a
+        # first-party library (#792) also lists the apps that use it.
+        return {
+            **application_identity(manifest),
+            "library": manifest.library,
+            "requires": _app_labels(manifest.dependencies),
+            "used_by": _app_labels(dependent_app_labels(manifest.app_label)) if manifest.library else [],
+        }
+
+    manifests = sorted(all_apps(), key=lambda manifest: manifest.label)
+    applications = [card(manifest) for manifest in manifests if not manifest.library]
+    libraries = [card(manifest) for manifest in manifests if manifest.library]
+    return render(
+        request,
+        "skeleton/web/platform/apps.html",
+        {"platform_section": "apps", "applications": applications, "libraries": libraries},
+    )
+
+
+@platform_page
+@require_safe
+def app_detail(request, app_label):
+    from skeleton.appearance.app_themes import themes_of_app
+    from skeleton.system.administration import application_identity, screen_sections
+    from skeleton.system.app_registry import dependent_app_labels
+    from skeleton.system.availability import availability_summary
+
+    manifest = _manifest(app_label)
+    return render(
+        request,
+        "skeleton/web/platform/app.html",
+        {
+            "platform_section": "apps",
+            "instance_themes": themes_of_app(manifest),
+            "application": application_identity(manifest),
+            # A library has no availability: it follows the apps that use it (#792).
+            "availability": None if manifest.library else availability_summary(manifest.app_label, user=request.user),
+            "library": manifest.library,
+            "used_by": _app_labels(dependent_app_labels(manifest.app_label)) if manifest.library else [],
+            "has_documentation": bool(manifest.documentation_root),
+            "sections": screen_sections(manifest, user=request.user, scope="platform"),
+            "tenant_screens": sorted(
+                (screen for screen in manifest.administration.screens if screen.scope == "organization"),
+                key=lambda item: (item.order, item.id),
+            ),
+        },
+    )
+
+
+def _app_labels(labels):
+    from skeleton.system.app_registry import all_apps
+
+    names = {manifest.app_label: manifest.label for manifest in all_apps()}
+    return [{"app_label": label, "label": names.get(label, label)} for label in labels]
+
+
+def _availability_page(
+    request, manifest, *, mode_form=None, grant_form=None, revoke_error=None, limits_form=None, status=200
+):
+    """Availability of one app (#23): global rows only; no organization's activation is read here."""
+    from skeleton.system.administration import application_identity
+    from skeleton.system.availability import availability_summary
+    from skeleton.system.limits import MEMBERS, base_for
+
+    summary = availability_summary(manifest.app_label, user=request.user)
+    return render(
+        request,
+        "skeleton/web/platform/app_availability.html",
+        {
+            "platform_section": "apps",
+            "application": application_identity(manifest),
+            "availability": summary,
+            "requires": _app_labels(summary.requires),
+            "required_by": _app_labels(summary.required_by),
+            "mode_form": mode_form
+            or AppAvailabilityForm(initial={"mode": summary.mode or "selected", "expected_revision": summary.revision}),
+            "grant_form": grant_form or AppGrantForm(granted_ids=summary.granted_ids),
+            "revoke_error": revoke_error,
+            "limits_form": limits_form or AppLimitsForm.for_limits(summary.limits, revision=summary.revision),
+            # Without an instance default, what the app adds becomes the whole member limit (#696).
+            "limits_without_base": bool(summary.limits.get(MEMBERS)) and base_for(MEMBERS) is None,
+        },
+        status=status,
+    )
+
+
+@platform_page
+@require_http_methods(["GET", "POST"])
+@recent_authentication_required(allow_get=True)
+@transaction.atomic
+def app_availability(request, app_label):
+    """Show the gate; POST changes the mode with CAS on the availability row."""
+    from skeleton.system.availability import set_app_availability
+
+    manifest = _app_manifest(app_label)
+    if request.method != "POST":
+        return _availability_page(request, manifest)
+    form = AppAvailabilityForm(request.POST)
+    if not form.is_valid():
+        return _availability_page(request, manifest, mode_form=form, status=400)
+    try:
+        with transaction.atomic():
+            set_app_availability(
+                manifest.app_label,
+                user=request.user,
+                mode=form.cleaned_data["mode"],
+                revision=form.cleaned_data["expected_revision"],
+            )
+    except (ValidationError, ConcurrentUpdate) as exc:
+        status = form_error(form, exc)
+        return _availability_page(request, manifest, mode_form=form, status=status)
+    messages.success(request, "Disponibilidade atualizada.")
+    return redirect("platform:app-availability", app_label=manifest.app_label)
+
+
+@platform_page
+@require_http_methods(["POST"])
+@recent_authentication_required
+@transaction.atomic
+def app_grant(request, app_label):
+    """Admit one organization to the app; it still decides activation itself."""
+    from skeleton.system.availability import availability_summary, grant_app
+
+    manifest = _app_manifest(app_label)
+    granted = availability_summary(manifest.app_label, user=request.user).granted_ids
+    form = AppGrantForm(request.POST, granted_ids=granted)
+    if not form.is_valid():
+        return _availability_page(request, manifest, grant_form=form, status=400)
+    organization = form.cleaned_data["organization"]
+    try:
+        with transaction.atomic():
+            grant_app(manifest.app_label, user=request.user, organization_id=organization.pk)
+    except (ValidationError, ConcurrentUpdate) as exc:
+        status = form_error(form, exc)
+        return _availability_page(request, manifest, grant_form=form, status=status)
+    messages.success(request, f"{organization.name} pode usar {manifest.label}.")
+    return redirect("platform:app-availability", app_label=manifest.app_label)
+
+
+@platform_page
+@require_http_methods(["POST"])
+@recent_authentication_required
+@transaction.atomic
+def app_revoke(request, app_label):
+    """Close the gate for one organization; its activation and configuration are kept (#21)."""
+    from skeleton.system.availability import revoke_app
+
+    manifest = _app_manifest(app_label)
+    form = AppRevokeForm(request.POST)
+    if not form.is_valid():
+        return _availability_page(request, manifest, revoke_error="Pedido de revogação inválido.", status=400)
+    try:
+        with transaction.atomic():
+            revoke_app(
+                manifest.app_label,
+                user=request.user,
+                organization_id=form.cleaned_data["organization"],
+                expected_revision=form.cleaned_data["expected_revision"],
+            )
+    except ConcurrentUpdate:
+        detail = "A concessão mudou desde que a página foi aberta. Revise antes de revogar."
+        return _availability_page(request, manifest, revoke_error=detail, status=409)
+    except ValidationError as exc:
+        return _availability_page(request, manifest, revoke_error=" ".join(exc.messages), status=400)
+    messages.success(request, "Concessão revogada. A escolha de ativação da organização foi preservada.")
+    return redirect("platform:app-availability", app_label=manifest.app_label)
+
+
+@platform_page
+@require_http_methods(["POST"])
+@recent_authentication_required
+@transaction.atomic
+def app_limits(request, app_label):
+    """What the app adds to each organization limit where it is effective (#696), with CAS."""
+    from skeleton.system.availability import set_app_limits
+
+    manifest = _app_manifest(app_label)
+    form = AppLimitsForm(request.POST)
+    if not form.is_valid():
+        return _availability_page(request, manifest, limits_form=form, status=400)
+    try:
+        with transaction.atomic():
+            set_app_limits(
+                manifest.app_label,
+                user=request.user,
+                limits=form.limits(),
+                revision=form.cleaned_data["expected_revision"],
+            )
+    except (ValidationError, ConcurrentUpdate) as exc:
+        status = form_error(form, exc)
+        return _availability_page(request, manifest, limits_form=form, status=status)
+    messages.success(request, gettext("Acréscimos de limite atualizados."))
+    return redirect("platform:app-availability", app_label=manifest.app_label)
+
+
+@platform_page
+@require_safe
+def app_documentation(request, app_label):
+    from skeleton.system.administration import application_identity
+
+    manifest = _manifest(app_label)
+    if not manifest.documentation_root:
+        raise Http404
+    root = Path(manifest.documentation_root).resolve()
+    documents = []
+    for filename in ("spec.md", "adr.md", "service-api.md"):
+        source = root / filename
+        if filename == "service-api.md" and not source.is_file():
+            continue  # Historical apps predate it; check E012 reports it for apps that declare a service API.
+        if not source.resolve().is_relative_to(root) or not source.is_file():
+            raise Http404
+        documents.append({"name": filename, "text": source.read_text(encoding="utf-8")})
+    return render(
+        request,
+        "skeleton/web/platform/app_documentation.html",
+        {"platform_section": "apps", "application": application_identity(manifest), "documents": documents},
+    )
+
+
+@platform_page
+def app_screen(request, app_label, screen_id):
+    from skeleton.system.administration import resolve_application_screen
+    from skeleton.system.presentation import get_admin_handler
+
+    manifest, screen = resolve_application_screen(app_label, screen_id, user=request.user, scope="platform")
+    if screen.kind != "custom":
+        raise Http404
+    try:
+        handler = get_admin_handler(manifest.app_label, screen.handler_id)
+    except KeyError:
+        raise Http404 from None
+    if screen.sensitive:
+        # A sensitive screen needs a recent authentication on every method, GET included (#311).
+        return recent_authentication_required(handler)(request)
+    return handler(request)
