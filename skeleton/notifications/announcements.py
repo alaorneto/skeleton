@@ -35,12 +35,6 @@ def _require_platform(actor: Any) -> None:
         raise PermissionDenied("Platform administration required.")
 
 
-def _authorize(user: Any, notification: Any) -> bool:
-    from skeleton.access.policies import is_organization_admin
-
-    return notification.payload.get("audience") != "admins" or is_organization_admin(user)
-
-
 def register_announcement_type() -> None:
     from .registry import NotificationField, NotificationType, register_notification_type
 
@@ -61,7 +55,6 @@ def register_announcement_type() -> None:
             description=gettext_lazy("Comunicado escrito pelo administrador da plataforma"),
             title="{title}",
             body="{body}",
-            authorize=_authorize,
         )
     )
 
@@ -251,9 +244,19 @@ def announce(*, announcement: str) -> None:
     record = PlatformAnnouncement.objects.filter(pk=announcement, state=PlatformAnnouncement.State.SENT).first()
     if record is None:
         return
+    recipients = Recipients(organization=True)
+    if record.audience == "admins":
+        # The built-in administrator role, resolved by the fan-out in one query (#902), never
+        # one administrator check per member.
+        from skeleton.access.models import Role
+
+        role = Role.objects.filter(code="organization_admin", is_builtin=True).values_list("sysid", flat=True).first()
+        if role is None:
+            return
+        recipients = Recipients(roles=(role,))
     notify(
         TYPE,
-        recipients=Recipients(organization=True),
+        recipients=recipients,
         payload={
             "announcement": str(record.pk),
             "title": record.title,

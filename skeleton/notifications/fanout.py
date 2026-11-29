@@ -3,6 +3,11 @@
 Recipients are a snapshot of that moment: someone removed from a group before
 the fan-out receives nothing, and later group changes never rewrite history.
 Each person must be able to read the target when the row is created.
+
+Batches walk the audience by a ``user_id`` cursor (#902), never by ``OFFSET``: a membership
+change between two batches neither skips nor repeats anyone who stays in the audience, and each
+batch reads only its own slice. A person gets at most one row per notification (unique
+constraint): a re-run of a batch finds the rows already there and creates nothing.
 """
 
 from __future__ import annotations
@@ -24,30 +29,29 @@ def _external(notification) -> bool:
         return False
 
 
-def resolve_external_people(notification) -> list[UUID]:
-    """The named external people whose access is still active (#535), minus the actor."""
+def _external_people(notification):
+    """The named external people whose access is still active (#535): a ``user_id`` queryset."""
     from skeleton.tenancy.models import ExternalAccess
 
-    people = set(
-        ExternalAccess.objects.filter(
-            user_id__in=notification.recipients.get("users", []),
-            is_active=True,
-            user__is_active=True,
-            user__deleted_at__isnull=True,
-            user__account_type="human",
-        ).values_list("user_id", flat=True)
+    return ExternalAccess.objects.filter(
+        user_id__in=notification.recipients.get("users", []),
+        is_active=True,
+        user__is_active=True,
+        user__deleted_at__isnull=True,
+        user__account_type="human",
     )
-    people.discard(notification.actor_id)
-    return sorted(people, key=str)
 
 
-def resolve_people(notification) -> list[UUID]:
-    """Active members named directly or through groups, roles or the whole organization, minus the actor."""
+def resolve_external_people(notification) -> list[UUID]:
+    """The named external people whose access is still active (#535), minus the actor."""
+    return _page(_external_people(notification), notification)
+
+
+def _member_people(notification):
+    """Active members named directly or through groups, roles or the whole organization."""
     from skeleton.access.models import GroupMember, GroupRole, MemberRole
     from skeleton.tenancy.models import Membership
 
-    if _external(notification):
-        return resolve_external_people(notification)
     spec = notification.recipients
     # People only: a service account (#44) has no inbox.
     active = Membership.objects.filter(
@@ -74,9 +78,28 @@ def resolve_people(notification) -> list[UUID]:
             | Q(pk__in=direct_roles)
             | Q(pk__in=via_role_groups)
         )
-    people = set(memberships.values_list("user_id", flat=True))
-    people.discard(notification.actor_id)
-    return sorted(people, key=str)
+    return memberships
+
+
+def _page(rows, notification, *, after: UUID | None = None, limit: int | None = None) -> list[UUID]:
+    if notification.actor_id is not None:
+        rows = rows.exclude(user_id=notification.actor_id)
+    if after is not None:
+        rows = rows.filter(user_id__gt=after)
+    # PostgreSQL orders uuid by its bytes, the same order as the lowercase text form.
+    ids = rows.order_by("user_id").values_list("user_id", flat=True).distinct()
+    return list(ids if limit is None else ids[:limit])
+
+
+def resolve_page(notification, *, after: UUID | None = None, limit: int | None = None) -> list[UUID]:
+    """The audience in ``user_id`` order, after the cursor ``after``, at most ``limit`` people (#902)."""
+    rows = _external_people(notification) if _external(notification) else _member_people(notification)
+    return _page(rows, notification, after=after, limit=limit)
+
+
+def resolve_people(notification) -> list[UUID]:
+    """The whole audience, minus the actor, in ``user_id`` order."""
+    return resolve_page(notification)
 
 
 def _target(notification):
@@ -184,8 +207,13 @@ def rendered_texts(notification, people: list[UUID]) -> dict:
     )
 
 
-def fan_out(*, notification_id: str, offset: int) -> int:
-    """Job handler (system context of the organization): one batch of at most BATCH_SIZE people."""
+def fan_out(*, notification_id: str, cursor: str = "", offset: int = 0) -> int:
+    """Job handler (system context of the organization): one batch of at most BATCH_SIZE people.
+
+    ``cursor`` is the last ``user_id`` of the previous batch (empty for the first). ``offset`` is
+    the payload of jobs queued before #902: it restarts from the beginning, which is safe because
+    existing rows and deliveries are never created again.
+    """
     from skeleton.jobs.services import enqueue
 
     from .models import Notification, NotificationRecipient
@@ -199,8 +227,9 @@ def fan_out(*, notification_id: str, offset: int) -> int:
         notification.fanned_out_at = timezone.now()
         notification.save(update_fields={"fanned_out_at"})
         return 0
-    people = resolve_people(notification)
-    authorized = _authorized(people[offset : offset + BATCH_SIZE], _target(notification))
+    page = resolve_page(notification, after=UUID(cursor) if cursor else None, limit=BATCH_SIZE + 1)
+    people, more = page[:BATCH_SIZE], len(page) > BATCH_SIZE
+    authorized = _authorized(people, _target(notification))
     authorized = _type_authorized(notification, authorized)
     if _external(notification):
         # External people (#535): no inbox row anywhere, only the email with the portal link.
@@ -213,7 +242,10 @@ def fan_out(*, notification_id: str, offset: int) -> int:
         grouped = dict(
             NotificationRecipient.objects.filter(
                 user_id__in=batch, group_key=notification.group_key, read_at__isnull=True, archived_at__isnull=True
-            ).values_list("user_id", "pk")
+            )
+            # A row this notification already joined (re-run of the batch) is not counted again.
+            .exclude(notification=notification)
+            .values_list("user_id", "pk")
         )
     # One UPDATE per distinct text (language and time zone), never one per person.
     by_text: dict = {}
@@ -223,6 +255,12 @@ def fan_out(*, notification_id: str, offset: int) -> int:
         NotificationRecipient.objects.filter(pk__in=row_ids).update(
             count=F("count") + 1, notification=notification, **_display(notification), **_text(rendered)
         )
+    # Rows a previous run of this batch already created (#902): the unique constraint backs this up.
+    existing = set(
+        NotificationRecipient.objects.filter(notification=notification, user_id__in=batch).values_list(
+            "user_id", flat=True
+        )
+    )
     NotificationRecipient.objects.bulk_create(
         [
             NotificationRecipient(
@@ -234,16 +272,16 @@ def fan_out(*, notification_id: str, offset: int) -> int:
                 **_text(texts.get(user)),
             )
             for user in batch
-            if user not in grouped
+            if user not in grouped and user not in existing
         ]
     )
     _schedule_channels(notification, channels)
-    following = offset + BATCH_SIZE
-    if following < len(people):
+    if more:
+        following = str(people[-1])
         enqueue(
             "notifications.fanout",
             organization_id=notification.organization_id,
-            payload={"notification_id": str(notification.pk), "offset": following},
+            payload={"notification_id": str(notification.pk), "cursor": following},
             idempotency_key=f"notification:{notification.pk}:{following}",
         )
     else:

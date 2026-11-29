@@ -172,3 +172,49 @@ def test_existing_deliveries_are_not_recreated_on_rerun(scenario):
             is None
         )
         assert NotificationDelivery.objects.filter(dedupe_key="email:x:y").count() == 1
+
+
+def test_a_membership_change_between_batches_skips_and_repeats_nobody(scenario, monkeypatch):
+    """#902: the cursor walks user ids; an OFFSET would skip a person after an earlier one leaves."""
+    from skeleton.tenancy.models import Membership
+
+    monkeypatch.setattr(fanout, "BATCH_SIZE", 2)
+    people = sorted(_members(scenario, 5, start=200), key=lambda user: str(user.pk))
+    original = fanout._schedule_channels
+    calls = []
+
+    def leave_after_the_first_batch(notification, channels):
+        original(notification, channels)
+        if not calls:
+            # The first person of the first batch leaves the organization before the second batch.
+            membership = Membership.objects.get(user_id=people[0].pk)
+            membership.is_active = False
+            membership.save(update_fields={"is_active"})
+        calls.append(notification.pk)
+
+    monkeypatch.setattr(fanout, "_schedule_channels", leave_after_the_first_batch)
+    send(scenario, "system.notice", Recipients(users=tuple(user.pk for user in people)))
+    run_pending_jobs()
+    assert sorted(user for user, _ in rows(scenario)) == sorted(user.pk for user in people)
+    assert all(count == 1 for _, count in rows(scenario))
+
+
+def test_a_rerun_batch_creates_no_second_row(scenario):
+    from django.db import IntegrityError, transaction
+
+    notification = send(scenario, "system.notice", Recipients(users=(scenario.member.pk,)))
+    run_pending_jobs()
+    with system_context(reason="test:fanout-rerun-batch", organization_id=scenario.a.pk):
+        type(notification).objects.filter(pk=notification.pk).update(fanned_out_at=None)
+        assert fanout.fan_out(notification_id=str(notification.pk), cursor="") == 1
+        # Legacy payload of jobs queued before #902: restarts and still creates nothing.
+        type(notification).objects.filter(pk=notification.pk).update(fanned_out_at=None)
+        fanout.fan_out(notification_id=str(notification.pk), offset=500)
+        assert NotificationRecipient.objects.filter(notification_id=notification.pk).count() == 1
+        row = NotificationRecipient.objects.get(notification_id=notification.pk)
+        duplicate = NotificationRecipient(
+            organization_id=scenario.a.pk, notification_id=notification.pk, user_id=row.user_id
+        )
+        with pytest.raises(IntegrityError), transaction.atomic():
+            duplicate.save()
+    assert rows(scenario) == [(scenario.member.pk, 1)]

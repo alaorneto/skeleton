@@ -174,7 +174,7 @@ def notify(
     enqueue(
         FANOUT_JOB,
         organization_id=context.organization_id,
-        payload={"notification_id": str(notification.pk), "offset": 0},
+        payload={"notification_id": str(notification.pk), "cursor": ""},
         idempotency_key=f"notification:{notification.pk}:0",
     )
     return notification
