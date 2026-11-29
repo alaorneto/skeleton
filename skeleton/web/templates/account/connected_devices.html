@@ -8,7 +8,7 @@
   <td class="col-date">{{ device.connected_at|moment }}</td>
   <td class="col-date">{{ device.last_used_at|moment }}</td>
   <td>{% if device.usable %}{{ "active"|status_badge }}{% else %}{{ "inactive"|status_badge:_("Inválido") }}{% endif %}</td>
-  <td class="col-actions"><form method="post" action="{{ device.revoke_url }}" class="row-actions">{% csrf_token %}<button type="submit" class="btn btn-danger-outline btn-sm">{% include "skeleton/web/components/icon.html" with name="trash" %}{% translate "Revogar" %}</button></form></td>
+  <td class="col-actions"><div class="row-actions"><a class="btn btn-danger-outline btn-sm" href="{{ device.revoke_url }}">{% include "skeleton/web/components/icon.html" with name="trash" %}{% translate "Desconectar" %}<span class="sr-only"> {{ device.client_name }}</span></a></div></td>
 </tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhum dispositivo conectado.") icon="connected_devices"|concept_icon %}{% endfor %}
 </tbody></table></div>
 {% endblock %}

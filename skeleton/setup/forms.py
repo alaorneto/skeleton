@@ -1,4 +1,9 @@
-"""Setup forms; credentials use password inputs that never render their value back."""
+"""Setup forms; credentials use password inputs that never render their value back.
+
+Each form groups its fields in ``sections`` (legend and grid widths, docs/ui-design.md,
+"Formulários"); ``setup_groups`` adds what the setup pages need on top: the "Avançado" group of
+the full URL and the condition of a group that only applies to one choice (``show_when``).
+"""
 
 import re
 
@@ -6,9 +11,38 @@ from django import forms
 from django.contrib.auth.password_validation import validate_password
 from django.utils.translation import gettext, gettext_lazy
 
+from skeleton.web.form_widgets import ChoiceCards, SearchSelect, SecretInput, show_when
+
+
+class SetupSections:
+    """``setup_groups``: the groups of ``sections`` with ``advanced``, ``open`` and ``show_when``."""
+
+    advanced_fields: tuple[str, ...] = ()
+
+    def setup_groups(self):
+        from skeleton.web.form_layout import form_layout
+
+        groups = form_layout(self)
+        for group in groups:
+            names = [item["bound"].name for item in group["fields"]]
+            group["advanced"] = all(name in self.advanced_fields for name in names)
+            group["open"] = any(item["bound"].errors for item in group["fields"])
+            rules = {item["bound"].field.widget.attrs.get("data-show-when") for item in group["fields"]}
+            # A group whose every field applies to the same choice hides as a whole (legend included).
+            group["show_when"] = rules.pop() if len(rules) == 1 and None not in rules else ""
+            group["files_section"] = (
+                group["show_when"].split("=", 1)[1] if group["show_when"].startswith("files_backend=") else ""
+            )
+        return groups
+
 
 class TokenForm(forms.Form):
-    token = forms.CharField(label=gettext_lazy("Token de primeiro acesso"), max_length=200, strip=True)
+    token = forms.CharField(
+        label=gettext_lazy("Token de primeiro acesso"),
+        max_length=200,
+        strip=True,
+        widget=forms.TextInput(attrs={"autocomplete": "off", "spellcheck": "false", "autocapitalize": "none"}),
+    )
 
 
 DEFAULT_TIMEZONE = "America/Sao_Paulo"
@@ -35,34 +69,43 @@ def is_origin(value: str) -> bool:
     )
 
 
-class InstanceForm(forms.Form):
+class InstanceForm(SetupSections, forms.Form):
+    sections = (
+        (gettext_lazy("Endereços"), ("allowed_hosts", "public_url", "csrf_trusted_origins", "trust_proxy")),
+        (gettext_lazy("Datas e horas"), ("default_timezone",)),
+    )
+
     allowed_hosts = forms.CharField(
         label=gettext_lazy("Endereços (hosts) aceitos"),
         max_length=500,
+        widget=forms.TextInput(
+            attrs={"placeholder": "app.exemplo.com.br", "spellcheck": "false", "autocapitalize": "none"}
+        ),
         help_text=gettext_lazy(
-            "Obrigatório. Só o nome, sem http:// e sem porta. Separe vários com vírgula. Exemplo:"
-            " app.exemplo.com.br. Para testar nesta máquina: localhost,127.0.0.1. Pedidos para qualquer outro"
-            " endereço são recusados."
+            "Só o nome, sem http:// e sem porta. Separe vários com vírgula. Para testar nesta máquina:"
+            " localhost,127.0.0.1. Pedidos para qualquer outro endereço são recusados."
         ),
     )
     public_url = forms.CharField(
         label=gettext_lazy("Endereço público (URL)"),
         max_length=200,
         required=False,
+        widget=forms.URLInput(attrs={"placeholder": "https://app.exemplo.com.br", "spellcheck": "false"}),
         help_text=gettext_lazy(
-            "Opcional, mas recomendado. Endereço completo que as pessoas usam, com https:// e sem caminho."
-            " Exemplo: https://app.exemplo.com.br. É usado para montar os links enviados por e-mail e nas"
-            " notificações."
+            "Recomendado. O endereço completo que as pessoas usam, com https:// e sem caminho. Monta os links"
+            " enviados por e-mail e nas notificações."
         ),
     )
     csrf_trusted_origins = forms.CharField(
         label=gettext_lazy("Origens confiáveis para formulários (CSRF)"),
         max_length=500,
         required=False,
+        widget=forms.TextInput(
+            attrs={"placeholder": "https://outro.exemplo.com.br", "spellcheck": "false", "autocapitalize": "none"}
+        ),
         help_text=gettext_lazy(
-            "Opcional. Deixe em branco na maioria dos casos: se o endereço público acima foi informado, ele já é"
-            " usado. Preencha só quando outro domínio também envia formulários ao sistema: origens completas com"
-            " https://, separadas por vírgula."
+            "Deixe em branco na maioria dos casos: o endereço público acima já vale. Preencha só quando outro"
+            " domínio também envia formulários ao sistema: origens completas com https://, separadas por vírgula."
         ),
     )
     trust_proxy = forms.BooleanField(
@@ -104,6 +147,7 @@ class InstanceForm(forms.Form):
                 help_text=field.help_text,
                 choices=[(zone, zone) for zone in zones],
                 required=False,
+                widget=SearchSelect(),
             )
         # Always submitted by the page (a value is selected); a scripted POST without it gets the default.
         self.fields["default_timezone"].required = False
@@ -189,10 +233,15 @@ def keep_secret(form, name: str, kept: str | None) -> None:
         field.help_text = KEEP_SECRET
 
 
-class DatabaseForm(forms.Form):
+class DatabaseForm(SetupSections, forms.Form):
     """Runtime role of the database by separate fields; the full URL only under "Avançado" (#464)."""
 
     advanced_fields = ("database_url",)
+    sections = (
+        (gettext_lazy("Servidor"), (("db_host", 9), ("db_port", 3), "db_name")),
+        (gettext_lazy("Role de aplicação"), (("db_user", 6), ("db_password", 6))),
+        (None, ("database_url",)),
+    )
 
     db_host = forms.CharField(
         label=gettext_lazy("Servidor (host)"),
@@ -234,14 +283,14 @@ class DatabaseForm(forms.Form):
         max_length=500,
         required=False,
         strip=False,
-        widget=forms.PasswordInput(render_value=False, attrs={"autocomplete": "new-password"}),
+        widget=SecretInput(purpose="service"),
         help_text=gettext_lazy("A senha definida com \\password skeleton_runtime. Pode conter qualquer caractere."),
     )
     database_url = forms.CharField(
         label=gettext_lazy("URL completa (avançado)"),
         max_length=500,
         required=False,
-        widget=forms.PasswordInput(render_value=False),
+        widget=SecretInput(purpose="service"),
         help_text=gettext_lazy(
             "Só se precisar de parâmetros extras (por exemplo sslmode). Quando preenchida, os campos acima são"
             " ignorados. Formato: postgres://usuário:senha@host:5432/banco, com a senha em percent-encoding."
@@ -285,11 +334,15 @@ class AgentSchemaForm(forms.Form):
     """The schema step when the deployment agent migrated already (#652): nothing to type, only confirm."""
 
 
-class SchemaForm(forms.Form):
+class SchemaForm(SetupSections, forms.Form):
     """The schema owner, only user and password: host, port and database come from the runtime step."""
 
     advanced_fields = ("owner_url",)
     separate_required = ("owner_user", "owner_password")
+    sections = (
+        (gettext_lazy("Role dona do schema"), (("owner_user", 6), ("owner_password", 6))),
+        (None, ("owner_url",)),
+    )
 
     owner_user = forms.CharField(
         label=gettext_lazy("Usuário dono do schema"),
@@ -303,14 +356,14 @@ class SchemaForm(forms.Form):
         max_length=500,
         required=False,
         strip=False,
-        widget=forms.PasswordInput(render_value=False, attrs={"autocomplete": "new-password"}),
+        widget=SecretInput(purpose="service"),
         help_text=gettext_lazy("Usada só agora, para criar as tabelas. Não é gravada em lugar nenhum."),
     )
     owner_url = forms.CharField(
         label=gettext_lazy("URL completa (avançado)"),
         max_length=500,
         required=False,
-        widget=forms.PasswordInput(render_value=False),
+        widget=SecretInput(purpose="service"),
         help_text=gettext_lazy(
             "Só se precisar de parâmetros extras. Quando preenchida, os campos acima são ignorados. Precisa apontar"
             " para o mesmo banco da etapa anterior. Usada só nesta requisição; nunca é gravada."
@@ -355,24 +408,57 @@ def smtp_url(*, host: str, port: int | str, security: str, user: str = "", passw
     return f"{SECURITY_SCHEMES[security]}://{credentials}{host.strip()}:{int(port)}"
 
 
-class EmailForm(forms.Form):
-    """SMTP by separate fields; "Configurar depois" only when the target is not production (#465)."""
+class EmailForm(SetupSections, forms.Form):
+    """SMTP by separate fields; "Configurar depois" only when the target is not production (#465).
+
+    With "Configurar depois" the other fields are ignored by ``clean`` and hidden on the page
+    (``show_when``); without JavaScript they stay visible and the help of the choice says so.
+    """
 
     advanced_fields = ("email_url",)
+    smtp_fields = (
+        "smtp_host",
+        "smtp_port",
+        "smtp_security",
+        "smtp_user",
+        "smtp_password",
+        "default_from_email",
+        "test_recipient",
+        "email_url",
+    )
+    sections = (
+        (None, ("email_mode",)),
+        (
+            gettext_lazy("Servidor SMTP"),
+            (("smtp_host", 9), ("smtp_port", 3), "smtp_security", ("smtp_user", 6), ("smtp_password", 6)),
+        ),
+        (gettext_lazy("Remetente e teste"), (("default_from_email", 6), ("test_recipient", 6))),
+        (None, ("email_url",)),
+    )
 
     email_mode = forms.ChoiceField(
         label=gettext_lazy("Como enviar e-mails"),
         choices=(("smtp", gettext_lazy("Usar um servidor SMTP")), ("later", gettext_lazy("Configurar depois"))),
         initial="smtp",
         required=False,
-        widget=forms.RadioSelect,
+        widget=ChoiceCards(
+            descriptions={
+                "smtp": gettext_lazy("Convites, recuperação de senha e notificações saem por ele."),
+                "later": gettext_lazy("Nada sai por e-mail até a plataforma configurar o envio."),
+            },
+            icons={"smtp": "server", "later": "clock"},
+        ),
+        help_text=gettext_lazy("Com “Configurar depois”, os campos abaixo são ignorados."),
     )
     smtp_host = forms.CharField(
         label=gettext_lazy("Servidor SMTP"),
         max_length=255,
         required=False,
+        widget=forms.TextInput(
+            attrs={"placeholder": "smtp.exemplo.com.br", "spellcheck": "false", "autocapitalize": "none"}
+        ),
         help_text=gettext_lazy(
-            "Endereço do servidor de envio. Exemplos: smtp.gmail.com, smtp.office365.com,"
+            "Endereço do servidor de envio, como smtp.gmail.com, smtp.office365.com ou"
             " email-smtp.sa-east-1.amazonaws.com."
         ),
     )
@@ -382,18 +468,25 @@ class EmailForm(forms.Form):
         max_value=65535,
         initial=587,
         required=False,
-        help_text=gettext_lazy("587 para STARTTLS (o mais comum) ou 465 para SSL/TLS."),
+        help_text=gettext_lazy("Normalmente 587 ou 465."),
     )
     smtp_security = forms.ChoiceField(
         label=gettext_lazy("Segurança da conexão"),
         choices=(
-            ("starttls", gettext_lazy("STARTTLS, normalmente na porta 587")),
-            ("ssl", gettext_lazy("SSL/TLS direto, normalmente na porta 465")),
-            ("none", gettext_lazy("Sem criptografia, só em rede interna ou teste")),
+            ("starttls", gettext_lazy("STARTTLS")),
+            ("ssl", gettext_lazy("SSL/TLS direto")),
+            ("none", gettext_lazy("Sem criptografia")),
         ),
         initial="starttls",
         required=False,
-        widget=forms.RadioSelect,
+        widget=ChoiceCards(
+            descriptions={
+                "starttls": gettext_lazy("O mais comum, normalmente na porta 587."),
+                "ssl": gettext_lazy("Normalmente na porta 465."),
+                "none": gettext_lazy("Só em rede interna ou teste."),
+            },
+            icons={"starttls": "lock", "ssl": "shield", "none": "warning"},
+        ),
     )
     smtp_user = forms.CharField(
         label=gettext_lazy("Usuário"),
@@ -409,7 +502,7 @@ class EmailForm(forms.Form):
         max_length=500,
         required=False,
         strip=False,
-        widget=forms.PasswordInput(render_value=False, attrs={"autocomplete": "new-password"}),
+        widget=SecretInput(purpose="service"),
         help_text=gettext_lazy(
             "Em provedores com verificação em duas etapas (Gmail, Microsoft 365), use uma senha de aplicativo."
         ),
@@ -417,23 +510,20 @@ class EmailForm(forms.Form):
     default_from_email = forms.EmailField(
         label=gettext_lazy("Remetente padrão"),
         required=False,
-        help_text=gettext_lazy(
-            "Endereço que aparece como remetente das mensagens do sistema. Precisa ser um endereço que o servidor"
-            " SMTP aceita enviar. Exemplo: nao-responda@exemplo.com.br."
-        ),
+        widget=forms.EmailInput(attrs={"placeholder": "nao-responda@exemplo.com.br", "autocomplete": "off"}),
+        help_text=gettext_lazy("O remetente das mensagens do sistema. O servidor SMTP precisa aceitar enviar por ele."),
     )
     test_recipient = forms.EmailField(
         label=gettext_lazy("Enviar o teste para"),
         required=False,
-        help_text=gettext_lazy(
-            "Uma mensagem de teste é enviada agora para este endereço. Use um e-mail que você possa conferir."
-        ),
+        widget=forms.EmailInput(attrs={"placeholder": "nome@empresa.com.br", "autocomplete": "email"}),
+        help_text=gettext_lazy("Uma mensagem de teste vai agora para este endereço. Use um que você possa conferir."),
     )
     email_url = forms.CharField(
         label=gettext_lazy("URL completa (avançado)"),
         max_length=500,
         required=False,
-        widget=forms.PasswordInput(render_value=False),
+        widget=SecretInput(purpose="service"),
         help_text=gettext_lazy(
             "Quando preenchida, os campos de servidor acima são ignorados. Formato:"
             " smtp+tls://usuário:senha@servidor:587."
@@ -450,6 +540,11 @@ class EmailForm(forms.Form):
             mode = self.fields["email_mode"]
             mode.choices = [("smtp", gettext_lazy("Usar um servidor SMTP"))]
             mode.widget = forms.HiddenInput()
+        else:
+            # Always sent (a card is marked); not required only for a scripted POST without it.
+            self.fields["email_mode"].marked_required = True
+            for name in self.smtp_fields:
+                show_when(self.fields[name], "email_mode", "smtp")
         for name in (*self.smtp_required, "smtp_port", "smtp_security"):
             self.fields[name].marked_required = True
 
@@ -500,69 +595,88 @@ def redis_url(location: str, password: str) -> str:
     return f"{scheme}://:{quote(password, safe='')}@{rest}"
 
 
-class StorageForm(forms.Form):
+class StorageForm(SetupSections, forms.Form):
+    sections = (
+        (gettext_lazy("Cache (Redis)"), ("cache_location", ("cache_password", 6), ("cache_key_prefix", 6))),
+        (gettext_lazy("Arquivos anexados"), ("files_backend",)),
+        (gettext_lazy("Pasta neste servidor"), ("files_root",)),
+        (gettext_lazy("Armazenamento S3"), (("files_s3_bucket", 6), ("files_s3_region", 6), "files_s3_endpoint")),
+    )
+
     cache_location = forms.CharField(
         label=gettext_lazy("Endereço do Redis"),
         max_length=500,
         required=False,
-        widget=forms.TextInput(attrs={"placeholder": "redis://redis:6379/0", "autocomplete": "off"}),
+        widget=forms.TextInput(
+            attrs={"placeholder": "redis://redis:6379/0", "autocomplete": "off", "spellcheck": "false"}
+        ),
     )
     cache_password = forms.CharField(
         label=gettext_lazy("Senha do Redis"),
         max_length=500,
         required=False,
         strip=False,
-        widget=forms.PasswordInput(render_value=False, attrs={"autocomplete": "new-password"}),
+        widget=SecretInput(purpose="service"),
         help_text=gettext_lazy("Em branco se o Redis não pede senha."),
     )
     cache_key_prefix = forms.CharField(
         label=gettext_lazy("Prefixo das chaves no cache"),
         max_length=50,
         required=False,
+        widget=forms.TextInput(attrs={"spellcheck": "false", "autocapitalize": "none"}),
         help_text=gettext_lazy(
-            "Opcional. Um nome desta instância (a-z, 0-9, _ e -), para várias instâncias poderem usar o mesmo"
-            " Redis sem misturar chaves."
+            "Um nome desta instância (a-z, 0-9, _ e -), para várias instâncias usarem o mesmo Redis sem misturar"
+            " chaves."
         ),
     )
     files_backend = forms.ChoiceField(
         label=gettext_lazy("Onde guardar os anexos"),
         choices=(
             ("local", gettext_lazy("Pasta neste servidor")),
-            ("s3", gettext_lazy("Armazenamento S3 ou compatível (MinIO, R2, Spaces)")),
+            ("s3", gettext_lazy("Armazenamento S3 ou compatível")),
         ),
         initial="local",
-        widget=forms.RadioSelect,
+        widget=ChoiceCards(
+            descriptions={
+                "local": gettext_lazy("Uma pasta gravável que não é servida ao público."),
+                "s3": gettext_lazy("AWS S3, MinIO, Cloudflare R2 ou DigitalOcean Spaces."),
+            },
+            icons={"local": "server", "s3": "server-stack"},
+        ),
     )
     files_root = forms.CharField(
         label=gettext_lazy("Pasta dos anexos"),
         max_length=500,
         required=False,
+        widget=forms.TextInput(attrs={"placeholder": "/var/lib/skeleton/files", "spellcheck": "false"}),
         help_text=gettext_lazy(
-            "Caminho completo de uma pasta que o sistema pode gravar e que não é servida ao público. Em Docker,"
-            " precisa ser um volume. O setup cria a pasta e testa a gravação."
+            "Vale com “Pasta neste servidor”. Caminho completo de uma pasta que o sistema pode gravar e que não é"
+            " servida ao público; em Docker, precisa ser um volume. O setup cria a pasta e testa a gravação."
         ),
     )
     files_s3_bucket = forms.CharField(
         label=gettext_lazy("Bucket S3"),
         max_length=200,
         required=False,
-        help_text=gettext_lazy("Só o nome do bucket."),
+        widget=forms.TextInput(attrs={"spellcheck": "false", "autocapitalize": "none"}),
+        help_text=gettext_lazy(
+            "Vale com S3. Só o nome do bucket. As credenciais vêm do ambiente do processo (AWS_ACCESS_KEY_ID e"
+            " AWS_SECRET_ACCESS_KEY, ou o papel da máquina), e o S3 exige o extra opcional [s3] instalado."
+        ),
     )
     files_s3_region = forms.CharField(
         label=gettext_lazy("Região S3"),
         max_length=100,
         required=False,
-        help_text=gettext_lazy(
-            "Opcional. Na AWS, por exemplo sa-east-1. Em serviços compatíveis, costuma ficar em branco."
-        ),
+        widget=forms.TextInput(attrs={"placeholder": "sa-east-1", "spellcheck": "false", "autocapitalize": "none"}),
+        help_text=gettext_lazy("Na AWS, a região do bucket. Em serviços compatíveis, costuma ficar em branco."),
     )
     files_s3_endpoint = forms.CharField(
         label=gettext_lazy("Endpoint S3"),
         max_length=500,
         required=False,
-        help_text=gettext_lazy(
-            "Opcional. Em branco para a AWS. Para MinIO, R2 ou Spaces, o endereço completo com https://."
-        ),
+        widget=forms.URLInput(attrs={"placeholder": "https://s3.exemplo.com.br", "spellcheck": "false"}),
+        help_text=gettext_lazy("Em branco para a AWS. Para MinIO, R2 ou Spaces, o endereço completo com https://."),
     )
 
     def __init__(self, *args, strict: bool | None = None, kept_password: str | None = None, **kwargs):
@@ -572,16 +686,16 @@ class StorageForm(forms.Form):
         # Each is required by clean() for its own option; the page shows only that option's section (#729).
         for name in ("files_root", "files_s3_bucket"):
             self.fields[name].marked_required = True
+        show_when(self.fields["files_root"], "files_backend", "local")
+        for name in ("files_s3_bucket", "files_s3_region", "files_s3_endpoint"):
+            show_when(self.fields[name], "files_backend", "s3")
         location = self.fields["cache_location"]
         location.required = self.strict
         location.help_text = (
-            gettext_lazy(
-                "Obrigatório em produção. Formato: redis://host:6379/0. No Docker Compose deste projeto o host é redis."
-            )
+            gettext_lazy("Formato: redis://host:6379/0. No Docker Compose deste projeto o host é redis.")
             if self.strict
             else gettext_lazy(
-                "Opcional neste modo. Em branco, cada processo usa um cache próprio em memória (serve só para testar"
-                " numa máquina)."
+                "Em branco, cada processo usa um cache próprio em memória (serve só para testar numa máquina)."
             )
         )
 
@@ -627,9 +741,15 @@ class StorageForm(forms.Form):
         return data
 
 
-class AdminForm(forms.Form):
+class AdminForm(SetupSections, forms.Form):
+    sections = (
+        (gettext_lazy("Administrador da plataforma"), (("email", 12), ("password1", 6), ("password2", 6))),
+        (gettext_lazy("Primeira organização"), (("organization_name", 7), ("organization_slug", 5))),
+    )
+
     email = forms.EmailField(
         label=gettext_lazy("E-mail do administrador da plataforma"),
+        widget=forms.EmailInput(attrs={"placeholder": "nome@empresa.com.br", "autocomplete": "email"}),
         help_text=gettext_lazy(
             "É o login da primeira conta, com acesso total à administração da plataforma. Use um e-mail real: a"
             " recuperação de senha chega nele."
@@ -638,28 +758,31 @@ class AdminForm(forms.Form):
     password1 = forms.CharField(
         label=gettext_lazy("Senha"),
         strip=False,
-        widget=forms.PasswordInput(render_value=False, attrs={"autocomplete": "new-password"}),
+        widget=SecretInput(purpose="new"),
     )
     password2 = forms.CharField(
         label=gettext_lazy("Confirme a senha"),
         strip=False,
-        widget=forms.PasswordInput(render_value=False, attrs={"autocomplete": "new-password"}),
+        widget=SecretInput(purpose="new"),
         help_text=gettext_lazy("Digite a mesma senha de novo."),
     )
     organization_name = forms.CharField(
         label=gettext_lazy("Nome da primeira organização"),
         max_length=200,
+        widget=forms.TextInput(attrs={"placeholder": "Prefeitura de Exemplo", "autocomplete": "organization"}),
         help_text=gettext_lazy(
-            "Nome de exibição da empresa, órgão ou equipe. Pode ser alterado depois nas configurações da"
-            " organização. Exemplo: Prefeitura de Exemplo."
+            "O nome da empresa, órgão ou equipe. Pode ser alterado depois nas configurações da organização."
         ),
     )
     organization_slug = forms.SlugField(
         label=gettext_lazy("Identificador da organização"),
         max_length=63,
+        widget=forms.TextInput(
+            attrs={"placeholder": "prefeitura-exemplo", "spellcheck": "false", "autocapitalize": "none"}
+        ),
         help_text=gettext_lazy(
-            "Apelido técnico, usado no endereço da organização e em integrações: de 1 a 63 caracteres, só letras"
-            " minúsculas, números e hífen, sem espaços nem acentos. Exemplo: prefeitura-exemplo."
+            "Vai no endereço da organização e nas integrações: de 1 a 63 letras minúsculas, números e hífen, sem"
+            " espaços nem acentos."
         ),
     )
 

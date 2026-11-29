@@ -10,7 +10,9 @@ from __future__ import annotations
 from django import forms
 from django.apps import apps
 from django.contrib import messages
+from django.http import Http404
 from django.shortcuts import redirect, render
+from django.urls import reverse
 from django.utils.translation import gettext, gettext_lazy
 from django.views.decorators.http import require_http_methods, require_safe
 
@@ -18,6 +20,7 @@ from skeleton.accounts.reauthentication import recent_authentication_required
 from skeleton.common.exceptions import ConcurrentUpdate
 from skeleton.jobs.models import Job
 from skeleton.jobs.operations import discard_dead_job, jobs_for_operators, queue_health, resend_dead_job, state_counts
+from skeleton.web.confirm import PLATFORM_TEMPLATE, Confirmation, confirmation_step
 from skeleton.web.views import pagination
 
 from .guards import platform_page
@@ -70,7 +73,30 @@ def jobs(request):
     return _page(request)
 
 
+def _describe_discard(request, sysid):
+    """Discarding a dead job cannot be undone: it leaves the queue for good (#955)."""
+    if request.GET.get("action") != "discard":
+        return None
+    job = jobs_for_operators(state=Job.State.DEAD).filter(pk=sysid).first()
+    if job is None:
+        raise Http404
+    return Confirmation(
+        title=gettext("Descartar job"),
+        subject=job.job_type,
+        message=gettext(
+            "O job sai da fila e não volta a ser executado; o efeito que ele faria não acontece. Não há como desfazer."
+        ),
+        submit_label=gettext("Descartar job"),
+        cancel_url=reverse("platform:jobs"),
+        eyebrow=gettext("Jobs"),
+        hidden={"action": "discard", "expected_updated_at": job.updated_at.isoformat()},
+        template=PLATFORM_TEMPLATE,
+        context={"platform_section": "jobs"},
+    )
+
+
 @platform_page
+@confirmation_step(_describe_discard)
 @require_http_methods(["POST"])
 @recent_authentication_required
 def job_action(request, sysid):

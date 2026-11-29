@@ -13,10 +13,13 @@ from django import forms
 from django.http import Http404
 from django.shortcuts import render
 from django.utils.decorators import method_decorator
+from django.utils.translation import gettext_lazy
 from django.views import View
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_protect
 from django.views.decorators.debug import sensitive_post_parameters
+
+from skeleton.accounts.forms import secret_attrs
 
 from . import client
 
@@ -26,9 +29,19 @@ USER_LIMIT = (5, 600)  # attempts per provider and username in 10 minutes
 
 
 class LDAPLoginForm(forms.Form):
-    username = forms.CharField(label="Usuário do diretório", max_length=256, strip=True)
+    """The directory's username and password; the browser fills them as this site's login (#956)."""
+
+    username = forms.CharField(
+        label=gettext_lazy("Usuário do diretório"),
+        max_length=256,
+        strip=True,
+        widget=forms.TextInput(attrs={"autocomplete": "username", "spellcheck": "false", "autocapitalize": "none"}),
+    )
     password = forms.CharField(
-        label="Senha", strip=False, max_length=1024, widget=forms.PasswordInput(render_value=False)
+        label=gettext_lazy("Senha"),
+        strip=False,
+        max_length=1024,
+        widget=forms.PasswordInput(render_value=False, attrs=secret_attrs("current-password")),
     )
     next = forms.CharField(required=False, widget=forms.HiddenInput)
 

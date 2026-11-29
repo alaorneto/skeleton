@@ -1,4 +1,8 @@
-"""Amounts of the ledger in the page: integers of the minor unit shown in the locale's format (#549)."""
+"""Amounts and codes of the ledger in the page (#549, #959).
+
+Amounts are integers of the minor unit shown in the locale's format; codes (an account's kind, a
+settlement's method…) are shown by their translated label, never as the stored code.
+"""
 
 from decimal import Decimal
 
@@ -17,3 +21,24 @@ def money(amount: object, currency: str = "BRL") -> str:
         return "—"
     text = format_amount(int(amount), currency)  # type: ignore[call-overload]
     return number_format(Decimal(text), decimal_pos=exponent(currency), use_l10n=True, force_grouping=True)
+
+
+def _labels() -> dict[str, dict[str, object]]:
+    from ..models import Account, Book, Entry, RecurringTitle, Settlement, Title
+
+    return {
+        "kind": dict(Account.Kind.choices),
+        "entry_kind": dict(Entry.Kind.choices),
+        "method": dict(Settlement.Method.choices),
+        "frequency": dict(RecurringTitle.Frequency.choices),
+        "direction": dict(Title.Direction.choices),
+        "basis": dict(Book.Basis.choices),
+    }
+
+
+@register.filter
+def ledger_label(code: object, domain: str) -> object:
+    """``{{ account.kind|ledger_label:"kind" }}``: the label of a ledger code; an unknown code stays as is."""
+    if code is None or code == "":
+        return "—"
+    return _labels().get(str(domain), {}).get(str(code), str(code))

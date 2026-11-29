@@ -7,14 +7,14 @@
 {% include "skeleton/web/components/error-summary.html" with message=error title=_("Não foi possível revogar") extra_class="mb-4" %}
 <div class="table-scroll table-stack"><table><thead><tr><th scope="col">Domínio</th><th scope="col">Organização</th><th scope="col" class="col-date">Desde</th><th scope="col" class="col-actions"><span class="sr-only">Ações</span></th></tr></thead><tbody>
 {% for claim in rows %}<tr><td data-label="{% translate "Domínio" %}"><span class="cell-primary">{{ claim.domain }}</span></td><td data-label="{% translate "Organização" %}"><a href="{% url 'platform:organization' claim.claiming_organization_id %}">{{ claim.claiming_organization.name }}</a></td><td data-label="{% translate "Desde" %}" class="col-date">{{ claim.created_at|moment }}</td>
-<td data-label="{% translate "Ações" %}" class="col-actions"><form method="post" action="{% url 'platform:domain-revoke' claim.pk %}" class="row-actions">{% csrf_token %}<input type="hidden" name="revision" value="{{ claim.revision }}"><button type="submit" class="btn btn-danger-outline btn-sm">Revogar<span class="sr-only"> {{ claim.domain }}</span></button></form></td></tr>
+<td data-label="{% translate "Ações" %}" class="col-actions"><div class="row-actions"><a class="btn btn-danger-outline btn-sm" href="{% url 'platform:domain-revoke' claim.pk %}">{% translate "Revogar" %}<span class="sr-only"> {{ claim.domain }}</span></a></div></td></tr>
 {% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message="Nenhum domínio verificado." icon="email_domains"|concept_icon %}{% endfor %}
 </tbody></table></div>
 <h2 class="section-heading mt-8">{% translate "Domínios próprios de organizações" %}</h2>
 <p class="mb-4 text-sm text-body-subtle">{% translate "Domínios comprovados por DNS que atendem o endereço próprio de uma organização. Revogar faz o domínio deixar de atender." %}</p>
 <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Domínio" %}</th><th scope="col">{% translate "Organização" %}</th><th scope="col">{% translate "Desde" %}</th><th scope="col"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead><tbody>
 {% for claim in site_rows %}<tr><td data-label="{% translate "Domínio" %}">{{ claim.domain }}</td><td data-label="{% translate "Organização" %}"><a href="{% url 'platform:organization' claim.claiming_organization_id %}">{{ claim.claiming_organization.name }}</a></td><td data-label="{% translate "Desde" %}" class="whitespace-nowrap!">{{ claim.created_at|moment }}</td>
-<td data-label="" class="text-right"><form method="post" action="{% url 'platform:site-domain-revoke' claim.pk %}">{% csrf_token %}<input type="hidden" name="revision" value="{{ claim.revision }}"><button type="submit" class="btn btn-danger-outline btn-sm">{% translate "Revogar" %}<span class="sr-only"> {{ claim.domain }}</span></button></form></td></tr>
+<td data-label="" class="text-right"><a class="btn btn-danger-outline btn-sm" href="{% url 'platform:site-domain-revoke' claim.pk %}">{% translate "Revogar" %}<span class="sr-only"> {{ claim.domain }}</span></a></td></tr>
 {% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum domínio próprio comprovado.") icon="site_domains"|concept_icon %}{% endfor %}
 </tbody></table></div>
 {% endblock %}

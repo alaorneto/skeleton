@@ -315,6 +315,9 @@ ACCOUNT_REAUTHENTICATION_REQUIRED = True
 ACCOUNT_ADAPTER = "skeleton.accounts.adapters.AccountAdapter"
 SOCIALACCOUNT_ADAPTER = "skeleton.accounts.adapters.SocialAccountAdapter"
 ACCOUNT_FORMS = {
+    "login": "skeleton.accounts.forms.GuidedLoginForm",
+    "add_email": "skeleton.accounts.forms.GuidedAddEmailForm",
+    "reauthenticate": "skeleton.accounts.forms.GuidedReauthenticateForm",
     "signup": "skeleton.accounts.forms.InvitationSignupForm",
     "reset_password": "skeleton.accounts.forms.PolicyResetPasswordForm",
     "reset_password_from_key": "skeleton.accounts.forms.PolicyResetPasswordKeyForm",
@@ -431,6 +434,12 @@ SKELETON_INSIGHTS_ENABLED = env.bool("SKELETON_INSIGHTS_ENABLED", default=False)
 REMOTE_INSTANCE_ENCRYPTION_KEYS = env.list("REMOTE_INSTANCE_ENCRYPTION_KEYS", default=[])
 MFA_ADAPTER = "skeleton.accounts.adapters.EncryptedMFAAdapter"
 MFA_SUPPORTED_TYPES = ["totp", "recovery_codes"]
+# The code field on a numeric keypad, with an example (#956).
+MFA_FORMS = {
+    "authenticate": "skeleton.accounts.mfa_forms.GuidedAuthenticateForm",
+    "reauthenticate": "skeleton.accounts.mfa_forms.GuidedReauthenticateForm",
+    "activate_totp": "skeleton.accounts.mfa_forms.GuidedActivateTOTPForm",
+}
 MFA_ALLOW_UNVERIFIED_EMAIL = False
 MFA_RECOVERY_CODES_SHOW_ONCE = True
 MFA_TRUST_ENABLED = False

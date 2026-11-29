@@ -223,7 +223,11 @@ def test_pages_and_api(scenario, subtests):
             "notifications:organization-setting-text",
             kwargs={"organization_id": org, "type_code": APP_TYPE, "language": "pt-br"},
         )
-        assert post(admin, url, {"title": "{x.y}", "body": "", "revision": ""}).status_code == 400
+        wrong = post(admin, url, {"title": "{x.y}", "body": "keep me", "revision": ""})
+        assert wrong.status_code == 400
+        # The error sits under its field and what was typed comes back (#957).
+        html = wrong.content.decode()
+        assert 'id="org-title-pt-br_error"' in html and 'aria-invalid="true"' in html and "keep me" in html
         assert (
             post(admin, url, {"title": "Nosso {title}", "body": "", "revision": "", "organization": "x"}).status_code
             == 400

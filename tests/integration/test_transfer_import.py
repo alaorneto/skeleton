@@ -167,6 +167,24 @@ def test_non_utf8_uploads_are_refused(scenario):
     assert response.status_code == 400 and transfer(scenario.a) is None
 
 
+def test_applying_an_import_is_confirmed_with_the_row_count(scenario):
+    """Applying writes every row and is not undone at once (#955): a confirmation page with the count."""
+    client = login(scenario.member)
+    upload(client, scenario.a, "code;title\nC-1;Um\nC-2;Dois\nC-3;Três\n")
+    run_pending_jobs()
+    item = transfer(scenario.a)
+    url = reverse("transfer:apply", kwargs={"organization_id": scenario.a.pk, "sysid": item.pk})
+    listing = client.get(reverse("transfer:list", kwargs={"organization_id": scenario.a.pk})).content.decode()
+    assert f'href="{url}"' in listing
+    page = client.get(url)
+    assert page.status_code == 200 and "As 3 linhas da prévia" in page.content.decode()
+    assert notes(scenario.a) == {}  # The GET writes nothing.
+    assert login(scenario.admin_a).get(url).status_code == 404  # Only the requester.
+    assert apply(client, scenario.a, item).status_code == 302
+    run_pending_jobs()
+    assert client.get(url).status_code == 404  # Applied: nothing left to confirm.
+
+
 def test_oversized_csv_field_fails_job_with_report_and_notification(scenario):
     from skeleton.notifications.models import NotificationRecipient
 

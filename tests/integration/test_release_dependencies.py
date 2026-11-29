@@ -1,5 +1,6 @@
 """Platform updates: dependency problems, catalogue suggestions and the add-to-plan flow."""
 
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -136,4 +137,8 @@ def test_fetched_release_preselects_the_matching_action(monkeypatch, component, 
         "/platform/updates/fetch/", {"component_id": component, "version": "1.0.0", "source_id": "main"}
     )
     assert response.status_code == 200
-    assert f'<option value="{expected}" selected>' in response.content.decode()
+    # The operation is a radio card (#958): the matching one comes checked.
+    [checked] = re.findall(
+        r'<input type="radio" name="action" value="([^"]+)"[^>]*\bchecked\b', response.content.decode()
+    )
+    assert checked == expected

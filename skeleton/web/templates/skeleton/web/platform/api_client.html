@@ -11,12 +11,12 @@
 {% if issued %}<div class="message warning mb-5" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0"><div class="min-w-0"><p>{% translate "Copie o token agora: ele não será mostrado de novo." %}</p><input class="mt-2 w-full font-mono" type="text" value="{{ issued }}" readonly aria-label="{% translate "Token emitido" %}"></div></div></div>{% endif %}
 <div class="table-scroll table-stack mb-5"><table><thead><tr><th scope="col">{% translate "Token" %}</th><th scope="col">{% translate "Escopos" %}</th><th scope="col">{% translate "Validade" %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead><tbody>
 {% for token in tokens %}<tr><td data-label="{% translate "Token" %}"><span class="cell-primary">{{ token.name }}</span><span class="cell-secondary"><code>skt_{{ token.prefix }}_…</code>{% if token.allowed_networks %} · {{ token.allowed_networks|join:", " }}{% endif %}</span></td><td data-label="{% translate "Escopos" %}" class="col-text">{{ token.scopes|join:", " }}</td><td data-label="{% translate "Validade" %}">{{ token.expires_at|moment }}</td>
-<td data-label="" class="col-actions"><form method="post">{% csrf_token %}<input type="hidden" name="action" value="revoke"><input type="hidden" name="token" value="{{ token.pk }}"><input type="hidden" name="revision" value="{{ token.revision }}"><button type="submit" class="btn btn-danger-outline btn-sm">{% translate "Revogar" %}</button></form></td></tr>
+<td data-label="" class="col-actions"><div class="row-actions"><a class="btn btn-danger-outline btn-sm" href="?action=revoke&amp;token={{ token.pk }}">{% translate "Revogar" %}<span class="sr-only"> {{ token.name }}</span></a></div></td></tr>
 {% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum token.") %}{% endfor %}
 </tbody></table></div>
 {% if client.is_active %}<section class="card"><h2>{% translate "Emitir token" %}</h2>
   <form method="post" class="mt-4">{% csrf_token %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}
-    <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Emitir" %}</button></div></form>
+    <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Emitir token" %}</button></div></form>
 </section>{% endif %}
 </div>
 {% endblock %}

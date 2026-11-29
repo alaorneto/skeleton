@@ -239,10 +239,30 @@ def connected_devices(request):
 
 @login_required
 @never_cache
-@require_POST
+@require_http_methods(["GET", "POST"])
 def connected_device_revoke(request, grant):
+    """GET confirms, POST disconnects one of the person's devices (#769): it cannot be undone here."""
     from django.contrib import messages
 
+    if request.method == "GET":
+        from skeleton.accounts.views import confirmation_page
+
+        if request.user.account_type != "human":
+            raise Http404
+        device = next((item for item in clients.connected_devices(request.user) if item["grant"] == grant), None)
+        if device is None:
+            raise Http404
+        return confirmation_page(
+            request,
+            title=gettext("Desconectar o dispositivo"),
+            subject=device["client_name"],
+            message=gettext(
+                "A sessão do aplicativo neste dispositivo termina na próxima vez que ele falar com o sistema. Para"
+                " voltar a usá-lo, será preciso entrar de novo nele."
+            ),
+            submit_label=gettext("Desconectar dispositivo"),
+            cancel_url=reverse("connected-devices"),
+        )
     with transaction.atomic():
         deleted = clients.revoke_device(request.user, grant)
     if deleted:

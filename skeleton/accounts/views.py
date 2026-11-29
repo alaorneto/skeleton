@@ -1,9 +1,15 @@
 from allauth.account.internal.decorators import login_not_required
 from allauth.account.views import LogoutView
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
+from django.http import Http404
 from django.shortcuts import redirect, render
+from django.urls import reverse
 from django.utils.decorators import method_decorator
 from django.utils.http import urlencode
+from django.utils.translation import gettext
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from skeleton.common.client_ip import client_ip
@@ -109,3 +115,104 @@ class ProviderLogoutView(LogoutView):
 
 
 logout = ProviderLogoutView.as_view()
+
+
+# ----------------------------------------------------------------------------- confirmation
+
+CONFIRM_TEMPLATE = "skeleton/web/confirm.html"
+
+
+def confirmation_page(request, *, title, subject, message, submit_label, cancel_url, hidden=None):
+    """The confirmation of an irreversible action of the account (#769), on the page of the web.
+
+    The same page and context as ``skeleton.web.confirm``, which this package cannot import
+    (the kernel never imports the surfaces, docs/architecture.md): the target, the consequence,
+    a red button that POSTs to the same URL and "Cancelar".
+    """
+    return render(
+        request,
+        CONFIRM_TEMPLATE,
+        {
+            "title": title,
+            "message": message,
+            "submit_label": submit_label,
+            "cancel_url": cancel_url,
+            "subject_label": subject,
+            "eyebrow": gettext("Minha conta"),
+            "hidden": sorted((hidden or {}).items()),
+        },
+    )
+
+
+# ------------------------------------------------------------------------------ email addresses
+
+
+def _own_address(user, *, pk=None, email=None):
+    """One of the person's own addresses, or ``None``: another person's never matches (#945)."""
+    from allauth.account.models import EmailAddress
+
+    rows = EmailAddress.objects.filter(user_id=user.pk)
+    if pk is not None:
+        return rows.filter(pk=pk).first()
+    return rows.filter(email__iexact=email or "").first() if email else None
+
+
+@require_http_methods(["GET", "POST"])
+def email(request):
+    """``/accounts/email/``: allauth's page, except that removing goes through a confirmation (#945).
+
+    A removal never runs from this page: a POST with ``action_remove`` (an old page or a forged
+    form) is sent to the confirmation of that address, whose red button removes it. An invalid
+    address to add answers 400 with the typed value.
+    """
+    from allauth.account import views as allauth_views
+
+    if request.method == "POST" and "action_remove" in request.POST:
+        if not request.user.is_authenticated:
+            return redirect(reverse_login(reverse("account_email")))
+        address = _own_address(request.user, email=request.POST.get("email", ""))
+        if address is not None and not address.primary:
+            return redirect("account_email_remove", pk=address.pk)
+        return redirect("account_email")
+    response = allauth_views.email(request)
+    if request.method == "POST" and "action_add" in request.POST and response.status_code == 200:
+        form = (getattr(response, "context_data", None) or {}).get("form")
+        if form is not None and form.errors:
+            response.status_code = 400
+    return response
+
+
+@login_required
+@never_cache
+@require_http_methods(["GET", "POST"])
+def email_remove(request, pk):
+    """``/accounts/email/<pk>/remove/``: GET confirms, POST removes the address (#945).
+
+    Only the person's own address (another one answers 404); the primary address is never
+    removed: mark another one as primary first. The removal is allauth's (reauthentication,
+    signal, message and the notice to the account).
+    """
+    from allauth.account.internal.flows import manage_email
+
+    address = _own_address(request.user, pk=pk)
+    if address is None:
+        raise Http404
+    if address.primary:
+        messages.error(
+            request, gettext("O e-mail principal não pode ser removido. Torne outro e-mail principal antes.")
+        )
+        return redirect("account_email")
+    if request.method == "GET":
+        return confirmation_page(
+            request,
+            title=gettext("Remover o e-mail"),
+            subject=address.email,
+            message=gettext(
+                "O endereço deixa de servir para entrar e para recuperar a senha, e as mensagens deixam de chegar"
+                " nele. Para usá-lo de novo, será preciso adicioná-lo e confirmá-lo outra vez."
+            ),
+            submit_label=gettext("Remover e-mail"),
+            cancel_url=reverse("account_email"),
+        )
+    manage_email.delete_email(request, address)
+    return redirect("account_email")

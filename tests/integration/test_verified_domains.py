@@ -11,6 +11,7 @@ from django.urls import reverse
 from skeleton.accounts.services import bootstrap_identity, create_identity
 from skeleton.tenancy import admission, domains
 from skeleton.tenancy.context import request_context, system_context, tenant_context
+from tests import support
 
 pytestmark = pytest.mark.usefixtures("skeleton_db")
 PASSWORD = "Verified-domains-Password!28"
@@ -282,6 +283,8 @@ def test_platform_revokes_a_disputed_claim(orgs):
     assert client.post(reverse("account_login"), {"login": platform.email, "password": PASSWORD}).status_code == 302
     page = client.get(reverse("platform:domains"))
     [claim] = page.context["rows"]
+    confirm = client.get(reverse("platform:domain-revoke", args=[claim.pk]))
+    assert confirm.status_code == 200 and claim.domain in confirm.content.decode()
     stale = client.post(reverse("platform:domain-revoke", args=[claim.pk]), {"revision": claim.revision + 1})
     assert stale.status_code == 409
     assert (
@@ -291,6 +294,24 @@ def test_platform_revokes_a_disputed_claim(orgs):
     outsider = Client()
     assert outsider.post(reverse("account_login"), {"login": owner_b.email, "password": PASSWORD}).status_code == 302
     assert outsider.get(reverse("platform:domains")).status_code == 403
+
+
+def test_removing_a_domain_is_confirmed_and_verify_posts_directly(orgs):
+    """Removing a domain stops the admission and drops its proof (#955): it goes through the confirmation."""
+    owner, a = orgs["owner_a"], orgs["a"]
+    record = add(owner, a, "confirma.example.test")
+    client = support.login(owner, password=PASSWORD, csrf=False)
+    url = reverse("web:verified-domain-action", args=[a.pk, record.pk])
+    listing = client.get(reverse("web:verified-domains", args=[a.pk])).content.decode()
+    assert f'href="{url}?action=revoke"' in listing
+    page = client.get(url + "?action=revoke")
+    assert page.status_code == 200 and "Remover domínio" in page.content.decode()
+    assert dict(page.context["hidden"]) == {"action": "revoke", "revision": record.revision}
+    assert client.get(url).status_code == 405  # Verifying has no confirmation page.
+    assert client.post(url, {"action": "revoke", "revision": record.revision}).status_code == 302
+    with tenant_context(organization_id=a.pk, actor=owner, source="test:domain-gone"):
+        assert not domains.domains().filter(pk=record.pk).exists()
+    assert client.get(url + "?action=revoke").status_code == 404
 
 
 def test_member_of_a_enters_b_directly_by_auto_domain_while_former_member_requests(orgs):

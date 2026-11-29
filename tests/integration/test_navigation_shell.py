@@ -104,16 +104,17 @@ def test_access_lists_show_one_column_per_field_without_uuid_or_revision_columns
     assert 'class="badge badge-success badge-dot">Ativo<' in memberships.content.decode()
 
 
-def test_forms_mark_required_and_optional_fields_once():
-    """Every simple form shows * on required fields, "(opcional)" on the others and the legend once (#474)."""
+def test_forms_mark_only_the_optional_fields():
+    """Only fields that are not required carry "(opcional)"; no * and no legend (#474, #944)."""
     client, _, organization = logged_client("nav-marks")
     for path in (
         reverse("web:access-create", kwargs={"organization_id": organization.pk, "resource": "invitations"}),
         reverse("web:access-create", kwargs={"organization_id": organization.pk, "resource": "groups"}),
     ):
         html = client.get(path).content.decode()
-        assert '<span class="required" aria-hidden="true"> *</span>' in html, path
-        assert html.count("Campos com * são obrigatórios.") == 1, path
+        assert 'class="required"' not in html and "Campos com * são obrigatórios." not in html, path
+        if path.endswith("/groups/new/"):
+            assert '<span class="optional">(opcional)</span>' in html  # The description of a group.
     login = Client().get("/accounts/login/").content.decode()
     assert "Campos com * são obrigatórios." not in login and "(opcional)" not in login
 

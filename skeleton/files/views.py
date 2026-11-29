@@ -5,11 +5,13 @@ from django.conf import settings
 from django.contrib import messages
 from django.db import transaction
 from django.shortcuts import redirect
+from django.urls import reverse
 from django.utils.translation import gettext
 from django.views.decorators.http import require_POST, require_safe
 
 from skeleton.common.exceptions import ConcurrentUpdate, RecordSealed
 from skeleton.records.services import exposed_spec
+from skeleton.web.confirm import Confirmation, confirmation_step
 from skeleton.web.errors import error_response
 from skeleton.web.views import portal_page, tenant_page
 
@@ -72,7 +74,34 @@ def upload(request, organization_id, table_key, sysid):
     return _detail(organization_id, table_key, sysid)
 
 
+def _describe_remove(request, organization_id, table_key, sysid, attachment_id):
+    """Removing an attachment is not undone from the page (#955): the same lookups as the POST, 404 otherwise."""
+    from django.http import Http404
+
+    from skeleton.access.policies import require_record_action
+
+    spec = exposed_spec(table_key)
+    attachment = services.attachments_for(spec, sysid, user=request.user).filter(pk=attachment_id).first()
+    if attachment is None:
+        raise Http404
+    require_record_action(services.readable_target(spec, sysid, user=request.user), user=request.user, action="update")
+    return Confirmation(
+        title=gettext("Remover anexo"),
+        subject=attachment.filename,
+        message=gettext(
+            "O arquivo sai do registro e deixa de poder ser baixado. Para tê-lo de volta aqui, envie o arquivo de novo."
+        ),
+        submit_label=gettext("Remover anexo"),
+        cancel_url=reverse(
+            "web:record", kwargs={"organization_id": organization_id, "table_key": table_key, "sysid": sysid}
+        ),
+        hidden={"revision": attachment.revision},
+        context={"organization_id": organization_id},
+    )
+
+
 @tenant_page()
+@confirmation_step(_describe_remove)
 @require_POST
 @transaction.atomic
 def remove(request, organization_id, table_key, sysid, attachment_id):
@@ -118,7 +147,12 @@ def panel_context(spec, record, *, user):
             },
         )
         rows.append(data)
-    return {"rows": rows, "can_write": can_write, "types": ", ".join(spec.attachments.types)}
+    return {
+        "rows": rows,
+        "can_write": can_write,
+        "types": ", ".join(spec.attachments.types),
+        "max_size": min(spec.attachments.max_bytes, settings.SKELETON_UPLOAD_MAX_BYTES),
+    }
 
 
 @tenant_page()

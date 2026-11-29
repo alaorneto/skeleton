@@ -191,6 +191,9 @@ def test_html_pages_issue_the_secret_once_and_require_recent_authentication(webh
     new = reverse("integrations:webhook-create", kwargs={"organization_id": fixture.a.pk})
     form = client.get(new)
     assert form.status_code == 200 and "notes.internal_only" not in form.content.decode()
+    # The address is a URL input, the events are grouped by table (#957).
+    html = form.content.decode()
+    assert 'type="url" name="url"' in html and 'value="notes.webhook_ready"' in html
     values = {
         "name": "HTML",
         "url": "https://hooks.example/html",

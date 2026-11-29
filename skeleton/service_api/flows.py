@@ -116,6 +116,13 @@ class TaskSummary:
 
 @dataclass(frozen=True, slots=True)
 class FormFieldInfo:
+    """One declared field of a task form, for a surface to draw it; the service validates the input.
+
+    Since 0.11.0 (#959), presentation only: ``choice_labels`` (the label of each of ``choices``,
+    in the same order; empty means the values themselves), ``width`` (columns of 12; 0 is the
+    default of the type) and ``section`` (the title of the group, empty for none).
+    """
+
     name: str
     type: str
     label: str
@@ -125,6 +132,9 @@ class FormFieldInfo:
     help_text: str
     max_length: int
     value: Scalar
+    choice_labels: tuple[str, ...] = ()
+    width: int = 0
+    section: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,6 +144,8 @@ class TaskAction:
     key: str
     label: str
     fields: tuple[FormFieldInfo, ...]
+    # The action cannot be undone: the page shows it red and confirms it first (since 0.11.0).
+    danger: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -268,6 +280,9 @@ def _fields(form: Any, values: dict[str, Any], *, reveal: bool) -> tuple[FormFie
             help_text=item.help_text,
             max_length=item.max_length,
             value=values.get(item.name) if reveal or not item.sensitive else None,
+            choice_labels=tuple(item.choice_labels),
+            width=item.width,
+            section=item.section,
         )
         for item in form.fields
     )
@@ -537,7 +552,12 @@ class FlowService(ServiceAPI):
         actions: tuple[TaskAction, ...] = ()
         if row.kind == "task" and live:
             actions = tuple(
-                TaskAction(item.ident, item.label or item.ident, _fields(item.form, values, reveal=can_act))
+                TaskAction(
+                    item.ident,
+                    item.label or item.ident,
+                    _fields(item.form, values, reveal=can_act),
+                    danger=item.danger,
+                )
                 for item in available_actions(execution, step)
             )
         mine = row.assignee_id is not None and row.assignee_id == actor.pk

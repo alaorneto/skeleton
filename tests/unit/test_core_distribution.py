@@ -213,7 +213,11 @@ with ExitStack() as stack:
 
 for rendered in (html, detail, profile):
     assert str(escape('Title ' + literal)) in rendered
+# With an error, the message takes the place of the help below the field (#944).
+for rendered in (detail, profile):
     assert str(escape('Help ' + literal)) in rendered
+assert str(escape('Help ' + literal)) not in html
+for rendered in (html, detail, profile):
     assert '<script>alert(' not in rendered
     assert 'MUST-NOT-INTERPOLATE' not in rendered
     assert '{{ user.email }}' in rendered
@@ -227,7 +231,8 @@ assert html.count('name="revision"') == 1
 assert html.count('name="csrfmiddlewaretoken"') == 1
 assert 'rows="8"' in html and 'data-crud-rows="8"' in html
 assert 'aria-invalid="true"' in html
-assert 'id_title_helptext' in html and 'id_title_error' in html
+assert 'aria-describedby="id_title_error"' in html and 'id_title_helptext' not in html
+assert 'aria-describedby="id_body_helptext"' not in html
 assert str(escape('Invalid ' + literal)) in html
 assert str(escape(literal)) in html
 assert '<dl' in detail and '<dt' in detail and '<dd' in detail

@@ -1,17 +1,17 @@
 {% extends "account/base_entrance.html" %}
 {% load i18n %}
-{% block head_title %}Entrar com {{ provider_name|default:"o diretório" }}{% endblock %}
+{% block head_title %}{% if provider_name %}{% blocktranslate with name=provider_name %}Entrar com {{ name }}{% endblocktranslate %}{% else %}{% translate "Entrar com o diretório" %}{% endif %}{% endblock %}
 {% block content %}
 <div class="mb-6">
-  <h1>Entrar com {{ provider_name|default:"o diretório" }}</h1>
-  <p class="mt-1.5 text-sm/6 text-body">Use o usuário e a senha do diretório da sua organização. A senha é conferida no diretório e não é guardada aqui.</p>
+  <h1>{% if provider_name %}{% blocktranslate with name=provider_name %}Entrar com {{ name }}{% endblocktranslate %}{% else %}{% translate "Entrar com o diretório" %}{% endif %}</h1>
+  <p class="mt-1.5 text-sm/6 text-body">{% translate "Use o usuário e a senha do diretório da sua organização. A senha é conferida no diretório e não é guardada aqui." %}</p>
 </div>
 {% include "skeleton/web/components/error-summary.html" with message=error title=_("Não foi possível entrar") extra_class="mb-4" %}
 <form method="post">
   {% csrf_token %}
   {% include "skeleton/web/components/form-errors.html" %}
   {% include "skeleton/web/components/form-fields.html" with hide_marks=True %}
-  <button type="submit" class="btn btn-primary mt-6 w-full">Entrar</button>
+  <button type="submit" class="btn btn-primary mt-6 w-full">{% translate "Entrar" %}</button>
 </form>
-<p class="mt-6 text-sm/6"><a href="{% url 'account_login' %}">Voltar para as outras formas de entrar</a></p>
+<p class="mt-6 text-sm/6"><a href="{% url 'account_login' %}">{% translate "Voltar para as outras formas de entrar" %}</a></p>
 {% endblock %}

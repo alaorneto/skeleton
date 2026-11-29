@@ -4,7 +4,8 @@ from django.urls import include, path
 
 from skeleton.accounts import oidc
 from skeleton.accounts.ldap import views as ldap_views
-from skeleton.accounts.views import external_invitation_view, invitation_view, logout
+from skeleton.accounts.views import email as account_email
+from skeleton.accounts.views import email_remove, external_invitation_view, invitation_view, logout
 from skeleton.web.app_routing import application_urlpatterns
 
 
@@ -19,6 +20,9 @@ def application_urls(project_urls=()):
         path("accounts/oidc/<str:provider_id>/login/callback/", oidc.callback, name="openid_connect_callback"),
         path("accounts/ldap/<str:provider_id>/login/", ldap_views.login, name="ldap_login"),
         path("accounts/logout/", logout, name="account_logout"),
+        # allauth's email page with the removal behind a confirmation (#945).
+        path("accounts/email/", account_email, name="account_email"),
+        path("accounts/email/<int:pk>/remove/", email_remove, name="account_email_remove"),
         path("accounts/", include("allauth.urls")),
         # OIDC provider for native clients and the connected devices page (#603).
         path("", include("skeleton.accounts.idp.urls")),

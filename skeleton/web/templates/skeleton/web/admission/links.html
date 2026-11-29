@@ -1,28 +1,28 @@
 {% extends 'skeleton/web/base.html' %}
-{% load i18n skeleton_format %}{% block title %}Links de ingresso · {{ site_name }}{% endblock %}
+{% load i18n skeleton_format %}{% block title %}{% translate "Links de ingresso" %} · {{ site_name }}{% endblock %}
 {% block content %}
 <div>
 <div class="page-header"><div class="min-w-0">
 {% include 'skeleton/web/components/breadcrumbs.html' %}
-<h1>Links de ingresso</h1>
-<p class="page-description">Links multiuso com validade e limite de usos. Revogar desliga o link na hora; quem já entrou continua membro.</p></div></div>
-{% if created %}<div class="card mb-6" role="status"><h2 class="text-base">Link "{{ created.label }}" criado</h2>
-<p class="mt-1 text-sm/6 text-body-subtle">Copie agora: este endereço não é mostrado de novo.</p>
+<h1>{% translate "Links de ingresso" %}</h1>
+<p class="page-description">{% translate "Links multiuso com validade e limite de usos. Revogar desliga o link na hora; quem já entrou continua membro." %}</p></div></div>
+{% if created %}<div class="card mb-6" role="status"><h2 class="text-base">{% blocktranslate with label=created.label %}Link "{{ label }}" criado{% endblocktranslate %}</h2>
+<p class="mt-1 text-sm/6 text-body-subtle">{% translate "Copie agora: este endereço não é mostrado de novo." %}</p>
 <p class="mt-3 break-all"><code class="uuid">{{ created.url }}</code></p></div>{% endif %}
 {% include "skeleton/web/components/error-summary.html" with message=error title=_("Não foi possível revogar") extra_class="mb-4" %}
-{% if not enabled %}<div class="card mb-6"><p>Links de ingresso estão desligados nesta organização. Quem administra a organização pode ligá-los em <a href="{% url 'web:admission' organization_id %}">Admissão</a>.</p></div>{% endif %}
-<div class="table-scroll table-stack mb-8"><table><thead><tr><th scope="col">Nome</th><th scope="col">Papel</th><th scope="col">Entrada</th><th scope="col" class="col-num">Usos</th><th scope="col" class="col-date">Expira em</th><th scope="col" class="col-actions"><span class="sr-only">Ações</span></th></tr></thead><tbody>
-{% for link in rows %}<tr><td data-label="{% translate "Nome" %}"><span class="cell-primary">{{ link.label }}</span></td><td data-label="{% translate "Papel" %}">{{ link.role.name }}</td><td data-label="{% translate "Entrada" %}">{% if link.mode == "direct" %}Direta{% else %}Com aprovação{% endif %}</td>
-<td data-label="{% translate "Usos" %}" class="col-num">{{ link.use_count }} de {{ link.max_uses }}</td>
+{% if not enabled %}{% url 'web:admission' organization_id as admission_url %}<div class="card mb-6"><p>{% blocktranslate %}Links de ingresso estão desligados nesta organização. Quem administra a organização pode ligá-los em <a href="{{ admission_url }}">Admissão</a>.{% endblocktranslate %}</p></div>{% endif %}
+<div class="table-scroll table-stack mb-8"><table><thead><tr><th scope="col">{% translate "Nome" %}</th><th scope="col">{% translate "Papel" %}</th><th scope="col">{% translate "Entrada" %}</th><th scope="col" class="col-num">{% translate "Usos" %}</th><th scope="col" class="col-date">{% translate "Expira em" %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead><tbody>
+{% for link in rows %}<tr><td data-label="{% translate "Nome" %}"><span class="cell-primary">{{ link.label }}</span></td><td data-label="{% translate "Papel" %}">{{ link.role.name }}</td><td data-label="{% translate "Entrada" %}">{% if link.mode == "direct" %}{% translate "Direta" %}{% else %}{% translate "Com aprovação" %}{% endif %}</td>
+<td data-label="{% translate "Usos" %}" class="col-num">{% blocktranslate with used=link.use_count limit=link.max_uses %}{{ used }} de {{ limit }}{% endblocktranslate %}</td>
 <td data-label="{% translate "Expira em" %}" class="col-date">{% if link.expires_at <= now %}{{ "expired"|status_badge }}{% else %}{{ link.expires_at|moment }}{% endif %}</td>
-<td data-label="{% translate "Ações" %}" class="col-actions"><form method="post" action="{% url 'web:join-link-revoke' organization_id link.pk %}" class="row-actions">{% csrf_token %}<input type="hidden" name="revision" value="{{ link.revision }}"><button type="submit" class="btn btn-danger-outline btn-sm">Revogar<span class="sr-only"> {{ link.label }}</span></button></form></td></tr>
-{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=6 message="Nenhum link ativo." icon="join_links"|concept_icon %}{% endfor %}
+<td data-label="{% translate "Ações" %}" class="col-actions"><div class="row-actions"><a class="btn btn-danger-outline btn-sm" href="{% url 'web:join-link-revoke' organization_id link.pk %}">{% translate "Revogar" %}<span class="sr-only"> {{ link.label }}</span></a></div></td></tr>
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=6 message=_("Nenhum link ativo.") icon="join_links"|concept_icon %}{% endfor %}
 </tbody></table></div>
-{% if enabled %}<section aria-labelledby="links-new"><h2 id="links-new" class="section-heading">Novo link</h2>
+{% if enabled %}<section aria-labelledby="links-new"><h2 id="links-new" class="section-heading">{% translate "Novo link" %}</h2>
 <form method="post" class="card">{% csrf_token %}
 {% include "skeleton/web/components/form-errors.html" %}
 {% include "skeleton/web/components/form-fields.html" %}
-<div class="form-actions"><button type="submit" class="btn btn-primary">Criar link</button></div>
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Criar link" %}</button></div>
 </form></section>{% endif %}
 </div>
 {% endblock %}

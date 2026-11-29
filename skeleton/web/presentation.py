@@ -17,9 +17,29 @@ from skeleton.records.services import SYSTEM_FIELDS, records_data
 from skeleton.system.app_registry import get_app
 from skeleton.system.presentation import SYSTEM_READ_FIELDS, FieldUISpec, FormSectionSpec, get_model_ui
 from skeleton.tenancy.context import current_context
+from skeleton.web.form_layout import natural_form_span, natural_model_span, pack_spans
 from skeleton.web.forms import CHANGE_PREFIX
 
 UNAVAILABLE = gettext_lazy("Referência indisponível")
+# The access fields of SecuredRecord keep Django's default verbose names in the abstract model
+# (changing them would touch every migration); the screens name them here (#945).
+ACCESS_LABELS = {
+    "owner": gettext_lazy("Responsável"),
+    "visibility": gettext_lazy("Visibilidade"),
+    "owning_group": gettext_lazy("Grupo responsável"),
+}
+ACCESS_HELP = {
+    "owner": gettext_lazy("Pessoa da organização que responde pelo registro."),
+    "owning_group": gettext_lazy("Só vale com a visibilidade Grupo: os membros dele leem o registro."),
+}
+VISIBILITY_CARDS = {
+    "descriptions": {
+        "private": gettext_lazy("O responsável e quem recebeu concessão."),
+        "group": gettext_lazy("Também os membros do grupo responsável."),
+        "organization": gettext_lazy("Todos os membros da organização."),
+    },
+    "icons": {"private": "lock", "group": "users", "organization": "building"},
+}
 
 
 def _title_field(spec):
@@ -58,6 +78,8 @@ def _field_label(spec, name):
         for field in section.fields:
             if field.name == name and field.label is not None:
                 return field.label
+    if name in ACCESS_LABELS:
+        return ACCESS_LABELS[name]
     return str(spec.model._meta.get_field(name).verbose_name).capitalize()
 
 
@@ -201,10 +223,9 @@ def grouped_specs(specs):
 
 def _layout(spec):
     layout = get_model_ui(spec.model._meta.label_lower).form
+    # Without declared sections the fields go in one untitled group (#951), never a generic title.
     sections = layout.sections or (
-        FormSectionSpec(
-            "fields", gettext("Informações gerais"), tuple(FieldUISpec(name) for name in spec.write_fields)
-        ),
+        FormSectionSpec("fields", "", tuple(FieldUISpec(name) for name in spec.write_fields)),
     )
     return layout, sections
 
@@ -229,14 +250,13 @@ def _picker_url(spec, name, instance, operation):
 
 
 def _accessible(bound):
-    identifiers = []
-    if bound.help_text:
-        identifiers.append(bound.auto_id + "_helptext")
+    # With an error, the message takes the place of the help below the field (#944), so the
+    # control points only at what is on the page.
     if bound.errors:
-        identifiers.append(bound.auto_id + "_error")
         bound.field.widget.attrs["aria-invalid"] = "true"
-    if identifiers:
-        bound.field.widget.attrs["aria-describedby"] = " ".join(identifiers)
+        bound.field.widget.attrs["aria-describedby"] = bound.auto_id + "_error"
+    elif bound.help_text:
+        bound.field.widget.attrs["aria-describedby"] = bound.auto_id + "_helptext"
 
 
 def resolve_field_span(col_span, columns, *, wide=False):
@@ -252,19 +272,56 @@ def resolve_field_span(col_span, columns, *, wide=False):
     return col_span if col_span is not None else (12 if wide or columns == 1 else 6)
 
 
+def _pack_section(fields, columns):
+    """Natural widths packed in rows of 12 for a one-column section (#951); two columns keep 6/12."""
+    if columns != 1:
+        return
+    spans = pack_spans([entry.pop("_width") for entry in fields])
+    for entry, span in zip(fields, spans, strict=True):
+        entry["col_span"] = span
+
+
+def _width(item_span, natural):
+    return (item_span, *natural)
+
+
+def _access_controls(form):
+    """Translated labels, visibility as radio cards and the group shown only for "Grupo" (#945, #957).
+
+    Presentation only: the access service still validates the combination of visibility and group.
+    """
+    from skeleton.web.form_widgets import ChoiceCards, show_when
+
+    for name, label in ACCESS_LABELS.items():
+        if name in form.fields:
+            form.fields[name].label = label
+            if name in ACCESS_HELP:
+                form.fields[name].help_text = ACCESS_HELP[name]
+    visibility = form.fields.get("visibility")
+    if visibility is not None and not isinstance(visibility.widget, ChoiceCards):
+        visibility.widget = ChoiceCards(
+            choices=[(value, label) for value, label in visibility.choices if value != ""], **VISIBILITY_CARDS
+        )
+    group = form.fields.get("owning_group")
+    if group is not None:
+        show_when(group, "visibility", "group")
+
+
 def form_sections(form, spec, *, instance=None, user, operation="edit"):
     if operation in ("delete", "restore"):
         return {"sections": [], "tabs": [], "active_tab": None}
     if operation == "access":
+        _access_controls(form)
         fields = []
         for bound in form.visible_fields():
             _accessible(bound)
             entry = {
                 "bound": bound,
-                "label": bound.label,
-                "help_text": bound.help_text,
+                "label": ACCESS_LABELS.get(bound.name, bound.label),
+                "help_text": ACCESS_HELP.get(bound.name, bound.help_text),
                 "read_only": False,
                 "col_span": resolve_field_span(None, 1),
+                "_width": _width(None, natural_form_span(bound.field)),
             }
             if spec.model._meta.get_field(bound.name).is_relation:
                 entry.update(
@@ -273,6 +330,7 @@ def form_sections(form, spec, *, instance=None, user, operation="edit"):
                     record_id=str(instance.pk) if instance else "",
                 )
             fields.append(entry)
+        _pack_section(fields, 1)
         return {
             "sections": [
                 {"id": "access", "label": gettext("Gerenciar acesso"), "columns": 1, "tab_id": None, "fields": fields}
@@ -306,6 +364,7 @@ def form_sections(form, spec, *, instance=None, user, operation="edit"):
                             declared.columns,
                             wide=field.get_internal_type() in ("TextField", "JSONField"),
                         ),
+                        "_width": _width(item.col_span, natural_model_span(field)),
                     }
                     if item.widget == "markdown":
                         entry = _markdown_entry(entry, values[item.name], item.markdown_features)
@@ -323,6 +382,7 @@ def form_sections(form, spec, *, instance=None, user, operation="edit"):
                 "col_span": resolve_field_span(
                     item.col_span, declared.columns, wide=isinstance(bound.field.widget, forms.Textarea)
                 ),
+                "_width": _width(item.col_span, natural_form_span(bound.field)),
             }
             control = CHANGE_PREFIX + item.name
             if control in form.fields:
@@ -335,6 +395,7 @@ def form_sections(form, spec, *, instance=None, user, operation="edit"):
             fields.append(entry)
             if bound.errors and active_tab is None and declared.tab_id:
                 active_tab = declared.tab_id
+        _pack_section(fields, declared.columns)
         if fields:
             sections.append(
                 {
@@ -369,11 +430,13 @@ def detail_sections(record, spec, *, user):
                 "col_span": resolve_field_span(
                     item.col_span, declared.columns, wide=field.get_internal_type() in ("TextField", "JSONField")
                 ),
+                "_width": _width(item.col_span, natural_model_span(field)),
             }
             if item.widget == "markdown":
                 entry = _markdown_entry(entry, values.get(item.name), item.markdown_features)
             fields.append(entry)
             seen.add(item.name)
+        _pack_section(fields, declared.columns)
         if fields:
             sections.append(
                 {
