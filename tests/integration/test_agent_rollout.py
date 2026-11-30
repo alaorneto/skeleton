@@ -585,6 +585,9 @@ def test_a_new_primary_waits_when_the_database_changed_or_a_migration_still_runs
             assert other.migration_running()
             assert rollout.adopt(AdoptingPrimary(tmp_path, other, old, applied)) is None
             assert other.problem == "migration_in_progress"
+            # Closing the connection does not wait for the backend to exit, and only then would a
+            # session lock go away: release it here so the check below never races it (#1033).
+            migrating.execute("SELECT pg_advisory_unlock(%s)", (MIGRATION_LOCK_KEY,))
         assert not other.migration_running()
         assert other.rollout_state("op-wait")["phase"] == "drain"  # Nothing settled.
         rollout.Follower(service).tick()
