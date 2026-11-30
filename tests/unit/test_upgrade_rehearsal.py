@@ -60,3 +60,60 @@ def test_the_fingerprint_reads_every_seeded_table_the_migrations_and_the_schema(
         assert f"FROM skeleton.{table} t" in sql
     assert "skeleton.django_migrations" in sql and "information_schema.columns" in sql
     ast.parse(rehearsal.SEED)  # The seed is valid Python for manage.py shell.
+
+
+VERSIONED = (
+    ".github/dev-workflow.toml",
+    "pyproject.toml",
+    "deployment_agent/pyproject.toml",
+    "skeleton/contrib/calendar/manifest.json",
+    "skeleton/contrib/calendar/docs/service-api.md",
+    "skeleton/contrib/ledger/manifest.json",
+    "skeleton/contrib/ledger/docs/service-api.md",
+    "docs/deployment.md",
+    "docs/extending.md",
+    "docs/service-api.md",
+)
+
+
+@pytest.fixture
+def tree(tmp_path):
+    """A copy of the versioned files, the workflow config and the skill: what ``bump`` touches."""
+    import shutil
+
+    for name in VERSIONED:
+        target = tmp_path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(rehearsal.ROOT / name, target)
+    skill = ".claude/skills/dev-workflow/scripts"
+    shutil.copytree(rehearsal.ROOT / skill, tmp_path / skill, ignore=shutil.ignore_patterns("__pycache__"))
+    return tmp_path
+
+
+def test_a_tree_at_the_tag_version_is_bumped_by_the_skill(tree, monkeypatch):
+    calls = []
+    monkeypatch.setattr(rehearsal, "run", lambda *command, cwd: calls.append((command, cwd)))
+    current = rehearsal.tree_version(tree)
+    rehearsal.bump(tree, "99.1.0", base=current)
+    assert calls and calls[0][0][1:] == (".claude/skills/dev-workflow/scripts/release.py", "bump", "--to", "99.1.0")
+
+
+def test_a_tree_already_at_the_version_is_left_alone(tree, monkeypatch):
+    monkeypatch.setattr(rehearsal, "run", lambda *command, cwd: pytest.fail("nothing to run"))
+    current = rehearsal.tree_version(tree)
+    rehearsal.bump(tree, current, base="0.0.1")
+    assert rehearsal.tree_version(tree) == current
+
+
+def test_a_prepared_release_is_bumped_from_the_version_it_carries(tree, monkeypatch):
+    """The release pull request (#1045): its files carry the next version, above the latest tag."""
+    monkeypatch.setattr(rehearsal, "run", lambda *command, cwd: pytest.fail("release.py starts from the tag"))
+    base = rehearsal.tree_version(tree)
+    prepared = "98.0.0"
+    rehearsal.rewrite_versions(tree, base, prepared)
+    assert rehearsal.tree_version(tree) == prepared
+    rehearsal.bump(tree, "98.0.1", base=base)
+    assert rehearsal.tree_version(tree) == "98.0.1"
+    agent = (tree / "deployment_agent" / "pyproject.toml").read_text(encoding="utf-8")
+    assert 'version = "98.0.1"' in agent
+    assert '"version": "98.0.1"' in (tree / "skeleton/contrib/ledger/manifest.json").read_text(encoding="utf-8")
