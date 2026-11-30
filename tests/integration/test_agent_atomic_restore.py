@@ -152,3 +152,16 @@ def test_a_truncated_backup_is_refused_by_the_full_read(tmp_path):
     dump.write_bytes(data[: len(data) // 2])
     with pytest.raises(AgentError, match="backup_invalid"):
         backend.run([PG_RESTORE, "--file", os.devnull, dump], code="backup_invalid")
+
+
+def test_the_open_sessions_after_the_drain_are_counted_by_the_real_psql(tmp_path):
+    """#1007: psql does not interpolate variables in -c; the count runs as real SQL."""
+
+    class Config(_DummyConfig):
+        def environment(self, profile, release):
+            return {"MIGRATION_DATABASE_URL": OWNER, "DATABASE_URL": OWNER}
+
+    backend = _backend(tmp_path)
+    backend.config = Config(backend.config)
+    with psycopg.connect(OWNER):  # One more session of the role while it counts.
+        assert backend.open_sessions(tmp_path / "rel") >= 1

@@ -294,30 +294,32 @@ class Backend:
             "warnings": warnings,
         }
 
-    def open_sessions(self, release: StrPath) -> int:
-        """Sessions of the runtime role still open in the database after the drain (#1007)."""
+    def open_sessions(self, release: StrPath) -> int | None:
+        """Sessions of the runtime role still open in the database after the drain (#1007).
+
+        Informative only: None when it cannot be read, and it never fails the operation. psql does
+        not interpolate variables in ``-c``, so the role name, checked to be a plain identifier, goes
+        in as a literal.
+        """
+        import re
+
         try:
-            runtime = urlsplit(self.config.environment("runtime", release)["DATABASE_URL"]).username or ""
+            runtime = unquote(urlsplit(self.config.environment("runtime", release)["DATABASE_URL"]).username or "")
         except (KeyError, AgentError):
-            return 0
-        output = self.capture(
-            [
-                self.config.get("psql", "/usr/bin/psql"),
-                "-X",
-                "-At",
-                "-v",
-                f"role={unquote(runtime)}",
-                "-c",
-                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
-                " AND usename = :'role' AND pid <> pg_backend_pid()",
-            ],
-            env=self.pg_environment(release),
-            code="database_check_failed",
-        )
+            return None
+        if not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", runtime):
+            return None
+        query = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()"
+        query += f" AND usename = '{runtime}'"  # noqa: S608 - a checked identifier, never quoted text
         try:
+            output = self.capture(
+                [self.config.get("psql", "/usr/bin/psql"), "-X", "-At", "-c", query],
+                env=self.pg_environment(release),
+                code="open_sessions_unread",
+            )
             return int(output.decode().strip() or 0)
-        except ValueError:
-            return 0
+        except (AgentError, ValueError):
+            return None
 
     def backup_mode(self) -> str:
         """``pg_dump`` (default) or ``external``: continuous backup (PITR) of the operator (#683)."""
