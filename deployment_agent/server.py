@@ -367,6 +367,9 @@ def run_update_checks(
         delay = interval
 
 
+ROLLBACK_RETRY_S = 60.0
+
+
 def run_coordination(service: "DeploymentService", stop: threading.Event, *, interval: float = 5.0) -> None:
     """Heartbeat, renewal and the primary's lock (#678); a database outage only waits for the next tick."""
     coordinator = service.coordinator
@@ -380,15 +383,41 @@ def run_coordination(service: "DeploymentService", stop: threading.Event, *, int
 
     follower = Follower(service)
 
+    rollback_thread: list[threading.Thread] = []
+    last_rollback = [0.0]
+
+    def roll_back_interrupted() -> None:
+        """The primary's automatic rollback of an interrupted operation (#999, #1001), in a thread.
+
+        The candidates share ``storage_root``: the journal and the backup of a lost primary are here.
+        Tried at the acquisition and again every ``ROLLBACK_RETRY_S`` while one stays interrupted
+        (a lost primary's migration still open, say), so the heartbeat never waits for it.
+        """
+        rollback = getattr(service, "rollback_interrupted", None)
+        if not callable(rollback) or any(thread.is_alive() for thread in rollback_thread):
+            return
+        last_rollback[0] = time.monotonic()
+        thread = threading.Thread(target=rollback, name="deployment-rollback", daemon=True)
+        rollback_thread[:] = [thread]
+        thread.start()
+
     def acquired() -> None:
         service.reconcile_interrupted()
         service.publish_cluster_release()
+        roll_back_interrupted()
 
     bus = getattr(service, "bus", None)
     while not stop.is_set():
         try:
             coordinator.tick(describe=service.describe_node, on_acquired=acquired)
             if coordinator.is_primary:
+                from .rollout import adopt
+
+                if time.monotonic() - last_rollback[0] >= ROLLBACK_RETRY_S and any(
+                    operation["state"] == "interrupted" for operation in service.store.operations()
+                ):
+                    roll_back_interrupted()
+                adopt(service, follower)  # A lost primary's update, settled by this one (#1001).
                 follower.ensure_started()
                 if bus is not None:
                     bus.cleanup()

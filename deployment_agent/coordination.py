@@ -45,7 +45,11 @@ from .types import JSON
 SCHEMA = "skeleton_deploy"
 # A fixed 64-bit key of the cluster's advisory lock: hashtext-independent, the same in every release.
 LOCK_KEY = 0x736B5F6465706C79  # "sk_deply"
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
+# Held by ``manage.py migrate_atomic`` for its whole transaction (#1000): a new primary never decides
+# about a lost primary's update while its migrations may still run (#1001). The same value is in
+# ``skeleton/system/management/commands/migrate_atomic.py``.
+MIGRATION_LOCK_KEY = 0x736B5F6D69677261  # "sk_migra"
 NODE_ID = re.compile(r"[a-z0-9-]{1,40}")
 ROLES = ("candidate", "follower")
 # Keys of the channel between agents (#680), written by earlier versions of bootstrap.py (#938).
@@ -120,6 +124,8 @@ DDL = (
     " id text PRIMARY KEY, github text NOT NULL DEFAULT '', url text NOT NULL DEFAULT '',"
     " publisher text NOT NULL, channels jsonb NOT NULL DEFAULT '[]', private boolean NOT NULL DEFAULT false,"
     " epoch bigint NOT NULL)",
+    # Version 5 (#1001): django_migrations as the plan was approved, for a primary that takes over.
+    "ALTER TABLE skeleton_deploy.rollout ADD COLUMN IF NOT EXISTS base_applied jsonb",
     "REVOKE ALL ON ALL TABLES IN SCHEMA skeleton_deploy FROM PUBLIC",
     'GRANT SELECT ON skeleton_deploy."primary", skeleton_deploy.schema_version, skeleton_deploy.rollout,'
     " skeleton_deploy.agent_target, skeleton_deploy.artifact, skeleton_deploy.release_inputs,"
@@ -428,13 +434,15 @@ class Coordinator:
         base_generation: int,
         target_generation: int,
         nodes_json: str,
+        base_applied_json: str | None = None,
     ) -> None:
         """Announce a rollout row fenced by the primary's lock connection and epoch."""
         with self._lock:
             self.assert_primary()
             self.fenced_update(
                 "INSERT INTO skeleton_deploy.rollout (operation_id, epoch, mode, phase, release, release_digest,"
-                " base_generation, target_generation, nodes) VALUES (%s, %s, %s, 'prepare', %s, %s, %s, %s, %s)"
+                " base_generation, target_generation, nodes, base_applied)"
+                " VALUES (%s, %s, %s, 'prepare', %s, %s, %s, %s, %s, %s)"
                 " ON CONFLICT (operation_id) DO UPDATE SET epoch = excluded.epoch, nodes = excluded.nodes",
                 (
                     operation_id,
@@ -445,6 +453,7 @@ class Coordinator:
                     base_generation,
                     target_generation,
                     nodes_json,
+                    base_applied_json,
                 ),
             )
 
@@ -472,6 +481,36 @@ class Coordinator:
                     (phase, current_node, self.epoch, operation_id),
                 )
             self.notice("rollout")
+
+    def last_rollout(self) -> JSON | None:
+        """The newest rollout of the cluster, whatever primary announced it (#1001)."""
+        row = self.query_one(
+            "SELECT operation_id, epoch, mode, phase, release, base_applied FROM skeleton_deploy.rollout"
+            " ORDER BY started_at DESC LIMIT 1"
+        )
+        if row is None:
+            return None
+        applied = row[5]
+        if isinstance(applied, str):
+            applied = json.loads(applied)
+        keys = ("operation_id", "epoch", "mode", "phase", "release")
+        return {**dict(zip(keys, row[:5], strict=True)), "base_applied": applied}
+
+    def rollout_state(self, operation_id: str) -> JSON | None:
+        """The phase and epoch of one operation's rollout, or None when it has none (#1001)."""
+        row = self.query_one(
+            "SELECT phase, epoch FROM skeleton_deploy.rollout WHERE operation_id = %s", (operation_id,)
+        )
+        return None if row is None else {"phase": row[0], "epoch": row[1]}
+
+    def migration_running(self) -> bool:
+        """A ``migrate_atomic`` transaction holds ``MIGRATION_LOCK_KEY`` somewhere (#1001)."""
+        with self._lock:
+            row = self.query_one("SELECT pg_try_advisory_lock(%s)", (MIGRATION_LOCK_KEY,))
+            if row is not None and row[0]:
+                self.query_one("SELECT pg_advisory_unlock(%s)", (MIGRATION_LOCK_KEY,))
+                return False
+            return True
 
     def rollout_answers(self, operation_id: str) -> dict[str, str]:
         with self._lock:

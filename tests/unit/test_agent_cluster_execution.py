@@ -1,4 +1,4 @@
-"""The primary's side of an update across a cluster (#681): what each follower failure leaves.
+"""The primary's side of an update across a cluster (#681, #1001): what each failure leaves.
 
 The followers' answers come from a fake ``Rollout``; their side of every phase is proven against
 PostgreSQL in ``tests/integration/test_agent_rollout.py``. Here the real ``execute``, ``finish``
@@ -29,6 +29,11 @@ class Cluster:
         if phase == self.fail:
             raise AgentError(code, 409, [{"code": "node_timeout", "component": "node-b"}])
 
+    def wait_some(self, phase, *, timeout, nodes=None):
+        self.log.append(("wait", phase))
+        waited = self.nodes if nodes is None else nodes
+        return {node: "node_timeout" for node in waited} if phase == self.fail else {}
+
     def phase(self, phase):
         self.log.append(("phase", phase))
 
@@ -43,6 +48,12 @@ class Coordinator:
 
     def assert_primary(self):
         pass
+
+    def rollout_state(self, operation_id):
+        return None  # No other primary settled anything.
+
+    def migration_running(self):
+        return False
 
     def publish_release(self, *args):
         pass
@@ -63,8 +74,16 @@ def primary(approved_deployment, monkeypatch, tmp_path):  # noqa: F811 - the imp
         return lambda *args, **kwargs: log.append((name, *(str(argument) for argument in args[:2])))
 
     service.backend.drain = recorder("drain")
+    service.backend.probe = lambda path: {"migrations": [], "applied": [], "targets": []}
     service.backend.backup = lambda *args: log.append(("backup",)) or str(tmp_path / "backup.json")
-    service.backend.manage = lambda release, argv, profile, code: log.append(("manage", argv[0]))
+
+    def manage(release, argv, profile, code):
+        log.append(("manage", argv[0]))
+        if argv[0] == failing["command"]:
+            raise AgentError("migration_failed", 409)
+
+    failing = {"command": None}
+    service.backend.manage = manage
     service.backend.cutover = recorder("cutover")
     service.backend.start = recorder("start")
     service.backend.restore = recorder("restore")
@@ -84,6 +103,7 @@ def primary(approved_deployment, monkeypatch, tmp_path):  # noqa: F811 - the imp
         worker.target(*worker.args)
         return service.store.get("operations", values["operation_id"])
 
+    run.failing = failing
     return service, run, log, cluster, previous
 
 
@@ -99,15 +119,16 @@ def test_a_window_update_prepares_everywhere_backs_up_after_the_drain_and_migrat
     assert steps.index("wait:prepare") < steps.index("drain") < steps.index("wait:drain") < steps.index("backup")
     migrations = [entry for entry in log if entry == ("manage", "migrate")]
     assert len(migrations) == 1 and steps.index("backup") < log.index(("manage", "migrate"))
+    # The primary commits and serves before the followers switch (#1001).
     assert steps.index("health") < steps.index("wait:cutover") < steps.index("wait:resume")
-    assert ("phase", "done") in log and not marker(service)
+    assert ("phase", "done") in log and not marker(service) and operation["out_of_pool"] == []
 
 
 def test_a_follower_that_fails_the_prepare_leaves_no_maintenance_and_no_migration(primary):
     service, run, log, _, _ = primary
     operation = run(fail="prepare")
     assert (operation["state"], operation["error"]) == ("failed", "follower_prepare_failed")
-    assert log == [("wait", "prepare")]  # No drain, no backup, no migration.
+    assert log == [("wait", "prepare"), ("phase", "done")]  # No drain, no backup, no migration; settled.
     assert not marker(service)
     service.ensure_available()  # Nothing to recover: the cluster takes the next update.
 
@@ -115,24 +136,45 @@ def test_a_follower_that_fails_the_prepare_leaves_no_maintenance_and_no_migratio
 def test_a_follower_that_fails_the_drain_brings_every_node_back_without_a_migration(primary):
     service, run, log, _, previous = primary
     operation = run(fail="drain")
-    assert (operation["state"], operation["error"]) == ("failed", "follower_drain_failed")
-    assert ("phase", "abort") in log and ("start", str(previous), operation["id"]) in log
-    assert not any(entry[0] in ("backup", "manage") for entry in log)
+    assert (operation["state"], operation["stage"], operation["error"]) == (
+        "cancelled",
+        "aborted",
+        "follower_drain_failed",
+    )
+    assert ("start", str(previous), operation["id"]) in log
+    assert log.index(("wait", "abort")) < log.index(("phase", "done"))  # Every node back, then settled.
+    assert not any(entry[0] in ("backup", "restore") or entry == ("manage", "migrate") for entry in log)
     assert not marker(service)  # The primary serves its release again, like the followers.
     service.ensure_available()
 
 
-def test_a_follower_that_fails_the_cutover_keeps_the_maintenance_until_recover_completes(primary):
-    service, run, log, cluster, _ = primary
+def test_a_follower_that_fails_the_cutover_leaves_the_pool_and_the_update_succeeds(primary):
+    """#1001: the database is migrated; the node stays out (stopped) and converges on its own."""
+    service, run, log, _, _ = primary
     operation = run(fail="cutover")
-    assert (operation["state"], operation["error"]) == ("failed", "follower_cutover_failed")
-    assert log.count(("manage", "migrate")) == 1 and marker(service)  # Migrated: the maintenance stays.
-    with pytest.raises(AgentError, match="recovery_or_operation_pending"):
-        service.ensure_available()
-    cluster["current"] = Cluster(log)  # The node came back (or was forgotten): the cutover answers now.
-    recovered = service.recover(operation["id"], "complete")
-    assert recovered["state"] == "succeeded" and recovered["stage"] == "ready"
-    assert log[-1] == ("phase", "done") and ("wait", "resume") in log and not marker(service)
+    assert (operation["state"], operation["stage"]) == ("succeeded", "ready")
+    assert operation["out_of_pool"] == [{"node": "node-b", "code": "node_timeout"}]
+    assert log.count(("manage", "migrate")) == 1 and not marker(service)  # The primary serves.
+    assert not any(entry[0] == "restore" for entry in log)  # Never a rollback after the commit.
+    assert ("phase", "done") in log
+    service.ensure_available()  # The next update may run.
+
+
+def test_a_primary_that_fails_after_the_migrations_restores_and_then_frees_the_followers(primary, tmp_path):
+    """#1001: the database goes back first; only then do the followers serve their old release."""
+    service, run, log, _, previous = primary
+    (tmp_path / "backup.json").write_text('{"database": "database.dump"}')
+    run.failing["command"] = "check_application_configuration"  # After migrate, before the traffic.
+    operation = run()
+    run.failing["command"] = None
+    assert (operation["state"], operation["error"], operation["rollback"]) == (
+        "restored",
+        "migration_failed",
+        "restore",
+    )
+    restore = next(index for index, entry in enumerate(log) if entry[0] == "restore")
+    assert restore < log.index(("wait", "abort")) < log.index(("phase", "done"))
+    assert ("cutover", str(previous)) in log and not marker(service)
 
 
 def test_a_rolling_update_that_fails_on_a_follower_keeps_the_primary_on_the_new_release(primary):

@@ -373,6 +373,7 @@ class DeploymentService:
             "error",
             "rollback",
             "rollback_error",
+            "out_of_pool",
             "created_at",
             "updated_at",
             "traffic_released",

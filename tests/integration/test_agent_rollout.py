@@ -444,3 +444,150 @@ def test_cluster_restart_goes_node_by_node_with_the_same_release_and_refuses_whe
     with pytest.raises(AgentError) as busy:
         DeploymentService.cluster_restart(primary_service)
     assert (busy.value.code, busy.value.status) == ("cluster_busy", 409)
+
+
+# --------------------------------------------------------------------------- #1001: the outcomes
+
+
+def follow_with(follower, stop):
+    while not stop.is_set():
+        follower.tick()
+        stop.wait(0.05)
+
+
+def as_release(directory):
+    """The follower's old release with what a switch reads (inventory and owned files)."""
+    atomic_json(directory / "inventory.json", {"generation": 1, "core": {}, "apps": []}, 0o644)
+    owned = owned_snapshot(directory)
+    atomic_json(directory / "owned-files.json", owned, 0o644)
+    return digest(owned)
+
+
+def wait_for(condition, seconds=5.0):
+    deadline = threading.Event()
+    for _ in range(int(seconds / 0.05)):
+        if condition():
+            return True
+        deadline.wait(0.05)
+    return condition()
+
+
+def test_a_follower_that_fails_the_cutover_stays_out_stopped_and_comes_back_by_itself(cluster, monkeypatch):
+    primary, service, new, release_digest = cluster
+    health = {"ok": False}
+
+    def check(service, inventory):
+        service.log.append(("health", "ok" if health["ok"] else "failed"))
+        if not health["ok"]:
+            raise AgentError("application_smoke_failed", 409)
+
+    monkeypatch.setattr(execution, "health", check)
+    follower = rollout.Follower(service)
+    follower.started_services = True
+    marker = Path(service.config["maintenance_marker"])
+    stop = threading.Event()
+    thread = threading.Thread(target=follow_with, args=(follower, stop), daemon=True)
+    thread.start()
+    try:
+        run = rollout.begin(PrimaryService(primary), {"id": "op-out"}, plan_record(new, release_digest))
+        run.wait("prepare", timeout=10, code="follower_prepare_failed")
+        run.wait("drain", timeout=10, code="follower_drain_failed")
+        primary.publish_release(str(new), 2, release_digest)  # Committed: what the node converges to.
+        assert run.wait_some("cutover", timeout=10) == {"node-b": "application_smoke_failed"}
+        assert service.log[-1] == ("drain", "2-plan")  # Stopped, whatever the pointer names.
+        assert run.wait_some("resume", timeout=1, nodes=[]) == {}
+        stop.wait(0.3)
+        assert marker.exists() and service.active.name == "node-b-old"  # Out of the pool, never serving.
+        run.phase("done")
+        assert wait_for(lambda: service.coordinator.agent_problem == ("out_of_pool", "2-plan"))
+        assert marker.exists() and ("start", "node-b-old") not in service.log  # Never the old release.
+        health["ok"] = True
+        follower.retry_at = 0.0  # The next attempt, without waiting the minute.
+        assert wait_for(lambda: not marker.exists())
+    finally:
+        stop.set()
+        thread.join(5)
+    assert service.active.name == "2-plan" and service.coordinator.agent_problem is None
+
+
+class AdoptingPrimary:
+    """A candidate that takes over: its own journal, the probe of its active release."""
+
+    def __init__(self, tmp_path, coordinator, release, applied):
+        from deployment_agent.storage import Store
+
+        self.coordinator = coordinator
+        self.store = Store(tmp_path / f"{coordinator.settings.node_id}-journal")
+        self.release = release
+        self.backend = type("Backend", (), {"probe": lambda _self, path: {"applied": applied}})()
+
+    def state(self):
+        return {"release": str(self.release)}
+
+
+def lost_primary(cluster, tmp_path, operation_id):
+    """node-a starts a window update, the follower drains, then node-a is lost (#1001)."""
+    primary, service, new, release_digest = cluster
+    old = service.active
+    old_digest = as_release(old)
+    primary.publish_release(str(old), 1, old_digest)  # The release the cluster still runs.
+    record = plan_record(new, release_digest)
+    record["plan"]["applied_migrations"] = [["sk_flows", "0009_submission_definition_version"]]
+    stop = threading.Event()
+    thread = threading.Thread(target=follow_until, args=(service, stop), daemon=True)
+    thread.start()
+    try:
+        run = rollout.begin(PrimaryService(primary), {"id": operation_id}, record)
+        run.wait("prepare", timeout=10, code="follower_prepare_failed")
+        run.wait("drain", timeout=10, code="follower_drain_failed")
+    finally:
+        stop.set()
+        thread.join(5)
+    primary.release()
+    other = coordinator("node-c", tmp_path)
+    assert other.try_acquire()
+    return other, record["plan"]["applied_migrations"], old
+
+
+def test_a_new_primary_brings_every_node_back_when_the_migrations_rolled_back(cluster, tmp_path):
+    _, service, _, _ = cluster
+    other, applied, old = lost_primary(cluster, tmp_path, "op-adopt")
+    try:
+        assert other.last_rollout()["base_applied"] == applied
+        assert rollout.adopt(AdoptingPrimary(tmp_path, other, old, applied)) == "back"
+        assert other.rollout_state("op-adopt")["phase"] == "done" and other.problem is None
+        rollout.Follower(service).tick()  # Settled: the drained follower converges to the old release.
+    finally:
+        other.close()
+    assert not Path(service.config["maintenance_marker"]).exists()
+    assert service.log[-4:] == [
+        ("cutover", "node-b-old"),
+        ("start", "node-b-old"),
+        ("health", "ok"),
+        ("active", "node-b-old"),
+    ]
+
+
+def test_a_new_primary_waits_when_the_database_changed_or_a_migration_still_runs(cluster, tmp_path):
+    import psycopg
+
+    from deployment_agent.coordination import MIGRATION_LOCK_KEY
+
+    _, service, _, _ = cluster
+    other, applied, old = lost_primary(cluster, tmp_path, "op-wait")
+    marker = Path(service.config["maintenance_marker"])
+    try:
+        changed = AdoptingPrimary(tmp_path, other, old, [*applied, ["sk_flows", "0010_next"]])
+        assert rollout.adopt(changed) is None
+        assert other.problem == "previous_primary_holds_operation"
+        with psycopg.connect(OWNER, autocommit=True) as migrating:
+            migrating.execute("SELECT pg_advisory_lock(%s)", (MIGRATION_LOCK_KEY,))
+            assert other.migration_running()
+            assert rollout.adopt(AdoptingPrimary(tmp_path, other, old, applied)) is None
+            assert other.problem == "migration_in_progress"
+        assert not other.migration_running()
+        assert other.rollout_state("op-wait")["phase"] == "drain"  # Nothing settled.
+        rollout.Follower(service).tick()
+    finally:
+        other.close()
+    assert marker.exists() and ("start", "node-b-old") not in service.log  # The nodes wait in maintenance.

@@ -47,6 +47,7 @@
     <dl class="meta-list sm:grid-cols-1!">
       <div><dt>{% translate "Backup" %}</dt><dd>{% if operation.result.backup %}{% translate "Feito" %}{% else %}—{% endif %}</dd></div>
       <div><dt>{% translate "Tráfego liberado" %}</dt><dd>{{ operation.result.traffic_released|yesno:_("Sim,Não") }}</dd></div>
+      {% if operation.result.out_of_pool %}<div><dt>{% translate "Nós fora do pool" %}</dt><dd>{% for item in operation.result.out_of_pool %}<code>{{ item.node }}</code>{% if not forloop.last %}, {% endif %}{% endfor %}. {% translate "Cada um ficou parado e tenta se atualizar sozinho; o motivo aparece em Nós." %}</dd></div>{% endif %}
     </dl>
   </section>
   {% endif %}
