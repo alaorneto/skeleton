@@ -191,7 +191,9 @@ def test_in_a_cluster_the_launcher_waits_for_the_agent_even_with_a_release(tmp_p
         point(root / "current", release(root, "r1"))
         runner.step()
         runner.step()
-        assert runner.child is None and state_of(tmp_path) == {
+        state = state_of(tmp_path)
+        assert isinstance(state.pop("heartbeat_at"), float)  # The sign of life of the launcher (#1003).
+        assert runner.child is None and state == {
             "id": "",
             "pid": None,
             "reason": "agent",
@@ -586,12 +588,15 @@ def test_the_heartbeat_goes_on_while_a_stop_waits_for_the_child(tmp_path, monkey
 
     monkeypatch.setattr(launcher_module, "HEARTBEAT_SECONDS", 0.05)
     stubborn = tmp_path / "stubborn.py"
+    ready = tmp_path / "ready"
     stubborn.write_text(
-        "import signal, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nwhile True: time.sleep(0.05)\n"
+        "import pathlib, signal, sys, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "pathlib.Path(sys.argv[1]).write_text('ready')\nwhile True: time.sleep(0.05)\n"
     )
-    runner, root = make_launcher(tmp_path, grace=1.0, command=[sys.executable, str(stubborn)])
+    runner, root = make_launcher(tmp_path, grace=2.0, command=[sys.executable, str(stubborn), str(ready)])
     point(root / "current", release(root, "r1"))
     runner.step()
+    assert until(ready.exists)  # SIGTERM only once the child ignores it.
     thread = threading.Thread(target=runner._beat_forever, daemon=True)
     thread.start()
     try:
