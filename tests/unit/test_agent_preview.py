@@ -27,6 +27,7 @@ PLAN_KEYS = {
     "migration_mode",
     "migration_mode_reason",
     "preflight",
+    "rehearsal",
     "generation",
     "action",
     "components",

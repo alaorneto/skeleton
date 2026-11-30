@@ -22,6 +22,7 @@ from .storage import (
     identifier,
     inventory_files,
     load_json,
+    log_internal_error,
     now,
     private_file,
 )
@@ -321,6 +322,95 @@ class Backend:
         except (AgentError, ValueError):
             return None
 
+    REHEARSAL_KEYS = ("REHEARSAL_DATABASE_URL", "REHEARSAL_RUNTIME_DATABASE_URL")
+
+    def rehearsal_urls(self) -> dict[str, str] | None:
+        """The sibling database of the rehearsal (#1010), from ``rehearsal_env_file``; None when off."""
+        if not self.config.get("rehearsal_env_file"):
+            return None
+        values = read_environment(self.config["rehearsal_env_file"])
+        if any(not values.get(key) for key in self.REHEARSAL_KEYS):
+            raise AgentError("invalid_rehearsal_configuration", 409)
+        owner, runtime = (values[key] for key in self.REHEARSAL_KEYS)
+        production = urlsplit(self.config.environment("migration", self.store.root)["MIGRATION_DATABASE_URL"])
+        if any(
+            urlsplit(url).path == production.path and urlsplit(url).netloc == production.netloc
+            for url in (owner, runtime)
+        ):
+            raise AgentError("rehearsal_database_is_production", 409)  # Never the production database.
+        return {"owner": owner, "runtime": runtime}
+
+    def rehearse(self, release: StrPath, source: StrPath, *, atomic: bool) -> JSON:
+        """The pending migrations of ``release`` over a copy of the production data (#1010).
+
+        ``pg_dump`` of the production schema (no lock on writes), restored into the sibling database
+        by the same path as a real restore, then the release's migrate (``migrate_atomic`` when the plan
+        runs in one transaction) and ``check_skeleton_schema`` with the runtime role, both pointed at
+        the sibling only. The sibling schema is emptied at the end, passed or failed. Returns
+        ``{"state": "passed", "duration_s", "dump_bytes"}`` or raises the code of the step that failed.
+        """
+        import time
+
+        from .restore_sql import EMPTY_SCHEMA
+
+        urls = self.rehearsal_urls()
+        if urls is None:
+            raise AgentError("rehearsal_not_configured", 409)
+        owner = self.pg_environment_for(urls["owner"])
+        probe = self.store.root / "probe"
+        probe.mkdir(exist_ok=True, mode=0o700)
+        dump = probe / f"rehearsal-{uuid4().hex}.dump"
+        release = Path(release)
+        started = time.monotonic()
+        try:
+            self.run(
+                [
+                    self.config.get("pg_dump", "/usr/bin/pg_dump"),
+                    "--format=custom",
+                    "--schema=skeleton",
+                    "--file",
+                    dump,
+                ],
+                env=self.pg_environment(source),
+                code="rehearsal_dump_failed",
+            )
+            size = dump.stat().st_size
+            self.restore_dump(dump, owner, code="rehearsal_restore_failed")
+            migrate = ["migrate_atomic", "--noinput"] if atomic else ["migrate", "--noinput"]
+            sibling = {"MIGRATION_DATABASE_URL": urls["owner"], "DATABASE_URL": urls["runtime"]}
+            self.run(
+                [release / ".venv/bin/python", "manage.py", *migrate],
+                env={**self.config.environment("migration", release), **sibling},
+                cwd=release,
+                code="rehearsal_migration_failed",
+            )
+            runtime = {**self.config.environment("runtime", release), "DATABASE_URL": urls["runtime"]}
+            self.run(
+                [release / ".venv/bin/python", "manage.py", "check_skeleton_schema"],
+                env=runtime,
+                cwd=release,
+                code="rehearsal_schema_failed",
+            )
+            return {"state": "passed", "duration_s": round(time.monotonic() - started, 1), "dump_bytes": size}
+        finally:
+            dump.unlink(missing_ok=True)
+            try:
+                # Always empty: a copy of personal data never stays in the sibling (#1010).
+                self.run(
+                    [
+                        self.config.get("psql", "/usr/bin/psql"),
+                        "--no-psqlrc",
+                        "--set",
+                        "ON_ERROR_STOP=1",
+                        "-c",
+                        EMPTY_SCHEMA,
+                    ],
+                    env=owner,
+                    code="rehearsal_cleanup_failed",
+                )
+            except AgentError as error:
+                log_internal_error(error)
+
     def backup_mode(self) -> str:
         """``pg_dump`` (default) or ``external``: continuous backup (PITR) of the operator (#683)."""
         return str((self.config.get("backup") or {}).get("mode", "pg_dump"))
@@ -482,11 +572,16 @@ class Backend:
         self.stop_workers(release, operation)
 
     def pg_environment(self, release: StrPath) -> dict[str, str]:
-        result = self.operator_env()
         if self.config.get("backup_env_file"):
-            url = urlsplit(read_environment(self.config["backup_env_file"])["MIGRATION_DATABASE_URL"])
+            value = read_environment(self.config["backup_env_file"])["MIGRATION_DATABASE_URL"]
         else:
-            url = urlsplit(self.config.environment("migration", release)["MIGRATION_DATABASE_URL"])
+            value = self.config.environment("migration", release)["MIGRATION_DATABASE_URL"]
+        return self.pg_environment_for(value)
+
+    def pg_environment_for(self, value: str) -> dict[str, str]:
+        """``PG*`` variables of a PostgreSQL URL, for pg_dump, pg_restore and psql."""
+        result = self.operator_env()
+        url = urlsplit(value)
         hosts, ports = host_lists(url.netloc)
         result.update(
             {
@@ -638,46 +733,7 @@ class Backend:
         # Combine schema reset and restore in ONE PostgreSQL transaction so an interrupted
         # restore rolls back completely instead of leaving an empty schema (#920). The schema is
         # emptied, never recreated, and the dump's settings fit the server (restore_sql, #989).
-        probe = self.store.root / "probe"
-        probe.mkdir(exist_ok=True, mode=0o700)
-        dump_sql = probe / f"restore-dump-{uuid4().hex}.sql"
-        script = probe / f"restore-{uuid4().hex}.sql"
-        try:
-            self.run(
-                [
-                    self.config.get("pg_restore", "/usr/bin/pg_restore"),
-                    "--no-owner",
-                    "--file",
-                    dump_sql,
-                    database,
-                ],
-                env=self.pg_environment(release),
-                code="restore_failed",
-            )
-            descriptor = os.open(script, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(descriptor, "wb") as output:
-                if hasattr(os, "fchmod"):
-                    os.fchmod(output.fileno(), 0o600)
-                if not dump_sql.is_file():
-                    raise AgentError("restore_failed", 409)  # Never an emptied schema without the dump.
-                with dump_sql.open("rb") as source_sql:
-                    write_script(source_sql, output)
-            self.run(
-                [
-                    self.config.get("psql", "/usr/bin/psql"),
-                    "--no-psqlrc",
-                    "--single-transaction",
-                    "--set",
-                    "ON_ERROR_STOP=1",
-                    "--file",
-                    script,
-                ],
-                env=self.pg_environment(release),
-                code="restore_failed",
-            )
-        finally:
-            dump_sql.unlink(missing_ok=True)
-            script.unlink(missing_ok=True)
+        self.restore_dump(database, self.pg_environment(release), code="restore_failed")
         for resource in metadata["resources"]:
             source, target = Path(resource["snapshot"]), Path(resource["path"])
             if resource["directory"]:
@@ -691,6 +747,49 @@ class Backend:
                 # The displaced resource is durable recovery evidence, not silently deleted.
             else:
                 atomic_bytes(target, source.read_bytes(), source.stat().st_mode & 0o777)
+
+    def restore_dump(self, database: Path, env: dict[str, str], *, code: str) -> None:
+        """A custom-format dump into the schema ``skeleton`` of ``env``'s database, in one transaction."""
+        probe = self.store.root / "probe"
+        probe.mkdir(exist_ok=True, mode=0o700)
+        dump_sql = probe / f"restore-dump-{uuid4().hex}.sql"
+        script = probe / f"restore-{uuid4().hex}.sql"
+        try:
+            self.run(
+                [
+                    self.config.get("pg_restore", "/usr/bin/pg_restore"),
+                    "--no-owner",
+                    "--file",
+                    dump_sql,
+                    database,
+                ],
+                env=env,
+                code=code,
+            )
+            descriptor = os.open(script, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(descriptor, "wb") as output:
+                if hasattr(os, "fchmod"):
+                    os.fchmod(output.fileno(), 0o600)
+                if not dump_sql.is_file():
+                    raise AgentError(code, 409)  # Never an emptied schema without the dump.
+                with dump_sql.open("rb") as source_sql:
+                    write_script(source_sql, output)
+            self.run(
+                [
+                    self.config.get("psql", "/usr/bin/psql"),
+                    "--no-psqlrc",
+                    "--single-transaction",
+                    "--set",
+                    "ON_ERROR_STOP=1",
+                    "--file",
+                    script,
+                ],
+                env=env,
+                code=code,
+            )
+        finally:
+            dump_sql.unlink(missing_ok=True)
+            script.unlink(missing_ok=True)
 
 
 def backend_for(config: "Config", store: "Store") -> "Backend":

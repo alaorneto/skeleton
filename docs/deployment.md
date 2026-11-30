@@ -1208,6 +1208,15 @@ Esta seção é o backup que o agente faz antes de cada migration, para desfazer
 
 **Conferência antes da manutenção** (#246). A prévia e o início da execução conferem, antes de criar o marcador de manutenção ou drenar o web, que cada caminho de `recovery_paths` existe, é absoluto e não é nem contém symlink (`invalid_recovery_path`, `recovery_path_symlink`), que `pg_dump`, `pg_restore` e `psql` são executáveis (`backup_tool_unavailable`) e que o `smoke_token_file` passa pela mesma regra de permissão do token de controle (`insecure_private_file`). Um erro desses termina a operação `failed` sem manutenção: corrija a configuração e submeta de novo. As conferências dentro do backup continuam como segunda barreira.
 
+**Ensaio das migrations numa cópia dos dados (#1010).** Com um banco irmão configurado, a prévia de um plano com migrations executa essas migrations sobre uma cópia dos dados de produção antes de qualquer manutenção: `pg_dump --schema=skeleton` de produção (sem travar escritas), restore no banco irmão pelo mesmo caminho do restore real (uma transação, `restore_sql`), o `migrate` do release novo (`migrate_atomic` quando o plano usa a transação única) e `check_skeleton_schema` com a role runtime, os dois apontados só para o banco irmão. No fim, com sucesso ou falha, o schema do banco irmão é esvaziado: a cópia de dados pessoais nunca fica lá. O plano traz o resultado em `rehearsal`: `passed`, com `duration_s` e `dump_bytes`; `not_configured`; `not_needed` (sem migrations); ou `skipped`, com `reason: too_large`, quando as tabelas do schema passam de `rehearsal_max_bytes` (padrão 2 GiB). Um ensaio que falha recusa o plano com o código da etapa (`rehearsal_dump_failed`, `rehearsal_restore_failed`, `rehearsal_migration_failed`, `rehearsal_schema_failed`) e o log da operação, e nada é aprovado; `rehearsal_database_is_production` recusa uma configuração que aponte para o próprio banco de produção. O banco irmão é criado uma vez pelo administrador do PostgreSQL, no mesmo cluster (as roles são do cluster), com o mesmo `bootstrap.sql`:
+
+```sh
+psql -U postgres -c 'CREATE DATABASE skeleton_rehearsal'
+psql -U postgres -d skeleton_rehearsal -f deploy/postgres/bootstrap.sql
+```
+
+Nos containers, defina no serviço `agent` `SKELETON_REHEARSAL_DATABASE_URL` (o owner no banco irmão) e `SKELETON_REHEARSAL_RUNTIME_DATABASE_URL` (a runtime no banco irmão); a partida grava o arquivo privado `rehearsal.env` e a chave `rehearsal_env_file` do `agent.json`. Fora deles, aponte `rehearsal_env_file` para um arquivo `0600` com `REHEARSAL_DATABASE_URL` e `REHEARSAL_RUNTIME_DATABASE_URL`. O ensaio lê toda a produção uma vez por prévia (carga de I/O) e leva o tempo das migrations sobre os dados reais.
+
 **Banco, backup e disco antes da manutenção (#1007).** A prévia e o início da execução também conferem o banco com a credencial owner (`database_checks`), e a prévia grava o resultado no plano (`preflight`: versões, tamanho das tabelas do schema, espaço necessário e livre para o backup, relações e capacidade de travas, avisos). Recusam, antes de qualquer manutenção:
 
 | Código | O que significa | Como corrigir |
