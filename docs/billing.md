@@ -4,6 +4,8 @@
 
 A cobrança vem **desligada por padrão** (`SKELETON_BILLING_ENABLED=false`). Nesse estado, as tabelas existem e permanecem vazias, sem alterar nenhum comportamento do núcleo: instalações próprias que não vendem a plataforma continuam idênticas.
 
+Para ligar a cobrança e abrir o cadastro de organizações pagas em produção, siga o roteiro [Abrir o cadastro com cobrança](billing-launch.md): pré-requisitos, configuração, pacotes, vouchers, ensaio com o provedor em modo teste e virada para produção.
+
 ## Decisões
 
 - **O núcleo é a fonte de verdade.** Planos, períodos, trial, vouchers, faturas, inadimplência e cotas são calculados no núcleo. O provedor de pagamento atua apenas para receber o pagamento de cada fatura. Isso garante comportamento uniforme entre provedores e dispensa migração de assinaturas ao trocar de provedor. Assinaturas nativas dos provedores (como Stripe Billing ou preapproval do Mercado Pago) não são usadas.

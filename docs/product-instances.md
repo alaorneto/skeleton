@@ -74,6 +74,8 @@ Com o cadastro ligado, qualquer pessoa autenticada com e-mail verificado pode cr
 
 Se a política tiver alguma regra marcada como exigida na criação, o cadastro público fica indisponível (e a lista de organizações da plataforma exibe um aviso). O filtro "Criadas por cadastro" lista as organizações originadas por esse fluxo.
 
+Para abrir o cadastro com cobrança em produção, com o ensaio no modo teste do provedor e a verificação de cada passo, siga o roteiro [Abrir o cadastro com cobrança](billing-launch.md).
+
 ## 8. Cliente da API de plataforma
 
 Ative `SKELETON_INSIGHTS_ENABLED` para que a instância colete o resumo por organização e as métricas diárias consultadas pela central ([resumo e métricas](platform-api.md#resumo-e-métricas-skeletoninsights)).
