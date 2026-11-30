@@ -1,0 +1,103 @@
+"""What would fail the backup, the migrations or the restore, found before any maintenance (#1007).
+
+The database answers through a simulated ``psql`` and ``pg_dump``; the same checks against a real
+PostgreSQL are in ``tests/integration/test_agent_atomic_restore.py``.
+"""
+
+import os
+from collections import namedtuple
+
+import pytest
+
+from deployment_agent.backends import Backend
+from deployment_agent.storage import AgentError
+
+Usage = namedtuple("Usage", "total used free")
+OWNER = "postgres://skeleton_owner:secret@db.example.test:5432/skeleton"
+
+
+class Config(dict):
+    def environment(self, profile, release):
+        return {"MIGRATION_DATABASE_URL": OWNER, "DATABASE_URL": OWNER.replace("owner", "runtime")}
+
+
+class Store:
+    def __init__(self, root):
+        self.root = root
+
+
+class Database(Backend):
+    """``psql`` answers ``server``, ``tables``, ``relations`` and ``capacity``; ``pg_dump`` its version."""
+
+    def __init__(self, tmp_path, *, server=160015, tables=10_000, relations=500, capacity=6400, client=18, **config):
+        super().__init__(Config(storage_root=str(tmp_path), **config), Store(tmp_path))
+        self.answers = {"server": server, "tables": tables, "relations": relations, "capacity": capacity}
+        self.client, self.runs, self.schema_only = client, [], None
+
+    def capture(self, arguments, *, env=None, cwd=None, code="command_failed"):
+        if arguments[-1] == "--version":
+            return f"pg_dump (PostgreSQL) {self.client}.7\n".encode()
+        values = self.answers
+        return f"{values['server']} {values['tables']} {values['relations']} {values['capacity']}\n".encode()
+
+    def run(self, arguments, *, env=None, cwd=None, code="command_failed"):
+        self.runs.append([str(argument) for argument in arguments])
+        if self.schema_only is not None:
+            raise AgentError(code, 409)
+
+
+@pytest.fixture
+def free(monkeypatch):
+    space = {"free": 10**12}
+    monkeypatch.setattr("deployment_agent.backends.shutil.disk_usage", lambda path: Usage(0, 0, space["free"]))
+    return space
+
+
+def test_a_sound_environment_adds_no_refusal_and_says_what_it_read(tmp_path, free):
+    backend = Database(tmp_path)
+    result = backend.database_checks(tmp_path)
+    assert result["server_major"] == 16 and result["client_major"] == 18 and result["warnings"] == []
+    assert result["backup_bytes_needed"] == 11_000 and result["backup_bytes_free"] == 10**12
+    assert backend.runs == [["/usr/bin/pg_dump", "--schema-only", "--schema=skeleton", "--file", os.devnull]]
+    assert "secret" not in repr(result)
+
+
+@pytest.mark.parametrize(
+    ("answers", "space", "code"),
+    [
+        ({"client": 15}, None, "backup_client_older_than_server"),
+        ({"tables": 2_000_000}, 1_000_000, "insufficient_backup_space"),
+        ({"relations": 4000, "capacity": 6400}, None, "restore_lock_capacity"),
+    ],
+)
+def test_each_condition_that_would_fail_later_refuses_now(tmp_path, free, answers, space, code):
+    if space is not None:
+        free["free"] = space
+    with pytest.raises(AgentError) as refused:
+        Database(tmp_path, **answers).database_checks(tmp_path)
+    assert (refused.value.code, refused.value.status) == (code, 409)
+
+
+def test_the_owner_dump_of_the_schema_must_work(tmp_path, free):
+    backend = Database(tmp_path)
+    backend.schema_only = "fails"
+    with pytest.raises(AgentError, match="backup_rehearsal_failed"):
+        backend.database_checks(tmp_path)
+
+
+def test_a_client_newer_than_the_restore_knows_is_a_warning(tmp_path, free):
+    assert Database(tmp_path, client=19).database_checks(tmp_path)["warnings"] == ["backup_client_newer_than_known"]
+
+
+def test_the_recovery_paths_count_in_the_space_of_the_backup(tmp_path, free):
+    media = tmp_path / "media"
+    media.mkdir()
+    (media / "photo.bin").write_bytes(b"x" * 5000)
+    result = Database(tmp_path, recovery_paths=[str(media)]).database_checks(tmp_path)
+    assert result["backup_bytes_needed"] == 11_000 + 5000
+
+
+def test_an_external_backup_needs_no_dump_client(tmp_path, free):
+    backend = Database(tmp_path, client=9, backup={"mode": "external"})
+    result = backend.database_checks(tmp_path)
+    assert result["client_major"] is None and backend.runs == []

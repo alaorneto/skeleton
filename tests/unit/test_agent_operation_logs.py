@@ -170,6 +170,8 @@ def approved_deployment(tmp_path, monkeypatch):
         backup=lambda *args: str(tmp_path / "backup.json"),
         logging_to=lambda operation_id: nullcontext(),
         preflight=lambda *args: None,
+        database_checks=lambda *args: {"warnings": []},
+        open_sessions=lambda *args: 0,
     )
     pending = []
 

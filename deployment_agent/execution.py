@@ -98,6 +98,8 @@ def execute(service: "DeploymentService", operation_id: str) -> None:
                     raise AgentError("migration_plan_changed", 409)
                 # Configuration checked before any effect: no marker, no drain on a typo (#246).
                 service.backend.preflight(state["release"])
+                # Database, backup space and locks again, right before the maintenance (#1007).
+                service.backend.database_checks(state["release"])
                 if operation.get("rollout_mode") == "rolling":
                     execute_rolling(service, operation, record, state)
                     return
@@ -113,7 +115,8 @@ def execute(service: "DeploymentService", operation_id: str) -> None:
                     # A silent node fails here before any migration: the rollback below brings every
                     # node, this one too, back to its release (#681, #1001).
                     cluster.wait("drain", timeout=rollout.DRAIN_TIMEOUT_S, code="follower_drain_failed")
-                service.stage(operation, "drained")
+                # Informative (#1007): a pooler keeps idle server sessions; lock_timeout bounds a real one.
+                service.stage(operation, "drained", open_sessions=service.backend.open_sessions(state["release"]))
                 backup = service.backend.backup(state["release"], operation_id)
                 service.stage(operation, "backup_ready", backup=backup)
                 # Recheck under the write gate; no DB changes may escape approval between preview and drain.

@@ -1206,6 +1206,18 @@ Esta seção é o backup que o agente faz antes de cada migration, para desfazer
 
 **Conferência antes da manutenção** (#246). A prévia e o início da execução conferem, antes de criar o marcador de manutenção ou drenar o web, que cada caminho de `recovery_paths` existe, é absoluto e não é nem contém symlink (`invalid_recovery_path`, `recovery_path_symlink`), que `pg_dump`, `pg_restore` e `psql` são executáveis (`backup_tool_unavailable`) e que o `smoke_token_file` passa pela mesma regra de permissão do token de controle (`insecure_private_file`). Um erro desses termina a operação `failed` sem manutenção: corrija a configuração e submeta de novo. As conferências dentro do backup continuam como segunda barreira.
 
+**Banco, backup e disco antes da manutenção (#1007).** A prévia e o início da execução também conferem o banco com a credencial owner (`database_checks`), e a prévia grava o resultado no plano (`preflight`: versões, tamanho das tabelas do schema, espaço necessário e livre para o backup, relações e capacidade de travas, avisos). Recusam, antes de qualquer manutenção:
+
+| Código | O que significa | Como corrigir |
+| --- | --- | --- |
+| `backup_client_older_than_server` | O `pg_dump` da imagem é de uma versão principal mais antiga que a do servidor: o backup ou o restore falhariam. | Use uma imagem do agente com cliente igual ou mais novo que o servidor. |
+| `insufficient_backup_space` | O espaço livre em `storage_root` não cabe o backup: as tabelas do schema `skeleton` (com 10% de folga) mais os `recovery_paths`. | Libere espaço (`prune --backup-days`) ou aumente o volume. |
+| `restore_lock_capacity` | O restore recria todas as relações do schema numa transação e precisa de duas travas por relação; a tabela de travas do PostgreSQL (`max_locks_per_transaction × (max_connections + max_prepared_transactions)`) não cabe. | Aumente `max_locks_per_transaction` no servidor. |
+| `backup_rehearsal_failed` | O `pg_dump --schema-only` de teste com o owner falhou: conexão, privilégios ou versões. | Veja o log da operação. |
+| `database_check_failed` | A consulta das conferências não respondeu. | Veja o log da operação. |
+
+Um cliente mais novo que a versão cujos parâmetros de sessão o restore reescreve (hoje 18) entra no plano como aviso (`backup_client_newer_than_known`), sem recusar. Com backup externo (#683), não há conferência do `pg_dump` e o espaço conta só os `recovery_paths`. Depois do backup, o agente lê o arquivo inteiro (`pg_restore --file /dev/null`), e não só o índice: um dump truncado ou ilegível para a operação com `backup_invalid` antes das migrations. Depois da drenagem, a etapa `drained` registra em `open_sessions` quantas sessões da role runtime continuam abertas no banco; é informativo (um pooler mantém sessões ociosas), e o `lock_timeout` da transação única das migrations (#1000) limita uma que segure travas.
+
 **Logs da operação** (#244). Cada comando que uma operação executa (backup, `migrate`, `pip`, pedidos aos serviços) grava a saída em `storage_root/logs/<operation_id>/NN-<código>.log`, com os últimos 256 KiB, e o evento `failed` do journal cita só o nome do arquivo (`"log": "03-migration_failed.log"`). Esses arquivos podem conter o que um comando imprimiu com a credencial owner no ambiente: o diretório é 0700 e os arquivos 0600, legíveis só pela conta do agente, e nem a API de controle nem a página de status mostram o conteúdo ou o nome. Ao investigar uma operação `failed`, leia o arquivo citado no último evento do journal (`storage_root/operations/<operation_id>.json`). Comandos fora de uma operação (prévia, ambiente alvo) não gravam log.
 
 Antes de escolher recuperação, identifique no journal a primeira migration e a intenção de reabrir tráfego:

@@ -114,3 +114,41 @@ def test_atomic_restore_rolls_back_on_error_and_restores_cleanly(tmp_path):
     assert Path(metadata["database"]).is_file()
     assert urlsplit(OWNER).scheme.startswith("postgres")
     assert isinstance(subprocess.CompletedProcess, type)
+
+
+def _backend(tmp_path):
+    store = _DummyStore(tmp_path / "state")
+    config = _DummyConfig(
+        storage_root=str(store.root),
+        operator_path=os.environ.get("PATH", "/usr/bin:/bin"),
+        pg_dump=PG_DUMP,
+        pg_restore=PG_RESTORE,
+        psql=PSQL,
+    )
+    backend = Backend(config, store)  # type: ignore[arg-type]
+    if os.name == "nt":
+        real_op_env = backend.operator_env
+        backend.operator_env = lambda: {  # type: ignore[method-assign]
+            **real_op_env(),
+            "SystemRoot": os.environ.get("SystemRoot", r"C:\Windows"),
+        }
+    return backend
+
+
+def test_the_checks_before_maintenance_read_the_real_database(tmp_path):
+    """#1007: versions, the size of the schema, the locks and a real pg_dump --schema-only by the owner."""
+    result = _backend(tmp_path).database_checks(tmp_path / "rel")
+    assert result["server_major"] >= 13 and result["client_major"] >= result["server_major"]
+    assert result["relations"] > 0 and result["lock_capacity"] >= 2 * result["relations"]
+    assert result["backup_bytes_free"] >= result["backup_bytes_needed"] > 0
+
+
+def test_a_truncated_backup_is_refused_by_the_full_read(tmp_path):
+    """#1007: pg_restore --list reads only the index; the full read of the backup finds a truncated dump."""
+    backend = _backend(tmp_path)
+    metadata = json.loads(Path(backend.backup(tmp_path / "rel", "op-1007")).read_text(encoding="utf-8"))
+    dump = Path(metadata["database"])
+    data = dump.read_bytes()
+    dump.write_bytes(data[: len(data) // 2])
+    with pytest.raises(AgentError, match="backup_invalid"):
+        backend.run([PG_RESTORE, "--file", os.devnull, dump], code="backup_invalid")
