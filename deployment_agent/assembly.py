@@ -6,8 +6,10 @@ the platform page) and the **inputs** of every release it builds (``release_inpu
 the removed apps, the base generation, its ``infrastructure.json`` and ``inventory.json`` and, in a
 blob, its ``owned-files.json``). Those are only directions. Trust stays on each node: a follower
 fetches the bytes itself, checks their SHA-256 against the digest, and passes them to its own
-``service.upload``, which checks the signature against **its** ``approved_publishers``; a package the
-primary accepted and this node does not is refused here. It then builds the release in the same
+``service.upload``, which checks the signature against **its** ``approved_publishers`` plus the app
+publishers registered on the page, copied from the bus (#1042) unless its own file turns them off
+(``platform_publishers: false``); a package the primary accepted and this node does not is refused
+here. It then builds the release in the same
 path with the same code as the primary (the build is reproducible, #934), writes the two files only
 the owner credential can produce, and keeps the release only if its ``owned_snapshot`` is, file by
 file, the primary's (``follower_release_mismatch`` otherwise, and the partial release is removed).
@@ -199,7 +201,10 @@ def ensure_artifact(service: DeploymentService, value: str) -> None:
     data = fetch_origin(service, origin)
     if hashlib.sha256(data).hexdigest() != origin.get("package"):
         raise AgentError("package_verification_failed", 409)
-    service.upload(data)  # Signature and publisher checked against this node's approved_publishers.
+    from .publishers import sync_mirror
+
+    sync_mirror(service)  # The app publishers registered on the primary, as they are now (#1042).
+    service.upload(data)  # Signature and publisher checked against this node's publishers.
     if not (stored.is_file() and file_hash(stored) == value):
         raise AgentError("package_verification_failed", 409)
 

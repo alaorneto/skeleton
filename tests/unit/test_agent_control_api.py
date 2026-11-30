@@ -272,3 +272,29 @@ def test_sources_routes(agent):
     assert send(agent, json_request("/sources/remove", {"actor_id": OPERATION})) == (400, {"error": "unknown_fields"})
     assert send(agent, json_request("/sources/set", body, token=None))[0] == 401
     assert len(calls) == 2
+
+
+def test_publishers_routes(agent):
+    """#1042: list, register and withdraw app publishers; closed fields, bearer token."""
+    calls = []
+    agent.server.service.publishers = lambda: {"publishers": []}
+    agent.server.service.add_publisher = lambda payload, actor_id=None: calls.append(("add", payload, actor_id)) or {}
+    agent.server.service.remove_publisher = lambda publisher_id, actor_id=None: (
+        calls.append(("remove", publisher_id, actor_id)) or {}
+    )
+    assert send(agent, http_request("GET", "/publishers")) == (200, {"publishers": []})
+    assert send(agent, http_request("GET", "/publishers", token=None))[0] == 401
+    body = {"id": "acme", "public_key": "PEM", "fingerprint": "f" * 64, "actor_id": OPERATION}
+    assert send(agent, json_request("/publishers/add", body))[0] == 200
+    assert send(agent, json_request("/publishers/remove", {"id": "acme", "actor_id": OPERATION}))[0] == 200
+    assert calls == [
+        ("add", {"id": "acme", "public_key": "PEM", "fingerprint": "f" * 64}, OPERATION),
+        ("remove", "acme", OPERATION),
+    ]
+    assert send(agent, json_request("/publishers/add", {**body, "kind": "core"})) == (400, {"error": "unknown_fields"})
+    assert send(agent, json_request("/publishers/remove", {"actor_id": OPERATION})) == (
+        400,
+        {"error": "unknown_fields"},
+    )
+    assert send(agent, json_request("/publishers/add", body, token=None))[0] == 401
+    assert len(calls) == 2

@@ -1,10 +1,14 @@
 """Release sources registered from the platform page (#499).
 
 The page chooses only *where to look*: a GitHub ``owner/name`` on the API host fixed in the agent
-file, and one of the publishers the operator approved there. *Whom to trust* stays in the agent
-file (``approved_publishers``); keys, tokens, URLs and paths are never registered here. The list
-lives in ``sources.json`` in the agent's private storage, written atomically under the deployment
-lock, with a bounded history of who changed it and when.
+file, and one of the approved publishers: the agent file's (``approved_publishers``) or an app
+publisher registered on the page (#1042, ``publishers.py``). Keys, URLs and paths are never
+registered here. The list lives in ``sources.json`` in the agent's private storage, written
+atomically under the deployment lock, with a bounded history of who changed it and when.
+
+A source whose publisher is no longer approved (withdrawn on the page, or removed from the agent
+file) stays listed, marked ``publisher_not_approved``, and is never read: the other sources keep
+working.
 """
 
 import json
@@ -30,17 +34,31 @@ def _path(service: "DeploymentService") -> Any:
     return service.store.root / "sources.json"
 
 
-def _config_sources(service: "DeploymentService") -> list[JSON]:
+def config_sources(service: "DeploymentService") -> list[JSON]:
     sources = service.config.get("catalogue_sources", [])
     return sources if isinstance(sources, list) else []
+
+
+_config_sources = config_sources  # The spelling before #1042.
 
 
 def _config_ids(service: "DeploymentService") -> set[str]:
     return {str(source.get("id")) for source in _config_sources(service) if isinstance(source, dict)}
 
 
+def approved_publishers(service: "DeploymentService") -> set[str]:
+    """The publisher ids a source may name: the agent file's and the registered app publishers."""
+    from .publishers import service_trust
+
+    return set(service_trust(service))
+
+
 def _validated(service: "DeploymentService", payload: Any, *, error: str | None = None) -> JSON:
-    """One registered source, in the order of the rules; ``error`` replaces every code (file reads)."""
+    """One registered source, in the order of the rules; ``error`` replaces every code (file reads).
+
+    A file read (``error`` given) does not check the publisher: that is checked where the source is
+    used, so a withdrawn publisher makes only its own sources unavailable (#1042).
+    """
 
     def fail(code: str, status: int = 400) -> AgentError:
         return AgentError(error or code, 409 if error else status)
@@ -53,9 +71,9 @@ def _validated(service: "DeploymentService", payload: Any, *, error: str | None 
         raise fail("source_id_reserved", 409)
     if not isinstance(payload["github"], str) or not REPOSITORY.fullmatch(payload["github"]):
         raise fail("invalid_source")
-    if not isinstance(payload["publisher"], str) or payload["publisher"] not in (
-        service.config.get("approved_publishers") or {}
-    ):
+    if not isinstance(payload["publisher"], str):
+        raise fail("invalid_source")
+    if error is None and payload["publisher"] not in approved_publishers(service):
         raise fail("publisher_not_approved", 409)
     channels = payload.get("channels", ["stable"])
     if (
@@ -101,6 +119,11 @@ def _document(service: "DeploymentService") -> JSON:
     return document
 
 
+def raw_sources(service: "DeploymentService") -> list[Any]:
+    """The rows of ``sources.json`` as stored, unchecked (only for counting who uses a publisher)."""
+    return list(_document(service)["sources"])
+
+
 def managed_sources(service: "DeploymentService") -> list[JSON]:
     """The registered sources, each validated again; any problem fails closed."""
     sources = [_validated(service, source, error="invalid_managed_sources") for source in _document(service)["sources"]]
@@ -123,13 +146,16 @@ def listing(service: "DeploymentService") -> JSON:
                 "channels": list(source.get("channels", ["stable"])),
                 "private": bool(source.get("private")) if kind == "github" else False,
                 "origin": "config",
+                "problem": None,
             }
         )
+    approved = approved_publishers(service)
     for source in managed_sources(service):
-        rows.append({**source, "type": "github", "origin": "managed"})
+        problem = None if source["publisher"] in approved else "publisher_not_approved"
+        rows.append({**source, "type": "github", "origin": "managed", "problem": problem})
     return {
         "sources": rows,
-        "publishers": sorted(service.config.get("approved_publishers") or {}),
+        "publishers": sorted(approved),
         "private_available": bool((service.config.get("github") or {}).get("token_file")),
         "limit": MAX_MANAGED_SOURCES,
     }

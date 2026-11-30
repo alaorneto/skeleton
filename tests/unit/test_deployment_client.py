@@ -159,3 +159,30 @@ def test_source_calls_are_short(opened, monkeypatch):
         ),
         ("POST", "/sources/remove", {"id": "fork", "actor_id": OPERATION}, short),
     ]
+
+
+def test_publisher_calls_are_short_and_carry_only_the_public_key(opened, monkeypatch):
+    """#1042: list, register (id, public key, confirmed fingerprint) and withdraw."""
+    _, socket, token = opened
+    client = AgentClient(socket, token)
+    calls = []
+
+    def request(method, path, body=None, **kwargs):
+        calls.append((method, path, body, kwargs))
+        return {}
+
+    monkeypatch.setattr(client, "_request", request)
+    client.publishers()
+    client.add_publisher(id="acme", public_key="PEM", fingerprint="f" * 64, actor_id=OPERATION)
+    client.remove_publisher("acme", actor_id=OPERATION)
+    short = {"timeout": deployment_client.STATUS_TIMEOUT}
+    assert calls == [
+        ("GET", "/publishers", None, short),
+        (
+            "POST",
+            "/publishers/add",
+            {"id": "acme", "public_key": "PEM", "fingerprint": "f" * 64, "actor_id": OPERATION},
+            short,
+        ),
+        ("POST", "/publishers/remove", {"id": "acme", "actor_id": OPERATION}, short),
+    ]

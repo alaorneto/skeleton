@@ -1,0 +1,43 @@
+{% extends "skeleton/web/platform/updates/base.html" %}
+{% load i18n skeleton_format %}{% comment %}Publicadores confiáveis (#1042): os do arquivo do agente, só leitura, e os de aplicativos cadastrados aqui. A chave pública nunca volta para a página; só a impressão digital SHA-256.{% endcomment %}{% block step_title %}{% translate "Publicadores" %}{% endblock %}
+{% block step %}
+<section aria-labelledby="publishers-list">
+  <h2 id="publishers-list" class="section-heading">{% translate "Publicadores confiáveis" %}</h2>
+  <p class="mb-5 text-sm/6 text-body">{% translate "Só pacotes assinados por estes publicadores são aceitos. Os do arquivo do agente assinam o núcleo, o agente e aplicativos; os cadastrados aqui assinam só aplicativos." %}</p>
+  {% if listing_error %}<div class="message error mb-4" role="alert">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{{ listing_error }}</div></div>{% endif %}
+  <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Identificador" %}</th><th scope="col">{% translate "Origem" %}</th><th scope="col">{% translate "Impressão digital (SHA-256)" %}</th><th scope="col">{% translate "Fontes" %}</th><th scope="col">{% translate "Cadastro" %}</th><th scope="col">{% translate "Ação" %}</th></tr></thead><tbody>
+  {% for publisher in publishers %}<tr><td data-label="{% translate "Identificador" %}" class="font-medium text-heading">{{ publisher.id }}</td><td data-label="{% translate "Origem" %}">{% if publisher.origin == "managed" %}{% translate "cadastrado aqui (só aplicativos)" %}{% else %}{% translate "arquivo do agente" %}{% endif %}</td><td data-label="{% translate "Impressão digital (SHA-256)" %}">{% if publisher.fingerprint %}<code class="uuid break-all">{{ publisher.fingerprint }}</code>{% else %}—{% endif %}</td><td data-label="{% translate "Fontes" %}">{{ publisher.sources|join:", "|default:"—" }}</td><td data-label="{% translate "Cadastro" %}">{% if publisher.origin == "managed" %}{{ publisher.added_at|moment }}{% if publisher.added_by %}<span class="cell-secondary">{{ publisher.added_by }}</span>{% endif %}{% else %}—{% endif %}</td><td data-label="{% translate "Ação" %}">{% if publisher.origin == "managed" and enabled %}<a class="btn btn-danger-outline btn-sm" href="{% url 'platform:updates-publishers-remove' %}?publisher_id={{ publisher.id|urlencode }}">{% translate "Retirar" %}<span class="sr-only"> {{ publisher.id }}</span></a>{% endif %}</td></tr>
+  {% empty %}{% if listing_loaded %}{% translate "Nenhum publicador." as empty_message %}{% else %}{% translate "O agente não respondeu; os publicadores estão indisponíveis." as empty_message %}{% endif %}{% include "skeleton/web/components/empty-row.html" with colspan=6 message=empty_message icon="updates"|concept_icon %}{% endfor %}
+  </tbody></table></div>
+</section>
+{% if review %}
+<section class="card mt-6" aria-labelledby="publisher-review">
+  <h2 id="publisher-review">{% blocktranslate with id=review.id %}Conferir a chave de {{ id }}{% endblocktranslate %}</h2>
+  <p class="mt-1 text-sm/6 text-body">{% translate "Compare esta impressão digital, caractere por caractere, com a que o publicador divulga por outro canal (site, documentação ou contato direto). Se forem diferentes, não confirme." %}</p>
+  <p class="mt-4"><code class="uuid break-all">{{ review.fingerprint }}</code></p>
+  <p class="helptext">{% translate "Quem tem o arquivo da chave pública calcula a mesma impressão digital com: openssl pkey -pubin -in chave.pub.pem -outform DER | sha256sum" %}</p>
+  <form method="post" action="{% url 'platform:updates-publishers' %}" class="mt-5">{% csrf_token %}<input type="hidden" name="step" value="confirm">
+    {% with form=review.form %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}{% endwith %}
+    <div class="form-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" %}{% translate "Cadastrar publicador" %}</button><a class="btn btn-ghost" href="{% url 'platform:updates-publishers' %}">{% translate "Cancelar" %}</a></div>
+  </form>
+</section>
+{% endif %}
+<section class="card mt-6" aria-labelledby="publishers-form">
+  <h2 id="publishers-form">{% translate "Cadastrar publicador de aplicativos" %}</h2>
+  {% if publisher_form %}<p class="mt-1 mb-5 text-sm/6 text-body">{% translate "Informe o identificador e a chave pública Ed25519 que o publicador divulga. A página mostra a impressão digital para você conferir antes de confirmar. O publicador cadastrado assina só aplicativos, nunca o núcleo." %}</p>
+  <form method="post" action="{% url 'platform:updates-publishers' %}">{% csrf_token %}<input type="hidden" name="step" value="review">
+    {% with form=publisher_form %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}{% endwith %}
+    <div class="form-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" %}{% translate "Conferir a chave" %}</button></div>
+  </form>
+  {% elif review %}<p class="mt-1 text-sm/6 text-body">{% translate "Confirme a impressão digital acima ou cancele para começar de novo." %}</p>
+  {% elif listing_loaded and not enabled %}<p class="mt-1 text-sm/6 text-body">{% translate "O operador do servidor desligou o cadastro pela plataforma (platform_publishers: false no arquivo do agente). A lista acima é só para leitura." %}</p>
+  {% elif not listing_loaded %}<p class="mt-1 text-sm/6 text-body">{% translate "O cadastro fica disponível quando o agente responder." %}</p>{% endif %}
+</section>
+<section class="mt-6" aria-labelledby="publishers-history">
+  <h2 id="publishers-history" class="section-heading">{% translate "Histórico" %}</h2>
+  <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Quando" %}</th><th scope="col">{% translate "Mudança" %}</th><th scope="col">{% translate "Publicador" %}</th><th scope="col">{% translate "Impressão digital (SHA-256)" %}</th><th scope="col">{% translate "Quem" %}</th></tr></thead><tbody>
+  {% for entry in history %}<tr><td data-label="{% translate "Quando" %}">{{ entry.at|moment }}</td><td data-label="{% translate "Mudança" %}">{% if entry.action == "add" %}{% translate "cadastrado" %}{% else %}{% translate "retirado" %}{% endif %}</td><td data-label="{% translate "Publicador" %}" class="font-medium text-heading">{{ entry.id }}</td><td data-label="{% translate "Impressão digital (SHA-256)" %}">{% if entry.fingerprint %}<code class="uuid break-all">{{ entry.fingerprint }}</code>{% else %}—{% endif %}</td><td data-label="{% translate "Quem" %}">{{ entry.actor }}</td></tr>
+  {% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhuma mudança registrada.") icon="updates"|concept_icon %}{% endfor %}
+  </tbody></table></div>
+</section>
+{% endblock %}

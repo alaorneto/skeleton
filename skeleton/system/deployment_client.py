@@ -284,6 +284,19 @@ class AgentClient:
             "POST", "/sources/remove", {"id": source_id, "actor_id": str(actor_id)}, timeout=STATUS_TIMEOUT
         )
 
+    def publishers(self):
+        """Trusted publishers (#1042): ids, origins, fingerprints and history, never a key path."""
+        return self._request("GET", "/publishers", timeout=STATUS_TIMEOUT)
+
+    def add_publisher(self, *, id, public_key, fingerprint, actor_id):  # noqa: A002 - the publisher field
+        body = {"id": id, "public_key": public_key, "fingerprint": fingerprint, "actor_id": str(actor_id)}
+        return self._request("POST", "/publishers/add", body, timeout=STATUS_TIMEOUT)
+
+    def remove_publisher(self, publisher_id, *, actor_id):
+        return self._request(
+            "POST", "/publishers/remove", {"id": publisher_id, "actor_id": str(actor_id)}, timeout=STATUS_TIMEOUT
+        )
+
     def update_status(self, *, timeout=STATUS_TIMEOUT):
         """Last check of the sources and the update paths, recalculated; the agent stays offline (#493)."""
         return self._request("GET", "/updates/status", timeout=timeout)

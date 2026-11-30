@@ -21,7 +21,18 @@ from skeleton.system.packages import (
     validate_release,
 )
 
-from . import adoption, catalogue, coordination, environments, execution, planning, recovery, selfupdate, sources
+from . import (
+    adoption,
+    catalogue,
+    coordination,
+    environments,
+    execution,
+    planning,
+    publishers,
+    recovery,
+    selfupdate,
+    sources,
+)
 from .backends import backend_for
 from .catalogue import NoRedirect  # noqa: F401 - public name, importable from here
 from .config import Config
@@ -239,9 +250,11 @@ class DeploymentService:
                 kind = package_kind(temporary)
                 if kind == "release":
                     return self._upload_release(temporary)
-                package = validate_package(temporary, self.config["approved_publishers"])
+                package = validate_package(temporary, publishers.service_trust(self))
             except PackageError:
                 raise AgentError("package_verification_failed") from None
+            # A publisher registered on the page signs only apps, never the core (#1042).
+            publishers.require_kind(self.config, package.manifest)
             self._store_upload(temporary, package.digest)
             return {"digest": package.digest, "kind": package.manifest["kind"], "manifest": package.manifest}
         finally:
@@ -266,7 +279,8 @@ class DeploymentService:
 
     def _upload_release(self, temporary: Path) -> JSON:
         """A release package (#495): keep it and its core package, and record the target's environment."""
-        verified = validate_release(temporary, self.config["approved_publishers"])
+        verified = validate_release(temporary, publishers.service_trust(self))
+        publishers.require_kind(self.config, verified.manifest)  # Release packages: the agent file only.
         target = self._release_target(verified.manifest)
         core = read_release_member(verified, verified.manifest["core"]["path"])
         if target is not None:
@@ -538,6 +552,15 @@ class DeploymentService:
 
     def remove_source(self, source_id: str, actor_id: str | None = None) -> JSON:
         return sources.remove_source(self, source_id, actor_id=actor_id)
+
+    def publishers(self) -> JSON:
+        return publishers.listing(self)
+
+    def add_publisher(self, payload: JSON, actor_id: str | None = None) -> JSON:
+        return publishers.add_publisher(self, payload, actor_id=actor_id)
+
+    def remove_publisher(self, publisher_id: str, actor_id: str | None = None) -> JSON:
+        return publishers.remove_publisher(self, publisher_id, actor_id=actor_id)
 
     def fetch_release(self, component_id: str, version: str, source_id: str) -> JSON:
         return catalogue.fetch_release(self, component_id, version, source_id)

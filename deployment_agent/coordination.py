@@ -45,7 +45,7 @@ from .types import JSON
 SCHEMA = "skeleton_deploy"
 # A fixed 64-bit key of the cluster's advisory lock: hashtext-independent, the same in every release.
 LOCK_KEY = 0x736B5F6465706C79  # "sk_deply"
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 # Held by ``manage.py migrate_atomic`` for its whole transaction (#1000): a new primary never decides
 # about a lost primary's update while its migrations may still run (#1001). The same value is in
 # ``skeleton/system/management/commands/migrate_atomic.py``.
@@ -126,10 +126,13 @@ DDL = (
     " epoch bigint NOT NULL)",
     # Version 5 (#1001): django_migrations as the plan was approved, for a primary that takes over.
     "ALTER TABLE skeleton_deploy.rollout ADD COLUMN IF NOT EXISTS base_applied jsonb",
+    # Version 6 (#1042): the app publishers registered on the page, public keys only.
+    "CREATE TABLE IF NOT EXISTS skeleton_deploy.publisher ("
+    " id text PRIMARY KEY, public_key_pem text NOT NULL, fingerprint text NOT NULL, epoch bigint NOT NULL)",
     "REVOKE ALL ON ALL TABLES IN SCHEMA skeleton_deploy FROM PUBLIC",
     'GRANT SELECT ON skeleton_deploy."primary", skeleton_deploy.schema_version, skeleton_deploy.rollout,'
     " skeleton_deploy.agent_target, skeleton_deploy.artifact, skeleton_deploy.release_inputs,"
-    " skeleton_deploy.source TO skeleton_agent",
+    " skeleton_deploy.source, skeleton_deploy.publisher TO skeleton_agent",
     "GRANT SELECT, INSERT, UPDATE ON skeleton_deploy.node TO skeleton_agent",
     # A follower inserts its requests and closes one it gave up on (state 'done', 504).
     "GRANT SELECT, INSERT, UPDATE ON skeleton_deploy.request TO skeleton_agent",
@@ -589,6 +592,24 @@ class Coordinator:
             {"id": row[0], "github": row[1], "url": row[2], "publisher": row[3], "channels": row[4], "private": row[5]}
             for row in rows
         ]
+
+    def set_publishers(self, publishers: list[JSON]) -> None:
+        """Mirror the app publishers registered on the page (#1042): ids, public keys, fingerprints."""
+        with self._lock:
+            self.assert_primary()
+            ids = [publisher["id"] for publisher in publishers]
+            self.primary_execute("DELETE FROM skeleton_deploy.publisher WHERE NOT (id = ANY(%s))", (ids,))
+            for publisher in publishers:
+                self.primary_execute(
+                    "INSERT INTO skeleton_deploy.publisher (id, public_key_pem, fingerprint, epoch)"
+                    " VALUES (%s, %s, %s, %s) ON CONFLICT (id) DO UPDATE SET public_key_pem = excluded.public_key_pem,"
+                    " fingerprint = excluded.fingerprint, epoch = excluded.epoch",
+                    (publisher["id"], publisher["public_key_pem"], publisher["fingerprint"], self.epoch),
+                )
+
+    def publishers(self) -> list[JSON]:
+        rows = self.query_all("SELECT id, public_key_pem, fingerprint FROM skeleton_deploy.publisher ORDER BY id")
+        return [{"id": row[0], "public_key_pem": row[1], "fingerprint": row[2]} for row in rows]
 
     def agent_target(self) -> JSON | None:
         row = self.query_one("SELECT version, release, epoch FROM skeleton_deploy.agent_target WHERE id = 1")

@@ -56,15 +56,46 @@ ERROR_TEXT = {
         "Este identificador é de uma fonte do arquivo do agente e não pode ser usado aqui."
     ),
     "publisher_not_approved": gettext_lazy(
-        "O publicador escolhido não está aprovado no servidor (approved_publishers do agente)."
+        "O publicador desta fonte não está aprovado: nem no arquivo do agente nem entre os publicadores "
+        "cadastrados na aba Publicadores."
     ),
     "too_many_sources": gettext_lazy(
         "O limite de fontes cadastradas foi atingido. Remova uma antes de cadastrar outra."
     ),
     "source_not_found": gettext_lazy("A fonte não está cadastrada."),
     "invalid_managed_sources": gettext_lazy(
-        "As fontes cadastradas estão inválidas no agente (por exemplo, um publicador deixou de ser aprovado). "
-        "Corrija o arquivo sources.json do agente no servidor."
+        "As fontes cadastradas estão inválidas no agente. Corrija o arquivo sources.json do agente no servidor."
+    ),
+    # App publishers registered on the page (#1042).
+    "invalid_publisher": gettext_lazy("Publicador inválido: confira o identificador e a chave."),
+    "publisher_id_reserved": gettext_lazy(
+        "Este publicador está no arquivo do agente: só o operador do servidor o altera ou retira."
+    ),
+    "publisher_key_private": gettext_lazy(
+        "Esta é uma chave privada. Ela nunca deve sair do publicador: cole só a chave pública."
+    ),
+    "publisher_key_not_ed25519": gettext_lazy("A chave não é Ed25519, o único tipo que assina pacotes."),
+    "invalid_publisher_key": gettext_lazy("Chave pública inválida: cole o PEM completo, de BEGIN a END."),
+    "publisher_fingerprint_mismatch": gettext_lazy(
+        "A impressão digital confirmada não é a da chave recebida pelo agente. Comece o cadastro de novo."
+    ),
+    "publisher_exists": gettext_lazy(
+        "Este publicador já está cadastrado. Para trocar a chave, retire o publicador e cadastre de novo."
+    ),
+    "too_many_publishers": gettext_lazy(
+        "O limite de publicadores cadastrados foi atingido. Retire um antes de cadastrar outro."
+    ),
+    "publisher_not_found": gettext_lazy("O publicador não está cadastrado."),
+    "platform_publishers_disabled": gettext_lazy(
+        "O operador do servidor desligou o cadastro de publicadores pela plataforma (platform_publishers: false)."
+    ),
+    "invalid_managed_publishers": gettext_lazy(
+        "Os publicadores cadastrados estão inválidos no agente e nenhum deles é aceito. "
+        "Corrija o arquivo publishers.json do agente no servidor."
+    ),
+    "publisher_not_allowed_for_kind": gettext_lazy(
+        "Um publicador cadastrado na plataforma só assina aplicativos. O núcleo e os pacotes de release "
+        "exigem um publicador do arquivo do agente."
     ),
     "github_token_missing": gettext_lazy("Repositório privado exige o token configurado no arquivo do agente."),
     # Update path and sources (#500).

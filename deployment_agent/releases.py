@@ -45,10 +45,15 @@ if TYPE_CHECKING:
 
 
 def verified(store: "Store", config: "Config", artifact: str) -> "VerifiedPackage":
+    """A kept package verified again against this node's publishers (#1042: the registered app ones too)."""
+    from .publishers import require_kind, trust_store
+
     try:
-        return validate_package(store.path("uploads", artifact), config["approved_publishers"])
+        package = validate_package(store.path("uploads", artifact), trust_store(store.root, config))
     except PackageError:
         raise AgentError("package_verification_failed", 409) from None
+    require_kind(config, package.manifest)
+    return package
 
 
 def member_files(archive: ZipFile) -> JSON:

@@ -48,7 +48,7 @@ Essa separação não é apenas organizacional: identidades globais nunca são d
 | `config` | Overlay de settings, URLs e entrypoints do projeto derivado | Mantém os pontos de extensão sem renomear labels do núcleo |
 | `applications` | Apps de negócio do projeto derivado | Consome apenas contratos públicos do núcleo |
 | `examples/notes` | Exemplo didático opcional | Não é dependência do núcleo |
-| `deployment_agent` | Processo operacional separado que prepara e troca releases (`paths.py`, `environments.py`, `selfupdate.py`, `github.py` e `sources.py`; ver [guia de atualização](updates.md)) | Credenciais owner e comandos privilegiados nunca pertencem ao processo web |
+| `deployment_agent` | Processo operacional separado que prepara e troca releases (`paths.py`, `environments.py`, `selfupdate.py`, `github.py`, `sources.py` e `publishers.py`; ver [guia de atualização](updates.md)) | Credenciais owner e comandos privilegiados nunca pertencem ao processo web |
 
 Por **overlay** entendem-se os arquivos de configuração do projeto derivado aplicados sobre os defaults do núcleo; atualizar o wheel do núcleo nunca substitui esses arquivos.
 

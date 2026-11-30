@@ -52,6 +52,7 @@ def test_set_source_writes_a_private_file_and_joins_the_catalogue(service):
             "private": False,
             "type": "github",
             "origin": "managed",
+            "problem": None,
         }
     ]
     assert [source["id"] for source in catalogue_sources(service)] == ["official", "local", "fork"]
@@ -137,10 +138,15 @@ def test_invalid_file_fails_closed(service, content):
     assert code_of(lambda: catalogue_sources(service))[0] == "invalid_managed_sources"
 
 
-def test_publisher_removed_from_the_server_fails_closed(service):
+def test_publisher_removed_from_the_server_leaves_only_its_source_unavailable(service):
+    """#1042: the source stays listed with the reason, the others keep working, and it is never read."""
     sources.set_source(service, FORK, actor_id=ACTOR)
+    sources.set_source(service, {**FORK, "id": "kept", "publisher": "org.example"}, actor_id=ACTOR)
     del service.config["approved_publishers"]["acme"]
-    assert code_of(lambda: sources.managed_sources(service))[0] == "invalid_managed_sources"
+    rows = {row["id"]: row for row in sources.listing(service)["sources"]}
+    assert rows["fork"]["problem"] == "publisher_not_approved" and rows["kept"]["problem"] is None
+    assert [source["id"] for source in catalogue_sources(service)] == ["official", "local", "fork", "kept"]
+    assert code_of(lambda: sources.set_source(service, FORK, actor_id=ACTOR)) == ("publisher_not_approved", 409)
 
 
 def test_removing_and_registering_again_keeps_the_index_cache(service):
