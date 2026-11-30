@@ -15,6 +15,9 @@ APR1 = datetime(2026, 4, 1, tzinfo=UTC)
 
 @pytest.mark.needs_example_app
 def test_concurrent_renewals_issue_one_invoice(skeleton_db, settings):
+    """With an add-on contracted mid-period, the reconciliation is charged once too (#1036)."""
+    from datetime import timedelta
+
     from examples.notes.models import Note
     from skeleton.billing import engine
     from skeleton.billing.models import Invoice
@@ -28,9 +31,11 @@ def test_concurrent_renewals_issue_one_invoice(skeleton_db, settings):
     settings.SKELETON_BILLING_ENABLED = True
     settings.SKELETON_BILLING_FREE_MONTHS = 0
     price = package_price(make_package("plan", price=5000))
+    addon = package_price(make_package("extra", kind="addon", price=3100, members=1))
     with system_context(reason="test:billing-renewal-start", organization_id=scenario.a.pk):
         engine.start_subscription(price, now=MAR1)
         engine.settle_invoice(Invoice.objects.get(), now=MAR1)
+        engine.add_addon(addon, now=MAR1 + timedelta(days=15))
     workers = 4
     barrier = Barrier(workers)
 
@@ -48,12 +53,18 @@ def test_concurrent_renewals_issue_one_invoice(skeleton_db, settings):
         results = list(pool.map(renew, range(workers), timeout=60))
     assert results.count(None) == workers - 1 and "2026-000002" in results
     with system_context(reason="test:billing-renewal-read", organization_id=scenario.a.pk):
-        assert Invoice.objects.filter(period_start=APR1).count() == 1
+        [invoice] = Invoice.objects.filter(period_start=APR1)
+        # 50,00 + 31,00 in advance and 16 of 31 days of 31,00 for March, once.
+        assert sorted(invoice.lines.values_list("kind", "amount")) == [
+            ("proration", 1600),
+            ("subscription", 3100),
+            ("subscription", 5000),
+        ]
 
 
 @pytest.mark.needs_example_app
-def test_concurrent_plan_changes_allow_at_most_one_pending_upgrade(skeleton_db, settings):
-    """#883: two concurrent upgrades serialize on the subscription and only one succeeds."""
+def test_concurrent_base_switches_leave_one_live_base_item(skeleton_db, settings):
+    """#883, #1036: two concurrent upgrades serialize on the subscription; one base item stays live."""
     from datetime import timedelta
 
     from examples.notes.models import Note
@@ -84,25 +95,20 @@ def test_concurrent_plan_changes_allow_at_most_one_pending_upgrade(skeleton_db, 
         try:
             with system_context(reason="test:billing-upgrade", organization_id=scenario.a.pk):
                 barrier.wait(10)
-                try:
-                    engine.change_plan(price, now=MAR1 + timedelta(days=10))
-                    return "ok"
-                except engine.PlanChangePending:
-                    return "pending"
+                engine.switch_base(price, now=MAR1 + timedelta(days=10))
+                return "ok"
         finally:
             connections.close_all()
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(upgrade, targets, timeout=60))
-    assert sorted(results) == ["ok", "pending"]
+    assert results == ["ok", "ok"]
     with system_context(reason="test:billing-upgrade-verify", organization_id=scenario.a.pk):
         base_items = SubscriptionItem.objects.filter(price__product__kind="base_plan")
         assert base_items.filter(status="active").count() == 1
-        assert base_items.filter(status="pending").count() == 1
-        open_inv = Invoice.objects.get(status="open")
-        engine.settle_invoice(open_inv, now=MAR1 + timedelta(days=10))
-        assert base_items.filter(status="active").count() == 1
-        assert base_items.filter(status="pending").count() == 0
+        assert base_items.filter(status="ended").count() == 2
+        assert not base_items.filter(status="pending").exists()
+        assert not Invoice.objects.filter(status="open").exists()  # Charged on the next invoice.
 
 
 @pytest.mark.needs_example_app

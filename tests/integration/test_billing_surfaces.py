@@ -82,10 +82,17 @@ def test_the_administrator_contracts_pays_and_the_app_opens(billing):
             service.contract(actor=admin, price_id=prices["notes"].pk)  # Incomplete subscription (#883).
         [initial] = service.list_invoices(actor=admin).items
         engine.settle_invoice(engine.current_subscription().invoices.get(pk=initial.sysid))
-        service.contract(actor=admin, price_id=prices["notes"].pk)
-        invoices = service.list_invoices(actor=admin).items
-        assert len(invoices) == 2 and {invoice.status for invoice in invoices} == {"paid", "open"}
-        open_invoice = next(invoice for invoice in invoices if invoice.status == "open")
+        summary = service.contract(actor=admin, price_id=prices["notes"].pk)
+        # At once and without an invoice: the next renewal charges it (#1036).
+        assert [(item.kind, item.status) for item in summary.items] == [("base_plan", "active"), ("addon", "active")]
+        assert [invoice.status for invoice in service.list_invoices(actor=admin).items] == ["paid"]
+        assert service.entitlement(actor=admin, app_label="example_notes") is True
+        subscription = engine.current_subscription()
+        renewal = engine.renew_due(now=subscription.current_period_end)
+        open_invoice = next(
+            invoice for invoice in service.list_invoices(actor=admin).items if invoice.sysid == renewal.pk
+        )
+        assert open_invoice.status == "open"
         link = service.checkout(actor=admin, invoice_id=open_invoice.sysid, return_url="https://app.example.test/b")
         assert link.url.startswith("https://fake.example.test/pay/")
         with pytest.raises(errors.InvalidInput):

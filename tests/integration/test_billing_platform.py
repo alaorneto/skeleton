@@ -281,3 +281,35 @@ def test_a_refused_invoice_action_comes_back_to_the_confirmation_with_the_reason
     assert response.status_code == 400  # A paid invoice cannot be voided.
     assert "Anular &lt;depois&gt; &amp; pago</textarea>" in html and "<depois>" not in html
     assert 'class="error-summary' in html and 'name="invoice"' in html
+
+
+def test_the_platform_changes_the_billing_day_with_a_reason(platform):
+    scenario, _, client = platform
+    _subscribed(scenario)
+    url = reverse("platform:organization-billing", kwargs={"sysid": scenario.a.pk})
+    with system_context(reason="test:platform-day", organization_id=scenario.a.pk):
+        subscription = engine.current_subscription()
+    html = client.get(url).content.decode()
+    assert "Próxima fatura em" in html and "todo dia 1" in html and 'id="billing_day_day"' in html
+    action = {"sysid": scenario.a.pk, "action": "day"}
+    data = {"day": "31", "revision": subscription.revision}
+    no_reason = post(client, "platform:organization-billing-action", {**data, "reason": ""}, **action)
+    assert no_reason.status_code == 400 and 'id="billing_day_reason_error"' in no_reason.content.decode()
+    stale = {"day": "31", "revision": subscription.revision + 1, "reason": "Pedido do cliente"}
+    assert post(client, "platform:organization-billing-action", stale, **action).status_code == 400
+    saved = post(client, "platform:organization-billing-action", {**data, "reason": "Pedido do cliente"}, **action)
+    assert saved.status_code == 302
+    with system_context(reason="test:platform-day-read", organization_id=scenario.a.pk):
+        changed = engine.current_subscription()
+        assert (changed.billing_anchor_day, changed.billing_anchor_reason) == (31, "Pedido do cliente")
+        assert changed.current_period_end == subscription.current_period_end
+    assert "ou no último dia do mês" in client.get(url).content.decode()
+    member = support.login(scenario.admin_a, password=FIXTURE_PASSWORD)
+    refused = post(member, "platform:organization-billing-action", {**data, "reason": "Outro"}, **action)
+    assert refused.status_code == 403
+    with system_context(reason="test:platform-day-b", organization_id=scenario.b.pk):
+        assert engine.current_subscription() is None
+    assert (
+        'id="billing_day_day"'
+        not in client.get(reverse("platform:organization-billing", kwargs={"sysid": scenario.b.pk})).content.decode()
+    )  # Without a subscription, no form.

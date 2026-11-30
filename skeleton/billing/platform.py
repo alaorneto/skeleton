@@ -197,6 +197,36 @@ def extend_access(
         return account
 
 
+def set_billing_day(user: Any, organization_id: Any, *, day: int, reason: str, expected_revision: int) -> Any:
+    """Change the organization's billing day (1-31) with a reason, under the subscription's revision (#1036).
+
+    The current period does not move: the next renewal opens a transition period from its end
+    to the new day in the following month, charged proportionally to a full month, and the
+    periods after it are regular again. A day the month lacks falls on its last day.
+    """
+    from skeleton.accounts.platform import require_platform_admin
+    from skeleton.common.exceptions import ConcurrentUpdate
+
+    require_platform_admin(user)
+    note = require_reason(reason)
+    if type(day) is not int or not 1 <= day <= 31:
+        raise ValidationError({"day": gettext("Use um dia de 1 a 31.")})
+    with _in_organization(user, organization_id):
+        subscription = engine.current_subscription(lock=True)
+        if subscription is None:
+            raise ValidationError(
+                {"day": ValidationError(gettext("A organização não tem assinatura."), code="no_subscription")}
+            )
+        if type(expected_revision) is not int or subscription.revision != expected_revision:
+            raise ConcurrentUpdate("The subscription changed.")
+        subscription.billing_anchor_day = day
+        subscription.billing_anchor_reason = note
+        subscription.save(update_fields={"billing_anchor_day", "billing_anchor_reason"})
+        engine._subscription_changed(subscription)
+        engine.forget()
+        return subscription
+
+
 def grant_courtesy(user: Any, organization_id: Any, bundle: Any, *, reason: str, now: datetime | None = None) -> Any:
     """A base package at no cost: it becomes the organization's, and a private 100% voucher covers every renewal.
 

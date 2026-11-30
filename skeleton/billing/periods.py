@@ -38,3 +38,33 @@ def period_end(start: datetime, *, interval: str, interval_count: int, anchor_da
 
 def seconds_between(start: datetime, end: datetime) -> int:
     return max(0, int((require_aware(end) - require_aware(start)).total_seconds()))
+
+
+def cycle_months(interval: str, interval_count: int) -> int:
+    return interval_count * (12 if interval == "year" else 1)
+
+
+def is_transition(start: datetime, *, anchor_day: int) -> bool:
+    """Whether a period starting at ``start`` is a transition: ``start`` is not on the billing day (#1036).
+
+    It happens once after the platform changes the billing day: the period then runs from the
+    end of the current one to the new day in the following month.
+    """
+    start = require_aware(start)
+    return start.day != min(anchor_day, calendar.monthrange(start.year, start.month)[1])
+
+
+def cycle_basis_end(start: datetime, end: datetime, *, months: int = 1) -> datetime:
+    """The end of the full cycle a period ``[start, end)`` is prorated against (#1036).
+
+    ``end`` itself for a regular period (one that starts on some billing day and ends on the
+    same day ``months`` later); for a transition period, ``months`` from ``start``, so its
+    charge is proportional to a full cycle. Decided from the dates alone: the billing day may
+    have changed since the period started.
+    """
+    start, end = require_aware(start), require_aware(end)
+    last = calendar.monthrange(start.year, start.month)[1]
+    for anchor_day in range(1, 32):
+        if start.day == min(anchor_day, last) and add_months(start, months, anchor_day=anchor_day) == end:
+            return end
+    return add_months(start, months)

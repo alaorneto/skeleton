@@ -4,8 +4,8 @@ Explicit views over ``skeleton.billing.platform``. The packages' prices are list
 on the packages page (#1035), never by a product or price form. The catalog pages accept the platform
 administrator and the limited ``billing`` role (``billing.operate``); provider secrets need a
 recent authentication and are never shown back. One organization's billing page and its
-actions (offline payment, void, access extension, courtesy) are for the administrator, and
-every action on an account takes a reason.
+actions (offline payment, void, access extension, courtesy, billing day) are for the
+administrator, and every action on an account takes a reason.
 """
 
 from __future__ import annotations
@@ -31,6 +31,7 @@ from skeleton.web.confirm import PLATFORM_TEMPLATE, Confirmation, confirmation_p
 from skeleton.web.forms import validation_messages
 
 from .billing_forms import (
+    BillingDayForm,
     CourtesyForm,
     ExtendAccessForm,
     ProviderAccountForm,
@@ -41,7 +42,7 @@ from .billing_forms import (
 from .guards import platform_page
 
 CAPABILITY = operations.BILLING_OPERATE
-ORGANIZATION_ACTIONS = frozenset({"paid", "void", "extend", "courtesy"})
+ORGANIZATION_ACTIONS = frozenset({"paid", "void", "extend", "courtesy", "day"})
 
 
 def _webhook_url(request, account):
@@ -207,8 +208,20 @@ def _base_bundles():
     return list(AppBundle.objects.filter(kind="base", is_active=True).order_by("position", "label", "code"))
 
 
-def _organization_page(request, organization, *, status=200, error=None, extend_form=None, courtesy_form=None):
+def _billing_day_form(subscription, data=None):
+    """The billing day form of ``subscription``, or ``None`` without one (#1036)."""
+    if subscription is None:
+        return None
+    return BillingDayForm(
+        data, initial={"day": subscription.billing_anchor_day, "revision": subscription.revision, "reason": ""}
+    )
+
+
+def _organization_page(
+    request, organization, *, status=200, error=None, extend_form=None, courtesy_form=None, day_form=None
+):
     snapshot = operations.account_snapshot(request.user, organization.pk)
+    subscription = snapshot.get("subscription")
     return render(
         request,
         "skeleton/web/platform/organization_billing.html",
@@ -218,6 +231,7 @@ def _organization_page(request, organization, *, status=200, error=None, extend_
             "error": error,
             "extend_form": extend_form or ExtendAccessForm(),
             "courtesy_form": courtesy_form or CourtesyForm(bundles=_base_bundles()),
+            "day_form": day_form or _billing_day_form(subscription),
             **snapshot,
         },
         status=status,
@@ -293,6 +307,8 @@ def organization_billing_action(request, sysid, action):
             )
         messages.success(request, gettext("Cobrança da organização atualizada."))
         return redirect("platform:organization-billing", sysid=organization.pk)
+    if action == "day":
+        return _billing_day(request, organization)
     bundles = _base_bundles()
     form = ExtendAccessForm(data) if action == "extend" else CourtesyForm(data, bundles=bundles)
     if form.is_valid():
@@ -313,3 +329,29 @@ def organization_billing_action(request, sysid, action):
             return redirect("platform:organization-billing", sysid=organization.pk)
     forms = {"extend_form": form} if action == "extend" else {"courtesy_form": form}
     return _organization_page(request, organization, status=400, **forms)
+
+
+def _billing_day(request, organization):
+    """The platform changes the billing day with a reason, under the subscription's revision (#1036)."""
+    form = BillingDayForm(request.POST)
+    if form.is_valid():
+        values = form.cleaned_data
+        try:
+            with transaction.atomic():
+                operations.set_billing_day(
+                    request.user,
+                    organization.pk,
+                    day=values["day"],
+                    reason=values["reason"],
+                    expected_revision=values["revision"],
+                )
+        except ValidationError as error:
+            service_error(form, error, {"day": "day", "reason": "reason"})
+        except ConcurrentUpdate:
+            form.add_error(
+                None, gettext("A assinatura mudou desde que a página foi aberta. Recarregue e tente de novo.")
+            )
+        else:
+            messages.success(request, gettext("Dia da fatura alterado."))
+            return redirect("platform:organization-billing", sysid=organization.pk)
+    return _organization_page(request, organization, status=400, day_form=form)

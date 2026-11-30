@@ -353,7 +353,9 @@ class BillingService(ServiceAPI):
         Erros: ``NotFound`` (preço inexistente ou
         não oferecido); ``InvalidInput`` (moeda ou ciclo diferentes, add-on já contratado,
         pacote sem preço na moeda); ``Conflict`` (organização em modo restrito).
-        Efeitos: a troca de pacotes, com a fatura proporcional; as apps seguem os pacotes.
+        Efeitos: a troca de pacotes, sem fatura avulsa: um add-on ou um pacote base de preço
+        maior ou igual vale na hora e a próxima fatura cobra o proporcional; um pacote base mais
+        barato vale no fim do período. As apps seguem os pacotes.
         """
         from skeleton.billing import engine
         from skeleton.common.entitlements import AccessLevel, organization_access
@@ -393,7 +395,7 @@ class BillingService(ServiceAPI):
 
     @service_method(read_only=False, since="0.1.0")
     def remove_item(self, *, actor: AbstractBaseUser, item_id: UUID) -> SubscriptionSummary | None:
-        """Remove an add-on: its package leaves and its item ends (at once while unpaid).
+        """Remove an add-on: its package and its item leave at the end of the period (at once while free).
 
         Autorização: ``billing.manage``.
         Erros: ``NotFound``; ``InvalidInput`` para o pacote base.

@@ -432,3 +432,22 @@ class CourtesyForm(forms.Form):
         kwargs.setdefault("auto_id", "courtesy_%s")
         super().__init__(*args, **kwargs)
         self.fields["bundle"].choices = [(str(bundle.pk), f"{bundle.label} · {bundle.code}") for bundle in bundles]
+
+
+class BillingDayForm(forms.Form):
+    """The billing day of one organization (#1036), with the subscription's revision and a reason."""
+
+    sections = ((None, ("day", "reason")),)
+
+    day = forms.IntegerField(
+        label=_("Dia da fatura"),
+        min_value=1,
+        max_value=31,
+        help_text=_("Vale a partir da próxima fatura; o período entre elas é cobrado proporcionalmente."),
+    )
+    reason = forms.CharField(label=_("Motivo"), max_length=500)
+    revision = forms.IntegerField(widget=forms.HiddenInput, min_value=0)
+
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault("auto_id", "billing_day_%s")
+        super().__init__(*args, **kwargs)

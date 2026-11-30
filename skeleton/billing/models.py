@@ -341,8 +341,10 @@ class Subscription(OrganizationRecord):
     canceled_at = models.DateTimeField(null=True, blank=True)
     collection = models.CharField(max_length=16, choices=Collection.choices, default=Collection.SEND_INVOICE)
     # Day of month the paid periods start on (#396); a shorter month ends on its last day. It moves
-    # only when a late first payment restarts the period.
+    # when a late first payment restarts the period, or when the platform changes it (#1036), with
+    # its reason: the next renewal then opens a transition period up to the new day.
     billing_anchor_day = models.PositiveSmallIntegerField(default=1)
+    billing_anchor_reason = models.CharField(max_length=500, blank=True, default="")
     # Base-plan price that replaces the current one at the period end (a downgrade).
     scheduled_price = models.ForeignKey(
         Price, on_delete=models.PROTECT, null=True, blank=True, related_name="scheduled_subscriptions"

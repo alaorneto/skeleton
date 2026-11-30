@@ -3,28 +3,34 @@
 Every function runs in the context of one organization (a tenant context for a person, a
 ``system_context`` for jobs) inside the caller's transaction, and takes ``now`` so tests and
 jobs decide the clock. The engine never calls a payment provider: it issues invoices, and a
-paid invoice (zero-total, settled by a provider in #400 or registered offline) turns its
-pending items into rights. Rights are what the entitlement policy reads (``entitlements.py``).
+paid invoice (zero-total, settled by a provider in #400 or registered offline) is settled.
+Rights are what the entitlement policy reads (``entitlements.py``): the live active items.
 
 The items are the prices of the organization's packages (#1034): the base package's price
 (``base_plan``) and one item per add-on (``addon``), always with quantity 1. The package policy
-(``package_policy.py``) starts and ends them when the packages change.
+(``package_policy.py``) starts, ends and schedules them when the packages change. Every change
+is charged on the next invoice (#1036): there is no invoice in the middle of the month.
 
 - **Start:** the first price starts the subscription and fixes its currency and cycle. The
   first ``SKELETON_BILLING_FREE_MONTHS`` months are free (``trialing``, once per organization,
   ending on the same day of the month, which becomes the billing day); without them it starts
-  ``incomplete`` with an invoice of the first period.
-- **Add an add-on:** at once, with a proration line for the rest of the period; the item stays
-  ``pending`` until the invoice is paid. During the free period it is active and free.
-- **Upgrade:** at once, the new price prorated and the unused old one credited on the same
-  invoice; the old item ends when the invoice is paid. **Downgrade:** at the end of the period.
-- **Remove:** at the end of the period, without refund. A pending (unpaid) item ends at once and
-  its open invoice is voided when it only charged that item.
-- **Incomplete:** a subscription whose first invoice is unpaid does not renew; paying it late
-  restarts the period at the payment.
-- **Renew:** on the period end, items are billed for the new period (prorated when a trial ends
-  inside it) together with the lines that other modules contribute (overage, discounts). A live
-  item of the catalog before #1034 (a product without a package) ends at the renewal, unbilled.
+  ``incomplete`` with an invoice of the first period, its item ``pending`` until it is paid.
+- **Add an add-on, upgrade the base package** (``add_addon``, ``switch_base``): the item is
+  active at once; the renewal charges the rest of the month and credits the unused part of the
+  package an upgrade replaced. During the free period it is free.
+- **Remove an add-on, downgrade the base package:** at the end of the period (the policy
+  schedules ``ends_at`` and ``scheduled_price``), without refund.
+- **Incomplete:** a subscription whose first invoice is unpaid does not renew and refuses
+  changes; paying it late restarts the period at the payment.
+- **Renew** (``renew_due``, lines by ``renewal_lines``): on the period end the items are
+  charged in advance for the month that starts (proportionally to a full month when the
+  platform changed the billing day, a transition period) and the month that closes is
+  reconciled (``reconcile.py``), together with the lines other modules contribute (usage,
+  discounts). A live item of the catalog before #1034 (a product without a package) ends at
+  the renewal, unbilled.
+
+Items ``pending`` and the activation by payment only remain for rows written before #1036 and
+for the first invoice of a subscription without free months.
 """
 
 from __future__ import annotations
@@ -43,7 +49,7 @@ from django.utils.translation import gettext
 from skeleton.common import money
 from skeleton.tenancy.context import current_context, request_cache
 
-from .periods import period_end, require_aware, seconds_between
+from .periods import cycle_basis_end, cycle_months, period_end, require_aware, seconds_between
 
 logger = logging.getLogger("skeleton.billing")
 MEMO_KEY = "sk_billing.summary"
@@ -64,12 +70,25 @@ class LineDraft:
     period_end: datetime | None = None
     item: Any = None
     metric: str = ""  # The usage meter of an overage line (#524).
+    # What produced the line (a voucher redemption), for the after-renewal callbacks; never stored.
+    source: Any = None
 
 
 # Contributions to a renewal invoice: (subscription, closing period start, closing period end,
-# lines so far, now) -> extra lines. Registered in code by the quota (#398) and voucher (#397) modules.
+# lines so far, now) -> extra lines. Registered in code by the usage (#524) and voucher (#397)
+# modules. A source only reads: ``renewal_lines`` also serves an estimate that writes nothing;
+# what a renewal consumes (a voucher's cycles) is written by an after-renewal callback.
 LineSource = Callable[[Any, datetime, datetime, list[LineDraft], datetime], list[LineDraft]]
 _line_sources: list[tuple[int, LineSource]] = []
+# Called after a renewal issued its invoice: (subscription, lines, now). The voucher module registers one.
+_after_renewal: list[Callable[[Any, list[LineDraft], datetime], None]] = []
+
+
+def register_after_renewal(callback: Callable[[Any, list[LineDraft], datetime], None]) -> None:
+    if callback not in _after_renewal:
+        _after_renewal.append(callback)
+
+
 # Called after a payment settled an invoice: (account, now). The dunning module (#399) registers one.
 _after_settlement: list[Callable[[Any, datetime], None]] = []
 
@@ -161,10 +180,6 @@ def _invalid(field: str, message: str, code: str) -> ValidationError:
 
 class SubscriptionNotActive(ValidationError):
     """Raised when an incomplete subscription cannot accept item or plan changes (#883)."""
-
-
-class PlanChangePending(ValidationError):
-    """Raised when a base-plan change is already pending payment (#883)."""
 
 
 def _require_active(subscription: Any) -> None:
@@ -269,7 +284,7 @@ def period_items(subscription: Any, *, start: datetime, end: datetime) -> list[A
     """
     from django.db.models import Q
 
-    from .models import Invoice, SubscriptionItem
+    from .models import SubscriptionItem
 
     candidates = list(
         subscription.items.filter(
@@ -282,29 +297,37 @@ def period_items(subscription: Any, *, start: datetime, end: datetime) -> list[A
     )
     if not candidates:
         return []
-    ended_no_trial = [
-        item.pk for item in candidates if item.status == SubscriptionItem.Status.ENDED and item.trial_end is None
-    ]
-    void_only: set[Any] = set()
-    if ended_no_trial:
-        from .models import InvoiceLine
-
-        paid_ids = set(
-            InvoiceLine.objects.filter(
-                subscription_item_id__in=ended_no_trial,
-                invoice__status=Invoice.Status.PAID,
-            ).values_list("subscription_item_id", flat=True)
-        )
-        void_ids = set(
-            InvoiceLine.objects.filter(
-                subscription_item_id__in=ended_no_trial,
-                invoice__status=Invoice.Status.VOID,
-            ).values_list("subscription_item_id", flat=True)
-        )
-        void_only = void_ids - paid_ids
+    void_only = _void_only(candidates)
     kept = [item for item in candidates if item.pk not in void_only]
     replaced_ids = {item.replaces_id for item in kept if item.replaces_id}
     return [item for item in kept if item.pk not in replaced_ids]
+
+
+def _void_only(items: list[Any]) -> set[Any]:
+    """Ended items (no trial) whose every invoice was voided before payment: they never held a right.
+
+    Only rows before #1036 (an unpaid ``pending`` item) can be like that.
+    """
+    from .models import Invoice, InvoiceLine, SubscriptionItem
+
+    ended_no_trial = [
+        item.pk for item in items if item.status == SubscriptionItem.Status.ENDED and item.trial_end is None
+    ]
+    if not ended_no_trial:
+        return set()
+    paid_ids = set(
+        InvoiceLine.objects.filter(
+            subscription_item_id__in=ended_no_trial,
+            invoice__status=Invoice.Status.PAID,
+        ).values_list("subscription_item_id", flat=True)
+    )
+    void_ids = set(
+        InvoiceLine.objects.filter(
+            subscription_item_id__in=ended_no_trial,
+            invoice__status=Invoice.Status.VOID,
+        ).values_list("subscription_item_id", flat=True)
+    )
+    return void_ids - paid_ids
 
 
 # Invoices -----------------------------------------------------------------------------------
@@ -490,12 +513,6 @@ def _line(kind: str, item: Any, amount: int, *, start: datetime, end: datetime) 
     )
 
 
-def _prorated(full: int, subscription: Any, *, start: datetime, end: datetime | None = None) -> int:
-    end = end or subscription.current_period_end
-    total = seconds_between(subscription.current_period_start, subscription.current_period_end)
-    return money.scale(full, seconds_between(start, end), total) if total else 0
-
-
 def _require_kind(price: Any, *kinds: str) -> None:
     from .models import Product
 
@@ -579,53 +596,190 @@ def _require_cycle(subscription: Any, price: Any) -> None:
         raise _invalid("price", gettext("O preço precisa ter a moeda e o ciclo da assinatura."), "price_cycle_mismatch")
 
 
-def add_item(price: Any, *, now: datetime | None = None) -> Any:
-    """Contract an add-on's price; starts the subscription when there is none."""
-    from .models import Product, SubscriptionItem
+def _drop(item: Any, *, at: datetime) -> None:
+    """End ``item`` at ``at``; an unpaid ``pending`` one (before #1036) voids the open invoices that only charged it."""
+    from .models import Invoice, SubscriptionItem
+
+    pending = item.status == SubscriptionItem.Status.PENDING
+    _end_item(item, at=at)
+    if pending:
+        for invoice in Invoice.objects.filter(status=Invoice.Status.OPEN, lines__subscription_item=item).distinct():
+            if not invoice.lines.exclude(subscription_item=item).exists():
+                void_invoice(invoice, now=at)
+
+
+def _base_items(subscription: Any, *, now: datetime) -> list[Any]:
+    from .models import Product
+
+    return [
+        item
+        for item in live_items(subscription, now=now, statuses=("active", "pending"))
+        if item.price.product.kind == Product.Kind.BASE_PLAN
+    ]
+
+
+def switch_base(price: Any, *, now: datetime | None = None) -> Any:
+    """Make ``price`` the base package's item now, without an invoice (#1036); starts the subscription when there is none.
+
+    The new item is active at once (free until the end of the free period while ``trialing``)
+    and replaces the current one, which ends now; a scheduled downgrade is cleared. The next
+    renewal charges the new package for the rest of the month and credits the unused part of
+    the old one (``reconcile.py``). The same price again only clears a scheduled change.
+    """
+    from .models import Product, Subscription, SubscriptionItem
+
+    now = _now(now)
+    _require_price(price)
+    _require_kind(price, Product.Kind.BASE_PLAN)
+    subscription = current_subscription(lock=True)
+    if subscription is None:
+        return start_subscription(price, now=now)
+    _require_active(subscription)
+    _require_cycle(subscription, price)
+    if subscription.scheduled_price_id:
+        subscription.scheduled_price = None
+        subscription.save(update_fields={"scheduled_price"})
+    current = _base_items(subscription, now=now)
+    if any(item.price_id == price.pk for item in current):
+        _subscription_changed(subscription)
+        return subscription
+    trialing = subscription.status == Subscription.Status.TRIALING
+    old = next((item for item in current if item.status == SubscriptionItem.Status.ACTIVE), None)
+    SubscriptionItem(
+        organization_id=subscription.organization_id,
+        subscription=subscription,
+        price=price,
+        quantity=1,
+        status=SubscriptionItem.Status.ACTIVE,
+        starts_at=now,
+        trial_end=subscription.trial_end if trialing else None,
+        replaces=old,
+    ).save()
+    for item in current:
+        _drop(item, at=now)
+    forget()
+    _subscription_changed(subscription)
+    return subscription
+
+
+def schedule_base(price: Any) -> Any:
+    """Replace the base package's price at the end of the period (a downgrade); the renewal applies it."""
+    from .models import Product
+
+    _require_price(price)
+    _require_kind(price, Product.Kind.BASE_PLAN)
+    subscription = current_subscription(lock=True)
+    if subscription is None:
+        raise _invalid("subscription", gettext("Não há assinatura ativa."), "no_subscription")
+    _require_cycle(subscription, price)
+    if subscription.scheduled_price_id != price.pk:
+        subscription.scheduled_price = price
+        subscription.save(update_fields={"scheduled_price"})
+        _subscription_changed(subscription)
+    return subscription
+
+
+def unschedule_base() -> Any:
+    """Drop a scheduled base change: the current package goes on."""
+    subscription = current_subscription(lock=True)
+    if subscription is not None and subscription.scheduled_price_id:
+        subscription.scheduled_price = None
+        subscription.save(update_fields={"scheduled_price"})
+        _subscription_changed(subscription)
+    return subscription
+
+
+def add_addon(price: Any, *, now: datetime | None = None) -> Any:
+    """Contract an add-on's price now, without an invoice (#1036); starts the subscription when there is none.
+
+    The item is active at once (free while ``trialing``); the next renewal charges the rest of
+    the month. An add-on leaving at the period end stays instead (its ``ends_at`` is cleared).
+    Refused with ``already_subscribed`` when it is contracted. Returns the item.
+    """
+    from .models import Product, Subscription, SubscriptionItem
 
     now = _now(now)
     _require_price(price)
     _require_kind(price, Product.Kind.ADDON)
-    product = price.product
     subscription = current_subscription(lock=True)
     if subscription is None:
         return start_subscription(price, now=now).items.get()
     _require_active(subscription)
     _require_cycle(subscription, price)
-    if any(
-        item.price.product_id == product.pk
+    same = [
+        item
         for item in live_items(subscription, now=now, statuses=("active", "pending"))
-    ):
+        if item.price.product_id == price.product_id
+    ]
+    if any(item.ends_at is None for item in same):
         raise _invalid("price", gettext("O add-on já foi contratado."), "already_subscribed")
-    trialing = subscription.status == subscription.Status.TRIALING
-    trial_end = subscription.trial_end if trialing else None
+    if same:
+        item = same[0]
+        item.ends_at = None
+        item.save(update_fields={"ends_at"})
+        forget()
+        return item
+    trialing = subscription.status == Subscription.Status.TRIALING
     item = SubscriptionItem(
         organization_id=subscription.organization_id,
         subscription=subscription,
         price=price,
         quantity=1,
-        status=SubscriptionItem.Status.ACTIVE if trial_end else SubscriptionItem.Status.PENDING,
+        status=SubscriptionItem.Status.ACTIVE,
         starts_at=now,
-        trial_end=trial_end,
+        trial_end=subscription.trial_end if trialing else None,
     )
     item.save()
     forget()
-    if trial_end:
+    return item
+
+
+def schedule_item_end(item: Any, *, at: datetime) -> Any:
+    """The item leaves at ``at`` (the end of the period): it keeps its rights until then, without refund."""
+    from .models import SubscriptionItem
+
+    item = SubscriptionItem.objects.select_for_update().get(pk=item.pk)
+    at = max(require_aware(at), item.starts_at)
+    if item.status != SubscriptionItem.Status.ENDED and item.ends_at != at:
+        item.ends_at = at
+        item.save(update_fields={"ends_at"})
+        forget()
+    return item
+
+
+def unschedule_item_end(item: Any) -> Any:
+    from .models import SubscriptionItem
+
+    item = SubscriptionItem.objects.select_for_update().get(pk=item.pk)
+    if item.status != SubscriptionItem.Status.ENDED and item.ends_at is not None:
+        item.ends_at = None
+        item.save(update_fields={"ends_at"})
+        forget()
+    return item
+
+
+def end_item(item: Any, *, now: datetime | None = None) -> Any:
+    """End the item now; one whose scheduled end already came is only marked ended."""
+    from .models import SubscriptionItem
+
+    now = _now(now)
+    item = SubscriptionItem.objects.select_for_update().get(pk=item.pk)
+    if item.status == SubscriptionItem.Status.ENDED:
         return item
-    amount = _prorated(price.unit_amount, subscription, start=now)
-    issue_invoice(
-        subscription.account,
-        subscription,
-        [_line("proration", item, amount, start=now, end=subscription.current_period_end)],
-        now=now,
-        due_at=now,
-    )
-    item.refresh_from_db()
+    if item.ends_at is not None and item.ends_at <= now:
+        item.status = SubscriptionItem.Status.ENDED
+        item.save(update_fields={"status"})
+    else:
+        _drop(item, at=now)
+    forget()
     return item
 
 
 def remove_item(item: Any, *, now: datetime | None = None) -> Any:
-    """End an add-on's item: at the period end, or at once while unpaid or free in a trial."""
+    """End an item of the catalog before #1034: at the period end, or at once while unpaid or free in a trial.
+
+    An add-on of a package leaves through ``skeleton.system.product_packages.remove_addon``.
+    """
     from .models import Invoice, Product, SubscriptionItem
 
     now = _now(now)
@@ -646,81 +800,6 @@ def remove_item(item: Any, *, now: datetime | None = None) -> Any:
         item.save(update_fields={"ends_at"})
     forget()
     return item
-
-
-def change_plan(price: Any, *, now: datetime | None = None) -> Any:
-    """Switch the base package's price: an upgrade at once (prorated), a downgrade at the period end."""
-    from .models import Product, Subscription, SubscriptionItem
-
-    now = _now(now)
-    _require_price(price)
-    _require_kind(price, Product.Kind.BASE_PLAN)
-    subscription = current_subscription(lock=True)
-    if subscription is None:
-        return start_subscription(price, now=now)
-    _require_active(subscription)
-    _require_cycle(subscription, price)
-    if subscription.items.filter(
-        status=SubscriptionItem.Status.PENDING,
-        price__product__kind=Product.Kind.BASE_PLAN,
-    ).exists():
-        raise PlanChangePending(
-            {
-                "price": ValidationError(
-                    gettext("Já existe uma troca de plano aguardando pagamento."),
-                    code="plan_change_pending",
-                )
-            }
-        )
-    current = [item for item in live_items(subscription, now=now) if item.price.product.kind == Product.Kind.BASE_PLAN]
-    old = current[0] if current else None
-    if old is not None and old.price_id == price.pk:
-        if subscription.scheduled_price_id:
-            subscription.scheduled_price = None
-            subscription.save(update_fields={"scheduled_price"})
-        return subscription
-    trialing = subscription.status == Subscription.Status.TRIALING
-    if old is not None and price.unit_amount <= old.price.unit_amount and not trialing:
-        subscription.scheduled_price = price
-        subscription.save(update_fields={"scheduled_price"})
-        _subscription_changed(subscription)
-        return subscription
-    item = SubscriptionItem(
-        organization_id=subscription.organization_id,
-        subscription=subscription,
-        price=price,
-        quantity=1,
-        status=SubscriptionItem.Status.ACTIVE if trialing else SubscriptionItem.Status.PENDING,
-        starts_at=now,
-        trial_end=subscription.trial_end if trialing else None,
-        replaces=old,
-    )
-    item.save()
-    if subscription.scheduled_price_id:
-        subscription.scheduled_price = None
-        subscription.save(update_fields={"scheduled_price"})
-    if trialing:
-        if old is not None:
-            _end_item(old, at=now)
-        forget()
-        _subscription_changed(subscription)
-        return subscription
-    lines = [
-        _line(
-            "proration",
-            item,
-            _prorated(price.unit_amount, subscription, start=now),
-            start=now,
-            end=subscription.current_period_end,
-        )
-    ]
-    if old is not None:
-        unused = _prorated(old.price.unit_amount * old.quantity, subscription, start=now)
-        lines.append(_line("adjustment", old, -unused, start=now, end=subscription.current_period_end))
-    issue_invoice(subscription.account, subscription, lines, now=now, due_at=now)
-    forget()
-    _subscription_changed(subscription)
-    return subscription
 
 
 def cancel(*, now: datetime | None = None, at_period_end: bool = True) -> Any:
@@ -761,8 +840,175 @@ def _cancel_now(subscription: Any, *, at: datetime) -> None:
     subscription.save(update_fields={"status", "canceled_at"})
 
 
+# Renewal ---------------------------------------------------------------------------------------
+
+
+def _day(moment: datetime) -> str:
+    return require_aware(moment).strftime("%d/%m/%Y")
+
+
+def _draft(
+    kind: str, price: Any, amount: int, *, item: Any, start: datetime, end: datetime, description: str = ""
+) -> LineDraft:
+    return LineDraft(
+        kind=kind,
+        description=description or price.product.name,
+        amount=amount,
+        unit_amount=price.unit_amount,
+        quantity=item.quantity if item is not None else 1,
+        price=price,
+        app_label=item.app_label if item is not None else "",
+        period_start=start,
+        period_end=end,
+        item=item,
+    )
+
+
+def _proportional(name: str, start: datetime, end: datetime) -> str:
+    return gettext("%(name)s — proporcional de %(start)s a %(end)s") % {
+        "name": name,
+        "start": _day(start),
+        "end": _day(end),
+    }
+
+
+def advance_lines(subscription: Any, *, start: datetime, end: datetime) -> list[LineDraft]:
+    """The packages charged in advance for ``[start, end)``: the items live at ``start`` (reads only).
+
+    A regular period charges each item in full; a transition period (the billing day changed)
+    charges it proportionally to a full month from ``start``. An item still free at ``start``
+    (a trial ending inside the period) is prorated from the end of its trial. Before the renewal
+    (an estimate) a scheduled base price replaces the base item, items ending by ``start`` are
+    left out, and so is an item of the catalog before #1034 (it ends at the renewal, unbilled).
+    """
+    from .models import Product
+
+    basis_end = cycle_basis_end(start, end, months=cycle_months(subscription.interval, subscription.interval_count))
+    basis = seconds_between(start, basis_end)
+    drafts = [(item, item.price) for item in live_items(subscription, now=start) if item.price.product.bundle_id]
+    if subscription.scheduled_price_id:
+        drafts = [(None, subscription.scheduled_price)] + [
+            (item, price) for item, price in drafts if price.product.kind != Product.Kind.BASE_PLAN
+        ]
+    lines = []
+    for item, price in drafts:
+        billable = start if item is None else max(start, item.trial_end or start, item.starts_at)
+        if billable >= end:
+            continue
+        full = price.unit_amount * (item.quantity if item is not None else 1)
+        if billable == start and basis_end == end:
+            lines.append(_draft("subscription", price, full, item=item, start=start, end=end))
+            continue
+        amount = money.scale(full, seconds_between(billable, end), basis) if basis else 0
+        if billable == start:
+            description = gettext("%(name)s (de %(start)s a %(end)s)") % {
+                "name": price.product.name,
+                "start": _day(start),
+                "end": _day(end),
+            }
+            lines.append(
+                _draft("subscription", price, amount, item=item, start=start, end=end, description=description)
+            )
+        else:
+            description = _proportional(price.product.name, billable, end)
+            lines.append(
+                _draft("proration", price, amount, item=item, start=billable, end=end, description=description)
+            )
+    return lines
+
+
+def reconciliation_lines(subscription: Any, *, start: datetime, end: datetime) -> list[LineDraft]:
+    """The difference between what each item owed in the closing ``[start, end)`` and what it was charged (reads only).
+
+    The items are the active and ended ones that overlap the period (not an unpaid ``pending``
+    one, nor one whose invoices were all voided); what was charged is the sum of their lines of
+    invoices not voided whose period overlaps it, in one aggregated query. A difference above
+    zero is a ``proration`` line (an add-on or an upgrade in the middle of the month), below zero
+    an ``adjustment`` (the unused part of the base package an upgrade replaced).
+    """
+    from django.db.models import Q, Sum
+
+    from .models import Invoice, InvoiceLine, SubscriptionItem
+    from .reconcile import ItemWindow, reconcile
+
+    candidates = list(
+        subscription.items.filter(
+            status__in=(SubscriptionItem.Status.ACTIVE, SubscriptionItem.Status.ENDED), starts_at__lt=end
+        )
+        .filter(Q(ends_at__isnull=True) | Q(ends_at__gt=start))
+        .select_related("price", "price__product")
+        .order_by("created_at", "sysid")
+    )
+    void_only = _void_only(candidates)
+    items = {item.pk: item for item in candidates if item.pk not in void_only}
+    if not items:
+        return []
+    charged = dict(
+        InvoiceLine.objects.filter(
+            subscription_item_id__in=list(items),
+            kind__in=(InvoiceLine.Kind.SUBSCRIPTION, InvoiceLine.Kind.PRORATION, InvoiceLine.Kind.ADJUSTMENT),
+            period_start__lt=end,
+            period_end__gt=start,
+        )
+        .exclude(invoice__status=Invoice.Status.VOID)
+        .order_by()
+        .values("subscription_item_id")
+        .annotate(total=Sum("amount"))
+        .values_list("subscription_item_id", "total")
+    )
+    windows = [
+        ItemWindow(
+            item_id=item.pk,
+            price_id=item.price_id,
+            full=item.price.unit_amount * item.quantity,
+            starts_at=item.starts_at,
+            ends_at=item.ends_at,
+            trial_end=item.trial_end,
+        )
+        for item in items.values()
+    ]
+    basis_end = cycle_basis_end(start, end, months=cycle_months(subscription.interval, subscription.interval_count))
+    lines = []
+    for item_id, difference, since, until in reconcile(windows, charged, start=start, end=end, basis_end=basis_end):
+        item = items[item_id]
+        name = item.price.product.name
+        if difference > 0:
+            kind, description = "proration", _proportional(name, since, until)
+        else:
+            kind = "adjustment"
+            description = gettext("%(name)s — crédito de %(start)s a %(end)s") % {
+                "name": name,
+                "start": _day(since),
+                "end": _day(until),
+            }
+        lines.append(_draft(kind, item.price, difference, item=item, start=since, end=until, description=description))
+    return lines
+
+
+def renewal_lines(
+    subscription: Any, *, start: datetime, end: datetime, closing: tuple[datetime, datetime], now: datetime
+) -> list[LineDraft]:
+    """The lines of the renewal invoice of ``[start, end)`` that closes ``closing`` (#1036); writes nothing.
+
+    In order: the packages in advance (``advance_lines``), the reconciliation of the month that
+    closes (``reconciliation_lines``, skipped when the subscription was free in all of it) and
+    the registered line sources (usage, overage, discounts last). ``renew_due`` writes them;
+    an estimate of the next invoice can call it on the current period without writing.
+    """
+    lines = advance_lines(subscription, start=start, end=end)
+    free = subscription.trial_end is not None and subscription.trial_end >= closing[1]
+    if not free:
+        lines.extend(reconciliation_lines(subscription, start=closing[0], end=closing[1]))
+    for _, source in _line_sources:
+        lines.extend(source(subscription, closing[0], closing[1], lines, now))
+    return lines
+
+
 def renew_due(*, now: datetime | None = None) -> Any:
-    """Close the current period if it ended: renew and invoice it, or cancel; ``None`` if not due."""
+    """Close the current period if it ended: renew and invoice it, or cancel; ``None`` if not due.
+
+    Under the subscription's lock, so a repeated or concurrent renewal finds the period moved.
+    """
     from .models import Product, Subscription, SubscriptionItem
 
     now = _now(now)
@@ -779,6 +1025,8 @@ def renew_due(*, now: datetime | None = None) -> Any:
         _subscription_changed(subscription)
         forget()
         return None
+    # A period started on another day than the billing day (the platform changed it) is a
+    # transition: it ends on the new day in the following month (#1036).
     end = period_end(
         start,
         interval=subscription.interval,
@@ -787,15 +1035,18 @@ def renew_due(*, now: datetime | None = None) -> Any:
     )
     if subscription.scheduled_price_id:
         scheduled = subscription.scheduled_price
-        for item in live_items(subscription, now=start):
-            if item.price.product.kind == Product.Kind.BASE_PLAN:
-                _end_item(item, at=start)
+        current = [
+            item for item in live_items(subscription, now=start) if item.price.product.kind == Product.Kind.BASE_PLAN
+        ]
+        for item in current:
+            _end_item(item, at=start)
         SubscriptionItem(
             organization_id=subscription.organization_id,
             subscription=subscription,
             price=scheduled,
             status=SubscriptionItem.Status.ACTIVE,
             starts_at=start,
+            replaces=current[0] if current else None,
         ).save()
         subscription.scheduled_price = None
     for item in subscription.items.filter(status=SubscriptionItem.Status.ACTIVE, ends_at__lte=start):
@@ -816,23 +1067,17 @@ def renew_due(*, now: datetime | None = None) -> Any:
     subscription.save(
         update_fields={"current_period_start", "current_period_end", "status", "scheduled_price", "updated_at"}
     )
-    lines = []
-    for item in live_items(subscription, now=start):
-        billable = max(start, item.trial_end or start, item.starts_at)
-        if billable >= end:
-            continue
-        full = item.price.unit_amount
-        if billable == start:
-            lines.append(_line("subscription", item, full, start=start, end=end))
-        else:
-            lines.append(
-                _line("proration", item, _prorated(full, subscription, start=billable), start=billable, end=end)
-            )
-    for _, source in _line_sources:
-        lines.extend(source(subscription, closing[0], closing[1], lines, now))
+    lines = renewal_lines(subscription, start=start, end=end, closing=closing, now=now)
+    subtotal = sum(line.amount for line in lines if line.kind != "discount")
+    if subtotal < 0:
+        # Never: a cheaper package waits for the period end, so a credit always has a dearer charge (#1031).
+        raise RuntimeError("A renewal cannot owe the organization money.")
     if was_trial:
         _subscription_changed(subscription)
     forget()
     if not lines:
         return None
-    return issue_invoice(subscription.account, subscription, lines, now=now, period=(start, end), due_at=start)
+    invoice = issue_invoice(subscription.account, subscription, lines, now=now, period=(start, end), due_at=start)
+    for callback in _after_renewal:
+        callback(subscription, lines, now)
+    return invoice

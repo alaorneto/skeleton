@@ -180,10 +180,16 @@ def test_packages_become_items_and_the_apps_follow_them(scenario):
         assert items() == [("essencial", "pending", None)]
         engine.settle_invoice(engine.current_subscription().invoices.get(), now=MAR1)
         product_packages.add_addon(org, relatorios, now=MAR1 + timedelta(days=1))
-        assert items()[-1] == ("relatorios", "pending", None)
+        # At once, without an invoice: the next renewal charges it (#1036).
+        assert items()[-1] == ("relatorios", "active", None)
+        assert engine.current_subscription().invoices.count() == 1
         assert notes_available()  # The package decides the right, not the payment.
         product_packages.remove_addon(org, relatorios, now=MAR1 + timedelta(days=2))
-        assert items()[-1][:2] == ("relatorios", "ended")  # Unpaid: it ends at once and its invoice is void.
+        assert items()[-1] == ("relatorios", "active", APR1)  # Until the end of the paid period.
+        assert notes_available()
+    assert product_packages.apply_due(now=APR1) == 1
+    with in_org(scenario.a):
+        assert items()[-1] == ("relatorios", "ended", APR1)
         assert not notes_available()
     with in_org(scenario.b):
         assert engine.current_subscription() is None  # A/B: B has no items.
@@ -263,8 +269,27 @@ def test_an_item_of_the_old_catalog_ends_at_the_renewal_unbilled(scenario, caplo
     with in_org(scenario.a):
         product_packages.change_base(organization(scenario.a), essencial, now=MAR1)
         engine.settle_invoice(engine.current_subscription().invoices.get(), now=MAR1)
-        item = engine.add_item(legacy_price, now=MAR1)
-        engine.settle_invoice(engine.current_subscription().invoices.get(status="open"), now=MAR1)
+        from skeleton.billing.models import SubscriptionItem
+
+        subscription = engine.current_subscription()
+        item = SubscriptionItem(
+            organization_id=scenario.a.pk,
+            subscription=subscription,
+            price=legacy_price,
+            status="active",
+            starts_at=MAR1,
+        )
+        item.save()  # Contracted and paid with the catalog before #1034.
+        paid = engine.LineDraft(
+            kind="proration",
+            description="Legado",
+            amount=500,
+            unit_amount=500,
+            period_start=MAR1,
+            period_end=APR1,
+            item=item,
+        )
+        engine.settle_invoice(engine.issue_invoice(subscription.account, subscription, [paid], now=MAR1), now=MAR1)
         with caplog.at_level(logging.INFO, logger="skeleton.billing"):
             invoice = engine.renew_due(now=APR1)
         item.refresh_from_db()

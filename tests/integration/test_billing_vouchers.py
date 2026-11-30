@@ -52,8 +52,20 @@ def subscribed(scenario, prices, *, notes=False):
     engine.start_subscription(prices["plan"], now=MAR1)
     engine.settle_invoice(engine.current_subscription().invoices.get(), now=MAR1)
     if notes:
-        engine.add_item(prices["notes"], now=MAR1)
-        engine.settle_invoice(engine.current_subscription().invoices.get(status="open"), now=MAR1)
+        # Contracted with the plan: March charged now, so each renewal charges plan and notes in advance.
+        item = engine.add_addon(prices["notes"], now=MAR1)
+        subscription = engine.current_subscription()
+        march = engine.LineDraft(
+            kind="proration",
+            description="Notes",
+            amount=prices["notes"].unit_amount,
+            unit_amount=prices["notes"].unit_amount,
+            price=prices["notes"],
+            period_start=MAR1,
+            period_end=subscription.current_period_end,
+            item=item,
+        )
+        engine.settle_invoice(engine.issue_invoice(subscription.account, subscription, [march], now=MAR1), now=MAR1)
 
 
 def renewal_totals(n):

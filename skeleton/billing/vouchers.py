@@ -28,7 +28,15 @@ from django.utils.translation import gettext
 
 from skeleton.common import money
 
-from .engine import LineDraft, _invalid, _now, current_subscription, forget, register_line_source
+from .engine import (
+    LineDraft,
+    _invalid,
+    _now,
+    current_subscription,
+    forget,
+    register_after_renewal,
+    register_line_source,
+)
 
 ATTEMPTS_PER_HOUR = 10
 DISCOUNT_ORDER = 900  # After every charge source.
@@ -169,12 +177,15 @@ def compute_voucher_discounts(lines: list[LineDraft], specs: list[tuple[str, str
 def discount_lines(
     subscription: Any, period_start: datetime, period_end: datetime, lines: list[LineDraft], now: datetime
 ) -> list[LineDraft]:
-    """The discounts of the active redemptions on a renewal invoice (registered as a line source)."""
+    """The discounts of the active redemptions on a renewal invoice (registered as a line source).
+
+    Reads only, so an estimate can call it (#1036): the renewal consumes the cycles afterwards
+    (``consume_cycles``). Each discount line carries its redemption in ``source``.
+    """
     from .models import VoucherRedemption
 
     redemptions = list(
-        VoucherRedemption.objects.select_for_update()
-        .filter(subscription=subscription)
+        VoucherRedemption.objects.filter(subscription=subscription)
         .exclude(remaining_cycles=0)
         .select_related("voucher")
         .order_by("redeemed_at", "sysid")
@@ -191,13 +202,23 @@ def discount_lines(
                 description=gettext("Voucher %(code)s") % {"code": redemption.voucher.code},
                 amount=-amount,
                 unit_amount=-amount,
+                source=redemption,
             )
         )
-        if redemption.remaining_cycles is not None:
+    return result
+
+
+def consume_cycles(subscription: Any, lines: list[LineDraft], now: datetime) -> None:
+    """After a renewal: each redemption that gave a discount on it has one cycle less (under its lock)."""
+    from .models import VoucherRedemption
+
+    used = [line.source.pk for line in lines if isinstance(line.source, VoucherRedemption)]
+    for redemption in VoucherRedemption.objects.select_for_update().filter(pk__in=used).order_by("sysid"):
+        if redemption.remaining_cycles is not None and redemption.remaining_cycles > 0:
             redemption.remaining_cycles -= 1
             redemption.save(update_fields={"remaining_cycles"})
-    return result
 
 
 def register_voucher_lines() -> None:
     register_line_source(discount_lines, order=DISCOUNT_ORDER)
+    register_after_renewal(consume_cycles)

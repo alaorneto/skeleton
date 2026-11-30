@@ -106,7 +106,7 @@ def test_an_addon_contracted_mid_period_raises_the_allowance(scenario):
     addon = make_package("msg-pack", kind="addon", members=1, price=500, usage={M: {"included": 200}})
     with system_context(reason="test:usage-pack", organization_id=scenario.a.pk):
         add_addon(Organization.objects.get(pk=scenario.a.pk), addon, now=MAR1 + timedelta(days=10))
-        engine.settle_invoice(engine.current_subscription().invoices.get(status="open"), now=MAR1 + timedelta(days=10))
+        assert not engine.current_subscription().invoices.filter(status="open").exists()  # Next invoice (#1036).
     spend(scenario.a, M, 1250, at=MAR1 + timedelta(days=20))
     [line] = overage(renew(scenario.a))
     assert (line["quantity"], line["amount"]) == (1, 900)  # 1250 - 1200 = 50: one block.

@@ -1,4 +1,4 @@
-"""Subscription engine (#396, #1034): free months, renewal, proration and release by payment.
+"""Subscription engine (#396, #1034, #1036): free months, changes charged on the renewal, reconciliation.
 
 Runs on PostgreSQL with the runtime role, with billing on and an injected clock. The prices are
 the packages' (``make_package``); the free months are off unless a test turns them on.
@@ -174,74 +174,123 @@ def test_the_anchor_day_survives_short_months(billing):
         assert february.period_end == datetime(2026, 3, 31, tzinfo=UTC)
 
 
-def test_an_addon_is_prorated_and_activated_by_the_payment(billing, clock):
+def lines_of(invoice):
+    return sorted((line.kind, line.description, line.amount) for line in invoice.lines.all())
+
+
+def test_an_addon_starts_at_once_without_an_invoice_and_the_renewal_prorates_it(billing, clock):
+    scenario, prices = billing
+    with in_org(scenario.a):
+        engine.start_subscription(prices["basic"], now=MAR1)
+        engine.settle_invoice(open_invoices()[0], now=MAR1)
+        item = engine.add_addon(prices["notes"], now=MAR1 + timedelta(days=15))
+        assert (item.status, item.quantity, item.trial_end) == ("active", 1, None)
+        assert open_invoices() == []  # No invoice in the middle of the month (#1036).
+        with pytest.raises(ValidationError) as twice:
+            engine.add_addon(prices["notes"], now=MAR1 + timedelta(days=16))
+        assert codes(twice) == ["already_subscribed"]
+        with pytest.raises(ValidationError) as cycle:
+            engine.add_addon(prices["yearly"], now=MAR1 + timedelta(days=16))
+        assert codes(cycle) == ["price_cycle_mismatch"]
+        with pytest.raises(ValidationError) as base:
+            engine.add_addon(prices["pro"], now=MAR1 + timedelta(days=16))
+        assert codes(base) == ["use_change_plan"]
+        with pytest.raises(ValidationError) as addon:
+            engine.switch_base(prices["notes"], now=MAR1 + timedelta(days=16))
+        assert codes(addon) == ["not_a_plan"]
+        invoice = engine.renew_due(now=APR1)
+        # In advance for April, and 16 of 31 days of 31.00 for March: 16.00.
+        assert lines_of(invoice) == [
+            ("proration", "Notas — proporcional de 16/03/2026 a 01/04/2026", 1600),
+            ("subscription", "Basico", 10000),
+            ("subscription", "Notas", 3100),
+        ]
+
+
+def test_an_addon_scheduled_to_leave_keeps_it_until_the_period_end(billing, clock):
+    scenario, prices = billing
+    with in_org(scenario.a):
+        engine.start_subscription(prices["basic"], now=MAR1)
+        engine.settle_invoice(open_invoices()[0], now=MAR1)
+        item = engine.add_addon(prices["notes"], now=MAR1)
+        item = engine.schedule_item_end(item, at=APR1)
+        assert (item.status, item.ends_at) == ("active", APR1)
+        again = engine.add_addon(prices["notes"], now=MAR1 + timedelta(days=2))  # Undoes the removal.
+        assert (again.pk, again.ends_at) == (item.pk, None)
+        engine.schedule_item_end(item, at=APR1)
+        invoice = engine.renew_due(now=APR1)
+        # March is charged (the add-on had it), April is not.
+        assert lines_of(invoice) == [
+            ("proration", "Notas — proporcional de 01/03/2026 a 01/04/2026", 3100),
+            ("subscription", "Basico", 10000),
+        ]
+        item.refresh_from_db()
+        assert item.status == "ended"
+
+
+def test_ending_an_unpaid_item_of_before_1036_voids_its_invoice(billing):
     from skeleton.billing.models import SubscriptionItem
 
     scenario, prices = billing
     with in_org(scenario.a):
-        engine.start_subscription(prices["basic"], now=MAR1)
+        subscription = engine.start_subscription(prices["basic"], now=MAR1)
         engine.settle_invoice(open_invoices()[0], now=MAR1)
-        item = engine.add_item(prices["notes"], now=MAR1 + timedelta(days=15))
+        item = SubscriptionItem(
+            organization_id=scenario.a.pk, subscription=subscription, price=prices["notes"], starts_at=MAR1
+        )
+        item.save()  # Pending: the immediate invoice of the engine before #1036.
+        engine.issue_invoice(
+            subscription.account,
+            subscription,
+            [engine.LineDraft(kind="proration", description="Notas", amount=3100, unit_amount=3100, item=item)],
+            now=MAR1,
+        )
         [invoice] = open_invoices()
-        # 16 of 31 days of 31.00: 16.00.
-        assert [(line.kind, line.amount) for line in invoice.lines.all()] == [("proration", 1600)]
-        assert (item.status, item.quantity, item.app_label) == ("pending", 1, "")
-        engine.settle_invoice(invoice, now=MAR1 + timedelta(days=15))
-        assert SubscriptionItem.objects.get(pk=item.pk).status == "active"
-        with pytest.raises(ValidationError) as twice:
-            engine.add_item(prices["notes"], now=MAR1 + timedelta(days=16))
-        assert codes(twice) == ["already_subscribed"]
-        with pytest.raises(ValidationError) as cycle:
-            engine.add_item(prices["yearly"], now=MAR1 + timedelta(days=16))
-        assert codes(cycle) == ["price_cycle_mismatch"]
-        with pytest.raises(ValidationError) as base:
-            engine.add_item(prices["pro"], now=MAR1 + timedelta(days=16))
-        assert codes(base) == ["use_change_plan"]
-        with pytest.raises(ValidationError) as addon:
-            engine.change_plan(prices["notes"], now=MAR1 + timedelta(days=16))
-        assert codes(addon) == ["not_a_plan"]
-
-
-def test_removing_an_addon_keeps_it_until_the_period_end(billing, clock):
-    scenario, prices = billing
-    with in_org(scenario.a):
-        engine.start_subscription(prices["basic"], now=MAR1)
-        engine.settle_invoice(open_invoices()[0], now=MAR1)
-        item = engine.add_item(prices["notes"], now=MAR1)
-        engine.settle_invoice(open_invoices()[0], now=MAR1)
-        item = engine.remove_item(item, now=MAR1 + timedelta(days=3))
-        assert item.ends_at == APR1
-        invoice = engine.renew_due(now=APR1)
-        assert [line.description for line in invoice.lines.all()] == ["Basico"]
-
-
-def test_removing_an_unpaid_addon_voids_its_invoice(billing):
-    scenario, prices = billing
-    with in_org(scenario.a):
-        engine.start_subscription(prices["basic"], now=MAR1)
-        engine.settle_invoice(open_invoices()[0], now=MAR1)
-        item = engine.add_item(prices["notes"], now=MAR1)
-        [invoice] = open_invoices()
-        engine.remove_item(item, now=MAR1 + timedelta(hours=1))
+        engine.end_item(item, now=MAR1 + timedelta(hours=1))
         invoice.refresh_from_db()
         assert invoice.status == "void" and open_invoices() == []
 
 
-def test_upgrade_is_prorated_now_and_downgrade_waits_for_the_period_end(billing, clock):
+def test_upgrade_is_charged_on_the_renewal_and_downgrade_waits_for_the_period_end(billing, clock):
     scenario, prices = billing
     with in_org(scenario.a):
         engine.start_subscription(prices["basic"], now=MAR1)
         engine.settle_invoice(open_invoices()[0], now=MAR1)
-        engine.change_plan(prices["pro"], now=MAR1 + timedelta(days=15))
-        [invoice] = open_invoices()
-        lines = [(line.kind, line.amount) for line in invoice.lines.order_by("amount")]
-        # 16/31 of 200.00 minus the unused 16/31 of 100.00.
-        assert lines == [("adjustment", -5161), ("proration", 10323)] and invoice.total == 5162
-        engine.settle_invoice(invoice, now=MAR1 + timedelta(days=15))
-        subscription = engine.change_plan(prices["basic"], now=MAR1 + timedelta(days=20))
-        assert subscription.scheduled_price_id == prices["basic"].pk
+        engine.switch_base(prices["pro"], now=MAR1 + timedelta(days=15))
+        assert open_invoices() == []
+        [item] = engine.live_items(engine.current_subscription(), now=MAR1 + timedelta(days=15))
+        assert item.price_id == prices["pro"].pk and item.status == "active"
         renewal = engine.renew_due(now=APR1)
-        assert [(line.description, line.amount) for line in renewal.lines.all()] == [("Basico", 10000)]
+        # April in advance; 16/31 of 200.00 for March and the unused 16/31 of 100.00 back.
+        assert lines_of(renewal) == [
+            ("adjustment", "Basico — crédito de 16/03/2026 a 01/04/2026", -5161),
+            ("proration", "Pro — proporcional de 16/03/2026 a 01/04/2026", 10323),
+            ("subscription", "Pro", 20000),
+        ]
+        assert renewal.total == 25162
+        engine.settle_invoice(renewal, now=APR1)
+        subscription = engine.schedule_base(prices["basic"])
+        assert subscription.scheduled_price_id == prices["basic"].pk
+        may = engine.renew_due(now=datetime(2026, 5, 1, tzinfo=UTC))
+        assert lines_of(may) == [("subscription", "Basico", 10000)]
+
+
+def test_two_upgrades_in_the_same_month_never_owe_the_organization(billing, clock):
+    scenario, prices = billing
+    with in_org(scenario.a):
+        engine.start_subscription(prices["basic"], now=MAR1)
+        engine.settle_invoice(open_invoices()[0], now=MAR1)
+        engine.switch_base(prices["pro"], now=MAR1 + timedelta(days=10))
+        engine.switch_base(prices["enterprise"], now=MAR1 + timedelta(days=20))
+        renewal = engine.renew_due(now=APR1)
+        amounts = {(kind, description.split(" ")[0]): amount for kind, description, amount in lines_of(renewal)}
+        assert amounts == {
+            ("subscription", "Enterprise"): 30000,
+            ("proration", "Pro"): 6452,  # 10/31 of 200.00.
+            ("proration", "Enterprise"): 10645,  # 11/31 of 300.00.
+            ("adjustment", "Basico"): -6774,  # 10/31 of 100.00 used, 100.00 charged.
+        }
+        assert renewal.subtotal == 30000 + 6452 + 10645 - 6774
 
 
 def test_a_late_first_payment_restarts_the_period(billing):
@@ -337,7 +386,7 @@ def test_events_carry_identifiers_and_amounts(billing):
 
 
 def test_incomplete_subscription_refuses_changes_and_zero_invoice_does_not_activate(billing, clock):
-    """#883: incomplete subscription refuses add_item/change_plan and ignores unrelated zero invoices."""
+    """#883: incomplete subscription refuses add_addon/switch_base and ignores unrelated zero invoices."""
     scenario, prices = billing
     with in_org(scenario.a):
         subscription = engine.start_subscription(prices["basic"], now=MAR1)
@@ -346,11 +395,11 @@ def test_incomplete_subscription_refuses_changes_and_zero_invoice_does_not_activ
         clock["now"] = late
 
         with pytest.raises(engine.SubscriptionNotActive) as add_err:
-            engine.add_item(prices["notes"], now=late)
+            engine.add_addon(prices["notes"], now=late)
         assert codes(add_err, "subscription") == ["subscription_not_active"]
 
         with pytest.raises(engine.SubscriptionNotActive) as plan_err:
-            engine.change_plan(prices["pro"], now=late)
+            engine.switch_base(prices["pro"], now=late)
         assert codes(plan_err, "subscription") == ["subscription_not_active"]
 
         subscription.refresh_from_db()
@@ -369,26 +418,15 @@ def test_incomplete_subscription_refuses_changes_and_zero_invoice_does_not_activ
         assert subscription.status == "incomplete"
 
 
-def test_pending_plan_change_blocks_a_second_upgrade(billing):
-    """#883: at most one pending base-package upgrade at a time."""
-    from skeleton.billing.models import SubscriptionItem
-
+def test_a_renewal_never_owes_the_organization_money(billing, monkeypatch):
     scenario, prices = billing
     with in_org(scenario.a):
-        subscription = engine.start_subscription(prices["basic"], now=MAR1)
+        engine.start_subscription(prices["basic"], now=MAR1)
         engine.settle_invoice(open_invoices()[0], now=MAR1)
-        engine.change_plan(prices["pro"], now=MAR1 + timedelta(days=10))
-
-        with pytest.raises(engine.PlanChangePending) as pending_err:
-            engine.change_plan(prices["enterprise"], now=MAR1 + timedelta(days=11))
-        assert codes(pending_err) == ["plan_change_pending"]
-
-        [upgrade_invoice] = open_invoices()
-        engine.settle_invoice(upgrade_invoice, now=MAR1 + timedelta(days=12))
-        active_bases = SubscriptionItem.objects.filter(
-            subscription=subscription,
-            status="active",
-            price__product__kind="base_plan",
+        monkeypatch.setattr(
+            engine,
+            "renewal_lines",
+            lambda *args, **kwargs: [engine.LineDraft(kind="adjustment", description="X", amount=-1, unit_amount=-1)],
         )
-        assert active_bases.count() == 1
-        assert active_bases.get().price_id == prices["pro"].pk
+        with pytest.raises(RuntimeError):
+            engine.renew_due(now=APR1)
