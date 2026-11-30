@@ -94,18 +94,72 @@ class InvoiceSummary:
 
 
 @dataclass(frozen=True, slots=True)
-class PriceOffer:
-    sysid: UUID
-    product: str
-    product_code: str
+class PackageOffer:
+    """A package (#1040): what it brings and its monthly price in the organization's currency.
+
+    ``kind`` is ``base`` or ``addon``. ``apps`` are app labels; ``included_members`` and
+    ``included_storage_bytes`` are the allowance (an add-on's adds to the base package's; ``None``:
+    the base package does not limit members / uses the instance default for storage, an add-on
+    adds nothing). Prices are minor units (``extra_storage_mb_micros``: millionths of the minor
+    unit per MB, 1 MB = 1_048_576 bytes); ``None`` without a price in the currency or with
+    billing off, and ``extra_*`` ``None`` when the excess is not sold (the use stops at the
+    allowance). A package the organization has carries the price it pays.
+    ``effective_at`` is when a change to it would take effect, ``None`` for now: choosing this
+    base package, contracting this add-on or, for an add-on the organization has, removing it.
+    """
+
+    code: str
     kind: str
-    app_label: str
+    name: str
+    description: str
+    apps: tuple[str, ...]
+    included_members: int | None
+    included_storage_bytes: int | None
+    currency: str | None
+    unit_amount: int | None
+    extra_member_amount: int | None
+    extra_storage_mb_micros: int | None
+    effective_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class OrganizationPackages:
+    """The organization's base package and add-ons (#1040), with what is scheduled.
+
+    ``scheduled_base`` takes the place of ``base`` at ``scheduled_for``; ``addon_ends`` pairs the
+    code of each add-on leaving with the instant it leaves.
+    """
+
+    base: PackageOffer | None
+    addons: tuple[PackageOffer, ...]
+    scheduled_base: PackageOffer | None
+    scheduled_for: datetime | None
+    addon_ends: tuple[tuple[str, datetime], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class InvoicePreviewLine:
+    kind: str  # subscription, proration, adjustment, overage or discount.
+    description: str
+    amount: int
+
+
+@dataclass(frozen=True, slots=True)
+class InvoicePreview:
+    """The estimate of the next invoice (#1040): what the renewal at ``issue_at`` would charge if nothing changed.
+
+    ``discount`` is positive and already taken from ``total``; ``estimated`` is always ``True``:
+    the members, MB and usage above the allowance can still change until the period closes.
+    """
+
+    issue_at: datetime
     currency: str
-    unit_amount: int
-    interval: str
-    interval_count: int
-    trial_days: int
-    included_storage_bytes: int
+    lines: tuple[InvoicePreviewLine, ...]
+    subtotal: int
+    discount: int
+    tax: int
+    total: int
+    estimated: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -182,26 +236,162 @@ def _invoice(invoice: object) -> InvoiceSummary:
     )
 
 
-def _offered() -> Any:
-    """Current prices of the packages offered to organizations (live, active, ``signup_visible``)."""
-    from skeleton.billing.models import Price
+def _account_currency() -> str:
+    from skeleton.billing import engine
 
-    return Price.objects.select_related("product", "product__bundle").filter(
-        is_active=True,
-        product__is_public=True,
-        product__deleted_at__isnull=True,
-        product__bundle__isnull=False,
-        product__bundle__deleted_at__isnull=True,
-        product__bundle__is_active=True,
-        product__bundle__signup_visible=True,
+    account = engine.account()
+    return account.currency if account is not None else engine.default_currency()
+
+
+def _paid_prices() -> dict[Any, Any]:
+    """The price each package of the organization is charged at now (its live items), by package id."""
+    from skeleton.billing import engine
+
+    subscription = engine.current_subscription()
+    if subscription is None:
+        return {}
+    items = engine.live_items(subscription, now=engine.clock(), statuses=("active", "pending"))
+    prices = {item.price.product.bundle_id: item.price for item in items if item.price.product.bundle_id}
+    if subscription.scheduled_price_id is not None:
+        scheduled = subscription.scheduled_price
+        prices.setdefault(scheduled.product.bundle_id, scheduled)
+    return prices
+
+
+def _effective_at(bundle: Any, packages: Any, organization_id: Any) -> datetime | None:
+    """When choosing ``bundle`` (base), contracting it (add-on) or removing it (an add-on it has) takes effect."""
+    from skeleton.billing import engine
+    from skeleton.common.packages import package_policy
+
+    policy = package_policy()
+    if policy is None:
+        return None
+    now = engine.clock()
+    if bundle.kind == "base":
+        current = packages.base
+        if current is None or current.pk == bundle.pk:
+            return None
+        when = policy.change_effective_at(organization_id, old_bundle_id=current.pk, new_bundle_id=bundle.pk, now=now)
+    elif any(addon.pk == bundle.pk for addon in packages.addons):
+        when = packages.addon_ends.get(bundle.pk) or policy.removal_effective_at(
+            organization_id, bundle_id=bundle.pk, now=now
+        )
+    else:
+        return None
+    return as_utc(when) if when is not None and when > now else None
+
+
+def _offer(bundle: Any, *, price: Any, effective_at: datetime | None) -> PackageOffer:
+    from skeleton.system.product_packages import bundle_apps
+
+    return PackageOffer(
+        code=bundle.code,
+        kind=bundle.kind,
+        name=bundle.label,
+        description=bundle.description or "",
+        apps=tuple(bundle_apps(bundle)),
+        included_members=bundle.included_members,
+        included_storage_bytes=bundle.included_storage_bytes,
+        currency=price.currency if price is not None else None,
+        unit_amount=price.unit_amount if price is not None else None,
+        extra_member_amount=price.extra_member_amount if price is not None else None,
+        extra_storage_mb_micros=price.extra_storage_mb_micros if price is not None else None,
+        effective_at=effective_at,
     )
 
 
-def _price(price_id: UUID) -> object:
-    price = _offered().filter(pk=price_id).first()
-    if price is None:
-        raise NotFound()
-    return price
+class _Catalog:
+    """The packages as the organization sees them: its own, with the price it pays, and the offered ones."""
+
+    def __init__(self) -> None:
+        from skeleton.billing import engine
+        from skeleton.system.product_packages import organization_packages
+        from skeleton.tenancy.context import current_context
+
+        self.organization_id = current_context().organization_id
+        self.packages = organization_packages(self.organization_id)
+        self.billing = engine.billing_enabled()
+        self.currency = _account_currency()
+        self.paid = _paid_prices() if self.billing else {}
+
+    def price(self, bundle: Any) -> Any:
+        from skeleton.billing.packages import current_price
+
+        if not self.billing:
+            return None
+        return self.paid.get(bundle.pk) or current_price(bundle, self.currency)
+
+    def offer(self, bundle: Any) -> PackageOffer:
+        return _offer(
+            bundle, price=self.price(bundle), effective_at=_effective_at(bundle, self.packages, self.organization_id)
+        )
+
+    def owned_ids(self) -> set[Any]:
+        found = {addon.pk for addon in self.packages.addons}
+        for bundle in (self.packages.base, self.packages.scheduled_base):
+            if bundle is not None:
+                found.add(bundle.pk)
+        return found
+
+    def find(self, code: object, kind: str) -> Any:
+        """The package ``code`` of ``kind`` the organization has, or an active offered one; ``NotFound`` otherwise."""
+        from skeleton.system.models import AppBundle
+
+        if not isinstance(code, str) or not code:
+            raise NotFound()
+        bundle = AppBundle.objects.filter(code=code, kind=kind).first()
+        if bundle is None or not (bundle.pk in self.owned_ids() or (bundle.is_active and bundle.signup_visible)):
+            raise NotFound()
+        return bundle
+
+    def current(self) -> OrganizationPackages:
+        packages = self.packages
+        codes = {addon.pk: addon.code for addon in packages.addons}
+        return OrganizationPackages(
+            base=self.offer(packages.base) if packages.base is not None else None,
+            addons=tuple(self.offer(addon) for addon in packages.addons),
+            scheduled_base=self.offer(packages.scheduled_base) if packages.scheduled_base is not None else None,
+            scheduled_for=as_utc(packages.scheduled_for) if packages.scheduled_for else None,
+            addon_ends=tuple(
+                (codes[bundle_id], as_utc(when))
+                for bundle_id, when in packages.addon_ends.items()
+                if bundle_id in codes
+            ),
+        )
+
+
+def _require_unrestricted() -> None:
+    from skeleton.common.entitlements import AccessLevel, organization_access
+    from skeleton.tenancy.context import current_context
+
+    if organization_access(current_context().organization_id) in (  # type: ignore[arg-type]
+        AccessLevel.RESTRICTED,
+        AccessLevel.SUSPENDED,
+    ):
+        raise Conflict("organization_restricted")
+
+
+def _organization() -> Any:
+    from skeleton.tenancy.context import current_context
+    from skeleton.tenancy.models import Organization
+
+    return Organization.objects.get(pk=current_context().organization_id)
+
+
+def _preview(preview: Any) -> InvoicePreview:
+    return InvoicePreview(
+        issue_at=as_utc(preview.issue_at),
+        currency=preview.currency,
+        lines=tuple(
+            InvoicePreviewLine(kind=line.kind, description=line.description, amount=line.amount)
+            for line in preview.lines
+        ),
+        subtotal=preview.subtotal,
+        discount=preview.discount,
+        tax=preview.tax,
+        total=preview.total,
+        estimated=True,
+    )
 
 
 class BillingService(ServiceAPI):
@@ -310,79 +500,95 @@ class BillingService(ServiceAPI):
         queryset = Invoice.objects.order_by("-number")
         return paginate(queryset, convert=_invoice, page_size=page_size, cursor=cursor, key=("-number",))
 
-    @service_method(read_only=True, since="0.1.0")
-    def offers(self, *, actor: AbstractBaseUser) -> tuple[PriceOffer, ...]:
-        """Current prices of the packages offered (``signup_visible``) in the organization's currency and cycle.
+    @service_method(read_only=True, since="0.13.0")
+    def packages(self, *, actor: AbstractBaseUser) -> tuple[PackageOffer, ...]:
+        """The packages the organization may choose: the offered ones (``signup_visible``) and the ones it has.
+
+        Base packages first, then add-ons, in the platform's order. The price is the current one
+        in the organization's currency, or the one it pays for a package it has.
+        Autorização: capacidade ``billing.view``.
+        Erros: ``NotFound`` sem a capacidade.
+        Efeitos: nenhum.
+        """
+        from django.db.models import Q
+
+        from skeleton.system.models import AppBundle
+
+        _view(actor)
+        catalog = _Catalog()
+        bundles = AppBundle.objects.filter(Q(is_active=True, signup_visible=True) | Q(pk__in=catalog.owned_ids()))
+        ordered = sorted(
+            bundles, key=lambda bundle: (bundle.kind != "base", bundle.position, bundle.label, bundle.code)
+        )
+        return tuple(catalog.offer(bundle) for bundle in ordered)
+
+    @service_method(read_only=True, since="0.13.0")
+    def current_packages(self, *, actor: AbstractBaseUser) -> OrganizationPackages:
+        """The organization's base package and add-ons, with the change and the removals scheduled.
 
         Autorização: capacidade ``billing.view``.
         Erros: ``NotFound`` sem a capacidade.
         Efeitos: nenhum.
         """
-        from skeleton.billing import engine
-
         _view(actor)
-        account = engine.account()
-        currency = account.currency if account is not None else engine.default_currency()
-        prices = _offered().filter(currency=currency)
-        subscription = engine.current_subscription()
-        if subscription is not None:
-            prices = prices.filter(interval=subscription.interval, interval_count=subscription.interval_count)
-        return tuple(
-            PriceOffer(
-                sysid=price.pk,
-                product=price.product.name,
-                product_code=price.product.code,
-                kind=price.product.kind,
-                app_label=price.product.app_label,
-                currency=price.currency,
-                unit_amount=price.unit_amount,
-                interval=price.interval,
-                interval_count=price.interval_count,
-                # Kept until the billing API changes (#1040): the free months replace trial days.
-                trial_days=0,
-                included_storage_bytes=price.product.bundle.included_storage_bytes or 0,
-            )
-            for price in prices.order_by("product__kind", "unit_amount", "sysid")
-        )
+        return _Catalog().current()
 
-    @service_method(read_only=False, since="0.1.0")
-    def contract(self, *, actor: AbstractBaseUser, price_id: UUID, terms_version: str = "") -> SubscriptionSummary:
-        """Contract the package of ``price_id``: a base package replaces the current one, an add-on is added.
+    @service_method(read_only=False, since="0.13.0")
+    def change_base_package(
+        self, *, actor: AbstractBaseUser, code: str, terms_version: str = ""
+    ) -> OrganizationPackages:
+        """Make ``code`` the organization's base package, now or at the end of the period.
 
+        A package of a price greater or equal takes effect now and the next invoice charges the
+        rest of the month (crediting the unused part of the old one); a cheaper one at the end of
+        the period already paid; during the free period, now and free. The current base package
+        again cancels a scheduled change. The apps follow the packages.
         Autorização: capacidade ``billing.manage``.
-        Erros: ``NotFound`` (preço inexistente ou
-        não oferecido); ``InvalidInput`` (moeda ou ciclo diferentes, add-on já contratado,
-        pacote sem preço na moeda); ``Conflict`` (organização em modo restrito).
-        Efeitos: a troca de pacotes, sem fatura avulsa: um add-on ou um pacote base de preço
-        maior ou igual vale na hora e a próxima fatura cobra o proporcional; um pacote base mais
-        barato vale no fim do período. As apps seguem os pacotes.
+        Erros: ``NotFound`` (pacote inexistente, inativo, não oferecido ou add-on);
+        ``InvalidInput`` (``no_price``, ``subscription_not_active``);
+        ``Conflict("organization_restricted")`` com o acesso restrito ou suspenso.
+        Efeitos: grava o pacote (ou o agendamento) e os itens da assinatura na transação do
+        chamador, sem fatura avulsa; ``terms_version`` registra o aceite dos termos.
         """
         from skeleton.billing import engine
-        from skeleton.common.entitlements import AccessLevel, organization_access
-        from skeleton.system.product_packages import add_addon, change_base
-        from skeleton.tenancy.context import current_context
-        from skeleton.tenancy.models import Organization
+        from skeleton.system.product_packages import change_base
 
         _manage(actor)
-        price = _price(price_id)
-        organization_id = current_context().organization_id
-        if organization_access(organization_id) in (  # type: ignore[arg-type]
-            AccessLevel.RESTRICTED,
-            AccessLevel.SUSPENDED,
-        ):
-            raise Conflict("organization_restricted")
-        bundle = price.product.bundle  # type: ignore[attr-defined]
+        bundle = _Catalog().find(code, "base")
+        _require_unrestricted()
         try:
-            organization = Organization.objects.get(pk=organization_id)
-            if price.product.kind == "base_plan":  # type: ignore[attr-defined]
-                change_base(organization, bundle, now=engine.clock())
-            else:
-                add_addon(organization, bundle, now=engine.clock())
+            change_base(_organization(), bundle, now=engine.clock())
         except ValidationError as error:
             raise _invalid(error) from None
         if terms_version:
             self._accept_terms(terms_version)
-        return _summary(engine.current_subscription())
+        return _Catalog().current()
+
+    @service_method(read_only=False, since="0.13.0")
+    def add_addon(self, *, actor: AbstractBaseUser, code: str, terms_version: str = "") -> OrganizationPackages:
+        """Contract the add-on ``code`` now (or keep one whose removal is scheduled).
+
+        Outside the free period the next invoice charges it from today to the end of the period.
+        Autorização: capacidade ``billing.manage``.
+        Erros: ``NotFound`` (add-on inexistente, inativo ou não oferecido); ``InvalidInput``
+        (``already_contracted``, ``no_price``, ``subscription_not_active``);
+        ``Conflict("organization_restricted")``.
+        Efeitos: grava o add-on e o item da assinatura na transação do chamador; as apps dele
+        entram; ``terms_version`` registra o aceite dos termos.
+        """
+        from skeleton.billing import engine
+        from skeleton.system.product_packages import add_addon
+
+        _manage(actor)
+        bundle = _Catalog().find(code, "addon")
+        _require_unrestricted()
+        try:
+            add_addon(_organization(), bundle, now=engine.clock())
+        except ValidationError as error:
+            raise _invalid(error) from None
+        if terms_version:
+            self._accept_terms(terms_version)
+        return _Catalog().current()
 
     def _accept_terms(self, version: str) -> None:
         from skeleton.billing import engine
@@ -393,35 +599,42 @@ class BillingService(ServiceAPI):
             account.terms_accepted_at = engine.clock()
             account.save(update_fields={"terms_version_accepted", "terms_accepted_at"})
 
-    @service_method(read_only=False, since="0.1.0")
-    def remove_item(self, *, actor: AbstractBaseUser, item_id: UUID) -> SubscriptionSummary | None:
-        """Remove an add-on: its package and its item leave at the end of the period (at once while free).
+    @service_method(read_only=False, since="0.13.0")
+    def remove_addon(self, *, actor: AbstractBaseUser, code: str) -> OrganizationPackages:
+        """Remove the add-on ``code``: at the end of the period already paid, without refund (now while free).
 
-        Autorização: ``billing.manage``.
-        Erros: ``NotFound``; ``InvalidInput`` para o pacote base.
-        Efeitos: as apps que nenhum outro pacote traz deixam de ter direito.
+        Autorização: capacidade ``billing.manage``.
+        Erros: ``NotFound`` (add-on inexistente, ou que a organização não tem e não é oferecido);
+        ``InvalidInput`` (``not_contracted``); ``Conflict("organization_restricted")``.
+        Efeitos: agenda a saída (ou remove agora); as apps que nenhum outro pacote traz saem junto.
         """
         from skeleton.billing import engine
-        from skeleton.billing.models import SubscriptionItem
         from skeleton.system.product_packages import remove_addon
-        from skeleton.tenancy.context import current_context
-        from skeleton.tenancy.models import Organization
 
         _manage(actor)
-        item = SubscriptionItem.objects.select_related("price__product__bundle").filter(pk=item_id).first()
-        if item is None:
-            raise NotFound()
-        bundle = item.price.product.bundle
+        bundle = _Catalog().find(code, "addon")
+        _require_unrestricted()
         try:
-            if bundle is not None and bundle.kind == "addon":
-                organization = Organization.objects.get(pk=current_context().organization_id)
-                remove_addon(organization, bundle, now=engine.clock())
-            else:
-                engine.remove_item(item)  # The base package (refused) or an item of the old catalog.
+            remove_addon(_organization(), bundle, now=engine.clock())
         except ValidationError as error:
             raise _invalid(error) from None
-        subscription = engine.current_subscription()
-        return _summary(subscription) if subscription is not None else None
+        return _Catalog().current()
+
+    @service_method(read_only=True, since="0.13.0")
+    def next_invoice(self, *, actor: AbstractBaseUser) -> InvoicePreview | None:
+        """The estimate of the invoice the next renewal issues, if nothing changes until then.
+
+        ``None`` without a subscription, while the first invoice is unpaid, with a cancellation
+        scheduled or when the renewal would charge nothing.
+        Autorização: capacidade ``billing.view``.
+        Erros: ``NotFound`` sem a capacidade.
+        Efeitos: nenhum (os meses dos vouchers não são consumidos).
+        """
+        from skeleton.billing import engine
+
+        _view(actor)
+        preview = engine.preview_renewal(now=engine.clock())
+        return _preview(preview) if preview is not None else None
 
     @service_method(read_only=False, since="0.1.0")
     def cancel(self, *, actor: AbstractBaseUser, at_period_end: bool = True) -> SubscriptionSummary | None:

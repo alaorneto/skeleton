@@ -17,6 +17,7 @@ that is already a usage meter; ``check_quota`` raises ``QuotaLimitExceeded`` (``
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -67,17 +68,30 @@ def members_allowance(organization_id: Any) -> int | None:
     return combine_contributions(status.base, (item for item in status.contributions if not item.unlimited))
 
 
-def snapshot_usage(*, now: datetime | None = None) -> Any:
-    """Write today's usage of the current organization: bytes of live attachments (per app),
-    active members and the allowance of the day (#1037)."""
+@dataclass(frozen=True)
+class UsageReading:
+    """The usage of the current organization now, as a snapshot keeps it (#1037, #1040)."""
+
+    by_app: dict[str, int]
+    bytes_used: int
+    members: int
+    members_included: int | None
+    storage_included_bytes: int | None
+
+    def row(self) -> tuple[int, int | None, int, int | None]:
+        """``(members, members_included, bytes, bytes_included)``, the shape ``extras.peak_of`` reads."""
+        return self.members, self.members_included, self.bytes_used, self.storage_included_bytes
+
+
+def read_usage() -> UsageReading:
+    """Read, without writing, what ``snapshot_usage`` keeps: bytes of live attachments (per app),
+    active members and the allowance of now."""
     from skeleton.files.models import Attachment
     from skeleton.system.limits import count_members
     from skeleton.system.product_packages import included_storage_bytes, organization_packages
 
     from . import engine
-    from .models import UsageSnapshot
 
-    now = now or engine.clock()
     organization_id = engine._organization_id()
     rows = (
         Attachment.objects.exclude(state=Attachment.State.PURGED)
@@ -88,15 +102,32 @@ def snapshot_usage(*, now: datetime | None = None) -> Any:
     for row in rows:
         label = _app_of(row["target_table__model_label"])
         by_app[label] = by_app.get(label, 0) + int(row["total"] or 0)
+    return UsageReading(
+        by_app=dict(sorted(by_app.items())),
+        bytes_used=sum(by_app.values()),
+        members=count_members(organization_id),
+        members_included=members_allowance(organization_id),
+        storage_included_bytes=included_storage_bytes(organization_packages(organization_id)),
+    )
+
+
+def snapshot_usage(*, now: datetime | None = None) -> Any:
+    """Write today's usage of the current organization (``read_usage``): one row per UTC day (#1037)."""
+    from . import engine
+    from .models import UsageSnapshot
+
+    now = now or engine.clock()
+    organization_id = engine._organization_id()
+    reading = read_usage()
     day = now.date()
     snapshot = UsageSnapshot.objects.filter(organization_id=organization_id, day=day).first()
     if snapshot is None:
         snapshot = UsageSnapshot(organization_id=organization_id, day=day)
-    snapshot.bytes_used = sum(by_app.values())
-    snapshot.by_app = dict(sorted(by_app.items()))
-    snapshot.members = count_members(organization_id)
-    snapshot.members_included = members_allowance(organization_id)
-    snapshot.storage_included_bytes = included_storage_bytes(organization_packages(organization_id))
+    snapshot.bytes_used = reading.bytes_used
+    snapshot.by_app = reading.by_app
+    snapshot.members = reading.members
+    snapshot.members_included = reading.members_included
+    snapshot.storage_included_bytes = reading.storage_included_bytes
     snapshot.save()
     return snapshot
 

@@ -1,0 +1,17 @@
+{% extends "skeleton/web/base.html" %}
+{% load i18n %}{% comment %}A confirmação de uma contratação na cobrança (#1040): o que muda na fatura, o aceite dos termos e o botão principal (não vermelho: contratar não apaga nada). O POST vai para a mesma URL.{% endcomment %}{% block title %}{{ title }} · {{ site_name }}{% endblock %}
+{% block content %}
+<div>
+<div class="page-header">
+  <div class="min-w-0"><p class="page-eyebrow">{% translate "Cobrança" %}</p><h1>{{ title }}</h1>{% if subject_label %}<p class="page-description break-all">{{ subject_label }}</p>{% endif %}</div>
+</div>
+<form method="post" class="card">
+  {% csrf_token %}
+  {% for name, value in hidden %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+  {% include "skeleton/web/components/error-summary.html" with message=error extra_class="mb-4" %}
+  <p class="confirmation">{{ message }}</p>
+  {% if terms %}<label class="mt-4 flex items-center gap-2 text-sm"><input type="checkbox" name="accept_terms" required> {% translate "Aceito os termos de uso" %}</label>{% endif %}
+  <div class="form-actions"><button type="submit" class="btn btn-primary">{{ submit_label }}</button><a class="btn btn-secondary" href="{{ cancel_url }}">{% translate "Cancelar" %}</a></div>
+</form>
+</div>
+{% endblock %}

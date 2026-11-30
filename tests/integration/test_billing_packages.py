@@ -306,12 +306,12 @@ def test_the_offers_are_the_current_prices_of_the_offered_packages(scenario):
     make_package("relatorios", kind="addon", apps=[NOTES], price=3000, signup_visible=True)
     make_package("interno", price=100)  # Not offered.
     with scenario.acting(scenario.admin_a):
-        offers = BillingService().offers(actor=scenario.admin_a)
-    assert [(offer.product_code, offer.kind, offer.unit_amount, offer.trial_days) for offer in offers] == [
-        ("relatorios", "addon", 3000, 0),
-        ("essencial", "base_plan", 9900, 0),
+        offers = BillingService().packages(actor=scenario.admin_a)
+    assert [(offer.code, offer.kind, offer.unit_amount, offer.currency) for offer in offers] == [
+        ("essencial", "base", 9900, "BRL"),
+        ("relatorios", "addon", 3000, "BRL"),
     ]
-    assert offers[1].included_storage_bytes == 1024 * product_packages.MB
+    assert offers[0].included_storage_bytes == 1024 * product_packages.MB
 
 
 def _person(email):

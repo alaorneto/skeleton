@@ -63,7 +63,9 @@ def test_reads_for_apps_and_default_deny_for_the_account(billing):
         for call in (
             lambda: service.subscription(actor=member),
             lambda: service.list_invoices(actor=member),
-            lambda: service.contract(actor=member, price_id=prices["plan"].pk),
+            lambda: service.change_base_package(actor=member, code="plan"),
+            lambda: service.add_addon(actor=member, code="notes"),
+            lambda: service.next_invoice(actor=member),
         ):
             with pytest.raises(errors.NotFound):
                 call()
@@ -76,13 +78,15 @@ def test_the_administrator_contracts_pays_and_the_app_opens(billing):
     scenario, prices, provider = billing
     service = BillingService()
     with scenario.acting(scenario.admin_a) as admin:
-        summary = service.contract(actor=admin, price_id=prices["plan"].pk, terms_version="1")
-        assert summary.status == "incomplete" and engine.account().terms_version_accepted == "1"
+        packages = service.change_base_package(actor=admin, code="plan", terms_version="1")
+        assert packages.base.code == "plan" and engine.account().terms_version_accepted == "1"
+        assert service.subscription(actor=admin).status == "incomplete"
         with pytest.raises(errors.InvalidInput):
-            service.contract(actor=admin, price_id=prices["notes"].pk)  # Incomplete subscription (#883).
+            service.add_addon(actor=admin, code="notes")  # Incomplete subscription (#883).
         [initial] = service.list_invoices(actor=admin).items
         engine.settle_invoice(engine.current_subscription().invoices.get(pk=initial.sysid))
-        summary = service.contract(actor=admin, price_id=prices["notes"].pk)
+        service.add_addon(actor=admin, code="notes")
+        summary = service.subscription(actor=admin)
         # At once and without an invoice: the next renewal charges it (#1036).
         assert [(item.kind, item.status) for item in summary.items] == [("base_plan", "active"), ("addon", "active")]
         assert [invoice.status for invoice in service.list_invoices(actor=admin).items] == ["paid"]
@@ -98,9 +102,9 @@ def test_the_administrator_contracts_pays_and_the_app_opens(billing):
         with pytest.raises(errors.InvalidInput):
             service.checkout(actor=admin, invoice_id=open_invoice.sysid, return_url="https://evil.test/b")
         with pytest.raises(errors.InvalidInput):
-            service.contract(actor=admin, price_id=prices["notes"].pk)  # Already contracted.
+            service.add_addon(actor=admin, code="notes")  # Already contracted.
         with pytest.raises(errors.NotFound):
-            service.contract(actor=admin, price_id=scenario.a.pk)  # Not a price.
+            service.add_addon(actor=admin, code="plan")  # Not an add-on.
     with scenario.acting(scenario.admin_b, scenario.b) as admin_b:
         assert service.subscription(actor=admin_b) is None  # A/B.
         with pytest.raises(errors.NotFound):
@@ -121,14 +125,14 @@ def test_the_pages_and_routes(billing):
     admin = login(scenario, scenario.admin_a)
     page = reverse("billing-overview", kwargs={"organization_id": scenario.a.pk})
     response = admin.get(page)
-    assert response.status_code == 200 and "Planos, apps e pacotes" in response.content.decode()
+    assert response.status_code == 200 and "Seu pacote" in response.content.decode()
     hub = admin.get(reverse("web:organization-admin", kwargs={"organization_id": scenario.a.pk})).content.decode()
     assert page in hub  # The settings area links the billing area for the administrator (#621).
     csrf = admin.cookies["csrftoken"].value
-    contract = reverse("billing-action", kwargs={"organization_id": scenario.a.pk, "action": "contract"})
-    refused = admin.post(contract, {"price": prices["plan"].pk, "csrfmiddlewaretoken": csrf}, follow=True)
-    assert "Aceite os termos" in refused.content.decode()
-    admin.post(contract, {"price": prices["plan"].pk, "accept_terms": "on", "csrfmiddlewaretoken": csrf})
+    contract = reverse("billing-package", kwargs={"organization_id": scenario.a.pk})
+    refused = admin.post(contract, {"code": "plan", "csrfmiddlewaretoken": csrf})
+    assert refused.status_code == 400 and "Aceite os termos" in refused.content.decode()
+    admin.post(contract, {"code": "plan", "accept_terms": "on", "csrfmiddlewaretoken": csrf})
     with system_context(reason="test:surfaces-read", organization_id=scenario.a.pk):
         invoice = engine.current_subscription().invoices.get()
     pay = reverse("billing-pay", kwargs={"organization_id": scenario.a.pk, "invoice_id": invoice.pk})
@@ -201,27 +205,26 @@ def test_billing_account_form_keeps_what_was_typed_and_checks_the_tax_id(billing
         assert (account.legal_name, account.country, account.tax_id) == ("Empresa Exemplo Ltda", "PT", "PT123")
 
 
-def test_removing_a_subscription_item_is_confirmed(billing):
+def test_removing_an_addon_is_confirmed(billing):
     scenario, prices, _ = billing
     service = BillingService()
     with scenario.acting(scenario.admin_a) as admin:
-        service.contract(actor=admin, price_id=prices["plan"].pk, terms_version="1")
+        service.change_base_package(actor=admin, code="plan", terms_version="1")
         [initial] = service.list_invoices(actor=admin).items
         engine.settle_invoice(engine.current_subscription().invoices.get(pk=initial.sysid))
-        summary = service.contract(actor=admin, price_id=prices["notes"].pk)
-    item = next(item for item in summary.items if item.kind == "addon")
+        service.add_addon(actor=admin, code="notes")
     client = login(scenario, scenario.admin_a)
     overview = client.get(reverse("billing-overview", kwargs={"organization_id": scenario.a.pk})).content.decode()
-    url = reverse("billing-action", kwargs={"organization_id": scenario.a.pk, "action": "remove"})
-    assert f'href="{url}?item={item.sysid}"' in overview
-    page = client.get(url, {"item": str(item.sysid)})
-    assert page.status_code == 200 and "Remover item" in page.content.decode()
-    assert client.get(url, {"item": str(scenario.a.pk)}).status_code == 404
+    url = reverse("billing-action", kwargs={"organization_id": scenario.a.pk, "action": "remove-addon"})
+    assert f'href="{url}?code=notes"' in overview
+    page = client.get(url, {"code": "notes"})
+    assert page.status_code == 200 and "Remover add-on" in page.content.decode()
+    assert client.get(url, {"code": "plan"}).status_code == 404
     other = login(scenario, scenario.admin_b)
     assert (
         other.get(
-            reverse("billing-action", kwargs={"organization_id": scenario.b.pk, "action": "remove"}),
-            {"item": str(item.sysid)},
+            reverse("billing-action", kwargs={"organization_id": scenario.b.pk, "action": "remove-addon"}),
+            {"code": "notes"},
         ).status_code
         == 404
     )

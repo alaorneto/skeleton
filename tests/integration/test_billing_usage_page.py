@@ -75,11 +75,11 @@ def test_each_threshold_notifies_once_per_period_without_keys_or_people(scenario
 def test_the_page_shows_only_contracted_meters_and_keeps_the_capability(scenario):
     page = reverse("billing-overview", kwargs={"organization_id": scenario.a.pk})
     admin = support.login(scenario.admin_a, password=scenario.password)
-    assert "Uso neste período" not in admin.get(page).content.decode()  # No subscription: no section.
+    assert "Medidores das apps" not in admin.get(page).content.decode()  # No subscription: no meters.
     subscribe_with_usage(scenario.a, {M: {"included": 10}}, now=MAR1)
     spend(scenario.a, 4, "k1")
     html = admin.get(page).content.decode()
-    assert "Uso neste período" in html and "Mensagens" in html and M in html
+    assert "Medidores das apps" in html and "Mensagens" in html and M in html
     assert '<progress max="100" value="40"' in html and U not in html
     assert "<script>" not in html
     member = support.login(scenario.member, password=scenario.password)

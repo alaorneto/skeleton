@@ -1,4 +1,9 @@
-"""The organization's billing pages (/o/<org>/billing/), over ``BillingService`` (#404).
+"""The organization's billing pages (/o/<org>/billing/), over ``BillingService`` (#404, #1040).
+
+The overview shows the base package, the add-ons, the members and MB of the period against the
+allowance, the estimate of the next invoice, the discounts, the invoices and who pays. Choosing
+another base package has its own page (``billing/package/``); contracting and removing an add-on
+are confirmed first, saying when it takes effect and what the next invoice charges.
 
 Reading needs ``billing.view``; every change needs ``billing.manage``. The pages stay
 reachable while the organization's access is limited (the ``billing`` segment is exempt in
@@ -10,24 +15,25 @@ locked while the provider is called.
 from __future__ import annotations
 
 import re
-from uuid import UUID
 
 from django import forms
 from django.contrib import messages
-from django.http import Http404, HttpResponseRedirect
+from django.http import Http404, HttpResponseNotAllowed, HttpResponseRedirect
 from django.shortcuts import redirect, render
 from django.urls import reverse
-from django.utils.translation import gettext, gettext_lazy
+from django.utils.translation import gettext, gettext_lazy, ngettext
 from django.views.decorators.http import require_POST, require_safe
 
 from skeleton.access.capabilities import BILLING_MANAGE, BILLING_VIEW, has_capability
 from skeleton.service_api import errors as service_errors
 from skeleton.service_api.billing import BillingService
-from skeleton.web.confirm import Confirmation, confirmation_step
+from skeleton.web.confirm import Confirmation, confirmation_page, confirmation_step
 from skeleton.web.views import tenant_page
 
 TERMS_VERSION = "1"
-ACTIONS = frozenset({"contract", "remove", "cancel", "resume", "voucher", "account"})
+ACTIONS = frozenset(
+    {"add-addon", "remove-addon", "keep-package", "keep-addon", "cancel", "resume", "voucher", "account"}
+)
 
 
 def _overview_url(organization_id):
@@ -164,13 +170,105 @@ def _account_form(account, data=None):
     return BillingAccountForm(data, initial=initial)
 
 
+def _app_names():
+    from skeleton.system.app_registry import all_apps
+
+    return {manifest.app_label: str(manifest.label or manifest.app_label) for manifest in all_apps()}
+
+
+def _names(labels, names):
+    return [names.get(label, label) for label in labels]
+
+
+def _discounts(subscription):
+    """The vouchers still discounting the subscription's invoices (#1038), with the months left."""
+    from skeleton.billing.models import VoucherRedemption
+    from skeleton.billing.vouchers import describe
+
+    if subscription is None:
+        return []
+    rows = (
+        VoucherRedemption.objects.filter(subscription_id=subscription.sysid)
+        .exclude(remaining_cycles=0)
+        .select_related("voucher")
+        .order_by("redeemed_at", "sysid")
+    )
+    found = []
+    for redemption in rows:
+        terms = describe(redemption.voucher)
+        left = redemption.remaining_cycles
+        if left is None:
+            remaining = gettext("tempo indeterminado")
+        else:
+            remaining = ngettext("falta %(n)d mês", "faltam %(n)d meses", left) % {"n": left}
+        found.append({"code": redemption.voucher.code, "discount": terms.discount, "remaining": remaining})
+    return found
+
+
+def _free_until(subscription):
+    """The end of the free period while the subscription is in it."""
+    if subscription is not None and subscription.status == "trialing" and subscription.trial_end:
+        return subscription.trial_end
+    return None
+
+
+def _difference(offer, current):
+    """``+30,00 BRL por mês`` / ``−20,00 BRL por mês`` / ``mesmo preço`` against the current base package."""
+    from skeleton.web.templatetags.billing import money
+
+    if current is None or offer.unit_amount is None or current.unit_amount is None:
+        return ""
+    if offer.currency != current.currency:
+        return ""
+    delta = offer.unit_amount - current.unit_amount
+    if delta == 0:
+        return gettext("mesmo preço")
+    text = money(abs(delta), offer.currency)
+    return (gettext("+%(amount)s por mês") if delta > 0 else gettext("−%(amount)s por mês")) % {"amount": text}
+
+
+def _change_effect(offer, subscription):
+    """When choosing ``offer`` as the base package takes effect, in words."""
+    if offer.effective_at is not None:
+        return gettext("Vale em %(date)s, no fim do período já pago.") % {"date": _day(offer.effective_at)}
+    free = _free_until(subscription)
+    if free is not None:
+        return gettext("Vale agora, sem custo até %(date)s.") % {"date": _day(free)}
+    if subscription is None:
+        return gettext("Vale agora.")
+    return gettext("Vale agora; a diferença proporcional vem na próxima fatura.")
+
+
+def _day(moment):
+    from django.utils import formats, timezone
+
+    return formats.date_format(timezone.localtime(moment), "SHORT_DATE_FORMAT")
+
+
+def _addon_rows(packages, names):
+    ends = dict(packages.addon_ends)
+    return [
+        {"offer": addon, "apps": _names(addon.apps, names), "ends_at": ends.get(addon.code)}
+        for addon in packages.addons
+    ]
+
+
 def _overview_page(request, organization_id, *, account_form=None, status=200):
     from skeleton.billing import engine
+    from skeleton.billing.extras import period_use
 
     service = BillingService()
     actor = request.user
     subscription = service.subscription(actor=actor)
     account = engine.account()
+    packages = service.current_packages(actor=actor)
+    offers = service.packages(actor=actor)
+    owned = {addon.code for addon in packages.addons}
+    names = _app_names()
+    live = engine.current_subscription()
+    members_use, storage_use = period_use(live, now=engine.clock())
+    storage = service.storage_allowance(actor=actor)
+    current_code = packages.base.code if packages.base is not None else None
     return render(
         request,
         "skeleton/web/billing.html",
@@ -178,9 +276,25 @@ def _overview_page(request, organization_id, *, account_form=None, status=200):
             "organization_id": organization_id,
             "access": service.access_state(actor=actor),
             "subscription": subscription,
+            "free_until": _free_until(subscription),
             "invoices": service.list_invoices(actor=actor).items,
-            "offers": service.offers(actor=actor),
-            "storage": service.storage_allowance(actor=actor),
+            "packages": packages,
+            "base_apps": _names(packages.base.apps, names) if packages.base is not None else [],
+            "other_bases": [offer for offer in offers if offer.kind == "base" and offer.code != current_code],
+            "addon_rows": _addon_rows(packages, names),
+            "available_addons": [
+                {"offer": offer, "apps": _names(offer.apps, names)}
+                for offer in offers
+                if offer.kind == "addon" and offer.code not in owned
+            ],
+            "members_use": members_use,
+            "storage_use": storage_use,
+            "members_percent": _percent(members_use.used, members_use.included),
+            "storage_percent": _percent(storage_use.used, storage_use.included or storage.quota_bytes),
+            "storage_bound": storage_use.included if storage_use.included is not None else storage.quota_bytes,
+            "next_invoice": service.next_invoice(actor=actor),
+            "discounts": _discounts(subscription),
+            "storage": storage,
             "usage_by_app": _usage_by_app(),
             "meters": _meter_rows(service.usage(actor=actor)),
             "account": account,
@@ -192,57 +306,201 @@ def _overview_page(request, organization_id, *, account_form=None, status=200):
     )
 
 
+def _percent(used, bound):
+    if not bound:
+        return None
+    return min(100, used * 100 // bound)
+
+
 @tenant_page(capability=BILLING_VIEW)
 @require_safe
 def billing_overview(request, organization_id):
     return _overview_page(request, organization_id)
 
 
-def _uuid(value):
-    try:
-        return UUID(str(value))
-    except ValueError:
-        raise Http404 from None
+def _first_error(error):
+    return next(iter(next(iter(error.errors.values()), ())), gettext("Verifique os campos informados."))
+
+
+def _conflict_message(error):
+    if error.code == "organization_restricted":
+        return gettext("Regularize a cobrança antes de mudar os pacotes.")
+    return gettext("A operação conflita com o estado atual.")
+
+
+def _package_options(service, actor, subscription):
+    packages = service.current_packages(actor=actor)
+    names = _app_names()
+    current = packages.base
+    options = []
+    for offer in service.packages(actor=actor):
+        if offer.kind != "base":
+            continue
+        is_current = current is not None and offer.code == current.code
+        options.append(
+            {
+                "offer": offer,
+                "apps": _names(offer.apps, names),
+                "current": is_current,
+                "scheduled": packages.scheduled_base is not None and packages.scheduled_base.code == offer.code,
+                "difference": "" if is_current else _difference(offer, current),
+                "effect": "" if is_current else _change_effect(offer, subscription),
+            }
+        )
+    return packages, options
+
+
+@tenant_page(capability=BILLING_MANAGE)
+def billing_package(request, organization_id):
+    """Choose another base package (#1040): the cards say the price, the difference and when it takes effect."""
+    service = BillingService()
+    actor = request.user
+    subscription = service.subscription(actor=actor)
+    error, status, chosen = "", 200, ""
+    if request.method == "POST":
+        chosen = str(request.POST.get("code", ""))
+        if request.POST.get("accept_terms") != "on":
+            error, status = gettext("Aceite os termos de uso para trocar de pacote."), 400
+        else:
+            try:
+                result = service.change_base_package(actor=actor, code=chosen, terms_version=TERMS_VERSION)
+            except service_errors.NotFound:
+                error, status = gettext("Escolha um dos pacotes da lista."), 400
+            except service_errors.InvalidInput as problem:
+                error, status = _first_error(problem), 400
+            except service_errors.Conflict as problem:
+                error, status = _conflict_message(problem), 409
+            else:
+                if result.scheduled_base is not None and result.scheduled_base.code == chosen:
+                    messages.success(
+                        request,
+                        gettext("A troca para %(name)s vale em %(date)s.")
+                        % {"name": result.scheduled_base.name, "date": _day(result.scheduled_for)},
+                    )
+                else:
+                    messages.success(request, gettext("Pacote trocado."))
+                return redirect(_overview_url(organization_id))
+    elif request.method not in ("GET", "HEAD"):
+        return HttpResponseNotAllowed(["GET", "HEAD", "POST"])
+    packages, options = _package_options(service, actor, subscription)
+    return render(
+        request,
+        "skeleton/web/billing_package.html",
+        {
+            "organization_id": organization_id,
+            "packages": packages,
+            "options": options,
+            "chosen": chosen,
+            "error": error,
+            "free_until": _free_until(subscription),
+        },
+        status=status,
+    )
+
+
+def _addon_offer(request, *, owned):
+    """The add-on of ``code`` (query or form): one the organization has (``owned``) or one it may contract."""
+    service = BillingService()
+    code = str(request.POST.get("code") or request.GET.get("code") or "")
+    packages = service.current_packages(actor=request.user)
+    has = {addon.code: addon for addon in packages.addons}
+    if owned:
+        offer = has.get(code)
+    else:
+        offer = next(
+            (
+                item
+                for item in service.packages(actor=request.user)
+                if item.kind == "addon" and item.code == code and code not in has
+            ),
+            None,
+        )
+    if offer is None:
+        raise Http404
+    return offer, packages
+
+
+def _describe_addon(request, organization_id):
+    from skeleton.web.templatetags.billing import money
+
+    offer, _ = _addon_offer(request, owned=False)
+    subscription = BillingService().subscription(actor=request.user)
+    names = _app_names()
+    free = _free_until(subscription)
+    price = money(offer.unit_amount, offer.currency) if offer.unit_amount is not None else ""
+    if not price:
+        message = gettext("O add-on entra agora.")
+    elif free is not None:
+        message = gettext("Grátis até %(date)s; depois, %(price)s por mês.") % {"date": _day(free), "price": price}
+    elif subscription is not None:
+        message = gettext("%(price)s por mês; a próxima fatura cobra o proporcional de hoje até %(date)s.") % {
+            "price": price,
+            "date": _day(subscription.current_period_end),
+        }
+    else:
+        message = gettext("%(price)s por mês.") % {"price": price}
+    apps = _names(offer.apps, names)
+    if apps:
+        message = f"{message} " + gettext("Apps que entram: %(apps)s.") % {"apps": ", ".join(apps)}
+    return Confirmation(
+        title=gettext("Contratar add-on"),
+        subject=offer.name,
+        message=message,
+        submit_label=gettext("Contratar"),
+        cancel_url=_overview_url(organization_id),
+        hidden={"code": offer.code},
+        template="skeleton/web/billing_confirm.html",
+        context={"organization_id": organization_id, "terms": True},
+    )
+
+
+def _describe_removal(request, organization_id):
+    offer, packages = _addon_offer(request, owned=True)
+    if dict(packages.addon_ends).get(offer.code):
+        raise Http404  # Already leaving: the page offers to keep it instead.
+    names = _app_names()
+    others = set(packages.base.apps if packages.base is not None else ())
+    for addon in packages.addons:
+        if addon.code != offer.code:
+            others |= set(addon.apps)
+    leaving = _names([label for label in offer.apps if label not in others], names)
+    if offer.effective_at is not None:
+        message = gettext(
+            "O add-on sai em %(date)s, no fim do período já pago, sem reembolso. Até lá, você pode mantê-lo."
+        ) % {"date": _day(offer.effective_at)}
+    else:
+        message = gettext("O add-on sai agora.")
+    if leaving:
+        message = f"{message} " + gettext("Saem junto as apps que só ele traz: %(apps)s.") % {
+            "apps": ", ".join(leaving)
+        }
+    return Confirmation(
+        title=gettext("Remover add-on"),
+        subject=offer.name,
+        message=message,
+        submit_label=gettext("Remover add-on"),
+        cancel_url=_overview_url(organization_id),
+        hidden={"code": offer.code},
+        context={"organization_id": organization_id},
+    )
 
 
 def _describe_billing_action(request, organization_id, action):
-    """Cancelling the subscription (#769) and removing an item (#955) are confirmed; the rest posts directly."""
-    if action == "remove":
-        return _describe_item_removal(request, organization_id)
+    """Cancelling (#769), contracting and removing an add-on (#1040) are confirmed; the rest posts directly."""
+    if action == "add-addon":
+        return _describe_addon(request, organization_id)
+    if action == "remove-addon":
+        return _describe_removal(request, organization_id)
     if action != "cancel":
         return None
     return Confirmation(
         title=gettext("Cancelar a assinatura"),
         message=gettext(
-            "A assinatura termina no fim do período já pago. Depois disso, a organização fica sem os planos e as "
+            "A assinatura termina no fim do período já pago. Depois disso, a organização fica sem os pacotes e as "
             "apps contratadas. Até lá, você pode desfazer o cancelamento."
         ),
         submit_label=gettext("Cancelar a assinatura"),
         cancel_url=_overview_url(organization_id),
-        context={"organization_id": organization_id},
-    )
-
-
-def _describe_item_removal(request, organization_id):
-    """The item ends at the period end (at once while unpaid) and is not brought back from this page."""
-    subscription = BillingService().subscription(actor=request.user)
-    item_id = _uuid(request.GET.get("item", ""))
-    item = next(
-        (item for item in (subscription.items if subscription else ()) if item.sysid == item_id),
-        None,
-    )
-    if item is None or item.kind == "base_plan" or item.ends_at:
-        raise Http404
-    return Confirmation(
-        title=gettext("Remover item da assinatura"),
-        subject=item.product,
-        message=gettext(
-            "O item termina no fim do período já pago (na hora, se ainda não foi pago), e o acesso que ele dá acaba "
-            "junto. Para voltar a tê-lo, contrate de novo."
-        ),
-        submit_label=gettext("Remover item"),
-        cancel_url=_overview_url(organization_id),
-        hidden={"item": str(item.sysid)},
         context={"organization_id": organization_id},
     )
 
@@ -271,6 +529,35 @@ def _account_action(request, organization_id, service, actor):
     return _overview_page(request, organization_id, account_form=form, status=400)
 
 
+def _addon_action(request, organization_id, action):
+    """Contract or remove an add-on from its confirmation; a refusal shows the confirmation again (400/409)."""
+    service = BillingService()
+    actor = request.user
+    describe = _describe_addon if action == "add-addon" else _describe_removal
+    confirmation = describe(request, organization_id)
+    code = str(request.POST.get("code", ""))
+    if action == "add-addon" and request.POST.get("accept_terms") != "on":
+        return confirmation_page(
+            request, confirmation, status=400, error=gettext("Aceite os termos de uso para contratar.")
+        )
+    try:
+        if action == "add-addon":
+            service.add_addon(actor=actor, code=code, terms_version=TERMS_VERSION)
+            messages.success(request, gettext("Add-on contratado."))
+        else:
+            result = service.remove_addon(actor=actor, code=code)
+            ends = dict(result.addon_ends).get(code)
+            if ends is not None:
+                messages.success(request, gettext("O add-on sai em %(date)s.") % {"date": _day(ends)})
+            else:
+                messages.success(request, gettext("Add-on removido."))
+    except service_errors.InvalidInput as error:
+        return confirmation_page(request, confirmation, status=400, error=_first_error(error))
+    except service_errors.Conflict as error:
+        return confirmation_page(request, confirmation, status=409, error=_conflict_message(error))
+    return redirect(_overview_url(organization_id))
+
+
 @tenant_page(capability=BILLING_MANAGE)
 @confirmation_step(_describe_billing_action)
 @require_POST
@@ -282,16 +569,18 @@ def billing_action(request, organization_id, action):
     data = request.POST
     if action == "account":
         return _account_action(request, organization_id, service, actor)
+    if action in ("add-addon", "remove-addon"):
+        return _addon_action(request, organization_id, action)
     try:
-        if action == "contract":
-            if data.get("accept_terms") != "on":
-                messages.error(request, gettext("Aceite os termos de uso para contratar."))
-                return redirect(_overview_url(organization_id))
-            service.contract(actor=actor, price_id=_uuid(data.get("price")), terms_version=TERMS_VERSION)
-            messages.success(request, gettext("Contratação registrada. O acesso é liberado com o pagamento."))
-        elif action == "remove":
-            service.remove_item(actor=actor, item_id=_uuid(data.get("item")))
-            messages.success(request, gettext("O item termina no fim do período."))
+        if action == "keep-package":
+            packages = service.current_packages(actor=actor)
+            if packages.base is None or packages.scheduled_base is None:
+                raise Http404
+            service.change_base_package(actor=actor, code=packages.base.code)
+            messages.success(request, gettext("A troca de pacote foi desfeita."))
+        elif action == "keep-addon":
+            service.add_addon(actor=actor, code=str(data.get("code", "")))
+            messages.success(request, gettext("O add-on continua contratado."))
         elif action == "cancel":
             service.cancel(actor=actor)
             messages.success(request, gettext("A assinatura será cancelada no fim do período."))
@@ -302,13 +591,9 @@ def billing_action(request, organization_id, action):
             service.redeem_voucher(actor=actor, code=str(data.get("code", "")))
             messages.success(request, gettext("Voucher aplicado."))
     except service_errors.InvalidInput as error:
-        detail = next(iter(next(iter(error.errors.values()), ())), gettext("Verifique os campos informados."))
-        messages.error(request, detail)
+        messages.error(request, _first_error(error))
     except service_errors.Conflict as error:
-        if error.code == "organization_restricted":
-            messages.error(request, gettext("Regularize a cobrança antes de contratar."))
-        else:
-            messages.error(request, gettext("A operação conflita com o estado atual."))
+        messages.error(request, _conflict_message(error))
     return redirect(_overview_url(organization_id))
 
 

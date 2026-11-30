@@ -1004,6 +1004,72 @@ def renewal_lines(
     return lines
 
 
+@dataclass(frozen=True)
+class RenewalPreview:
+    """The invoice the next renewal would issue if nothing changed until then (#1040)."""
+
+    issue_at: datetime
+    currency: str
+    period_start: datetime
+    period_end: datetime
+    lines: tuple[LineDraft, ...]
+    subtotal: int
+    discount: int
+    tax: int
+    total: int
+
+
+def preview_renewal(*, now: datetime | None = None) -> RenewalPreview | None:
+    """Estimate the invoice of the renewal at ``current_period_end``, writing nothing (#1040).
+
+    The same ``renewal_lines`` the renewal issues, on the subscription as it is: the packages in
+    advance (a scheduled base price instead of the base item, add-ons leaving by then left out),
+    the reconciliation of the month that closes, the members and MB above the allowance by the
+    peak up to ``now`` (the snapshots of the period and today's reading, ``extras.extra_lines``),
+    the usage balances so far and the discounts of the active vouchers, without consuming their
+    months. ``None`` without a subscription, while ``incomplete`` (it does not renew), with a
+    cancellation scheduled (the period end cancels it) or when the renewal would have no line.
+    Equal to the invoice the renewal issues when nothing changes until then.
+    """
+    from .models import Subscription
+    from .tax import tax_calculator
+
+    now = _now(now)
+    subscription = current_subscription()
+    if (
+        subscription is None
+        or subscription.status == Subscription.Status.INCOMPLETE
+        or subscription.cancel_at_period_end
+    ):
+        return None
+    start = subscription.current_period_end
+    end = period_end(
+        start,
+        interval=subscription.interval,
+        interval_count=subscription.interval_count,
+        anchor_day=subscription.billing_anchor_day,
+    )
+    lines = renewal_lines(
+        subscription, start=start, end=end, closing=(subscription.current_period_start, start), now=now
+    )
+    if not lines:
+        return None
+    charges = sum(line.amount for line in lines if line.kind != "discount")
+    discount = min(-sum(line.amount for line in lines if line.kind == "discount"), max(charges, 0))
+    tax = int(tax_calculator().tax(account=subscription.account, currency=subscription.currency, lines=lines))
+    return RenewalPreview(
+        issue_at=start,
+        currency=subscription.currency,
+        period_start=start,
+        period_end=end,
+        lines=tuple(lines),
+        subtotal=charges,
+        discount=discount,
+        tax=tax,
+        total=charges - discount + tax,
+    )
+
+
 def renew_due(*, now: datetime | None = None) -> Any:
     """Close the current period if it ended: renew and invoice it, or cancel; ``None`` if not due.
 

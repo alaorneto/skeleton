@@ -28,6 +28,7 @@ platform's bonus add to the member limit is never charged (``members_included``)
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -92,19 +93,30 @@ def member_limit_source(organization_id: UUID, metric: str) -> tuple[LimitContri
     return (LimitContribution(SOURCE, 0, unlimited=True),)
 
 
-def peak_excess(start: datetime, end: datetime) -> tuple[int, int]:
+def _period_rows(start: datetime, end: datetime, *, now: datetime | None = None) -> list[tuple[Any, ...]]:
+    """The snapshot rows of ``[start, end)`` by UTC day; with ``now`` inside the period, also today's reading."""
+    from .engine import _organization_id
+    from .models import UsageSnapshot
+    from .quota import read_usage
+
+    rows: list[tuple[Any, ...]] = list(
+        UsageSnapshot.objects.filter(
+            organization_id=_organization_id(), day__gte=start.date(), day__lt=end.date()
+        ).values_list("members", "members_included", "bytes_used", "storage_included_bytes")
+    )
+    if now is not None and start <= now < end and now.date() < end.date():
+        rows.append(read_usage().row())  # Today's snapshot is written only at the end of the day.
+    return rows
+
+
+def peak_excess(start: datetime, end: datetime, *, now: datetime | None = None) -> tuple[int, int]:
     """``(members, bytes)``: the largest daily excess over the allowance in the snapshots of ``[start, end)``.
 
     By UTC day (``start.date()`` included, ``end.date()`` excluded), in the organization of the
-    context; a day whose allowance is ``NULL`` exceeds nothing.
+    context; a day whose allowance is ``NULL`` exceeds nothing. With ``now`` inside the period (an
+    estimate before it closes) today's reading counts too, so the peak is the one up to now.
     """
-    from .engine import _organization_id
-    from .models import UsageSnapshot
-
-    rows = UsageSnapshot.objects.filter(
-        organization_id=_organization_id(), day__gte=start.date(), day__lt=end.date()
-    ).values_list("members", "members_included", "bytes_used", "storage_included_bytes")
-    return peak_of(rows)
+    return peak_of(_period_rows(start, end, now=now))
 
 
 def peak_of(rows: Iterable[tuple[int, int | None, int, int | None]]) -> tuple[int, int]:
@@ -127,7 +139,8 @@ def storage_amount(excess_bytes: int, micros: int) -> tuple[int, int]:
 def extra_lines(subscription: Any, start: datetime, end: datetime, lines: list[Any], now: datetime) -> list[Any]:
     """The members and MB above the allowance in the month ``[start, end)`` that closes (a line source).
 
-    Reads only, so an estimate of the next invoice can call it. Nothing when the closed month
+    Reads only, so an estimate of the next invoice can call it (``engine.preview_renewal``,
+    with the peak up to ``now``). Nothing when the closed month
     was free or the base package live in its last instant sells no extra.
     """
     from .engine import LineDraft
@@ -137,7 +150,8 @@ def extra_lines(subscription: Any, start: datetime, end: datetime, lines: list[A
     member_price, mb_micros = billing_extras(subscription, at=end - timedelta(microseconds=1), for_closed_period=True)
     if member_price is None and mb_micros is None:
         return []
-    excess_members, excess_bytes = peak_excess(start, end)
+    # An estimate of the period still open counts the reading of now (#1040); the renewal, never.
+    excess_members, excess_bytes = peak_excess(start, end, now=now if now < end else None)
     found = []
     if member_price is not None and excess_members > 0:
         found.append(
@@ -170,6 +184,61 @@ def extra_lines(subscription: Any, start: datetime, end: datetime, lines: list[A
                 )
             )
     return found
+
+
+@dataclass(frozen=True)
+class AllowanceUse:
+    """Members or bytes of the current period against the packages' allowance (#1040), for the pages.
+
+    ``included`` ``None``: the packages set no allowance (nothing exceeds). ``peak`` and ``excess``
+    are the largest daily value and excess of the period up to now (snapshots and the reading of
+    now). ``unit_amount`` is the price of each member (minor unit) or MB (millionths) while it is
+    sold and the subscription pays; ``None``: the use stops at the allowance. ``amount`` is what
+    the excess adds to the next invoice so far.
+    """
+
+    used: int
+    included: int | None
+    peak: int
+    excess: int
+    unit_amount: int | None
+    amount: int
+
+
+def period_use(subscription: Any, *, now: datetime) -> tuple[AllowanceUse, AllowanceUse]:
+    """``(members, storage)`` of the current period up to ``now`` in the organization of the context (reads only).
+
+    Without a subscription the period is just now. Storage counts bytes (``used``, ``included``,
+    ``peak``, ``excess``); its ``amount`` rounds the excess up to whole MB like the invoice.
+    """
+    from .quota import read_usage
+
+    reading = read_usage()
+    if subscription is not None:
+        rows = _period_rows(subscription.current_period_start, subscription.current_period_end, now=now)
+    else:
+        rows = [reading.row()]
+    if not rows:
+        rows = [reading.row()]
+    excess_members, excess_bytes = peak_of(rows)
+    member_price, mb_micros = billing_extras(subscription, at=now)
+    members = AllowanceUse(
+        used=reading.members,
+        included=reading.members_included,
+        peak=max(int(row[0]) for row in rows),
+        excess=excess_members,
+        unit_amount=member_price,
+        amount=excess_members * member_price if member_price is not None else 0,
+    )
+    storage = AllowanceUse(
+        used=reading.bytes_used,
+        included=reading.storage_included_bytes,
+        peak=max(int(row[2]) for row in rows),
+        excess=excess_bytes,
+        unit_amount=mb_micros,
+        amount=storage_amount(excess_bytes, mb_micros)[1] if mb_micros is not None else 0,
+    )
+    return members, storage
 
 
 def register_extras() -> None:
