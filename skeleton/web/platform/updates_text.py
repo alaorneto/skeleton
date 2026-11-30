@@ -8,6 +8,23 @@ from django.utils.translation import gettext, gettext_lazy
 
 # Operator-facing text of the agent update codes (#497); any other code is shown as is.
 ERROR_TEXT = {
+    # The checks before any maintenance (#1007): what would fail the backup or the restore.
+    "backup_client_older_than_server": gettext_lazy(
+        "O pg_dump do agente é mais antigo que o servidor PostgreSQL: o backup ou o restore falhariam. "
+        "Use uma imagem do agente com cliente igual ou mais novo que o servidor."
+    ),
+    "insufficient_backup_space": gettext_lazy(
+        "Não há espaço livre no armazenamento do agente para o backup desta atualização. Libere espaço ou aumente o volume."
+    ),
+    "restore_lock_capacity": gettext_lazy(
+        "O banco não tem travas suficientes para restaurar o backup numa transação só: aumente max_locks_per_transaction."
+    ),
+    "backup_rehearsal_failed": gettext_lazy(
+        "O teste de backup do schema com a credencial do agente falhou (conexão, privilégios ou versões). Veja o log da operação."
+    ),
+    "database_check_failed": gettext_lazy(
+        "O agente não conseguiu conferir o banco antes da atualização. Veja o log da operação."
+    ),
     # The agent did not answer on its control socket (#776): say what it means, not the code.
     "agent_unavailable": gettext_lazy(
         "O agente de deployment não respondeu. Confira se o serviço do agente está no ar e tente de novo."
@@ -139,6 +156,21 @@ ERROR_TEXT = {
     "agent_update_followers_timeout": gettext_lazy(
         "Os nós seguidores não convergiram para a nova versão do agente dentro do prazo; "
         "a atualização do primário foi abortada para evitar versões mistas."
+    ),
+    "out_of_pool": gettext_lazy(
+        "Este nó não conseguiu trocar para a versão do cluster e está fora do pool, com os serviços parados; "
+        "ele tenta de novo sozinho a cada minuto. Veja o log do agente deste nó."
+    ),
+    "previous_primary_holds_operation": gettext_lazy(
+        "O primário anterior caiu no meio de uma atualização que já alterou o banco, e o journal dela não está "
+        "neste primário: os nós continuam em manutenção até o operador rodar recover no nó que tem o journal."
+    ),
+    "migration_in_progress": gettext_lazy(
+        "Uma migration do primário anterior ainda está aberta no banco; o novo primário decide assim que ela terminar."
+    ),
+    "cluster_settled_elsewhere": gettext_lazy(
+        "Outro primário já concluiu esta operação no cluster; restaurar o backup deste nó apagaria o que foi "
+        "gravado depois."
     ),
     "cluster_storage_not_shared": gettext_lazy(
         "Os candidatos não dividem o mesmo storage_root: nenhum deles assume como primário até a montagem "

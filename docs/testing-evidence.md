@@ -4,6 +4,17 @@ Registro do que rodou em cada rodada, com os comandos da época. As rodadas ante
 
 As rodadas anteriores à primeira release publicada (`v0.1.0`, #569) citam números de versão do desenvolvimento ("core/agente 0.3.0", "0.4.0", "0.5.0"), que nunca foram publicados e não correspondem às releases de mesmo número: são marcos internos daquela época, conservados como foram registrados. As versões publicadas e o que cada uma trouxe estão no [CHANGELOG](../CHANGELOG.md).
 
+## Tempo de cada etapa da requisição (#1014)
+
+Rodada de 2026-11-29, Windows 11, Python 3.14.7, PostgreSQL de `tools/dev_postgres.py` com a role runtime.
+
+- `tests/integration/test_request_timing_db.py`: o `http.request` de uma página da organização traz `db_queries` igual ao número de statements capturados pelo Django (sem os `BEGIN`/`COMMIT`, que não passam por `execute`), `duration_ms ≥ db_ms`, `route` igual ao rótulo da métrica e sem UUID, slug, caminho, email ou texto SQL; a página de login sai como `accounts/login/` e um caminho inexistente como `unresolved`. Sem o setting nenhuma resposta tem `Server-Timing`; com `platform_admins` o administrador da plataforma recebe `pre`, `view`, `db` (com a contagem), `post` e `total` na página, no 404 e na API; anônimo, membro e administrador de outra organização não recebem em página própria, organização alheia, `/platform/`, 404 e API; `everyone` sem `DEBUG` continua só para o administrador da plataforma, e com `DEBUG` chega ao anônimo.
+- `tests/unit/test_request_timing.py`: ordem e cálculo das etapas, resposta de middleware só com `db` e `total`, formato do cabeçalho, o contador não guarda SQL nem parâmetros e conta também statements que falham, o `ContextVar` e os `execute_wrappers` voltam ao estado anterior mesmo com exceção, o usuário preguiçoso não avaliado nunca é carregado, modos que falham fechados, `skeleton.E053`, a escolha fechada no catálogo da instância e a posição dos dois middlewares.
+- `pytest tests/integration/test_request_timing_db.py tests/integration/test_http_findings.py tests/integration/test_metrics_endpoint.py tests/integration/test_organization_site_routing.py tests/unit/test_check_reference.py tests/unit/test_documentation_references.py tests/unit/test_core_layering.py tests/unit/test_request_timing.py tests/unit/test_observability_metrics.py tests/unit/test_security_logging.py -n 8` (com `SKELETON_ENABLE_EXAMPLE_APP=true`) → 131 passed, 20 subtests passed (com o teste de contagem ainda comparando os `BEGIN`/`COMMIT`: 1 failed, corrigido e repetido → passed).
+- Fatia ampla `pytest tests -n 8 -k "logging or instance or observability or setup or security_headers or health or maintenance or metrics or tracing or sentry or check or middleware or mfa or platform_page or http"` → 896 passed, 39 skipped (POSIX e Docker), 1 failed: `test_agent_coordination.py::test_coordinator_is_thread_safe_and_fenced_updates_check_rowcount`, do agente de deployment (não passa pelo HTTP), que passou nas três repetições isoladas.
+- `manage.py check --fail-level WARNING` limpo; com `SKELETON_SERVER_TIMING=bogus`, `skeleton.E053`. `ruff check`, `ruff format --check` (0.17.4) e `mypy` (349 arquivos, com os três módulos novos) limpos.
+- **Não verificado:** a aba Timing do DevTools num navegador real e o custo do contador sob carga.
+
 ## Busca no próprio campo de toda lista de escolha (#996) e descrição de Notificações (#997)
 
 Rodada de 2026-11-29, Windows, PostgreSQL de `tools/dev_postgres.py` com a role runtime.

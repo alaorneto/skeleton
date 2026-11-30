@@ -1,4 +1,7 @@
-"""skeleton.W030 / skeleton.E030: an observability setting without its extra, or a weak metrics token."""
+"""skeleton.W030 / skeleton.E030: an observability setting without its extra, or a weak metrics token.
+
+skeleton.E053: an unknown ``SKELETON_SERVER_TIMING``, or ``everyone`` outside ``DEBUG`` (#1014).
+"""
 
 from typing import Any
 
@@ -92,9 +95,33 @@ def multiprocess_problems() -> list[CheckMessage]:
     return []
 
 
+def server_timing_problems() -> list[CheckMessage]:
+    from .server_timing import EVERYONE, MODES, SETTING, configured_mode
+
+    mode = configured_mode()
+    if mode not in MODES:
+        return [
+            Error(
+                f"{SETTING} must be one of {', '.join(MODES)}; the header stays off.",
+                hint=f"Set {SETTING} to off, platform_admins or everyone (development only).",
+                id="skeleton.E053",
+            )
+        ]
+    if mode == EVERYONE and not settings.DEBUG:
+        return [
+            Error(
+                f"{SETTING}=everyone outside DEBUG would show the timing of every request to every client; "
+                "only platform administrators receive the header.",
+                hint=f"Use {SETTING}=platform_admins in production.",
+                id="skeleton.E053",
+            )
+        ]
+    return []
+
+
 @register(Tags.security)
 def observability_checks(app_configs: Any = None, **kwargs: Any) -> list[CheckMessage]:
-    return [*metrics_problems(), *tracing_problems(), *sentry_problems()]
+    return [*metrics_problems(), *tracing_problems(), *sentry_problems(), *server_timing_problems()]
 
 
 @register(Tags.security, deploy=True)

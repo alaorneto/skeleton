@@ -28,17 +28,21 @@ from django.http import HttpResponse, HttpResponseNotAllowed
 
 from skeleton.common.logging import security_event
 
+# The route label moved to skeleton.common.routes (#1014), shared with the http.request log;
+# these names stay importable from here.
+from skeleton.common.routes import (  # noqa: F401
+    MAINTENANCE_ROUTE,
+    PROBE_ROUTES,
+    SITE_REFUSED_ROUTE,
+    UNRESOLVED_ROUTE,
+    route_label,
+)
+
 from . import METRICS_DISTRIBUTIONS, installed
 
 PATH = "/metrics"
 MIDDLEWARE = "skeleton.observability.metrics.MetricsMiddleware"
 METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
-UNRESOLVED_ROUTE = "unresolved"
-# Fixed label of a request refused by an organization host (#482): never the host, slug or sysid.
-SITE_REFUSED_ROUTE = "organization-site-refused"
-MAINTENANCE_ROUTE = "maintenance"
-# Probes answer before URL resolution; they keep a fixed label of their own.
-PROBE_ROUTES = {"/health/live/": "health/live/", "/health/ready/": "health/ready/"}
 OTHER_JOB_TYPE = "other"
 BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0)
 
@@ -71,27 +75,6 @@ def request_histogram() -> Any:
             registry=None,
         )
     return _requests
-
-
-def route_label(request: Any) -> str:
-    """The URL pattern that resolved, never the path: ``orgs/<uuid:organization>/`` not its value."""
-    if request.path_info in PROBE_ROUTES:
-        return PROBE_ROUTES[request.path_info]
-    if getattr(request, "skeleton_site_refused", False):
-        return SITE_REFUSED_ROUTE
-    if getattr(request, "skeleton_maintenance_response", False):
-        return MAINTENANCE_ROUTE  # Both maintenance modes (#446): one label, never the path.
-    match = getattr(request, "resolver_match", None)
-    if match is None:
-        # A middleware (tenant, maintenance) answered before URL resolution: resolve the pattern here.
-        from django.urls import Resolver404, resolve
-
-        try:
-            match = resolve(request.path_info, getattr(request, "urlconf", None))
-        except Resolver404:
-            return UNRESOLVED_ROUTE
-    route = getattr(match, "route", None)
-    return str(route)[:200] if route else UNRESOLVED_ROUTE
 
 
 def bearer_matches(header: str, token: str) -> bool:

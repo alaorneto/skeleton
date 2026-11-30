@@ -482,12 +482,15 @@ def container_main(environ: Mapping[str, Any] | None = None) -> int:
     import json
 
     from .config import Config
-    from .server import serve
+    from .server import refused_start, serve
     from .service import DeploymentService
+    from .storage import hold_agent_lock
 
     environ = os.environ if environ is None else environ
+    config: Any = None
     try:
         config = Config.load(write_container_config(environ))
+        hold_agent_lock(config)  # Before the first installation too: one agent process per node (#1002).
         service = DeploymentService(config)
         if not first_start_installs(service):
             print(json.dumps({"event": "agent.bootstrap_skipped", "reason": "cluster"}), file=sys.stderr, flush=True)
@@ -501,9 +504,18 @@ def container_main(environ: Mapping[str, Any] | None = None) -> int:
         service.publish_cluster_release()  # In a cluster, what the other nodes join (#681).
         print(json.dumps({"event": "agent.bootstrap", **result}, sort_keys=True), file=sys.stderr, flush=True)
     except AgentError as error:
+        refused = refused_start(config, error) if config is not None else None
+        if refused is not None:
+            return refused
         print(json.dumps({"event": "agent.bootstrap_failed", "error": error.code}), file=sys.stderr, flush=True)
         return 1
-    return serve(service)
+    try:
+        return serve(service)
+    except AgentError as error:
+        refused = refused_start(config, error)
+        if refused is None:
+            raise
+        return refused
 
 
 if __name__ == "__main__":

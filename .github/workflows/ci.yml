@@ -674,11 +674,179 @@ jobs:
             find "$RUNNER_TEMP/agent-logs-$project" -name '*.log' -exec sh -c 'echo "== $1"; tail -n 60 "$1"' sh {} \; || true
           done
 
+  upgrade-rehearsal:
+    name: Ensaio de atualização a partir da última versão
+    # #1004: a instalação parte do código e do schema da última versão publicada (a tag mais nova,
+    # montada pelas ferramentas dela, com uma chave de ensaio), recebe dados pelos serviços públicos e
+    # é atualizada para este PR pelo agente (preview e submit). Depois, duas falhas forçadas: uma
+    # migration que falha na transação única (a volta não restaura) e uma não atômica (a volta restaura
+    # o backup, com o cliente 18 da imagem contra o PostgreSQL 16). Os dados conferem nos três pontos.
+    # Num PR, só roda quando ele mexe no que o ensaio cobre (tools/upgrade_rehearsal.py RELEVANT).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      POSTGRES_PASSWORD: cipostgres
+      SKELETON_OWNER_DB_PASSWORD: ciowner
+      SKELETON_RUNTIME_DB_PASSWORD: ciruntime
+      SKELETON_AGENT_DB_PASSWORD: ciagent
+      REDIS_PASSWORD: ciredis
+      KEYCLOAK_ADMIN_PASSWORD: unused
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0  # As tags (a última versão publicada) e a base do PR.
+      - name: O PR mexe no que o ensaio cobre?
+        id: scope
+        run: |
+          if [ "${{ github.event_name }}" != pull_request ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=$(python3 tools/upgrade_rehearsal.py changed --base "origin/${{ github.base_ref }}")" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        if: steps.scope.outputs.run == 'true'
+        with:
+          python-version: "3.14"
+      - name: Instalar dependências do sistema
+        if: steps.scope.outputs.run == 'true'
+        timeout-minutes: 10
+        run: |
+          apt_install() { sudo apt-get $APT_OPTIONS update && sudo apt-get $APT_OPTIONS install -y --no-install-recommends $SYSTEM_PACKAGES; }
+          apt_install || { echo "::warning::apt-get falhou; nova tentativa em 15 s"; sleep 15; apt_install; }
+      - name: Pacotes da última versão, deste PR e das duas falhas
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          set -eu
+          python -m pip install --require-hashes -r requirements-dev.txt
+          python tools/upgrade_rehearsal.py packages --from-latest-release --out "$RUNNER_TEMP/rehearsal"
+          stack="$RUNNER_TEMP/rehearsal/stack"
+          chmod -R a+rX "$stack"
+          cat "$stack/versions.json"
+          echo "STACK=$stack" >> "$GITHUB_ENV"
+          echo "NEXT_TREE=$(jq -r .next_tree "$stack/versions.json")" >> "$GITHUB_ENV"
+          printf 'services:\n  agent:\n    volumes:\n      - %s:/rehearsal:ro\n' "$stack" > "$RUNNER_TEMP/compose.ci.yaml"
+      - name: Servidor de dados (PostgreSQL 16) e configuração do nó
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          set -eu
+          gateway=$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')
+          tls="$RUNNER_TEMP/tls" && mkdir -p "$tls/data"
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj "/CN=host.docker.internal" \
+            -addext "subjectAltName=DNS:host.docker.internal" \
+            -keyout "$tls/data/server.key" -out "$tls/data/server.crt"
+          chmod 0644 "$tls/data/server.key"
+          mkdir -p "$RUNNER_TEMP/files" && sudo chown 10001:10001 "$RUNNER_TEMP/files"
+          cat > "$RUNNER_TEMP/data.env" <<EOF
+          DATA_BIND_ADDRESS=$gateway
+          DATA_CLIENT_CIDR=172.16.0.0/12
+          DATA_TLS_DIR=$tls/data
+          POSTGRES_PORT=55432
+          REDIS_PORT=56379
+          PGBOUNCER_PORT=56432
+          POSTGRES_PASSWORD=$POSTGRES_PASSWORD
+          SKELETON_OWNER_DB_PASSWORD=$SKELETON_OWNER_DB_PASSWORD
+          SKELETON_RUNTIME_DB_PASSWORD=$SKELETON_RUNTIME_DB_PASSWORD
+          SKELETON_AGENT_DB_PASSWORD=$SKELETON_AGENT_DB_PASSWORD
+          REDIS_PASSWORD=$REDIS_PASSWORD
+          EOF
+          fernet() { python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'; }
+          db="host.docker.internal:55432/skeleton?sslmode=require"
+          cat > "$RUNNER_TEMP/instance.env" <<EOF
+          DJANGO_SECRET_KEY=$(python -c 'import secrets; print(secrets.token_urlsafe(50))')
+          DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1
+          DATABASE_URL=postgres://skeleton_runtime:$SKELETON_RUNTIME_DB_PASSWORD@$db
+          CACHE_URL=rediss://:$REDIS_PASSWORD@host.docker.internal:56379/0?ssl_cert_reqs=none
+          SKELETON_CACHE_KEY_PREFIX=ci
+          EMAIL_URL=smtp://localhost:2525
+          DEFAULT_FROM_EMAIL=ci@example.test
+          SKELETON_PUBLIC_URL=http://localhost:8000
+          SKELETON_FILES_SHARED=true
+          MFA_ENCRYPTION_KEYS=$(fernet)
+          IDENTITY_PROVIDER_ENCRYPTION_KEYS=$(fernet)
+          INTEGRATION_ENCRYPTION_KEYS=$(fernet)
+          BILLING_ENCRYPTION_KEYS=$(fernet)
+          EOF
+          cat > "$RUNNER_TEMP/node.env" <<EOF
+          SKELETON_INSTANCE_ENV_FILE=$RUNNER_TEMP/instance.env
+          SKELETON_RUNTIME_DATABASE_URL=postgres://skeleton_runtime:$SKELETON_RUNTIME_DB_PASSWORD@$db
+          SKELETON_FILES_SOURCE=$RUNNER_TEMP/files
+          SKELETON_AGENT_RELEASE_FILE=/rehearsal/base.release.skapp
+          SKELETON_AGENT_PUBLISHER=rehearsal
+          SKELETON_AGENT_PUBLISHER_KEY=/rehearsal/publisher.pub.pem
+          SKELETON_AGENT_SOURCE=none
+          SKELETON_NODE_ID=node-a
+          SKELETON_AGENT_ROLE=candidate
+          SKELETON_CLUSTER_PREFERRED=true
+          SKELETON_MIGRATION_DATABASE_URL=postgres://skeleton_owner:$SKELETON_OWNER_DB_PASSWORD@$db
+          SKELETON_WEB_PORT=8000
+          KEYCLOAK_ADMIN_PASSWORD=unused
+          EOF
+          sed -i 's/^ *//' "$RUNNER_TEMP"/*.env
+          docker compose -p ci-data --env-file "$RUNNER_TEMP/data.env" -f deploy/data-server/compose.yaml --profile pooler up -d --build --wait
+      - name: Instalação da última versão publicada, com dados
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          set -eu
+          . tools/upgrade_rehearsal.sh
+          node up -d --build
+          healthy agent
+          healthy web
+          release_is "$(jq -r .base "$STACK/versions.json")"
+          node exec -T web sh -c 'cd /releases/current && SKELETON_PROJECT_ROOT=$PWD SKELETON_DEPLOYMENT_INVENTORY=$PWD/inventory.json PYTHONPATH=$PWD exec .venv/bin/python manage.py shell' < "$STACK/seed.py"
+          [ "$(sql "SELECT count(*) FROM skeleton.sk_tenancy_organization WHERE slug LIKE 'rehearsal-%'")" = 2 ]
+      - name: Atualização para este PR, com os dados
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          set -eu
+          . tools/upgrade_rehearsal.sh
+          operation=$(update next.release.skapp)
+          echo "$operation"
+          [ "$(echo "$operation" | jq -r .state)" = succeeded ]
+          ready
+          release_is "$(jq -r .next "$STACK/versions.json")"
+          [ "$(sql "SELECT count(*) FROM skeleton.sk_tenancy_organization WHERE slug LIKE 'rehearsal-%'")" = 2 ]
+          [ "$(sql "SELECT count(*) FROM skeleton.sk_accounts_user WHERE email LIKE '%@rehearsal.example.test'")" = 3 ]
+          sql "$(python tools/upgrade_rehearsal.py fingerprint-sql)" > "$RUNNER_TEMP/fingerprint"
+          cat "$RUNNER_TEMP/fingerprint"
+      - name: Falha na transação única volta sozinha, sem restore (#999, #1000)
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          set -eu
+          . tools/upgrade_rehearsal.sh
+          operation=$(update fail-atomic.release.skapp)
+          echo "$operation"
+          [ "$(echo "$operation" | jq -r '.state + " " + .rollback + " " + .error')" = "cancelled abort migration_failed" ]
+          ready
+          release_is "$(jq -r .next "$STACK/versions.json")"
+          [ "$(sql "SELECT to_regclass('skeleton.rehearsal_failure') IS NULL")" = t ]
+          [ "$(sql "$(python tools/upgrade_rehearsal.py fingerprint-sql)")" = "$(cat "$RUNNER_TEMP/fingerprint")" ]
+      - name: Falha migrada uma a uma volta restaurando o backup (cliente 18, servidor 16)
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          set -eu
+          . tools/upgrade_rehearsal.sh
+          operation=$(update fail-restore.release.skapp)
+          echo "$operation"
+          [ "$(echo "$operation" | jq -r '.state + " " + .rollback + " " + .error')" = "restored restore migration_failed" ]
+          ready
+          release_is "$(jq -r .next "$STACK/versions.json")"
+          [ "$(sql "SELECT to_regclass('skeleton.rehearsal_failure') IS NULL")" = t ]
+          [ "$(sql "$(python tools/upgrade_rehearsal.py fingerprint-sql)")" = "$(cat "$RUNNER_TEMP/fingerprint")" ]
+      - name: Logs do ensaio
+        if: failure() && steps.scope.outputs.run == 'true'
+        run: |
+          . tools/upgrade_rehearsal.sh
+          docker compose -p ci-data --env-file "$RUNNER_TEMP/data.env" -f deploy/data-server/compose.yaml --profile pooler logs --no-color | tail -60
+          node logs --no-color | tail -300
+          node cp agent:/agent/state/logs "$RUNNER_TEMP/agent-logs" || true
+          find "$RUNNER_TEMP/agent-logs" -name '*.log' -exec sh -c 'echo "== $1"; tail -n 80 "$1"' sh {} \; || true
+          agent journal || true
+
   ci:
     name: CI
     # Um nome estável para exigir na proteção de branch, qualquer que seja a matriz acima.
     if: always()
-    needs: [lint, assets, locks, tests, coverage, typecheck, deploy-check, build, compose-stack]
+    needs: [lint, assets, locks, tests, coverage, typecheck, deploy-check, build, compose-stack, upgrade-rehearsal]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

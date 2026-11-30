@@ -54,6 +54,13 @@ def host_lists(netloc: str) -> tuple[str, str]:
     return ",".join(hosts), ",".join(ports)
 
 
+def _files(root: Path) -> Iterator[Path]:
+    if root.is_file():
+        yield root
+    elif root.is_dir():
+        yield from (path for path in root.rglob("*") if path.is_file() and not path.is_symlink())
+
+
 class Backend:
     def __init__(self, config: "Config", store: "Store") -> None:
         self.config = config
@@ -194,6 +201,125 @@ class Backend:
             )
             if allowed.strip() != b"t":
                 raise AgentError("restore_point_not_permitted", 409)
+
+    # restore_sql rewrites the session parameters pg_dump writes up to this major (#989): a newer
+    # client may write one it does not know, which the server of the restore would refuse.
+    KNOWN_CLIENT_MAJOR = 18
+    BACKUP_SPACE_MARGIN = 1.1  # The custom format is compressed; the tables' size is an upper bound.
+    DATABASE_QUERY = (
+        "SELECT current_setting('server_version_num'),"
+        " (SELECT coalesce(sum(pg_table_size(c.oid)), 0) FROM pg_class c JOIN pg_namespace n"
+        " ON n.oid = c.relnamespace WHERE n.nspname = 'skeleton' AND c.relkind IN ('r', 'm', 'p')),"
+        " (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
+        " WHERE n.nspname = 'skeleton'),"
+        " current_setting('max_locks_per_transaction')::int * (current_setting('max_connections')::int"
+        " + current_setting('max_prepared_transactions')::int)"
+    )
+
+    def client_major(self) -> int:
+        """The major version of this image's ``pg_dump``, from ``pg_dump --version``."""
+        import re
+
+        output = self.capture(
+            [self.config.get("pg_dump", "/usr/bin/pg_dump"), "--version"], code="database_check_failed"
+        )
+        match = re.search(rb"\(PostgreSQL\) (\d+)", output)
+        if match is None:
+            raise AgentError("database_check_failed", 409)
+        return int(match.group(1))
+
+    def database_checks(self, release: StrPath) -> JSON:
+        """What would make the backup, the migrations or the restore fail, found before any maintenance (#1007).
+
+        The preview puts the result in the plan and refuses with the reason; the execution runs it
+        again before the maintenance. Refusals: a ``pg_dump`` older than the server
+        (``backup_client_older_than_server``), too little free space in ``storage_root`` for the
+        backup (``insufficient_backup_space``), a lock table too small for the restore in one
+        transaction (``restore_lock_capacity``) and a ``pg_dump --schema-only`` with the owner that
+        fails (``backup_rehearsal_failed``: connection, privileges or versions). A client newer than
+        the restore knows is a warning. Never prints a value of the configuration.
+        """
+        env = self.pg_environment(release)
+        output = self.capture(
+            [self.config.get("psql", "/usr/bin/psql"), "-X", "-At", "-F", " ", "-c", self.DATABASE_QUERY],
+            env=env,
+            code="database_check_failed",
+        )
+        try:
+            server_num, table_bytes, relations, capacity = (int(part) for part in output.decode().split())
+        except ValueError:
+            raise AgentError("database_check_failed", 409) from None
+        server_major = server_num // 10000
+        warnings = []
+        if self.backup_mode() != "external":
+            client = self.client_major()
+            if client < server_major:
+                raise AgentError("backup_client_older_than_server", 409)
+            if client > self.KNOWN_CLIENT_MAJOR:
+                warnings.append("backup_client_newer_than_known")
+        else:
+            client = None
+        # The restore drops and creates every relation of the schema in one transaction (#989).
+        if 2 * relations > capacity:
+            raise AgentError("restore_lock_capacity", 409)
+        resources = sum(
+            path.stat().st_size for source in self.config.get("recovery_paths", []) for path in _files(Path(source))
+        )
+        needed = (
+            int(table_bytes * self.BACKUP_SPACE_MARGIN) + resources if self.backup_mode() != "external" else resources
+        )
+        free = shutil.disk_usage(self.store.root).free
+        if free < needed:
+            raise AgentError("insufficient_backup_space", 409)
+        if self.backup_mode() != "external":
+            self.run(
+                [
+                    self.config.get("pg_dump", "/usr/bin/pg_dump"),
+                    "--schema-only",
+                    "--schema=skeleton",
+                    "--file",
+                    os.devnull,
+                ],
+                env=env,
+                code="backup_rehearsal_failed",
+            )
+        return {
+            "server_major": server_major,
+            "client_major": client,
+            "table_bytes": table_bytes,
+            "backup_bytes_needed": needed,
+            "backup_bytes_free": free,
+            "relations": relations,
+            "lock_capacity": capacity,
+            "warnings": warnings,
+        }
+
+    def open_sessions(self, release: StrPath) -> int | None:
+        """Sessions of the runtime role still open in the database after the drain (#1007).
+
+        Informative only: None when it cannot be read, and it never fails the operation. psql does
+        not interpolate variables in ``-c``, so the role name, checked to be a plain identifier, goes
+        in as a literal.
+        """
+        import re
+
+        try:
+            runtime = unquote(urlsplit(self.config.environment("runtime", release)["DATABASE_URL"]).username or "")
+        except (KeyError, AgentError):
+            return None
+        if not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", runtime):
+            return None
+        query = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()"
+        query += f" AND usename = '{runtime}'"  # noqa: S608 - a checked identifier, never quoted text
+        try:
+            output = self.capture(
+                [self.config.get("psql", "/usr/bin/psql"), "-X", "-At", "-c", query],
+                env=self.pg_environment(release),
+                code="open_sessions_unread",
+            )
+            return int(output.decode().strip() or 0)
+        except (AgentError, ValueError):
+            return None
 
     def backup_mode(self) -> str:
         """``pg_dump`` (default) or ``external``: continuous backup (PITR) of the operator (#683)."""
@@ -408,7 +534,12 @@ class Backend:
             env=self.pg_environment(release),
             code="backup_failed",
         )
-        self.run([self.config.get("pg_restore", "/usr/bin/pg_restore"), "--list", database], code="backup_invalid")
+        # Every byte read, not only the index (#1007): a truncated or unreadable dump stops the
+        # operation before any migration.
+        self.run(
+            [self.config.get("pg_restore", "/usr/bin/pg_restore"), "--file", os.devnull, database],
+            code="backup_invalid",
+        )
         if not database.is_file() or database.stat().st_size == 0:
             raise AgentError("backup_invalid", 409)
         resources = self._snapshot_resources(root)

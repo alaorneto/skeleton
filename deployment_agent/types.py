@@ -54,6 +54,9 @@ class Plan(TypedDict, total=False):
     dropped_dependencies: list[str]
     rollout_mode: str  # "rolling" or "window" (#682)
     rollout_reason: str | None
+    migration_mode: str  # "atomic", "one_by_one" or "none" (#1000)
+    migration_mode_reason: str | None
+    preflight: JSON  # database_checks (#1007)
     digest: str
 
 

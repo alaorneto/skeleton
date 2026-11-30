@@ -21,6 +21,7 @@
       <div><dt>{% translate "Versão" %}</dt><dd>{{ inventory.agent.version|default:_("desconhecida") }}</dd></div>
       <div><dt>{% translate "Atualização do agente" %}</dt><dd>{% if not inventory.agent %}—{% elif inventory.agent.self_update %}{% translate "Automática, quando o núcleo pede" %}{% else %}{% translate "Manual" %} · <a href="{{ agent_guide }}" rel="noopener noreferrer">{% translate "veja o guia" %}</a>{% endif %}</dd></div>
     </dl>
+    {% if inventory.agent.fallback %}<div class="message warning mt-4" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% blocktranslate trimmed with candidate=inventory.agent.fallback %}A versão do agente instalada no volume ({{ candidate }}) não conseguiu iniciar três vezes seguidas, e este servidor voltou a usar o agente que vem na imagem, que pode ser mais antigo. Veja o log do agente no servidor; uma nova atualização do agente ou o agent-rollback devolve o servidor a uma versão do volume.{% endblocktranslate %} <a href="{{ agent_guide }}" rel="noopener noreferrer">{% translate "veja o guia" %}</a></div></div>{% endif %}
     {% if app_updates %}<p class="mt-5 border-t border-default pt-4 text-sm/6 text-body">{% blocktranslate trimmed count counter=app_updates %}{{ counter }} aplicativo tem atualização.{% plural %}{{ counter }} aplicativos têm atualização.{% endblocktranslate %} <a href="{% url 'platform:updates-apps' %}">{% translate "Ver em Atualizações de aplicativos" %}</a></p>{% endif %}
   </section>
 </div>

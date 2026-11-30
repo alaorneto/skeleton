@@ -7,7 +7,6 @@ frozen specification of 0008) and 0009 is applied over it, by the owner (the rol
 the assertions read with the runtime role.
 """
 
-from contextlib import contextmanager
 from importlib import import_module
 
 import pytest
@@ -15,32 +14,18 @@ from django.db import connections, migrations
 from django.db.migrations.executor import MigrationExecutor
 from django.db.migrations.loader import MigrationLoader
 from django.db.migrations.recorder import MigrationRecorder
-from django.db.utils import ConnectionHandler
 
 from skeleton.common.migration_operations import InstallRecordInfrastructure
 from skeleton.flows.models import FlowSubmission
 from skeleton.tenancy.context import system_context
-from tests.conftest import _disposable_pair, _postgres_config
 from tests.integration.test_flow_service_api import fill, scenario, start
+from tests.integration.test_migrate_atomic import migrate_atomic, owner_connection
 
 pytestmark = pytest.mark.needs_example_app
 __all__ = ["scenario"]
 APP = "sk_flows"
 BEFORE = "0008_upgrade_record_guards_v2"
 TARGET = "0009_submission_definition_version"
-
-
-@contextmanager
-def owner_connection():
-    alias = "test_migration_owner"
-    connections.databases[alias] = ConnectionHandler({"default": _postgres_config(_disposable_pair().owner)}).settings[
-        "default"
-    ]
-    try:
-        yield connections[alias]
-    finally:
-        connections[alias].close()
-        del connections[alias]
 
 
 def back_to_before_0009(connection):
@@ -77,3 +62,33 @@ def test_the_backfill_of_0009_advances_the_revision_of_existing_submissions(scen
     connections["default"].close()
 
     assert submission(scenario, receipt.sysid) == (revision + 1, flow_version, flow_version)
+
+
+def test_the_0009_of_0110_under_one_transaction_leaves_the_database_as_it_was(scenario, monkeypatch):
+    """The 0.11.0 incident (#987) under one transaction: no column, no row of django_migrations."""
+    receipt = start(scenario)
+    fill(scenario)
+    before = submission(scenario, receipt.sysid)
+    frozen = import_module(f"skeleton.flows.migrations.{TARGET}").Migration
+    add_field, backfill, infrastructure = frozen.operations
+    old_backfill = migrations.RunSQL(
+        backfill.sql.replace(", revision = s.revision + 1", ""), reverse_sql=migrations.RunSQL.noop
+    )
+    with owner_connection() as connection:
+        back_to_before_0009(connection)
+        try:
+            monkeypatch.setattr(frozen, "operations", [add_field, old_backfill, infrastructure])
+            with pytest.raises(Exception, match="revision must increment"):
+                migrate_atomic(connection)
+            assert (APP, TARGET) not in MigrationRecorder(connection).applied_migrations()
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT count(*) FROM information_schema.columns"
+                    " WHERE table_name = 'sk_flows_flowsubmission' AND column_name = 'definition_version'"
+                )
+                assert cursor.fetchone() == (0,)
+        finally:
+            monkeypatch.setattr(frozen, "operations", [add_field, backfill, infrastructure])
+            migrate_atomic(connection)  # The fixed 0009, in one transaction, over the same rows.
+    connections["default"].close()
+    assert submission(scenario, receipt.sysid)[0] == before[0] + 1

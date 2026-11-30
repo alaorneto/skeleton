@@ -206,6 +206,10 @@ class DeploymentService:
             result["error"] = error
         result["drift_checked_at"] = checked_at
         result["agent"] = {"version": selfupdate.agent_version(), "self_update": bool(self.config.get("agent_root"))}
+        fallback = selfupdate.entry_fallback(self.config)
+        if fallback is not None:
+            # The volume's version never served three times: this is the image's agent (#1002).
+            result["agent"]["fallback"] = fallback
         from .coordination import read_services
 
         # web, worker and scheduler of this node, as the launchers last wrote them (#939): never a pid.
@@ -370,6 +374,7 @@ class DeploymentService:
             "error",
             "rollback",
             "rollback_error",
+            "out_of_pool",
             "created_at",
             "updated_at",
             "traffic_released",

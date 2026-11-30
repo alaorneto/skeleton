@@ -7,6 +7,7 @@ import os
 import secrets
 import signal
 import socket
+import sys
 import threading
 import time
 from base64 import urlsafe_b64decode, urlsafe_b64encode
@@ -366,6 +367,9 @@ def run_update_checks(
         delay = interval
 
 
+ROLLBACK_RETRY_S = 60.0
+
+
 def run_coordination(service: "DeploymentService", stop: threading.Event, *, interval: float = 5.0) -> None:
     """Heartbeat, renewal and the primary's lock (#678); a database outage only waits for the next tick."""
     coordinator = service.coordinator
@@ -379,15 +383,41 @@ def run_coordination(service: "DeploymentService", stop: threading.Event, *, int
 
     follower = Follower(service)
 
+    rollback_thread: list[threading.Thread] = []
+    last_rollback = [0.0]
+
+    def roll_back_interrupted() -> None:
+        """The primary's automatic rollback of an interrupted operation (#999, #1001), in a thread.
+
+        The candidates share ``storage_root``: the journal and the backup of a lost primary are here.
+        Tried at the acquisition and again every ``ROLLBACK_RETRY_S`` while one stays interrupted
+        (a lost primary's migration still open, say), so the heartbeat never waits for it.
+        """
+        rollback = getattr(service, "rollback_interrupted", None)
+        if not callable(rollback) or any(thread.is_alive() for thread in rollback_thread):
+            return
+        last_rollback[0] = time.monotonic()
+        thread = threading.Thread(target=rollback, name="deployment-rollback", daemon=True)
+        rollback_thread[:] = [thread]
+        thread.start()
+
     def acquired() -> None:
         service.reconcile_interrupted()
         service.publish_cluster_release()
+        roll_back_interrupted()
 
     bus = getattr(service, "bus", None)
     while not stop.is_set():
         try:
             coordinator.tick(describe=service.describe_node, on_acquired=acquired)
             if coordinator.is_primary:
+                from .rollout import adopt
+
+                if time.monotonic() - last_rollback[0] >= ROLLBACK_RETRY_S and any(
+                    operation["state"] == "interrupted" for operation in service.store.operations()
+                ):
+                    roll_back_interrupted()
+                adopt(service, follower)  # A lost primary's update, settled by this one (#1001).
                 follower.ensure_started()
                 if bus is not None:
                     bus.cleanup()
@@ -462,8 +492,30 @@ class UnixHTTPServer(ThreadingMixIn, UnixStreamServer):
         threading.Thread(target=self.shutdown, daemon=True, name="deployment-restart").start()
 
 
+# The exit code of a start refused because another agent process operates this node (#1002).
+REFUSED_EXIT_CODE = 76
+REFUSED_CODES = ("agent_running", "agent_already_running", "deployment_busy")
+
+
+def refused_start(config: Any, error: AgentError) -> int | None:
+    """``REFUSED_EXIT_CODE`` for a start another agent process refused, with its boot count taken back.
+
+    None for any other error: a real failure of this agent, which the entrypoint keeps counting.
+    """
+    if error.code not in REFUSED_CODES:
+        return None
+    from .selfupdate import release_start
+
+    release_start(config)
+    print(json.dumps({"event": "agent.start_refused", "error": error.code}), file=sys.stderr, flush=True)
+    return REFUSED_EXIT_CODE
+
+
 def serve(service: "DeploymentService") -> int:
     """Serve until a signal or a self-update; the process exit code (RESTART_EXIT_CODE after an update)."""
+    from .storage import hold_agent_lock
+
+    hold_agent_lock(service.config)  # One daemon per node (#1002): a second one refuses before anything.
     path = Path(service.config["socket_path"])
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
     if path.exists():

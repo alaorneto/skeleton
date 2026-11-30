@@ -1,6 +1,7 @@
 """Crash reconciliation, the rules of ``recover`` and verified backups of the agent (#247)."""
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -190,10 +191,10 @@ def backup_with_resource(tmp_path):
     return result, path, json.loads(path.read_text())
 
 
-def test_backup_records_hashes_and_runs_only_dump_and_list(tmp_path):
+def test_backup_records_hashes_and_runs_only_dump_and_a_full_read(tmp_path):
     result, path, metadata = backup_with_resource(tmp_path)
     assert [Path(call[0]).name for call in result.run.calls] == ["pg_dump", "pg_restore"]
-    assert result.run.calls[1][1] == "--list"
+    assert result.run.calls[1][1:3] == ["--file", os.devnull]  # Every byte read, not only the index (#1007).
     assert metadata["database_sha256"] == file_hash(metadata["database"])
     assert metadata["resources"][0]["files"]["a.txt"]["type"] == "file"
 

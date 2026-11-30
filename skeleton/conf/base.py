@@ -66,6 +66,8 @@ MIDDLEWARE = [
     "django.middleware.csp.ContentSecurityPolicyMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "skeleton.common.http_logging.RequestCompletionMiddleware",
+    # Server-Timing header of each stage (#1014); removes itself while SKELETON_SERVER_TIMING is off.
+    "skeleton.observability.server_timing.ServerTimingMiddleware",
     # Serves /metrics before session, auth and tenant; removes itself without SKELETON_METRICS_TOKEN (#175).
     "skeleton.observability.metrics.MetricsMiddleware",
     "skeleton.common.health.HealthProbeMiddleware",
@@ -89,6 +91,8 @@ MIDDLEWARE = [
     "skeleton.web.color_scheme.ColorSchemeMiddleware",
     # Inside the tenant context: while MFA is demanded and missing, only the MFA pages answer (#740).
     "skeleton.accounts.mfa_middleware.MFAEnrollmentMiddleware",
+    # Last: marks when the handler (resolution, view, template) starts and ends (#1014).
+    "skeleton.common.request_timing.ViewTimingMiddleware",
 ]
 ROOT_URLCONF = "config.urls"
 WSGI_APPLICATION = "config.wsgi.application"
@@ -391,6 +395,9 @@ SKELETON_METRICS_QUEUE_TTL_S = 15
 # Sentry DSN (extra [sentry], #177); without it Sentry is never initialized. Tracing (#176) has no
 # setting here: the SDK reads the standard OTEL_* variables from the environment.
 SKELETON_SENTRY_DSN = env("SKELETON_SENTRY_DSN", default="")
+# Server-Timing header with the time of each request stage (#1014): off, platform_admins or
+# everyone (only with DEBUG). It exposes timing to the client, so it is off by default.
+SKELETON_SERVER_TIMING = env("SKELETON_SERVER_TIMING", default="off")
 
 # Notification retention (#57): read/archived rows, unread rows and finished deliveries.
 SKELETON_NOTIFICATION_READ_RETENTION_DAYS = env.int("SKELETON_NOTIFICATION_READ_RETENTION_DAYS", default=90)

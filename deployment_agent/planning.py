@@ -251,6 +251,9 @@ def prepare(service: "DeploymentService", plan_id: str) -> Plan | None:
             }
             plan["presentation_changes"] = presentation_diff(inventory, target)
             plan["rollout_mode"], plan["rollout_reason"] = rollout_eligibility(plan, inventory, target)
+            plan["migration_mode"], plan["migration_mode_reason"] = migration_mode(graph, target)
+            # What would fail the backup or the restore, before any maintenance (#1007).
+            plan["preflight"] = service.backend.database_checks(source)
             plan["dropped_dependencies"] = dropped_dependencies(source, release)
             plan["resources"] = [
                 {
@@ -293,6 +296,39 @@ def prepare(service: "DeploymentService", plan_id: str) -> Plan | None:
                 remove_release(release)
             preparation_failed(service, plan_id, request_record, error)
             return None
+
+
+# Locks one operation may take (its table, indexes, sequence, TOAST, triggers' targets); with the
+# relations already in the schema, the estimate must fit in half the shared lock table (#1000).
+LOCKS_PER_OPERATION = 8
+
+
+def migration_mode(graph: Mapping[str, Any], target: JSON) -> tuple[str, str | None]:
+    """``("atomic", None)`` when every pending migration can run in one transaction (#1000).
+
+    Otherwise ``("one_by_one", reason)``, the way ``migrate`` always ran: the core of the release
+    has no ``migrate_atomic`` (``core_without_atomic_migrate``); a pending migration is not atomic,
+    such as ``AddIndexConcurrently`` (``non_atomic_migration``); or one transaction could exhaust
+    the database's lock table (``lock_capacity``). With no migration, ``("none", None)``.
+    """
+    from packaging.version import Version
+
+    from .execution import MIGRATE_ATOMIC_CORE
+
+    migrations = graph["migrations"]
+    if not migrations:
+        return "none", None
+    version = (target.get("core") or {}).get("version")
+    if not version or Version(version) < MIGRATE_ATOMIC_CORE:
+        return "one_by_one", "core_without_atomic_migrate"
+    if any(not migration["atomic"] for migration in migrations):
+        return "one_by_one", "non_atomic_migration"
+    locks = graph.get("locks") or {}
+    operations = sum(len(migration["operations"]) for migration in migrations)
+    needed = int(locks.get("relations", 0)) + LOCKS_PER_OPERATION * operations
+    if not locks.get("capacity") or needed > int(locks["capacity"]) // 2:
+        return "one_by_one", "lock_capacity"
+    return "atomic", None
 
 
 def rollout_eligibility(plan: Mapping[str, Any], before: JSON, after: JSON) -> tuple[str, str | None]:
