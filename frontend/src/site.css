@@ -340,6 +340,10 @@
   .link-tabs a[aria-current] {
     @apply border-brand text-fg-brand;
   }
+  /* Aba de uma contribuição de encaixe que a app mostra desabilitada (#1052): texto, não link. */
+  .link-tabs .link-tab-disabled {
+    @apply -mb-px cursor-not-allowed border-b-2 border-transparent px-3 py-2.5 text-sm/5 font-medium whitespace-nowrap text-body opacity-55;
+  }
 
   /* Indicadores (#476): <dl class="stat-grid"> com components/stat.html. */
   .stat-grid {

@@ -159,10 +159,28 @@ class Notice:
 
 @dataclass(frozen=True)
 class SlotItem:
-    """What the rendering hands to the screen: the contribution and the data its ``context`` returned."""
+    """What the rendering hands to the screen: the contribution and the data its ``context`` returned.
+
+    ``data`` by kind (#1052): a tuple of one to three ``Highlight`` (a single one is wrapped), a
+    ``Notice``, the panel's mapping, or for an action or a tab ``None``/``True`` (enabled) and
+    ``False`` (shown disabled). ``urls`` are the links already resolved by ``skeleton.web.slots``
+    with the organization and the subject's ``sysid`` values only: one per highlight (``""``
+    without ``href_name``), the notice's link, the action's or the tab's route.
+    """
 
     contribution: SlotContribution
     data: Any
+    urls: tuple[str, ...] = ()
+
+    @property
+    def url(self) -> str:
+        """The first link: the one of a notice, an action or a tab (``""`` when there is none)."""
+        return self.urls[0] if self.urls else ""
+
+    @property
+    def enabled(self) -> bool:
+        """For an action or a tab: ``False`` only when ``context`` returned ``False``."""
+        return self.data is not False
 
 
 def _check_tone(tone: str) -> None:

@@ -248,6 +248,22 @@ Avisos, erros e estados vazios seguem componentes padronizados em todas as telas
 - **Lista vazia:** tabelas usam `components/empty-row.html`; cartões e listas usam `{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum aplicativo instalado.") icon="apps"|concept_icon %}` (com `hint`, `action_url` e `action_label` opcionais), sempre com o ícone do conceito listado.
 - `tests/unit/test_ui_vocabulary.py` bloqueia `alert`, `error-summary` e `empty-state` escritos manualmente fora dos componentes (única exceção: o estado vazio da página inicial, com seus links).
 
+### Encaixes de interface
+
+Uma app reserva lugares nas próprias telas para outras apps preencherem ([encaixes de interface](extending.md#encaixes-de-interface), desde 0.14.0, [#1052](https://github.com/alaorneto/skeleton/issues/1052)). A tela dona escreve `{% load skeleton_slots %}{% render_slot "orders.customer_highlights" customer_id=customer.sysid %}` e o núcleo desenha as contribuições visíveis com os componentes abaixo (templates em `skeleton/web/templates/skeleton/web/slots/`); sem contribuição visível, nada sai. Para um leiaute próprio, `{% slot_items "orders.customer_tabs" customer_id=customer.sysid as abas %}` entrega os `SlotItem` (`contribution`, `data`, `urls`, `url`, `enabled`) sem executar o `context` de novo.
+
+| Tipo | Componente | O que a contribuição devolve |
+|---|---|---|
+| `highlight` | Um `stat` por destaque dentro de `<dl class="stat-grid">`: `label` no rótulo, `value` e `unit` no valor (link quando há `href_name`), `detail` na dica | `Highlight` ou tupla de até três |
+| `notice` | Um aviso `message` por contribuição com o ícone do tom (`neutral` e `info` saem como `info`, `danger` como `error`), `title` em negrito (link quando há `href_name`) e `text` | `Notice` |
+| `panel` | `<section class="card" aria-labelledby>` com o rótulo da contribuição em `section-heading` e o template da app dentro; em erro, a caixa neutra "Este conteúdo não está disponível agora." | Um mapeamento para o template |
+| `action` | `btn btn-secondary` dentro de um `div.toolbar` (cabe na barra de ações da tela): `get` é link, `post` é formulário com CSRF | `None`/`True` (habilitada) ou `False` (botão desabilitado) |
+| `tab` | Só os links, para ficar dentro do `<nav class="link-tabs">` da tela dona; a aba da página atual recebe `aria-current="page"` e a desabilitada sai como texto (`link-tab-disabled`) | `None`/`True` ou `False` |
+
+- O tom nunca é só cor: cada tom tem ícone de forma própria e o nome dele vai em texto para leitores de tela ("Atenção:", "Problema:"…); o tom `neutral` de um destaque sai sem ícone.
+- Todo texto vindo da app é escapado; os templates não têm `style=`, `on*=` nem `<script>`, e os links levam só a organização e os `sysid` do sujeito.
+- Contribuição recusada pela API de serviços da app some sem log; erro inesperado ou retorno fora do tipo também some (no `panel`, vira a caixa neutra) e é registrado como `slots.contribution_failed`, sem detalhe na página.
+
 ### Tabelas
 
 Toda listagem tabular usa `<div class="table-scroll table-stack"><table>…</table></div>` ([#469](https://github.com/alaorneto/skeleton/issues/469), [#777](https://github.com/alaorneto/skeleton/issues/777)), evitando rolagem horizontal da página. Abaixo de 640 px, `table-stack` converte cada linha em cartão e exibe o rótulo de cada célula via `data-label` (idêntico ao cabeçalho: `<td data-label="{% translate "Nome" %}">`; a coluna de ações leva `data-label=""`).
