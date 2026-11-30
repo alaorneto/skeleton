@@ -15,6 +15,8 @@ from deployment_agent import planning
 from deployment_agent.backends import Backend
 from deployment_agent.storage import AgentError
 
+pytestmark = pytest.mark.posix  # The private file of the sibling (0600), as the agent requires.
+
 PRODUCTION = "postgres://skeleton_owner:p@db.example.test:5432/skeleton"
 SIBLING = "postgres://skeleton_owner:p@db.example.test:5432/skeleton_rehearsal"
 RUNTIME = "postgres://skeleton_runtime:r@db.example.test:5432/skeleton_rehearsal"
