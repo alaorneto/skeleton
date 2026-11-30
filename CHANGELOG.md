@@ -2,6 +2,42 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.13.0](https://github.com/alaorneto/skeleton/compare/v0.12.0...v0.13.0) — 2026-11-30
+
+### Funcionalidades
+
+- Ensaiar as migrations numa cópia dos dados antes da manutenção ([#1010](https://github.com/alaorneto/skeleton/issues/1010)) — PR [#1025](https://github.com/alaorneto/skeleton/pull/1025)
+
+### Melhorias
+
+- Pesquisar no próprio campo em toda lista de escolha (select) ([#996](https://github.com/alaorneto/skeleton/issues/996)) — PR [#1009](https://github.com/alaorneto/skeleton/pull/1009)
+- Aplicar as migrations pendentes numa única transação ([#1000](https://github.com/alaorneto/skeleton/issues/1000)) — PR [#1013](https://github.com/alaorneto/skeleton/pull/1013)
+- Medir a duração de cada etapa da requisição no log http.request e no cabeçalho Server-Timing ([#1014](https://github.com/alaorneto/skeleton/issues/1014)) — PR [#1017](https://github.com/alaorneto/skeleton/pull/1017)
+- Coordenar o cluster: o líder reverte e libera os nós, e um nó que falha depois da migração sai do pool ([#1001](https://github.com/alaorneto/skeleton/issues/1001)) — PR [#1019](https://github.com/alaorneto/skeleton/pull/1019)
+- Conferir banco, backup e disco antes de entrar em manutenção ([#1007](https://github.com/alaorneto/skeleton/issues/1007)) — PR [#1021](https://github.com/alaorneto/skeleton/pull/1021)
+- Verificar as migrations com checks do sistema e informar a reversibilidade real ([#1011](https://github.com/alaorneto/skeleton/issues/1011)) — PR [#1022](https://github.com/alaorneto/skeleton/pull/1022)
+- Recuperar pela API do daemon, sem container avulso ([#1005](https://github.com/alaorneto/skeleton/issues/1005)) — PR [#1024](https://github.com/alaorneto/skeleton/pull/1024)
+- Mostrar o andamento da atualização durante a manutenção ([#1006](https://github.com/alaorneto/skeleton/issues/1006)) — PR [#1023](https://github.com/alaorneto/skeleton/pull/1023)
+- Levar a saída da organização para a área pessoal da configuração ([#1029](https://github.com/alaorneto/skeleton/issues/1029)) — PR [#1030](https://github.com/alaorneto/skeleton/pull/1030)
+
+### Correções
+
+- Cartão Notificações da área de configuração sem descrição ([#997](https://github.com/alaorneto/skeleton/issues/997)) — PR [#1009](https://github.com/alaorneto/skeleton/pull/1009)
+- Reverter automaticamente uma atualização que falha antes de o tráfego voltar ([#999](https://github.com/alaorneto/skeleton/issues/999)) — PR [#1012](https://github.com/alaorneto/skeleton/pull/1012)
+- Garantir um único daemon do agente por nó ([#1002](https://github.com/alaorneto/skeleton/issues/1002)) — PR [#1016](https://github.com/alaorneto/skeleton/pull/1016)
+- Remover os impasses dos containers durante a manutenção ([#1003](https://github.com/alaorneto/skeleton/issues/1003)) — PR [#1018](https://github.com/alaorneto/skeleton/pull/1018)
+- Manter a operação em execução enquanto o agente decide o rollback automático ([#1027](https://github.com/alaorneto/skeleton/issues/1027)) — PR [#1028](https://github.com/alaorneto/skeleton/pull/1028)
+- Ensaio de atualização falha no PR de release que já traz a nova versão ([#1045](https://github.com/alaorneto/skeleton/issues/1045)) — PR [#1046](https://github.com/alaorneto/skeleton/pull/1046)
+
+### Documentação
+
+- Reescrever o roteiro de atualização e recuperação ([#1008](https://github.com/alaorneto/skeleton/issues/1008)) — PR [#1026](https://github.com/alaorneto/skeleton/pull/1026)
+
+### Manutenção
+
+- Testar a atualização a partir da última versão publicada, com dados e falha forçada ([#1004](https://github.com/alaorneto/skeleton/issues/1004)) — PR [#1020](https://github.com/alaorneto/skeleton/pull/1020)
+- Liberar a trava de migration explicitamente no teste do novo primário ([#1033](https://github.com/alaorneto/skeleton/issues/1033)) — PR [#1030](https://github.com/alaorneto/skeleton/pull/1030)
+
 ## [0.12.0](https://github.com/alaorneto/skeleton/compare/v0.11.1...v0.12.0) — 2026-11-29
 
 ### ⚠ Mudanças incompatíveis
