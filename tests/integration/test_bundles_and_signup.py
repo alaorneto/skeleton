@@ -235,7 +235,9 @@ def test_pages(setup, settings):
     platform, org_a, *_rest = setup
     pro = _rest[3]
     admin = login(platform)
-    assert admin.get(reverse("platform:bundles")).status_code == 200
+    assert admin.get(reverse("platform:packages")).status_code == 200
+    moved = admin.get(reverse("platform:bundles"))
+    assert moved.status_code == 301 and moved["Location"] == reverse("platform:packages")
     preview = admin.get(reverse("platform:organization-bundle", args=[org_a.pk]), {"bundle": "pro"})
     assert preview.status_code == 200 and preview.context["preview"].members_after == 10
     applied = admin.post(

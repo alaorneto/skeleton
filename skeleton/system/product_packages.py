@@ -175,14 +175,42 @@ def save_bundle(*, actor: Any, data: Mapping[str, Any], sysid: Any = None, expec
                 row = AppBundle(**values)
                 row.save()
                 return row
+            before = set(bundle_apps(existing))
             changed = {name for name, value in values.items() if getattr(existing, name) != value}
             for name in changed:
                 setattr(existing, name, values[name])
             if changed:
                 existing.save(update_fields=changed)
-            return existing
     except IntegrityError:
         raise ValidationError({"code": gettext("Já existe um pacote com este código ou outro padrão.")}) from None
+    after = set(bundle_apps(existing))
+    if before != after:
+        _spread_apps(existing, after - before, before - after)
+    return existing
+
+
+def _spread_apps(bundle: Any, entering: set[str], leaving: set[str]) -> None:
+    """The content of a package changes for every organization that has it in force (#1031).
+
+    Each organization with ``bundle`` as its base package or as a live add-on gets the apps that
+    entered and loses the ones that left and that no other package in force brings, in its own
+    context and under its package lock. A refusal is logged per app, never raised: the package
+    is saved for everyone. A scheduled base package is not in force yet and is left alone.
+    """
+    from skeleton.tenancy.models import Organization
+
+    from .models import OrganizationAddon, OrganizationBundle
+
+    if bundle.kind == BASE:
+        ids = OrganizationBundle.objects.filter(bundle=bundle).values_list("bundled_organization_id", flat=True)
+    else:
+        ids = OrganizationAddon.objects.filter(bundle=bundle).values_list("addon_organization_id", flat=True)
+    for organization in Organization.objects.filter(pk__in=list(ids), is_active=True).order_by("pk"):
+        with system_context(reason=BUNDLE_REASON, organization_id=organization.pk):
+            _lock(organization)
+            in_force = package_apps(organization_packages(organization.pk))
+            _enter_apps(organization, entering & in_force)
+            _leave_apps(leaving - in_force)
 
 
 # --------------------------------------------------------------------------- what an organization has

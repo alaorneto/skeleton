@@ -213,7 +213,7 @@ def test_the_platform_shows_libraries_read_only(setup):
             reverse(name, kwargs={"app_label": CALENDAR}), {"csrfmiddlewaretoken": client.cookies["csrftoken"].value}
         )
         assert response.status_code == 404
-    from skeleton.web.platform.bundles_views import BundleForm
+    from skeleton.web.platform.packages_forms import PackageForm
 
-    choices = dict(BundleForm().fields["apps"].choices)
+    choices = dict(PackageForm().fields["apps"].choices)
     assert USER in choices and CALENDAR not in choices and LEDGER not in choices

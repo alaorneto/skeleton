@@ -1,7 +1,7 @@
-"""Platform billing (/platform/billing/, #405): prices, vouchers, provider accounts and accounts.
+"""Platform billing (/platform/billing/, #405): vouchers, provider accounts and accounts.
 
-Explicit views over ``skeleton.billing.platform``. The packages' prices are listed here and set
-on the packages page (#1035), never by a product or price form. The catalog pages accept the platform
+Explicit views over ``skeleton.billing.platform``. The packages' prices are set with each package
+on /platform/packages/ (#1035); this page only links there. The catalog pages accept the platform
 administrator and the limited ``billing`` role (``billing.operate``); provider secrets need a
 recent authentication and are never shown back. One organization's billing page and its
 actions (offline payment, void, access extension, courtesy, billing day) are for the
@@ -71,7 +71,7 @@ def _voucher_value(voucher):
 
 def _catalog_page(request, *, status=200, error=None, forms=None, open_panel=""):
     """The catalog; ``forms`` replaces the blank form of the panel that came back with errors."""
-    from skeleton.billing.models import Price, ProviderAccount, Voucher
+    from skeleton.billing.models import ProviderAccount, Voucher
     from skeleton.billing.providers.base import all_providers
 
     products = _products()
@@ -83,12 +83,6 @@ def _catalog_page(request, *, status=200, error=None, forms=None, open_panel="")
         "skeleton/web/platform/billing.html",
         {
             "platform_section": "billing",
-            # The packages' prices, read only: they are set on the packages page (#1035).
-            "prices": list(
-                Price.objects.select_related("product", "product__bundle")
-                .filter(product__bundle__isnull=False)
-                .order_by("product__code", "currency", "-is_active", "-created_at")
-            ),
             "vouchers": [
                 (voucher, _voucher_value(voucher)) for voucher in Voucher.objects.order_by("-created_at")[:100]
             ],

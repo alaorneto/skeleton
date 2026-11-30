@@ -1,4 +1,5 @@
 from django.urls import path
+from django.views.generic import RedirectView
 
 from skeleton.web.page_editor import editor_urls
 
@@ -6,7 +7,6 @@ from . import (
     api_clients_views,
     appearance_views,
     billing_views,
-    bundles_views,
     identity_views,
     insights_views,
     instance_views,
@@ -14,6 +14,7 @@ from . import (
     native_clients_views,
     nodes_views,
     notifications_views,
+    packages_views,
     privacy_views,
     remote_instances_views,
     storage_views,
@@ -28,10 +29,23 @@ urlpatterns = [
     path("insights/", insights_views.insights, name="insights"),
     path("nodes/", nodes_views.nodes, name="nodes"),
     path("api-clients/", api_clients_views.api_clients, name="api-clients"),
-    path("bundles/", bundles_views.bundle_list, name="bundles"),
-    path("bundles/<uuid:sysid>/", bundles_views.bundle_detail, name="bundle"),
-    path("organizations/<uuid:sysid>/bundle/", bundles_views.organization_bundle, name="organization-bundle"),
-    path("organizations/<uuid:sysid>/addons/", bundles_views.organization_addons, name="organization-addons"),
+    path("packages/", packages_views.package_list, name="packages"),
+    path("packages/<uuid:sysid>/", packages_views.package_detail, name="package"),
+    path("packages/<uuid:sysid>/prices/", packages_views.package_price, name="package-price"),
+    path(
+        "packages/<uuid:sysid>/prices/<str:currency>/deactivate/",
+        packages_views.package_price_deactivate,
+        name="package-price-deactivate",
+    ),
+    # The addresses before #1035 move here for good; the route names stay for old links.
+    path("bundles/", RedirectView.as_view(pattern_name="platform:packages", permanent=True), name="bundles"),
+    path(
+        "bundles/<uuid:sysid>/",
+        RedirectView.as_view(pattern_name="platform:package", permanent=True),
+        name="bundle",
+    ),
+    path("organizations/<uuid:sysid>/bundle/", packages_views.organization_bundle, name="organization-bundle"),
+    path("organizations/<uuid:sysid>/addons/", packages_views.organization_addons, name="organization-addons"),
     path("storage/", storage_views.storage_locations, name="storage"),
     path("storage/new/", storage_views.storage_location_create, name="storage-create"),
     path("storage/<uuid:sysid>/", storage_views.storage_location, name="storage-location"),

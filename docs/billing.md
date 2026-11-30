@@ -23,6 +23,7 @@ Valores monetários são sempre **inteiros na menor unidade da moeda** (centavos
 | `percent(amount, basis_points)` | Aplica percentual em pontos-base (10000 = 100%). |
 | `parse(text, currency)` | Converte `"12.34"` em BRL para `1234`; recusa textos com mais casas decimais do que a moeda admite. |
 | `format_amount(amount, currency)` | Faz o inverso em texto decimal simples; a formatação regional fica nos templates. |
+| `parse_micros(text, currency, *, max_places=None)` / `format_micros(micros, currency)` | Valores abaixo da menor unidade, como o preço do MB adicional, em **milionésimos da menor unidade** (`MICROS = 1_000_000`): `"0,0005"` em BRL é `50_000`. Aceita vírgula ou ponto, até `expoente + 6` casas (ou `max_places`) e recusa negativos; `format_micros` devolve o texto sem zeros à direita além das casas da moeda (`100_000_000` → `"1,00"`). |
 
 ## Modelo de dados
 
@@ -52,6 +53,7 @@ O catálogo é global (`SystemRecord`) e só pode ser alterado pela plataforma. 
 | `set_package_price(actor=..., bundle=..., currency=..., unit_amount=..., extra_member_amount=None, extra_storage_mb_micros=None, usage=None)` | Nova versão do preço mensal: desativa a atual da moeda e cria a nova; termos iguais aos da versão atual devolvem a atual sem gravar nada. |
 | `deactivate_package_price(actor=..., bundle=..., currency=..., expected_revision=...)` | Deixa de vender o pacote na moeda: novas contratações são recusadas (`no_price`); as contratadas continuam. |
 | `package_prices(bundle)` | Todas as versões, por moeda e da mais nova para a mais antiga. |
+| `price_subscribers(actor=..., bundle=...)` | Quantas organizações estão em cada versão agora (itens vivos), abrindo o contexto de cada organização que tem o pacote (motivo `platform:billing`, só o administrador); `None` acima de 200 organizações, quando a tela deixa a contagem de fora. |
 
 **Política de pacotes.** A cobrança registra em `ready()` a política de `skeleton/common/packages.py` (`skeleton/billing/package_policy.py`), sempre: com a cobrança desligada, ela não toca em nada e tudo vale na hora. Com a cobrança ligada, ela decide **quando** cada mudança de pacotes vale (`change_effective_at`, `removal_effective_at`) e a transforma em itens da assinatura (`after_change`), na mesma transação e no contexto da organização, antes de as apps entrarem. Nenhuma mudança emite fatura: a próxima renovação cobra e acerta ([#1036](https://github.com/alaorneto/skeleton/issues/1036)).
 
@@ -342,7 +344,8 @@ Em testes, `skeleton.testing.billing.use_fake_provider()` registra um provedor e
 
 A administração da cobrança fica em `/platform/billing/` (`skeleton/web/platform/billing_views.py` sobre `skeleton/billing/platform.py`):
 
-- **Catálogo:** lista os preços dos pacotes (somente leitura; o preço é definido com o pacote, [#1035](https://github.com/alaorneto/skeleton/issues/1035)) e gerencia vouchers (criar, ativar e desativar) e contas de provedor (segredos nunca são exibidos; campo vazio mantém o segredo atual; salvar exige autenticação recente; a tela mostra a URL de webhook de cada conta). Tanto o administrador da plataforma quanto o papel limitado **Operador de cobrança** (`billing`, capacidade `billing.operate`) operam o catálogo.
+- **Pacotes e preços ([#1035](https://github.com/alaorneto/skeleton/issues/1035)):** o preço de cada pacote é definido junto com o pacote, em `/platform/packages/` ([instâncias de produto](product-instances.md#4-pacotes-de-apps-e-com-cobrança-seus-preços)), só pelo administrador da plataforma; `/platform/billing/` traz apenas o atalho **Pacotes e preços**.
+- **Catálogo:** gerencia vouchers (criar, ativar e desativar) e contas de provedor (segredos nunca são exibidos; campo vazio mantém o segredo atual; salvar exige autenticação recente; a tela mostra a URL de webhook de cada conta). Tanto o administrador da plataforma quanto o papel limitado **Operador de cobrança** (`billing`, capacidade `billing.operate`) operam o catálogo.
 - **Formulários ([#947](https://github.com/alaorneto/skeleton/issues/947)):** são formulários Django em `skeleton/web/platform/billing_forms.py`. Valores aceitam vírgula para os centavos (`skeleton.common.money.parse_localized`, nunca `float`), percentuais são lidos como `Decimal` e datas usam `type=date`. Entrada inválida — inclusive o que o serviço recusa — volta ao formulário com status 400, os valores digitados (menos os segredos) e a mensagem no campo, nunca com erro 500. A data de expiração de um voucher vale a partir das 0h (UTC) do dia escolhido. Desativar um voucher não pede confirmação, porque ele pode ser reativado na mesma linha.
 - **Conta de uma organização (`/platform/organizations/<id>/billing/`, restrito ao administrador):** exibe assinatura, faturas e pagamentos e oferece cinco ações, todas com **motivo obrigatório** gravado junto ao registro alterado:
   - **baixa manual:** registra um pagamento `offline` com a nota e quita a fatura, mesmo se incobrável;

@@ -197,3 +197,44 @@ def deactivate_package_price(*, actor: Any, bundle: Any, currency: str, expected
         raise ConcurrentUpdate("The price changed.")
     current.is_active = False
     current.save(update_fields={"is_active"})
+
+
+SUBSCRIBERS_LIMIT = 200
+
+
+def price_subscribers(*, actor: Any, bundle: Any, limit: int = SUBSCRIBERS_LIMIT) -> dict[Any, int] | None:
+    """How many organizations hold each price version of ``bundle`` now (#1035): ``{price_id: count}``.
+
+    Subscription items are rows of each organization, so the count opens the context of every
+    organization that has the package (``platform:billing``, platform administrator only), one
+    at a time. ``None`` when more than ``limit`` organizations have it: the page then leaves the
+    column out instead of opening hundreds of contexts in one request.
+    """
+    from django.db.models import Q
+
+    from skeleton.system.models import OrganizationAddon, OrganizationBundle
+
+    from .engine import clock
+    from .models import SubscriptionItem
+    from .platform import _in_organization
+
+    if bundle.kind == BASE:
+        ids = set(OrganizationBundle.objects.filter(bundle=bundle).values_list("bundled_organization_id", flat=True))
+    else:
+        ids = set(OrganizationAddon.objects.filter(bundle=bundle).values_list("addon_organization_id", flat=True))
+    if len(ids) > limit:
+        return None
+    now = clock()
+    counts: dict[Any, int] = {}
+    for organization_id in sorted(ids, key=str):
+        with _in_organization(actor, organization_id):
+            held = set(
+                SubscriptionItem.objects.filter(
+                    price__product__bundle=bundle, status__in=("active", "pending"), starts_at__lte=now
+                )
+                .filter(Q(ends_at__isnull=True) | Q(ends_at__gt=now))
+                .values_list("price_id", flat=True)
+            )
+        for price_id in held:
+            counts[price_id] = counts.get(price_id, 0) + 1
+    return counts

@@ -50,7 +50,7 @@ def test_only_the_platform_reaches_the_billing_pages(platform):
     assert refused.status_code == 403
 
 
-def test_catalog_lists_the_package_prices_and_creates_vouchers(platform):
+def test_catalog_links_the_package_prices_and_creates_vouchers(platform):
     from uuid import uuid4
 
     from skeleton.billing.models import Voucher
@@ -64,7 +64,10 @@ def test_catalog_lists_the_package_prices_and_creates_vouchers(platform):
         price = set_package_price(actor=admin, bundle=pro, currency="BRL", unit_amount=4990, extra_member_amount=1500)
     assert (price.unit_amount, price.extra_member_amount, price.interval) == (4990, 1500, "month")
     page = client.get(reverse("platform:billing")).content.decode()
-    assert "Pro" in page and "49,90" in page and "15,00" in page
+    # The prices live with each package (#1035): the billing page links there.
+    assert reverse("platform:packages") in page and "49,90" not in page
+    packages = client.get(reverse("platform:packages")).content.decode()
+    assert "Pro" in packages and "49,90" in packages
     # The product and price forms left /platform/billing/ (#1034); the packages page sets prices (#1035).
     for path in ("products/", "prices/", f"prices/{price.pk}/"):
         assert client.post(f"/platform/billing/{path}").status_code == 404
