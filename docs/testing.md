@@ -368,7 +368,7 @@ Os helpers `grant_anchor(scenario, anchor, action=..., user=... | group=...)` e 
 
 ## Testar contribuições em encaixes
 
-Disponível a partir da 0.14.0. `skeleton.testing.slots.assert_slot_contract(contribution_name, scenario=..., subject_factory=..., allowed_actor=..., denied_actor=...)` prova, sob a role runtime, o contrato mínimo de uma contribuição a um encaixe de interface (`skeleton.system.slots`). Os passos rodam na ordem de `SLOT_CONTRACT_STEPS`, e o primeiro que falhar gera `SlotContractError` (um `AssertionError` com `step`) cuja mensagem indica qual passo falhou:
+Disponível a partir da 0.15.0. `skeleton.testing.slots.assert_slot_contract(contribution_name, scenario=..., subject_factory=..., allowed_actor=..., denied_actor=...)` prova, sob a role runtime, o contrato mínimo de uma contribuição a um encaixe de interface (`skeleton.system.slots`). Os passos rodam na ordem de `SLOT_CONTRACT_STEPS`, e o primeiro que falhar gera `SlotContractError` (um `AssertionError` com `step`) cuja mensagem indica qual passo falhou:
 
 0. o encaixe e a contribuição passam nos checks `skeleton.E055` e `skeleton.E056`, e o sujeito devolvido por `subject_factory` se encaixa no encaixe;
 1. `allowed_actor` vê a contribuição na organização A, com dados do tipo do encaixe e sem falha registrada;
