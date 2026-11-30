@@ -4,36 +4,29 @@ from django.db import migrations, models
 
 from skeleton.common.migration_operations import InstallRecordInfrastructure
 
-_NEW_SPEC = {
-    "scope": "organization",
-    "sensitive_fields": [],
-    "lifecycle": "operational",
-    "immutable_fields": ["day"],
-    "guard_version": 2,
-    "columns": [
-        {"name": "sysid", "type": "UUIDField", "sensitive": False},
-        {"name": "created_at", "type": "DateTimeField", "sensitive": False},
-        {"name": "updated_at", "type": "DateTimeField", "sensitive": False},
-        {"name": "organization_id", "type": "UUIDField", "sensitive": False},
-        {"name": "day", "type": "DateField", "sensitive": False},
-        {"name": "bytes_used", "type": "PositiveBigIntegerField", "sensitive": False},
-        {"name": "by_app", "type": "JSONField", "sensitive": False},
-        {"name": "members", "type": "PositiveIntegerField", "sensitive": False},
-        {"name": "members_included", "type": "PositiveIntegerField", "sensitive": False},
-        {"name": "storage_included_bytes", "type": "PositiveBigIntegerField", "sensitive": False},
-    ],
-}
-
-_NEW_COLUMNS = {"members", "members_included", "storage_included_bytes"}
-
+_COLUMNS = [
+    {"name": "sysid", "type": "UUIDField", "sensitive": False},
+    {"name": "created_at", "type": "DateTimeField", "sensitive": False},
+    {"name": "updated_at", "type": "DateTimeField", "sensitive": False},
+    {"name": "organization_id", "type": "UUIDField", "sensitive": False},
+    {"name": "day", "type": "DateField", "sensitive": False},
+    {"name": "bytes_used", "type": "PositiveBigIntegerField", "sensitive": False},
+    {"name": "by_app", "type": "JSONField", "sensitive": False},
+]
+_ADDED = [
+    {"name": "members", "type": "PositiveIntegerField", "sensitive": False},
+    {"name": "members_included", "type": "PositiveIntegerField", "sensitive": False},
+    {"name": "storage_included_bytes", "type": "PositiveBigIntegerField", "sensitive": False},
+]
 _OLD_SPEC = {
     "scope": "organization",
     "sensitive_fields": [],
     "lifecycle": "operational",
     "immutable_fields": ["day"],
     "guard_version": 2,
-    "columns": [col for col in _NEW_SPEC["columns"] if col["name"] not in _NEW_COLUMNS],
+    "columns": _COLUMNS,
 }
+_NEW_SPEC = {**_OLD_SPEC, "columns": [*_COLUMNS, *_ADDED]}
 
 
 class Migration(migrations.Migration):
