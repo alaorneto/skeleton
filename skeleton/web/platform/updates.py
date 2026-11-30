@@ -76,6 +76,7 @@ from .updates_forms import (  # noqa: F401 - the facade of #929
 from .updates_text import (  # noqa: F401 - the facade of #929
     BLOCKED_TEXT,
     ERROR_TEXT,
+    NOTICE_CODES,
     PROBLEM_TEXT,
     RECOVERY_TEXT,
     _Missing,
@@ -195,7 +196,9 @@ def _error(request, exc):
         return
     code = getattr(exc, "code", type(exc).__name__)
     if code in ERROR_TEXT:
-        messages.error(request, ERROR_TEXT[code])
+        # Not every code is a failure (#1047): "still working" and "already current" inform.
+        notify = messages.info if code in NOTICE_CODES else messages.error
+        notify(request, ERROR_TEXT[code])
         return
     messages.error(
         request,

@@ -6,6 +6,9 @@ re-exports every name, which stays the import path of the views and the tests (#
 
 from django.utils.translation import gettext, gettext_lazy
 
+# Codes of ERROR_TEXT that are not failures (#1047): the page shows them as information, not in red.
+NOTICE_CODES = frozenset({"agent_busy", "agent_already_current"})
+
 # Operator-facing text of the agent update codes (#497); any other code is shown as is.
 ERROR_TEXT = {
     # The checks before any maintenance (#1007): what would fail the backup or the restore.
