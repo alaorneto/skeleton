@@ -61,7 +61,7 @@ class DeclaredProfile:
 
 
 def declared_profiles() -> dict[str, DeclaredProfile]:
-    """Every profile of every installed app, by ID (unique across apps: ``skeleton.E055``)."""
+    """Every profile of every installed app, by ID (unique across apps: ``skeleton.E057``)."""
     from skeleton.system.app_registry import all_apps
 
     return {

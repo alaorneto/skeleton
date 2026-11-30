@@ -1,4 +1,4 @@
-"""E055 (#1059): an access profile or contribution an app declares cannot be reconciled safely.
+"""E057 (#1059): an access profile or contribution an app declares cannot be reconciled safely.
 
 The profile ID is not ``<app_label>.<name>`` of the declaring app or repeats another app's, or a
 table permission names a table outside the app, a table that does not take table permissions
@@ -69,7 +69,7 @@ def access_profile_checks(app_configs=None, **kwargs):
             hint="Um perfil dá só permissões de tabela sobre tabelas expostas da própria app; veja "
             "docs/access-control.md#perfis-de-acesso-das-apps.",
             obj=app_label,
-            id="skeleton.E055",
+            id="skeleton.E057",
         )
         for app_label, problem in profile_problems()
     ]

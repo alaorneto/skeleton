@@ -76,7 +76,7 @@ def test_invalid_profiles_are_refused(case, profiles, contributions):
 
 
 def test_the_check_reports_what_the_reconciliation_could_not_do_safely():
-    """``skeleton.E055`` over loaded manifests (an AppManifest built in code skips the packager)."""
+    """``skeleton.E057`` over loaded manifests (an AppManifest built in code skips the packager)."""
     from skeleton.system.checks.access_profiles import access_profile_checks, profile_problems
 
     notes = get_app("example_notes")
@@ -87,7 +87,7 @@ def test_the_check_reports_what_the_reconciliation_could_not_do_safely():
         access_profile_contributions=(ProfileContribution("acme_base.reviewer", (own,)),),
     )
     assert profile_problems([valid]) == []
-    assert not any(error.id == "skeleton.E055" for error in access_profile_checks())
+    assert not any(error.id == "skeleton.E057" for error in access_profile_checks())
     broken = replace(
         notes,
         access_profiles=(
