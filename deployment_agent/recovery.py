@@ -24,8 +24,12 @@ if TYPE_CHECKING:
     from .service import DeploymentService
 
 
+RECONCILE_WAIT_S = 120.0
+
+
 def reconcile_interrupted(service: "DeploymentService") -> None:
-    with deployment_lock(service.store.root):
+    # Waits for the journal's lock with a deadline (#1002): a lock held a moment is no refused start.
+    with deployment_lock(service.store.root, timeout=RECONCILE_WAIT_S):
         for operation in service.store.operations():
             if operation["state"] in ("queued", "running") or operation["stage"] in (
                 "committed",

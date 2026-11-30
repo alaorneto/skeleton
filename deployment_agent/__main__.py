@@ -8,8 +8,9 @@ from typing import Any
 
 from . import bootstrap, selfupdate
 from .config import Config
-from .server import StatusTickets, serve
+from .server import StatusTickets, refused_start, serve
 from .service import DeploymentService
+from .storage import AgentError
 from .types import JSON
 
 
@@ -124,6 +125,9 @@ OFFLINE = {
     "revoke-status-tickets": lambda service, options: revoke_status_tickets(service),
     "agent-rollback": lambda service, options: selfupdate.rollback(service.config, root=options.root),
 }
+# The offline commands that write the journal, the releases or the agent's code: each holds the node's
+# life lock for its whole run, so it refuses with agent_running while the daemon is up (#1002).
+EXCLUSIVE = ("initialize", "bootstrap", "recover", "prune", "revoke-status-tickets", "agent-rollback")
 ONLINE = {
     "inventory": lambda client, options: client.inventory(),
     "operation": lambda client, options: client.operation(options.operation_id),
@@ -222,9 +226,19 @@ def main() -> int:
         if options.command == "cluster":
             print(json.dumps(cluster_command(config, options), indent=2, sort_keys=True))
             return 0
+        if options.command in EXCLUSIVE:
+            from .storage import hold_agent_lock
+
+            hold_agent_lock(config)
         service = DeploymentService(config)
         if options.command == "serve":
-            return serve(service)
+            try:
+                return serve(service)
+            except AgentError as error:
+                refused = refused_start(config, error)
+                if refused is None:
+                    raise
+                return refused
         if options.command in OFFLINE:
             result = OFFLINE[options.command](service, options)
         else:
