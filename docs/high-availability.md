@@ -91,7 +91,7 @@ Cada nó executa seu próprio agente, e exatamente um deles assume como **primá
 
 *Remover um nó:* retire-o do balanceador, pare o projeto e execute `cluster forget <nó>` no primário. Se o comando recusar com `cannot_forget_primary`, transfira a liderança antes com `cluster handover`.
 
-**Desfechos de uma atualização no cluster (#1001).**
+**Desfechos de uma atualização no cluster (#1001).** O que fazer em cada um está no [roteiro de recuperação](deployment.md#roteiro-de-recuperação-1008).
 - *O primário falha antes de liberar o tráfego:* ele volta sozinho à versão anterior (restaurando o backup quando as migrations já tinham mudado o banco) e só então manda os seguidores voltarem a servir a versão que tinham. A operação termina `cancelled` ou `restored`, e a plataforma recebe o alerta "Uma operação de atualização não terminou".
 - *Um seguidor falha ao trocar de versão:* o banco já está migrado, então nada é revertido. O primário e os outros nós servem a versão nova; o nó que falhou fica fora do pool, com os serviços parados e o marcador de manutenção, e nunca volta à versão antiga. A operação termina `succeeded` com o nó em `out_of_pool`, a plataforma recebe o alerta "Atualização concluída; nós fora do pool" e a página **Nós** mostra o motivo. O nó tenta se atualizar sozinho a cada minuto e volta ao pool quando consegue.
 - *Um seguidor falha antes de qualquer parada (`prepare`):* a operação termina `failed` sem manutenção e sem migration; nada mudou.

@@ -722,18 +722,16 @@ Nos arquivos Compose do repositório, a credencial owner fica só no serviço `a
 
 A versão do agente é a de `deployment_agent/pyproject.toml`, igual à do núcleo. O CI constrói o wheel do agente, instala-o num virtualenv limpo com o lock e executa `skeleton-deployment-agent --help` (#309); os pins de execução dele coincidem com o lock auditado. O agente é um processo à parte, que **não** roda dentro do Gunicorn: ele roda no serviço `agent` dos arquivos Compose, cuja imagem é o alvo `agent` do `Dockerfile` (o wheel do agente, o do core, o cliente PostgreSQL com `pg_dump`, `pg_restore` e `psql` e a chave do publicador oficial). O entrypoint não exige inicializar Django, e a atualização do core gerenciado não muda essa imagem: o próprio agente se atualiza no volume `agent_code` ([atualizar o agente nos containers](#atualizar-o-agente-nos-containers-772)).
 
-O executável é `skeleton-deployment-agent --config /agent/private/agent.json <comando>`; no checkout de desenvolvimento, o equivalente é `.venv/bin/python -m deployment_agent --config /caminho/agent.json <comando>`. Os comandos online falam com o daemon `serve` e rodam dentro do container em execução. `recover`, `prune`, `journal` e `agent-rollback` também rodam pelo daemon de pé, num `docker exec` no container `agent` que já está rodando, sem container avulso nem arquivo Compose (#1005): a API de controle tem `POST /recover` (conferido na hora e executado numa thread, como o `submit`; a CLI acompanha até a etapa final `restored`, `aborted`, `ready` ou `recovery_failed`), `GET /journal`, `POST /prune` e `POST /agent/rollback` (troca `current` para a versão anterior e reinicia o agente com o código 75, que o iniciador sobe na versão de antes). Num cluster, `recover`, `journal` e `prune` vão para o primário pelo barramento; `agent-rollback` fica sempre no próprio nó. Com `--offline`, esses comandos rodam sem o daemon, como antes, e recusam com `agent_running` enquanto ele está de pé (#1002). Os exemplos deste guia usam estas duas formas:
+O executável é `skeleton-deployment-agent --config /agent/private/agent.json <comando>`; no checkout de desenvolvimento, o equivalente é `.venv/bin/python -m deployment_agent --config /caminho/agent.json <comando>`. Os comandos online falam com o daemon `serve` e rodam dentro do container em execução. `recover`, `prune`, `journal` e `agent-rollback` também rodam pelo daemon de pé, num `docker exec` no container `agent` que já está rodando, sem container avulso nem arquivo Compose (#1005): a API de controle tem `POST /recover` (conferido na hora e executado numa thread, como o `submit`; a CLI acompanha até a etapa final `restored`, `aborted`, `ready` ou `recovery_failed`), `GET /journal`, `POST /prune` e `POST /agent/rollback` (troca `current` para a versão anterior e reinicia o agente com o código 75, que o iniciador sobe na versão de antes). Num cluster, `recover`, `journal` e `prune` vão para o primário pelo barramento; `agent-rollback` fica sempre no próprio nó. Com `--offline`, esses comandos rodam sem o daemon, como antes, e recusam com `agent_running` enquanto ele está de pé (#1002). Os exemplos deste guia rodam no container do agente que já está de pé, pelo iniciador (que escolhe a versão certa do agente, [comandos do agente nos containers](#atualizar-o-agente-nos-containers-772)), sem arquivo Compose:
 
 ```sh
-CONFIG=/agent/private/agent.json
-# Online, com o daemon no ar:
-AGENT="docker compose exec agent skeleton-deployment-agent"
-$AGENT --config "$CONFIG" journal
-# Offline, com o daemon parado:
-docker compose stop agent
-AGENT="docker compose run --rm --no-deps agent skeleton-deployment-agent"
-$AGENT --config "$CONFIG" prune
-docker compose start agent
+# O container do agente que está rodando, achado pelo rótulo (também no Coolify, onde o arquivo
+# Compose do disco pode apontar para imagens antigas). Com vários projetos no servidor, acrescente
+# --filter label=com.docker.compose.project=<projeto> (no Coolify, o uuid do recurso).
+AGENT_CONTAINER=$(docker ps -q --filter label=com.docker.compose.service=agent)
+AGENT="docker exec -i $AGENT_CONTAINER python -m deployment_agent.entry --config /agent/private/agent.json"
+$AGENT journal
+$AGENT prune
 ```
 
 Um arquivo citado num comando (um `.skapp` para `upload`, por exemplo) precisa estar num caminho que o container `agent` enxergue, como um volume ou bind montado nele; pela tela, "Enviar pacote" dispensa isso.
@@ -973,7 +971,8 @@ Esses campos são adicionados ao JSON principal. O proxy encaminha **somente** `
 Com o daemon `serve` ativo, os demais comandos online usam sua API autenticada, dentro do container `agent` (`$AGENT` e `$CONFIG` como em [agente independente de deployment](#agente-independente-de-deployment)). Salve as respostas em diretório privado externo ao release; não edite um plano aprovado:
 
 ```sh
-AGENT="docker compose exec agent skeleton-deployment-agent"
+AGENT_CONTAINER=$(docker ps -q --filter label=com.docker.compose.service=agent)
+AGENT="docker exec -i $AGENT_CONTAINER python -m deployment_agent.entry"  # The agent the daemon runs (#990).
 CONFIG=/agent/private/agent.json
 $AGENT --config "$CONFIG" inventory
 # /import: um diretório montado só leitura no serviço agent, com o pacote a enviar.
@@ -1110,9 +1109,9 @@ curl --unix-socket /control/agent.sock \
 O agente informa a própria versão em `GET /inventory` (`agent.version`, `null` quando roda de um checkout de código, e `agent.self_update`, verdadeiro com `agent_root`), e o cartão "Agente de deployment" de "Atualizações da plataforma" a mostra. Como o agente valida e instala o core, a prévia de um `core_update` para uma linha acima da do agente é recusada com 409 `agent_update_required` (os `details` dizem a versão do agente e a linha exigida); diferença só de patch não bloqueia, e um agente de versão desconhecida não é travado.
 
 - **Pela tela.** Ao enviar (ou buscar) um pacote de release que traz um agente mais novo, a tela oferece "Atualizar agente" (POST com CSRF, `updates.operate` e autenticação recente; só o digest do pacote segue pelo socket, para `POST /agent/update` com `{"release", "actor_id"}`). O agente, sob o lock de deployment e sem operação pendente, revalida o pacote, exige que ele traga o agente (`release_without_agent`), que o publicador seja o do core instalado ou um de `agent_publishers` (403 `agent_publisher_not_allowed`), que a versão seja maior (`agent_already_current`, `agent_downgrade_forbidden`) e que haja alvo para o interpretador do próprio agente (`agent_target_unavailable`). Monta `versions/<nome>` sem rede (`pip install --no-index --only-binary=:all: --require-hashes` do lock do alvo mais o core e o agente, `pip check`) e roda `selfcheck` do agente novo com a mesma configuração; qualquer falha apaga o diretório parcial, mantém o agente atual e responde `agent_build_failed` (a saída do pip fica fora da resposta, da tela e do journal). Depois troca `current` atomicamente (`os.replace`), registra o evento em `agent-updates/` no armazenamento privado, responde `{"state": "restarting", "version"}` e sai com 75. **Continuação automática (#773):** quando o pedido parte de "Preparar atualização para X" (um passo do núcleo de linha acima da do agente) ou do botão do plano, a sessão guarda só identificadores (`platform.updates.agent_continuation`: o digest do pacote, a versão esperada, o passo do catálogo ou o digest do core e o início) e a tela vai para `/platform/updates/agent/wait/`. Essa página só lê o agente (`GET /inventory` e `GET /cluster`), se recarrega a cada 5 s e, com o agente (e, num cluster, todo nó vivo) na versão esperada, apaga a continuação e mostra o plano do núcleo: com um passo do catálogo, `POST /catalog/fetch` de novo, que reaproveita o pacote em `uploads/` e o revalida no agente novo. Passados 30 minutos, a continuação é apagada e a página diz o que fazer (rollback). Sem `self_update`, nada é pedido ao agente e a tela mostra "Atualize o agente primeiro" com as instruções do leiaute (`agent.manual_update`, que é sempre `{"layout": "container"}`: uma imagem nova do agente, #775).
-- **Pelo servidor.** Não há instalação do agente a partir de um arquivo: uma versão nova chega pela tela (no volume `agent_code`) ou por uma imagem nova. `agent-rollback [--root <diretório>]`, offline, aponta `current` de volta para a versão anterior no volume (recusa com `agent_rollback_unavailable` quando não há anterior pronta) e responde com o próximo passo, `docker compose up -d --force-recreate agent`. Downgrade só existe por esse comando.
+- **Pelo servidor.** Não há instalação do agente a partir de um arquivo: uma versão nova chega pela tela (no volume `agent_code`) ou por uma imagem nova. `agent-rollback` aponta `current` de volta para a versão anterior no volume (recusa com `agent_rollback_unavailable` quando não há anterior pronta); com o daemon de pé, o próprio agente reinicia na versão de antes (#1005). Com `--offline` (o daemon parado), o próximo passo é reiniciar o container do agente (`docker restart <container do agente>`). Downgrade só existe por esse comando.
 
-**Regra de compatibilidade de formato.** O agente da linha N precisa conseguir validar o pacote de release da linha N+1 para se atualizar a partir dele. Por isso, um formato novo de manifesto, de pacote ou de índice só pode ser **emitido** a partir da linha seguinte àquela em que os leitores passaram a aceitá-lo. Limite aceito: se o agente novo não subir por um erro que o `selfcheck` não pegou, o container fica reiniciando até o iniciador voltar ao agente da imagem (depois de 3 partidas sem sucesso, abaixo); a volta explícita é `agent-rollback` seguido de `docker compose up -d --force-recreate agent`.
+**Regra de compatibilidade de formato.** O agente da linha N precisa conseguir validar o pacote de release da linha N+1 para se atualizar a partir dele. Por isso, um formato novo de manifesto, de pacote ou de índice só pode ser **emitido** a partir da linha seguinte àquela em que os leitores passaram a aceitá-lo. Limite aceito: se o agente novo não subir por um erro que o `selfcheck` não pegou, o container fica reiniciando até o iniciador voltar ao agente da imagem (depois de 3 partidas sem sucesso, abaixo); a volta explícita é `agent-rollback`, que reinicia o agente na versão anterior.
 
 #### Atualizar o agente nos containers (#772)
 
@@ -1129,18 +1128,18 @@ Cada partida do agente do volume conta em `/agent/code/boot.json`; quando o sock
 
 O volume guarda o código do processo que tem a credencial owner: só o serviço `agent` o monta, nunca `web`, `worker` ou `scheduler`.
 
-**Comandos do agente nos containers (#990).** Rode-os pelo mesmo iniciador, com os argumentos depois dele: `python -m deployment_agent.entry <argumentos>` executa `python -m deployment_agent <argumentos>` do agente que o daemon escolheria (o do volume, ou o da imagem quando ele não serve ou já falhou 3 partidas), e não conta como partida em `boot.json`. Chamar `skeleton-deployment-agent` direto roda sempre o agente da imagem, que depois de uma auto-atualização é uma versão antiga. Os comandos online rodam no container do serviço; os offline (`recover`, `prune`, `agent-rollback`), com o daemon parado, num container avulso com os mesmos volumes:
+**Comandos do agente nos containers (#990).** Rode-os pelo mesmo iniciador, com os argumentos depois dele: `python -m deployment_agent.entry <argumentos>` executa `python -m deployment_agent <argumentos>` do agente que o daemon escolheria (o do volume, ou o da imagem quando ele não serve ou já falhou 3 partidas), e não conta como partida em `boot.json`. Chamar `skeleton-deployment-agent` direto roda sempre o agente da imagem, que depois de uma auto-atualização é uma versão antiga. Todos os comandos, inclusive `recover`, `prune`, `journal` e `agent-rollback` (#1005), rodam no container do agente que já está de pé, achado pelo rótulo, sem arquivo Compose:
 
 ```sh
-CONFIG=/agent/private/agent.json
-docker compose exec agent python -m deployment_agent.entry --config "$CONFIG" inventory
-docker compose stop agent
-docker compose run --rm --no-deps agent python -m deployment_agent.entry --config "$CONFIG" journal
-docker compose run --rm --no-deps agent python -m deployment_agent.entry --config "$CONFIG" recover "$OPERATION_UUID" restore
-docker compose start agent
+# O container do agente que está rodando (no Coolify também: o rótulo vem do Compose que ele gerou).
+AGENT_CONTAINER=$(docker ps -q --filter label=com.docker.compose.service=agent)
+AGENT="docker exec -i $AGENT_CONTAINER python -m deployment_agent.entry --config /agent/private/agent.json"
+$AGENT inventory
+$AGENT journal
+$AGENT recover "$OPERATION_UUID" restore
 ```
 
-No Coolify, o arquivo Compose gerado fica no servidor, em `/data/coolify/applications/<uuid>/` (legível só pelo root); passe-o com `-f` e o diretório com `--project-directory`, com o `<uuid>` do recurso como nome do projeto (`-p`).
+Só quando o daemon não sobe de jeito nenhum (o container reinicia sem parar), rode o comando com `--offline` num container avulso com os volumes e a rede do agente, a partir da imagem do próprio container, nunca de um arquivo Compose que pode apontar para imagens antigas: `docker run --rm --volumes-from "$AGENT_CONTAINER" --network "$(docker inspect -f '{{range $name, $value := .NetworkSettings.Networks}}{{$name}}{{end}}' "$AGENT_CONTAINER")" "$(docker inspect -f '{{.Image}}' "$AGENT_CONTAINER")" python -m deployment_agent.entry --config /agent/private/agent.json recover --offline "$OPERATION_UUID" restore`. Com o daemon de pé, um comando `--offline` recusa com `agent_running` (#1002).
 
 ### Agente em vários nós (#678)
 
@@ -1230,18 +1229,15 @@ Antes da primeira migration, o journal registra `backup` apontando para `agent-s
 
 #### Retenção e limpeza
 
-O agente nunca apaga nada sozinho: a limpeza é uma decisão do operador, offline, com o daemon parado ou ocioso (#245):
+O agente nunca apaga nada sozinho: a limpeza é uma decisão do operador (#245), pelo daemon de pé e ocioso (#1005):
 
 ```sh
-docker compose stop agent
-AGENT="docker compose run --rm --no-deps agent skeleton-deployment-agent"
-$AGENT --config /agent/private/agent.json prune                       # só lista
-$AGENT --config /agent/private/agent.json prune --plan-days 7 --apply # remove
-$AGENT --config /agent/private/agent.json prune --backup-days 30 --apply
-docker compose start agent
+$AGENT prune                       # só lista
+$AGENT prune --plan-days 7 --apply # remove
+$AGENT prune --backup-days 30 --apply
 ```
 
-Sem `--apply`, nada muda. O comando é recusado com marcador de manutenção ou com operação `queued`, `running` ou `interrupted`, e nunca está na API de controle. Candidatos: prévias não submetidas mais velhas que `--plan-days` (plano e release), e releases de operações `succeeded`, `restored` ou `cancelled` que não são a mais recente. Backups e logs de operação (`backups/<operação>`, `logs/<operação>`) só saem com `--backup-days`, e só de operações concluídas. Ficam sempre: o release ativo, o `release` e o `previous_release` da última operação `succeeded`, o `release`, o `previous_release` e o backup de toda operação `failed` que `recover` ainda aceitaria (uma operação superada por um deployment posterior deixa de proteger), o `project_root`, o journal (`operations/`) e os artefatos `uploads/`. Um release cujo caminho está fora de `releases_root` não é apagado e aparece em `skipped`.
+Sem `--apply`, nada muda. O comando é recusado com marcador de manutenção ou com operação `queued`, `running` ou `interrupted`. Candidatos: prévias não submetidas mais velhas que `--plan-days` (plano e release), e releases de operações `succeeded`, `restored` ou `cancelled` que não são a mais recente. Backups e logs de operação (`backups/<operação>`, `logs/<operação>`) só saem com `--backup-days`, e só de operações concluídas. Ficam sempre: o release ativo, o `release` e o `previous_release` da última operação `succeeded`, o `release`, o `previous_release` e o backup de toda operação `failed` que `recover` ainda aceitaria (uma operação superada por um deployment posterior deixa de proteger), o `project_root`, o journal (`operations/`) e os artefatos `uploads/`. Um release cujo caminho está fora de `releases_root` não é apagado e aparece em `skipped`.
 
 #### Rollback automático (#999)
 
@@ -1272,22 +1268,27 @@ O plano diz o modo em `migration_mode`, e a tela "O que muda" mostra a mesma inf
 
 No modo `one_by_one`, o `migrate` segue como sempre, uma transação por migration, e uma falha deixa o banco pela metade até o rollback restaurar o backup.
 
-Falha/crash sob manutenção mantém o marker; ao reiniciar `serve`, queued/running/commit interrompidos tornam-se `interrupted`. **Não remova o marker à mão para esconder divergência.** Pare o daemon (com ele de pé, `recover` recusa com `agent_running`, #1002), consulte `journal`, escolha a operação e execute num container avulso do serviço `agent`, pelo iniciador ([comandos do agente nos containers](#atualizar-o-agente-nos-containers-772)):
+Falha/crash sob manutenção mantém o marker; ao reiniciar `serve`, queued/running/commit interrompidos tornam-se `interrupted` e o rollback automático tenta de novo. **Não remova o marker à mão para esconder divergência.**
+
+#### Roteiro de recuperação (#1008)
+
+Comece sempre pelo journal, no container do agente que está rodando (`$AGENT` como em [comandos do agente nos containers](#atualizar-o-agente-nos-containers-772)); a tela de atualizações mostra o mesmo, e a página da operação com falha oferece **Recuperar** ([guia de atualizações](updates.md#solução-de-problemas)):
 
 ```sh
-docker compose stop agent
-AGENT="docker compose run --rm --no-deps agent skeleton-deployment-agent"
-CONFIG=/agent/private/agent.json
-$AGENT --config "$CONFIG" journal
-# Antes de qualquer migration: abort verifica/reinicia o release anterior.
-$AGENT --config "$CONFIG" recover "$OPERATION_UUID" abort
-# Depois de migrations: restore repõe DB + recursos + release anterior.
-$AGENT --config "$CONFIG" recover "$OPERATION_UUID" restore
-# Alternativa revisada pelo operador: reaplica somente migrations restantes
-# do plano aprovado, checks runtime, cutover e confirmação de workers.
-$AGENT --config "$CONFIG" recover "$OPERATION_UUID" complete
-docker compose start agent
+$AGENT journal
+$AGENT operation "$OPERATION_UUID"
 ```
+
+1. **Rollback automático concluído** (`cancelled`/`aborted` ou `restored`/`restored`, com `rollback` e o `error` da falha): nada a fazer na instalação, que serve a versão anterior. Corrija a causa pelo `error` e pelo log da operação e atualize de novo. A plataforma recebe o alerta "Uma operação de atualização não terminou".
+2. **Rollback automático que falhou** (`failed`/`auto_rollback_failed`, com `rollback_error`): a manutenção continua. Leia o log da etapa, corrija o que impediu a volta e repita o mesmo caminho, a partir do mesmo backup:
+
+   ```sh
+   $AGENT recover "$OPERATION_UUID" restore   # migrations já tinham começado
+   $AGENT recover "$OPERATION_UUID" abort     # nenhuma migration rodou (ou a transação única foi desfeita)
+   ```
+3. **Falha depois de o tráfego voltar** (`traffic_released: true`, sem rollback automático): pode haver escritas novas. Ou conclua a atualização depois de corrigir a causa (`recover ... complete`, que reaplica só o que falta do plano aprovado, os checks, o cutover e a confirmação dos workers), ou volte ao backup aceitando perder o que foi gravado depois (`recover ... restore --acknowledge-new-writes`). Com backup externo (#683), restaure o PITR antes e use `recover ... abort --external-restored`.
+4. **Nó fora do pool** (operação `succeeded` com `out_of_pool`, alerta "Atualização concluída; nós fora do pool"): nada a fazer na operação; o nó tenta se atualizar sozinho a cada minuto e volta ao pool quando consegue. A página **Nós** mostra o motivo (`out_of_pool`). Corrija o que impede o nó (disco, imagem, rede); um nó desativado de vez sai com `cluster forget <nó>` no primário.
+5. **O daemon não sobe** (o container `agent` reinicia sem parar): veja o log do serviço. `agent.start_refused` diz que outro processo do agente opera o nó (um container avulso esquecido, #1002); `agent.entry_fallback`, que a versão do volume não subiu e o agente da imagem assumiu (aparece também na tela). Só nesse caso use o caminho `--offline` acima.
 
 São alternativas, não três comandos em sequência. `abort` é recusado depois do início de migrations; `restore` exige backup íntegro. Restore PostgreSQL **esvazia o schema `skeleton`** (remove todos os objetos dele, com CASCADE), depois restaura o dump, reinstala a infraestrutura congelada e valida com runtime antes de abrir tráfego: isso também elimina objetos criados pela tentativa que não existiam no backup. Projetos com dados em outros schemas precisam de procedimento offline revisado e ensaiado; não presumir restauração exata fora do schema suportado. Restore de recursos substitui a árvore inteira, preservando a árvore deslocada como evidência.
 

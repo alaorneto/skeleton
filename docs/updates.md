@@ -79,7 +79,8 @@ O agente valida a assinatura do índice e de cada pacote contra as chaves que o 
 Pelo shell do servidor, dentro do container `agent` ([comandos do agente](deployment.md#agente-independente-de-deployment)), o mesmo procedimento equivale a:
 
 ```sh
-AGENT="docker compose exec agent skeleton-deployment-agent"
+AGENT_CONTAINER=$(docker ps -q --filter label=com.docker.compose.service=agent)
+AGENT="docker exec -i $AGENT_CONTAINER python -m deployment_agent.entry"  # The agent the daemon runs (#990).
 CONFIG=/agent/private/agent.json
 # /import: um diretório montado só leitura no serviço agent, com o pacote a enviar.
 $AGENT --config "$CONFIG" upload /import/skeleton-0.6.1.release.skapp
@@ -142,18 +143,18 @@ Quando `agent_root` está configurado, o agente se auto-atualiza a partir do pac
 
 O botão "Atualizar agente" em um plano de pacote enviado manualmente segue o mesmo fluxo e desembarca no plano do núcleo contido no pacote. A confirmação final do plano continua nas mãos do operador.
 
-Se o novo agente não responder na versão esperada em até 30 minutos, a espera é encerrada com orientações de recuperação: em containers, o iniciador volta automaticamente ao agente da imagem após 3 partidas sem sucesso (verifique o log do serviço `agent`); para voltar à versão anterior do volume, execute `agent-rollback` e `docker compose up -d --force-recreate agent`. Caso o agente recuse a atualização (por exemplo, `agent_build_failed`), o erro é exibido em "Atualize o agente primeiro" sem deixar estado preso na sessão.
+Se o novo agente não responder na versão esperada em até 30 minutos, a espera é encerrada com orientações de recuperação: em containers, o iniciador volta automaticamente ao agente da imagem após 3 partidas sem sucesso (verifique o log do serviço `agent`); para voltar à versão anterior do volume, execute `agent-rollback`, que reinicia o agente na versão de antes. Caso o agente recuse a atualização (por exemplo, `agent_build_failed`), o erro é exibido em "Atualize o agente primeiro" sem deixar estado preso na sessão.
 
 **Sem `agent_root`.** O agente expõe `agent.manual_update` no inventário (sempre `{"layout": "container"}`), e as telas ("Atualize o agente primeiro", plano e "Atualizações da plataforma") mostram a mesma instrução: atualize a imagem do agente e recrie o serviço (`docker compose pull agent && docker compose up -d agent`; no Coolify, use Redeploy). A partir da imagem que utiliza o volume `agent_code`, o agente passa a se auto-atualizar ([atualizar o agente nos containers](deployment.md#atualizar-o-agente-nos-containers-772)). Instalações fora dos containers não são mais suportadas (#932).
 
-Para reverter manualmente à versão anterior do volume `agent_code`, com o serviço parado:
+Para reverter à versão anterior do volume `agent_code`, no container do agente que está rodando (achado pelo rótulo, sem arquivo Compose):
 
 ```sh
-docker compose stop agent
-docker compose run --rm --no-deps agent skeleton-deployment-agent \
-  --config /agent/private/agent.json agent-rollback    # volta à versão anterior
-docker compose up -d --force-recreate agent
+AGENT_CONTAINER=$(docker ps -q --filter label=com.docker.compose.service=agent)
+docker exec -i "$AGENT_CONTAINER" python -m deployment_agent.entry --config /agent/private/agent.json agent-rollback
 ```
+
+O agente troca a versão e reinicia nela sozinho (#1005).
 
 **Em um cluster**, clicar em "Atualizar agente" em qualquer nó encaminha o pedido ao primário, que valida o pacote, grava a versão-alvo para todo o cluster e responde que a atualização entrou em rolagem. Cada outro nó com `agent_root` baixa o pacote do primário, revalida assinatura e publicador, monta o novo ambiente e reinicia; o primário se atualiza por último, após os demais nós vivos informarem a nova versão (ou após 15 minutos). Com o volume `agent_code`, cada nó acompanha automaticamente; sem esse volume, o agente vem da imagem e precisa ser atualizado com uma imagem nova e `docker compose up -d`. A coluna **Agente** do painel de nós mostra a versão de cada nó e exibe um aviso quando há divergência — enquanto os nós vivos estiverem em versões diferentes, nenhuma atualização é iniciada (`agent_versions_differ`).
 
@@ -243,7 +244,7 @@ Antes de adotar o primeiro pacote de release, mova as dependências específicas
 
 **"O plano mudou ou a instalação mudou desde a prévia" ao aprovar:** a revisão do plano ou a geração da instalação mudou. Recarregue a página do plano e, se tiver vencido, prepare uma nova atualização.
 
-**Agente não sobe após auto-atualização:** depois de 3 partidas sem sucesso, o iniciador volta sozinho ao agente da imagem; para voltar à versão anterior do volume, execute `agent-rollback` e `docker compose up -d --force-recreate agent`, e investigue o log do serviço (`docker compose logs agent`).
+**Agente não sobe após auto-atualização:** depois de 3 partidas sem sucesso, o iniciador volta sozinho ao agente da imagem; para voltar à versão anterior do volume, execute `agent-rollback` (que reinicia o agente na versão de antes) e investigue o log do serviço (`docker logs <container do agente>`).
 
 ## Clientes nativos (#606)
 
@@ -322,8 +323,8 @@ Em um servidor de teste Linux com Docker Compose (`compose.yaml` e o servidor de
 6. Tente enviar diretamente o pacote da segunda linha e confirme a recusa por salto de versão.
 7. Com um pacote contendo um agente de linha mais nova, confira o aviso no cartão do núcleo em "Atualizações da plataforma" e clique em "Preparar atualização para X": a tela de espera deve recarregar enquanto apenas o agente reinicia (com o site no ar) e desembocar no plano do núcleo; confira a nova versão no cartão do agente. Com `SKELETON_AGENT_CODE=none`, confirme que "Atualize o agente primeiro" pede uma imagem nova do agente.
 8. Conclua os dois passos e verifique que a tela da operação oferece o passo seguinte e que a faixa de aviso desaparece no final. Com três releases em linhas consecutivas, selecione a linha intermediária em "Atualizar até a versão", conclua os passos até ela e confirme que nenhum passo adicional do núcleo é sugerido ao alcançá-la.
-9. Execute `agent-rollback` com o serviço parado, recrie o agente (`docker compose up -d --force-recreate agent`) e confirme o retorno à versão anterior.
+9. Execute `agent-rollback` no container do agente em execução e confirme que ele reinicia na versão anterior.
 10. No sandbox (`compose.sandbox.yaml`, [sandbox no Coolify](deployment.md#sandbox-no-coolify-369)) recriado do zero, confirme que a primeira partida instalou o release publicado mais recente, que "Atualizações da plataforma" exibe agente, core e fonte oficial, que agenda, livro contábil e app de exemplo estão instaladas e que a cobrança sobe sem `skeleton.E037`. Após publicar um novo release, escolha-o como alvo e conclua os passos.
-11. No sandbox, atualize o agente pela tela e confirme que o container reinicia automaticamente na nova versão e a preserva após `docker compose up -d --force-recreate agent`; com `SKELETON_AGENT_USE_IMAGE=1`, confirme que o agente da imagem é usado; remova o virtualenv da versão no volume e confirme que, após 3 partidas, o container recorre ao agente da imagem registrando `agent.entry_fallback` no log.
+11. No sandbox, atualize o agente pela tela e confirme que o container reinicia automaticamente na nova versão e a preserva depois de reiniciar o container do agente; com `SKELETON_AGENT_USE_IMAGE=1`, confirme que o agente da imagem é usado; remova o virtualenv da versão no volume e confirme que, após 3 partidas, o container recorre ao agente da imagem registrando `agent.entry_fallback` no log.
 12. Em "Atualizações de aplicativos", instale uma app publicada, retire seu código e reinstale-a; confira em 390 px e em largura de desktop que nenhuma tela apresenta rolagem horizontal.
 13. Verifique nos logs do agente e do web que nenhum token, chave ou URL assinada de download foi registrado.
