@@ -149,7 +149,7 @@ uv pip compile --python-version 3.14 --python-platform x86_64-manylinux_2_28 --g
 
 Ao alterar dependências em `requirements.in`, `requirements-dev.in`, `requirements/ci-tools.in` ou `pyproject.toml`, regenere os locks no mesmo commit. Para atualizar apenas um pacote sem mexer nos demais, adicione `--upgrade-package <pacote>`. Em PRs abertos pelo Dependabot, o workflow `dependabot-locks` regenera os locks automaticamente no branch do PR após a configuração do GitHub App ([testes](docs/testing.md#locks-dos-prs-do-dependabot)); revise o diff antes do merge.
 
-O runtime fixa Django 6.1.3, django-allauth 65.21.1, DRF 3.18.3, django-environ 0.14.0 e WhiteNoise 6.12.0. Protocolos de autenticação, MFA e criptografia reutilizam bibliotecas consolidadas em vez de implementações próprias.
+O runtime fixa Django 6.1.3, django-allauth 65.22.0, DRF 3.18.3, django-environ 0.14.0 e WhiteNoise 6.12.0. Protocolos de autenticação, MFA e criptografia reutilizam bibliotecas consolidadas em vez de implementações próprias.
 
 ## Configuração
 

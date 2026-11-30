@@ -109,7 +109,6 @@ def authorize(request: HttpRequest) -> HttpResponse:
 @require_POST
 def token(request: HttpRequest) -> HttpResponse:
     from allauth.idp.oidc import views as idp
-    from allauth.idp.oidc.internal.oauthlib import authorization_codes
     from allauth.idp.oidc.models import Token
 
     _enabled()
@@ -138,8 +137,9 @@ def token(request: HttpRequest) -> HttpResponse:
         elif grant_type == "authorization_code" and code:
             valid, expected_auth_version = clients.code_auth_version_state(code)
             if not valid:
-                authorization_codes.invalidate(client_id, code)
-                clients.clear_code_auth_version(code)
+                # django-allauth keeps the code as a token row and the 400 rolls the request back, so
+                # the code outlives this refusal: its auth-version record (which outlives the code)
+                # is what refuses every retry, so it is kept (#1065).
                 logger.info("oidc_grant_invalidated", extra={"event": "oidc_grant_invalidated"})
                 return _oauth_error("invalid_grant", "Sessão do dispositivo encerrada.")
         response = idp.token(request)
@@ -152,8 +152,9 @@ def token(request: HttpRequest) -> HttpResponse:
                 expected_auth_version=expected_auth_version,
             )
             if not stamped:
+                # The rollback also undoes allauth's claim of the code: its auth-version record is
+                # kept, so a retry with the same code is refused above (#1065).
                 transaction.set_rollback(True)
-                clients.clear_code_auth_version(code)
                 logger.info("oidc_grant_invalidated", extra={"event": "oidc_grant_invalidated"})
                 return _oauth_error("invalid_grant", "Sessão do dispositivo encerrada.")
             if code:

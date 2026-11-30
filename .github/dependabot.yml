@@ -40,6 +40,11 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # O claude-code-action só aparece em semver-analysis.yml, cópia gerada do template do skill
+    # dev-workflow (tests/unit/test_workflow_files.py): a versão nova chega com o skill, por
+    # `bootstrap.py update`, nunca por um bump isolado aqui (#1065).
+    ignore:
+      - dependency-name: anthropics/claude-code-action
   # Também monitorados (#309): o CSS/JS do frontend (o flowbite.min.js vai no wheel), as imagens
   # do Compose e a distribuição do agente.
   - package-ecosystem: npm
@@ -50,6 +55,12 @@ updates:
     directory: /deploy/coolify
     schedule:
       interval: weekly
+    # Uma versão major do PostgreSQL não abre o volume da anterior (exige pg_upgrade e, da 18 em
+    # diante, outro caminho de dados): é decisão de suporte com roteiro de migração, não bump
+    # automático. Só os patches da linha atual chegam por aqui (#1065).
+    ignore:
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: docker-compose
     directory: /
     schedule:

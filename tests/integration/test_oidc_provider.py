@@ -8,6 +8,7 @@ from django.core.management import CommandError, call_command
 from django.test import Client
 from django.urls import reverse
 
+from skeleton.accounts.idp import clients as idp_clients
 from skeleton.tenancy.context import request_context, system_context
 from tests import oidc_support as oidc
 from tests import support
@@ -284,6 +285,32 @@ def test_authorization_code_is_rejected_after_auth_version_change(provider):
     exchanged = oidc.exchange(code, verifier)
     assert exchanged.status_code == 400
     assert exchanged.json()["error"] == "invalid_grant"
+    # django-allauth keeps codes as token rows and the refusal rolls back: the code is still there,
+    # and the kept auth-version record refuses every retry (#1065).
+    assert idp_clients.lookup(code, types=("ac",), client_id=oidc.CLIENT_ID) is not None
+    assert oidc.exchange(code, verifier).json()["error"] == "invalid_grant"
+
+
+def test_code_refused_by_the_stamp_race_stays_refused_on_retry(provider, monkeypatch):
+    """The rollback of a lost stamp race also undoes allauth's claim of the code (#1065).
+
+    The auth-version record of the code survives that rollback, so a retry after the change of
+    ``auth_version`` is refused instead of exchanging a code issued before it.
+    """
+    from skeleton.accounts.services import revoke_sessions
+
+    session = session_of(provider.alice)
+    verifier, challenge = oidc.pkce()
+    code = oidc.code_from(session.get(reverse("oidc-authorize"), oidc.authorize_params(challenge)))
+    assert code is not None
+    with monkeypatch.context() as patched:
+        patched.setattr(idp_clients, "stamp_issued", lambda **kwargs: False)
+        assert oidc.exchange(code, verifier).json()["error"] == "invalid_grant"
+    with system_context(reason="test:code-auth-version"):
+        revoke_sessions(provider.alice)
+    retried = oidc.exchange(code, verifier)
+    assert retried.status_code == 400
+    assert retried.json()["error"] == "invalid_grant"
 
 
 def test_touch_writes_at_most_once_per_window_without_cache(provider, monkeypatch):

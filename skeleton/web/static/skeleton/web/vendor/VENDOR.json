@@ -13,7 +13,7 @@
       "source": "npm:@fontsource-variable/ibm-plex-sans"
     },
     "@codemirror/commands": {
-      "version": "6.11.1",
+      "version": "6.11.2",
       "license": "MIT",
       "source": "npm:@codemirror/commands",
       "bundled_in": "markdown_editor.js"
@@ -37,7 +37,7 @@
       "bundled_in": "markdown_editor.js"
     },
     "@codemirror/view": {
-      "version": "6.43.15",
+      "version": "6.44.0",
       "license": "MIT",
       "source": "npm:@codemirror/view",
       "bundled_in": "markdown_editor.js"
@@ -55,7 +55,7 @@
       "bundled_in": "markdown_editor.js"
     },
     "@lezer/markdown": {
-      "version": "1.8.1",
+      "version": "1.8.2",
       "license": "MIT",
       "source": "npm:@lezer/markdown",
       "bundled_in": "markdown_editor.js"
@@ -196,10 +196,10 @@
   "files": {
     "vendor/flowbite-4.0.2/flowbite.min.js": "93127c1aa8ddcfaeaa484ed44d60b87dac0c31926ffac47fb86684f3bb14d90d",
     "vendor/flowbite-4.0.2/LICENSE.md": "2ef12ba4b6b1172b8139d382e8b285e1ae034350151a71cb43fe55ca63199e6e",
-    "markdown_editor.js": "8c697ab9704fb82d41c96eedf378999f23dd647016713feb50611f361f3f0010",
-    "markdown_editor-source-mode-KFU5DVH3.js": "1604229e60af03a723d96061defca3dde1c40c23bd4922359bd1aea7375dea87",
+    "markdown_editor.js": "cdae16ca72633ec81002ac3327d5eb6d832a180bbda5a56ab4e14af97033ae61",
+    "markdown_editor-source-mode-SHPGZSUB.js": "0291bb800e42feb396d62747d12bcf57321ff7f7b5f750a67fb3857a924e11b0",
     "markdown_editor-chunk-6RTOGJD4.js": "fe2fcefd95ed594da4687cae6d61f2b02363250da50dad3dcb2276a13d1aaa59",
-    "markdown_editor.LICENSES.txt": "de2adcc1c1f603fc9a77cccb1e9a56a11505b7406499b0774118eaf15735d80c",
+    "markdown_editor.LICENSES.txt": "5b04e2c1ab00f21d3e7d27b61f2b9305434967ec86ce48c4f5380d7d12b3b3b1",
     "vendor/ibm-plex-sans-5.3.0/ibm-plex-sans-latin-wght-normal.woff2": "e2291e842cf5af167122a22881a740c7f2dda7716f1e8cd76680264f4a859470",
     "vendor/ibm-plex-sans-5.3.0/ibm-plex-sans-latin-ext-wght-normal.woff2": "d160e20920ae4d6556518d352d3af27a74e9b0de3d8fe17b1c1044fc75aa2f81",
     "vendor/ibm-plex-sans-5.3.0/ibm-plex-sans-latin-wght-italic.woff2": "4363757d2695c7633f98472855849f7c30528eba869d7968ee35b58c87cf14c1",
