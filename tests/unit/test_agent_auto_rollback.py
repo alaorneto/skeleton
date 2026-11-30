@@ -313,3 +313,40 @@ def test_execute_runs_migrate_atomic_and_goes_back_without_a_restore(approved_de
     assert ["migrate_atomic", "--noinput", "--lock-timeout", "60"] in calls
     assert ["migrate", "--noinput"] not in calls
     assert service.backend.restore.calls == []
+
+
+@pytest.mark.parametrize("deciding", ["no_rollback", "raises"])
+def test_the_failure_is_final_only_once_no_rollback_will_follow(approved_deployment, tmp_path, monkeypatch, deciding):  # noqa: F811
+    """A client polling the journal never reads, as the end, a failure the rollback will undo.
+
+    The decision may take seconds (a probe of the database): the operation stays "running" at the
+    stage "failed" until it is made, and turns "failed" when no rollback starts or deciding raised.
+    """
+    service, values, _ = approved_deployment
+    service.backend.backup = lambda *args: backup_file(tmp_path)
+
+    def manage(release, arguments, profile, **kwargs):
+        if arguments[0] == "migrate":
+            raise AgentError("migration_failed", 409)
+
+    service.backend.manage = manage
+    seen = []
+
+    def decide(operation, record):
+        stored = service.store.get("operations", operation["id"])
+        seen.append((stored["state"], stored["stage"], stored["error"]))
+        if deciding == "raises":
+            raise AgentError("coordination_unavailable", 503)
+        return False
+
+    monkeypatch.setattr(service, "rollback_automatically", decide)
+    service.submit(**values)
+    if deciding == "raises":
+        with pytest.raises(AgentError):
+            service.execute(values["operation_id"])
+    else:
+        service.execute(values["operation_id"])
+    assert seen == [("running", "failed", "migration_failed")]
+    row = service.store.get("operations", values["operation_id"])
+    assert (row["state"], row["stage"], row["error"]) == ("failed", "failed", "migration_failed")
+    assert [event["stage"] for event in row["events"]].count("failed") == 1

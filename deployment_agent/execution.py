@@ -127,12 +127,20 @@ def execute(service: "DeploymentService", operation_id: str) -> None:
                 if not isinstance(error, AgentError):
                     log_internal_error(error)  # Class and stack only, never the message (#244).
                 code = error.code if isinstance(error, AgentError) else type(error).__name__
-                service.stage(operation, "failed", state="failed", error=code, log=getattr(error, "log", None))
-                rollout.release_followers(service, operation)  # Nothing stopped: the followers carry on (#1001).
-                if record is not None:
-                    # Before traffic returns, the agent goes back by itself: the previous release
-                    # as it was, or the backup restored first once migrations started (#999).
-                    service.rollback_automatically(operation, record)
+                # Still "running" while the agent decides how to go back: deciding may take seconds
+                # (a probe of the database), and a client polling the journal must never read, as
+                # the end, a failure the automatic rollback is about to undo. A crash meanwhile
+                # leaves the operation "interrupted", which the daemon's start rolls back (#999).
+                service.stage(operation, "failed", state="running", error=code, log=getattr(error, "log", None))
+                try:
+                    rollout.release_followers(service, operation)  # Nothing stopped: the followers carry on (#1001).
+                    if record is not None:
+                        # Before traffic returns, the agent goes back by itself: the previous release
+                        # as it was, or the backup restored first once migrations started (#999).
+                        service.rollback_automatically(operation, record)
+                finally:
+                    if operation["state"] == "running":  # No rollback was started, or it raised.
+                        service.settle(operation, state="failed")
 
 
 def finish(service: "DeploymentService", operation: JSON, record: JSON) -> None:
