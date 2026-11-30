@@ -56,3 +56,39 @@ def _line(code: str, amount: int, *, kind: str = "charge") -> LineDraft:
 )
 def test_compute_voucher_discounts_table(lines, specs, expected):
     assert compute_voucher_discounts(lines, specs) == expected
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        (
+            {"kind": "percent", "value": 1250, "duration": "forever"},
+            ("12,5%", None, "Indeterminado", "12,5% por tempo indeterminado"),
+        ),
+        (
+            {"kind": "percent", "value": 2000, "duration": "once"},
+            ("20%", 1, "1 mês", "20% por 1 mês"),
+        ),
+        (
+            {"kind": "free_cycles", "value": 0, "duration": "repeating", "duration_cycles": 2},
+            ("Grátis", 2, "2 meses", "Grátis por 2 meses"),
+        ),
+        (
+            {"kind": "trial_extension", "value": 10, "duration": "once"},
+            ("10 dias", 0, "", "10 dias a mais de avaliação"),
+        ),
+    ],
+)
+def test_describe_speaks_of_months(fields, expected):
+    """#1038: every invoice is a monthly renewal, so the pages say months or indefinitely."""
+    from skeleton.billing.models import Voucher
+    from skeleton.billing.vouchers import describe
+
+    terms = describe(Voucher(code="LANCAMENTO20", **fields))
+    assert (terms.discount, terms.months, terms.duration, terms.summary) == expected
+    assert (terms.restricted_organization_id, terms.organization_name, terms.uses, terms.last_day) == (
+        None,
+        "",
+        "0",
+        None,
+    )

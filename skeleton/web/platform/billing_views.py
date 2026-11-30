@@ -10,7 +10,6 @@ administrator, and every action on an account takes a reason.
 
 from __future__ import annotations
 
-from decimal import Decimal
 from uuid import UUID
 
 from django.conf import settings
@@ -20,12 +19,11 @@ from django.db import transaction
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
-from django.utils.translation import gettext, ngettext
+from django.utils.translation import gettext
 from django.views.decorators.http import require_POST, require_safe
 
 from skeleton.accounts.reauthentication import recent_authentication_required
 from skeleton.billing import platform as operations
-from skeleton.common import money
 from skeleton.common.exceptions import ConcurrentUpdate
 from skeleton.web.confirm import PLATFORM_TEMPLATE, Confirmation, confirmation_page, confirmation_step
 from skeleton.web.forms import validation_messages
@@ -51,30 +49,29 @@ def _webhook_url(request, account):
     return f"{origin}{path}" if origin else request.build_absolute_uri(path)
 
 
-def _products():
-    from skeleton.billing.models import Product
+def _voucher_choices():
+    """What a voucher form offers (#1038): the packages with a billing product and the active organizations.
 
-    return list(Product.objects.order_by("kind", "code"))
+    ``applies_to`` holds product codes, which are the package codes (#1034).
+    """
+    from skeleton.system.models import AppBundle
+    from skeleton.tenancy.models import Organization
 
-
-def _voucher_value(voucher):
-    """The discount of a voucher as a person reads it: ``25 %``, ``10,00 BRL``, ``30 dias``."""
-    if voucher.kind == "percent":
-        text = f"{Decimal(voucher.value) / 100:f}"
-        return (text.rstrip("0").rstrip(".") if "." in text else text).replace(".", ",") + " %"
-    if voucher.kind == "fixed":
-        return f"{money.format_localized(voucher.value, voucher.currency)} {voucher.currency}"
-    if voucher.kind == "trial_extension":
-        return ngettext("%(days)d dia", "%(days)d dias", voucher.value) % {"days": voucher.value}
-    return "—"
+    packages = list(
+        AppBundle.objects.filter(billing_products__isnull=False, billing_products__deleted_at__isnull=True)
+        .distinct()
+        .order_by("kind", "position", "label", "code")
+    )
+    organizations = list(Organization.objects.filter(is_active=True).order_by("name", "slug"))
+    return {"packages": packages, "organizations": organizations}
 
 
 def _catalog_page(request, *, status=200, error=None, forms=None, open_panel=""):
     """The catalog; ``forms`` replaces the blank form of the panel that came back with errors."""
     from skeleton.billing.models import ProviderAccount, Voucher
     from skeleton.billing.providers.base import all_providers
+    from skeleton.billing.vouchers import describe
 
-    products = _products()
     forms = forms or {}
     accounts = list(ProviderAccount.objects.order_by("provider", "label"))
     account_forms = forms.get("accounts", {})
@@ -84,7 +81,8 @@ def _catalog_page(request, *, status=200, error=None, forms=None, open_panel="")
         {
             "platform_section": "billing",
             "vouchers": [
-                (voucher, _voucher_value(voucher)) for voucher in Voucher.objects.order_by("-created_at")[:100]
+                (voucher, describe(voucher))
+                for voucher in Voucher.objects.select_related("restricted_organization").order_by("-created_at")[:100]
             ],
             "accounts": [
                 (
@@ -96,7 +94,7 @@ def _catalog_page(request, *, status=200, error=None, forms=None, open_panel="")
             ],
             "error": error,
             "open_panel": open_panel,
-            "voucher_form": forms.get("voucher") or VoucherForm(products=products),
+            "voucher_form": forms.get("voucher") or VoucherForm(**_voucher_choices()),
             "provider_form": forms.get("provider") or ProviderAccountForm(providers=all_providers()),
         },
         status=status,
@@ -140,7 +138,7 @@ def _save(request, form, panel, action, *, field_map=None, key=None):
 @platform_page(capability=CAPABILITY, writes=True)
 @require_POST
 def billing_voucher(request):
-    form = VoucherForm(request.POST, products=_products())
+    form = VoucherForm(request.POST, **_voucher_choices())
 
     def create(form):
         operations.create_voucher(request.user, **form.terms())

@@ -57,7 +57,8 @@
 
 <section aria-labelledby="voucher-heading" class="mb-8">
   <h2 id="voucher-heading" class="section-heading">{% translate "Voucher" %}</h2>
-  <form method="post" class="toolbar" action="{% url 'billing-action' organization_id 'voucher' %}">{% csrf_token %}<label class="sr-only" for="voucher-code">{% translate "Código do voucher" %}</label><input id="voucher-code" type="text" name="code" maxlength="40" required autocomplete="off"><button type="submit" class="btn btn-secondary btn-sm">{% translate "Aplicar voucher" %}</button></form>
+  <p id="voucher-help" class="mb-3 text-body-subtle">{% translate "O desconto vale a partir da próxima fatura." %}</p>
+  <form method="post" class="toolbar" action="{% url 'billing-action' organization_id 'voucher' %}">{% csrf_token %}<label class="sr-only" for="voucher-code">{% translate "Código do voucher" %}</label><input id="voucher-code" type="text" name="code" maxlength="40" required autocomplete="off" aria-describedby="voucher-help"><button type="submit" class="btn btn-secondary btn-sm">{% translate "Aplicar voucher" %}</button></form>
 </section>
 
 <section aria-labelledby="account-heading" class="mb-8">

@@ -665,7 +665,21 @@ class Voucher(SystemRecord):
     valid_from = models.DateTimeField(null=True, blank=True)
     valid_until = models.DateTimeField(null=True, blank=True)
     is_active = models.BooleanField(default=True)
-    immutable_fields = ("code", "kind", "value", "currency", "duration", "duration_cycles", "applies_to")
+    # Only this organization may redeem it (#1038); None: any. Not named ``organization`` (E017):
+    # the voucher stays a global record.
+    restricted_organization = models.ForeignKey(
+        "sk_tenancy.Organization", on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    immutable_fields = (
+        "code",
+        "kind",
+        "value",
+        "currency",
+        "duration",
+        "duration_cycles",
+        "applies_to",
+        "restricted_organization_id",
+    )
 
     class Meta(SystemRecord.Meta):
         constraints = SystemRecord.Meta.constraints + [

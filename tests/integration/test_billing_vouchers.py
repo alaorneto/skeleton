@@ -205,3 +205,80 @@ def test_stacked_scoped_vouchers_never_spill_and_preserve_unused_cycles(billing)
         assert second.total == 11000
         r3.refresh_from_db()
         assert r3.remaining_cycles == 0
+
+
+def test_a_restricted_voucher_answers_another_organization_like_a_missing_code(billing):
+    """#1038: only the chosen organization redeems; the others get the neutral invalid_voucher."""
+    scenario, prices = billing
+    voucher(code="LANCAMENTO20", kind="percent", value=2000, duration="forever", restricted_organization=scenario.a)
+    with system_context(reason="test:voucher-restricted-b", organization_id=scenario.b.pk):
+        subscribed(scenario, prices)
+        with pytest.raises(ValidationError) as refused:
+            vouchers.redeem("lancamento20", now=MAR1)
+        assert codes(refused) == ["invalid_voucher"]
+        with pytest.raises(ValidationError) as missing:
+            vouchers.redeem("NAOEXISTE", now=MAR1)
+        assert refused.value.messages == missing.value.messages  # Nothing tells the two apart.
+    with system_context(reason="test:voucher-restricted-a", organization_id=scenario.a.pk):
+        subscribed(scenario, prices)
+        redemption = vouchers.redeem("lancamento20", now=MAR1)
+        assert redemption.remaining_cycles is None
+    from skeleton.billing.models import Voucher
+
+    assert Voucher.objects.get(code="LANCAMENTO20").redemption_count == 1  # B's attempt used nothing.
+
+
+def test_twenty_percent_for_three_months_covers_the_invoices_issued_after_the_redemption(billing):
+    """#1038 and the example of #1031: redeemed mid-period, the next three invoices get 20%, the fourth none.
+
+    The invoices issued before the redemption (already paid) never change.
+    """
+    from skeleton.billing.models import Invoice, InvoiceLine
+
+    scenario, prices = billing
+    voucher(code="TRES20", kind="percent", value=2000, duration="repeating", duration_cycles=3)
+    voucher(code="SEMPRE20", kind="percent", value=2000, duration="forever")
+    with system_context(reason="test:voucher-months", organization_id=scenario.a.pk):
+        subscribed(scenario, prices)
+        assert renewal_totals(1) == [10000]
+        issued = {invoice.pk: (invoice.total, invoice.status) for invoice in Invoice.objects.all()}
+        assert len(issued) == 2 and {status for _, status in issued.values()} == {"paid"}
+        redemption = vouchers.redeem("TRES20", now=month(1) + timedelta(days=9))
+        assert redemption.remaining_cycles == 3
+        totals = []
+        for index in range(2, 6):
+            invoice = engine.renew_due(now=month(index))
+            totals.append(invoice.total)
+            engine.settle_invoice(invoice, now=month(index))
+        assert totals == [8000, 8000, 8000, 10000]
+        redemption.refresh_from_db()
+        assert redemption.remaining_cycles == 0
+        for pk, (total, status) in issued.items():
+            invoice = Invoice.objects.get(pk=pk)
+            assert (invoice.total, invoice.status) == (total, status)
+            assert not InvoiceLine.objects.filter(invoice=invoice, kind="discount").exists()
+    with system_context(reason="test:voucher-forever", organization_id=scenario.b.pk):
+        subscribed(scenario, prices)
+        vouchers.redeem("SEMPRE20", now=MAR1)
+        assert renewal_totals(6) == [8000] * 6  # Indefinitely: every invoice, with no count down.
+
+
+def test_describe_says_the_terms_for_the_pages(billing):
+    from skeleton.billing.models import Voucher
+
+    scenario, _ = billing
+    voucher(
+        code="ACME3",
+        kind="percent",
+        value=2000,
+        duration="repeating",
+        duration_cycles=3,
+        max_redemptions=50,
+        valid_until=datetime(2026, 4, 1, tzinfo=UTC),
+        restricted_organization=scenario.a,
+    )
+    loaded = Voucher.objects.select_related("restricted_organization").get(code="ACME3")
+    terms = vouchers.describe(loaded)
+    assert (terms.discount, terms.months, terms.duration, terms.summary) == ("20%", 3, "3 meses", "20% por 3 meses")
+    assert (terms.organization_name, terms.restricted_organization_id) == (scenario.a.name, scenario.a.pk)
+    assert (terms.uses, terms.last_day) == ("0 de 50", datetime(2026, 3, 31).date())

@@ -9,7 +9,7 @@ packages' prices are set on the packages page (#1035), with the helpers kept her
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, time
+from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 
 from django import forms
@@ -18,7 +18,14 @@ from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 
 from skeleton.common import money
-from skeleton.web.form_widgets import ChoiceCards, MoneyInput, SearchSelectMultiple, SecretInput, show_when
+from skeleton.web.form_widgets import (
+    ChoiceCards,
+    MoneyInput,
+    SearchSelect,
+    SearchSelectMultiple,
+    SecretInput,
+    show_when,
+)
 
 DATE = forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d")
 CODE_ATTRS = {"autocapitalize": "none", "spellcheck": "false", "autocomplete": "off"}
@@ -110,26 +117,35 @@ def _field_key(code):
 VOUCHER_KINDS = (
     ("percent", _("Percentual")),
     ("fixed", _("Valor fixo")),
-    ("free_cycles", _("Ciclos grátis")),
+    ("free_cycles", _("Meses grátis")),
     ("trial_extension", _("Mais dias de avaliação")),
 )
-VOUCHER_DURATIONS = (
-    ("once", _("Uma renovação")),
-    ("repeating", _("Algumas renovações")),
-    ("forever", _("Sempre")),
+# Every invoice is a monthly renewal (#1036), so the form speaks of months (#1038). The model's
+# ``once`` stays valid (one month); the form offers some months or indefinitely.
+VOUCHER_MONTHS_MODES = (
+    ("months", _("Por alguns meses")),
+    ("forever", _("Por tempo indeterminado")),
 )
 
 
 class VoucherForm(forms.Form):
+    """A voucher in three sections (#1038): Desconto, Duração (months or indefinitely) and Restrições.
+
+    Some months map to ``duration="repeating"`` with ``duration_cycles=months``; indefinitely to
+    ``duration="forever"``. Free months use the same number of months; a trial extension has no
+    duration (``once``: it is used when redeemed).
+    """
+
     # The service says "value" for the percent, the amount and the days alike.
     VALUE_FIELDS = {"percent": "percent", "fixed": "amount", "trial_extension": "days"}
+    DISCOUNT_KINDS = ("percent", "fixed", "free_cycles")
 
     code = forms.CharField(
         label=_("Código"),
         max_length=40,
         min_length=3,
         help_text=_("De 3 a 40 letras, dígitos, _ ou -. Maiúsculas e minúsculas valem o mesmo."),
-        widget=forms.TextInput(attrs={"placeholder": "PROMO25", **CODE_ATTRS}),
+        widget=forms.TextInput(attrs={"placeholder": "LANCAMENTO20", **CODE_ATTRS}),
     )
     kind = forms.ChoiceField(
         label=_("Tipo"),
@@ -137,9 +153,9 @@ class VoucherForm(forms.Form):
         initial="percent",
         widget=ChoiceCards(
             descriptions={
-                "percent": _("Desconto de uma parte do valor."),
-                "fixed": _("Desconto de um valor numa moeda."),
-                "free_cycles": _("Renovações sem cobrança."),
+                "percent": _("Desconto de uma parte de cada fatura."),
+                "fixed": _("Desconto de um valor numa moeda em cada fatura."),
+                "free_cycles": _("Faturas sem cobrança."),
                 "trial_extension": _("Estende o período de avaliação."),
             },
             icons={"percent": "ticket", "fixed": "credit-card", "free_cycles": "refresh", "trial_extension": "clock"},
@@ -150,8 +166,8 @@ class VoucherForm(forms.Form):
             label=_("Percentual (%)"),
             required=False,
             max_length=6,
-            help_text=_("Só no percentual. De 0,01 a 100, como 25 ou 12,5."),
-            widget=forms.TextInput(attrs={"inputmode": "decimal", "placeholder": "25", "autocomplete": "off"}),
+            help_text=_("Só no percentual. De 0,01 a 100, como 20 ou 12,5."),
+            widget=forms.TextInput(attrs={"inputmode": "decimal", "placeholder": "20", "autocomplete": "off"}),
         ),
         "kind",
         "percent",
@@ -183,53 +199,68 @@ class VoucherForm(forms.Form):
         "kind",
         "trial_extension",
     )
-    duration = forms.ChoiceField(
-        label=_("Duração"),
-        choices=VOUCHER_DURATIONS,
-        initial="once",
-        widget=ChoiceCards(
-            descriptions={
-                "once": _("Vale na próxima renovação."),
-                "repeating": _("Vale num número de renovações."),
-                "forever": _("Vale em toda renovação."),
-            },
-            icons={"once": "check-circle", "repeating": "refresh", "forever": "bolt"},
+    months_mode = show_when(
+        forms.ChoiceField(
+            label=_("Por quanto tempo"),
+            required=False,
+            choices=VOUCHER_MONTHS_MODES,
+            initial="months",
+            widget=ChoiceCards(
+                descriptions={
+                    "months": _("Vale nas faturas de alguns meses, a partir da próxima."),
+                    "forever": _("Vale em toda fatura, a partir da próxima."),
+                },
+                icons={"months": "calendar", "forever": "refresh"},
+            ),
+            help_text=_("Meses grátis valem por alguns meses. A extensão da avaliação não tem duração."),
         ),
-        help_text=_("Ciclos grátis pedem algumas renovações."),
+        "kind",
+        *DISCOUNT_KINDS,
     )
-    duration_cycles = show_when(
+    months = show_when(
         forms.IntegerField(
-            label=_("Renovações cobertas"),
+            label=_("Meses de desconto"),
             required=False,
             min_value=1,
-            max_value=999,
-            help_text=_("Só em algumas renovações."),
+            max_value=120,
+            help_text=_("De 1 a 120. Nos meses grátis, são os meses sem cobrança."),
         ),
-        "duration",
-        "repeating",
+        "months_mode",
+        "months",
     )
     max_redemptions = forms.IntegerField(
-        label=_("Máximo de usos"), required=False, min_value=1, help_text=_("Vazio não limita.")
+        label=_("Máximo de usos"),
+        required=False,
+        min_value=1,
+        help_text=_("Somando todas as organizações. Vazio não limita."),
     )
     valid_until = forms.DateField(
-        label=_("Expira em"),
+        label=_("Pode ser usado até"),
         required=False,
         widget=DATE,
-        help_text=_("Deixa de valer a partir deste dia (0h UTC). Vazio não expira."),
+        help_text=_("Vale até o fim deste dia (UTC). Vazio não expira."),
     )
 
-    def __init__(self, *args, products=(), **kwargs):
+    def __init__(self, *args, packages=(), organizations=(), **kwargs):
         kwargs.setdefault("auto_id", "voucher_%s")
         super().__init__(*args, **kwargs)
+        self.fields["restricted_organization"] = forms.ChoiceField(
+            label=gettext("Só para a organização"),
+            required=False,
+            choices=[("", gettext("Qualquer organização"))]
+            + [(str(organization.pk), f"{organization.name} · {organization.slug}") for organization in organizations],
+            widget=SearchSelect,
+            help_text=gettext("Vazio: qualquer organização pode usar."),
+        )
         self.fields["applies_to"] = _multiple(
-            [(product.code, f"{product.name} · {product.code}") for product in products],
-            label=gettext("Produtos"),
-            help_text=gettext("Nenhum marcado vale para todos."),
+            [(package.code, f"{package.label} · {package.code}") for package in packages],
+            label=gettext("Vale para os pacotes"),
+            help_text=gettext("Nenhum marcado vale para toda a fatura, inclusive excedentes."),
         )
         self.sections = (
             (gettext("Desconto"), ("code", "kind", "percent", "amount", "currency", "days")),
-            (gettext("Duração"), ("duration", "duration_cycles")),
-            (gettext("Onde vale"), ("applies_to", "max_redemptions", "valid_until")),
+            (gettext("Duração"), ("months_mode", "months")),
+            (gettext("Restrições"), ("restricted_organization", "max_redemptions", "valid_until", "applies_to")),
         )
 
     def clean(self):
@@ -240,7 +271,7 @@ class VoucherForm(forms.Form):
             text = data.get("percent")
             if not text:
                 if "percent" not in self.errors:
-                    self.add_error("percent", gettext("Informe o percentual, como 25."))
+                    self.add_error("percent", gettext("Informe o percentual, como 20."))
             else:
                 try:
                     number = _decimal(
@@ -250,7 +281,7 @@ class VoucherForm(forms.Form):
                     self.add_error("percent", error)
                 else:
                     if not Decimal("0.01") <= number <= 100:
-                        self.add_error("percent", gettext("Use um número de 0,01 a 100, como 25."))
+                        self.add_error("percent", gettext("Use um número de 0,01 a 100, como 20."))
                     else:
                         value = int(number * 100)  # Basis points.
         elif kind == "fixed":
@@ -265,36 +296,46 @@ class VoucherForm(forms.Form):
             if data.get("days") is None and "days" not in self.errors:
                 self.add_error("days", gettext("Informe de 1 a 365 dias."))
             value = data.get("days") or 0
-        if kind == "free_cycles" and data.get("duration") != "repeating":
-            self.add_error(
-                "duration", gettext("Ciclos grátis dizem quantas renovações cobrem: escolha algumas renovações.")
-            )
-        if (
-            data.get("duration") == "repeating"
-            and not data.get("duration_cycles")
-            and "duration_cycles" not in self.errors
-        ):
-            self.add_error("duration_cycles", gettext("Informe quantas renovações o voucher cobre."))
+        if kind in self.DISCOUNT_KINDS:
+            mode = data.get("months_mode")
+            if not mode:
+                if "months_mode" not in self.errors:
+                    self.add_error("months_mode", gettext("Escolha por quanto tempo o desconto vale."))
+            elif kind == "free_cycles" and mode != "months":
+                self.add_error("months_mode", gettext("Meses grátis dizem quantos meses cobrem: escolha alguns meses."))
+            elif mode == "months" and not data.get("months") and "months" not in self.errors:
+                self.add_error("months", gettext("Informe por quantos meses, de 1 a 120."))
         data["value"], data["currency_code"] = value, currency
         return data
 
     def field_map(self):
         kind = (self.cleaned_data or {}).get("kind") if hasattr(self, "cleaned_data") else None
-        return {"value": self.VALUE_FIELDS.get(kind or "", "kind")}
+        return {
+            "value": self.VALUE_FIELDS.get(kind or "", "kind"),
+            "duration": "months_mode",
+            "duration_cycles": "months",
+        }
 
     def terms(self):
         data = self.cleaned_data
-        repeating = data["duration"] == "repeating"
+        if data["kind"] not in self.DISCOUNT_KINDS:
+            duration, cycles = "once", None  # A trial extension is used when redeemed.
+        elif data.get("months_mode") == "forever":
+            duration, cycles = "forever", None
+        else:
+            duration, cycles = "repeating", data.get("months")
         return {
             "code": data["code"],
             "kind": data["kind"],
             "value": data["value"],
             "currency": data["currency_code"],
-            "duration": data["duration"],
-            "duration_cycles": data.get("duration_cycles") if repeating else None,
+            "duration": duration,
+            "duration_cycles": cycles,
             "applies_to": list(data.get("applies_to") or []),
             "max_redemptions": data.get("max_redemptions"),
-            "valid_until": day_start(data.get("valid_until")),
+            # The last day it may be used: it stops at 0h UTC of the next one.
+            "valid_until": day_start(data["valid_until"] + timedelta(days=1)) if data.get("valid_until") else None,
+            "restricted_organization": data.get("restricted_organization") or None,
         }
 
 

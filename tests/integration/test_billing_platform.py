@@ -45,7 +45,9 @@ def test_only_the_platform_reaches_the_billing_pages(platform):
     assert member.get(reverse("platform:billing")).status_code == 403
     assert member.get(reverse("platform:organization-billing", kwargs={"sysid": scenario.a.pk})).status_code == 403
     refused = post(
-        member, "platform:billing-voucher", {"code": "x", "kind": "percent", "percent": "5", "duration": "once"}
+        member,
+        "platform:billing-voucher",
+        {"code": "x", "kind": "percent", "percent": "5", "months_mode": "months", "months": "1"},
     )
     assert refused.status_code == 403
 
@@ -75,7 +77,7 @@ def test_catalog_links_the_package_prices_and_creates_vouchers(platform):
         post(
             client,
             "platform:billing-voucher",
-            {"code": "promo25", "kind": "percent", "percent": "25", "duration": "once"},
+            {"code": "promo25", "kind": "percent", "percent": "25", "months_mode": "months", "months": "1"},
         ).status_code
         == 302
     )
@@ -87,27 +89,125 @@ def test_invalid_catalog_input_comes_back_on_its_field_never_500(platform):
     from skeleton.billing.models import Voucher
 
     _, _, client = platform
-    voucher = {"code": "promo", "kind": "percent", "percent": "abc", "duration": "once", "valid_until": "2026-02-31"}
+    voucher = {
+        "code": "promo",
+        "kind": "percent",
+        "percent": "abc",
+        "months_mode": "months",
+        "months": "1",
+        "valid_until": "2026-02-31",
+    }
     refused = post(client, "platform:billing-voucher", voucher)
     html = refused.content.decode()
     assert refused.status_code == 400 and not Voucher.objects.filter(code="PROMO").exists()
     assert 'value="promo"' in html and 'value="abc"' in html and 'id="voucher_percent_error"' in html
     assert 'id="voucher_valid_until_error"' in html and '<details class="create-panel mt-4" open>' in html
     fixed = post(
-        client, "platform:billing-voucher", {"code": "dez", "kind": "fixed", "amount": "10,00", "duration": "once"}
+        client,
+        "platform:billing-voucher",
+        {"code": "dez", "kind": "fixed", "amount": "10,00", "months_mode": "months", "months": "1"},
     )
     assert fixed.status_code == 400 and 'id="voucher_currency_error"' in fixed.content.decode()
-    cycles = post(client, "platform:billing-voucher", {"code": "free", "kind": "free_cycles", "duration": "once"})
-    assert cycles.status_code == 400 and 'id="voucher_duration_error"' in cycles.content.decode()
+    cycles = post(client, "platform:billing-voucher", {"code": "free", "kind": "free_cycles", "months_mode": "forever"})
+    assert cycles.status_code == 400 and 'id="voucher_months_mode_error"' in cycles.content.decode()
     assert (
         post(
             client,
             "platform:billing-voucher",
-            {"code": "dez", "kind": "fixed", "amount": "10,50", "currency": "brl", "duration": "once"},
+            {
+                "code": "dez",
+                "kind": "fixed",
+                "amount": "10,50",
+                "currency": "brl",
+                "months_mode": "months",
+                "months": "1",
+            },
         ).status_code
         == 302
     )
     assert (Voucher.objects.get(code="DEZ").value, Voucher.objects.get(code="DEZ").currency) == (1050, "BRL")
+
+
+def test_the_voucher_form_speaks_of_months_and_restricts_to_one_organization(platform):
+    """#1038: some months map to repeating, indefinitely to forever; the organization is a choice of active ones."""
+    from uuid import uuid4
+
+    from skeleton.billing.models import Voucher
+    from skeleton.testing.billing import make_package, package_price
+
+    scenario, _, client = platform
+    package_price(make_package("essencial", price=9900))
+    base = {"kind": "percent", "percent": "20", "max_redemptions": "50", "valid_until": "2026-03-31"}
+    page = client.get(reverse("platform:billing")).content.decode()
+    assert f"{scenario.a.name} · {scenario.a.slug}" in page and "Essencial · essencial" in page
+    months = post(
+        client,
+        "platform:billing-voucher",
+        {
+            **base,
+            "code": "lancamento20",
+            "months_mode": "months",
+            "months": "3",
+            "restricted_organization": str(scenario.a.pk),
+            "applies_to": "essencial",
+        },
+    )
+    assert months.status_code == 302
+    created = Voucher.objects.get(code="LANCAMENTO20")
+    assert (created.kind, created.value, created.duration, created.duration_cycles) == ("percent", 2000, "repeating", 3)
+    assert (created.restricted_organization_id, created.max_redemptions, created.applies_to) == (
+        scenario.a.pk,
+        50,
+        ["essencial"],
+    )
+    assert created.valid_until == datetime(2026, 4, 1, tzinfo=UTC)  # Usable through the whole last day.
+    forever = post(client, "platform:billing-voucher", {**base, "code": "sempre20", "months_mode": "forever"})
+    assert forever.status_code == 302
+    created = Voucher.objects.get(code="SEMPRE20")
+    assert (created.duration, created.duration_cycles, created.restricted_organization_id) == ("forever", None, None)
+    missing = post(client, "platform:billing-voucher", {**base, "code": "semmeses", "months_mode": "months"})
+    assert missing.status_code == 400 and 'id="voucher_months_error"' in missing.content.decode()
+    for value in (str(uuid4()), "abc"):
+        refused = post(
+            client,
+            "platform:billing-voucher",
+            {**base, "code": "outra", "months_mode": "forever", "restricted_organization": value},
+        )
+        html = refused.content.decode()
+        assert refused.status_code == 400 and 'id="voucher_restricted_organization_error"' in html
+    assert not Voucher.objects.filter(code__in=("SEMMESES", "OUTRA")).exists()
+    listing = client.get(reverse("platform:billing")).content.decode()
+    for text in ("20%", "3 meses", "Indeterminado", scenario.a.name, "Qualquer", "0 de 50", "Até "):
+        assert text in listing, text
+
+
+def test_the_voucher_service_refuses_an_organization_that_is_not_active(platform):
+    from uuid import uuid4
+
+    from allauth.account.models import EmailAddress
+    from django.core.exceptions import ValidationError
+
+    from skeleton.accounts.models import PlatformRoleAssignment
+    from skeleton.accounts.services import create_identity
+    from skeleton.billing import platform as operations
+    from skeleton.tenancy.context import request_context
+
+    with system_context(reason="test:billing-voucher-role"):
+        operator = create_identity(email="voucher-op@billing-platform.example.test", password=FIXTURE_PASSWORD)
+        EmailAddress.objects.create(user=operator, email=operator.email, verified=True, primary=True)
+        PlatformRoleAssignment(user=operator, role="billing").save()
+    for value in (uuid4(), "abc"):
+        with request_context(actor=operator, request_id=uuid4(), source="test:voucher-service"):
+            with pytest.raises(ValidationError) as refused:
+                operations.create_voucher(
+                    operator,
+                    code="OUTRA",
+                    kind="percent",
+                    value=2000,
+                    duration="forever",
+                    restricted_organization=value,
+                )
+        assert list(refused.value.error_dict) == ["restricted_organization"]
 
 
 def test_provider_secrets_are_never_shown_and_an_empty_secret_keeps_them(platform):
@@ -261,7 +361,9 @@ def test_the_billing_platform_role_runs_the_catalog_but_not_accounts(platform):
     client = support.login(operator, password=FIXTURE_PASSWORD)
     assert client.get(reverse("platform:billing")).status_code == 200
     created = post(
-        client, "platform:billing-voucher", {"code": "op10", "kind": "percent", "percent": "10", "duration": "once"}
+        client,
+        "platform:billing-voucher",
+        {"code": "op10", "kind": "percent", "percent": "10", "months_mode": "months", "months": "1"},
     )
     assert created.status_code == 302
     assert client.get(reverse("platform:organization-billing", kwargs={"sysid": scenario.a.pk})).status_code == 403

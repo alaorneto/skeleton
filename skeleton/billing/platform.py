@@ -38,13 +38,33 @@ def require_reason(reason: str) -> str:
 # Catalog --------------------------------------------------------------------------------------
 
 
-def create_voucher(user: Any, **terms: Any) -> Any:
+def create_voucher(user: Any, *, restricted_organization: Any = None, **terms: Any) -> Any:
+    """Create a voucher; ``restricted_organization`` (the sysid of an active organization) limits who redeems it."""
     from .models import Voucher
 
     require_operator(user)
     voucher = Voucher(**terms)
+    if restricted_organization not in (None, ""):
+        voucher.restricted_organization_id = _active_organization_id(restricted_organization)
     voucher.save()
     return voucher
+
+
+def _active_organization_id(value: Any) -> Any:
+    from uuid import UUID
+
+    from skeleton.tenancy.models import Organization
+
+    refused = ValidationError(
+        {"restricted_organization": ValidationError(gettext("Escolha uma organização ativa."), code="invalid_choice")}
+    )
+    try:
+        sysid = value if isinstance(value, UUID) else UUID(str(value))
+    except ValueError:
+        raise refused from None
+    if not Organization.objects.filter(pk=sysid, is_active=True).exists():
+        raise refused
+    return sysid
 
 
 def set_voucher_active(user: Any, voucher: Any, *, active: bool, expected_revision: int) -> Any:
@@ -247,7 +267,12 @@ def grant_courtesy(user: Any, organization_id: Any, bundle: Any, *, reason: str,
         change_base(organization, bundle, now=now)
         code = f"COURTESY-{str(organization_id)[:8].upper()}-{now.strftime('%Y%m%d%H%M%S')}"
         voucher = Voucher(
-            code=code, kind=Voucher.Kind.PERCENT, value=10000, duration=Voucher.Duration.FOREVER, max_redemptions=1
+            code=code,
+            kind=Voucher.Kind.PERCENT,
+            value=10000,
+            duration=Voucher.Duration.FOREVER,
+            max_redemptions=1,
+            restricted_organization_id=organization_id,
         )
         voucher.save()
         VoucherRedemption(
