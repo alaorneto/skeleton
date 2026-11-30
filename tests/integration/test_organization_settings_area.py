@@ -13,8 +13,9 @@ from skeleton.testing.people import FIXTURE_PASSWORD, add_member, make_organizat
 from tests.support import login
 
 pytestmark = pytest.mark.usefixtures("skeleton_db")
-GEAR = 'aria-label="Configuração da organização"'
-GROUPS = ["organization", "people", "admission", "applications", "data", "billing"]
+GEAR = 'aria-label="Configuração"'
+GROUPS = ["personal", "organization", "people", "admission", "applications", "data", "billing"]
+PERSONAL = ["Seu vínculo", "Suas notificações", "Sua conta"]
 
 
 @pytest.fixture
@@ -45,23 +46,62 @@ def sidebar(html):
     return html.split('id="org-sidebar"', 1)[1].split("</nav>", 1)[0]
 
 
-def test_plain_member_sees_only_home_and_apps_without_the_gear(org):
+def test_plain_member_sees_the_gear_with_only_the_personal_entries(org):
     organization, people = org
     client = login(people["member"], password=FIXTURE_PASSWORD)
     response = client.get(url("web:dashboard", organization))
     assert response.status_code == 200
     menu = sidebar(response.content.decode())
-    assert GEAR not in menu and "Início" in menu
-    assert "Nenhum aplicativo disponível." in menu
-    for name in ("web:catalog", "web:audit", "web:organization-admin"):
+    assert "Início" in menu and "Nenhum aplicativo disponível." in menu
+    hub_url = url("web:organization-admin", organization)
+    assert re.search(rf'<a [^>]*href="{re.escape(hub_url)}"[^>]*{GEAR}', menu)  # Every member has the gear (#1029).
+    for name in ("web:catalog", "web:audit"):
         assert f'href="{url(name, organization)}"' not in menu
-    assert not response.context["can_open_settings"]
-    assert client.get(url("web:organization-admin", organization)).status_code == 404
+    assert response.context["can_open_settings"]
     home = response.content.decode().split('id="conteudo"', 1)[1]
-    assert "Tabelas disponíveis" not in home and "Administração" not in home
+    assert "Tabelas disponíveis" not in home and "Administração" not in home and "Sair da organização" not in home
+    hub = client.get(hub_url)
+    assert hub.status_code == 200
+    groups = {group["id"]: [str(item["label"]) for item in group["items"]] for group in hub.context["groups"]}
+    assert groups == {"personal": PERSONAL, "data": ["Tabelas"]}
+    html = hub.content.decode()
+    for href in (
+        url("web:membership", organization),
+        reverse("notifications:preferences"),
+        reverse("web:profile"),
+        url("web:catalog", organization),
+    ):
+        assert f'href="{href}"' in html
     # Authorization is unchanged: Tables stay open by the URL to a member, the admin screens stay closed.
     assert client.get(url("web:catalog", organization)).status_code == 200
     assert client.get(url("web:access-list", organization, resource="roles")).status_code in (403, 404)
+
+
+def test_membership_page_holds_the_way_out(org, subtests):
+    organization, people = org
+    membership_url = url("web:membership", organization)
+    leave_url = url("web:leave-organization", organization)
+    for who, roles in (("member", "Membro"), ("admin", "Administrador")):
+        with subtests.test(who):
+            client = login(people[who], password=FIXTURE_PASSWORD)
+            response = client.get(membership_url)
+            assert response.status_code == 200 and response.context["settings_area"]
+            html = response.content.decode()
+            assert roles in ", ".join(response.context["roles"])
+            assert f'href="{leave_url}"' in html and "Sair da organização" in html
+            menu = sidebar(html)
+            assert re.findall(r'<a class="sidebar-link" href="([^"]+)" aria-current="page"', menu) == [membership_url]
+            # The confirmation belongs to the area too, and "Cancelar" goes back to the membership.
+            confirm = client.get(leave_url)
+            assert confirm.status_code == 200 and confirm.context["settings_area"]
+            assert re.findall(
+                r'<a class="sidebar-link" href="([^"]+)" aria-current="page"', sidebar(confirm.content.decode())
+            ) == [membership_url]
+            assert f'<a class="btn btn-secondary" href="{membership_url}">' in confirm.content.decode()
+    with subtests.test("another organization"):
+        other = make_organization(owner=people["member"], slug="settings-area-other", name="Outra")
+        client = login(people["admin"], password=FIXTURE_PASSWORD)
+        assert client.get(url("web:membership", other)).status_code == 404
 
 
 def test_administrator_reaches_every_group_through_the_gear(org, settings, subtests):
@@ -117,7 +157,7 @@ def test_delegated_manager_sees_only_people(org):
     hub = client.get(url("web:organization-admin", organization))
     assert hub.status_code == 200
     groups = {group["id"]: [str(item["label"]) for item in group["items"]] for group in hub.context["groups"]}
-    assert groups == {"people": ["Pessoas"], "data": ["Tabelas"]}
+    assert groups == {"personal": PERSONAL, "people": ["Pessoas"], "data": ["Tabelas"]}
     menu = sidebar(hub.content.decode())
     assert "Voltar para a organização" in menu
     assert f'href="{url("web:access-list", organization, resource="memberships")}"' in menu
@@ -143,6 +183,7 @@ def test_settings_routes_show_the_settings_menu_and_record_screens_keep_the_func
         url("application-list", organization): url("application-list", organization),
         url("integrations:webhooks", organization): url("integrations:webhooks", organization),
         url("flows:drafts", organization): url("flows:operations", organization),
+        url("web:membership", organization): url("web:membership", organization),
     }
     for page, item in current.items():
         with subtests.test(page):
@@ -174,8 +215,10 @@ def test_area_works_with_clean_urls_on_the_organization_host(org, settings):
     assert 'href="/settings/"' in html and 'href="/access/memberships/"' in html and 'href="/audit/"' in html
     assert client.get("/access/roles/").status_code == 200
     member = site_client(people["member"], host_of(organization), FIXTURE_PASSWORD)
-    assert member.get("/admin/").status_code == 404
-    assert GEAR not in member.get("/").content.decode()
+    personal = member.get("/admin/")
+    assert personal.status_code == 200 and 'href="/admin/me/"' in personal.content.decode()
+    assert 'href="/settings/"' not in personal.content.decode()
+    assert GEAR in member.get("/").content.decode()
 
 
 @pytest.mark.needs_example_app

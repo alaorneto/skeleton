@@ -61,8 +61,11 @@ def test_without_a_published_page_the_home_shows_the_default(scenario):
     client = login(scenario.member, password=FIXTURE_PASSWORD, csrf=False)
     response = client.get(home(scenario.a))
     assert response.status_code == 200
-    assert headings(response.content.decode()) == ["Aplicativos", "Minhas tarefas", "Notificações", "Seu vínculo"]
+    assert headings(response.content.decode()) == ["Aplicativos", "Minhas tarefas", "Notificações"]
     html = response.content.decode()
+    # Leaving lives in Configuração › Você › Seu vínculo (#1029), never on the home.
+    assert "Sair da organização" not in html
+    assert reverse("web:leave-organization", kwargs={"organization_id": scenario.a.pk}) not in html
     assert reverse("flows:tasks", kwargs={"organization_id": scenario.a.pk}) in html
     assert reverse("notifications:organization", kwargs={"organization_id": scenario.a.pk}) in html
     state = save(scenario, {"version": 1, "blocks": [{"type": "text", "body": "Rascunho"}]}, published=False)
@@ -102,7 +105,7 @@ def test_the_published_page_keeps_its_order_and_shows_only_the_person_s_rows(sce
         )
         client = login(scenario.member, password=FIXTURE_PASSWORD, csrf=False)
         html = client.get(home(scenario.a)).content.decode()
-    assert headings(html) == ["Avisos", "Boas-vindas", "Minhas tarefas", "Seu vínculo"]
+    assert headings(html) == ["Avisos", "Boas-vindas", "Minhas tarefas"]
     assert "&lt;em&gt;Olá&lt;/em&gt;" in html
     content = html.split('id="conteudo"', 1)[1]  # The header's switcher lists B; the home never shows its rows.
     assert len(re.findall(rf'href="/o/{scenario.a.pk}/flows/tasks/[0-9a-f-]{{36}}/"', content)) == 5
@@ -144,7 +147,7 @@ def test_widgets_of_apps_disappear_or_degrade_without_breaking_the_page(scenario
     with subtests.test("app disabled"), scenario.application_disabled():
         response = login(scenario.member, password=FIXTURE_PASSWORD, csrf=False).get(home(scenario.a))
         assert response.status_code == 200
-        assert headings(response.content.decode()) == ["Depois", "Seu vínculo"]
+        assert headings(response.content.decode()) == ["Depois"]
 
 
 def test_only_the_administrator_edits_with_cas_and_sees_the_widgets(scenario, subtests):
