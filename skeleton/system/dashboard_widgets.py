@@ -7,6 +7,13 @@ organization and the person passes the optional gate) and renders it in ``skelet
 where any error of the app becomes a neutral box. The gate only hides: it never grants access,
 and ``context`` runs in the request's tenant context, never in ``system_context``.
 Check ``skeleton.E045`` validates every registration.
+
+The dashboard is the core's panel slot ``skeleton.dashboard`` (#1055, ``skeleton.system.slots``):
+each widget is also registered as the equivalent ``SlotContribution`` (``widget_contribution``),
+so ``skeleton_slots`` lists it, and ``visible_widgets`` and ``render_widget`` filter and run it
+with the slots' own rules. This registry stays the source of the widgets: the editor of the home
+page chooses them by name, and a contribution made with ``contribute`` to ``skeleton.dashboard``
+instead of ``register_dashboard_widget`` is reported by check ``skeleton.E056``.
 """
 
 from __future__ import annotations
@@ -17,14 +24,20 @@ from dataclasses import dataclass
 from typing import Any
 
 from django.core.exceptions import ImproperlyConfigured
+from django.utils.translation import gettext_lazy
+
+from .slots import CORE_OWNER, MAX_SLOT_LIMIT, Slot, SlotContribution, contribute, get_contribution, uncontribute
 
 __all__ = [
+    "DASHBOARD_SLOT",
     "DashboardWidget",
+    "WidgetContext",
     "dashboard_widget_problems",
     "dashboard_widgets",
     "get_dashboard_widget",
     "register_dashboard_widget",
     "visible_widgets",
+    "widget_contribution",
 ]
 
 _NAME = re.compile(r"(?P<owner>[a-z][a-z0-9_]*)\.(?P<slug>[a-z0-9_]{1,40})")
@@ -50,6 +63,48 @@ class DashboardWidget:
     capability: str = ""
 
 
+# The organization dashboard as a slot of the core (#1055); declared in SystemConfig.ready().
+DASHBOARD_SLOT = Slot(
+    name=f"{CORE_OWNER}.dashboard",
+    owner_app=CORE_OWNER,
+    kind="panel",
+    subject=("organization_id",),  # From the tenant context of the request, never from the client.
+    label=gettext_lazy("Painel inicial da organização"),
+    limit=MAX_SLOT_LIMIT,
+    description=gettext_lazy("Quadros registrados com register_dashboard_widget."),
+)
+
+
+@dataclass(frozen=True)
+class WidgetContext:
+    """The widget's ``context(*, request, actor)`` as the ``context`` of its slot contribution.
+
+    The slot passes the subject (``organization_id``), which a widget does not take. ``dict()``
+    keeps what the widget's rendering always did: anything but a mapping or pairs is an error of
+    the app (the neutral box, logged), never "nothing to show".
+    """
+
+    widget: DashboardWidget
+
+    def __call__(self, *, request: Any, actor: Any, organization_id: Any = None) -> dict[str, Any]:
+        return dict(self.widget.context(request=request, actor=actor))
+
+
+def widget_contribution(widget: DashboardWidget) -> SlotContribution:
+    """The contribution to ``skeleton.dashboard`` equivalent to ``widget``: same name, app, gate and template."""
+    return SlotContribution(
+        slot=DASHBOARD_SLOT.name,
+        name=widget.name,
+        owner_app=widget.owner_app,
+        label=widget.label,
+        context=WidgetContext(widget),
+        template=widget.template,
+        table_key=widget.table_key,
+        action=widget.action,
+        capability=widget.capability,
+    )
+
+
 _registry: dict[str, DashboardWidget] = {}
 
 
@@ -69,13 +124,18 @@ def register_dashboard_widget(widget: DashboardWidget) -> DashboardWidget:
         if existing == widget:
             return existing  # The same declaration loaded again (a second ready()); nothing changes.
         raise ImproperlyConfigured(f"Dashboard widget {widget.name!r} is already registered.")
+    # Widgets share the names of slot contributions: a contribution under the same name is refused here.
+    contribute(widget_contribution(widget))
     _registry[widget.name] = widget
     return widget
 
 
 def unregister_dashboard_widget(name: str) -> None:
     """Tests only: remove a registration (restore the registry at the end of the test)."""
-    _registry.pop(name, None)
+    widget = _registry.pop(name, None)
+    contribution = get_contribution(name)
+    if widget is not None and contribution is not None and isinstance(contribution.context, WidgetContext):
+        uncontribute(name)
 
 
 def dashboard_widgets() -> tuple[DashboardWidget, ...]:
@@ -87,42 +147,26 @@ def get_dashboard_widget(name: str) -> DashboardWidget | None:
 
 
 def visible_widgets(user: Any) -> tuple[DashboardWidget, ...]:
-    """Widgets of effective apps whose gate ``user`` passes, in a fixed number of queries.
+    """Widgets of effective apps whose gate ``user`` passes, by name, in a fixed number of queries.
 
-    Requires the tenant context. The app states and the table permissions are read once each,
-    whatever the number of widgets; capabilities only when a widget asks for one.
+    Requires the tenant context of a request whose actor is ``user``. The filter is the one of the
+    slots (``skeleton.system.slots.visible_among`` on ``skeleton.dashboard``): app states, table
+    permissions and capabilities are read at most once per request, whatever the number of widgets.
     """
-    from .applications import application_states
+    from skeleton.tenancy.context import current_context
+
+    from .slots import visible_among
 
     widgets = dashboard_widgets()
-    if not widgets:
-        return ()
-    states = application_states()
-    candidates = [widget for widget in widgets if states.get(widget.owner_app, {}).get("effective")]
-    if not candidates:
-        return ()
-    permissions: frozenset[tuple[str, str]] = frozenset()
-    capabilities: frozenset[str] = frozenset()
-    if any(widget.table_key for widget in candidates):
-        from skeleton.access.policies import table_permissions
-
-        permissions = table_permissions(user)
-    if any(widget.capability for widget in candidates):
-        from skeleton.access.capabilities import capabilities_for
-
-        capabilities = frozenset(capabilities_for(user))
-    result = []
-    for widget in candidates:
-        if widget.table_key:
-            owner = widget.table_key.split(".", 1)[0]
-            if owner in states and not states[owner]["effective"]:
-                continue
-            if (widget.table_key, widget.action) not in permissions:
-                continue
-        if widget.capability and widget.capability not in capabilities:
-            continue
-        result.append(widget)
-    return tuple(result)
+    organization_id = current_context().organization_id
+    if not widgets or organization_id is None:
+        return ()  # No organization in the context: no dashboard, nothing to show.
+    subject = {"organization_id": organization_id}
+    shown = visible_among(
+        DASHBOARD_SLOT, [widget_contribution(widget) for widget in widgets], user=user, subject=subject
+    )
+    names = {contribution.name for contribution in shown}
+    return tuple(widget for widget in widgets if widget.name in names)
 
 
 def dashboard_widget_problems() -> list[str]:

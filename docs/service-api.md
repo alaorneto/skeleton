@@ -71,6 +71,7 @@ Declaração no manifesto (`manifest_version` 2):
 - Declarar o campo exige `compatibility.skeleton` com piso mínimo `SERVICE_API_CORE_MINIMUM` (como todo núcleo publicado a partir de 0.1.0 entende o campo, o piso é `0.0.0`, mantendo o mecanismo pronto para releases futuras). `package build` grava esse piso no artefato.
 - Manifestos históricos sem o campo continuam carregando com o aviso `skeleton.W018` até a versão do core que o torne obrigatório; `package build` e `package doctor` já exigem o campo, o módulo e `docs/service-api.md`.
 - `skeleton.service_api.registry.service_registry()` devolve o mapa `app_id → classes` resolvidas para introspecção e documentação; `/platform/apps/<app_label>/documentation/` exibe o `service-api.md` da app.
+- `skeleton.service_api.inspection.app_slots()` devolve o mapa `app_label → AppSlots` com os [encaixes de interface](extending.md#encaixes-de-interface) que cada app declara e as contribuições que registra; `manage.py skeleton_slots` mostra o mesmo na linha de comando.
 
 ## Forma de um serviço e de seus métodos
 
@@ -168,6 +169,7 @@ Comandos de alteração recebem `expected_revision` e utilizam o mecanismo CAS d
 - Adicionar método, parâmetro keyword opcional ou campo novo em DTO é mudança compatível (*minor*).
 - Antes de remover qualquer item, marque-o com `@deprecated(since=..., removal=...)` e mantenha-o por pelo menos uma versão *minor* antes da *major* de remoção.
 - Consumidores declaram a faixa compatível em `dependencies`, por exemplo `{"com.example.tasks": ">=1.2,<2.0"}`.
+- O nome, o tipo e o sujeito de um [encaixe de interface](extending.md#declarar-um-encaixe) declarado pela app seguem as mesmas regras: renomear ou mudar é *major*, precedida de depreciação, porque as contribuições de outras apps ficam inertes em silêncio.
 
 ## Consumir a API de outra app
 
@@ -188,7 +190,7 @@ def open_followup_task(invoice, *, actor):
         return None  # app de tarefas desligada nesta organização
 ```
 
-O manifesto de `billing` declara `com.example.tasks` em `dependencies`. Não existem dependências opcionais: toda integração que exige o código de outra app precisa declará-la no manifesto e tratar a desativação por organização capturando `Unavailable`.
+O manifesto de `billing` declara `com.example.tasks` em `dependencies`. Não existem dependências opcionais: toda integração que exige o código de outra app precisa declará-la no manifesto e tratar a desativação por organização capturando `Unavailable`. Para apenas aparecer nas telas de outra app (um destaque, um aviso, uma aba), sem chamar o código dela, contribua num [encaixe de interface](extending.md#contribuir-para-uma-app-que-pode-não-estar-instalada) só pelo nome: não há import nem dependência, e a contribuição fica inerte onde a outra app não estiver instalada ou ativa.
 
 Apps first-party, como a agenda, são declaradas da mesma maneira — pelo `app_id` com a faixa correspondente à versão do core: `"dependencies": {"org.skeleton.calendar": ">=0.14.0,<0.15.0"}`. Como a agenda e o livro contábil são bibliotecas first-party, a dependência é sempre satisfeita (a biblioteca é instalada junto com a app) e fica automaticamente efetiva nas organizações em que a app está ativa, sem exigir ativação própria — tanto em apps do projeto quanto em pacotes `.skapp` ([extensão](extending.md#apps-first-party-do-núcleo-skeletoncontrib)).
 
@@ -211,6 +213,7 @@ Uma app só pode importar do núcleo os nomes listados abaixo. A coluna "Uso" re
 | `skeleton.system.record_operations` | `RecordOperations`, `register_record_operations` |
 | `skeleton.system.administration` | `register_admin_requirement` em `ready()`: a condição que uma tela `custom` de organização exige em `require`; com motivo, a tela abre só para leitura e recusa gravações ([telas de configuração](application-admin-ui-plan.md#condição-da-tela-require)) |
 | `skeleton.system.dashboard_widgets` | `DashboardWidget`, `register_dashboard_widget` ([quadros do painel da organização](extending.md#quadros-do-painel-da-organização)) |
+| `skeleton.system.slots` | Encaixes de interface (desde 0.15.0, [#1051](https://github.com/alaorneto/skeleton/issues/1051)): `Slot` e `declare_slot` para reservar um lugar nas telas da própria app; `SlotContribution` e `contribute` para preencher o encaixe de outra app só pelo nome, sem importá-la nem declará-la em `dependencies`; `Highlight`, `Notice` e `SlotItem`, o que o `context` da contribuição devolve e o que a tela recebe ([encaixes de interface](extending.md#encaixes-de-interface)) |
 | `skeleton.access.policies` | `authorized_queryset`, `require_record_action`, `require_parent_action` (criar filho de tabela derivada) e o predicado de leitura `has_table_permission`, sobre modelos da própria app |
 | `skeleton.access.derivation` | `is_authorizable` e `is_derived`: se uma tabela é autorizada direto ou pelo `access_parent` ([tabelas derivadas](access-control.md#tabelas-derivadas)) |
 | `skeleton.tenancy.context` | `current_context` (leitura) e `command_context`, só em `management/commands/` da app: abre o contexto de sistema sem organização de um comando do operador, o único em que uma [tabela global da app](table-catalog.md#tabelas-globais-de-apps) aceita escrita, e é recusado dentro de qualquer contexto já aberto (requisição, tenant, sistema, job, consumidor). `system_context`, `tenant_context` e `request_context` não são permitidos: o contexto é aberto pelo middleware, pelo worker ou pelo kit de testes, nunca pela app |
@@ -219,6 +222,7 @@ Uma app só pode importar do núcleo os nomes listados abaixo. A coluna "Uso" re
 | `skeleton.web.form_widgets` | Os controles de formulário da interface ([formulários](ui-design.md#formulários)): `ChoiceCards` (radio cards de 2 a 5 opções), `SecretInput` (segredo com mostrar/ocultar), `SearchSelect` e `SearchSelectMultiple` (marca de lista longa para a largura; todo `select` já tem busca no próprio campo, ver [listas de escolha](ui-design.md#listas-de-escolha)), `show_when` (campo condicional), `MoneyField` e `MoneyInput` (valor com vírgula, em inteiros da menor unidade) |
 | `skeleton.web.vocabulary` | `register_status` e `register_marker` em `ready()`: os estados e marcadores da app, com rótulo e tom, lidos por `status_badge` e `marker` ([vocabulário visual](ui-design.md#estados-e-marcadores-de-apps)) |
 | `skeleton.web.confirm` | `Confirmation`, `confirmation_step`: a página de confirmação de uma ação irreversível, com a mesma autorização do POST ([interface](ui-design.md#ações-pela-intenção)) |
+| `skeleton.web.slots` | `resolve_slot` e `render_slot_html` (desde 0.15.0, [#1052](https://github.com/alaorneto/skeleton/issues/1052)): as contribuições visíveis de um encaixe da própria app, já executadas e com os links resolvidos, ou o encaixe desenhado, para uma view que precise deles em Python; nos templates, `{% load skeleton_slots %}` com `render_slot` e `slot_items` ([encaixes de interface](extending.md#encaixes-de-interface)) |
 | `skeleton.api.views` | `TenantAPI` e `request_fields` (o objeto de campos do corpo) |
 | `skeleton.api.openapi` | `Operation` e construtores de schema para o atributo `openapi` das views de API da app ([OpenAPI](api.md#schema-openapi)) |
 | `skeleton.jobs.registry`, `skeleton.jobs.periodic` | `JobType`, `register_job_type`, `register_periodic` em `ready()`; enfileirar é pelo `JobService` |
@@ -596,7 +600,8 @@ O arquivo `docs/service-api.md` de cada app deve conter:
 3. **Serviços:** para cada classe e método, assinatura, descrição, seções Autorização, Erros e Efeitos e um exemplo de chamada.
 4. **DTOs:** campos, tipos e significado.
 5. **Eventos publicados** (se houver): tipos e payload.
-6. **Histórico de versões:** métodos adicionados, depreciados e removidos.
+6. **Encaixes de interface** (se houver): os [encaixes](extending.md#encaixes-de-interface) que a app declara (nome, tipo, sujeito e tela) e as contribuições que registra em encaixes de outras apps.
+7. **Histórico de versões:** métodos e encaixes adicionados, depreciados e removidos.
 
 O modelo pronto está no skill `service-api` (`references/templates.md`).
 

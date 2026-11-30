@@ -30,6 +30,10 @@ class SystemConfig(AppConfig):
         from .setting_locks import register_app_setting_provider
 
         register_app_setting_provider()  # apps.<label>.* settings the platform may lock (#701).
+        from .dashboard_widgets import DASHBOARD_SLOT
+        from .slots import declare_slot
+
+        declare_slot(DASHBOARD_SLOT)  # The organization dashboard is a panel slot of the core (#1055).
         from .synchronization import post_migrate_catalog
 
         post_migrate.connect(post_migrate_catalog, sender=self, dispatch_uid="skeleton.sync.catalog")

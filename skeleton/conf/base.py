@@ -389,6 +389,9 @@ if SKELETON_ORGANIZATION_BASE_DOMAIN and "." + SKELETON_ORGANIZATION_BASE_DOMAIN
 SKELETON_ORGANIZATION_CUSTOM_DOMAINS = env.bool("SKELETON_ORGANIZATION_CUSTOM_DOMAINS", default=False)
 # Global route prefixes a derived project opens on organization hosts (#482), such as ["/reports/"].
 SKELETON_ORGANIZATION_SITE_EXTRA_PREFIXES = []
+# Check skeleton.W056 (#1053): warn about contributions to slots no installed app declares. Off by
+# default: contributing to the slot of an app that is not installed is legitimate (it stays inert).
+SKELETON_SLOTS_STRICT = False
 
 # Observability (#87): each piece stays off until its setting is present and its extra installed.
 # Bearer token of /metrics (extra [metrics], #175); without it the endpoint does not exist.

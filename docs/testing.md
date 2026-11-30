@@ -366,6 +366,23 @@ Quando uma coluna de `seal_fields` também está em `immutable_fields` (caso de 
 
 Os helpers `grant_anchor(scenario, anchor, action=..., user=... | group=...)` e `create_group(scenario, name, members)` configuram concessões e grupos pelos serviços de gestão de acesso do núcleo (como faria um administrador), evitando que os testes da app precisem importar `skeleton.access.models`. `tests/integration/test_derived_kit.py` exercita o kit nas tabelas da [receita](extending.md#contêiner-e-tabelas-derivadas), com um e com dois saltos.
 
+## Testar contribuições em encaixes
+
+Disponível a partir da 0.15.0. `skeleton.testing.slots.assert_slot_contract(contribution_name, scenario=..., subject_factory=..., allowed_actor=..., denied_actor=...)` prova, sob a role runtime, o contrato mínimo de uma contribuição a um encaixe de interface (`skeleton.system.slots`). Os passos rodam na ordem de `SLOT_CONTRACT_STEPS`, e o primeiro que falhar gera `SlotContractError` (um `AssertionError` com `step`) cuja mensagem indica qual passo falhou:
+
+0. o encaixe e a contribuição passam nos checks `skeleton.E055` e `skeleton.E056`, e o sujeito devolvido por `subject_factory` se encaixa no encaixe;
+1. `allowed_actor` vê a contribuição na organização A, com dados do tipo do encaixe e sem falha registrada;
+2. `denied_actor` (sem passar o portão ou recusado pelo serviço da app) não a vê;
+3. com a app que contribui desativada em A, a contribuição some; reativada, volta;
+4. com a app dona desativada em A, o encaixe fica vazio;
+5. a mesma pessoa na organização B vê a contribuição com um sujeito de B (controle) e não vê nada com um sujeito de A;
+6. com o `context` forçado a lançar, uma página de teste com `{% render_slot %}` responde 200, a contribuição some (um `panel` mostra a caixa neutra) e a falha é registrada como `slots.contribution_failed`;
+7. os links gerados levam só a organização e os `sysid` do sujeito, e nenhum link desenhado (inclusive no template de um `panel`) leva query string ou aponta para outra organização.
+
+`scenario` traz as organizações `a` e `b` e `admin_a` (`build_service_scenario` ou, para encaixes `external`, `external_scenario` com acesso externo também em B), com as duas apps abertas e ativas em A e B. `subject_factory(organization)` cria o sujeito na organização e devolve seus `sysid` pelos nomes de `Slot.subject`. As apps são desligadas e religadas pelo administrador de A via `configure_application`, e as demais contribuições do encaixe ficam de lado durante a execução. Os passos 3 e 4 são omitidos para o dono `skeleton` (sempre efetivo). Uma `action` ou `tab` sem `context` nem `visible` aparece onde o portão permitir; no passo 5 o kit exige apenas que o link seja o da organização B, porque a rota de destino reautoriza. O kit é chamado fora de qualquer contexto aberto e devolve os passos executados.
+
+`resolve_slot_for(slot_name, actor=..., organization=..., **subject)` e `render_slot_for(...)` resolvem ou desenham o encaixe para uma pessoa, no contexto da audiência do encaixe (membro ou portal) e com uma requisição nova a cada chamada. `isolated_slots(keep_existing=True)`, também reexportado por `skeleton.testing.registries`, inicia os encaixes e as contribuições como cópia dos registrados (ou vazios com `keep_existing=False`) e os restaura ao sair, mesmo se o teste falhar. `tests/integration/test_slots_kit.py` aplica o kit a contribuições corretas de cada tipo e a defeitos típicos (sem reautorização no serviço, `context` que não confere o sujeito na organização, link com query string, `context` que falha e rota que não recebe o sujeito), cada um reprovado no passo esperado. `tests/integration/test_notes_slot_example.py` aplica o kit à contribuição do exemplo `examples/notes` ([exemplo](extending.md#exemplo-em-examplesnotes)) e confere a página da nota.
+
 ## OIDC e SAML reais
 
 **OIDC** e **SAML** são protocolos de login entre a aplicação e um provedor de identidade (IdP). Para provar a integração, o navegador precisa percorrer os redirecionamentos reais e encerrar o fluxo com uma sessão Django válida — receber claims isoladas não substitui esse percurso. Consulte [login e protocolos](concepts.md#login-e-protocolos).

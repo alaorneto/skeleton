@@ -7,7 +7,7 @@
   "app_config": "applications.notes.apps.NotesConfig",
   "name": "Anotações",
   "description": "Anotações de demonstração do contrato de extensão",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "publisher": "skeleton-examples",
   "compatibility": {"skeleton": ">=0.9.0,<1.0.0", "python": ">=3.12,<3.15", "django": ">=6.1,<6.2"},
   "dependencies": {},
@@ -39,5 +39,5 @@
   "files": [],
   "python_dependencies": [],
   "lifecycle": {"data_retention": "retain", "maintenance": true, "backup": true},
-  "release_notes": "O cadastro da anotação é uma página única com a seção Anotação (#959): Código e Título na mesma linha e o Texto abaixo, sem abas. Exige o núcleo 0.9.0."
+  "release_notes": "Página da anotação (example_notes:note) com o encaixe de interface example_notes.note_highlights (#1056), em que a própria app contribui com Atualizada há N dias e outras apps podem contribuir só pelo nome."
 }

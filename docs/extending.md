@@ -866,7 +866,232 @@ def register():
 - **Nome e validação:** nome repetido com declaração divergente, slug inválido ou prefixo diferente de `owner_app` levanta `ImproperlyConfigured` no `ready()`. O check `skeleton.E045` recusa `owner_app` não instalada, `table_key` sem `TableSpec`, `action` inválida, template ausente ou `context` não chamável.
 - **Visibilidade:** `visible_widgets(user)` retorna apenas quadros de apps efetivas na organização atual (instalada, disponível, ativa e com dependências; somente apps com manifesto) cuja porta o ator satisfaz (`(table_key, action)` ou `capability`). As permissões são consultadas em uma única query. A porta apenas oculta o quadro — nunca concede acesso, pois o `context` deve autorizar via API de serviços da própria app.
 - **Renderização segura:** `skeleton.web.widgets.render_widget(request, widget)` executa `context` no contexto de tenant da requisição (nunca em `system_context`) dentro de um savepoint e renderiza o template da app com o dicionário retornado somado a `organization_id` e `widget`, sem processadores de contexto. Qualquer exceção degrada para o quadro neutro "Este quadro não está disponível agora." (erros inesperados são registrados por `log_internal_error` com classe e pilha sanitizada, sem a mensagem; recusas da API de serviços como `NotFound`, `Forbidden` e `Unavailable` não contam como erro interno), garantindo que nenhum quadro cause erro 500 na página.
+- **Encaixe do núcleo** (desde 0.15.0, [#1055](https://github.com/alaorneto/skeleton/issues/1055)): o painel é o [encaixe](#encaixes-de-interface) `skeleton.dashboard` do núcleo (`kind="panel"`, `subject=("organization_id",)`, valor sempre tirado do contexto de tenant) e cada quadro registrado é também a contribuição equivalente, com o mesmo nome, app, rótulo, template e porta. `visible_widgets` e `render_widget` filtram e executam o quadro pelas regras dos encaixes, sem mudar o que a pessoa vê nem o número de consultas; o painel mostra no máximo 50 quadros por pessoa (`MAX_SLOT_LIMIT`). `python manage.py skeleton_slots` lista os quadros como contribuições de `skeleton.dashboard`. O nome do quadro ocupa o mesmo espaço dos nomes de contribuição: uma contribuição já registrada com esse nome recusa o quadro. Registre quadros sempre por `register_dashboard_widget`: uma contribuição feita com `contribute` a `skeleton.dashboard` não aparece no editor e é apontada por `skeleton.E056`.
 - **Uso no painel:** o administrador adiciona o quadro ao [início interno](ui-design.md#início-da-organização) em `/o/<org>/admin/pages/home/` (bloco `widget`). No painel, ele é exibido como cartão com `label` como título apenas para quem passa na porta. Desativar a app oculta o quadro sem invalidar a página, e religá-la o restaura.
+
+## Encaixes de interface
+
+Disponível desde 0.15.0 (epic [#1050](https://github.com/alaorneto/skeleton/issues/1050)). Um **encaixe** é um lugar reservado por uma app nas próprias telas: um destaque no cabeçalho de um registro, um aviso, um painel, uma ação, uma aba. Qualquer outra app o preenche com uma **contribuição** registrada só pelo nome do encaixe, sem importar a app dona e sem declará-la em `dependencies`: se a dona não estiver instalada ou efetiva na organização, a contribuição fica inerte. O núcleo filtra as contribuições (apps efetivas, porta, `visible`), executa cada uma isolada, desenha com os próprios componentes, checa as declarações e oferece um kit de testes.
+
+`skeleton.system.slots` é [superfície pública](service-api.md#superfícies-públicas-do-núcleo-para-apps) com `Slot`, `declare_slot`, `SlotContribution`, `contribute`, `Highlight`, `Notice` e `SlotItem`; `skeleton.web.slots` (com as tags `{% load skeleton_slots %}`) desenha o encaixe na tela dona. O caminho completo:
+
+1. a app dona declara o `Slot` no `AppConfig.ready()` e escreve `{% render_slot %}` na tela ([declarar](#declarar-um-encaixe));
+2. outra app registra a `SlotContribution` no `ready()` dela, só pelo nome ([contribuir](#contribuir-num-encaixe));
+3. a cada requisição, o núcleo mostra à pessoa só o que ela pode ver ([regras de segurança](#regras-de-segurança-dos-encaixes));
+4. `manage.py check` e `manage.py skeleton_slots` apontam e listam o que foi declarado ([diagnosticar](#diagnosticar-encaixes-e-contribuições));
+5. `assert_slot_contract` prova a contribuição ([testar](#testar-uma-contribuição)).
+
+Os nomes `orders` (dona de uma tela de cliente) e `crm` (que contribui nela) são ilustrativos; o [exemplo em `examples/notes`](#exemplo-em-examplesnotes) roda na suíte.
+
+### Os cinco tipos
+
+| Tipo | Quando usar | `context` devolve | A contribuição precisa de |
+|---|---|---|---|
+| `highlight` | Um número ou estado curto sobre o sujeito, no topo da tela ("Cliente desde 2019", "3 pedidos em aberto") | `Highlight` ou tupla de até três (`HIGHLIGHT_LIMIT`) | `context` |
+| `notice` | Uma situação que pede atenção da pessoa (pendência, bloqueio, prazo) | `Notice` | `context` |
+| `panel` | Um bloco com conteúdo próprio da app que contribui (uma lista curta, um resumo) | Um mapeamento, entregue ao `template` da contribuição | `context` e `template` |
+| `action` | Um botão na barra de ações que abre uma tela da app que contribui (`method="get"`) ou envia um formulário a ela (`method="post"`) | `None`/`True` (habilitada) ou `False` (desabilitada) | `url_name`; `context` opcional |
+| `tab` | Uma aba na navegação do registro que leva a uma página da app que contribui | `None`/`True` ou `False` | `url_name`; `context` opcional |
+
+`None` num destaque, aviso ou painel significa "nada a mostrar agora". Os componentes de cada tipo (indicadores, mensagem, cartão, botões e links de aba) estão em [encaixes na interface](ui-design.md#encaixes-de-interface). Prefira o tipo mais simples: um destaque ou aviso não exige template e sai sempre no padrão visual do núcleo; use `panel` só quando o conteúdo não couber em até três indicadores.
+
+### Declarar um encaixe
+
+A app dona declara o encaixe no `AppConfig.ready()`:
+
+```python
+# applications/orders/apps.py, em OrdersConfig.ready()
+from django.utils.translation import gettext_lazy
+
+from skeleton.system.slots import Slot, declare_slot
+
+declare_slot(
+    Slot(
+        name="orders.customer_highlights",  # "<owner_app>.<slug>", slug [a-z0-9_]{1,40}
+        owner_app="orders",
+        kind="highlight",  # highlight, notice, panel, action ou tab
+        subject=("customer_id",),  # parâmetros que a tela passa, todos sysid (UUID) terminados em _id
+        label=gettext_lazy("Destaques do cliente"),  # documenta o encaixe (listagem e introspecção)
+        description=gettext_lazy("Indicadores curtos no topo da página do cliente."),
+        audience="member",  # "member" (telas da organização) ou "external" (portal)
+        limit=12,  # máximo de contribuições desenhadas, de 1 a 50 (MAX_SLOT_LIMIT)
+    )
+)
+```
+
+E a tela dona desenha o encaixe onde ele deve aparecer, passando o sujeito com os nomes de `subject`:
+
+```django
+{% load skeleton_slots %}
+{% render_slot "orders.customer_highlights" customer_id=customer.sysid %}
+```
+
+- **Onde fica cada tipo:** destaques e avisos logo abaixo do cabeçalho da página; painéis no corpo; ações dentro da barra de ações (`div.toolbar`) do cabeçalho; abas dentro do `<nav class="link-tabs">` da tela, que o núcleo preenche só com os links. Sem contribuição visível, `render_slot` não escreve nada: para não deixar uma moldura vazia, `{% slot_items "orders.customer_highlights" customer_id=customer.sysid as itens %}{% if itens %}…{% render_slot … %}…{% endif %}` testa antes de desenhar, sem executar o `context` de novo.
+- **Leiaute próprio:** `slot_items` entrega os `SlotItem` (`contribution`, `data`, `urls`, `url`, `enabled`) para uma tela que desenhe por conta própria; em Python, `skeleton.web.slots.resolve_slot(request, nome, **sujeito)` e `render_slot_html` fazem o mesmo. O resultado fica guardado na requisição para o mesmo encaixe, pessoa e sujeito.
+- **Sujeito:** só `UUID`s (`sysid`) com exatamente os nomes de `Slot.subject`; nunca código comercial, email ou outro dado pessoal. Sujeito que não confere é erro de programação da tela dona (`ValueError`), nunca escolha do cliente.
+- **Contrato público:** nome, tipo e `subject` de um encaixe são contrato da app dona, como um método da [API de serviços](service-api.md): renomear ou mudar o sujeito desliga em silêncio as contribuições existentes (só `skeleton.W056` no modo estrito as aponta), então exige versão *major*, precedida de depreciação. Documente os encaixes da app (nome, tipo, sujeito, onde aparecem) em `documentation_root`, ao lado da API de serviços.
+- **Registro:** nome fora do formato ou que não começa com `owner_app` e outro objeto com um nome já registrado levantam `ImproperlyConfigured` no `ready()`; o mesmo objeto de novo é aceito.
+- **Encaixe do núcleo:** o núcleo declara apenas `skeleton.dashboard`, o painel inicial da organização, que recebe quadros só por `register_dashboard_widget` ([quadros do painel](#quadros-do-painel-da-organização)).
+
+### Contribuir num encaixe
+
+Outra app registra a contribuição no `ready()` dela, só pelo nome do encaixe:
+
+```python
+# applications/crm/apps.py, em CrmConfig.ready()
+from django.utils.translation import gettext_lazy
+
+from skeleton.system.slots import Highlight, SlotContribution, contribute
+
+from .service_api import LoyaltyService  # a API de serviços da própria app, nunca a da dona
+
+
+def loyalty(*, request, actor, customer_id):
+    # Autoriza pela API de serviços da própria app (default deny); NotFound esconde a contribuição.
+    membership = LoyaltyService().membership(actor=actor, customer_id=customer_id)
+    if membership is None:
+        return None  # nada a mostrar para este cliente
+    return Highlight(
+        label=gettext_lazy("Cliente desde"),
+        value=membership.since.year,
+        tone="info",  # neutral, info, success, warning ou danger
+        href_name="crm:membership",  # rota da própria app, com namespace
+        href_args=("customer_id",),  # só valores do sujeito entram no link
+    )
+
+
+contribute(
+    SlotContribution(
+        slot="orders.customer_highlights",  # o encaixe, como texto: não precisa existir
+        name="crm.loyalty",  # "<owner_app>.<slug>" de quem contribui
+        owner_app="crm",
+        label=gettext_lazy("Fidelidade"),
+        order=50,  # menor primeiro; empate pelo nome
+        context=loyalty,
+        table_key="crm.membership",  # porta opcional: (table_key, action) ou capability
+        action="read",
+    )
+)
+
+# Uma aba que leva a uma página do crm; sem context, só a porta decide se ela aparece.
+contribute(
+    SlotContribution(
+        slot="orders.customer_tabs",
+        name="crm.history",
+        owner_app="crm",
+        label=gettext_lazy("Fidelidade"),
+        url_name="crm:customer-history",  # recebe organization_id e customer_id
+        table_key="crm.membership",
+    )
+)
+```
+
+- **`context(*, request, actor, **sujeito)`** devolve o dado do tipo ([tabela acima](#os-cinco-tipos)) e lê só pela API de serviços da própria app, sem efeitos colaterais: ele roda a cada desenho da página. Num `panel`, o mapeamento devolvido chega ao `template` da contribuição somado a `organization_id`, `slot` e `contribution`.
+- **`visible(*, actor, **sujeito)`** é opcional e só esconde (por exemplo, quando o cliente não tem cartão). A **porta** (`table_key` com `action`, ou `capability`) funciona como a de uma entrada de menu: lida uma vez por requisição, também só esconde.
+- **Links:** `href_name` (destaque e aviso) e `url_name` (ação e aba) são nomes completos de rota da app que contribui, com o namespace (num encaixe `external`, o do portal da app, `"crm_portal:card"`). O núcleo os resolve com `reverse` passando só a organização do contexto (`organization_id`) e valores do sujeito: os nomeados em `href_args` ou, numa ação ou aba, todos os do encaixe; por isso a rota de uma ação ou aba recebe exatamente `organization_id` e os parâmetros do `subject`. Um nome em `href_args` fora do sujeito é recusado, e nada além desses valores entra na URL.
+- **Ação com `method="post"`:** sai como formulário com CSRF; a view de destino é da app que contribui e reautoriza a operação, como qualquer `POST`.
+- **Registro:** `contribute` recusa nome fora do formato ou fora de `owner_app`, outro objeto com um nome registrado, `method` diferente de `get`/`post`, `order` não inteiro, `context` ou `visible` não chamáveis e `template` que não termina em `.html`, mas não exige o encaixe declarado.
+
+### Contribuir para uma app que pode não estar instalada
+
+Uma app que estende vários produtos contribui nos encaixes de todos eles sem depender de nenhum: a contribuição cita o encaixe só como texto, nunca importa a app dona e não a declara em `dependencies` (importar o `service_api` da dona exigiria a dependência, `skeleton.E019`).
+
+- **Dona ausente ou desligada:** se nenhuma app instalada declara o encaixe, a contribuição fica registrada e inerte; ela aparece no dia em que a dona for instalada e ficar efetiva na organização, sem nova versão de quem contribui. Na organização em que a dona estiver desativada, o encaixe some com as contribuições.
+- **Checks:** o `skeleton.E056` só checa contribuições a encaixes declarados nesta instalação; uma contribuição a encaixe ausente não gera erro, porque é uso legítimo. Para pegar um nome digitado errado em desenvolvimento ou na CI, ligue `SKELETON_SLOTS_STRICT = True`, que avisa com `skeleton.W056`, e teste a contribuição com o kit numa instalação que tenha a dona.
+- **Dados:** o sujeito é só um `sysid` da dona. O `context` não lê a tabela da dona: procura os próprios dados por essa chave (por exemplo, a `Membership` do `crm` guarda o `customer_id`), sempre pela API de serviços da própria app, filtrando pela organização do contexto. Um `sysid` que não existe ou é de outra organização deve se comportar como "nada a mostrar" (`None` ou `NotFound`), nunca vazar dados.
+
+### Regras de segurança dos encaixes
+
+- **A porta e `visible` apenas ocultam.** Quem decide o que a pessoa vê é o `context`, pela API de serviços da própria app (`authorized_queryset`, `require_record_action`, capacidades), com default deny. Uma contribuição sem porta cujo `context` não pergunta à API de serviços aparece para todos: o kit reprova esse defeito.
+- **Nada em `system_context`.** Cada `context` roda no contexto de tenant da requisição (num encaixe `external`, no contexto do portal, com métodos `@service_method(allow_external=True)`; veja [acesso externo](access-control.md#acesso-externo-portal)), num savepoint, e nunca troca de organização.
+- **Sujeito e links só com `sysid`.** Nenhum dado pessoal circula pelo encaixe; os links levam só a organização e os valores do sujeito, e a rota de destino reautoriza.
+- **Texto escapado.** Rótulos, valores e textos devolvidos são escapados pelos componentes do núcleo; o template de um `panel` segue as regras de templates de app ([interface](ui-design.md)), sem script inline nem estilo embutido.
+- **Falha isolada.** `PermissionDenied`, `NotFound`, `Forbidden` e `Unavailable` escondem a contribuição sem log; outra exceção, retorno fora do tipo ou link que não resolve escondem a contribuição (no `panel`, a caixa neutra "Este conteúdo não está disponível agora.") e registram `slots.contribution_failed` com classe e pilha sanitizada, sem a mensagem. Uma exceção em `visible` registra `slots.visible_failed`. Nenhuma contribuição derruba a tela dona com erro 500.
+- **Custo fixo.** Permissões, capacidades e estados das apps são lidos uma vez por requisição, qualquer que seja o número de encaixes na tela; cada `context` roda uma vez por encaixe, pessoa e sujeito.
+
+### Diagnosticar encaixes e contribuições
+
+- **Checks:** `python manage.py check` aponta encaixes incoerentes (`skeleton.E055`: app dona, tipo, `audience`, `subject`, `limit`) e contribuições que não cabem num encaixe declarado nesta instalação (`skeleton.E056`: parte incompatível com o tipo, template inexistente, `url_name` que não resolve com `organization_id` e o `subject`, tabela e ação da porta, contribuição direta a `skeleton.dashboard`); `skeleton.W056` só com `SKELETON_SLOTS_STRICT = True` ([referência dos checks](checks.md)).
+- **Listagem:** `python manage.py skeleton_slots [--app <label>] [--json]` lista cada encaixe com dono, tipo, `audience`, `subject` e limite, e as contribuições em ordem de desenho (nome, app, `order`), marcando como inertes as de encaixes que nenhuma app instalada declara; com `--app`, mostra os encaixes da app (com todas as contribuições) e só as contribuições dela nos demais. O comando lê apenas o registro do processo: não consulta o banco nem executa `context` ou `visible`. Na API de serviços, `skeleton.service_api.inspection.app_slots()` devolve o mesmo por app (`AppSlots`). Com o exemplo ligado:
+
+  ```text
+  example_notes.note_highlights  owner example_notes, highlight, member, subject note_id, limit 6
+      100  example_notes.freshness  (example_notes)
+  skeleton.dashboard  owner skeleton, panel, member, subject organization_id, limit 50
+      100  example_notes.recent  (example_notes)
+  ```
+
+- **Por que a contribuição não aparece:** confira, nesta ordem, se o encaixe está declarado (a listagem não marca a contribuição como inerte); se as duas apps estão efetivas na organização; se a pessoa passa na porta e o `visible` é verdadeiro; se o encaixe está na audiência certa (membro ou portal); se `Slot.limit` não cortou a lista; se o `context` devolveu `None` ou foi recusado pela API de serviços; e, nos logs, os eventos `slots.contribution_failed`, `slots.visible_failed` e `slots.incompatible_contribution` com o nome da contribuição.
+
+### Testar uma contribuição
+
+`skeleton.testing.slots.assert_slot_contract` prova, em PostgreSQL com a role runtime, o contrato mínimo de uma contribuição: checks, quem pode vê, default deny, app que contribui e app dona desativadas, isolamento A/B, `context` que lança sem derrubar a página e links só com `sysid` ([testar contribuições em encaixes](testing.md#testar-contribuições-em-encaixes)). As duas apps ficam abertas e ativas em A e B, e o `subject_factory` cria o sujeito em cada organização:
+
+```python
+from skeleton.testing.applications import activate_app, open_app
+from skeleton.testing.service_api import build_service_scenario
+from skeleton.testing.slots import SLOT_CONTRACT_STEPS, assert_slot_contract
+
+
+def test_loyalty_highlight(skeleton_db):
+    scenario = build_service_scenario(Membership, slug="crm-loyalty")  # a tabela da app que contribui
+    for label in ("orders", "crm"):
+        open_app(label)
+        for organization in (scenario.a, scenario.b):
+            activate_app(label, organization.pk)
+    steps = assert_slot_contract(
+        "crm.loyalty",
+        scenario=scenario,
+        subject_factory=lambda organization: {"customer_id": make_membership(scenario, organization).customer_id},
+        allowed_actor=scenario.member,
+        denied_actor=scenario.denied,
+    )
+    assert steps == tuple(SLOT_CONTRACT_STEPS)
+```
+
+Para testar a contribuição a uma app que não é dependência, rode o teste num projeto (ou no [projeto hospedeiro](testing.md#projeto-hospedeiro-para-apps-em-repositório-próprio)) que instale as duas, ou registre no próprio teste uma app de fixture como dona e declare nela um `Slot` com o mesmo nome dentro de `isolated_slots()`, como faz `tests/integration/test_slots_kit.py`. `resolve_slot_for` e `render_slot_for` resolvem ou desenham o encaixe como uma pessoa, para conferir o HTML.
+
+### Exemplo em `examples/notes`
+
+A app de exemplo declara um encaixe e contribui nele (`examples/notes/slots.py`, chamado pelo `NotesConfig.ready()`):
+
+```python
+NOTE_HIGHLIGHTS = Slot(
+    name="example_notes.note_highlights",
+    owner_app="example_notes",
+    kind="highlight",
+    subject=("note_id",),
+    label=gettext_lazy("Destaques da anotação"),
+    description=gettext_lazy("Indicadores curtos no topo da página de uma anotação."),
+    limit=6,
+)
+
+
+def freshness(*, request, actor, note_id):
+    note = NoteService().get_note(actor=actor, note_id=note_id)  # NotFound hides the contribution.
+    days = max((timezone.now() - note.updated_at).days, 0)
+    stale = days >= STALE_AFTER_DAYS
+    return Highlight(
+        label=gettext("Atualizada há"),
+        value=days or gettext("menos de 1"),  # "Atualizada há menos de 1 dia" on the day of the change
+        unit=ngettext("dia", "dias", days or 1),
+        tone="warning" if stale else "neutral",
+        detail=gettext("Considere revisar o conteúdo.") if stale else "",
+    )
+
+
+FRESHNESS = SlotContribution(
+    slot=NOTE_HIGHLIGHTS.name,
+    name="example_notes.freshness",
+    owner_app="example_notes",
+    label=gettext_lazy("Atualização"),
+    context=freshness,
+    table_key="example_notes.note",
+    action="read",
+)
+```
+
+A página da nota (`/o/<org>/apps/example_notes/notes/<sysid>/`, rota `example_notes:note`, aberta pelo título na página inicial da app) desenha o encaixe em `examples/notes/templates/example_notes/note.html` com `slot_items` e `render_slot`, e mostra "Atualizada há N dias" a quem pode ler a nota (em tom de atenção depois de 90 dias). Outra app poderia contribuir no mesmo encaixe só pelo nome `example_notes.note_highlights`. `tests/integration/test_notes_slot_example.py` aplica `assert_slot_contract` à contribuição e confere a página.
 
 ## Permissões e fluxo HTML
 

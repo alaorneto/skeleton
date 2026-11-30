@@ -50,3 +50,6 @@ class NotesConfig(AppConfig):
         from .widgets import register as register_widgets
 
         register_widgets()  # The dashboard widget example_notes.recent (#620).
+        from .slots import register as register_slots
+
+        register_slots()  # The slot example_notes.note_highlights and its contribution (#1056).
