@@ -1,8 +1,8 @@
 """The settings area of an organization (#621): the hub ``/o/<org>/admin/``.
 
 Only presentation: the hub lists, by group, the entries of ``SETTINGS_GROUPS`` this person sees;
-each target view keeps its own authorization. Without any entry besides the ones every member sees
-(Tables), the hub does not exist for that person (the same neutral 404 as any missing page).
+each target view keeps its own authorization. Every member has the personal group (#1029), so
+every member reaches the hub; the administrative groups show only to whom opens their gates.
 """
 
 from django.http import Http404
@@ -14,6 +14,7 @@ from skeleton.web.views import tenant_page
 
 __all__ = [
     "home_page_editor",
+    "membership",
     "organization_admin",
     "organization_home_page",
     "organization_public_page",
@@ -29,7 +30,30 @@ def organization_admin(request, organization_id):
     return render(
         request,
         "skeleton/web/settings/hub.html",
-        {"title": gettext("Configuração da organização"), "groups": groups, "organization_id": organization_id},
+        {"title": gettext("Configuração"), "groups": groups, "organization_id": organization_id},
+    )
+
+
+@tenant_page()
+def membership(request, organization_id):
+    """``/o/<org>/admin/me/``: the person's own membership here and the way out of it (#1029).
+
+    Reads only the active membership of ``request.user`` and the roles it holds (directly or by a
+    group); leaving stays on ``web:leave-organization``, with CSRF and the membership revision.
+    """
+    from skeleton.access.policies import active_membership, effective_roles
+
+    record = active_membership(request.user)
+    roles = sorted({role.name for role in effective_roles(request.user)}, key=str.casefold)
+    return render(
+        request,
+        "skeleton/web/settings/membership.html",
+        {
+            "title": gettext("Seu vínculo"),
+            "membership": record,
+            "roles": roles,
+            "organization_id": organization_id,
+        },
     )
 
 

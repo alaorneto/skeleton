@@ -2,7 +2,8 @@
 Menu lateral da organização. No desktop fica fixo à esquerda; no celular vira um
 painel recolhível (Flowbite collapse) e, sem JavaScript, permanece aberto.
 Fora da área de configuração: só o Início e as telas dos apps ativos; a engrenagem ao lado do
-nome leva à área (#621) para quem vê algum item dela. Nas rotas da área, o menu de configuração.
+nome leva à área (#621), aberta a todo membro pelo grupo pessoal "Você" (#1029). Nas rotas da
+área, o menu de configuração.
 Links não concedem acesso: cada tela revalida a autorização no servidor.
 {% endcomment %}
 {% url 'web:dashboard' organization_id as dashboard_url %}{% url 'web:organization-admin' organization_id as settings_hub_url %}
@@ -11,13 +12,13 @@ Links não concedem acesso: cada tela revalida a autorização no servidor.
     <span class="flex min-w-0 items-center gap-2">{% include "skeleton/web/components/icon.html" with name="organization"|concept_icon %}<span class="truncate">{{ current_organization.organization_name|default:_("Organização") }}</span></span>
     <span class="sr-only">— {% if settings_area %}{% translate "menu de configuração" %}{% else %}{% translate "menu da organização" %}{% endif %}</span>{% include "skeleton/web/components/icon.html" with name="chevron-down" class="size-4 transition-transform group-aria-expanded:rotate-180" %}
   </button>
-  <nav id="org-sidebar" aria-label="{% if settings_area %}{% translate "Configuração da organização" %}{% else %}{% translate "Organização" %}{% endif %}" class="sidebar hidden lg:block! max-lg:noscript:block! max-lg:mb-6">
+  <nav id="org-sidebar" aria-label="{% if settings_area %}{% translate "Configuração" %}{% else %}{% translate "Organização" %}{% endif %}" class="sidebar hidden lg:block! max-lg:noscript:block! max-lg:mb-6">
     <div class="sidebar-org flex items-start justify-between gap-2">
       <div class="min-w-0">
         <p class="page-eyebrow">{% if settings_area %}{% translate "Configuração" %}{% else %}{% translate "Organização" %}{% endif %}</p>
         <p class="truncate text-sm font-semibold text-heading">{{ current_organization.organization_name|default:"—" }}</p>
       </div>
-      {% if can_open_settings and not settings_area %}<a class="btn btn-ghost btn-sm shrink-0 px-2" href="{{ settings_hub_url }}" aria-label="{% translate "Configuração da organização" %}" title="{% translate "Configuração da organização" %}">{% include "skeleton/web/components/icon.html" with name="configuration"|concept_icon %}</a>{% endif %}
+      {% if can_open_settings and not settings_area %}<a class="btn btn-ghost btn-sm shrink-0 px-2" href="{{ settings_hub_url }}" aria-label="{% translate "Configuração" %}" title="{% translate "Configuração" %}">{% include "skeleton/web/components/icon.html" with name="configuration"|concept_icon %}</a>{% endif %}
     </div>
     {% if settings_area %}
     <ul class="sidebar-list">

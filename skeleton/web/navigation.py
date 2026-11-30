@@ -67,7 +67,8 @@ class SettingsItem:
     ``custom_domains`` (the feature on and the administrator), ``billing`` (billing on and
     ``billing.view``), ``audit`` (the administrator or the ``audit`` action on some table),
     ``member`` (any member) or ``access:<section>`` (a section of ``ACCESS_SECTIONS`` the person
-    sees). ``routes`` are the view names that mark the entry as the current one. ``icon`` is a
+    sees). ``personal`` marks a page of the person outside the organization, whose URL takes no
+    ``organization_id``. ``routes`` are the view names that mark the entry as the current one. ``icon`` is a
     concept of ``skeleton.web.icons.CONCEPT_ICONS``, never an icon name (#768).
     """
 
@@ -78,11 +79,45 @@ class SettingsItem:
     routes: tuple[str, ...] = ()
     # One line on the card of the settings hub (#780): what the person does there.
     description: Any = ""
+    # A page of the person, outside the organization (no ``organization_id`` in its URL, #1029).
+    personal: bool = False
 
 
 # The settings area of an organization, grouped by what a person is trying to do (#621). Only the
 # links move here: every target view keeps its own authorization.
 SETTINGS_GROUPS: tuple[tuple[str, Any, tuple[SettingsItem, ...]], ...] = (
+    # What concerns the person themself (#1029): open to every member, so the gear always shows.
+    # Notifications and the account are the person's own pages, valid in every organization.
+    (
+        "personal",
+        gettext_lazy("Você"),
+        (
+            SettingsItem(
+                "web:membership",
+                gettext_lazy("Seu vínculo"),
+                "join_links",
+                "member",
+                ("web:membership", "web:leave-organization"),
+                gettext_lazy("Sua participação nesta organização e a saída dela."),
+            ),
+            SettingsItem(
+                "notifications:preferences",
+                gettext_lazy("Suas notificações"),
+                "notifications",
+                "member",
+                description=gettext_lazy("Como os avisos chegam a você, em todas as organizações."),
+                personal=True,
+            ),
+            SettingsItem(
+                "web:profile",
+                gettext_lazy("Sua conta"),
+                "account",
+                "member",
+                description=gettext_lazy("Nome, email, senha e segurança, em todas as organizações."),
+                personal=True,
+            ),
+        ),
+    ),
     (
         "organization",
         gettext_lazy("Organização"),
@@ -306,8 +341,6 @@ SETTINGS_ROUTE_NAMES: frozenset[str] = frozenset(
         *(route for _, _, items in SETTINGS_GROUPS for item in items for route in item.routes),
     }
 )
-# Entries every member sees: they alone never show the gear (#621).
-EVERY_MEMBER = frozenset({"member"})
 
 
 def _gate_open(gate: str, facts: dict[str, Any]) -> bool:
@@ -337,7 +370,7 @@ def settings_navigation(
 ) -> list[dict[str, Any]]:
     """The groups of the settings area with only the entries this person sees (no query of its own).
 
-    Each entry is ``{label, icon, url, current, every_member}``; a group without entries is left out.
+    Each entry is ``{label, icon, description, url, current}``; a group without entries is left out.
     """
     from skeleton.tenancy.site_domains import custom_domains_enabled
 
@@ -360,6 +393,8 @@ def settings_navigation(
             if item.gate.startswith("access:"):
                 section = sections[item.gate.removeprefix("access:")]
                 url, current = section["url"], bool(section["current"]) and in_area
+            elif item.personal:
+                url, current = reverse(item.url_name), False
             else:
                 url = reverse(item.url_name, kwargs={"organization_id": organization_id})
                 current = view_name in (item.routes or (item.url_name,))
@@ -370,7 +405,6 @@ def settings_navigation(
                     "description": item.description,
                     "url": url,
                     "current": current,
-                    "every_member": item.gate in EVERY_MEMBER,
                 }
             )
         if entries:
@@ -396,8 +430,8 @@ def settings_navigation_for(request: HttpRequest, organization_id: Any) -> list[
 
 
 def can_open_settings(groups: list[dict[str, Any]]) -> bool:
-    """Whether the gear shows: some entry besides the ones every member sees (Tables)."""
-    return any(not item["every_member"] for group in groups for item in group["items"])
+    """Whether the gear shows: some entry; every member has the personal ones (#1029)."""
+    return any(group["items"] for group in groups)
 
 
 def _access_navigation(organization_id: Any, resource: str | None, capabilities: frozenset[str]) -> dict[str, Any]:
