@@ -2,6 +2,12 @@
 
 As versões depois da tag de base são escritas pelo workflow de release (`scripts/release.py run`): não edite as seções de versão à mão.
 
+## [1.2.3](https://github.com/alaorneto/dev-workflow/compare/v1.2.2...v1.2.3) — 2026-11-30
+
+### Manutenção
+
+- Atualizar o claude-code-action para a 1.0.290 no modelo do semver-analysis ([#65](https://github.com/alaorneto/dev-workflow/issues/65)) — PR [#66](https://github.com/alaorneto/dev-workflow/pull/66)
+
 ## [1.2.2](https://github.com/alaorneto/dev-workflow/compare/v1.2.1...v1.2.2) — 2026-11-29
 
 ### Manutenção
