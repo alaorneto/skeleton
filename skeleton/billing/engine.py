@@ -22,6 +22,10 @@ is charged on the next invoice (#1036): there is no invoice in the middle of the
   schedules ``ends_at`` and ``scheduled_price``), without refund.
 - **Incomplete:** a subscription whose first invoice is unpaid does not renew and refuses
   changes; paying it late restarts the period at the payment.
+- **Opening** (``opening_invoice``, the signup, #1039): inside the block a subscription started
+  without free months waits for its first invoice, add-ons and a base change join it as
+  ``pending`` items, and the block's end issues one invoice with all of them and the discount of
+  a voucher redeemed inside (the opening sources).
 - **Renew** (``renew_due``, lines by ``renewal_lines``): on the period end the items are
   charged in advance for the month that starts (proportionally to a full month when the
   platform changed the billing day, a transition period) and the month that closes is
@@ -36,7 +40,9 @@ for the first invoice of a subscription without free months.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -93,8 +99,18 @@ def register_after_renewal(callback: Callable[[Any, list[LineDraft], datetime], 
 _after_settlement: list[Callable[[Any, datetime], None]] = []
 
 
-def register_line_source(source: LineSource, *, order: int = 100) -> None:
-    """Add ``source`` to every renewal invoice; lower ``order`` runs first (discounts run last)."""
+# Contributions to the opening invoice (``opening_invoice``): the voucher module registers its discounts.
+_opening_sources: list[LineSource] = []
+
+
+def register_line_source(source: LineSource, *, order: int = 100, opening: bool = False) -> None:
+    """Add ``source`` to every renewal invoice; lower ``order`` runs first (discounts run last).
+
+    ``opening`` also adds it to the opening invoice of a signup (#1039), after the packages; it is
+    called with an empty closing period (``start`` twice).
+    """
+    if opening and source not in _opening_sources:
+        _opening_sources.append(source)
     if any(existing is source for _, existing in _line_sources):
         return
     _line_sources.append((order, source))
@@ -182,10 +198,23 @@ class SubscriptionNotActive(ValidationError):
     """Raised when an incomplete subscription cannot accept item or plan changes (#883)."""
 
 
+# Inside ``opening_invoice``: the first invoice waits for the end of the block (#1039).
+_opening: ContextVar[bool] = ContextVar("skeleton_billing_opening", default=False)
+
+
+def _opening_pending(subscription: Any) -> bool:
+    """Whether ``subscription`` is incomplete without its first invoice yet, inside ``opening_invoice``."""
+    from .models import Subscription
+
+    return (
+        _opening.get() and subscription.status == Subscription.Status.INCOMPLETE and not subscription.invoices.exists()
+    )
+
+
 def _require_active(subscription: Any) -> None:
     from .models import Subscription
 
-    if subscription.status == Subscription.Status.INCOMPLETE:
+    if subscription.status == Subscription.Status.INCOMPLETE and not _opening_pending(subscription):
         raise SubscriptionNotActive(
             {
                 "subscription": ValidationError(
@@ -574,7 +603,7 @@ def start_subscription(price: Any, *, now: datetime | None = None) -> Any:
     item.save()
     _subscription_changed(subscription)
     forget()
-    if not trial:
+    if not trial and not _opening.get():
         full = price.unit_amount
         issue_invoice(
             billing_account,
@@ -585,6 +614,77 @@ def start_subscription(price: Any, *, now: datetime | None = None) -> Any:
             due_at=now,
         )
     return subscription
+
+
+def _new_item_status(subscription: Any) -> str:
+    """Active at once; ``pending`` until the opening invoice is paid while the subscription is incomplete."""
+    from .models import Subscription, SubscriptionItem
+
+    if subscription.status == Subscription.Status.INCOMPLETE:
+        return SubscriptionItem.Status.PENDING
+    return SubscriptionItem.Status.ACTIVE
+
+
+@contextmanager
+def opening_invoice(*, now: datetime | None = None) -> Iterator[None]:
+    """Contract several packages at once and issue one first invoice for all of them (the signup, #1039).
+
+    Inside the block, a subscription started without free months does not issue its first
+    invoice yet, and add-ons (or another base package) may join it while it is ``incomplete``,
+    as ``pending`` items. When the block ends without an error, ``issue_opening_invoice`` charges
+    every pending item for the first period, with the discount of a voucher redeemed inside.
+    With free months (``trialing``) or billing off nothing changes. Runs in the organization's
+    context; an error inside leaves nothing to issue (the caller's transaction goes back).
+    """
+    token = _opening.set(True)
+    try:
+        yield
+    finally:
+        _opening.reset(token)
+    issue_opening_invoice(now=now)
+
+
+def issue_opening_invoice(*, now: datetime | None = None) -> Any:
+    """The first invoice of an incomplete subscription that has none yet (``opening_invoice``), or ``None``.
+
+    One ``subscription`` line per pending item for the whole first period, then the opening
+    sources (voucher discounts) and the after-renewal callbacks (a voucher's cycle is used).
+    """
+    from .models import Subscription, SubscriptionItem
+
+    now = _now(now)
+    subscription = current_subscription(lock=True)
+    if subscription is None or subscription.status != Subscription.Status.INCOMPLETE or subscription.invoices.exists():
+        return None
+    start, end = subscription.current_period_start, subscription.current_period_end
+    pending = (
+        subscription.items.filter(status=SubscriptionItem.Status.PENDING)
+        .select_related("price", "price__product")
+        .order_by("created_at", "sysid")
+    )
+    lines = [
+        _line("subscription", item, item.price.unit_amount * item.quantity, start=start, end=end) for item in pending
+    ]
+    if not lines:
+        return None
+    for source in _opening_sources:
+        lines.extend(source(subscription, start, start, lines, now))
+    invoice = issue_invoice(subscription.account, subscription, lines, now=now, period=(start, end), due_at=now)
+    for callback in _after_renewal:
+        callback(subscription, lines, now)
+    return invoice
+
+
+TERMS_VERSION = "1"  # The version of the contracting terms a person accepts (signup and billing page).
+
+
+def accept_terms(version: str = TERMS_VERSION, *, now: datetime | None = None) -> None:
+    """Record on the organization's billing account that the terms ``version`` were accepted now."""
+    billing_account = ensure_account()
+    if billing_account.terms_version_accepted != version[:32]:
+        billing_account.terms_version_accepted = version[:32]
+        billing_account.terms_accepted_at = _now(now)
+        billing_account.save(update_fields={"terms_version_accepted", "terms_accepted_at"})
 
 
 def _require_cycle(subscription: Any, price: Any) -> None:
@@ -650,7 +750,7 @@ def switch_base(price: Any, *, now: datetime | None = None) -> Any:
         subscription=subscription,
         price=price,
         quantity=1,
-        status=SubscriptionItem.Status.ACTIVE,
+        status=_new_item_status(subscription),
         starts_at=now,
         trial_end=subscription.trial_end if trialing else None,
         replaces=old,
@@ -725,7 +825,7 @@ def add_addon(price: Any, *, now: datetime | None = None) -> Any:
         subscription=subscription,
         price=price,
         quantity=1,
-        status=SubscriptionItem.Status.ACTIVE,
+        status=_new_item_status(subscription),
         starts_at=now,
         trial_end=subscription.trial_end if trialing else None,
     )

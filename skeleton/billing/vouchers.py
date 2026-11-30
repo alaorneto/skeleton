@@ -22,6 +22,11 @@ last use has one winner), one redemption per organization and the currency of a 
 A code that does not exist, is inactive, expired, exhausted, meant for another organization or
 does not fit answers the same ``invalid_voucher``, and attempts are rate limited per
 organization and per person.
+
+``preview`` answers whether a code would be accepted, for a page that shows the discount before
+anything is written (the signup's summary, #1039): the same checks as ``redeem`` but without the
+row lock, without counting a use and without the rate limit (the final ``redeem`` applies it).
+At the signup there is no organization yet, so a voucher restricted to one is always refused.
 """
 
 from __future__ import annotations
@@ -105,6 +110,37 @@ def redeem(code: str, *, user: Any = None, now: datetime | None = None) -> Any:
     redemption.save()
     forget()
     return redemption
+
+
+def preview(
+    code: str,
+    *,
+    organization_id: Any = None,
+    currency: str | None = None,
+    trialing: bool = False,
+    now: datetime | None = None,
+) -> Any:
+    """The voucher ``code`` would be accepted for ``organization_id`` (``None``: an organization to be created).
+
+    Returns the ``Voucher`` (read only, never locked or counted). Refused with the neutral
+    ``invalid_voucher`` when it does not exist, is not usable now, is restricted to another
+    organization (to any, without ``organization_id``), is fixed in another ``currency`` than the
+    one given, or extends a trial that will not exist (``trialing`` false). Whether the
+    organization already used it is ``redeem``'s check: it reads the organization's rows.
+    """
+    from .models import Voucher
+
+    now = _now(now)
+    voucher = Voucher.objects.filter(code=normalize(code)).first()
+    if voucher is None or not voucher.usable(now=now):
+        raise _refused()
+    if voucher.restricted_organization_id is not None and voucher.restricted_organization_id != organization_id:
+        raise _refused()
+    if voucher.kind == Voucher.Kind.FIXED and currency is not None and voucher.currency != currency:
+        raise _refused()
+    if voucher.kind == Voucher.Kind.TRIAL_EXTENSION and not trialing:
+        raise _refused()
+    return voucher
 
 
 @dataclass(frozen=True)
@@ -319,5 +355,5 @@ def consume_cycles(subscription: Any, lines: list[LineDraft], now: datetime) -> 
 
 
 def register_voucher_lines() -> None:
-    register_line_source(discount_lines, order=DISCOUNT_ORDER)
+    register_line_source(discount_lines, order=DISCOUNT_ORDER, opening=True)
     register_after_renewal(consume_cycles)

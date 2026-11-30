@@ -1,6 +1,16 @@
-"""The self-service signup of an organization (#715) at /organizations/new/: 404 while it is off."""
+"""The self-service signup of an organization (#715, #1039) at /organizations/new/: 404 while it is off.
+
+The person chooses a base package and add-ons (cards, #956) and, with billing on, may type a
+voucher; the summary below them is rendered by the server from ``skeleton.billing.quote`` (the
+monthly total, the allowance, the prices above it, the discount and the first invoice). Without
+JavaScript: the button "Atualizar resumo" (``action=preview``) only recomputes the page with
+what was marked (200, nothing created), "Criar organização" (``action=create``) validates and
+creates. Errors come back on their fields with 400 and what was typed.
+"""
 
 from __future__ import annotations
+
+from typing import Any
 
 from django import forms
 from django.contrib.auth.decorators import login_required
@@ -8,7 +18,9 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.http import Http404
 from django.shortcuts import redirect, render
 from django.urls import reverse
-from django.utils.translation import gettext, gettext_lazy
+from django.utils import timezone
+from django.utils.html import format_html_join
+from django.utils.translation import gettext, gettext_lazy, ngettext
 from django.views.decorators.http import require_http_methods, require_safe
 
 from skeleton.tenancy import signup
@@ -16,11 +28,25 @@ from skeleton.tenancy import signup
 from .form_widgets import ChoiceCards
 from .slug_check import slug_check_attrs, slug_check_response
 
+PREVIEW = "preview"
+CREATE = "create"
+
+
+class AddonCards(ChoiceCards):
+    """Cards with a checkbox each: any number of add-ons, the same look as the base package's cards."""
+
+    allow_multiple_selected = True
+    input_type = "checkbox"
+
+    def use_required_attribute(self, initial: Any) -> bool:
+        return False
+
+    def value_omitted_from_data(self, data: Any, files: Any, name: str) -> bool:
+        return False  # An unmarked checkbox is not sent: never "omitted".
+
 
 class SignupForm(forms.Form):
-    """Name, identifier and the bundle (#956): each bundle is a card with what it brings."""
-
-    sections = ((None, (("name", 8), ("slug", 4), "bundle", "accept_terms")),)
+    """Organization, base package, add-ons, voucher and terms (the last two only with billing on)."""
 
     name = forms.CharField(
         label=gettext_lazy("Nome da organização"),
@@ -37,33 +63,58 @@ class SignupForm(forms.Form):
             "Letras minúsculas, dígitos e hífen; aparece no endereço. O administrador pode trocá-lo depois."
         ),
     )
-    bundle = forms.ChoiceField(label=gettext_lazy("Pacote"), choices=())
-    accept_terms = forms.BooleanField(
-        label=gettext_lazy("Aceito os termos de contratação do pacote escolhido"),
+    bundle = forms.ChoiceField(label=gettext_lazy("Escolha o pacote base"), choices=())
+    addons = forms.MultipleChoiceField(label=gettext_lazy("Escolha os add-ons que quiser"), choices=(), required=False)
+    voucher = forms.CharField(
+        label=gettext_lazy("Código do voucher"),
+        max_length=40,
         required=False,
-        help_text=gettext_lazy(
-            "Vale para um pacote pago: o preço é contratado e o pagamento da primeira fatura abre em seguida."
-        ),
+        widget=forms.TextInput(attrs={"autocomplete": "off", "spellcheck": "false", "autocapitalize": "characters"}),
+        help_text=gettext_lazy("O desconto aparece no resumo ao atualizá-lo."),
+    )
+    accept_terms = forms.BooleanField(
+        label=gettext_lazy("Aceito os termos de contratação dos pacotes escolhidos"),
+        required=False,
+        help_text=gettext_lazy("Os valores e as datas da contratação são os do resumo acima."),
     )
 
-    def __init__(self, *args, bundles=(), descriptions=None, **kwargs):
+    def __init__(self, *args, bundles=(), addons=(), billing=False, cards=None, **kwargs):
         super().__init__(*args, **kwargs)
-        field = self.fields["bundle"]
-        field.choices = [(item.code, item.label) for item in bundles]
-        field.widget = ChoiceCards(
-            choices=field.choices,
-            descriptions=descriptions or {},
-            icons={item.code: "cube" for item in bundles},
-        )
-        # The sensible choice comes marked: the platform's default bundle, else the first one.
-        default = next((item for item in bundles if item.is_default), bundles[0] if bundles else None)
+        cards = cards or {}
+        for name, items in (("bundle", bundles), ("addons", addons)):
+            field = self.fields[name]
+            field.choices = [(item.code, cards.get(item.code, (item.label, ""))[0]) for item in items]
+            widget = ChoiceCards if name == "bundle" else AddonCards
+            field.widget = widget(
+                choices=field.choices,
+                descriptions={item.code: cards.get(item.code, ("", ""))[1] for item in items},
+                icons={item.code: "cube" for item in items},
+            )
+        if not addons:
+            del self.fields["addons"]
+        if not billing:
+            del self.fields["voucher"]
+            del self.fields["accept_terms"]
+        # The sensible choice comes marked: the platform's default package, else the first one.
+        default = default_bundle(bundles)
         if default is not None:
             self.fields["bundle"].initial = default.code
         slug_check_attrs(self.fields["slug"], url=reverse("web:organization-signup-slug"))
+        self.sections = (
+            (gettext("Organização"), (("name", 8), ("slug", 4))),
+            (gettext("Pacote base"), ("bundle",)),
+            (gettext("Add-ons"), ("addons",)),
+            (gettext("Voucher"), (("voucher", 4),)),
+            (gettext("Termos"), ("accept_terms",)),
+        )
+
+
+def default_bundle(bundles):
+    return next((item for item in bundles if item.is_default), bundles[0] if bundles else None)
 
 
 def _members_line(bundle) -> str:
-    """How many members the bundle brings, from the platform's per-app amounts (#696)."""
+    """How many members a base package without its own allowance brings, from the per-app amounts (#696)."""
     from skeleton.common.limits import combine
     from skeleton.system.bundles import bundle_apps
     from skeleton.system.limits import MEMBERS, base_for
@@ -79,20 +130,159 @@ def _members_line(bundle) -> str:
     return gettext("Inclui até %(limit)s membros") % {"limit": limit}
 
 
+def _amount(amount: int, currency: str) -> str:
+    from .templatetags.billing import money
+
+    return str(money(amount, currency))
+
+
+def _mb(value: int) -> str:
+    from django.utils.formats import number_format
+
+    from skeleton.system.product_packages import MB
+
+    return gettext("%(mb)s MB") % {"mb": number_format(value // MB, force_grouping=True)}
+
+
+def _card(bundle, price, *, currency: str, labels: dict[str, str]) -> tuple[str, str]:
+    """``(title, text)`` of a package's card: its price per month, apps, members and MB."""
+    base = bundle.kind == "base"
+    title = bundle.label
+    if currency:
+        if price is None:
+            title = gettext("%(name)s · sem preço") % {"name": bundle.label}
+        else:
+            per_month = _amount(price.unit_amount, currency)
+            pattern = gettext("%(name)s · %(amount)s/mês") if base else gettext("%(name)s · +%(amount)s/mês")
+            title = pattern % {"name": bundle.label, "amount": per_month}
+    from skeleton.system.product_packages import bundle_apps
+
+    apps = [labels.get(label, label) for label in bundle_apps(bundle)]
+    parts = [bundle.description.strip()] if bundle.description and bundle.description.strip() else []
+    if apps:
+        parts.append(gettext("Apps: %(apps)s") % {"apps": ", ".join(apps)})
+    members, storage = bundle.included_members, bundle.included_storage_bytes
+    extra_member = getattr(price, "extra_member_amount", None) if base else None
+    extra_mb = getattr(price, "extra_storage_mb_micros", None) if base else None
+    if members is not None:
+        text = (
+            ngettext("%(count)s usuário", "%(count)s usuários", members)
+            if base
+            else ngettext("+%(count)s usuário", "+%(count)s usuários", members)
+        ) % {"count": members}
+        if extra_member is not None and currency:
+            text = gettext("%(text)s (adicional %(amount)s)") % {
+                "text": text,
+                "amount": _amount(extra_member, currency),
+            }
+        parts.append(text)
+    elif base:
+        parts.append(_members_line(bundle))
+    if storage is not None:
+        text = _mb(storage) if base else "+" + _mb(storage)
+        if extra_mb is not None and currency:
+            from skeleton.common import money
+
+            text = gettext("%(text)s (adicional %(amount)s %(currency)s por MB)") % {
+                "text": text,
+                "amount": money.format_micros(extra_mb, currency),
+                "currency": currency,
+            }
+        parts.append(text)
+    return title, format_html_join("", '<span class="block">{}</span>', ((part,) for part in parts))
+
+
+def _allowance(members: int | None, storage_bytes: int | None) -> str:
+    """The allowance of the chosen packages in one sentence."""
+    people = (
+        gettext("usuários sem limite pelo pacote")
+        if members is None
+        else ngettext("%(count)s usuário", "%(count)s usuários", members) % {"count": members}
+    )
+    storage = gettext("o armazenamento padrão da instância") if storage_bytes is None else _mb(storage_bytes)
+    return gettext("Franquia: %(people)s e %(storage)s.") % {"people": people, "storage": storage}
+
+
+def _app_labels() -> dict[str, str]:
+    from skeleton.system.app_registry import all_apps
+
+    return {manifest.app_label: manifest.label or manifest.app_label for manifest in all_apps()}
+
+
+def _chosen(form, bundles, addons):
+    """The base package, the add-ons and the voucher marked on the page (offered ones only), for the summary."""
+    data = form.data if form.is_bound else {}
+    by_code = {item.code: item for item in bundles}
+    bundle = by_code.get(str(data.get("bundle", ""))) or default_bundle(bundles)
+    marked = set(data.getlist("addons")) if hasattr(data, "getlist") else set()
+    chosen = [item for item in addons if item.code in marked]
+    voucher = str(data.get("voucher", "") or "").strip()[:40]
+    return bundle, chosen, voucher
+
+
+def _summary(form, bundles, addons, *, billing: bool, currency: str):
+    """The summary of what is marked: a ``Quote`` with billing on, the packages and allowance without it."""
+    from skeleton.system.product_packages import Packages, included_members, included_storage_bytes
+
+    bundle, chosen, voucher = _chosen(form, bundles, addons)
+    if bundle is None:
+        return None
+    if not billing:
+        packages = Packages(base=bundle, addons=tuple(chosen))
+        storage = included_storage_bytes(packages)
+        return {
+            "names": [bundle.label, *(item.label for item in chosen)],
+            "included_members": included_members(packages),
+            "included_storage_bytes": storage,
+        }
+    from skeleton.billing.quote import quote
+
+    now = timezone.now()
+    try:
+        return quote(base=bundle, addons=chosen, currency=currency, voucher_code=voucher, now=now)
+    except ValidationError as refused:
+        problems = refused.error_dict if hasattr(refused, "error_dict") else {None: refused.error_list}
+        if form.is_bound:
+            for field, errors in problems.items():
+                if field not in form.errors:
+                    form.add_error(field if field in form.fields else None, errors)
+        if "voucher" in problems:
+            return quote(base=bundle, addons=chosen, currency=currency, now=now)
+        return None
+
+
 @login_required
 @require_http_methods(["GET", "POST"])
 def organization_signup(request):
     if not signup.enabled():
         raise Http404
     bundles = signup.signup_bundles()
-    descriptions = {
-        item.code: " ".join(part for part in (item.description.strip(), _members_line(item) + ".") if part)
-        for item in bundles
+    addons = signup.signup_addons()
+    billing = signup.billing_enabled()
+    currency = ""
+    prices: dict[Any, Any] = {}
+    if billing:
+        from skeleton.billing.engine import default_currency
+        from skeleton.billing.packages import current_price
+
+        currency = default_currency()
+        prices = {item.pk: current_price(item, currency) for item in [*bundles, *addons]}
+    labels = _app_labels()
+    cards = {
+        item.code: _card(item, prices.get(item.pk), currency=currency, labels=labels) for item in [*bundles, *addons]
     }
-    form = SignupForm(request.POST or None, bundles=bundles, descriptions=descriptions)
+    form = SignupForm(request.POST or None, bundles=bundles, addons=addons, billing=billing, cards=cards)
     status = 200
     unavailable = signup.unavailable_reason()
-    if request.method == "POST" and unavailable is None:
+    action = request.POST.get("action", CREATE) if request.method == "POST" else ""
+    if request.method == "POST" and unavailable is not None:
+        status = 409
+    elif action == PREVIEW:
+        form.is_valid()
+        # Only recompute: what the person has not finished typing is not an error yet.
+        for name in [name for name in form.errors if name not in ("bundle", "addons", "voucher")]:
+            del form.errors[name]
+    elif request.method == "POST":
         if form.is_valid():
             data = form.cleaned_data
             try:
@@ -101,7 +291,9 @@ def organization_signup(request):
                     name=data["name"],
                     slug=data["slug"],
                     bundle_code=data["bundle"],
-                    accept_terms=data["accept_terms"],
+                    addon_codes=data.get("addons") or (),
+                    voucher_code=data.get("voucher") or "",
+                    accept_terms=bool(data.get("accept_terms")),
                 )
             except PermissionDenied as exc:
                 form.add_error(None, str(exc))
@@ -118,14 +310,21 @@ def organization_signup(request):
                 return redirect(home)
         else:
             status = 400
-    elif request.method == "POST":
-        status = 409
+    summary = _summary(form, bundles, addons, billing=billing, currency=currency) if unavailable is None else None
+    allowance = ""
+    if summary is not None:
+        members = summary["included_members"] if isinstance(summary, dict) else summary.included_members
+        storage = summary["included_storage_bytes"] if isinstance(summary, dict) else summary.included_storage_bytes
+        allowance = _allowance(members, storage)
     return render(
         request,
         "skeleton/web/signup.html",
         {
             "form": form,
             "bundles": bundles,
+            "billing": billing,
+            "summary": summary,
+            "allowance": allowance,
             "unavailable": unavailable,
             "remaining": signup.remaining(request.user),
         },
@@ -143,7 +342,7 @@ def organization_signup_slug(request):
 
 
 def _checkout(request, result, home):
-    """A paid bundle: the hosted checkout of the first invoice, opened after the commit."""
+    """A first invoice to pay (no free months): the hosted checkout, opened after the commit."""
     from skeleton.service_api.billing import BillingService
     from skeleton.tenancy.context import tenant_context
 
