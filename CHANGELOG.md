@@ -2,6 +2,36 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.14.0](https://github.com/alaorneto/skeleton/compare/v0.13.0...v0.14.0) — 2026-11-30
+
+### ⚠ Mudanças incompatíveis
+
+- **billing:** pacotes base e add-ons com faturamento mensal, e confiança de apps pelo agente (PR [#1048](https://github.com/alaorneto/skeleton/pull/1048)) — BREAKING CHANGE em cb90a64: BundleOffer e skeleton.billing.bundle_offers foram; BREAKING CHANGE em 21d6aa6: engine.add_item, engine.change_plan e; BREAKING CHANGE em c56bd01: BillingService perde offers, contract, remove_item e o DTO; label `breaking-change`; Remove BillingService.offers/contract/remove_item e PriceOffer, as ações REST contract/remove, BundleOffer, os tipos de produto app/storage_pack/usage_pack e as colunas de termos de Price; chamadas e dados do catálogo antigo deixam de funcionar. Em 0.x sobe o minor (v0.14.0). O resto é funcionalidade nova: pacotes base e add-ons, ciclo mensal, excedentes, vouchers por organização, cadastro com custo, publicadores e tokens por fonte no agente.
+
+### Funcionalidades
+
+- Pacote base e add-on com franquia de usuários e MB, e pacotes da organização ([#1032](https://github.com/alaorneto/skeleton/issues/1032)) — PR [#1048](https://github.com/alaorneto/skeleton/pull/1048)
+- Preço do pacote base e do add-on na cobrança, no lugar dos produtos app, armazenamento e uso ([#1034](https://github.com/alaorneto/skeleton/issues/1034)) — PR [#1048](https://github.com/alaorneto/skeleton/pull/1048)
+- Cadastrar pacote base e add-on numa tela só, com apps escolhidas na lista, franquia e preço ([#1035](https://github.com/alaorneto/skeleton/issues/1035)) — PR [#1048](https://github.com/alaorneto/skeleton/pull/1048)
+- Cobrar mudanças de pacote na próxima fatura e deixar a plataforma mudar o dia da fatura ([#1036](https://github.com/alaorneto/skeleton/issues/1036)) — PR [#1048](https://github.com/alaorneto/skeleton/pull/1048)
+- Cobrar usuários e MB acima da franquia do pacote base pelo pico do mês ([#1037](https://github.com/alaorneto/skeleton/issues/1037)) — PR [#1048](https://github.com/alaorneto/skeleton/pull/1048)
+- No cadastro da organização, escolher pacote base, add-ons e voucher vendo o custo mensal ([#1039](https://github.com/alaorneto/skeleton/issues/1039)) — PR [#1048](https://github.com/alaorneto/skeleton/pull/1048)
+- Página de cobrança da organização com pacote base, add-ons, uso da franquia e estimativa da próxima fatura ([#1040](https://github.com/alaorneto/skeleton/issues/1040)) — PR [#1048](https://github.com/alaorneto/skeleton/pull/1048)
+
+### Melhorias
+
+- Voucher restrito a uma organização, com desconto percentual por meses ou por tempo indeterminado ([#1038](https://github.com/alaorneto/skeleton/issues/1038)) — PR [#1048](https://github.com/alaorneto/skeleton/pull/1048)
+- Cadastrar publicadores confiáveis de apps pela plataforma ([#1042](https://github.com/alaorneto/skeleton/issues/1042)) — PR [#1048](https://github.com/alaorneto/skeleton/pull/1048)
+- Informar na plataforma o token de leitura de cada fonte privada ([#1043](https://github.com/alaorneto/skeleton/issues/1043)) — PR [#1048](https://github.com/alaorneto/skeleton/pull/1048)
+
+### Correções
+
+- Aviso de agente ainda trabalhando aparece como erro em vermelho ([#1047](https://github.com/alaorneto/skeleton/issues/1047)) — PR [#1048](https://github.com/alaorneto/skeleton/pull/1048)
+
+### Documentação
+
+- Roteiro para abrir o cadastro de organizações com cobrança em produção ([#1041](https://github.com/alaorneto/skeleton/issues/1041)) — PR [#1048](https://github.com/alaorneto/skeleton/pull/1048)
+
 ## [0.13.0](https://github.com/alaorneto/skeleton/compare/v0.12.0...v0.13.0) — 2026-11-30
 
 ### Funcionalidades
