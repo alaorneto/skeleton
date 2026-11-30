@@ -1,4 +1,4 @@
-"""The forms of /platform/updates/ (#822): upload, plan, source and confirmation.
+"""The forms of /platform/updates/ (#822): upload, plan, source, publisher and confirmation.
 
 ``skeleton.web.platform.updates`` re-exports every name, which stays the import path (#929).
 """
@@ -12,6 +12,9 @@ from django.utils.translation import gettext, gettext_lazy
 
 from skeleton.system.releases import (
     GITHUB_REPOSITORY,
+    PUBLISHER_ID,
+    PublicKeyRefused,
+    public_key_fingerprint,
 )
 from skeleton.web.form_widgets import ChoiceCards, show_when
 
@@ -154,15 +157,49 @@ class SourceForm(forms.Form):
     publisher = forms.ChoiceField(label=gettext_lazy("Publicador (chave aprovada no servidor)"), choices=())
     # The only channel published: said as text on the page, not a select of one option (#958).
     channel = forms.ChoiceField(choices=(("stable", "stable"),), initial="stable", widget=forms.HiddenInput)
-    private = forms.BooleanField(
-        label=gettext_lazy("Repositório privado (token configurado no servidor)"), required=False
+    private = forms.BooleanField(label=gettext_lazy("Repositório privado"), required=False)
+    # Write-only (#1043): never filled back, never shown; empty keeps the token the source has.
+    token = show_when(
+        forms.CharField(
+            label=gettext_lazy("Token de leitura desta fonte"),
+            required=False,
+            max_length=512,
+            strip=True,
+            widget=forms.PasswordInput(render_value=False, attrs={"autocomplete": "off", "spellcheck": "false"}),
+            help_text=gettext_lazy(
+                "Só para repositório privado: um token fine-grained do GitHub com Contents: Read-only, só neste "
+                "repositório. Fica guardado pelo agente e nunca é mostrado. Em branco, mantém o token atual ou usa "
+                "o padrão do servidor."
+            ),
+        ),
+        "private",
+        "on",
+    )
+    remove_token = forms.BooleanField(
+        label=gettext_lazy("Remover o token desta fonte (passa a usar o padrão do servidor, se houver)"),
+        required=False,
     )
 
-    def __init__(self, *args, publishers=(), private_available=False, **kwargs):
+    def __init__(self, *args, publishers=(), private_available=False, has_token=False, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["publisher"].choices = [(publisher, publisher) for publisher in publishers]
         if not private_available:
             del self.fields["private"]
+            del self.fields["token"]
+        if not has_token:
+            del self.fields["remove_token"]
+
+    def clean(self):
+        cleaned = super().clean()
+        if cleaned.get("token") and not cleaned.get("private"):
+            self.add_error("token", gettext("O token só vale para repositório privado: marque a opção acima."))
+        if cleaned.get("token") and cleaned.get("remove_token"):
+            self.add_error("remove_token", gettext("Informe um token novo ou remova o atual, não os dois."))
+        if cleaned.get("token") and (
+            not cleaned["token"].isascii() or any(character.isspace() for character in cleaned["token"])
+        ):
+            self.add_error("token", gettext("Token inválido: cole o token sem espaços."))
+        return cleaned
 
     def clean_repository(self):
         value = self.cleaned_data["repository"].strip()
@@ -171,6 +208,94 @@ class SourceForm(forms.Form):
         if not GITHUB_REPOSITORY.fullmatch(value):
             raise forms.ValidationError(gettext("Repositório inválido: use dono/nome."))
         return value
+
+
+class KeyTextarea(forms.Textarea):
+    """A key field that is never filled back: what was pasted (perhaps a private key) is not echoed."""
+
+    def format_value(self, value):
+        return None
+
+
+# What the page says of a key it refuses (#1042); the agent refuses the same keys with the same codes.
+KEY_REFUSALS = {
+    "publisher_key_private": gettext_lazy(
+        "Esta é uma chave privada. Ela nunca deve sair do publicador: cole só a chave pública (BEGIN PUBLIC KEY)."
+    ),
+    "publisher_key_not_ed25519": gettext_lazy("A chave não é Ed25519, o único tipo que assina pacotes."),
+    "invalid_publisher_key": gettext_lazy("Chave pública inválida: cole o PEM completo, de BEGIN a END."),
+    "publisher_fingerprint_mismatch": gettext_lazy(
+        "A impressão digital confirmada não é a desta chave. Comece o cadastro de novo."
+    ),
+}
+
+
+class PublisherForm(forms.Form):
+    """An app publisher (#1042): its id and Ed25519 public key; the page then shows the fingerprint."""
+
+    publisher_id = forms.CharField(
+        label=gettext_lazy("Identificador do publicador"),
+        max_length=64,
+        help_text=gettext_lazy("O mesmo id que o publicador grava nos pacotes, por exemplo acme."),
+    )
+    public_key = forms.CharField(
+        label=gettext_lazy("Chave pública Ed25519 (PEM)"),
+        max_length=4096,
+        widget=KeyTextarea(attrs={"rows": 5, "autocomplete": "off", "spellcheck": "false"}),
+        help_text=gettext_lazy("Cole o conteúdo de BEGIN PUBLIC KEY a END PUBLIC KEY. Nunca a chave privada."),
+    )
+
+    def __init__(self, *args, reserved=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        self.reserved = set(reserved)
+
+    def clean_publisher_id(self):
+        value = self.cleaned_data["publisher_id"].strip()
+        if not PUBLISHER_ID.fullmatch(value):
+            raise forms.ValidationError(
+                gettext("Identificador inválido: letras minúsculas, números, ponto, hífen ou sublinhado, até 64.")
+            )
+        if value in self.reserved:
+            raise forms.ValidationError(
+                gettext("Este publicador já está aprovado no arquivo do agente e não pode ser cadastrado aqui.")
+            )
+        return value
+
+    def clean_public_key(self):
+        try:
+            pem, fingerprint = public_key_fingerprint(self.cleaned_data["public_key"])
+        except PublicKeyRefused as exc:
+            raise forms.ValidationError(KEY_REFUSALS[exc.code]) from None
+        self.fingerprint = fingerprint
+        return pem
+
+
+class PublisherConfirmForm(forms.Form):
+    """The second step: the same key, its fingerprint and the administrator's explicit check."""
+
+    publisher_id = forms.CharField(max_length=64, widget=forms.HiddenInput)
+    public_key = forms.CharField(max_length=4096, widget=forms.HiddenInput)
+    fingerprint = forms.RegexField(r"^[0-9a-f]{64}$", widget=forms.HiddenInput)
+    checked = forms.BooleanField(
+        label=gettext_lazy("Conferi esta impressão digital com a que o publicador divulga por outro canal"),
+    )
+
+    def clean_publisher_id(self):
+        value = self.cleaned_data["publisher_id"]
+        if not PUBLISHER_ID.fullmatch(value):
+            raise forms.ValidationError(gettext("Identificador inválido."))
+        return value
+
+    def clean(self):
+        cleaned = super().clean()
+        try:
+            pem, fingerprint = public_key_fingerprint(cleaned.get("public_key") or "")
+        except PublicKeyRefused as exc:
+            raise forms.ValidationError(KEY_REFUSALS[exc.code]) from None
+        if fingerprint != cleaned.get("fingerprint"):
+            raise forms.ValidationError(KEY_REFUSALS["publisher_fingerprint_mismatch"])
+        cleaned["public_key"] = pem
+        return cleaned
 
 
 class ConfirmationForm(forms.Form):

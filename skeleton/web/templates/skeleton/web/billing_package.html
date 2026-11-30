@@ -1,0 +1,25 @@
+{% extends 'skeleton/web/base.html' %}
+{% load i18n billing skeleton_format %}
+{% block title %}{% translate "Trocar de pacote" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div>
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Cobrança" %}</p><h1>{% translate "Trocar de pacote" %}</h1>
+<p class="page-description">{% translate "Um pacote de preço maior ou igual vale na hora; um mais barato, no fim do período já pago. As apps seguem o pacote." %}</p></div></div>
+{% if free_until %}<div class="message info mb-5" role="status">{% include "skeleton/web/components/icon.html" with name="info" %}<div class="min-w-0">{% blocktranslate with date=free_until|moment:"date" %}Grátis até {{ date }}: a troca vale agora e não tem custo até lá.{% endblocktranslate %}</div></div>{% endif %}
+<form method="post" class="card">{% csrf_token %}
+  {% include "skeleton/web/components/error-summary.html" with message=error extra_class="mb-4" %}
+  <fieldset><legend class="mb-3 text-sm/6 font-semibold text-heading">{% translate "Pacote base" %}</legend>
+  <div class="choice-cards">
+  {% for option in options %}{% with offer=option.offer %}<label class="choice-card"><input type="radio" name="code" value="{{ offer.code }}" required{% if option.current %} disabled{% endif %}{% if chosen == offer.code %} checked{% endif %}><span class="choice-card-body"><span class="choice-card-title">{{ offer.name }}</span>
+    <span class="choice-card-text">{% if offer.unit_amount is not None %}{% blocktranslate with price=offer.unit_amount|money:offer.currency %}{{ price }} por mês{% endblocktranslate %}{% else %}{% translate "Sem preço nesta moeda" %}{% endif %}{% if option.difference %} · {{ option.difference }}{% endif %}</span>
+    <span class="choice-card-text">{% if offer.included_members is None %}{% translate "Usuários sem limite pelo pacote" %}{% else %}{% blocktranslate count n=offer.included_members %}{{ n }} usuário incluído{% plural %}{{ n }} usuários incluídos{% endblocktranslate %}{% endif %} · {% if offer.included_storage_bytes is None %}{% translate "armazenamento padrão" %}{% else %}{% blocktranslate with mb=offer.included_storage_bytes|megabytes %}{{ mb }} MB{% endblocktranslate %}{% endif %}</span>
+    {% if option.apps %}<span class="choice-card-text">{% blocktranslate with apps=option.apps|join:", " %}Apps: {{ apps }}{% endblocktranslate %}</span>{% endif %}
+    <span class="choice-card-text">{% if option.current %}{% if packages.scheduled_base %}{% blocktranslate with date=packages.scheduled_for|moment:"date" %}Seu pacote atual, até {{ date }}.{% endblocktranslate %}{% else %}{% translate "Seu pacote atual." %}{% endif %}{% elif option.scheduled %}{% blocktranslate with date=packages.scheduled_for|moment:"date" %}Já agendado para {{ date }}.{% endblocktranslate %}{% else %}{{ option.effect }}{% endif %}</span>
+  </span></label>{% endwith %}
+  {% empty %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum pacote disponível.") icon="billing"|concept_icon %}{% endfor %}
+  </div></fieldset>
+  <label class="mt-4 flex items-center gap-2 text-sm"><input type="checkbox" name="accept_terms" required> {% translate "Aceito os termos de uso" %}</label>
+  <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Trocar de pacote" %}</button><a class="btn btn-secondary" href="{% url 'billing-overview' organization_id %}">{% translate "Cancelar" %}</a></div>
+</form>
+</div>
+{% endblock %}

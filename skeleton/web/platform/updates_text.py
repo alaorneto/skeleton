@@ -6,6 +6,9 @@ re-exports every name, which stays the import path of the views and the tests (#
 
 from django.utils.translation import gettext, gettext_lazy
 
+# Codes of ERROR_TEXT that are not failures (#1047): the page shows them as information, not in red.
+NOTICE_CODES = frozenset({"agent_busy", "agent_already_current"})
+
 # Operator-facing text of the agent update codes (#497); any other code is shown as is.
 ERROR_TEXT = {
     # The checks before any maintenance (#1007): what would fail the backup or the restore.
@@ -56,17 +59,62 @@ ERROR_TEXT = {
         "Este identificador é de uma fonte do arquivo do agente e não pode ser usado aqui."
     ),
     "publisher_not_approved": gettext_lazy(
-        "O publicador escolhido não está aprovado no servidor (approved_publishers do agente)."
+        "O publicador desta fonte não está aprovado: nem no arquivo do agente nem entre os publicadores "
+        "cadastrados na aba Publicadores."
     ),
     "too_many_sources": gettext_lazy(
         "O limite de fontes cadastradas foi atingido. Remova uma antes de cadastrar outra."
     ),
     "source_not_found": gettext_lazy("A fonte não está cadastrada."),
     "invalid_managed_sources": gettext_lazy(
-        "As fontes cadastradas estão inválidas no agente (por exemplo, um publicador deixou de ser aprovado). "
-        "Corrija o arquivo sources.json do agente no servidor."
+        "As fontes cadastradas estão inválidas no agente. Corrija o arquivo sources.json do agente no servidor."
     ),
-    "github_token_missing": gettext_lazy("Repositório privado exige o token configurado no arquivo do agente."),
+    # App publishers registered on the page (#1042).
+    "invalid_publisher": gettext_lazy("Publicador inválido: confira o identificador e a chave."),
+    "publisher_id_reserved": gettext_lazy(
+        "Este publicador está no arquivo do agente: só o operador do servidor o altera ou retira."
+    ),
+    "publisher_key_private": gettext_lazy(
+        "Esta é uma chave privada. Ela nunca deve sair do publicador: cole só a chave pública."
+    ),
+    "publisher_key_not_ed25519": gettext_lazy("A chave não é Ed25519, o único tipo que assina pacotes."),
+    "invalid_publisher_key": gettext_lazy("Chave pública inválida: cole o PEM completo, de BEGIN a END."),
+    "publisher_fingerprint_mismatch": gettext_lazy(
+        "A impressão digital confirmada não é a da chave recebida pelo agente. Comece o cadastro de novo."
+    ),
+    "publisher_exists": gettext_lazy(
+        "Este publicador já está cadastrado. Para trocar a chave, retire o publicador e cadastre de novo."
+    ),
+    "too_many_publishers": gettext_lazy(
+        "O limite de publicadores cadastrados foi atingido. Retire um antes de cadastrar outro."
+    ),
+    "publisher_not_found": gettext_lazy("O publicador não está cadastrado."),
+    "platform_publishers_disabled": gettext_lazy(
+        "O operador do servidor desligou o cadastro de publicadores pela plataforma (platform_publishers: false)."
+    ),
+    "invalid_managed_publishers": gettext_lazy(
+        "Os publicadores cadastrados estão inválidos no agente e nenhum deles é aceito. "
+        "Corrija o arquivo publishers.json do agente no servidor."
+    ),
+    "publisher_not_allowed_for_kind": gettext_lazy(
+        "Um publicador cadastrado na plataforma só assina aplicativos. O núcleo e os pacotes de release "
+        "exigem um publicador do arquivo do agente."
+    ),
+    "github_token_missing": gettext_lazy(
+        "Repositório privado sem token: informe o token de leitura desta fonte ou peça ao operador o padrão "
+        "do servidor (github.token_file)."
+    ),
+    # The read token of each private source (#1043).
+    "github_token_rejected": gettext_lazy(
+        "O GitHub recusou o token desta fonte: ele expirou, foi revogado ou não lê este repositório. Troque o token."
+    ),
+    "invalid_github_token": gettext_lazy("Token inválido: cole o token do GitHub inteiro, sem espaços."),
+    "token_transport_unavailable": gettext_lazy(
+        "O agente primário ainda não publicou a chave que protege o token no cluster. Tente de novo em instantes."
+    ),
+    "token_transport_failed": gettext_lazy(
+        "O token não pôde ser entregue ao agente primário com segurança. Informe o token de novo."
+    ),
     # Update path and sources (#500).
     "version_jump_forbidden": gettext_lazy(
         "Esta versão está mais de uma linha à frente da instalada. Siga os passos indicados em Atualizações da plataforma."

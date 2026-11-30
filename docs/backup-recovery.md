@@ -30,7 +30,7 @@ Todos os componentes vivem em um único host. No Coolify, o nome efetivo de cada
 | `postgres_data` | Banco `skeleton`: schemas `skeleton` (núcleo, apps, auditoria, sessões, jobs e estado de deployment confirmado) e `skeleton_deploy` (vazio fora de cluster) | **Sim**, por dump lógico (`pg_dump` dos dois schemas); cópia física do diretório só é válida com o PostgreSQL parado e na mesma versão principal (16). Roles, senhas e a extensão `pg_trgm` vêm do bootstrap e das variáveis |
 | `instance` | SQLite da configuração da instância (com segredos cifrados) e a chave mestra `/instance/keys/master.key` | **Sim**; guarde também a chave mestra e a configuração exportada no cofre ([abaixo](#configuração-da-instância)) |
 | `files` | Anexos em `/files`: arquivos de registros e apps, exportações CSV, logos, ícones e pacotes de tema | **Sim** |
-| `agent_state` | Estado do agente em `/agent/state`: `active.json` (release ativo e geração), journal de operações, planos, **pacotes enviados** (core e apps em `uploads/`), fontes (`sources.json`), backups de atualização e logs | **Sim** |
+| `agent_state` | Estado do agente em `/agent/state`: `active.json` (release ativo e geração), journal de operações, planos, **pacotes enviados** (core e apps em `uploads/`), fontes (`sources.json`) e os tokens de leitura das fontes privadas (`source-tokens/`, segredos), publicadores de aplicativos cadastrados (`publishers.json`), a chave de transporte do cluster (`transport.key`), backups de atualização e logs | **Sim** |
 | `releases` | Releases montados (virtualenv do núcleo e das apps de cada geração) e ponteiro `current` | **Sim** (volumoso, porém permite restaurar `active.json` sem reconstruir ambientes) |
 | `agent_private` | `agent.json` e arquivos de ambiente do agente (incluindo a credencial owner), gerados na primeira partida pelas variáveis do Coolify | Recomendado (cifrado); regenerável |
 | `agent_code` | Versões do próprio agente instaladas via auto-atualização (`agent_root`) | Não: na ausência dele, o container usa o agente da imagem até a próxima atualização pela tela |
@@ -155,7 +155,7 @@ Anote junto de cada conjunto as versões do núcleo e das apps (consultadas em `
 | Papéis do banco | `pg_dumpall -U postgres --globals-only --no-role-passwords` (as senhas ficam no cofre e `deploy/postgres/bootstrap.sql` recria as roles) | Sempre que houver mudança |
 | Anexos | Versionamento do bucket (retendo versões excluídas) com replicação para outro bucket ou região; em volume compartilhado, snapshot do sistema de arquivos | Contínuo; 30 dias de versões |
 | Configuração da instância | Arquivo de `SKELETON_INSTANCE_ENV_FILE`, versionado no cofre | A cada alteração |
-| Estado do agente | Snapshot ou cópia do diretório `SKELETON_AGENT_STATE_SOURCE` (journal, `uploads/` com pacotes do core e das apps, planos e `sources.json`) | Diário e após cada operação; 30 dias |
+| Estado do agente | Snapshot ou cópia do diretório `SKELETON_AGENT_STATE_SOURCE` (journal, `uploads/` com pacotes do core e das apps, planos, `sources.json` e `publishers.json`) | Diário e após cada operação; 30 dias |
 | Releases do primário | Arquivo `tar` do volume `releases` do nó indicado como primário em `cluster status` | Após cada operação bem-sucedida; manter os 2 últimos |
 | Artefatos do cluster e servidor de dados | CA, certificados, segredo do canal, `server.crt`, `server.key` e arquivos `.env` dos projetos do servidor de dados | No cofre, a cada troca |
 

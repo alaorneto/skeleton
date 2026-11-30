@@ -1,15 +1,15 @@
-"""Platform billing (/platform/billing/, #405): catalog, vouchers, provider accounts and accounts.
+"""Platform billing (/platform/billing/, #405): vouchers, provider accounts and accounts.
 
-Explicit views over ``skeleton.billing.platform``. The catalog pages accept the platform
+Explicit views over ``skeleton.billing.platform``. The packages' prices are set with each package
+on /platform/packages/ (#1035); this page only links there. The catalog pages accept the platform
 administrator and the limited ``billing`` role (``billing.operate``); provider secrets need a
 recent authentication and are never shown back. One organization's billing page and its
-actions (offline payment, void, access extension, courtesy) are for the administrator, and
-every action on an account takes a reason.
+actions (offline payment, void, access extension, courtesy, billing day) are for the
+administrator, and every action on an account takes a reason.
 """
 
 from __future__ import annotations
 
-from decimal import Decimal
 from uuid import UUID
 
 from django.conf import settings
@@ -19,21 +19,19 @@ from django.db import transaction
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
-from django.utils.translation import gettext, ngettext
+from django.utils.translation import gettext
 from django.views.decorators.http import require_POST, require_safe
 
 from skeleton.accounts.reauthentication import recent_authentication_required
 from skeleton.billing import platform as operations
-from skeleton.common import money
 from skeleton.common.exceptions import ConcurrentUpdate
 from skeleton.web.confirm import PLATFORM_TEMPLATE, Confirmation, confirmation_page, confirmation_step
 from skeleton.web.forms import validation_messages
 
 from .billing_forms import (
+    BillingDayForm,
     CourtesyForm,
     ExtendAccessForm,
-    PriceForm,
-    ProductForm,
     ProviderAccountForm,
     VoucherForm,
     day_start,
@@ -42,7 +40,7 @@ from .billing_forms import (
 from .guards import platform_page
 
 CAPABILITY = operations.BILLING_OPERATE
-ORGANIZATION_ACTIONS = frozenset({"paid", "void", "extend", "courtesy"})
+ORGANIZATION_ACTIONS = frozenset({"paid", "void", "extend", "courtesy", "day"})
 
 
 def _webhook_url(request, account):
@@ -51,47 +49,29 @@ def _webhook_url(request, account):
     return f"{origin}{path}" if origin else request.build_absolute_uri(path)
 
 
-def _meters():
-    from skeleton.billing.usage import registered_usage_meters
+def _voucher_choices():
+    """What a voucher form offers (#1038): the packages with a billing product and the active organizations.
 
-    return registered_usage_meters()
+    ``applies_to`` holds product codes, which are the package codes (#1034).
+    """
+    from skeleton.system.models import AppBundle
+    from skeleton.tenancy.models import Organization
 
-
-def _metrics():
-    """Plan limits by metric (``skeleton.common.limits``): ``(code, label)``, sorted by code."""
-    from skeleton.common.limits import limit_metric, registered_limit_metrics
-
-    return [(code, limit_metric(code).label or code) for code in sorted(registered_limit_metrics())]
-
-
-def _products():
-    from skeleton.billing.models import Product
-
-    return list(Product.objects.order_by("kind", "code"))
-
-
-def _price_form(data=None, products=None):
-    return PriceForm(data, products=_products() if products is None else products, metrics=_metrics(), meters=_meters())
-
-
-def _voucher_value(voucher):
-    """The discount of a voucher as a person reads it: ``25 %``, ``10,00 BRL``, ``30 dias``."""
-    if voucher.kind == "percent":
-        text = f"{Decimal(voucher.value) / 100:f}"
-        return (text.rstrip("0").rstrip(".") if "." in text else text).replace(".", ",") + " %"
-    if voucher.kind == "fixed":
-        return f"{money.format_localized(voucher.value, voucher.currency)} {voucher.currency}"
-    if voucher.kind == "trial_extension":
-        return ngettext("%(days)d dia", "%(days)d dias", voucher.value) % {"days": voucher.value}
-    return "—"
+    packages = list(
+        AppBundle.objects.filter(billing_products__isnull=False, billing_products__deleted_at__isnull=True)
+        .distinct()
+        .order_by("kind", "position", "label", "code")
+    )
+    organizations = list(Organization.objects.filter(is_active=True).order_by("name", "slug"))
+    return {"packages": packages, "organizations": organizations}
 
 
 def _catalog_page(request, *, status=200, error=None, forms=None, open_panel=""):
     """The catalog; ``forms`` replaces the blank form of the panel that came back with errors."""
-    from skeleton.billing.models import Price, ProviderAccount, Voucher
+    from skeleton.billing.models import ProviderAccount, Voucher
     from skeleton.billing.providers.base import all_providers
+    from skeleton.billing.vouchers import describe
 
-    products = _products()
     forms = forms or {}
     accounts = list(ProviderAccount.objects.order_by("provider", "label"))
     account_forms = forms.get("accounts", {})
@@ -100,12 +80,9 @@ def _catalog_page(request, *, status=200, error=None, forms=None, open_panel="")
         "skeleton/web/platform/billing.html",
         {
             "platform_section": "billing",
-            "products": products,
-            "prices": list(
-                Price.objects.select_related("product").order_by("product__code", "currency", "unit_amount")
-            ),
             "vouchers": [
-                (voucher, _voucher_value(voucher)) for voucher in Voucher.objects.order_by("-created_at")[:100]
+                (voucher, describe(voucher))
+                for voucher in Voucher.objects.select_related("restricted_organization").order_by("-created_at")[:100]
             ],
             "accounts": [
                 (
@@ -117,9 +94,7 @@ def _catalog_page(request, *, status=200, error=None, forms=None, open_panel="")
             ],
             "error": error,
             "open_panel": open_panel,
-            "product_form": forms.get("product") or ProductForm(),
-            "price_form": forms.get("price") or _price_form(products=products),
-            "voucher_form": forms.get("voucher") or VoucherForm(products=products),
+            "voucher_form": forms.get("voucher") or VoucherForm(**_voucher_choices()),
             "provider_form": forms.get("provider") or ProviderAccountForm(providers=all_providers()),
         },
         status=status,
@@ -162,65 +137,8 @@ def _save(request, form, panel, action, *, field_map=None, key=None):
 
 @platform_page(capability=CAPABILITY, writes=True)
 @require_POST
-def billing_product(request):
-    def create(form):
-        data = form.cleaned_data
-        operations.create_product(
-            request.user,
-            code=data["code"],
-            kind=data["kind"],
-            name=data["name"],
-            app_label=data["app_label"],
-            is_public=data["is_public"],
-        )
-
-    return _save(request, ProductForm(request.POST), "product", create)
-
-
-@platform_page(capability=CAPABILITY, writes=True)
-@require_POST
-def billing_price(request):
-    from skeleton.billing.models import Product
-
-    form = _price_form(request.POST)
-
-    def create(form):
-        product = Product.objects.filter(pk=form.cleaned_data["product"]).first()
-        if product is None:
-            raise ValidationError({"product": gettext("Escolha um produto da lista.")})
-        operations.create_price(request.user, product, **form.terms())
-
-    return _save(request, form, "price", create, field_map=form.field_map())
-
-
-@platform_page(capability=CAPABILITY, writes=True)
-@require_POST
-def billing_price_flags(request, sysid):
-    from skeleton.billing.models import Price
-
-    price = get_object_or_404(Price.objects, pk=sysid)
-    data = request.POST
-    try:
-        with transaction.atomic():
-            operations.set_price_flags(
-                request.user,
-                price,
-                is_active=_flag(data, "is_active"),
-                is_default=_flag(data, "is_default"),
-                expected_revision=_revision(data),
-            )
-    except ValidationError as error:
-        return _catalog_page(request, status=400, error=" ".join(validation_messages(error)))
-    except ConcurrentUpdate:
-        return _catalog_page(request, status=400, error=gettext("O preço mudou desde que a página foi aberta."))
-    messages.success(request, gettext("Catálogo de cobrança atualizado."))
-    return redirect("platform:billing")
-
-
-@platform_page(capability=CAPABILITY, writes=True)
-@require_POST
 def billing_voucher(request):
-    form = VoucherForm(request.POST, products=_products())
+    form = VoucherForm(request.POST, **_voucher_choices())
 
     def create(form):
         operations.create_voucher(request.user, **form.terms())
@@ -276,14 +194,26 @@ def _organization(sysid):
     return get_object_or_404(Organization.objects, pk=sysid)
 
 
-def _active_prices():
-    from skeleton.billing.models import Price
+def _base_bundles():
+    from skeleton.system.models import AppBundle
 
-    return list(Price.objects.select_related("product").filter(is_active=True).order_by("product__code"))
+    return list(AppBundle.objects.filter(kind="base", is_active=True).order_by("position", "label", "code"))
 
 
-def _organization_page(request, organization, *, status=200, error=None, extend_form=None, courtesy_form=None):
+def _billing_day_form(subscription, data=None):
+    """The billing day form of ``subscription``, or ``None`` without one (#1036)."""
+    if subscription is None:
+        return None
+    return BillingDayForm(
+        data, initial={"day": subscription.billing_anchor_day, "revision": subscription.revision, "reason": ""}
+    )
+
+
+def _organization_page(
+    request, organization, *, status=200, error=None, extend_form=None, courtesy_form=None, day_form=None
+):
     snapshot = operations.account_snapshot(request.user, organization.pk)
+    subscription = snapshot.get("subscription")
     return render(
         request,
         "skeleton/web/platform/organization_billing.html",
@@ -292,7 +222,8 @@ def _organization_page(request, organization, *, status=200, error=None, extend_
             "organization": organization,
             "error": error,
             "extend_form": extend_form or ExtendAccessForm(),
-            "courtesy_form": courtesy_form or CourtesyForm(prices=_active_prices()),
+            "courtesy_form": courtesy_form or CourtesyForm(bundles=_base_bundles()),
+            "day_form": day_form or _billing_day_form(subscription),
             **snapshot,
         },
         status=status,
@@ -368,8 +299,10 @@ def organization_billing_action(request, sysid, action):
             )
         messages.success(request, gettext("Cobrança da organização atualizada."))
         return redirect("platform:organization-billing", sysid=organization.pk)
-    prices = _active_prices()
-    form = ExtendAccessForm(data) if action == "extend" else CourtesyForm(data, prices=prices)
+    if action == "day":
+        return _billing_day(request, organization)
+    bundles = _base_bundles()
+    form = ExtendAccessForm(data) if action == "extend" else CourtesyForm(data, bundles=bundles)
     if form.is_valid():
         values = form.cleaned_data
         try:
@@ -379,12 +312,38 @@ def organization_billing_action(request, sysid, action):
                         request.user, organization.pk, until=day_start(values["until"]), reason=values["reason"]
                     )
                 else:
-                    price = next(price for price in prices if str(price.pk) == values["price"])
-                    operations.grant_courtesy(request.user, organization.pk, price, reason=values["reason"])
+                    bundle = next(bundle for bundle in bundles if str(bundle.pk) == values["bundle"])
+                    operations.grant_courtesy(request.user, organization.pk, bundle, reason=values["reason"])
         except ValidationError as error:
-            service_error(form, error, {"until": "until", "price": "price", "reason": "reason"})
+            service_error(form, error, {"until": "until", "bundle": "bundle", "price": "bundle", "reason": "reason"})
         else:
             messages.success(request, gettext("Cobrança da organização atualizada."))
             return redirect("platform:organization-billing", sysid=organization.pk)
     forms = {"extend_form": form} if action == "extend" else {"courtesy_form": form}
     return _organization_page(request, organization, status=400, **forms)
+
+
+def _billing_day(request, organization):
+    """The platform changes the billing day with a reason, under the subscription's revision (#1036)."""
+    form = BillingDayForm(request.POST)
+    if form.is_valid():
+        values = form.cleaned_data
+        try:
+            with transaction.atomic():
+                operations.set_billing_day(
+                    request.user,
+                    organization.pk,
+                    day=values["day"],
+                    reason=values["reason"],
+                    expected_revision=values["revision"],
+                )
+        except ValidationError as error:
+            service_error(form, error, {"day": "day", "reason": "reason"})
+        except ConcurrentUpdate:
+            form.add_error(
+                None, gettext("A assinatura mudou desde que a página foi aberta. Recarregue e tente de novo.")
+            )
+        else:
+            messages.success(request, gettext("Dia da fatura alterado."))
+            return redirect("platform:organization-billing", sysid=organization.pk)
+    return _organization_page(request, organization, status=400, day_form=form)

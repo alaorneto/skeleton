@@ -248,6 +248,8 @@ MARKERS = {
     "platform_admin": (_("Administrador da plataforma"), "brand"),
     "partial_admin": (_("Acesso parcial"), "warning"),
     "default": (_("Padrão"), "neutral"),
+    # A package without a price in the instance currency: it cannot be contracted (#1035).
+    "no_price": (_("Sem preço"), "warning"),
     "managed": (_("Gerenciado por outra app"), "neutral"),
     "resend": (_("Reenvio"), "neutral"),
     "returning": (_("Já foi membro: aprovar reativa o vínculo"), "warning"),

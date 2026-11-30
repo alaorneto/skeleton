@@ -266,6 +266,15 @@ def test_agent_root_and_publishers_are_validated(tmp_path):
     assert config.get("agent_root") == str(root) and config.path == tmp_path / "agent.json"
 
 
+@pytest.mark.parametrize("value", ["false", 0, None])
+def test_platform_publishers_is_a_boolean(value):
+    """#1042: the operator's switch for the app publishers registered on the page."""
+    with pytest.raises(AgentError, match="invalid_platform_publishers"):
+        _validate_optional({"platform_publishers": value})
+    for valid in (True, False):
+        _validate_optional({"platform_publishers": valid})
+
+
 @pytest.mark.parametrize("value", [-1, "6h", True])
 def test_update_check_interval_is_a_non_negative_number(value):
     with pytest.raises(AgentError, match="invalid_numeric_setting"):

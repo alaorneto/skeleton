@@ -157,6 +157,10 @@ class ControlHandler(QuietHandler):
             forwarded = (
                 self.body(upload=True) if path.path == "/uploads" else self.body() if self.command == "POST" else None
             )
+            from .source_tokens import seal_forwarded
+
+            # A source's token never goes on the bus in clear text: sealed to the primary's key (#1043).
+            forwarded = seal_forwarded(self.server.service, path.path, forwarded)
             return bus.forward(self.command, path.path, forwarded)
         if self.command == "GET":
             return self._get(path.path)
@@ -180,6 +184,8 @@ class ControlHandler(QuietHandler):
             return self.server.service.update_status()
         if path == "/sources":
             return self.server.service.sources()
+        if path == "/publishers":
+            return self.server.service.publishers()
         if path == "/cluster":
             return self.server.service.cluster_status()
         if path == "/journal":
@@ -225,15 +231,41 @@ class ControlHandler(QuietHandler):
         return result
 
     def _sources_set(self, body: JSON) -> JSON:
-        if set(body) - {"id", "github", "publisher", "channels", "private", "actor_id"}:
+        """``token`` (#1043) is write-only: as typed on the page, or sealed by a follower; never returned."""
+        if set(body) - {"id", "github", "publisher", "channels", "private", "actor_id", "token", "remove_token"}:
             raise AgentError("unknown_fields")
-        payload = {key: value for key, value in body.items() if key != "actor_id"}
-        return self.server.service.set_source(payload, actor_id=body.get("actor_id"))
+        from .source_tokens import received_token
+
+        token = received_token(self.server.service, body)
+        payload = {key: value for key, value in body.items() if key not in ("actor_id", "token", "remove_token")}
+        options: JSON = {}
+        if token is not None:
+            options["token"] = token
+        if "remove_token" in body:
+            options["remove_token"] = body["remove_token"]
+        return self.server.service.set_source(payload, actor_id=body.get("actor_id"), **options)
+
+    def _sources_probe(self, body: JSON) -> JSON:
+        if set(body) != {"id"}:
+            raise AgentError("unknown_fields")
+        return self.server.service.probe_source(body["id"])
 
     def _sources_remove(self, body: JSON) -> JSON:
         if set(body) - {"id", "actor_id"} or "id" not in body:
             raise AgentError("unknown_fields")
         return self.server.service.remove_source(body["id"], actor_id=body.get("actor_id"))
+
+    def _publishers_add(self, body: JSON) -> JSON:
+        """Register an app publisher (#1042): its id, public key and the fingerprint the page showed."""
+        if set(body) - {"id", "public_key", "fingerprint", "actor_id"}:
+            raise AgentError("unknown_fields")
+        payload = {key: value for key, value in body.items() if key != "actor_id"}
+        return self.server.service.add_publisher(payload, actor_id=body.get("actor_id"))
+
+    def _publishers_remove(self, body: JSON) -> JSON:
+        if set(body) - {"id", "actor_id"} or "id" not in body:
+            raise AgentError("unknown_fields")
+        return self.server.service.remove_publisher(body["id"], actor_id=body.get("actor_id"))
 
     def _catalog_fetch(self, body: JSON) -> JSON:
         if set(body) != {"component_id", "version", "source_id"}:
@@ -305,6 +337,9 @@ class ControlHandler(QuietHandler):
         "/agent/update": _agent_update,
         "/sources/set": _sources_set,
         "/sources/remove": _sources_remove,
+        "/sources/probe": _sources_probe,
+        "/publishers/add": _publishers_add,
+        "/publishers/remove": _publishers_remove,
         "/cluster/restart": _cluster_restart,
         "/recover": _recover,
         "/prune": _prune,
@@ -452,6 +487,11 @@ def run_coordination(service: "DeploymentService", stop: threading.Event, *, int
     def acquired() -> None:
         service.reconcile_interrupted()
         service.publish_cluster_release()
+        from .publishers import publish_mirror
+        from .source_tokens import publish_transport_key
+
+        publish_mirror(service)  # The app publishers registered on the page, for the followers (#1042).
+        publish_transport_key(service)  # The key a follower seals a source's token to (#1043).
         roll_back_interrupted()
 
     bus = getattr(service, "bus", None)
@@ -473,6 +513,9 @@ def run_coordination(service: "DeploymentService", stop: threading.Event, *, int
 
                     bus.prune_artifacts(referenced_artifacts(service))  # Origins and blobs nothing needs (#935).
             else:
+                from .publishers import sync_mirror
+
+                sync_mirror(service)  # The app publishers registered on the primary (#1042).
                 follower.tick()  # Answer the primary's phases, or join the cluster's release (#681).
         except Exception as error:  # noqa: BLE001 - one failed tick never stops the agent
             log_internal_error(error)

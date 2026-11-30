@@ -6,6 +6,10 @@ from the agent's file; the repository and tags are validated by regular expressi
 read only through its API URL, and the redirect to the download host is followed by hand, once,
 over HTTPS, to an allowed host, without the token. The signed download URL and the token never
 appear in an error, log or journal.
+
+The token is the source's own (``source-tokens/<id>``, #1043) when it has one, else
+``github.token_file``; one ``GitHub`` is made per source, so a token never reaches another source's
+requests. The API refusing it (401, or 403 without a rate limit) is ``github_token_rejected``.
 """
 
 import re
@@ -85,11 +89,18 @@ def valid_settings(value: Any) -> bool:
 
 
 class GitHub:
-    def __init__(self, config: "Config | Mapping[str, Any]", *, opener: Callable[..., Any] | None = None) -> None:
+    def __init__(
+        self,
+        config: "Config | Mapping[str, Any]",
+        *,
+        opener: Callable[..., Any] | None = None,
+        token_file: str | None = None,
+    ) -> None:
         settings = config.get("github") or {}
         self.api = str(settings.get("api_url", DEFAULT_API)).rstrip("/")
         self.download_hosts = tuple(settings.get("download_hosts") or DEFAULT_DOWNLOAD_HOSTS)
-        self.token_file = settings.get("token_file")
+        # The source's own token (#1043), else the agent file's default.
+        self.token_file = token_file or settings.get("token_file")
         self.timeout = config.get("catalogue_timeout", 20)
         self._opener = opener
 
@@ -126,12 +137,14 @@ class GitHub:
         return repository
 
     @staticmethod
-    def _refusal(error: HTTPError, *, not_found: str) -> AgentError:
+    def _refusal(error: HTTPError, *, not_found: str, private: bool = False) -> AgentError:
         headers = error.headers
         remaining = headers.get("x-ratelimit-remaining") if headers else None
         retry = headers.get("retry-after") if headers else None
         if error.code in (403, 429) and (str(remaining or "").strip() == "0" or retry):
             return AgentError("github_rate_limited", 409)
+        if private and error.code in (401, 403):
+            return AgentError("github_token_rejected", 409)  # Expired, revoked or without access (#1043).
         if error.code == 404:
             return AgentError(not_found, 409)
         return AgentError("catalogue_unavailable", 409)
@@ -153,7 +166,7 @@ class GitHub:
             with self._open(NoRedirect(), request) as response:
                 content = self._read(response, MAX_JSON_BYTES)
         except HTTPError as error:
-            raise self._refusal(error, not_found="github_release_not_found") from None
+            raise self._refusal(error, not_found="github_release_not_found", private=private) from None
         except AgentError as error:
             if error.code in ("catalogue_download_too_large", "github_token_missing"):
                 raise
@@ -228,7 +241,7 @@ class GitHub:
                 return self._read(response, limit)
         except HTTPError as error:
             if error.code not in REDIRECTS:
-                raise self._refusal(error, not_found="github_asset_missing") from None
+                raise self._refusal(error, not_found="github_asset_missing", private=private) from None
             location = self._allowed_location(error.headers.get("Location") if error.headers else None)
         except AgentError as error:
             if error.code in ("catalogue_download_too_large", "github_token_missing", "github_asset_url_rejected"):

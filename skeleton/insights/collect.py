@@ -129,6 +129,12 @@ def collect_organization(organization: Any, *, now: datetime | None = None) -> d
 
 
 def _bundle_code(organization_id: Any) -> str:
+    """The code of the organization's base package (#714, #1032).
+
+    The add-ons are not in the snapshot: ``OrganizationSnapshot`` has no free field for them
+    (``billing``, ``daily`` and ``app_metrics`` have their own shape), and adding one needs a
+    migration of ``sk_insights`` and a new field of the platform API.
+    """
     from skeleton.system.bundles import bundle_of
 
     bundle = bundle_of(organization_id)

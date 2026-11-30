@@ -52,6 +52,9 @@ def test_set_source_writes_a_private_file_and_joins_the_catalogue(service):
             "private": False,
             "type": "github",
             "origin": "managed",
+            "problem": None,
+            "token": None,
+            "last_check": None,
         }
     ]
     assert [source["id"] for source in catalogue_sources(service)] == ["official", "local", "fork"]
@@ -64,7 +67,7 @@ def test_listing_never_reveals_keys_paths_or_urls(service):
     text = json.dumps(listing)
     assert "internal.example" not in text and "/srv/private" not in text and ".pem" not in text
     assert listing["publishers"] == ["acme", "org.example"] and listing["limit"] == 16
-    assert listing["private_available"] is False
+    assert listing["private_available"] is True and listing["default_token"] is False  # A token per source (#1043).
     assert [row["type"] for row in listing["sources"]] == ["url", "path", "github"]
 
 
@@ -92,7 +95,8 @@ def test_set_source_refusals(service, payload, expected):
 def test_private_source_needs_the_token_file(service):
     service.config["github"] = {"token_file": "/srv/skeleton/private/github-token"}
     listing = sources.set_source(service, {**FORK, "private": True}, actor_id=ACTOR)
-    assert listing["private_available"] is True and listing["sources"][-1]["private"] is True
+    assert listing["default_token"] is True and listing["sources"][-1]["private"] is True
+    assert listing["sources"][-1]["token"]["uses"] == "default"
 
 
 def test_limit_replacement_and_removal(service):
@@ -137,10 +141,15 @@ def test_invalid_file_fails_closed(service, content):
     assert code_of(lambda: catalogue_sources(service))[0] == "invalid_managed_sources"
 
 
-def test_publisher_removed_from_the_server_fails_closed(service):
+def test_publisher_removed_from_the_server_leaves_only_its_source_unavailable(service):
+    """#1042: the source stays listed with the reason, the others keep working, and it is never read."""
     sources.set_source(service, FORK, actor_id=ACTOR)
+    sources.set_source(service, {**FORK, "id": "kept", "publisher": "org.example"}, actor_id=ACTOR)
     del service.config["approved_publishers"]["acme"]
-    assert code_of(lambda: sources.managed_sources(service))[0] == "invalid_managed_sources"
+    rows = {row["id"]: row for row in sources.listing(service)["sources"]}
+    assert rows["fork"]["problem"] == "publisher_not_approved" and rows["kept"]["problem"] is None
+    assert [source["id"] for source in catalogue_sources(service)] == ["official", "local", "fork", "kept"]
+    assert code_of(lambda: sources.set_source(service, FORK, actor_id=ACTOR)) == ("publisher_not_approved", 409)
 
 
 def test_removing_and_registering_again_keeps_the_index_cache(service):

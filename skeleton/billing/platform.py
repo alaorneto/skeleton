@@ -1,8 +1,8 @@
-"""Platform operations of billing (#405): the catalog, vouchers, provider accounts and accounts.
+"""Platform operations of billing (#405): vouchers, provider accounts and accounts.
 
-The catalog (products, prices, vouchers, provider accounts) is global: the platform
-administrator and the limited ``billing`` platform role (capability ``billing.operate``)
-manage it. Acting on one organization's account (offline payment, voiding an invoice, an
+The catalog (the packages' prices in ``packages.py``, vouchers, provider accounts) is global:
+the platform administrator and the limited ``billing`` platform role (capability
+``billing.operate``) manage it. Acting on one organization's account (offline payment, voiding an invoice, an
 access extension, a courtesy plan) opens that organization's ``system_context`` with the
 ``platform:billing`` reason, which only the platform administrator may open. Every action on an
 account takes a reason, kept with the record it changed.
@@ -38,51 +38,33 @@ def require_reason(reason: str) -> str:
 # Catalog --------------------------------------------------------------------------------------
 
 
-def create_product(user: Any, *, code: str, kind: str, name: str, app_label: str = "", is_public: bool = True) -> Any:
-    from .models import Product
-
-    require_operator(user)
-    product = Product(code=code.strip(), kind=kind, app_label=app_label.strip(), name=name.strip(), is_public=is_public)
-    product.save()
-    return product
-
-
-def create_price(user: Any, product: Any, **terms: Any) -> Any:
-    from .models import Price
-
-    require_operator(user)
-    price = Price(product=product, **terms)
-    price.save()
-    return price
-
-
-def set_price_flags(user: Any, price: Any, *, is_active: bool, is_default: bool, expected_revision: int) -> Any:
-    from skeleton.common.exceptions import ConcurrentUpdate
-
-    from .models import Price
-
-    require_operator(user)
-    locked = Price.objects.select_for_update().get(pk=price.pk)
-    if locked.revision != expected_revision:
-        raise ConcurrentUpdate("The price changed.")
-    if is_default:
-        for other in (
-            Price.objects.select_for_update().filter(currency=locked.currency, is_default=True).exclude(pk=locked.pk)
-        ):
-            other.is_default = False
-            other.save(update_fields={"is_default"})
-    locked.is_active, locked.is_default = is_active, is_default
-    locked.save(update_fields={"is_active", "is_default"})
-    return locked
-
-
-def create_voucher(user: Any, **terms: Any) -> Any:
+def create_voucher(user: Any, *, restricted_organization: Any = None, **terms: Any) -> Any:
+    """Create a voucher; ``restricted_organization`` (the sysid of an active organization) limits who redeems it."""
     from .models import Voucher
 
     require_operator(user)
     voucher = Voucher(**terms)
+    if restricted_organization not in (None, ""):
+        voucher.restricted_organization_id = _active_organization_id(restricted_organization)
     voucher.save()
     return voucher
+
+
+def _active_organization_id(value: Any) -> Any:
+    from uuid import UUID
+
+    from skeleton.tenancy.models import Organization
+
+    refused = ValidationError(
+        {"restricted_organization": ValidationError(gettext("Escolha uma organização ativa."), code="invalid_choice")}
+    )
+    try:
+        sysid = value if isinstance(value, UUID) else UUID(str(value))
+    except ValueError:
+        raise refused from None
+    if not Organization.objects.filter(pk=sysid, is_active=True).exists():
+        raise refused
+    return sysid
 
 
 def set_voucher_active(user: Any, voucher: Any, *, active: bool, expected_revision: int) -> Any:
@@ -235,22 +217,62 @@ def extend_access(
         return account
 
 
-def grant_courtesy(user: Any, organization_id: Any, price: Any, *, reason: str, now: datetime | None = None) -> Any:
-    """A plan at no cost: the price is contracted and a private 100% voucher covers every renewal."""
+def set_billing_day(user: Any, organization_id: Any, *, day: int, reason: str, expected_revision: int) -> Any:
+    """Change the organization's billing day (1-31) with a reason, under the subscription's revision (#1036).
+
+    The current period does not move: the next renewal opens a transition period from its end
+    to the new day in the following month, charged proportionally to a full month, and the
+    periods after it are regular again. A day the month lacks falls on its last day.
+    """
+    from skeleton.accounts.platform import require_platform_admin
+    from skeleton.common.exceptions import ConcurrentUpdate
+
+    require_platform_admin(user)
+    note = require_reason(reason)
+    if type(day) is not int or not 1 <= day <= 31:
+        raise ValidationError({"day": gettext("Use um dia de 1 a 31.")})
+    with _in_organization(user, organization_id):
+        subscription = engine.current_subscription(lock=True)
+        if subscription is None:
+            raise ValidationError(
+                {"day": ValidationError(gettext("A organização não tem assinatura."), code="no_subscription")}
+            )
+        if type(expected_revision) is not int or subscription.revision != expected_revision:
+            raise ConcurrentUpdate("The subscription changed.")
+        subscription.billing_anchor_day = day
+        subscription.billing_anchor_reason = note
+        subscription.save(update_fields={"billing_anchor_day", "billing_anchor_reason"})
+        engine._subscription_changed(subscription)
+        engine.forget()
+        return subscription
+
+
+def grant_courtesy(user: Any, organization_id: Any, bundle: Any, *, reason: str, now: datetime | None = None) -> Any:
+    """A base package at no cost: it becomes the organization's, and a private 100% voucher covers every renewal.
+
+    The package's current price in the organization's currency is contracted (``no_price``
+    without one) through the package change, so the apps follow the package.
+    """
+    from skeleton.system.product_packages import change_base
+    from skeleton.tenancy.models import Organization
+
     from .models import Voucher, VoucherRedemption
 
     note = require_reason(reason)
     now = engine._now(now)
     with _in_organization(user, organization_id):
-        if engine.current_subscription() is None:
-            engine.start_subscription(price, now=now)
-        elif price.product.kind == "base_plan":
-            engine.change_plan(price, now=now)
-        else:
-            engine.add_item(price, now=now)
+        organization = Organization.all_objects.get(pk=organization_id)
+        if bundle is None or bundle.kind != "base":
+            raise ValidationError({"bundle": gettext("Escolha um pacote base.")})
+        change_base(organization, bundle, now=now)
         code = f"COURTESY-{str(organization_id)[:8].upper()}-{now.strftime('%Y%m%d%H%M%S')}"
         voucher = Voucher(
-            code=code, kind=Voucher.Kind.PERCENT, value=10000, duration=Voucher.Duration.FOREVER, max_redemptions=1
+            code=code,
+            kind=Voucher.Kind.PERCENT,
+            value=10000,
+            duration=Voucher.Duration.FOREVER,
+            max_redemptions=1,
+            restricted_organization_id=organization_id,
         )
         voucher.save()
         VoucherRedemption(

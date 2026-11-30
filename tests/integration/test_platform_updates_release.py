@@ -233,7 +233,7 @@ def test_sources_page_suggests_the_upstream_repository(admin, monkeypatch):
     form = response.context["source_form"]
     assert form.initial["repository"] == "alaorneto/skeleton" and form.initial["source_id"] == "skeleton"
     body = response.content.decode()
-    assert "arquivo do agente" in body and "esta tela não cadastra chaves" in body
+    assert "arquivo do agente" in body and "na aba Publicadores" in body
     assert [choice for choice, _ in form.fields["publisher"].choices] == ["skeleton", "acme"]
     assert "private" not in form.fields
 
@@ -242,7 +242,7 @@ def test_sources_page_without_publishers_explains_what_to_do(admin, monkeypatch)
     sources_agent(monkeypatch, publishers=())
     client = support.login(admin, password=PASSWORD, csrf=False)
     body = client.get(reverse("platform:updates-sources")).content.decode()
-    assert "Nenhum publicador aprovado no servidor" in body
+    assert "Nenhum publicador aprovado" in body and "aba Publicadores" in body
 
 
 def test_save_and_remove_a_source(admin, monkeypatch):
@@ -261,6 +261,8 @@ def test_save_and_remove_a_source(admin, monkeypatch):
                 "channels": ["stable"],
                 "private": False,
                 "actor_id": admin.pk,
+                "token": None,
+                "remove_token": False,
             },
         )
     ]
@@ -291,7 +293,7 @@ def test_agent_refusal_is_translated(admin, monkeypatch):
     client = support.login(admin, password=PASSWORD, csrf=False)
     data = {"source_id": "fork", "repository": "acme/skeleton", "publisher": "acme", "channel": "stable"}
     response = client.post(reverse("platform:updates-sources"), data, follow=True)
-    assert "não está aprovado no servidor" in response.content.decode()
+    assert "não está aprovado" in response.content.decode()
 
 
 def test_unavailable_agent_shows_the_standard_notice(admin, monkeypatch):

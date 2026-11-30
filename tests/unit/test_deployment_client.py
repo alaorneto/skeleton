@@ -159,3 +159,53 @@ def test_source_calls_are_short(opened, monkeypatch):
         ),
         ("POST", "/sources/remove", {"id": "fork", "actor_id": OPERATION}, short),
     ]
+
+
+def test_publisher_calls_are_short_and_carry_only_the_public_key(opened, monkeypatch):
+    """#1042: list, register (id, public key, confirmed fingerprint) and withdraw."""
+    _, socket, token = opened
+    client = AgentClient(socket, token)
+    calls = []
+
+    def request(method, path, body=None, **kwargs):
+        calls.append((method, path, body, kwargs))
+        return {}
+
+    monkeypatch.setattr(client, "_request", request)
+    client.publishers()
+    client.add_publisher(id="acme", public_key="PEM", fingerprint="f" * 64, actor_id=OPERATION)
+    client.remove_publisher("acme", actor_id=OPERATION)
+    short = {"timeout": deployment_client.STATUS_TIMEOUT}
+    assert calls == [
+        ("GET", "/publishers", None, short),
+        (
+            "POST",
+            "/publishers/add",
+            {"id": "acme", "public_key": "PEM", "fingerprint": "f" * 64, "actor_id": OPERATION},
+            short,
+        ),
+        ("POST", "/publishers/remove", {"id": "acme", "actor_id": OPERATION}, short),
+    ]
+
+
+def test_a_source_token_goes_only_when_given_and_the_probe_waits_longer(opened, monkeypatch):
+    """#1043: the write-only token and its removal; reading a source may take a GitHub round trip."""
+    _, socket, token = opened
+    client = AgentClient(socket, token)
+    calls = []
+
+    def request(method, path, body=None, **kwargs):
+        calls.append((method, path, body, kwargs))
+        return {}
+
+    monkeypatch.setattr(client, "_request", request)
+    common = {"id": "a", "github": "acme/apps", "publisher": "acme", "channels": ["stable"], "private": True}
+    client.set_source(**common, actor_id=OPERATION, token="github_pat_x")
+    client.set_source(**common, actor_id=OPERATION, remove_token=True)
+    client.set_source(**common, actor_id=OPERATION)
+    client.probe_source("a")
+    bodies = [call[2] for call in calls]
+    assert bodies[0]["token"] == "github_pat_x" and "remove_token" not in bodies[0]
+    assert bodies[1]["remove_token"] is True and "token" not in bodies[1]
+    assert "token" not in bodies[2] and "remove_token" not in bodies[2]
+    assert calls[3] == ("POST", "/sources/probe", {"id": "a"}, {"timeout": deployment_client.WEB_TIMEOUT})

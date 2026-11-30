@@ -146,7 +146,8 @@ def test_a_library_has_no_gate_of_its_own(setup):
 
 
 def test_bundles_and_billing_take_apps_only(setup):
-    from skeleton.billing.models import Price, Product
+    from skeleton.billing.entitlements import paid_apps
+    from skeleton.billing.models import Product
     from skeleton.system.models import AppBundle
 
     platform, org_a, _, _ = setup
@@ -165,12 +166,13 @@ def test_bundles_and_billing_take_apps_only(setup):
     assert bundles.bundle_apps(bundle) == [USER]
     as_platform(platform, lambda: bundles.assign_bundle(actor=platform, organization_id=org_a.pk, bundle=bundle))
     assert states(org_a)[CALENDAR]["effective"]
+    # Billing sells packages only (#1034): a library is never a paid app, and no product sells one app.
+    with system_context(reason="test:libraries-paid-apps"):
+        paid = paid_apps()
+    assert USER in paid and CALENDAR not in paid
     with pytest.raises(ValidationError) as refused:
         Product(code="agenda", name="Agenda", kind=Product.Kind.APP, app_label=CALENDAR).clean()
-    assert code_of(refused) == {"library"}
-    with pytest.raises(ValidationError) as refused:
-        Price(currency="BRL", included_apps=[USER, CALENDAR]).clean()
-    assert "library" in code_of(refused)
+    assert code_of(refused) == {"kind"}
 
 
 def login(user):
@@ -211,7 +213,7 @@ def test_the_platform_shows_libraries_read_only(setup):
             reverse(name, kwargs={"app_label": CALENDAR}), {"csrfmiddlewaretoken": client.cookies["csrftoken"].value}
         )
         assert response.status_code == 404
-    from skeleton.web.platform.bundles_views import BundleForm
+    from skeleton.web.platform.packages_forms import PackageForm
 
-    choices = dict(BundleForm().fields["apps"].choices)
+    choices = dict(PackageForm().fields["apps"].choices)
     assert USER in choices and CALENDAR not in choices and LEDGER not in choices

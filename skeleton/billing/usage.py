@@ -11,20 +11,19 @@ signed.
 "hard_cap": 20000}}``
 
 - ``included``: allowance per period, multiplied by the item's quantity;
-- ``overage``: ``block`` (default) or ``bill``; ``bill`` only in a base plan or app price;
+- ``overage``: ``block`` (default) or ``bill``; ``bill`` only in a base package's price;
 - ``unit`` and ``unit_amount``: required with ``bill`` and forbidden with ``block``; the excess is
   charged in blocks of ``unit`` at ``unit_amount`` (minor unit of the currency);
 - ``hard_cap``: optional with ``bill``, the most that may be used in the period (at least
   ``included``); absent means no cap.
 
-A ``usage_pack`` product sells allowance only: its prices may only carry ``included``.
+An add-on (``addon``) adds allowance only: its prices may only carry ``included`` (#1034).
 
-**Resolution** of the terms of a meter ``M`` of app ``a`` in a subscription (``resolve_terms``, pure):
-the allowance is the sum over the live items that cite ``M``; the policy is the one of the live
-``app`` item of ``a`` that bills ``M``, else of the base plan that bills it, else ``block``; while the
-subscription is trialing or set to cancel at period end the policy is ``block`` (there is no next
-invoice to charge the excess); a meter no live item cites is unlimited, and its consumption is still
-recorded.
+**Resolution** of the terms of a meter ``M`` in a subscription (``resolve_terms``, pure): the
+allowance is the sum over the live items that cite ``M`` (the base package and the add-ons); the
+policy is the one of the base package when it bills ``M``, else ``block``; while the subscription
+is trialing or set to cancel at period end the policy is ``block`` (there is no next invoice to
+charge the excess); a meter no live item cites is unlimited, and its consumption is still recorded.
 """
 
 from __future__ import annotations
@@ -134,14 +133,12 @@ def validate_usage(usage: Any, *, product_kind: str | None, check_registered: bo
         if overage not in ("block", "bill"):
             raise refuse(gettext("%(code)s: overage é block ou bill.") % {"code": code})
         priced = {name for name in ("unit", "unit_amount", "hard_cap") if name in terms}
-        if product_kind == "usage_pack" and (overage != "block" or priced or "overage" in terms):
-            raise refuse(gettext("Um pacote de uso só traz included."))
+        if product_kind != "base_plan" and (overage != "block" or priced or "overage" in terms):
+            raise refuse(gettext("Um add-on só traz included."))
         if overage == "block":
             if priced:
                 raise refuse(gettext("%(code)s: unit, unit_amount e hard_cap só com overage bill.") % {"code": code})
             continue
-        if product_kind not in ("base_plan", "app"):
-            raise refuse(gettext("%(code)s: cobrar o excedente só em plano base ou app.") % {"code": code})
         if not (_integer(terms.get("unit"), low=1) and _integer(terms.get("unit_amount"), low=1)):
             raise refuse(gettext("%(code)s: com bill, unit e unit_amount são inteiros positivos.") % {"code": code})
         if "hard_cap" in terms and not (_integer(terms["hard_cap"], low=0) and terms["hard_cap"] >= included):
@@ -160,19 +157,10 @@ def resolve_terms(meter: str, items: Any, *, trialing: bool = False, cancel_sche
     if not cited:
         return UsageTerms(meter, 0, "unlimited")
     included = sum(int(terms.get("included", 0)) * item.quantity for item, terms in cited)
-    app_label = meter.split(".", 1)[0]
-
-    def billing(kind: str) -> dict[str, Any] | None:
-        for item, terms in cited:
-            product = item.price.product
-            if product.kind != kind or terms.get("overage") != "bill":
-                continue
-            if kind == "app" and product.app_label != app_label:
-                continue
-            return terms
-        return None
-
-    chosen = billing("app") or billing("base_plan")
+    chosen = next(
+        (terms for item, terms in cited if item.price.product.kind == "base_plan" and terms.get("overage") == "bill"),
+        None,
+    )
     if chosen is None or trialing or cancel_scheduled:
         return UsageTerms(meter, included, "block")
     return UsageTerms(meter, included, "bill", chosen["unit"], chosen["unit_amount"], chosen.get("hard_cap"))

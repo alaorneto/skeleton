@@ -17,6 +17,7 @@ from django.urls import reverse
 from examples.notes.models import Note
 from skeleton.billing import engine, payments
 from skeleton.tenancy.context import system_context
+from skeleton.testing.billing import make_package, package_price
 from skeleton.testing.jobs import run_pending_jobs
 from skeleton.testing.service_api import build_service_scenario
 from tests.unit.billing_recorded import recorder  # noqa: F401
@@ -42,16 +43,14 @@ def notify(account, payment_id, request_id):
 
 
 def test_pix_pending_then_approved_pays_the_invoice(skeleton_db, settings, recorder):  # noqa: F811
-    from skeleton.billing.models import Invoice, Payment, Price, Product, ProviderAccount
+    from skeleton.billing.models import Invoice, Payment, ProviderAccount
 
     settings.BILLING_ENCRYPTION_KEYS = [Fernet.generate_key().decode()]
     scenario = build_service_scenario(Note, slug="billing-mp")
     settings.SKELETON_BILLING_ENABLED = True
+    settings.SKELETON_BILLING_FREE_MONTHS = 0
+    price = package_price(make_package("plan", price=4990))
     with system_context(reason="test:mp-catalog"):
-        plan = Product(code="plan", kind="base_plan", name="Plano")
-        plan.save()
-        price = Price(product=plan, currency="BRL", unit_amount=4990)
-        price.save()
         account = ProviderAccount(provider="mercadopago", label="MP teste", currencies=["BRL"], is_default=True)
         account.set_secrets(api_key="TEST-token", webhook_secret=SECRET)
         account.save()

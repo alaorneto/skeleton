@@ -17,6 +17,8 @@ from skeleton.system.packages import PackageError, validate_catalog
 
 from .github import INDEX_ASSET, MAX_INDEX_BYTES, GitHub, NoRedirect, artifact_reference, find_asset
 from .paths import component_path
+from .publishers import entry_allowed, service_trust
+from .source_tokens import registered_private, token_file_for
 from .sources import managed_sources
 from .storage import (
     AgentError,
@@ -59,13 +61,14 @@ def catalogue_suggestions(
             saved = load_json(cache)
             body = validate_catalog(
                 saved["envelope"],
-                service.config["approved_publishers"],
+                service_trust(service),
                 minimum_generation=saved["generation"],
                 channels=source.get("channels", ["stable"]),
             )
         except (PackageError, KeyError, OSError, ValueError):
             continue
-        for entry in catalog_candidates(body["entries"], dependency, required, target, limit=limit):
+        entries = [entry for entry in body["entries"] if entry_allowed(service.config, entry)]
+        for entry in catalog_candidates(entries, dependency, required, target, limit=limit):
             suggestions.append(
                 {
                     "source_id": source["id"],
@@ -123,7 +126,8 @@ CORE_COMPONENT = "django-skeleton"
 def _source_content(service: "DeploymentService", source: JSON) -> bytes:
     """The raw index of one source: from a GitHub release, downloaded (``url``) or read (``path``)."""
     if source.get("github"):
-        github, private = GitHub(service.config), bool(source.get("private"))
+        private = bool(source.get("private"))
+        github = GitHub(service.config, token_file=token_file_for(service, source))  # Its own token (#1043).
         release = github.latest_release(source["github"], private=private)
         asset = find_asset(release, INDEX_ASSET, missing="source_index_missing")
         return github.download_asset(source["github"], asset, limit=MAX_INDEX_BYTES, private=private)
@@ -145,12 +149,15 @@ def refresh_sources(service: "DeploymentService") -> JSON:
     for source in service.catalogue_sources():
         entry = {"id": source["id"], "state": "available", "error_code": None}
         try:
+            trust = service_trust(service)
+            if source.get("publisher") and source["publisher"] not in trust:
+                raise AgentError("publisher_not_approved", 409)  # Withdrawn: never read (#1042).
             cache = source_cache(service, source)
             previous = load_json(cache) if cache.exists() else {"generation": 0}
             envelope = json.loads(_source_content(service, source))
             body = validate_catalog(
                 envelope,
-                service.config["approved_publishers"],
+                trust,
                 minimum_generation=previous["generation"],
                 channels=source.get("channels", ["stable"]),
             )
@@ -190,7 +197,7 @@ def cached_entries(service: "DeploymentService", source: JSON) -> list[JSON] | N
         saved = load_json(cache)
         body = validate_catalog(
             saved["envelope"],
-            service.config["approved_publishers"],
+            service_trust(service),
             minimum_generation=saved["generation"],
             channels=source.get("channels", ["stable"]),
         )
@@ -199,7 +206,10 @@ def cached_entries(service: "DeploymentService", source: JSON) -> list[JSON] | N
     if source.get("publisher") and body.get("publisher") != source["publisher"]:
         return None
     entries = body["entries"]
-    return entries if isinstance(entries, list) else None
+    if not isinstance(entries, list):
+        return None
+    # A publisher registered on the page offers only apps, never the core (#1042).
+    return [entry for entry in entries if entry_allowed(service.config, entry)]
 
 
 def _compatible(release: JSON, core: str, python_version: str, django_version: str) -> bool:
@@ -341,6 +351,9 @@ def fetch_release(service: "DeploymentService", component_id: str, version: str,
     if len(sources) != 1 or not isinstance(component_id, str) or not isinstance(version, str):
         raise AgentError("invalid_catalogue_selection")
     source = sources[0]
+    trust = service_trust(service)
+    if source.get("publisher") and source["publisher"] not in trust:
+        raise AgentError("publisher_not_approved", 409)
     cache = source_cache(service, source)
     if not cache.exists():
         service.check_updates()
@@ -348,7 +361,7 @@ def fetch_release(service: "DeploymentService", component_id: str, version: str,
     try:
         body = validate_catalog(
             saved["envelope"],
-            service.config["approved_publishers"],
+            trust,
             minimum_generation=saved["generation"],
             channels=source.get("channels", ["stable"]),
         )
@@ -362,6 +375,8 @@ def fetch_release(service: "DeploymentService", component_id: str, version: str,
     entry = entries[0]
     if source.get("publisher") and entry["publisher"] != source["publisher"]:
         raise AgentError("catalogue_publisher_mismatch", 409)
+    if not entry_allowed(service.config, entry):
+        raise AgentError("publisher_not_allowed_for_kind", 409)
     stored = service.store.path("uploads", entry["digest"])
     maximum = service.config.get("max_upload_bytes", 128 * 1024 * 1024)
     origin: JSON | None = None  # None: a local path source; the bytes go to the bus as a blob (#935).
@@ -370,7 +385,8 @@ def fetch_release(service: "DeploymentService", component_id: str, version: str,
         content = stored.read_bytes()
     elif source.get("github"):
         tag, name = artifact_reference(entry["artifact"])
-        github, private = GitHub(service.config), bool(source.get("private"))
+        private = bool(source.get("private"))
+        github = GitHub(service.config, token_file=token_file_for(service, source))
         asset = find_asset(
             github.release_by_tag(source["github"], tag, private=private), name, missing="github_asset_missing"
         )
@@ -378,6 +394,8 @@ def fetch_release(service: "DeploymentService", component_id: str, version: str,
             source["github"], asset, limit=service.config.get("max_upload_bytes", 128 * 1024 * 1024), private=private
         )
         origin = {"type": "github", "source": source["id"], "repository": source["github"], "tag": tag, "asset": name}
+        if registered_private(service, source):
+            origin = None  # Its token never leaves the primary: the other nodes get a blob (#1043).
     elif source.get("url"):
         parts = urlsplit(source["url"])
         location = urljoin(source["url"], entry["artifact"])

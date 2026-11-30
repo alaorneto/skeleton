@@ -13,7 +13,7 @@ from typing import Any
 
 from django.utils.translation import gettext_lazy
 
-FIELDS = ("number", "total", "currency", "due_at", "state", "trial_end")
+FIELDS = ("number", "total", "currency", "due_at", "state", "trial_end", "first_invoice_at")
 # The usage threshold (#525): only the meter code and the numbers, never a key or a person.
 USAGE_THRESHOLD = "billing.usage_threshold"
 USAGE_FIELDS = ("meter", "used", "limit", "threshold", "period_start")
@@ -23,7 +23,7 @@ TYPES = {
         gettext_lazy("Período de avaliação terminando"),
         gettext_lazy("Quando o período de avaliação está perto do fim"),
         gettext_lazy("Seu período de avaliação termina em {trial_end}"),
-        gettext_lazy("Escolha um plano antes do fim da avaliação para continuar usando {organizacao}."),
+        gettext_lazy("A primeira fatura de {organizacao} será emitida em {first_invoice_at}."),
     ),
     "billing.invoice_issued": (
         gettext_lazy("Nova fatura"),
@@ -72,6 +72,7 @@ def _fields():
         NotificationField("total", gettext_lazy("Valor"), kind="money", currency_field="currency"),
         NotificationField("due_at", gettext_lazy("Vencimento"), kind="date"),
         NotificationField("trial_end", gettext_lazy("Fim da avaliação"), kind="date"),
+        NotificationField("first_invoice_at", gettext_lazy("Primeira fatura"), kind="date"),
     )
 
 
@@ -210,6 +211,8 @@ def trial_ending(*, now: datetime, days: int) -> None:
             "billing.trial_ending",
             dedupe_key=f"subscription:{subscription.pk}:trial:{subscription.trial_end.date().isoformat()}",
             trial_end=subscription.trial_end.isoformat(),
+            # The renewal at the end of the free period issues the first invoice (#1036).
+            first_invoice_at=subscription.current_period_end.isoformat(),
         )
 
 

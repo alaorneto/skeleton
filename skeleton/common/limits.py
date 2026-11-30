@@ -10,6 +10,8 @@ organization uses, an adjustment of the platform). The limit is::
     otherwise: limit = (base or 0) + sum(contributions)
 
 so an instance without a default and without contributions stays unlimited, as before #695.
+A contribution marked ``unlimited`` lifts the limit (``combine_contributions`` answers ``None``):
+billing gives one for ``members`` when the base package sells members above its allowance (#1037).
 
 The resolver that counts and refuses is registered by ``skeleton.system`` in ``ready()``; the
 domain packages only call ``check`` (through ``skeleton.common.entitlements.check_limit``).
@@ -40,6 +42,8 @@ class LimitContribution:
 
     source: str
     amount: int
+    # The source lifts the limit of the metric (#1037): the limit is ``None`` whatever the others add.
+    unlimited: bool = False
 
 
 # A source answers the contributions it has for (organization, metric); empty: no opinion.
@@ -91,6 +95,14 @@ def combine(base: int | None, contributions: Iterable[int]) -> int | None:
     if base is None and not amounts:
         return None
     return (base or 0) + sum(amounts)
+
+
+def combine_contributions(base: int | None, contributions: Iterable[LimitContribution]) -> int | None:
+    """``combine`` over the contributions; ``None`` (unlimited) when one of them is ``unlimited``."""
+    items = list(contributions)
+    if any(item.unlimited for item in items):
+        return None
+    return combine(base, (item.amount for item in items))
 
 
 def register_limit_resolver(resolver: LimitResolver) -> None:

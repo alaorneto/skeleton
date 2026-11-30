@@ -78,16 +78,13 @@ def test_no_line_within_the_allowance_with_block_or_after_a_trial(scenario):
     assert overage(renew(scenario.b)) == []  # Block: the allowance is the limit, never billed.
 
 
-def test_a_closing_trial_period_gives_no_line(scenario, settings):
-    from skeleton.billing.models import Price, Product
+def test_a_closing_free_period_gives_no_line(scenario, settings):
+    from skeleton.testing.billing import make_package, package_price
 
-    with system_context(reason="test:usage-trial-catalog"):
-        plan = Product(code="trial-plan", kind="base_plan", name="Plano com avaliação")
-        plan.save()
-        price = Price(product=plan, currency="BRL", unit_amount=1000, trial_days=31, usage={M: {"included": 1, **BILL}})
-        price.save()
+    settings.SKELETON_BILLING_FREE_MONTHS = 1
+    plan = make_package("trial-plan", price=1000, usage={M: {"included": 1, **BILL}})
     with system_context(reason="test:usage-trial", organization_id=scenario.a.pk):
-        subscription = engine.start_subscription(price, now=MAR1)
+        subscription = engine.start_subscription(package_price(plan), now=MAR1)
         assert subscription.status == "trialing"
     with pytest.raises(QuotaLimitExceeded):  # A trial blocks at the allowance: no next invoice yet.
         spend(scenario.a, M, 500)
@@ -100,18 +97,16 @@ def test_a_closing_trial_period_gives_no_line(scenario, settings):
     assert invoice is not None and overage(invoice) == []
 
 
-def test_a_pack_contracted_mid_period_raises_the_allowance(scenario):
-    from skeleton.billing.models import Price, Product
+def test_an_addon_contracted_mid_period_raises_the_allowance(scenario):
+    from skeleton.system.product_packages import add_addon
+    from skeleton.tenancy.models import Organization
+    from skeleton.testing.billing import make_package
 
     subscribe_with_usage(scenario.a, {M: {"included": 1000, **BILL}}, now=MAR1)
-    with system_context(reason="test:usage-pack-catalog"):
-        pack = Product(code="msg-pack", kind="usage_pack", name="Mensagens extras")
-        pack.save()
-        price = Price(product=pack, currency="BRL", unit_amount=500, usage={M: {"included": 200}})
-        price.save()
+    addon = make_package("msg-pack", kind="addon", members=1, price=500, usage={M: {"included": 200}})
     with system_context(reason="test:usage-pack", organization_id=scenario.a.pk):
-        engine.add_item(price, now=MAR1 + timedelta(days=10))
-        engine.settle_invoice(engine.current_subscription().invoices.get(status="open"), now=MAR1 + timedelta(days=10))
+        add_addon(Organization.objects.get(pk=scenario.a.pk), addon, now=MAR1 + timedelta(days=10))
+        assert not engine.current_subscription().invoices.filter(status="open").exists()  # Next invoice (#1036).
     spend(scenario.a, M, 1250, at=MAR1 + timedelta(days=20))
     [line] = overage(renew(scenario.a))
     assert (line["quantity"], line["amount"]) == (1, 900)  # 1250 - 1200 = 50: one block.

@@ -32,7 +32,7 @@ def ledger():
     with system_context(reason="test:billing-catalog"):
         plan = Product(code="pro", kind=Product.Kind.BASE_PLAN, name="Pro")
         plan.save()
-        price = Price(product=plan, currency="BRL", unit_amount=9900, included_storage_bytes=10**9)
+        price = Price(product=plan, currency="BRL", unit_amount=9900, extra_member_amount=1500)
         price.save()
     return {"a": a, "b": b, "plan": plan, "price": price}
 
@@ -79,27 +79,26 @@ def test_catalog_validation_refuses_bad_terms(ledger, subtests):
     plan = ledger["plan"]
     bad_prices = {
         "currency": {"currency": "XXX"},
-        "included_apps": {"included_apps": ["Not A Label"]},
-        "repeated_app": {"included_apps": ["notes", "notes"]},
-        "limits": {"limits": {"members": -1}},
-        "limit_key": {"limits": {"Bad Key": 1}},
-        "overage_without_unit": {"storage_overage": "bill"},
+        "usage": {"usage": {"Bad Meter": {"included": 1}}},
+        "second_active": {"currency": "BRL"},  # The price of the fixture is the current BRL version.
     }
     with system_context(reason="test:billing-validation"):
         for name, fields in bad_prices.items():
-            with subtests.test(price=name), pytest.raises(ValidationError):
+            with subtests.test(price=name), pytest.raises(ValidationError), transaction.atomic():
                 Price(product=plan, unit_amount=100, **{"currency": "BRL", **fields}).save()
         for name, fields in {
-            "app_without_label": {"kind": "app", "app_label": ""},
+            "old_kind": {"kind": "app", "app_label": "notes"},
             "plan_with_label": {"kind": "base_plan", "app_label": "notes"},
             "bad_code": {"kind": "base_plan", "code": "Bad Code"},
             "duplicate_code": {"kind": "base_plan", "code": "pro"},
         }.items():
-            with subtests.test(product=name), pytest.raises(ValidationError):
+            with subtests.test(product=name), pytest.raises(ValidationError), transaction.atomic():
                 Product(**{"code": f"p-{name}".replace("_", "-"), "name": "X", **fields}).save()
-        app = Product(code="notes-addon", kind="app", app_label="notes", name="Notes")
-        app.save()
-        Price(product=app, currency="JPY", unit_amount=500, limits={"notes.notes": 100, "members": 5}).save()
+        addon = Product(code="notes-addon", kind="addon", name="Notes")
+        addon.save()
+        with subtests.test(price="addon_extra"), pytest.raises(ValidationError), transaction.atomic():
+            Price(product=addon, currency="JPY", unit_amount=500, extra_storage_mb_micros=5).save()
+        Price(product=addon, currency="JPY", unit_amount=500).save()
 
 
 def test_ledger_is_isolated_per_organization(ledger):

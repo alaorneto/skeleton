@@ -123,6 +123,53 @@ def format_localized(amount: int, currency: str) -> str:
     return sign + ".".join(groups) + ("," + cents if cents else "")
 
 
+MICROS = 1_000_000  # Millionths of the minor unit: 1_000_000 is one cent in BRL (#1035).
+_MICROS_TEXT = re.compile(r"\d+([.,]\d+)?\Z")
+_MICROS_GROUPED = re.compile(r"\d{1,3}(\.\d{3})+,\d+\Z")
+
+
+def parse_micros(text: str, currency: str, *, max_places: int | None = None) -> int:
+    """Millionths of the minor unit of a small price typed by a person (#1035).
+
+    ``"0,0005"`` BRL is 50_000 (0.05 cent). The decimal separator is a comma or a dot; dots before
+    a comma are thousands (``1.234,5``). Up to ``exponent + 6`` decimal places (what a micro
+    holds), or ``max_places`` when the page asks for fewer (the MB price takes six, #1031); a
+    negative or more precise value is refused with the format expected, never rounded.
+    """
+    places = exponent(currency) + 6
+    allowed = places if max_places is None else min(max_places, places)
+    value = str(text).strip().replace(" ", "").replace("\u00a0", "")
+    for prefix in ("R$", currency):
+        if value.upper().startswith(prefix.upper()):
+            value = value[len(prefix) :]
+    if _MICROS_GROUPED.match(value):
+        value = value.replace(".", "")
+    elif not _MICROS_TEXT.match(value):
+        raise ValidationError(gettext("Use só dígitos e vírgula para as casas decimais, como 0,0005."))
+    number = Decimal(value.replace(",", "."))
+    if number != number.quantize(Decimal(1).scaleb(-allowed)):
+        raise ValidationError(
+            gettext("Use até %(places)d casas decimais, como 0,0005.") % {"places": allowed},
+            code="too_many_places",
+        )
+    return int(number.scaleb(places))
+
+
+def format_micros(micros: int, currency: str) -> str:
+    """``micros`` as a person types it back: ``50_000`` BRL → ``"0,0005"``, ``100_000_000`` → ``"1,00"``.
+
+    Keeps the places of the currency and no trailing zero beyond them, without thousands
+    separators, so ``parse_micros`` reads it back to the same value.
+    """
+    micros = _require_int(micros, "micros")
+    places = exponent(currency)
+    sign = "-" if micros < 0 else ""
+    digits = str(abs(micros)).rjust(places + 7, "0")
+    whole, fraction = digits[: -(places + 6)], digits[-(places + 6) :]
+    fraction = fraction[:places] + fraction[places:].rstrip("0")
+    return sign + whole + ("," + fraction if fraction else "")
+
+
 def format_amount(amount: int, currency: str) -> str:
     """Plain decimal text of ``amount`` (``1234`` BRL → ``"12.34"``); locale formatting is the template's."""
     amount = _require_int(amount, "amount")

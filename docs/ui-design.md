@@ -124,7 +124,7 @@ A interface divide-se em áreas distintas, sempre identificáveis pelo cabeçalh
 
 - **Topo (sem título):** Visão geral, Configuração da instância, Atualizações (Atualizações da plataforma), Organizações, Clientes da API, Instâncias remotas e Notificações.
 - **Identidade:** Usuários, Provedores de identidade e Pedidos de eliminação.
-- **Aplicativos:** Aplicativos instalados, Pacotes de apps, Atualizações (Atualizações de aplicativos) e Clientes nativos.
+- **Aplicativos:** Aplicativos instalados, Pacotes, Atualizações (Atualizações de aplicativos) e Clientes nativos.
 - **Dados:** Catálogo de tabelas, Armazenamento e Auditoria global.
 - **Operação:** Indicadores, Nós, Domínios verificados, Cobrança, Aparência e Jobs.
 
@@ -401,6 +401,7 @@ Um nome solto recebe a largura natural do tipo; `("campo", N)` fixa a largura. U
 | Um campo que só vale para uma escolha | `show_when(campo, "controlador", "valor")`: o campo some enquanto o controlador tem outro valor e perde o `required` enquanto oculto; sem JavaScript fica à vista, e a ajuda diz quando vale |
 | Segredo | `SecretInput(purpose="service" \| "new" \| "current")`: nunca volta ao HTML, `autocomplete` certo (credencial de serviço `off`, senha nova `new-password`, login `current-password`) e botão mostrar/ocultar |
 | Valor monetário | `MoneyField(currency="BRL")`: aceita `1.234,56`, `1234,56` e `1234.56`, mostra o valor inicial como `1.234,56` e grava inteiros da menor unidade (`skeleton.common.money.parse_localized`, nunca `float`) |
+| Valor abaixo do centavo (preço por MB) | `CharField` com `MoneyInput(attrs={"placeholder": "0,0005"})`, lido por `skeleton.common.money.parse_micros(texto, moeda, max_places=6)` em milionésimos da menor unidade e devolvido por `format_micros` ([#1035](https://github.com/alaorneto/skeleton/issues/1035)); vírgula ou ponto como separador decimal, casas demais recusadas no campo, nunca arredondadas |
 
 Use o `type` e o `inputmode` do dado (`EmailField`, `URLField`, `DateField`, `type=time`, `inputmode=numeric` em códigos) e `autocomplete` nos dados da pessoa (`given-name`, `family-name`, `email`, `organization`). Toda `textarea` com `maxlength` ganha contador de caracteres.
 

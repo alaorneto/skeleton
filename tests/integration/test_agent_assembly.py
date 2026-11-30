@@ -224,3 +224,44 @@ def test_an_agent_package_uploaded_before_the_bus_gets_an_origin_when_targeted(c
     assert cluster.follower.coordinator.artifact(value)["origin"] == {"type": "blob", "package": value}
     assert cluster.follower.bus.read_blob(value) == path.read_bytes()
     assembly.ensure_recorded(cluster.primary, value, tmp_path / "missing")  # Already recorded: nothing read.
+
+
+def test_the_publisher_mirror_holds_public_keys_only_and_reaches_a_follower(cluster):
+    """#1042: the app publishers registered on the primary, for a follower's own verification."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from deployment_agent import publishers
+
+    public = Ed25519PrivateKey.generate().public_key()
+    pem = public.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()
+    fingerprint = publishers.parse_public_key(pem)[1]
+    record = {"id": "acme", "public_key_pem": pem, "fingerprint": fingerprint, "added_by": None, "added_at": "x"}
+    cluster.primary.coordinator._execute("DELETE FROM skeleton_deploy.publisher")
+    cluster.primary.coordinator.set_publishers(publishers.mirror([record]))
+    rows = cluster.follower.coordinator.publishers()
+    assert rows == [{"id": "acme", "public_key_pem": pem, "fingerprint": fingerprint}]
+    follower = cluster.follower
+    follower.config["approved_publishers"] = {"org.example": "/k.pem"}
+    follower.store.root.mkdir(parents=True, exist_ok=True)
+    publishers.sync_mirror(follower)
+    assert set(publishers.trust_store(follower.store.root, follower.config)) == {"org.example", "acme"}
+    cluster.primary.coordinator.set_publishers([])
+    publishers.sync_mirror(follower)
+    assert set(publishers.trust_store(follower.store.root, follower.config)) == {"org.example"}
+
+
+@posix  # The private key file is checked 0600, a POSIX permission.
+def test_a_token_sealed_by_a_follower_opens_only_on_the_primary(cluster, tmp_path):
+    """#1043: the follower reads the primary's public key from the bus and seals the source's token."""
+    from deployment_agent import source_tokens
+
+    primary = cluster.primary
+    primary.store.root.mkdir(parents=True, exist_ok=True)
+    source_tokens.publish_transport_key(primary)
+    published = cluster.follower.coordinator.transport_key()
+    assert published and len(published) == 44  # base64 of a 32-byte X25519 public key, nothing else.
+    token = "github_pat_cluster-secret-0123456789"
+    sealed = source_tokens.seal_forwarded(cluster.follower, "/sources/set", {"id": "page", "token": token})
+    assert token not in json.dumps(sealed)
+    assert source_tokens.received_token(primary, sealed) == token

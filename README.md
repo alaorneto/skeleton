@@ -14,7 +14,7 @@ Base reutilizável em Django 6.1 para sistemas com login, múltiplas organizaç�
 | Integrar apps entre si ou usar serviços do núcleo | [API de serviços](docs/service-api.md) e o skill `service-api` |
 | Personalizar marca e tema da instância | [Criar e publicar um tema](docs/themes.md), [Aparência](docs/appearance.md) e o skill `instance-theme` |
 | Integrar uma interface ou cliente HTTP | [API](docs/api.md) e [Autenticação e SSO](docs/authentication-sso.md) |
-| Montar uma instância de produto (SaaS em níveis) | [Instância de produto](docs/product-instances.md) |
+| Montar uma instância de produto (SaaS em níveis) | [Instância de produto](docs/product-instances.md) e, para vender, [Abrir o cadastro com cobrança](docs/billing-launch.md) |
 | Instalar, atualizar ou operar em produção | [Deployment](docs/deployment.md), [Manutenção](docs/maintenance.md), [Guia de atualização](docs/updates.md) e [Testes](docs/testing.md) |
 | Relatar uma falha de segurança | [Política de segurança](SECURITY.md) — sempre pelo canal privado do GitHub, nunca em issue pública |
 

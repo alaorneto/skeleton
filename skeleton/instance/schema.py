@@ -46,6 +46,18 @@ def _int(minimum: int) -> Callable[[str], str]:
     return validate
 
 
+def _int_between(minimum: int, maximum: int) -> Callable[[str], str]:
+    at_least = _int(minimum)
+
+    def validate(value: str) -> str:
+        number = at_least(value)
+        if int(number) > maximum:
+            raise ValueError(f"Use um número inteiro de {minimum} a {maximum}.")
+        return number
+
+    return validate
+
+
 def _list(value: str) -> str:
     items = [item.strip() for item in _text(value).split(",")]
     if not all(items):
@@ -476,6 +488,13 @@ _SPECS = (
         "Trial só com meio de pagamento cadastrado",
         _bool,
     ),
+    SettingSpec(
+        "billing_free_months",
+        "SKELETON_BILLING_FREE_MONTHS",
+        "int",
+        "Meses gratuitos no início da assinatura (de 0 a 12, uma vez por organização)",
+        _int_between(0, 12),
+    ),
     SettingSpec("default_language", "SKELETON_DEFAULT_LANGUAGE", "str", "Idioma padrão da instância", _language),
     SettingSpec("default_timezone", "SKELETON_DEFAULT_TIMEZONE", "str", "Fuso horário padrão da instância", _timezone),
     SettingSpec("event_retention_days", "SKELETON_EVENT_RETENTION_DAYS", "int", "Retenção de eventos", _int(1)),
@@ -728,6 +747,7 @@ SETTING_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "billing_cancel_after_days",
             "billing_retry_schedule_days",
             "billing_pending_payment_hold_days",
+            "billing_free_months",
             "billing_trial_requires_payment_method",
             "billing_usage_retention_days",
         ),

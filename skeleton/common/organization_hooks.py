@@ -2,8 +2,8 @@
 
 ``skeleton.tenancy.services.create_organization`` calls them inside its transaction, in a
 ``system_context`` of the new organization, after the builtin roles and the owner's membership
-exist. A subsystem registers one in ``AppConfig.ready`` (billing gives the organization its
-default plan); a failure rolls the creation back. Pure Python, no ``skeleton.*`` import.
+exist. A subsystem registers one in ``AppConfig.ready`` (the system gives the organization the
+default package, and billing starts its subscription from it, #1034); a failure rolls the creation back. Pure Python, no ``skeleton.*`` import.
 """
 
 from __future__ import annotations

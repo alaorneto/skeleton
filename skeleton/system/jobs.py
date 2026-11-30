@@ -1,4 +1,9 @@
-"""Jobs of the system app: the informative update check of installations without agent (#502).
+"""Jobs of the system app: scheduled package changes (#1032) and the update check without agent (#502).
+
+``system.packages_due`` (global, hourly, always scheduled) applies the base package changes and
+add-on removals the package policy scheduled for the end of a period: ``apply_due`` materializes
+the organizations with something due and applies each one in its own system context and
+transaction. With nothing scheduled it only reads and writes nothing.
 
 Opt-in (``SKELETON_UPDATE_REPOSITORY``): one GET to the fixed GitHub API host, through
 ``skeleton.common.outbound_http`` only, with a generic User-Agent and no installation identifier.
@@ -15,6 +20,7 @@ from pathlib import Path
 from django.conf import settings
 
 UPDATE_CHECK_JOB = "system.update_check"
+PACKAGES_DUE_JOB = "system.packages_due"
 NATIVE_CLIENTS_SYNC_JOB = "native_clients.sync"
 GITHUB_NOTICE_KEY = "skeleton:update-notice:github"
 TAG = re.compile(r"v?(\d+(?:\.\d+){1,2}(?:[a-z0-9.+-]*)?)\Z")
@@ -102,6 +108,34 @@ def update_check(**payload):
         cache.set(GITHUB_NOTICE_KEY, notice, int(timedelta(hours=3 * _interval_hours()).total_seconds()))
     except Exception:  # noqa: BLE001 - a cache outage only delays the notice
         logger.warning("update_check_failed", extra={"event": "update_check_failed"})
+
+
+def packages_due(**payload):
+    """Apply the package changes due now (#1032); one transaction per organization."""
+    from .product_packages import apply_due
+
+    return apply_due()
+
+
+def register_package_jobs():
+    """``system.packages_due`` (#1032): global, hourly and always scheduled."""
+    from skeleton.jobs.periodic import register_periodic
+    from skeleton.jobs.registry import JobType, register_job_type
+
+    register_job_type(
+        JobType(
+            PACKAGES_DUE_JOB,
+            packages_due,
+            {},
+            run_as="system",
+            max_attempts=3,
+            scope="global",
+            owner_app="sk_system",
+            # apply_due opens one system context and transaction per organization.
+            transactional=False,
+        )
+    )
+    register_periodic(PACKAGES_DUE_JOB, PACKAGES_DUE_JOB, every=timedelta(hours=1), per_organization=False)
 
 
 def register_system_jobs():

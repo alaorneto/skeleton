@@ -17,6 +17,7 @@ from django.urls import reverse
 from examples.notes.models import Note
 from skeleton.billing import engine, payments
 from skeleton.tenancy.context import system_context
+from skeleton.testing.billing import make_package, package_price
 from skeleton.testing.jobs import run_pending_jobs
 from skeleton.testing.service_api import build_service_scenario
 from tests.unit.billing_recorded import recorder  # noqa: F401
@@ -27,16 +28,14 @@ SECRET = "whsec_stripe_flow"  # noqa: S105 - fixed secret of a local test
 
 
 def test_stripe_checkout_webhook_and_fetch_pay_the_invoice(skeleton_db, settings, recorder):  # noqa: F811
-    from skeleton.billing.models import Invoice, Price, Product, ProviderAccount
+    from skeleton.billing.models import Invoice, ProviderAccount
 
     settings.BILLING_ENCRYPTION_KEYS = [Fernet.generate_key().decode()]
     scenario = build_service_scenario(Note, slug="billing-stripe")
     settings.SKELETON_BILLING_ENABLED = True
+    settings.SKELETON_BILLING_FREE_MONTHS = 0
+    price = package_price(make_package("plan", price=4990))
     with system_context(reason="test:stripe-catalog"):
-        plan = Product(code="plan", kind="base_plan", name="Plano")
-        plan.save()
-        price = Price(product=plan, currency="BRL", unit_amount=4990)
-        price.save()
         account = ProviderAccount(provider="stripe", label="Stripe teste", is_default=True)
         account.set_secrets(api_key="sk_test_flow", webhook_secret=SECRET)
         account.save()

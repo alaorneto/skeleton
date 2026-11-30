@@ -88,19 +88,111 @@ def update_sources(*, user):
     return agent_client().sources()
 
 
-def save_update_source(*, user, source_id, repository, publisher, channel, private):
-    """Register (or replace) a GitHub source; the agent validates it against approved_publishers."""
+def save_update_source(*, user, source_id, repository, publisher, channel, private, token=None, remove_token=False):
+    """Register (or replace) a GitHub source; the agent validates it against the approved publishers.
+
+    ``token`` (#1043) is the read token of a private source: handed to the agent once and kept only
+    there; the log of security events says only that it changed, never the value.
+    """
+    from skeleton.common.logging import security_event
+
     require_release_operator(user)
     if not isinstance(repository, str) or not GITHUB_REPOSITORY.fullmatch(repository):
         raise ValidationError("Invalid GitHub repository.")
-    return agent_client().set_source(
-        id=source_id, github=repository, publisher=publisher, channels=[channel], private=private, actor_id=user.pk
+    result = agent_client().set_source(
+        id=source_id,
+        github=repository,
+        publisher=publisher,
+        channels=[channel],
+        private=private,
+        actor_id=user.pk,
+        token=token or None,
+        remove_token=bool(remove_token),
     )
+    if token:
+        security_event("deployment.source_token_changed", reason_code=source_id, outcome="replaced")
+    elif remove_token:
+        security_event("deployment.source_token_changed", reason_code=source_id, outcome="removed")
+    return result
+
+
+def probe_update_source(*, user, source_id):
+    """Read a source now, with its token, and say how it answered; never the token (#1043)."""
+    require_release_operator(user)
+    return agent_client().probe_source(source_id)
 
 
 def remove_update_source(*, user, source_id):
     require_release_operator(user)
     return agent_client().remove_source(source_id, actor_id=user.pk)
+
+
+# Must stay equal to PUBLISHER_ID in deployment_agent/publishers.py: the core never imports the agent.
+PUBLISHER_ID = re.compile(r"[a-z][a-z0-9._-]{1,63}\Z")
+MAX_PUBLIC_KEY_BYTES = 4096
+
+
+class PublicKeyRefused(ValidationError):
+    """A key the page refuses before it reaches the agent; ``code`` is the agent's code for it."""
+
+
+def public_key_fingerprint(text):
+    """``(PEM, SHA-256 of the DER public key)`` of an Ed25519 public key, as the agent computes it (#1042).
+
+    A private key is refused by name and never parsed, so it never reaches the agent or a log.
+    """
+    import hashlib
+
+    from cryptography.exceptions import UnsupportedAlgorithm
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+    if not isinstance(text, str) or not text.strip() or len(text.encode("utf-8")) > MAX_PUBLIC_KEY_BYTES:
+        raise PublicKeyRefused("Invalid public key.", code="invalid_publisher_key")
+    if "PRIVATE KEY" in text.upper():
+        raise PublicKeyRefused("Private key.", code="publisher_key_private")
+    try:
+        key = serialization.load_pem_public_key(text.strip().encode("ascii"))
+    except (ValueError, TypeError, UnicodeError, UnsupportedAlgorithm):
+        raise PublicKeyRefused("Invalid public key.", code="invalid_publisher_key") from None
+    if not isinstance(key, Ed25519PublicKey):
+        raise PublicKeyRefused("Not Ed25519.", code="publisher_key_not_ed25519")
+    der = key.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    pem = key.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+    return pem.decode("ascii"), hashlib.sha256(der).hexdigest()
+
+
+def update_publishers(*, user):
+    """The publishers the agent trusts (#1042): its file's and the app publishers registered here."""
+    require_release_operator(user)
+    return agent_client().publishers()
+
+
+def add_update_publisher(*, user, publisher_id, public_key, fingerprint):
+    """Register an app publisher with the fingerprint the administrator confirmed; the agent checks it again."""
+    from skeleton.common.logging import security_event
+
+    require_release_operator(user)
+    if not isinstance(publisher_id, str) or not PUBLISHER_ID.fullmatch(publisher_id):
+        raise ValidationError("Invalid publisher id.")
+    pem, computed = public_key_fingerprint(public_key)
+    if fingerprint != computed:
+        raise PublicKeyRefused("Fingerprint mismatch.", code="publisher_fingerprint_mismatch")
+    result = agent_client().add_publisher(id=publisher_id, public_key=pem, fingerprint=computed, actor_id=user.pk)
+    # The actor comes from the request context; never the key itself.
+    security_event("deployment.publisher_added", reason_code=publisher_id, outcome=computed)
+    return result
+
+
+def remove_update_publisher(*, user, publisher_id):
+    from skeleton.common.logging import security_event
+
+    require_release_operator(user)
+    if not isinstance(publisher_id, str) or not PUBLISHER_ID.fullmatch(publisher_id):
+        raise ValidationError("Invalid publisher id.")
+    result = agent_client().remove_publisher(publisher_id, actor_id=user.pk)
+    security_event("deployment.publisher_removed", reason_code=publisher_id)
+    return result
 
 
 NOTICE_CACHE_KEY = "skeleton:update-notice:agent"

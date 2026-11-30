@@ -5,7 +5,7 @@ from decimal import Decimal
 from django import template
 from django.utils.formats import number_format
 
-from skeleton.common.money import exponent, format_amount
+from skeleton.common.money import exponent, format_amount, format_micros
 
 register = template.Library()
 
@@ -26,3 +26,20 @@ def gigabytes(value):
     if value is None:
         return value
     return number_format(Decimal(int(value)) / Decimal(1024**3), decimal_pos=2, use_l10n=True)
+
+
+@register.filter
+def megabytes(value):
+    """Bytes as whole MB (1 MB = 1_048_576 bytes), rounded up: ``1.024`` in the person's locale (#1040)."""
+    if value is None:
+        return value
+    return number_format(-(-int(value) // 1_048_576), decimal_pos=0, use_l10n=True, force_grouping=True)
+
+
+@register.filter
+def money_micros(micros, currency):
+    """Millionths of the minor unit and the currency → ``0,0005 BRL`` (the price of one MB, #1040)."""
+    try:
+        return f"{format_micros(int(micros), currency)} {currency}"
+    except (TypeError, ValueError, Exception):  # noqa: BLE001 - a bad value renders as itself
+        return micros

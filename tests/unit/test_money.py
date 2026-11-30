@@ -65,6 +65,64 @@ def test_unsupported_currency_and_extra_decimals_are_refused(subtests):
             money.parse(text, currency)
 
 
+def test_micros_parse_and_format(subtests):
+    """Prices below the minor unit (#1035): millionths of the minor unit, typed with up to exponent + 6 places."""
+    assert money.MICROS == 1_000_000
+    cases = [
+        ("0,0005", "BRL", 50_000),
+        ("0.0005", "BRL", 50_000),
+        ("1", "JPY", 1_000_000),
+        ("1,00", "BRL", 100_000_000),
+        ("0,00000001", "BRL", 1),
+        ("1.234,5", "BRL", 123_450_000_000),
+        ("R$ 0,25", "BRL", 25_000_000),
+        ("0,000001", "JPY", 1),
+    ]
+    for text, currency, micros in cases:
+        with subtests.test(text=text, currency=currency):
+            assert money.parse_micros(text, currency) == micros
+    formatted = [
+        (50_000, "BRL", "0,0005"),
+        (100_000_000, "BRL", "1,00"),
+        (1, "BRL", "0,00000001"),
+        (123_450_000_000, "BRL", "1234,50"),
+        (0, "BRL", "0,00"),
+        (1_000_000, "JPY", "1"),
+        (500_000, "JPY", "0,5"),
+        (1_250_000_000, "KWD", "1,250"),
+    ]
+    for micros, currency, text in formatted:
+        with subtests.test(micros=micros, currency=currency):
+            assert money.format_micros(micros, currency) == text
+    for text, currency in [("0,0005", "BRL"), ("12,345678", "BRL"), ("0,5", "JPY"), ("1234,56", "BRL"), ("7", "KWD")]:
+        with subtests.test(round_trip=text, currency=currency):
+            assert money.format_micros(money.parse_micros(text, currency), currency) in (text, f"{text},000")
+
+
+def test_micros_refuse_extra_places_negative_and_garbage(subtests):
+    for text, currency in [
+        ("0,000000001", "BRL"),  # Nine places: BRL takes up to eight (2 + 6).
+        ("0,0000001", "JPY"),
+        ("-0,0005", "BRL"),
+        ("abc", "BRL"),
+        ("", "BRL"),
+        ("1,2,3", "BRL"),
+        ("NaN", "BRL"),
+        ("1e3", "BRL"),
+    ]:
+        with subtests.test(text=text, currency=currency), pytest.raises(ValidationError):
+            money.parse_micros(text, currency)
+    # The MB price takes up to six places (#1031): seven are refused in BRL, six are not.
+    assert money.parse_micros("0,000001", "BRL", max_places=6) == 100
+    with pytest.raises(ValidationError) as refused:
+        money.parse_micros("0,0000001", "BRL", max_places=6)
+    assert refused.value.code == "too_many_places" and "6" in refused.value.messages[0]
+    with pytest.raises(ValidationError):
+        money.parse_micros("1", "XXX")
+    with pytest.raises(TypeError):
+        money.format_micros(1.5, "BRL")
+
+
 def test_invoice_number_format(settings):
     settings.SKELETON_BILLING_INVOICE_PREFIX = ""
     assert format_number(2026, 7) == "2026-000007"

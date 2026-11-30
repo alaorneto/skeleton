@@ -294,6 +294,8 @@ SKELETON_BILLING_PENDING_PAYMENT_HOLD_DAYS = env.int("SKELETON_BILLING_PENDING_P
 SKELETON_BILLING_TRIAL_REQUIRES_PAYMENT_METHOD = env.bool(
     "SKELETON_BILLING_TRIAL_REQUIRES_PAYMENT_METHOD", default=False
 )
+# Months free at the start of an organization's first subscription, once per organization (0-12, #1034).
+SKELETON_BILLING_FREE_MONTHS = env.int("SKELETON_BILLING_FREE_MONTHS", default=1)
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 SESSION_ENGINE = "django.contrib.sessions.backends.db"
 SESSION_COOKIE_HTTPONLY = True

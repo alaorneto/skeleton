@@ -170,7 +170,7 @@ def test_platform_sidebar_groups_by_subject_and_hides_empty_groups(setup):
     assert admin_menu == [
         (None, ["", "instance", "updates", "organizations", "api-clients", "remote-instances", "notifications"]),
         ("Identidade", ["users", "identity-providers", "privacy"]),
-        ("Aplicativos", ["apps", "bundles", "updates/apps", "native-clients"]),
+        ("Aplicativos", ["apps", "packages", "updates/apps", "native-clients"]),
         ("Dados", ["catalog", "storage", "audit"]),
         ("Operação", ["insights", "nodes", "domains", "billing", "appearance", "jobs"]),
     ]

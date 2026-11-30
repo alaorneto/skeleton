@@ -168,6 +168,8 @@ def _validate_optional(values: JSON) -> None:
         raise AgentError("invalid_catalogue_sources")
     if "github" in values and not github_settings_valid(values["github"]):
         raise AgentError("invalid_github_settings")
+    if "platform_publishers" in values and not isinstance(values["platform_publishers"], bool):
+        raise AgentError("invalid_platform_publishers")  # App publishers registered on the page (#1042).
     if "allow_version_jumps" in values and not isinstance(values["allow_version_jumps"], bool):
         raise AgentError("invalid_boolean_setting")  # Emergency switch for skipping core lines (#493).
     interval = values.get("drift_check_interval")

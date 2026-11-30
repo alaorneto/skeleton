@@ -13,7 +13,7 @@ publicador ── workflow "Artefatos de release" ──► release do GitHub
                                                     skeleton_deployment_agent-<v>-py3-none-any.whl
                                                     skeleton-index.json            (índice assinado)
                                                              │
-                                  agente ◄───────────────────┘  verifica assinatura (approved_publishers),
+                                  agente ◄───────────────────┘  verifica assinatura (publicadores aprovados),
                                     │                            hashes, linha de versão, alvo
                                     ▼
                           /platform/updates/  ── mostra o caminho; o operador prepara e confirma cada passo
@@ -92,7 +92,7 @@ $AGENT --config "$CONFIG" operation "$OPERATION_UUID"
 
 ## Atualizar pelo GitHub
 
-1. Na aba "Fontes", cadastre o repositório (`dono/nome`) e escolha um dos publicadores aprovados no servidor. Quando ainda não há fonte GitHub cadastrada, o formulário sugere o repositório oficial (`alaorneto/skeleton`).
+1. Na aba "Fontes", cadastre o repositório (`dono/nome`) e escolha um dos publicadores aprovados ([publicadores confiáveis](#publicadores-confiáveis)). Quando ainda não há fonte GitHub cadastrada, o formulário sugere o repositório oficial (`alaorneto/skeleton`).
 2. Clique em "Verificar agora" para consultar as fontes. "Atualizações da plataforma" exibe a última verificação, a versão instalada do núcleo, a mais nova e os passos intermediários. "Atualizações de aplicativos" mostra as informações equivalentes para cada app, além das apps publicadas ainda não instaladas.
 3. No núcleo, o seletor "Atualizar até a versão" permite escolher qualquer versão alcançável a partir da instalada — listando a versão mais recente de cada linha do caminho (lida dos índices verificados, sem acesso à rede) e marcando a mais nova por padrão. Por exemplo, a partir de `0.3.0`, com `0.3.1`, `0.4.0`, `0.4.2` e `0.5.0` publicadas, os alvos são `0.3.1`, `0.4.2` e `0.5.0`; selecionar `0.5.0` mostra os passos `0.4.2 → 0.5.0`. Sem seleção explícita, o alvo é a mais recente alcançável. Apps avançam sempre até a versão mais nova.
 4. Clique em "Preparar atualização para X" (disponível apenas no primeiro passo): o agente baixa o pacote e abre o plano. Confirme como no fluxo por arquivo — cada passo requer prévia e aprovação próprias, com autenticação recente e `updates.operate`; nada é aplicado automaticamente.
@@ -121,13 +121,47 @@ A chave `allow_version_jumps: true` no arquivo do agente desativa essa proteçã
 - **Operador do servidor:** adiciona a chave pública em `approved_publishers` no arquivo do agente e reinicia o serviço — a decisão de confiança é sempre do operador. Em deployments com container, cuja configuração inicial aprova apenas a chave oficial versionada em `deploy/release/publishers/`, basta definir `SKELETON_AGENT_PUBLISHER`, `SKELETON_AGENT_PUBLISHER_KEY` (caminho do PEM montado no container) e `SKELETON_AGENT_SOURCE` (`dono/nome` do fork) antes da primeira partida; após a primeira partida, edite `agent.json` diretamente ([primeira partida pelo agente](deployment.md#primeira-partida-pelo-agente-containers)).
 - **Administrador da plataforma:** cadastra `dono/nome` do fork em "Fontes" e associa o publicador correspondente.
 
+Um fork do **núcleo** é sempre aprovado pelo operador no arquivo do agente. Para os **aplicativos** de outro publicador, veja [instalar apps de outro publicador](#instalar-apps-de-outro-publicador).
+
 Trocar o publicador do núcleo altera apenas a origem e a chave confiável: o código já instalado, os dados e o histórico de migrations permanecem intactos. O agente aceita do novo publicador apenas versões compatíveis com o caminho de atualização, e o próprio agente só aceita auto-atualização vinda do publicador do núcleo instalado ou de um ID listado em `agent_publishers`.
+
+## Publicadores confiáveis
+
+Nada é instalado sem a assinatura de um publicador aprovado. A aba "Publicadores" de "Atualizações da plataforma" mostra todos, com a impressão digital SHA-256 da chave pública, as fontes que usam cada um e o histórico de mudanças. Há dois tipos, com alcances diferentes:
+
+- **Do arquivo do agente** (`approved_publishers`): definidos pelo operador do servidor e só leitura na tela. São os únicos que assinam o núcleo, os pacotes de release e o agente, que rodam com a credencial owner do banco. A chave do publicador oficial vem da imagem na primeira partida.
+- **De aplicativos, cadastrados na plataforma** (#1042): quem tem `updates.operate`, com autenticação recente, cadastra o id e a chave pública Ed25519 em PEM. Eles assinam **só aplicativos**: um pacote de núcleo ou de release assinado por eles é recusado (`publisher_not_allowed_for_kind`), e as entradas de núcleo do índice deles são ignoradas. A chave fica com o agente, no armazenamento privado dele, nunca no banco da web.
+
+Antes de confirmar o cadastro, a tela mostra a impressão digital da chave. Confira-a com a que o publicador divulga por outro canal (site, documentação ou contato direto); quem tem o arquivo da chave calcula a mesma com `openssl pkey -pubin -in chave.pub.pem -outform DER | sha256sum`. A tela recusa uma chave privada (sem repeti-la na página), uma chave que não é Ed25519, um id fora do padrão e um id do arquivo do agente. Cada cadastro e retirada fica no histórico da aba, com quem fez, quando, o id e a impressão digital, e no log de segurança; a chave nunca.
+
+Retirar um publicador não desinstala nada: os aplicativos dele continuam rodando, mas não recebem atualização até que ele seja cadastrado de novo, e as fontes que o usam aparecem em "Fontes" como indisponíveis, com o motivo. Para trocar a chave de um publicador cadastrado, retire-o e cadastre de novo com a chave nova.
+
+O operador do servidor mantém a última palavra: `"platform_publishers": false` no arquivo do agente desliga o cadastro (a aba mostra a lista só para leitura e o agente ignora os cadastrados), e um id que ele inclua em `approved_publishers` prevalece sobre o cadastrado. Detalhes do armazenamento, do cluster e dos códigos em [deployment](deployment.md#upload-plano-aprovado-e-execução).
+
+## Instalar apps de outro publicador
+
+Qualquer publicador pode desenvolver e publicar aplicativos para o Skeleton. Para instalar os de um publicador `acme`, que publica no repositório `acme/apps`:
+
+1. Obtenha com o publicador, por um canal confiável, o id (`acme`), a chave pública (`acme.pub.pem`) e a impressão digital dela.
+2. Em "Atualizações da plataforma" › "Publicadores", informe o id e cole a chave pública. Confira a impressão digital mostrada com a divulgada pelo publicador e confirme.
+3. Em "Fontes", cadastre `acme/apps` com o publicador `acme` (marque "privado" se o repositório for privado, ver [repositórios privados](#repositórios-privados)).
+4. Clique em "Verificar agora". Os aplicativos publicados aparecem em "Atualizações de aplicativos"; instale cada um pela prévia e aprovação de sempre.
+
+*Resultado esperado:* a fonte aparece disponível e as apps do publicador ficam instaláveis, sem editar arquivo nem reiniciar serviço. *Se falhar:* `publisher_not_approved` indica que o publicador da fonte não está cadastrado (ou foi retirado); `catalogue_publisher_mismatch`, que o índice do repositório foi assinado por outro id; `publisher_not_allowed_for_kind`, que o pacote não é um aplicativo.
 
 ## Repositórios privados
 
-Crie um token de acesso com escopo mínimo (somente leitura de conteúdo nos repositórios desejados) e salve-o em um arquivo pertencente ao usuário do agente, com permissão `0600` e fora do diretório de releases.
+Cada fonte privada cadastrada na plataforma tem o **próprio token de leitura** (#1043), informado no cadastro ou na edição da fonte em "Fontes":
 
-Referencie o arquivo em `"github": {"token_file": "/agent/private/github-token"}` e marque a fonte com `"private": true` (no arquivo do agente ou pela interface web, que só exibe essa opção quando há token configurado). O token é enviado exclusivamente ao host de `api_url`, nunca acompanha o redirecionamento de download e nunca aparece em erros, logs ou telas.
+1. No GitHub, crie um token **fine-grained** com acesso **só ao repositório da fonte** e a permissão **Contents: Read-only** (nada mais). Um token fine-grained vale para um único dono (usuário ou organização): fontes de donos diferentes têm tokens diferentes, e nenhuma recebe mais acesso do que precisa. Evite o token clássico com escopo `repo`, que lê e escreve tudo da conta.
+2. Em "Fontes", marque "Repositório privado" e cole o token no campo "Token de leitura desta fonte". Ao salvar, o agente lê o repositório na hora e a tela diz se o token funciona (`github_token_rejected` quando o GitHub o recusa, `github_release_not_found` quando o token não enxerga o repositório ou ele não tem release).
+3. Para **trocar** o token, use "Editar" na linha da fonte e cole o novo; ele vale a partir da próxima leitura. Para **remover**, marque "Remover o token desta fonte". Remover a fonte apaga o token.
+
+O campo é só de escrita: o token passa pela página uma vez, nunca é preenchido de volta e nunca aparece na tela, em respostas do agente, erros, logs, journal, histórico das fontes ou auditoria, que registram só que ele mudou, quando e por quem. O agente o guarda em `source-tokens/<id da fonte>` no armazenamento privado (0600) e o envia **só** nas requisições daquele repositório ao host de `api_url`; ele nunca acompanha o redirecionamento de download. A lista de fontes mostra se cada uma tem token próprio, quando foi trocado, por quem e o resultado da última leitura.
+
+`github.token_file` no arquivo do agente continua valendo, agora como **padrão opcional**: é o token das fontes privadas do próprio arquivo e das cadastradas sem token próprio. Uma fonte privada sem token nenhum é recusada com `github_token_missing`.
+
+**Cluster.** O token não trafega em texto claro pelo barramento: quando o pedido chega a um seguidor, ele cifra o token com a chave pública do primário (publicada no barramento) antes de repassá-lo, e só o primário o abre. Os pacotes de uma fonte privada cadastrada na plataforma chegam aos outros nós pelo barramento, baixados pelo primário com o token da fonte; cada nó confere o SHA-256 e a assinatura antes de usar, e nenhum seguidor precisa do token ([detalhes](deployment.md#upload-plano-aprovado-e-execução)).
 
 ## Atualizar o agente
 
@@ -195,15 +229,15 @@ Antes de adotar o primeiro pacote de release, mova as dependências específicas
 ## Segurança
 
 1. Nada é instalado sem assinatura válida de um publicador aprovado pelo operador no servidor. A assinatura comprova procedência e integridade, não ausência de código malicioso: aprove apenas publicadores confiáveis.
-2. A interface web define apenas **onde procurar** (`dono/nome`); o servidor define **em quem confiar** (`approved_publishers`). A interface nunca cadastra chaves, tokens, hosts, caminhos ou URLs.
+2. A interface web define **onde procurar** (`dono/nome`). **Em quem confiar** para o núcleo, os pacotes de release e o agente fica só no servidor (`approved_publishers`). A plataforma pode cadastrar publicadores **só de aplicativos**, com a chave pública confirmada pela impressão digital, salvo `platform_publishers: false`; a chave fica com o agente, nunca no banco da web. A interface nunca cadastra hosts, caminhos ou URLs, e recusa chaves privadas.
 3. Todo dado vindo da rede é tratado como não confiável: passa por limites de tamanho e validação de formato, nunca virando caminho ou comando diretamente.
 4. Tráfego de saída: o agente comunica-se apenas com `api.github.com` (ou o `api_url` configurado), os hosts listados em `download_hosts` durante downloads (padrão `*.githubusercontent.com`) e os hosts das fontes `url`; o processo web só acessa `api.github.com` quando o aviso opt-in sem agente está ligado. Restrinja o firewall de saída a esses destinos.
-5. Chaves privadas de publicação ficam fora da produção (no ambiente `release` do repositório) e tokens residem em arquivos privados do agente. Nenhum segredo aparece em logs, erros, journals ou telas.
+5. Chaves privadas de publicação ficam fora da produção (no ambiente `release` do repositório). O token de leitura de uma fonte privada passa pela interface uma vez, num campo só de escrita, e fica num arquivo privado do agente, nunca no banco da web; cada fonte usa o próprio token, só nas chamadas do seu repositório. Nenhum segredo aparece em logs, erros, journals, auditoria ou telas.
 6. Downgrade é proibido e saltos de linha minor são recusados por padrão.
 7. Toda operação exige `updates.operate`, autenticação recente e confirmação explícita do plano — não existe aplicação automática.
 8. A instalação ocorre inteiramente offline (`pip --no-index --require-hashes`).
 
-**Rotação da chave do publicador:** gere uma nova chave, publique com um novo identificador de publicador e atualize `approved_publishers`; ao ser removida do arquivo, a chave antiga deixa de ser aceita.
+**Rotação da chave do publicador:** gere uma nova chave, publique com um novo identificador de publicador e atualize `approved_publishers`; ao ser removida do arquivo, a chave antiga deixa de ser aceita. Para um publicador de aplicativos cadastrado na plataforma, retire-o na aba "Publicadores" e cadastre de novo com a chave nova.
 
 ## Solução de problemas
 
@@ -225,20 +259,28 @@ Antes de adotar o primeiro pacote de release, mova as dependências específicas
 | `release_environment_conflict` | O mesmo núcleo foi recebido com outro conjunto de dependências. | O publicador precisa lançar uma nova versão. |
 | `dependency_version_conflict` | `project_requirements_lock` fixa uma versão conflitante com uma dependência do núcleo. | Alinhe a versão com o lock do publicador. |
 | `locked_wheel_unavailable` | Alvo ausente no pacote e wheel faltando no `wheelhouse`. | Disponibilize o wheel no `wheelhouse` ou use um pacote que inclua o alvo. |
-| `package_verification_failed` | Assinatura de publicador não aprovado, arquivo adulterado ou formato inválido. | Confira a origem do pacote e a lista `approved_publishers`. |
+| `package_verification_failed` | Assinatura de publicador não aprovado, arquivo adulterado ou formato inválido. | Confira a origem do pacote e a aba "Publicadores". |
+| `publisher_not_allowed_for_kind` | Um pacote de núcleo ou de release (ou uma entrada de núcleo do índice) foi assinado por um publicador cadastrado na plataforma, que assina só aplicativos. | O núcleo vem só de um publicador do arquivo do agente; confira a procedência. |
 | `catalogue_publisher_mismatch` | O índice da fonte foi assinado por outro publicador diferente do configurado. | Verifique o publicador associado à fonte. |
 | `catalogue_verification_failed` | O índice falhou na verificação de assinatura, formato ou validade. | Índices vencidos bloqueiam a fonte até o publicador renovar (o workflow renova mensalmente). |
 | `catalogue_generation_content_changed` | O conteúdo do índice mudou sem incrementar o número de geração. | Notifique o publicador; a recusa é proposital. |
 | `source_index_missing` | O release mais recente ainda não possui `skeleton-index.json`. | Logo após uma publicação, aguarde alguns minutos até o workflow anexar o índice. |
 | `github_rate_limited` | O GitHub atingiu o limite de requisições para este IP. | Aguarde, ou configure um token e evite intervalos menores que 1 hora. |
 | `github_release_not_found` | O repositório não possui releases ou não está acessível. | Confira `dono/nome` e, para repositórios privados, o token configurado. |
-| `github_token_missing` | Fonte privada sem arquivo de token legível. | Configure `github.token_file` com permissão `0600`. |
+| `github_token_missing` | Fonte privada sem token: nem o da fonte nem `github.token_file`. | Informe o token de leitura da fonte em "Fontes" ([repositórios privados](#repositórios-privados)). |
+| `github_token_rejected` | O GitHub recusou o token da fonte (expirado, revogado ou sem acesso ao repositório). | Gere outro token e troque-o pela edição da fonte. |
+| `invalid_github_token` | O valor colado não tem a forma de um token (espaços, caracteres fora de ASCII ou longo demais). | Cole o token inteiro, sem espaços. |
+| `token_transport_unavailable`, `token_transport_failed` | Num cluster, o seguidor não encontrou a chave do primário para proteger o token, ou o primário não conseguiu abri-lo. | Tente de novo em instantes; o token nunca é enviado sem proteção. |
 | `github_asset_missing` | Um asset listado no índice não existe no release. | Notifique o publicador. |
 | `github_asset_url_rejected` | O download redirecionou para um destino fora da lista permitida. | Revise `download_hosts`; não amplie a lista sem justificativa. |
 | `catalogue_artifact_path_rejected` | O índice aponta para um caminho fora do formato `<tag>/<asset>` ou do diretório da fonte. | Notifique o publicador. |
 | `catalogue_unavailable` | A fonte não respondeu ou retornou resposta malformada. | Tente novamente mais tarde. |
-| `invalid_source`, `source_id_reserved`, `publisher_not_approved`, `too_many_sources`, `source_not_found` | Cadastro de fonte recusado. | Corrija os dados no formulário; o publicador precisa estar aprovado no servidor. |
-| `invalid_managed_sources` | O arquivo `sources.json` do agente está inválido (por exemplo, cita um publicador removido). | Corrija ou remova a entrada diretamente no arquivo do agente. |
+| `invalid_source`, `source_id_reserved`, `too_many_sources`, `source_not_found` | Cadastro de fonte recusado. | Corrija os dados no formulário. |
+| `publisher_not_approved` | O publicador da fonte não está aprovado (nunca foi, ou foi retirado): a fonte fica indisponível e não é lida; as outras seguem. | Cadastre o publicador na aba "Publicadores" (só aplicativos) ou peça ao operador para incluí-lo em `approved_publishers`. |
+| `invalid_managed_sources` | O arquivo `sources.json` do agente está inválido. | Corrija ou remova a entrada diretamente no arquivo do agente. |
+| `invalid_publisher`, `publisher_id_reserved`, `publisher_key_private`, `publisher_key_not_ed25519`, `invalid_publisher_key`, `publisher_fingerprint_mismatch`, `publisher_exists`, `too_many_publishers`, `publisher_not_found` | Cadastro ou retirada de publicador recusado. | Corrija o id ou a chave pública; para trocar a chave, retire e cadastre de novo. |
+| `platform_publishers_disabled` | O operador desligou o cadastro de publicadores pela plataforma. | Peça ao operador do servidor para aprovar o publicador em `approved_publishers`. |
+| `invalid_managed_publishers` | O arquivo `publishers.json` do agente está inválido; nenhum publicador cadastrado é aceito (os do arquivo continuam valendo). | Corrija ou apague o arquivo no armazenamento do agente e cadastre os publicadores de novo. |
 
 **Plano marcado como "Vencida" ou "Substituída":** outro plano foi salvo para os mesmos componentes ou uma operação concluída alterou a instalação. Prepare o passo novamente pela área correspondente; o plano anterior permanece apenas no histórico ([planos aguardando aprovação](#planos-aguardando-aprovação)).
 
@@ -328,3 +370,4 @@ Em um servidor de teste Linux com Docker Compose (`compose.yaml` e o servidor de
 11. No sandbox, atualize o agente pela tela e confirme que o container reinicia automaticamente na nova versão e a preserva depois de reiniciar o container do agente; com `SKELETON_AGENT_USE_IMAGE=1`, confirme que o agente da imagem é usado; remova o virtualenv da versão no volume e confirme que, após 3 partidas, o container recorre ao agente da imagem registrando `agent.entry_fallback` no log.
 12. Em "Atualizações de aplicativos", instale uma app publicada, retire seu código e reinstale-a; confira em 390 px e em largura de desktop que nenhuma tela apresenta rolagem horizontal.
 13. Verifique nos logs do agente e do web que nenhum token, chave ou URL assinada de download foi registrado.
+14. Siga [instalar apps de outro publicador](#instalar-apps-de-outro-publicador) com um publicador de teste: cadastre-o, cadastre a fonte e instale uma app; tente enviar um pacote de núcleo assinado por ele e confirme `publisher_not_allowed_for_kind`; retire-o e confirme que a fonte fica indisponível com o motivo e que a app instalada continua no ar.

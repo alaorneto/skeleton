@@ -703,6 +703,45 @@ class UpgradeRecordGuards(Operation):
         self._apply(schema_editor, from_state, self.previous_version)
 
 
+class RemoveRecordInfrastructure(Operation):
+    """Remove a table's record infrastructure right before its ``DeleteModel`` (#1034).
+
+    ``DROP TABLE`` takes the triggers and policies with it but would leave the guard and audit
+    functions, which the schema check reports as unclassified. ``specification`` is the frozen
+    one of the table (with its ``guard_version``): backwards reinstalls it after the table is
+    recreated, and ``frozen_operations`` forgets the table from this migration on.
+    """
+
+    reversible = True
+    reduces_to_sql = True
+
+    def __init__(self, app_label, model_name, specification):
+        self.app_label = app_label
+        self.model_name = model_name
+        self.specification = specification
+        self.install = InstallRecordInfrastructure(app_label, model_name, specification)
+
+    def deconstruct(self):
+        kwargs = {"app_label": self.app_label, "model_name": self.model_name, "specification": self.specification}
+        return (self.__class__.__name__, [], kwargs)
+
+    def state_forwards(self, app_label, state):
+        pass
+
+    def describe(self):
+        return f"Remove record security of {self.app_label}.{self.model_name}"
+
+    def database_forwards(self, app_label, schema_editor, from_state, to_state):
+        model = from_state.apps.get_model(self.app_label, self.model_name)
+        if not self.allow_migrate_model(schema_editor.connection.alias, model):
+            return
+        # Triggers, guard and audit functions, policies and tenant constraints (fail closed first).
+        self.install.database_backwards(app_label, schema_editor, from_state, to_state)
+
+    def database_backwards(self, app_label, schema_editor, from_state, to_state):
+        self.install.database_forwards(app_label, schema_editor, from_state, to_state)
+
+
 class InstallSearchIndex(Operation):
     """Full-text index of ``fields`` and the picker index of ``label`` (#180, #181).
 

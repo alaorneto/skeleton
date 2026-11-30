@@ -169,7 +169,7 @@ O administrador pleno da plataforma continua definido exclusivamente pelas flags
 |---|---|---|
 | `auditor` | `audit.read`, `inventory.read` | `/platform/audit/` e catálogo de tabelas, somente leitura |
 | `operator` | `updates.operate` | `/platform/updates/` (planos, envio, aprovação e operações) |
-| `billing` | `billing.operate` | `/platform/billing/`: produtos, preços, vouchers e contas de provedor ([cobrança](billing.md#operação-da-plataforma)); a conta de uma organização continua restrita ao administrador |
+| `billing` | `billing.operate` | `/platform/billing/`: vouchers e contas de provedor (os preços dos pacotes ficam em `/platform/packages/`, do administrador) ([cobrança](billing.md#operação-da-plataforma)); a conta de uma organização continua restrita ao administrador |
 
 O decorador `platform_page(capability=..., writes=...)` libera a tela ao portador da capacidade: somente para leitura, exceto quando a capacidade permite escrita (`updates.operate`, `billing.operate`). Todo o restante de `/platform/` permanece exclusivo do administrador pleno. `require_release_operator` aceita tanto o administrador quanto o operador nos serviços de deployment. Conceder ou revogar papéis limitados na página da identidade exige administrador pleno, CSRF e autenticação recente, e incrementa `auth_version` da pessoa; as capacidades são recalculadas a cada requisição.
 

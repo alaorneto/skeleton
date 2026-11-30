@@ -27,7 +27,18 @@ def _limit_source_label(source):
             return gettext("App %(name)s") % {"name": get_app(label).label}
         except KeyError:
             return gettext("App %(name)s") % {"name": label}
-    return {"billing": gettext("Cobrança"), "platform": gettext("Bônus da plataforma")}.get(source, source)
+    return {
+        "billing": gettext("Cobrança"),
+        "packages": gettext("Pacotes"),
+        "platform": gettext("Bônus da plataforma"),
+    }.get(source, source)
+
+
+def _limit_source_amount(contribution):
+    """``+N``, or the unlimited contribution of billing (members above the allowance are billed, #1037)."""
+    if contribution.unlimited:
+        return gettext("sem limite: usuários adicionais cobrados")
+    return f"+{contribution.amount}"
 
 
 def _limit_override_form(rows, metric):
@@ -56,7 +67,12 @@ def _limits_page(request, organization, *, form=None, error=None, status=200):
     from skeleton.system.limits import limit_breakdown
 
     rows = [
-        {"row": row, "sources": [(_limit_source_label(item.source), item.amount) for item in row.status.contributions]}
+        {
+            "row": row,
+            "sources": [
+                (_limit_source_label(item.source), _limit_source_amount(item)) for item in row.status.contributions
+            ],
+        }
         for row in limit_breakdown(actor=request.user, organization=organization)
     ]
     return render(
