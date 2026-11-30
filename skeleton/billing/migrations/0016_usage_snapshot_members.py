@@ -2,6 +2,39 @@
 
 from django.db import migrations, models
 
+from skeleton.common.migration_operations import InstallRecordInfrastructure
+
+_NEW_SPEC = {
+    "scope": "organization",
+    "sensitive_fields": [],
+    "lifecycle": "operational",
+    "immutable_fields": ["day"],
+    "guard_version": 2,
+    "columns": [
+        {"name": "sysid", "type": "UUIDField", "sensitive": False},
+        {"name": "created_at", "type": "DateTimeField", "sensitive": False},
+        {"name": "updated_at", "type": "DateTimeField", "sensitive": False},
+        {"name": "organization_id", "type": "UUIDField", "sensitive": False},
+        {"name": "day", "type": "DateField", "sensitive": False},
+        {"name": "bytes_used", "type": "PositiveBigIntegerField", "sensitive": False},
+        {"name": "by_app", "type": "JSONField", "sensitive": False},
+        {"name": "members", "type": "PositiveIntegerField", "sensitive": False},
+        {"name": "members_included", "type": "PositiveIntegerField", "sensitive": False},
+        {"name": "storage_included_bytes", "type": "PositiveBigIntegerField", "sensitive": False},
+    ],
+}
+
+_NEW_COLUMNS = {"members", "members_included", "storage_included_bytes"}
+
+_OLD_SPEC = {
+    "scope": "organization",
+    "sensitive_fields": [],
+    "lifecycle": "operational",
+    "immutable_fields": ["day"],
+    "guard_version": 2,
+    "columns": [col for col in _NEW_SPEC["columns"] if col["name"] not in _NEW_COLUMNS],
+}
+
 
 class Migration(migrations.Migration):
     dependencies = [
@@ -9,8 +42,8 @@ class Migration(migrations.Migration):
     ]
 
     # The members and the allowance of the day, for the members and MB above it billed by the
-    # month's peak (#1037). An operational table: no audit, and the identity guard (sysid,
-    # organization, day, created_at) is unchanged, so its infrastructure is not reinstalled.
+    # month's peak (#1037). An operational table: no audit, but the frozen specification lists
+    # every column, so it is reinstalled with the new ones.
     operations = [
         migrations.AddField(
             model_name="usagesnapshot",
@@ -27,4 +60,5 @@ class Migration(migrations.Migration):
             name="storage_included_bytes",
             field=models.PositiveBigIntegerField(blank=True, null=True),
         ),
+        InstallRecordInfrastructure("sk_billing", "usagesnapshot", _NEW_SPEC, replaces=_OLD_SPEC),
     ]
