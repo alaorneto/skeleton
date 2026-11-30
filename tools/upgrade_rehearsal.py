@@ -160,8 +160,46 @@ def worktree(path: Path, ref: str) -> Path:
     return path
 
 
-def bump(tree: Path, version: str) -> None:
-    run(sys.executable, ".claude/skills/dev-workflow/scripts/release.py", "bump", "--to", version, cwd=tree)
+PROJECT_VERSION = re.compile(r'(?m)^version = "([^"]+)"')
+
+
+def tree_version(tree: Path) -> str:
+    """The version the tree's ``pyproject.toml`` declares (the core's, which every versioned file follows)."""
+    match = PROJECT_VERSION.search((tree / "pyproject.toml").read_text(encoding="utf-8"))
+    if match is None:
+        raise SystemExit(f"No version in {tree / 'pyproject.toml'}")
+    return match.group(1)
+
+
+def bump(tree: Path, version: str, *, base: str) -> None:
+    """Write ``version`` in the tree's versioned files.
+
+    ``release.py bump`` always starts from the latest tag's version (``base``). The release pull
+    request (#1045) already carries the next version, above the tag: then the files are rewritten
+    from the version the tree has, with the skill's own writer, and nothing is done when the tree
+    is already at ``version``.
+    """
+    current = tree_version(tree)
+    if current == version:
+        print(f"= {tree.name} already at {version}", flush=True)
+        return
+    if current == base:
+        run(sys.executable, ".claude/skills/dev-workflow/scripts/release.py", "bump", "--to", version, cwd=tree)
+        return
+    print(f"+ {tree.name}: {current} -> {version} (prepared release)", flush=True)
+    rewrite_versions(tree, current, version)
+
+
+def rewrite_versions(tree: Path, current: str, version: str) -> list[str]:
+    scripts = str(tree / ".claude" / "skills" / "dev-workflow" / "scripts")
+    sys.path.insert(0, scripts)
+    try:
+        from devflow.config import load
+        from devflow.release import apply_version_files
+        from devflow.semver import Version
+    finally:
+        sys.path.remove(scripts)
+    return apply_version_files(load(tree), Version.parse(current), Version.parse(version))
 
 
 def build(tree: Path, version: str, key: Path, out: Path) -> Path:
@@ -232,11 +270,11 @@ def packages(out: Path, base_tag: str | None) -> dict[str, str]:
     trees.mkdir(exist_ok=True)
     built = {"base": build(worktree(trees / "base", tag), versions["base"], private, out)}
     nxt = worktree(trees / "next", "HEAD")
-    bump(nxt, versions["next"])
+    bump(nxt, versions["next"], base=versions["base"])
     built["next"] = build(nxt, versions["next"], private, out)
     for name, atomic in (("fail-atomic", True), ("fail-restore", False)):
         tree = worktree(trees / name, "HEAD")
-        bump(tree, versions["failure"])
+        bump(tree, versions["failure"], base=versions["base"])
         migrations = tree / "skeleton" / "system" / "migrations"
         leaf = migration_leaf(migrations)
         (migrations / "9001_rehearsal_failure.py").write_text(failure_migration(leaf, atomic=atomic), encoding="utf-8")
