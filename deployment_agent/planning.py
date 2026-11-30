@@ -254,6 +254,7 @@ def prepare(service: "DeploymentService", plan_id: str) -> Plan | None:
             plan["migration_mode"], plan["migration_mode_reason"] = migration_mode(graph, target)
             # What would fail the backup or the restore, before any maintenance (#1007).
             plan["preflight"] = service.backend.database_checks(source)
+            plan["rehearsal"] = rehearsal(service, release, source, plan)  # A failure refuses the plan (#1010).
             plan["dropped_dependencies"] = dropped_dependencies(source, release)
             plan["resources"] = [
                 {
@@ -329,6 +330,27 @@ def migration_mode(graph: Mapping[str, Any], target: JSON) -> tuple[str, str | N
     if not locks.get("capacity") or needed > int(locks["capacity"]) // 2:
         return "one_by_one", "lock_capacity"
     return "atomic", None
+
+
+REHEARSAL_MAX_BYTES = 2 * 1024**3  # Above, the plan says the rehearsal was skipped.
+
+
+def rehearsal(service: "DeploymentService", release: Path, source: Path, plan: Plan) -> JSON:
+    """The migrations of the plan over a copy of the production data, before any maintenance (#1010).
+
+    ``not_configured`` without ``rehearsal_env_file``; ``not_needed`` without migrations; ``skipped``
+    (``too_large``) above ``rehearsal_max_bytes`` of tables; ``passed`` with its duration and the size
+    of the dump. A rehearsal that fails raises its code: the plan fails and cannot be approved.
+    """
+    if not service.config.get("rehearsal_env_file"):
+        return {"state": "not_configured"}
+    if not plan["migrations"]:
+        return {"state": "not_needed"}
+    tables = (plan.get("preflight") or {}).get("table_bytes")
+    maximum = service.config.get("rehearsal_max_bytes", REHEARSAL_MAX_BYTES)
+    if isinstance(tables, int) and tables > maximum:
+        return {"state": "skipped", "reason": "too_large", "table_bytes": tables}
+    return service.backend.rehearse(release, source, atomic=plan.get("migration_mode") == "atomic")
 
 
 def rollout_eligibility(plan: Mapping[str, Any], before: JSON, after: JSON) -> tuple[str, str | None]:

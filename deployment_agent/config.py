@@ -110,6 +110,12 @@ def _valid_source(source: JSON, values: JSON) -> bool:
 
 def _validate_optional(values: JSON) -> None:
     """Shape of the optional keys at load time (#246); existence on disk is the preflight's job."""
+    rehearsal = values.get("rehearsal_env_file")
+    if rehearsal is not None and (not isinstance(rehearsal, str) or not Path(rehearsal).is_absolute()):
+        raise AgentError("invalid_rehearsal_configuration")  # The sibling database of the rehearsal (#1010).
+    maximum = values.get("rehearsal_max_bytes")
+    if maximum is not None and (isinstance(maximum, bool) or not isinstance(maximum, int) or maximum <= 0):
+        raise AgentError("invalid_numeric_setting")
     backup = values.get("backup")
     if backup is not None:
         if (

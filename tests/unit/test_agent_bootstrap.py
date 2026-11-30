@@ -425,3 +425,22 @@ def test_in_cluster_mode_the_profiles_carry_the_instance_configuration_quoted(tm
     assert (
         "SKELETON_INSTANCE_MODE=cluster" in files["migration.env"] and "DJANGO_SECRET_KEY" not in files["migration.env"]
     )
+
+
+def test_the_rehearsal_database_comes_from_both_variables_into_a_private_file(tmp_path, subtests):
+    """#1010: the sibling database of the rehearsal, never in agent.json itself."""
+    owner = "postgres://skeleton_owner:o@db:5432/skeleton_rehearsal"
+    runtime = "postgres://skeleton_runtime:r@db:5432/skeleton_rehearsal"
+    with subtests.test(case="not set"):
+        values, files = container_config(environ(tmp_path))
+        assert "rehearsal_env_file" not in values and "rehearsal.env" not in files
+    with subtests.test(case="only one of the two"):
+        values, files = container_config(environ(tmp_path, SKELETON_REHEARSAL_DATABASE_URL=owner))
+        assert "rehearsal_env_file" not in values
+    with subtests.test(case="both"):
+        values, files = container_config(
+            environ(tmp_path, SKELETON_REHEARSAL_DATABASE_URL=owner, SKELETON_REHEARSAL_RUNTIME_DATABASE_URL=runtime)
+        )
+        assert values["rehearsal_env_file"].endswith("rehearsal.env")
+        assert f"REHEARSAL_DATABASE_URL={owner}" in files["rehearsal.env"]
+        assert owner not in str(values)

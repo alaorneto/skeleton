@@ -93,6 +93,9 @@ services:
       SKELETON_RUNTIME_DATABASE_URL: ${SKELETON_RUNTIME_DATABASE_URL:?Define the runtime URL of the data server}
       # The owner credential, only on a candidate node; a follower refuses it (follower_has_owner).
       SKELETON_MIGRATION_DATABASE_URL: ${SKELETON_MIGRATION_DATABASE_URL:-}
+      # Optional (#1010): the sibling database where the preview rehearses the migrations.
+      SKELETON_REHEARSAL_DATABASE_URL: ${SKELETON_REHEARSAL_DATABASE_URL:-}
+      SKELETON_REHEARSAL_RUNTIME_DATABASE_URL: ${SKELETON_REHEARSAL_RUNTIME_DATABASE_URL:-}
       # The role skeleton_agent, only on a follower node (#678).
       SKELETON_COORDINATION_DATABASE_URL: ${SKELETON_COORDINATION_DATABASE_URL:-}
       SKELETON_NODE_ID: ${SKELETON_NODE_ID:?Define the name of this node}

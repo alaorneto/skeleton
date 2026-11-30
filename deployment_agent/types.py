@@ -57,6 +57,7 @@ class Plan(TypedDict, total=False):
     migration_mode: str  # "atomic", "one_by_one" or "none" (#1000)
     migration_mode_reason: str | None
     preflight: JSON  # database_checks (#1007)
+    rehearsal: JSON  # the migrations over a copy of the data (#1010)
     digest: str
 
 

@@ -214,6 +214,16 @@ def container_config(environ: Mapping[str, str]) -> tuple[JSON, dict[str, str]]:
     }
     if environ.get("SKELETON_PUBLIC_HOST"):
         values["health_host"] = environ["SKELETON_PUBLIC_HOST"]
+    rehearsal = [
+        environ.get(name) or ""
+        for name in ("SKELETON_REHEARSAL_DATABASE_URL", "SKELETON_REHEARSAL_RUNTIME_DATABASE_URL")
+    ]
+    if all(rehearsal):
+        # The sibling database of the rehearsal before any maintenance (#1010), private like the owner.
+        files["rehearsal.env"] = _env_line("REHEARSAL_DATABASE_URL", rehearsal[0]) + _env_line(
+            "REHEARSAL_RUNTIME_DATABASE_URL", rehearsal[1]
+        )
+        values["rehearsal_env_file"] = str(private / "rehearsal.env")
     code = agent_code(environ)
     if code is not None:
         values["agent_root"] = str(code)
