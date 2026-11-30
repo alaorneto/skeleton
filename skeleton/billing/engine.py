@@ -678,10 +678,14 @@ def issue_opening_invoice(*, now: datetime | None = None) -> Any:
 TERMS_VERSION = "1"  # The version of the contracting terms a person accepts (signup and billing page).
 
 
-def accept_terms(version: str = TERMS_VERSION, *, now: datetime | None = None) -> None:
-    """Record on the organization's billing account that the terms ``version`` were accepted now."""
-    billing_account = ensure_account()
-    if billing_account.terms_version_accepted != version[:32]:
+def accept_terms(version: str = TERMS_VERSION, *, now: datetime | None = None, create: bool = True) -> None:
+    """Record on the organization's billing account that the terms ``version`` were accepted now.
+
+    The single place that records the acceptance (signup, billing page, ``BillingService``).
+    With ``create=False`` an organization without a billing account records nothing.
+    """
+    billing_account = ensure_account() if create else account(lock=True)
+    if billing_account is not None and billing_account.terms_version_accepted != version[:32]:
         billing_account.terms_version_accepted = version[:32]
         billing_account.terms_accepted_at = _now(now)
         billing_account.save(update_fields={"terms_version_accepted", "terms_accepted_at"})

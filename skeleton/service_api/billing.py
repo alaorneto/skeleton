@@ -561,7 +561,7 @@ class BillingService(ServiceAPI):
         except ValidationError as error:
             raise _invalid(error) from None
         if terms_version:
-            self._accept_terms(terms_version)
+            engine.accept_terms(terms_version, create=False)
         return _Catalog().current()
 
     @service_method(read_only=False, since="0.13.0")
@@ -587,17 +587,8 @@ class BillingService(ServiceAPI):
         except ValidationError as error:
             raise _invalid(error) from None
         if terms_version:
-            self._accept_terms(terms_version)
+            engine.accept_terms(terms_version, create=False)
         return _Catalog().current()
-
-    def _accept_terms(self, version: str) -> None:
-        from skeleton.billing import engine
-
-        account = engine.account(lock=True)
-        if account is not None and account.terms_version_accepted != version[:32]:
-            account.terms_version_accepted = version[:32]
-            account.terms_accepted_at = engine.clock()
-            account.save(update_fields={"terms_version_accepted", "terms_accepted_at"})
 
     @service_method(read_only=False, since="0.13.0")
     def remove_addon(self, *, actor: AbstractBaseUser, code: str) -> OrganizationPackages:

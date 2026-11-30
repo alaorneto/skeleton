@@ -25,12 +25,12 @@ from django.utils.translation import gettext, gettext_lazy, ngettext
 from django.views.decorators.http import require_POST, require_safe
 
 from skeleton.access.capabilities import BILLING_MANAGE, BILLING_VIEW, has_capability
+from skeleton.billing.engine import TERMS_VERSION
 from skeleton.service_api import errors as service_errors
 from skeleton.service_api.billing import BillingService
 from skeleton.web.confirm import Confirmation, confirmation_page, confirmation_step
 from skeleton.web.views import tenant_page
 
-TERMS_VERSION = "1"
 ACTIONS = frozenset(
     {"add-addon", "remove-addon", "keep-package", "keep-addon", "cancel", "resume", "voucher", "account"}
 )
