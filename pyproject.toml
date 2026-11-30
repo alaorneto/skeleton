@@ -216,6 +216,7 @@ module = [
     "skeleton.instance.resolve",
     "skeleton.observability.*",
     "dependabot_locks",
+    "dependabot_assets",
     "dev_postgres",
     "deployment_agent.*",
     "skeleton.accounts.platform",

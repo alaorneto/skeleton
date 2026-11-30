@@ -103,6 +103,7 @@ Qualquer correção urgente feita localmente na cópia deve ser levada de volta 
 | Hooks do Claude Code | [.claude/settings.json](../.claude/settings.json): modo de planejamento, pedidos relacionados ao fluxo, plano aceito, `git commit` e `gh pr create` |
 | Hook `commit-msg` | [.pre-commit-config.yaml](../.pre-commit-config.yaml), que chama `github_issues.py commit-msg` do skill |
 | Locks do Dependabot | `.github/workflows/dependabot-locks.yml` e `tools/workflow/dependabot_locks.py`: regeneram com `uv` os locks dos PRs de pip do Dependabot e commitam na branch do PR com `Refs #140`. Veja [testes](testing.md#locks-dos-prs-do-dependabot) |
+| Assets do Dependabot | `.github/workflows/dependabot-assets.yml` e `tools/workflow/dependabot_assets.py`: refazem com `npm run build` os assets dos PRs de npm do Dependabot e commitam na branch do PR com `Refs #1073`. Veja [testes](testing.md#assets-dos-prs-do-dependabot) |
 
 ## Preparação de um checkout
 

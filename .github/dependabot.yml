@@ -46,11 +46,18 @@ updates:
     ignore:
       - dependency-name: anthropics/claude-code-action
   # Também monitorados (#309): o CSS/JS do frontend (o flowbite.min.js vai no wheel), as imagens
-  # do Compose e a distribuição do agente.
+  # do Compose e a distribuição do agente. Os pacotes do frontend geram os mesmos assets em
+  # skeleton/web/static: um PR por pacote deixaria os outros em conflito a cada merge, então vêm
+  # agrupados, e o workflow dependabot-assets refaz os assets no branch do PR (docs/testing.md,
+  # "Assets dos PRs do Dependabot", #1073).
   - package-ecosystem: npm
     directory: /frontend
     schedule:
       interval: weekly
+    groups:
+      frontend:
+        applies-to: version-updates
+        patterns: ["*"]
   - package-ecosystem: docker
     directory: /deploy/coolify
     schedule:
