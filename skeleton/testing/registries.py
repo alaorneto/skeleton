@@ -1,7 +1,8 @@
 """Isolate the core registries in a test, and put every original object back on the way out.
 
 The registries are module state filled in ``AppConfig.ready()``. A test that declares its own
-job, event or notification types, token scopes or a different ``TableSpec`` uses one of these
+job, event or notification types, token scopes, interface slots and contributions
+(``isolated_slots``, from ``skeleton.testing.slots``) or a different ``TableSpec`` uses one of these
 context managers, so nothing it registers reaches the next test, even when it fails:
 
 ```python
@@ -23,10 +24,13 @@ from contextlib import contextmanager
 from types import ModuleType
 from typing import Any
 
+from .slots import isolated_slots
+
 __all__ = [
     "isolated_event_types",
     "isolated_job_types",
     "isolated_notification_types",
+    "isolated_slots",
     "isolated_token_scopes",
     "table_spec_override",
 ]
