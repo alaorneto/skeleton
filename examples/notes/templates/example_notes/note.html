@@ -1,11 +1,11 @@
 {% extends 'skeleton/web/base.html' %}
-{% load i18n skeleton_slots %}{% block title %}{{ note.title }} · {{ site_name }}{% endblock %}
+{% load i18n %}{% block title %}{{ note.title }} · {{ site_name }}{% endblock %}
 {% block content %}
 <div class="page-header">
   <div class="min-w-0">{% include 'skeleton/web/components/breadcrumbs.html' %}<h1>{{ note.title }}</h1><p class="page-description">{% translate "Código" %} <code>{{ note.code }}</code></p></div>
   <div class="toolbar"><a class="btn btn-secondary" href="{% url 'web:record' organization_id 'example_notes.note' note.sysid %}">{% translate "Abrir no cadastro" %}</a><form method="post" action="{% url 'example_notes:request-publication' organization_id note.sysid %}">{% csrf_token %}<button type="submit" class="btn btn-primary">{% translate "Pedir publicação" %}</button></form></div>
 </div>
 {% comment %}Encaixe example_notes.note_highlights (#1056): outras apps contribuem só pelo nome; sem contribuição visível, nada sai.{% endcomment %}
-{% slot_items "example_notes.note_highlights" note_id=note.sysid as highlights %}{% if highlights %}<section aria-label="{% translate "Destaques da anotação" %}">{% render_slot "example_notes.note_highlights" note_id=note.sysid %}</section>{% endif %}
+{% if slots_available %}{% include 'example_notes/note_highlights.html' %}{% endif %}
 <section class="card mt-5"><h2>{% translate "Registro" %}</h2><dl class="meta-list mt-4"><div><dt>{% translate "Criada em" %}</dt><dd>{{ note.created_at|date:"SHORT_DATETIME_FORMAT" }}</dd></div><div><dt>{% translate "Atualizada em" %}</dt><dd>{{ note.updated_at|date:"SHORT_DATETIME_FORMAT" }}</dd></div><div><dt>{% translate "Revisão" %}</dt><dd>{{ note.revision }}</dd></div></dl></section>
 {% endblock %}

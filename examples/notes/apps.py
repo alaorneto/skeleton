@@ -51,5 +51,7 @@ class NotesConfig(AppConfig):
 
         register_widgets()  # The dashboard widget example_notes.recent (#620).
         from .slots import register as register_slots
+        from .slots import slots_available
 
-        register_slots()  # The slot example_notes.note_highlights and its contribution (#1056).
+        if slots_available():  # A core before 0.15.0 has no interface slots: the example still loads (#1063).
+            register_slots()  # The slot example_notes.note_highlights and its contribution (#1056).

@@ -1,0 +1,1 @@
+{% load i18n skeleton_slots %}{% slot_items "example_notes.note_highlights" note_id=note.sysid as highlights %}{% if highlights %}<section aria-label="{% translate "Destaques da anotação" %}">{% render_slot "example_notes.note_highlights" note_id=note.sysid %}</section>{% endif %}

@@ -13,6 +13,7 @@ from skeleton.service_api.applications import ApplicationService
 from skeleton.web.views import tenant_page
 
 from .service_api import NoteService
+from .slots import slots_available
 
 
 @tenant_page()
@@ -37,7 +38,12 @@ def note(request, organization_id, note_id):
         {"label": heading, "url": reverse("example_notes:home", kwargs={"organization_id": organization_id})},
         {"label": found.title},
     ]
-    context = {"organization_id": organization_id, "note": found, "breadcrumbs": breadcrumbs}
+    context = {
+        "organization_id": organization_id,
+        "note": found,
+        "breadcrumbs": breadcrumbs,
+        "slots_available": slots_available(),  # Without slots the page opens without highlights (#1063).
+    }
     return render(request, "example_notes/note.html", context)
 
 
