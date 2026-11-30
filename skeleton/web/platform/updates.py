@@ -43,6 +43,7 @@ from skeleton.system.releases import (
     record_preview,
     remove_update_source,
     request_preview,
+    request_recovery,
     require_release_operator,
     retry_submission,
     save_update_source,
@@ -58,6 +59,7 @@ from .updates_forms import (  # noqa: F401 - the facade of #929
     BoundedPackageUpload,
     ConfirmationForm,
     PlanForm,
+    RecoveryForm,
     SourceForm,
     UploadForm,
     _plan_values,
@@ -1465,6 +1467,9 @@ def operation(request, operation_id):
             ),
             status_url=status_url,
             can_retry=submission_can_retry(row),
+            recovery_form=RecoveryForm(initial={"revision": row.revision})
+            if row.state in ("failed", "interrupted")
+            else None,
         ),
     )
 
@@ -1486,6 +1491,32 @@ def discard(request, operation_id):
         return redirect("platform:updates-operation", operation_id=row.pk)
     messages.success(request, gettext("Plano descartado. Você pode preparar a atualização de novo quando quiser."))
     return redirect(AREAS[area_of(row.operation)]["url_name"])
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_http_methods(["POST"])
+@recent_authentication_required
+def recover(request, operation_id):
+    """Recover a failed operation through the running agent (#1005): the same guard as the approval."""
+    row = get_object_or_404(DeploymentOperation.objects, pk=operation_id)
+    form = RecoveryForm(request.POST)
+    if not form.is_valid():
+        return HttpResponse(gettext("Pedido de recuperação inválido."), status=400)
+    try:
+        request_recovery(
+            user=request.user,
+            operation_id=row.pk,
+            revision=form.cleaned_data["revision"],
+            action=form.cleaned_data["action"],
+            acknowledge_new_writes=form.cleaned_data["acknowledge_new_writes"],
+        )
+    except ConcurrentUpdate:
+        messages.error(request, gettext("A operação mudou desde que a página foi aberta. Confira o estado abaixo."))
+    except (ValueError, RuntimeError, OSError) as exc:
+        _error(request, exc)
+    else:
+        messages.success(request, gettext("A recuperação começou no agente; esta página mostra o andamento."))
+    return redirect("platform:updates-operation", operation_id=row.pk)
 
 
 @platform_page(capability="updates.operate", writes=True)

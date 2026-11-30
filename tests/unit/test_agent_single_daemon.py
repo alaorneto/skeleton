@@ -74,7 +74,10 @@ def test_an_offline_command_that_writes_refuses_while_the_daemon_runs(tmp_path, 
     path = agent_config(tmp_path)
     daemon = acquire_agent_lock(agent_lock_path(json.loads(path.read_text())))
     try:
-        for command in (["recover", "00000000-0000-4000-8000-000000000000", "abort"], ["prune", "--apply"]):
+        for command in (
+            ["recover", "--offline", "00000000-0000-4000-8000-000000000000", "abort"],
+            ["prune", "--offline", "--apply"],
+        ):
             monkeypatch.setattr(sys, "argv", ["agent", "--config", str(path), *command])
             assert cli.main() == 1
             assert json.loads(capsys.readouterr().err.strip().splitlines()[-1]) == {"error": "agent_running"}

@@ -48,6 +48,8 @@ CHANNEL = "skeleton_deploy"
 NOTICES = frozenset({"request", "rollout", "agent_target"})
 RESPONSE = re.compile(r"response:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 LOCAL_GETS = frozenset({"/inventory", "/cluster"})
+# The agent code of this node, never the primary's (#1005).
+LOCAL_POSTS = frozenset({"/agent/rollback"})
 FORWARD_TIMEOUT_S = 30.0
 POLL_S = 0.25  # The ceiling of a follower's wait for its answer when a notice is lost.
 MAX_CONCURRENT_FORWARDS = 4
@@ -124,7 +126,7 @@ class Bus:
     def should_forward(self, method: str, path: str) -> bool:
         if self.coordinator.is_primary:
             return False
-        return not (method == "GET" and path in LOCAL_GETS)
+        return not ((method == "GET" and path in LOCAL_GETS) or (method == "POST" and path in LOCAL_POSTS))
 
     def forward(self, method: str, path: str, body: Any) -> Any:
         """A request the web made to this follower's socket, run by the primary over the bus."""

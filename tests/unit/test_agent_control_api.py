@@ -189,8 +189,8 @@ def test_query_string_on_control_path_is_refused(agent):
 
 
 def test_unknown_path_is_404(agent):
-    assert send(agent, http_request("GET", "/journal")) == (404, {"error": "not_found"})
-    assert send(agent, json_request("/recover", {})) == (404, {"error": "not_found"})
+    assert send(agent, http_request("GET", "/journals")) == (404, {"error": "not_found"})
+    assert send(agent, json_request("/recovery", {})) == (404, {"error": "not_found"})
     assert exchange(ControlHandler, agent.server, http_request("DELETE", "/inventory"))[0] == 501  # No do_DELETE.
     assert agent.calls == []
 

@@ -292,6 +292,27 @@ class AgentClient:
         """The cluster of agents (#678), sanitized: ``{"mode": "single"}`` on one node."""
         return sanitize_cluster(self._request("GET", "/cluster", timeout=5))
 
+    def recover(self, operation_id, action, *, acknowledge_new_writes=False, external_restored=False):
+        """The recovery of a failed operation, run by the daemon in a thread (#1005)."""
+        body = {"operation_id": str(operation_id), "action": action}
+        if acknowledge_new_writes:
+            body["acknowledge_new_writes"] = True
+        if external_restored:
+            body["external_restored"] = True
+        return self._request("POST", "/recover", body, timeout=SUBMIT_TIMEOUT)
+
+    def journal(self):
+        return self._request("GET", "/journal", timeout=STATUS_TIMEOUT)
+
+    def prune(self, *, plan_days=7, backup_days=None, apply=False):
+        body = {"plan_days": plan_days, "apply": bool(apply)}
+        if backup_days is not None:
+            body["backup_days"] = backup_days
+        return self._request("POST", "/prune", body, timeout=WEB_TIMEOUT)
+
+    def agent_rollback(self):
+        return self._request("POST", "/agent/rollback", {}, timeout=WEB_TIMEOUT)
+
     def cluster_restart(self):
         """Restart every node with the same release, one at a time (#682)."""
         return self._request("POST", "/cluster/restart", {}, timeout=WEB_TIMEOUT)

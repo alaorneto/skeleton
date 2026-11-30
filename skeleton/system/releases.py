@@ -375,6 +375,31 @@ def discard_preview(*, user, operation_id, revision):
     return row
 
 
+RECOVERY_ACTIONS = ("abort", "restore", "complete")
+RECOVERABLE_STATES = ("failed", "interrupted")
+
+
+def request_recovery(*, user, operation_id, revision, action, acknowledge_new_writes=False):
+    """The operator asks the agent to recover a failed operation (#1005), as weighty as an approval.
+
+    The agent checks it at once and runs it in a thread; the row records who asked for which
+    recovery (``stage = recovery_requested``, audited), and the page follows the journal after that.
+    A refusal of the agent raises before anything is written.
+    """
+    require_release_operator(user)
+    if action not in RECOVERY_ACTIONS:
+        raise ValueError("invalid_recovery_action")
+    row = DeploymentOperation.objects.select_for_update().get(pk=operation_id)
+    if row.revision != revision:
+        raise ConcurrentUpdate("Deployment operation changed.")
+    if row.state not in RECOVERABLE_STATES:
+        raise ConcurrentUpdate("Deployment operation is not waiting for a recovery.")
+    agent_client().recover(str(row.pk), action, acknowledge_new_writes=bool(acknowledge_new_writes))
+    row.stage = "recovery_requested"
+    row.save(update_fields={"stage"})
+    return row
+
+
 def confirm_operation(*, user, operation_id, revision, force_window=False):
     require_release_operator(user)
     operation = DeploymentOperation.objects.select_for_update().get(pk=operation_id)
