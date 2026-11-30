@@ -35,6 +35,7 @@ def test_cluster_restart_acquires_deployment_lock_and_journals_operation(tmp_pat
     root = tmp_path / "journal"
     root.mkdir()
     service = DeploymentService.__new__(DeploymentService)
+    service.config = {}  # No service_control: no status page to publish (#1006).
     service.coordinator = SimpleNamespace(
         assert_primary=lambda: None,
         settings=SimpleNamespace(node_id="node-a"),
@@ -66,6 +67,7 @@ def test_cluster_restart_translates_deployment_busy_to_cluster_busy(tmp_path, mo
 
     monkeypatch.setattr(storage, "deployment_lock", busy_lock)
     service = DeploymentService.__new__(DeploymentService)
+    service.config = {}  # No service_control: no status page to publish (#1006).
     service.coordinator = SimpleNamespace(assert_primary=lambda: None)
     service.store = SimpleNamespace(root=tmp_path)
     with pytest.raises(AgentError) as exc:

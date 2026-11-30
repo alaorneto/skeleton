@@ -108,6 +108,7 @@ def test_the_launcher_serves_the_page_while_waiting_and_gives_the_port_back_to_t
         assert launcher.child is None and fetch(f"http://127.0.0.1:{port}/")[0] == 503
         release = root / "r1"
         (release / ".venv" / "bin").mkdir(parents=True)
+        (release / ".venv" / "bin" / "python").touch()  # A complete release (#1003).
         (root / "current").symlink_to(release.name) if sys.platform != "win32" else pytest.skip("symlinks")
         launcher.step()
         assert launcher.child is not None and launcher.maintenance.server is None  # The child has the port.
