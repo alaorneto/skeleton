@@ -73,15 +73,29 @@ class Policy:
 
 
 def test_the_policy_registry_is_single_and_overridable():
-    assert hooks.package_policy() is None and hooks.gates_apps() is False
+    registered = hooks.package_policy()  # Billing's (#1034), whatever the settings.
     first, second = Policy(), Policy()
     with hooks.package_policy_override(None):
+        assert hooks.package_policy() is None and hooks.gates_apps() is False
         hooks.register_package_policy(first)
         hooks.register_package_policy(first)  # The same one again: no-op.
         with pytest.raises(RuntimeError):
             hooks.register_package_policy(second)
         assert hooks.package_policy() is first and hooks.gates_apps() is True
-    assert hooks.package_policy() is None
+    assert hooks.package_policy() is registered
+
+
+def test_billing_registers_a_policy_that_does_nothing_while_billing_is_off(settings):
+    from skeleton.billing.package_policy import POLICY
+
+    settings.SKELETON_BILLING_ENABLED = False
+    assert hooks.package_policy() is POLICY and hooks.gates_apps() is False
+    at = datetime(2026, 12, 20, tzinfo=UTC)
+    assert POLICY.change_effective_at(uuid4(), old_bundle_id=None, new_bundle_id=uuid4(), now=at) is None
+    assert POLICY.removal_effective_at(uuid4(), bundle_id=uuid4(), now=at) is None
+    POLICY.after_change(uuid4(), hooks.PackageChange(hooks.BASE, uuid4(), None, at))  # No context, no write.
+    settings.SKELETON_BILLING_ENABLED = True
+    assert hooks.gates_apps() is True
 
 
 def test_a_change_has_a_known_kind():

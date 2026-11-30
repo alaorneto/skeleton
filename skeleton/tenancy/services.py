@@ -112,6 +112,6 @@ def create_organization(*, owner, slug, name, settings=None, storage_location="d
         from skeleton.common.organization_hooks import organization_created
 
         with system_context(reason="organization:bootstrap", organization_id=organization.pk, using=using):
-            # Subsystems react in the same transaction (billing's default plan, #396).
+            # Subsystems react in the same transaction (the default package and its subscription, #1034).
             organization_created(organization)
     return organization

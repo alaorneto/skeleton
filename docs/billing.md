@@ -1,14 +1,14 @@
 # Cobrança: assinaturas, cotas e pagamentos
 
-`skeleton/billing` (label `sk_billing`) é o subsistema que permite vender a plataforma como SaaS, gerenciando o catálogo de planos, apps e pacotes de armazenamento, além das assinaturas, faturas e pagamentos de cada organização. É o [epic #406](https://github.com/alaorneto/skeleton/issues/406).
+`skeleton/billing` (label `sk_billing`) é o subsistema que permite vender a plataforma como SaaS, dando preço aos [pacotes](product-instances.md) (pacote base e add-ons), além das assinaturas, faturas e pagamentos de cada organização. É o [epic #406](https://github.com/alaorneto/skeleton/issues/406).
 
 A cobrança vem **desligada por padrão** (`SKELETON_BILLING_ENABLED=false`). Nesse estado, as tabelas existem e permanecem vazias, sem alterar nenhum comportamento do núcleo: instalações próprias que não vendem a plataforma continuam idênticas.
 
 ## Decisões
 
 - **O núcleo é a fonte de verdade.** Planos, períodos, trial, vouchers, faturas, inadimplência e cotas são calculados no núcleo. O provedor de pagamento atua apenas para receber o pagamento de cada fatura. Isso garante comportamento uniforme entre provedores e dispensa migração de assinaturas ao trocar de provedor. Assinaturas nativas dos provedores (como Stripe Billing ou preapproval do Mercado Pago) não são usadas.
-- **A conta de cobrança pertence à organização, e as apps são itens da assinatura.** Pagamento, inadimplência, meio de pagamento e bloqueio dizem respeito à organização como um todo. Cobrar cada app separadamente geraria múltiplas faturas, réguas paralelas e estados contraditórios ("paga a app A, deve a app B"). A precificação continua granular: um **plano base** (opcional) inclui membros, armazenamento e apps; cada **app paga** é um item com preço próprio; e **pacotes de armazenamento** formam outro tipo de item.
-- **A cota de armazenamento é um pool compartilhado da organização.** A franquia corresponde à soma do que os itens contratados incluem. Cotas individuais por app bloqueariam uploads mesmo com espaço disponível em outra app. O consumo por app aparece apenas como relatório.
+- **A conta de cobrança pertence à organização, e os pacotes são itens da assinatura.** Pagamento, inadimplência, meio de pagamento e bloqueio dizem respeito à organização como um todo. Cobrar cada app separadamente geraria múltiplas faturas, réguas paralelas e estados contraditórios ("paga a app A, deve a app B"). O que a organização recebe — apps, usuários e MB — é definido pelo **pacote** (`sk_system.AppBundle`): um **pacote base** (exatamente um por organização) e quantos **add-ons** ela quiser. A cobrança só dá preço a cada pacote ([#1034](https://github.com/alaorneto/skeleton/issues/1034)).
+- **A cota de armazenamento é um pool compartilhado da organização.** A franquia é a do pacote base somada à de cada add-on. Cotas individuais por app bloqueariam uploads mesmo com espaço disponível em outra app. O consumo por app aparece apenas como relatório.
 - **Multimoeda, sem módulo fiscal.** Cada preço tem moeda própria. Impostos e emissão de nota fiscal ficam fora do núcleo, atendidos por um ponto de extensão (`TaxCalculator`) e pelo evento de fatura paga para integração com emissor externo.
 - **Provedores plugáveis**, começando por Mercado Pago, Asaas e Stripe ([#400](https://github.com/alaorneto/skeleton/issues/400) a [#403](https://github.com/alaorneto/skeleton/issues/403)). Como não há padrão aberto que abstraia assinaturas entre provedores, o núcleo define um protocolo próprio, com checkout sempre hospedado pelo provedor para que nenhum dado de cartão passe pelo servidor.
 
@@ -30,16 +30,38 @@ O catálogo é global (`SystemRecord`) e só pode ser alterado pela plataforma. 
 
 | Tabela | Base | Papel |
 |---|---|---|
-| `Product` | global | O que se vende: `base_plan`, `app` (vinculado ao `app_label` vendido) ou `storage_pack`. Código, tipo e app são imutáveis. Bibliotecas first-party não são vendidas nem entram em `included_apps`: acompanham as apps que as utilizam (`code="library"`). |
-| `Price` | global | Preço de um produto: moeda, valor, ciclo (`month` ou `year` × `interval_count`), dias de trial, armazenamento incluído, apps incluídas (no plano base), limites (`{"members": 10, "<app>.<métrica>": N}`) e política de excedente (`block` ou `bill`, com bloco, valor e teto). **Os termos são imutáveis**: para alterar o preço, cria-se outro, mantendo as assinaturas existentes no antigo. Apenas `is_active` pode mudar, encerrando a oferta para novas assinaturas. |
+| `Product` | global | O lado de cobrança de um pacote: `bundle` (FK imutável para `sk_system.AppBundle`, no máximo um produto vivo por pacote) e o tipo `base_plan` (pacote base) ou `addon`. Código, nome e descrição seguem o pacote. Os tipos `app`, `storage_pack` e `usage_pack` e os produtos sem pacote são **histórico** do catálogo anterior: as linhas continuam legíveis, mas nenhum pode ser criado (`code="kind"`). |
+| `Price` | global | Uma **versão** do preço mensal de um pacote numa moeda: `unit_amount` (`0` é um pacote gratuito), `extra_member_amount` (só pacote base: o usuário acima da franquia; vazio não vende) e `extra_storage_mb_micros` (só pacote base: o MB acima da franquia, em milionésimos da menor unidade; vazio não vende), além dos medidores de uso (`usage`). Ciclo sempre `month` × `1`. **Os termos são imutáveis**: um novo valor é uma nova versão, e as organizações que contrataram a anterior continuam nela. No máximo um preço ativo por pacote e moeda (`sk_billing_price_current`); apenas `is_active` muda. Um add-on recusa preço adicional (`addon_extra`). |
 | `InvoiceCounter` | global | Último número de fatura emitido em cada ano, em toda a plataforma. |
 | `BillingAccount` | organização | Uma por organização: razão social, e-mail de cobrança e documento (dados pessoais, redigidos na auditoria), país, moeda, estado de acesso (`active`, `past_due`, `restricted`, `suspended`) e versão dos termos aceita. |
 | `Subscription` | organização | Contrato recorrente: situação (`trialing`, `active`, `past_due`, `canceled`, `incomplete`), moeda e ciclo (imutáveis), período corrente, fim do trial, cancelamento ao fim do período e modo de cobrança (`auto_charge` ou `send_invoice`). Há apenas uma assinatura ativa por organização; as canceladas ficam no histórico. |
-| `SubscriptionItem` | organização | Linha precificada da assinatura (plano, app ou pacote), com quantidade, situação (`pending`, `active`, `ended`), datas e fim do trial. Preço e app são imutáveis; linhas encerradas formam o histórico que impede um segundo trial do mesmo produto. |
+| `SubscriptionItem` | organização | Linha precificada da assinatura: o preço do pacote base ou de um add-on, sempre com quantidade `1` e `app_label` vazio, situação (`pending`, `active`, `ended`), datas e fim do período gratuito. O preço é imutável; linhas encerradas formam o histórico. |
 | `Invoice` | organização | Valor devido. Número, moeda, subtotal, desconto, imposto, total, período e emissão são **imutáveis** após a emissão; apenas o estado de cobrança muda (`open`, `paid`, `void`, `uncollectible`, `refunded`, valor pago e datas), sempre com controle de revisão. O banco valida `total = subtotal − desconto + imposto`, valor pago ≤ total e exige data e quitação integral para faturas pagas. |
 | `InvoiceLine` | organização | Linha da fatura (`subscription`, `proration`, `overage`, `discount`, `adjustment`). **Nunca muda nem é excluída**: todas as colunas, inclusive as de exclusão lógica, são imutáveis pelo guard do banco. Descontos têm valor negativo. |
 | `UsageSnapshot` | operacional | Fotografia do armazenamento usado pela organização em um dia UTC, com quebra por app; serve de base para cobrança de excedente e relatórios de uso. |
 | `Payment` | organização | Tentativa de pagamento: método (`card`, `pix`, `boleto`, `offline`), situação, valor na moeda da fatura, provedor e referência externa (única por provedor). Pagamentos `offline` são registros manuais da plataforma e não possuem provedor. |
+
+### Preço dos pacotes
+
+`skeleton/billing/packages.py` (só a plataforma escreve, com `billing.operate`):
+
+| Função | O que faz |
+|---|---|
+| `ensure_product(bundle)` | O produto de cobrança do pacote: criado na primeira vez (código do pacote, tipo `base_plan` ou `addon`) e com nome e descrição acompanhando o pacote. |
+| `current_price(bundle, currency)` | A versão ativa do preço na moeda (a que novas contratações recebem), ou `None`. |
+| `set_package_price(actor=..., bundle=..., currency=..., unit_amount=..., extra_member_amount=None, extra_storage_mb_micros=None, usage=None)` | Nova versão do preço mensal: desativa a atual da moeda e cria a nova; termos iguais aos da versão atual devolvem a atual sem gravar nada. |
+| `deactivate_package_price(actor=..., bundle=..., currency=..., expected_revision=...)` | Deixa de vender o pacote na moeda: novas contratações são recusadas (`no_price`); as contratadas continuam. |
+| `package_prices(bundle)` | Todas as versões, por moeda e da mais nova para a mais antiga. |
+
+**Política de pacotes.** A cobrança registra em `ready()` a política de `skeleton/common/packages.py` (`skeleton/billing/package_policy.py`), sempre: com a cobrança desligada, ela não toca em nada e tudo vale na hora. Com a cobrança ligada, cada mudança de pacotes (`skeleton.system.product_packages.change_base`, `add_addon`, `remove_addon`, pela plataforma, pelo cadastro ou pela página de cobrança) chega a `after_change` na mesma transação e no contexto da organização, antes de as apps entrarem:
+
+- pacote base: o preço atual na moeda da conta substitui o item do pacote base (`engine.change_plan`, que inicia a assinatura se não houver);
+- add-on contratado: o preço atual vira um item (`engine.add_item`);
+- add-on removido: o item vivo dele termina (`engine.remove_item`).
+
+Um pacote sem preço na moeda da organização é recusado com `no_price`, e a mudança inteira volta. Por enquanto toda mudança vale na hora; a cobrança na próxima fatura e as trocas agendadas chegam com [#1036](https://github.com/alaorneto/skeleton/issues/1036). Com a cobrança ligada, a política também decide o direito às apps (`gates_apps`).
+
+**Atualização de instâncias com o catálogo anterior.** A migration `sk_billing.0014_packages` remove `BundleOffer` e as colunas de termos de `Price` (`trial_days`, `included_storage_bytes`, `included_apps`, `limits`, `storage_overage`, `overage_unit_bytes`, `overage_unit_amount`, `overage_hard_cap_bytes`, `is_default`), sem migração de dados: produtos e preços antigos ficam como histórico. Antes de atualizar, deixe no máximo um preço ativo por produto e moeda (a constraint `sk_billing_price_current` vale para as linhas antigas também). Depois, dê preço a cada pacote; os itens vivos de produtos sem pacote terminam na renovação seguinte, sem cobrança, com o log `billing.legacy_item_ended` (`organization_id` e `item_id`). Apps vendidas avulsas deixam de ter direito: inclua-as num pacote base ou add-on e atribua o pacote às organizações.
 
 ### Numeração das faturas
 
@@ -53,9 +75,10 @@ Como a plataforma emite todas as faturas, a numeração é **global e sem lacuna
 |---|---|---|
 | `SKELETON_BILLING_ENABLED` | `false` | Ativa o subsistema de cobrança |
 | `SKELETON_BILLING_INVOICE_PREFIX` | vazio | Prefixo antes do ano no número da fatura (até 16 letras, dígitos ou hífen) |
-| `SKELETON_BILLING_DEFAULT_CURRENCY` | `BRL` | Moeda das novas contas de cobrança e do preço padrão atribuído a elas |
+| `SKELETON_BILLING_DEFAULT_CURRENCY` | `BRL` | Moeda das novas contas de cobrança; o preço de cada pacote contratado é o dessa moeda |
 | `SKELETON_BILLING_PAYMENT_TERMS_DAYS` | `7` | Prazo em dias para pagamento de faturas de renovação |
-| `SKELETON_BILLING_TRIAL_REQUIRES_PAYMENT_METHOD` | `false` | Exige meio de pagamento cadastrado para iniciar trial |
+| `SKELETON_BILLING_FREE_MONTHS` | `1` | Meses gratuitos no início da primeira assinatura da organização (de `0` a `12`, uma vez por organização); `0` desliga e a assinatura nasce aguardando o pagamento da primeira fatura |
+| `SKELETON_BILLING_TRIAL_REQUIRES_PAYMENT_METHOD` | `false` | Exige meio de pagamento cadastrado para iniciar o período gratuito |
 | `SKELETON_BILLING_GRACE_DAYS` | `7` | Dias completos de atraso até entrar em modo somente leitura |
 | `SKELETON_BILLING_SUSPEND_AFTER_DAYS` | `30` | Dias de atraso até a suspensão do acesso |
 | `SKELETON_BILLING_CANCEL_AFTER_DAYS` | `60` | Dias de atraso até o cancelamento da assinatura e marcação da fatura como incobrável |
@@ -71,8 +94,8 @@ Todas essas chaves ficam no catálogo da [instância](deployment.md) e são edit
 Para respeitar a regra R2 de [camadas](architecture.md#direção-das-dependências-entre-pacotes) — que impede pacotes de domínio do núcleo de importar subsistemas —, os pontos de decisão consultam um registro em `skeleton/common/entitlements.py`.
 
 Ao iniciar (`ready()`), a cobrança registra ali sua política (`skeleton/billing/entitlements.py`):
-- uma app é paga quando existe um produto `app` para ela, e a organização tem direito enquanto houver um item ativo que a venda ou um plano base ativo que a inclua;
-- a franquia de armazenamento é a soma do que os itens ativos incluem (zero ou sem assinatura recorre ao padrão da instância);
+- uma app é paga quando aparece em algum pacote vivo (base ou add-on), e a organização tem direito enquanto um dos seus pacotes vigentes a trouxer (`package_apps(organization_packages(...))`). A plataforma oferece as apps dos pacotes a todas as organizações e o pacote decide quem as usa; quando o pacote sai, a ativação fica preservada até ele voltar;
+- a franquia de armazenamento não é da cobrança (`NO_OPINION`): vale a dos pacotes ([cota por organização](files.md#cota-por-organização));
 - o estado de acesso corresponde ao `access_state` da conta;
 - as rotas isentas são `billing`, acessíveis ao administrador da organização.
 
@@ -83,7 +106,7 @@ Ao iniciar (`ready()`), a cobrança registra ali sua política (`skeleton/billin
 | `entitled_apps(organização, apps)` | `availability_map` (`skeleton/system/availability.py`) | Apps sem direito ficam indisponíveis da mesma forma que apps retiradas pela plataforma: bloqueadas em páginas (404), API, API de serviços (`Unavailable`), jobs, fluxos e navegação. A ativação e a configuração da organização permanecem preservadas até o direito voltar. `platform_availability_map` retorna apenas a decisão da plataforma. Tentar ativar uma app oferecida pela plataforma mas não contratada falha com `ApplicationNotEntitled` (código `app_not_entitled`), permitindo que a interface ofereça a contratação. |
 | `organization_access(organização)` | `TenantContextMiddleware`, `service_method`, gateway de registros, worker e agendador | `active` e `past_due`: acesso normal. `restricted`: pessoas apenas leem e não escrevem (método HTTP não seguro retorna 403 `organization_restricted`; comando na API de serviços levanta `Unavailable` com o mesmo código; escrita no gateway levanta `OrganizationAccessLimited`). `suspended`: apenas rotas isentas para quem pode regularizar; os demais membros veem a página "organização suspensa" (403 e, na API, `organization_suspended`); serviços de apps retornam `Unavailable` e jobs de apps são cancelados. A infraestrutura (`system_context`) continua escrevendo e leituras dos serviços do núcleo continuam funcionando para renderizar as telas de cobrança. |
 | `may_use_exempt_routes(organização, pessoa)` | `TenantContextMiddleware` | Define quem acessa rotas isentas durante restrição ou suspensão. Uma rota isenta é registrada com `register_exempt_segment("billing")`, cobrindo `/o/<id>/billing/` e `/api/v1/o/<id>/billing/`. |
-| `storage_quota(organização)` | `quota_for` (`skeleton/files/quota.py`) | Retorna a franquia da assinatura (`None` para ilimitada ou `NO_OPINION` para delegar ao setting). A `StorageQuota` da plataforma continua tendo precedência. |
+| `storage_quota(organização)` | `quota_for` (`skeleton/files/quota.py`) | A cobrança responde `NO_OPINION`, e vale a franquia dos pacotes ou o padrão da instância. A `StorageQuota` da plataforma continua tendo precedência. |
 
 A validação de vínculo ocorre antes de tudo: quem não é membro recebe 404 sem descobrir o estado da organização. O estado de acesso sempre vem da política no servidor, nunca do cliente.
 
@@ -95,17 +118,17 @@ O motor de cobrança (`skeleton/billing/engine.py`) opera sobre uma organizaçã
 
 | Momento | O que acontece |
 |---|---|
-| Organização criada | Com a cobrança ligada, `create_organization` dispara os ganchos de `skeleton/common/organization_hooks.py`. A cobrança cria a conta na moeda `SKELETON_BILLING_DEFAULT_CURRENCY` e a assinatura no **preço padrão** dessa moeda (`Price.is_default`, um por moeda, restrito a plano base). Sem preço padrão, a organização nasce sem assinatura. Instâncias que ativarem a cobrança depois recebem o mesmo tratamento pelo job `billing.cycle`. |
-| Trial | Quando há `trial_days`, a assinatura começa em `trialing` com período igual ao trial. O trial vale **apenas uma vez por organização e produto** (itens encerrados formam o histórico). Com `SKELETON_BILLING_TRIAL_REQUIRES_PAYMENT_METHOD`, o trial só inicia com meio de pagamento cadastrado ([#400](https://github.com/alaorneto/skeleton/issues/400)). |
-| Início sem trial | A assinatura nasce `incomplete`, com fatura do primeiro período vencendo imediatamente. Enquanto essa fatura inicial não for paga, a assinatura não renova e recusa contratações de itens ou trocas de plano (`SubscriptionNotActive`). Quitar outra fatura com a inicial em aberto não a ativa, e o plano base tem sempre quantidade `1`. Um pagamento atrasado reinicia o período na data da quitação (ajustando o dia-âncora), evitando cobrar meses sem acesso. |
-| Contratar app ou pacote | Cobrança imediata com linha `proration` proporcional ao tempo restante do período (em segundos, arredondamento *half-up*). O item fica `pending`, sem direito, até o pagamento. Durante o trial da assinatura ou do próprio add-on, o item nasce ativo sem cobrança e a renovação seguinte cobra proporcionalmente após o fim do trial. Preço e assinatura devem compartilhar moeda e ciclo (`price_cycle_mismatch`). Apps já contratadas ou incluídas no plano são recusadas (`already_subscribed`, `included_in_plan`). |
-| Remover app ou pacote | Efetivada ao fim do período, sem estorno. Se o item ainda não foi pago, encerra imediatamente e a fatura aberta que cobrava apenas ele é anulada. Na página da organização, a remoção passa pela página de confirmação. |
-| Subir de plano | Cobrança imediata do novo preço proporcional, somada na mesma fatura a um crédito (`adjustment`, negativo) pela fração não utilizada do plano anterior. O item antigo encerra quando a fatura é paga. Apenas um upgrade de plano base pode ficar pendente de pagamento por vez (`PlanChangePending`). |
-| Descer de plano | Agendada para o fim do período (`Subscription.scheduled_price`). |
+| Organização criada | `create_organization` dispara os ganchos de `skeleton/common/organization_hooks.py`: `skeleton.system.product_packages.apply_default_package` dá à organização o **pacote base padrão** (`AppBundle.is_default`), salvo dentro de `skip_default_package()` (o cadastro, que aplica o pacote escolhido). Com a cobrança ligada, a política de pacotes cria a conta na moeda `SKELETON_BILLING_DEFAULT_CURRENCY` e inicia a assinatura com o preço atual do pacote nessa moeda. Sem pacote padrão, a organização nasce sem assinatura. Instâncias que ativarem a cobrança depois recebem o mesmo tratamento pelo job `billing.cycle` (`package_policy.start_from_packages`: os pacotes que a organização já tem, ou o padrão). |
+| Período gratuito | A primeira assinatura começa em `trialing` por `SKELETON_BILLING_FREE_MONTHS` meses (padrão `1`), terminando no mesmo dia do mês; esse dia vira o dia da fatura (`billing_anchor_day`). Ex.: criada em 20/11, grátis até 20/12, primeira fatura em 20/12. Vale **uma vez por organização**: qualquer assinatura anterior, mesmo cancelada, faz a seguinte começar sem gratuidade. Com `SKELETON_BILLING_TRIAL_REQUIRES_PAYMENT_METHOD`, só inicia com meio de pagamento cadastrado ([#400](https://github.com/alaorneto/skeleton/issues/400)). Durante o período gratuito, contratar add-on ou trocar o pacote base não custa nada. |
+| Início sem gratuidade | A assinatura nasce `incomplete`, com fatura do primeiro período vencendo imediatamente. Enquanto essa fatura inicial não for paga, a assinatura não renova e recusa contratações de add-ons ou trocas de pacote base (`SubscriptionNotActive`). Quitar outra fatura com a inicial em aberto não a ativa. Um pagamento atrasado reinicia o período na data da quitação (ajustando o dia-âncora), evitando cobrar meses sem acesso. |
+| Contratar add-on | Cobrança imediata com linha `proration` proporcional ao tempo restante do período (em segundos, arredondamento *half-up*). O item fica `pending` até o pagamento; o direito às apps vem do pacote. Preço e assinatura devem compartilhar moeda e ciclo (`price_cycle_mismatch`); o mesmo add-on duas vezes é recusado (`already_subscribed`). |
+| Remover add-on | O item termina ao fim do período, sem estorno. Se ainda não foi pago, encerra imediatamente e a fatura aberta que cobrava apenas ele é anulada. Na página da organização, a remoção passa pela página de confirmação. |
+| Subir de pacote base | Cobrança imediata do novo preço proporcional, somada na mesma fatura a um crédito (`adjustment`, negativo) pela fração não utilizada do anterior. O item antigo encerra quando a fatura é paga. Apenas uma troca pode ficar pendente de pagamento por vez (`PlanChangePending`). |
+| Descer de pacote base | O preço novo é agendado para o fim do período (`Subscription.scheduled_price`). |
 | Cancelar | Agendado para o fim do período (`cancel_at_period_end`, reversível com `resume`); durante o trial, o cancelamento é imediato. Nenhum dado é apagado. |
-| Renovar | O job periódico `billing.cycle` (de hora em hora, por organização, registrado apenas quando a cobrança está ligada na partida) fecha períodos vencidos: aplica trocas de plano agendadas, encerra itens removidos, cobra os ativos no novo período e inclui linhas de outros módulos (`register_line_source`, como excedente de armazenamento e descontos). Faturas de renovação vencem em `SKELETON_BILLING_PAYMENT_TERMS_DAYS` dias a partir do início do período. Os períodos usam UTC; o dia-âncora vale para todos os meses, ajustando-se ao último dia em meses mais curtos. A linha da assinatura é travada para garantir que duas renovações simultâneas produzam uma única fatura. |
+| Renovar | O job periódico `billing.cycle` (de hora em hora, por organização, registrado apenas quando a cobrança está ligada na partida) fecha períodos vencidos: aplica trocas de pacote base agendadas, encerra itens removidos e os do catálogo anterior (registrando `billing.legacy_item_ended`), cobra os ativos no novo período e inclui linhas de outros módulos (`register_line_source`, como excedente de uso e descontos). Faturas de renovação vencem em `SKELETON_BILLING_PAYMENT_TERMS_DAYS` dias a partir do início do período. Os períodos usam UTC; o dia-âncora vale para todos os meses, ajustando-se ao último dia em meses mais curtos. A linha da assinatura é travada para garantir que duas renovações simultâneas produzam uma única fatura. |
 | Fatura com total zero | Quitada imediatamente, sem acionar provedor. |
-| Fatura paga | `settle_invoice` converte itens pendentes em direitos e ativa as apps correspondentes (`activate_for_entitlement`, dependências primeiro, com a checagem de disponibilidade e publicação de `app.enabled`). Se uma ativação for recusada, o erro vai para o log sem desfazer o pagamento. |
+| Fatura paga | `settle_invoice` converte itens pendentes em ativos. As apps não dependem do pagamento: entram com o pacote (`activate_for_entitlement` na troca de pacotes, antes das apps, com a política de pacotes registrando os itens). |
 
 ### Eventos
 
@@ -128,20 +151,13 @@ O código é armazenado normalizado (sem espaços e em maiúsculas), tornando o 
 
 ### Cotas
 
-**Armazenamento.** A franquia equivale à soma de `included_storage_bytes × quantity` dos itens ativos, em um pool da organização. O preço do plano base determina o comportamento acima dela:
+**Armazenamento.** A franquia é a dos pacotes: o pacote base somado a cada add-on, em um pool da organização; acima dela, uploads são recusados (409 `quota_exceeded`). Sem franquia no pacote base, prevalece o padrão da instância (`SKELETON_FILES_ORG_QUOTA_BYTES`), e a `StorageQuota` da plataforma continua tendo precedência ([arquivos](files.md#cota-por-organização)). A cobrança do MB acima da franquia (`extra_storage_mb_micros`) chega com [#1037](https://github.com/alaorneto/skeleton/issues/1037); até lá, ninguém é cobrado por armazenamento. O job diário `billing.usage_snapshot` (às 23h50 UTC) grava em `UsageSnapshot` os bytes dos anexos ativos da organização e a quebra por app (pelo label da app dona de cada tabela), além de apagar fotografias mais antigas que `SKELETON_BILLING_USAGE_RETENTION_DAYS` (padrão 400).
 
-- `block` (padrão): recusa uploads além da franquia (409 `quota_exceeded`);
-- `bill`: permite uploads até `overage_hard_cap_bytes` (ou sem limite se não houver teto) e cobra o excedente na renovação, em blocos de `overage_unit_bytes` a `overage_unit_amount`, pelo **pico** das fotografias diárias do período encerrado (linha `overage`).
-
-Na apuração do excedente, a franquia do período fechado soma todos os itens vigentes naquele intervalo (`period_items`): pacotes removidos ao fim do período, pacotes contratados no meio do período (com franquia cheia) e o plano cessante em um downgrade agendado — excluindo itens `pending`, faturas anuladas sem pagamento e itens substituídos no mesmo período. Para auditar faturas históricas com divergência de excedente, execute `manage.py billing_overage_report --since YYYY-MM-DD` (somente leitura).
-
-Sem assinatura ou com franquia zero, prevalece o padrão da instância (`SKELETON_FILES_ORG_QUOTA_BYTES`), e a `StorageQuota` da plataforma continua tendo precedência ([arquivos](files.md#cota-por-organização)). O job diário `billing.usage_snapshot` (às 23h50 UTC) grava em `UsageSnapshot` os bytes dos anexos ativos da organização e a quebra por app (pelo label da app dona de cada tabela), além de apagar fotografias mais antigas que `SKELETON_BILLING_USAGE_RETENTION_DAYS` (padrão 400).
-
-**Limites de plano.** As métricas e a regra de cálculo pertencem ao núcleo ([limites da organização](organization-limits.md)), e a assinatura atua como uma das fontes que somam ao limite:
+**Limites.** As métricas e a regra de cálculo pertencem ao núcleo ([limites da organização](organization-limits.md)); o preço não limita nada. Os usuários incluídos nos pacotes são uma das fontes que somam ao limite (`packages`):
 - o núcleo registra `members` (vínculos ativos de pessoas; contas de serviço e pessoas externas do portal não entram na conta) e `external_people` (acessos externos ativos);
 - apps registram métricas próprias no formato `<app_label>.<nome>` via `skeleton.billing.quota.register_quota_metric(código, contador)`.
 
-O campo `limits` de um preço define o acréscimo de cada métrica. Os limites dos itens ativos somam-se entre si (como pacotes de assentos adicionados ao plano) e ao padrão da instância (`SKELETON_ORGANIZATION_MEMBER_LIMIT`), aos acréscimos das apps em uso e ao bônus da plataforma; um limite fixo definido pela plataforma substitui o cálculo inteiro. Sem padrão da instância, qualquer métrica não limitada por nenhum item permanece ilimitada. Exceder o limite levanta `QuotaLimitExceeded`, traduzido pelas superfícies e pela API de serviços como conflito `quota_exceeded`.
+Os usuários do pacote base e dos add-ons somam-se ao padrão da instância (`SKELETON_ORGANIZATION_MEMBER_LIMIT`), aos acréscimos das apps em uso e ao bônus da plataforma; um limite fixo definido pela plataforma substitui o cálculo inteiro. Uma métrica de app é limitada pela plataforma (por app ou por organização). Exceder o limite levanta `QuotaLimitExceeded`, traduzido pelas superfícies e pela API de serviços como conflito `quota_exceeded`.
 
 ### Medidores de uso
 
@@ -163,17 +179,17 @@ O código deve seguir `<app_label>.<nome>`, com ponto obrigatório. Um mesmo có
 
 | Chave | Regra |
 |---|---|
-| `included` | inteiro ≥ 0; franquia por período, multiplicada pela quantidade do item |
-| `overage` | `block` (padrão) ou `bill`; `bill` é aceito apenas em preços de `base_plan` ou `app` |
+| `included` | inteiro ≥ 0; franquia por período |
+| `overage` | `block` (padrão) ou `bill`; `bill` é aceito apenas no preço de um pacote base (`base_plan`) |
 | `unit`, `unit_amount` | obrigatórios e ≥ 1 com `bill`; proibidos com `block`. O excedente é cobrado em blocos de `unit` a `unit_amount` (menor unidade da moeda) |
 | `hard_cap` | opcional com `bill`: teto máximo no período (≥ `included`); omitido, não há teto |
 
-O produto `usage_pack` vende franquia recorrente, de modo análogo ao `storage_pack`: seu preço aceita apenas `included`. Medidores não registrados são recusados ao criar o preço (a mensagem informa os códigos registrados); o formulário de preço da plataforma traz uma seção por medidor registrado (fora do preço, franquia, ou franquia e excedente, com o bloco, o valor do bloco e o teto aparecendo só quando valem) e preserva o que foi digitado em caso de erro.
+O preço de um add-on só soma franquia: aceita apenas `included`. Medidores não registrados são recusados ao criar o preço (a mensagem informa os códigos registrados).
 
-**Resolução dos termos** de um medidor `M` da app `a` em uma assinatura (`skeleton/billing/usage.py`, função pura `resolve_terms` sobre os itens vivos):
+**Resolução dos termos** de um medidor `M` em uma assinatura (`skeleton/billing/usage.py`, função pura `resolve_terms` sobre os itens vivos):
 
-1. A franquia é a soma de `included × quantity` dos itens que citam `M`.
-2. A política vem do item `app` de `a` que cobra `M` (`bill`); na ausência dele, do plano base que cobra `M`; caso contrário, `block`.
+1. A franquia é a soma de `included` dos itens que citam `M` (o pacote base e os add-ons).
+2. A política vem do pacote base quando ele cobra `M` (`bill`); caso contrário, `block`.
 3. Enquanto a assinatura estiver em trial ou com cancelamento agendado para o fim do período, a política cai para `block`, pois não haverá fatura seguinte para cobrar o excedente.
 4. Se nenhum item vivo citar `M`, o medidor é ilimitado naquela organização, mas o consumo continua sendo gravado para relatório e eventual precificação futura.
 
@@ -192,7 +208,7 @@ O limite efetivo corresponde à franquia quando a política é `block`, ao `hard
 
 **Uso na página.** A página de cobrança da organização (`billing.view`) exibe a seção **Uso neste período** com cada medidor contratado das apps ativas: quantidade usada, franquia, política e barra de progresso (`<progress>`, sem script). Medidores ilimitados não são exibidos, e a seção desaparece se não houver nenhum limitado. `GET /api/v1/o/<org>/billing/` retorna os mesmos dados no campo `usage`, e a visão da organização na administração da plataforma também exibe esses números.
 
-**Faturar o excedente.** Na renovação, a fonte de linhas `usage_lines` (ordem 510: após o armazenamento e antes dos descontos) lê o `UsageBalance` de cada medidor do período encerrado. Os termos seguem os itens vivos no último instante do período, de modo que um pacote contratado no meio dele já conta. Com `bill` e `used > included`, é gerada uma linha `overage` com:
+**Faturar o excedente.** Na renovação, a fonte de linhas `usage_lines` (ordem 510: após o armazenamento e antes dos descontos) lê o `UsageBalance` de cada medidor do período encerrado. Os termos seguem os itens vivos no último instante do período, de modo que um add-on contratado no meio dele já conta. Com `bill` e `used > included`, é gerada uma linha `overage` com:
 - `quantity = ceil((used - included) / unit)`;
 - `amount = quantity × unit_amount`;
 - o `app_label` extraído do prefixo e o código do medidor em `InvoiceLine.metric` (imutável, como toda a linha);
@@ -202,7 +218,7 @@ Múltiplos medidores geram linhas separadas em ordem alfabética do código. Per
 
 **Limitação: o último período de uma assinatura cancelada não é faturado.** Com o cancelamento agendado para o fim do período, a renovação encerra a assinatura sem emitir fatura e nenhuma fonte de linhas é executada — nem o excedente de uso nem o de armazenamento daquele período são cobrados. Por essa razão, durante o cancelamento agendado a política de uso passa para `block` (o consumo para na franquia); o armazenamento não tem essa trava e pode ultrapassar a franquia até o teto sem cobrança no último período.
 
-**Regra para as apps.** Registre o consumo na mesma transação que enfileira o efeito externo (o job de envio), usando como chave de idempotência o identificador do registro de negócio (como o `sysid` da mensagem) — nunca telefone, e-mail ou nome. Caso o efeito falhe em definitivo, o job chama `void_usage`. Em testes, `skeleton.testing.billing.subscribe_with_usage(organization, {meter: termos}, now=...)` cria e quita uma assinatura com os termos desejados.
+**Regra para as apps.** Registre o consumo na mesma transação que enfileira o efeito externo (o job de envio), usando como chave de idempotência o identificador do registro de negócio (como o `sysid` da mensagem) — nunca telefone, e-mail ou nome. Caso o efeito falhe em definitivo, o job chama `void_usage`. Em testes, `skeleton.testing.billing.subscribe_with_usage(organization, {meter: termos}, now=...)` dá à organização um pacote base novo com os termos desejados e quita a primeira fatura, e `make_package(code, kind=..., apps=..., members=..., storage_mb=..., price=..., extra_member=..., extra_mb_micros=...)` cria um pacote com seu preço.
 
 ### Inadimplência
 
@@ -299,13 +315,13 @@ Em testes, `skeleton.testing.billing.use_fake_provider()` registra um provedor e
 
 A administração da cobrança fica em `/platform/billing/` (`skeleton/web/platform/billing_views.py` sobre `skeleton/billing/platform.py`):
 
-- **Catálogo:** gerencia produtos, preços (termos imutáveis: para mudar valor, cria-se novo preço e desativa-se o antigo; um preço de plano base pode ser marcado como **padrão** da moeda para novas organizações), vouchers (criar, ativar e desativar) e contas de provedor (segredos nunca são exibidos; campo vazio mantém o segredo atual; salvar exige autenticação recente; a tela mostra a URL de webhook de cada conta). Tanto o administrador da plataforma quanto o papel limitado **Operador de cobrança** (`billing`, capacidade `billing.operate`) operam o catálogo.
-- **Formulários ([#947](https://github.com/alaorneto/skeleton/issues/947)):** são formulários Django em `skeleton/web/platform/billing_forms.py`. Valores aceitam vírgula para os centavos (`skeleton.common.money.parse_localized`, nunca `float`), gigabytes e percentuais são lidos como `Decimal`, datas usam `type=date`, e as apps incluídas, os limites por métrica e os termos de cada medidor têm um campo cada, em vez de JSON digitado. Entrada inválida — inclusive o que o serviço recusa — volta ao formulário com status 400, os valores digitados (menos os segredos) e a mensagem no campo, nunca com erro 500. A data de expiração de um voucher vale a partir das 0h (UTC) do dia escolhido. Desativar um voucher não pede confirmação, porque ele pode ser reativado na mesma linha.
+- **Catálogo:** lista os preços dos pacotes (somente leitura; o preço é definido com o pacote, [#1035](https://github.com/alaorneto/skeleton/issues/1035)) e gerencia vouchers (criar, ativar e desativar) e contas de provedor (segredos nunca são exibidos; campo vazio mantém o segredo atual; salvar exige autenticação recente; a tela mostra a URL de webhook de cada conta). Tanto o administrador da plataforma quanto o papel limitado **Operador de cobrança** (`billing`, capacidade `billing.operate`) operam o catálogo.
+- **Formulários ([#947](https://github.com/alaorneto/skeleton/issues/947)):** são formulários Django em `skeleton/web/platform/billing_forms.py`. Valores aceitam vírgula para os centavos (`skeleton.common.money.parse_localized`, nunca `float`), percentuais são lidos como `Decimal` e datas usam `type=date`. Entrada inválida — inclusive o que o serviço recusa — volta ao formulário com status 400, os valores digitados (menos os segredos) e a mensagem no campo, nunca com erro 500. A data de expiração de um voucher vale a partir das 0h (UTC) do dia escolhido. Desativar um voucher não pede confirmação, porque ele pode ser reativado na mesma linha.
 - **Conta de uma organização (`/platform/organizations/<id>/billing/`, restrito ao administrador):** exibe assinatura, faturas e pagamentos e oferece quatro ações, todas com **motivo obrigatório** gravado junto ao registro alterado:
   - **baixa manual:** registra um pagamento `offline` com a nota e quita a fatura, mesmo se incobrável;
   - **anular:** cancela a fatura gravando o motivo em `Invoice.status_note`;
   - **prorrogação de acesso:** mantém o acesso ativo até uma data definida (`access_override_reason`);
-  - **cortesia:** contrata o preço desejado, aplica um voucher privado de 100% permanente para as renovações e dá baixa manual nas faturas imediatas com a nota.
+  - **cortesia:** dá à organização o pacote base escolhido (com o preço atual dele na moeda da conta; `no_price` sem preço), aplica um voucher privado de 100% permanente para as renovações e dá baixa manual nas faturas imediatas com a nota.
 
   Essas ações abrem `system_context` da organização com o motivo `platform:billing`, permitido apenas ao administrador da plataforma durante uma requisição.
 - A página da organização na administração da plataforma traz o atalho **Abrir a cobrança**.

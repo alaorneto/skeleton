@@ -16,6 +16,7 @@ from examples.notes.models import Note
 from skeleton.billing import engine, payments
 from skeleton.billing.providers.asaas import SANDBOX_URL
 from skeleton.tenancy.context import system_context
+from skeleton.testing.billing import make_package, package_price
 from skeleton.testing.jobs import run_pending_jobs
 from skeleton.testing.service_api import build_service_scenario
 from tests.unit.billing_recorded import recorder  # noqa: F401
@@ -26,18 +27,16 @@ TOKEN = "asaas-flow-token-abc"  # noqa: S105 - fixed token of a local test
 
 
 def test_asaas_charge_is_paid_by_a_token_webhook_after_the_fetch(skeleton_db, settings, recorder):  # noqa: F811
-    from skeleton.billing.models import BillingAccount, Invoice, Price, Product, ProviderAccount
+    from skeleton.billing.models import BillingAccount, Invoice, ProviderAccount
 
     settings.BILLING_ENCRYPTION_KEYS = [Fernet.generate_key().decode()]
     scenario = build_service_scenario(Note, slug="billing-asaas")
     settings.SKELETON_BILLING_ENABLED = True
+    settings.SKELETON_BILLING_FREE_MONTHS = 0
+    price = package_price(make_package("plan", price=4990))
     with system_context(reason="test:asaas-catalog"):
         with pytest.raises(ValidationError):
             ProviderAccount(provider="asaas", label="USD", currencies=["USD"]).save()
-        plan = Product(code="plan", kind="base_plan", name="Plano")
-        plan.save()
-        price = Price(product=plan, currency="BRL", unit_amount=4990)
-        price.save()
         account = ProviderAccount(provider="asaas", label="Asaas teste", is_default=True)
         account.set_secrets(api_key="$aact_flow", webhook_secret=TOKEN)
         account.save()
@@ -101,18 +100,16 @@ def test_asaas_charge_is_paid_by_a_token_webhook_after_the_fetch(skeleton_db, se
 
 def test_asaas_auto_charge_retry_after_network_drop_does_not_double_charge(skeleton_db, settings, recorder):  # noqa: F811
     """#886: retry after a dropped response reuses the CONFIRMED charge and settles the invoice once."""
-    from skeleton.billing.models import BillingAccount, Invoice, Price, Product, ProviderAccount, Subscription
+    from skeleton.billing.models import BillingAccount, Invoice, ProviderAccount, Subscription
     from skeleton.billing.providers import http as provider_http
     from skeleton.billing.providers.base import ProviderError
 
     settings.BILLING_ENCRYPTION_KEYS = [Fernet.generate_key().decode()]
     scenario = build_service_scenario(Note, slug="billing-asaas-retry")
     settings.SKELETON_BILLING_ENABLED = True
+    settings.SKELETON_BILLING_FREE_MONTHS = 0
+    price = package_price(make_package("plan-retry", price=4990))
     with system_context(reason="test:asaas-retry-catalog"):
-        plan = Product(code="plan-retry", kind="base_plan", name="Plano")
-        plan.save()
-        price = Price(product=plan, currency="BRL", unit_amount=4990)
-        price.save()
         account = ProviderAccount(provider="asaas", label="Asaas retry", is_default=True)
         account.set_secrets(api_key="$aact_retry", webhook_secret=TOKEN)
         account.save()

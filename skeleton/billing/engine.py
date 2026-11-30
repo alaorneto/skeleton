@@ -6,12 +6,16 @@ jobs decide the clock. The engine never calls a payment provider: it issues invo
 paid invoice (zero-total, settled by a provider in #400 or registered offline) turns its
 pending items into rights. Rights are what the entitlement policy reads (``entitlements.py``).
 
-- **Start:** the first price starts the subscription and fixes its currency and cycle. With
-  trial days (once per organization and product) it starts ``trialing``; otherwise it starts
+The items are the prices of the organization's packages (#1034): the base package's price
+(``base_plan``) and one item per add-on (``addon``), always with quantity 1. The package policy
+(``package_policy.py``) starts and ends them when the packages change.
+
+- **Start:** the first price starts the subscription and fixes its currency and cycle. The
+  first ``SKELETON_BILLING_FREE_MONTHS`` months are free (``trialing``, once per organization,
+  ending on the same day of the month, which becomes the billing day); without them it starts
   ``incomplete`` with an invoice of the first period.
-- **Add an app or a storage pack:** at once, with a proration line for the rest of the period;
-  the item stays ``pending`` until the invoice is paid. During the subscription's trial, or the
-  add-on's own trial, it is active and free.
+- **Add an add-on:** at once, with a proration line for the rest of the period; the item stays
+  ``pending`` until the invoice is paid. During the free period it is active and free.
 - **Upgrade:** at once, the new price prorated and the unused old one credited on the same
   invoice; the old item ends when the invoice is paid. **Downgrade:** at the end of the period.
 - **Remove:** at the end of the period, without refund. A pending (unpaid) item ends at once and
@@ -19,7 +23,8 @@ pending items into rights. Rights are what the entitlement policy reads (``entit
 - **Incomplete:** a subscription whose first invoice is unpaid does not renew; paying it late
   restarts the period at the payment.
 - **Renew:** on the period end, items are billed for the new period (prorated when a trial ends
-  inside it) together with the lines that other modules contribute (overage, discounts).
+  inside it) together with the lines that other modules contribute (overage, discounts). A live
+  item of the catalog before #1034 (a product without a package) ends at the renewal, unbilled.
 """
 
 from __future__ import annotations
@@ -32,7 +37,6 @@ from typing import Any
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import transaction
 from django.utils import timezone
 from django.utils.translation import gettext
 
@@ -111,6 +115,15 @@ def default_currency() -> str:
 
 def payment_terms_days() -> int:
     return int(getattr(settings, "SKELETON_BILLING_PAYMENT_TERMS_DAYS", 7))
+
+
+MAX_FREE_MONTHS = 12
+
+
+def free_months() -> int:
+    """Months free at the start of an organization's first subscription (``SKELETON_BILLING_FREE_MONTHS``, 0-12)."""
+    value = int(getattr(settings, "SKELETON_BILLING_FREE_MONTHS", 1))
+    return min(max(value, 0), MAX_FREE_MONTHS)
 
 
 def forget() -> None:
@@ -213,19 +226,20 @@ def current_subscription(*, lock: bool = False) -> Any:
 
 
 def default_price(currency: str) -> Any:
-    from .models import Price, Product
+    """The current price of the default base package (``AppBundle.is_default``) in ``currency``, or ``None``."""
+    from skeleton.system.models import AppBundle
 
-    return (
-        Price.objects.filter(is_default=True, is_active=True, currency=currency, product__kind=Product.Kind.BASE_PLAN)
-        .select_related("product")
-        .first()
-    )
+    from .packages import current_price
+
+    bundle = AppBundle.objects.filter(kind="base", is_default=True, is_active=True).first()
+    return current_price(bundle, currency) if bundle is not None else None
 
 
-def trial_used(product_id: Any) -> bool:
-    from .models import SubscriptionItem
+def trial_used() -> bool:
+    """Whether the organization ever had a subscription (even canceled): the free period is once."""
+    from .models import Subscription
 
-    return SubscriptionItem.objects.filter(price__product_id=product_id, trial_end__isnull=False).exists()
+    return Subscription.all_objects.filter(organization_id=_organization_id()).exists()
 
 
 def has_payment_method(billing_account: Any) -> bool:
@@ -377,14 +391,12 @@ def settle_invoice(invoice: Any, *, now: datetime | None = None) -> Any:
     invoice.status, invoice.amount_paid, invoice.paid_at = Invoice.Status.PAID, invoice.total, now
     invoice.next_attempt_at = None
     invoice.save(update_fields={"status", "amount_paid", "paid_at", "next_attempt_at"})
-    activated = []
     for line in invoice.lines.filter(subscription_item__isnull=False).select_related("subscription_item"):
         item = SubscriptionItem.objects.select_for_update().get(pk=line.subscription_item_id)
         if item.status != SubscriptionItem.Status.PENDING:
             continue
         item.status = SubscriptionItem.Status.ACTIVE
         item.save(update_fields={"status"})
-        activated.append(item)
         if item.replaces_id:
             _end_item(SubscriptionItem.objects.select_for_update().get(pk=item.replaces_id), at=now)
     subscription = invoice.subscription
@@ -419,7 +431,6 @@ def settle_invoice(invoice: Any, *, now: datetime | None = None) -> Any:
         callback(invoice.account, now)
     for paid in _after_payment:
         paid(invoice)
-    activate_apps([item.app_label for item in activated if item.app_label])
     return invoice
 
 
@@ -485,30 +496,41 @@ def _prorated(full: int, subscription: Any, *, start: datetime, end: datetime | 
     return money.scale(full, seconds_between(start, end), total) if total else 0
 
 
-def start_subscription(price: Any, *, now: datetime | None = None, quantity: int = 1) -> Any:
-    """Start the organization's subscription with ``price``; fixes its currency and cycle."""
+def _require_kind(price: Any, *kinds: str) -> None:
+    from .models import Product
+
+    if price.product.kind in kinds:
+        return
+    if kinds == (Product.Kind.BASE_PLAN,):
+        raise _invalid("price", gettext("Escolha um preço de pacote base."), "not_a_plan")
+    if kinds == (Product.Kind.ADDON,):
+        raise _invalid("price", gettext("Use a troca de pacote base para o pacote base."), "use_change_plan")
+    raise _invalid("price", gettext("Escolha o preço de um pacote."), "not_a_package")
+
+
+def start_subscription(price: Any, *, now: datetime | None = None) -> Any:
+    """Start the organization's subscription with ``price``; fixes its currency and cycle.
+
+    The first ``free_months()`` months are free once per organization (``trialing``, until the
+    same day of the month), with a payment method on file when
+    ``SKELETON_BILLING_TRIAL_REQUIRES_PAYMENT_METHOD`` says so; the billing day is today's.
+    """
     from .models import Product, Subscription, SubscriptionItem
+    from .periods import add_months
 
     now = _now(now)
     _require_price(price)
-    if type(quantity) is not int or quantity < 1:
-        raise _invalid("quantity", gettext("Use uma quantidade inteira positiva."), "invalid_quantity")
-    if price.product.kind == Product.Kind.BASE_PLAN and quantity != 1:
-        raise _invalid("quantity", gettext("O plano base tem quantidade fixa igual a 1."), "invalid_quantity")
+    _require_kind(price, Product.Kind.BASE_PLAN, Product.Kind.ADDON)
     billing_account = ensure_account(currency=price.currency)
     if price.currency != billing_account.currency:
         raise _invalid("price", gettext("O preço está em outra moeda que a da conta."), "currency_mismatch")
     if current_subscription(lock=True) is not None:
         raise _invalid("price", gettext("A organização já tem uma assinatura."), "subscription_exists")
     requires_method = bool(getattr(settings, "SKELETON_BILLING_TRIAL_REQUIRES_PAYMENT_METHOD", False))
-    trial = (
-        price.trial_days > 0
-        and not trial_used(price.product_id)
-        and (not requires_method or has_payment_method(billing_account))
-    )
+    months = free_months()
+    trial = months > 0 and not trial_used() and (not requires_method or has_payment_method(billing_account))
     start = now
-    end = now + timedelta(days=price.trial_days) if trial else None
-    first_paid = end or start
+    end = add_months(now, months) if trial else None
     subscription = Subscription(
         organization_id=billing_account.organization_id,
         account=billing_account,
@@ -516,20 +538,18 @@ def start_subscription(price: Any, *, now: datetime | None = None, quantity: int
         currency=price.currency,
         interval=price.interval,
         interval_count=price.interval_count,
-        billing_anchor_day=first_paid.day,
+        billing_anchor_day=start.day,
         current_period_start=start,
         current_period_end=end
         or period_end(start, interval=price.interval, interval_count=price.interval_count, anchor_day=start.day),
         trial_end=end,
     )
     subscription.save()
-    product = price.product
     item = SubscriptionItem(
         organization_id=billing_account.organization_id,
         subscription=subscription,
         price=price,
-        app_label=product.app_label if product.kind == Product.Kind.APP else "",
-        quantity=quantity,
+        quantity=1,
         status=SubscriptionItem.Status.ACTIVE if trial else SubscriptionItem.Status.PENDING,
         starts_at=start,
         trial_end=end,
@@ -537,10 +557,8 @@ def start_subscription(price: Any, *, now: datetime | None = None, quantity: int
     item.save()
     _subscription_changed(subscription)
     forget()
-    if trial:
-        activate_apps([item.app_label] if item.app_label else [])
-    else:
-        full = price.unit_amount * quantity
+    if not trial:
+        full = price.unit_amount
         issue_invoice(
             billing_account,
             subscription,
@@ -552,17 +570,6 @@ def start_subscription(price: Any, *, now: datetime | None = None, quantity: int
     return subscription
 
 
-def start_default_subscription(*, now: datetime | None = None) -> Any:
-    """The default plan for an organization without a subscription; nothing without a default price."""
-    if current_subscription() is not None:
-        return None
-    billing_account = ensure_account()
-    price = default_price(billing_account.currency)
-    if price is None:
-        return None
-    return start_subscription(price, now=now)
-
-
 def _require_cycle(subscription: Any, price: Any) -> None:
     if (price.currency, price.interval, price.interval_count) != (
         subscription.currency,
@@ -572,39 +579,31 @@ def _require_cycle(subscription: Any, price: Any) -> None:
         raise _invalid("price", gettext("O preço precisa ter a moeda e o ciclo da assinatura."), "price_cycle_mismatch")
 
 
-def add_item(price: Any, *, now: datetime | None = None, quantity: int = 1) -> Any:
-    """Contract an app or a storage pack; starts the subscription when there is none."""
+def add_item(price: Any, *, now: datetime | None = None) -> Any:
+    """Contract an add-on's price; starts the subscription when there is none."""
     from .models import Product, SubscriptionItem
 
     now = _now(now)
     _require_price(price)
+    _require_kind(price, Product.Kind.ADDON)
     product = price.product
-    if product.kind == Product.Kind.BASE_PLAN:
-        raise _invalid("price", gettext("Use a troca de plano para o plano base."), "use_change_plan")
-    if type(quantity) is not int or quantity < 1:
-        raise _invalid("quantity", gettext("Use uma quantidade inteira positiva."), "invalid_quantity")
     subscription = current_subscription(lock=True)
     if subscription is None:
-        return start_subscription(price, now=now, quantity=quantity).items.get()
+        return start_subscription(price, now=now).items.get()
     _require_active(subscription)
     _require_cycle(subscription, price)
-    if product.kind == Product.Kind.APP:
-        if product.app_label in included_apps(subscription, now=now):
-            raise _invalid("price", gettext("O aplicativo já está incluído no plano."), "included_in_plan")
-        if any(
-            item.app_label == product.app_label
-            for item in live_items(subscription, now=now, statuses=("active", "pending"))
-        ):
-            raise _invalid("price", gettext("O aplicativo já foi contratado."), "already_subscribed")
+    if any(
+        item.price.product_id == product.pk
+        for item in live_items(subscription, now=now, statuses=("active", "pending"))
+    ):
+        raise _invalid("price", gettext("O add-on já foi contratado."), "already_subscribed")
     trialing = subscription.status == subscription.Status.TRIALING
-    own_trial = not trialing and price.trial_days > 0 and not trial_used(product.pk)
-    trial_end = subscription.trial_end if trialing else (now + timedelta(days=price.trial_days) if own_trial else None)
+    trial_end = subscription.trial_end if trialing else None
     item = SubscriptionItem(
         organization_id=subscription.organization_id,
         subscription=subscription,
         price=price,
-        app_label=product.app_label if product.kind == Product.Kind.APP else "",
-        quantity=quantity,
+        quantity=1,
         status=SubscriptionItem.Status.ACTIVE if trial_end else SubscriptionItem.Status.PENDING,
         starts_at=now,
         trial_end=trial_end,
@@ -612,9 +611,8 @@ def add_item(price: Any, *, now: datetime | None = None, quantity: int = 1) -> A
     item.save()
     forget()
     if trial_end:
-        activate_apps([item.app_label] if item.app_label else [])
         return item
-    amount = _prorated(price.unit_amount * quantity, subscription, start=now)
+    amount = _prorated(price.unit_amount, subscription, start=now)
     issue_invoice(
         subscription.account,
         subscription,
@@ -627,13 +625,13 @@ def add_item(price: Any, *, now: datetime | None = None, quantity: int = 1) -> A
 
 
 def remove_item(item: Any, *, now: datetime | None = None) -> Any:
-    """End an app or storage pack: at the period end, or at once while unpaid or free in a trial."""
+    """End an add-on's item: at the period end, or at once while unpaid or free in a trial."""
     from .models import Invoice, Product, SubscriptionItem
 
     now = _now(now)
     item = SubscriptionItem.objects.select_for_update().select_related("price__product", "subscription").get(pk=item.pk)
     if item.price.product.kind == Product.Kind.BASE_PLAN:
-        raise _invalid("item", gettext("Cancele a assinatura para encerrar o plano base."), "use_cancel")
+        raise _invalid("item", gettext("Cancele a assinatura para encerrar o pacote base."), "use_cancel")
     if item.status == SubscriptionItem.Status.ENDED:
         return item
     if item.status == SubscriptionItem.Status.PENDING:
@@ -651,13 +649,12 @@ def remove_item(item: Any, *, now: datetime | None = None) -> Any:
 
 
 def change_plan(price: Any, *, now: datetime | None = None) -> Any:
-    """Switch the base plan: an upgrade at once (prorated), a downgrade at the period end."""
+    """Switch the base package's price: an upgrade at once (prorated), a downgrade at the period end."""
     from .models import Product, Subscription, SubscriptionItem
 
     now = _now(now)
     _require_price(price)
-    if price.product.kind != Product.Kind.BASE_PLAN:
-        raise _invalid("price", gettext("Escolha um preço de plano base."), "not_a_plan")
+    _require_kind(price, Product.Kind.BASE_PLAN)
     subscription = current_subscription(lock=True)
     if subscription is None:
         return start_subscription(price, now=now)
@@ -764,16 +761,6 @@ def _cancel_now(subscription: Any, *, at: datetime) -> None:
     subscription.save(update_fields={"status", "canceled_at"})
 
 
-def included_apps(subscription: Any, *, now: datetime) -> set[str]:
-    from .models import Product
-
-    labels: set[str] = set()
-    for item in live_items(subscription, now=now):
-        if item.price.product.kind == Product.Kind.BASE_PLAN:
-            labels.update(item.price.included_apps)
-    return labels
-
-
 def renew_due(*, now: datetime | None = None) -> Any:
     """Close the current period if it ended: renew and invoice it, or cancel; ``None`` if not due."""
     from .models import Product, Subscription, SubscriptionItem
@@ -814,6 +801,14 @@ def renew_due(*, now: datetime | None = None) -> Any:
     for item in subscription.items.filter(status=SubscriptionItem.Status.ACTIVE, ends_at__lte=start):
         item.status = SubscriptionItem.Status.ENDED
         item.save(update_fields={"status"})
+    for item in live_items(subscription, now=start, statuses=("active", "pending")):
+        if item.price.product.bundle_id is None:
+            # The catalog before #1034: its item ends with the period, unbilled; packages replace it.
+            _end_item(item, at=start)
+            logger.info(
+                "billing.legacy_item_ended",
+                extra={"organization_id": str(subscription.organization_id), "item_id": str(item.pk)},
+            )
     was_trial = subscription.status == Subscription.Status.TRIALING
     subscription.current_period_start, subscription.current_period_end = start, end
     if was_trial:
@@ -826,7 +821,7 @@ def renew_due(*, now: datetime | None = None) -> Any:
         billable = max(start, item.trial_end or start, item.starts_at)
         if billable >= end:
             continue
-        full = item.price.unit_amount * item.quantity
+        full = item.price.unit_amount
         if billable == start:
             lines.append(_line("subscription", item, full, start=start, end=end))
         else:
@@ -841,28 +836,3 @@ def renew_due(*, now: datetime | None = None) -> Any:
     if not lines:
         return None
     return issue_invoice(subscription.account, subscription, lines, now=now, period=(start, end), due_at=start)
-
-
-# Apps -------------------------------------------------------------------------------------------
-
-
-def activate_apps(labels: list[str]) -> None:
-    """Turn on the apps that a new right covers, dependencies first; a refusal is logged, never raised."""
-    from skeleton.system.app_registry import get_app, is_library, required_app_labels
-    from skeleton.system.applications import activate_for_entitlement
-
-    for label in dict.fromkeys(labels):
-        try:
-            get_app(label)
-        except KeyError:
-            continue
-        if is_library(label):
-            continue  # A library follows the apps that use it (#792).
-        for target in (*required_app_labels(label), label):
-            try:
-                with transaction.atomic():
-                    activate_for_entitlement(target)
-            except ValidationError as error:
-                codes = sorted(error.message_dict) if hasattr(error, "error_dict") else ["__all__"]
-                logger.info("billing.app_not_activated", extra={"app_label": target, "codes": codes})
-                break

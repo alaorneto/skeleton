@@ -1,9 +1,12 @@
-"""Quotas (#398): storage allowance with block or billed overage, daily snapshots and plan limits.
+"""Quotas (#398, #1034): the packages' storage allowance, daily snapshots and limits on registered metrics.
 
-Runs on PostgreSQL with the runtime role, with billing on.
+Runs on PostgreSQL with the runtime role, with billing on. Storage and members come from the
+packages (``make_package``); billing has no opinion on them until the MB above the allowance are
+billed (#1037).
 """
 
 from datetime import UTC, date, datetime
+from uuid import uuid4
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -12,8 +15,10 @@ from django.urls import reverse
 from examples.notes.models import Note
 from skeleton.billing import engine
 from skeleton.common.exceptions import QuotaLimitExceeded
+from skeleton.system import product_packages
 from skeleton.system.registry import AttachmentPolicy
 from skeleton.tenancy.context import system_context
+from skeleton.testing.billing import make_package
 from skeleton.testing.registries import table_spec_override
 from skeleton.testing.service_api import build_service_scenario
 from tests import support
@@ -26,42 +31,26 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 92  # 100 bytes
 
 @pytest.fixture
 def billing(skeleton_db, settings, monkeypatch):
-    from skeleton.billing.models import Price, Product
-
     key = "example_notes.note"
     with table_spec_override(key, attachments=AttachmentPolicy(max_bytes=1000, types=("image/png",))):
         settings.SKELETON_FILES_ORG_QUOTA_BYTES = 10_000
+        settings.SKELETON_BILLING_FREE_MONTHS = 0
         scenario = build_service_scenario(Note, slug="billing-quota")
         settings.SKELETON_BILLING_ENABLED = True
         monkeypatch.setattr(engine, "clock", lambda: MAR1)
-        with system_context(reason="test:quota-catalog"):
-            plan = Product(code="plan", kind="base_plan", name="Plano")
-            seats = Product(code="seats", kind="storage_pack", name="Assentos")
-            plan.save()
-            seats.save()
-            prices = {
-                "block": Price(product=plan, currency="BRL", unit_amount=1000, included_storage_bytes=150),
-                "bill": Price(
-                    product=plan,
-                    currency="BRL",
-                    unit_amount=1000,
-                    included_storage_bytes=100,
-                    storage_overage="bill",
-                    overage_unit_bytes=50,
-                    overage_unit_amount=700,
-                    overage_hard_cap_bytes=300,
-                ),
-                "members": Price(product=plan, currency="BRL", unit_amount=1000, limits={"members": 4}),
-                "seats": Price(product=seats, currency="BRL", unit_amount=100, limits={"members": 1}),
-            }
-            for price in prices.values():
-                price.save()
-        yield scenario, prices
+        packages = {
+            "block": make_package("bloco", price=1000, storage_bytes=150),
+            "members": make_package("membros", price=1000, members=4),
+            "seats": make_package("assento", kind="addon", price=100, members=1),
+        }
+        yield scenario, packages
 
 
-def subscribe(organization, price):
+def subscribe(organization, bundle):
+    from skeleton.tenancy.models import Organization
+
     with system_context(reason="test:quota-subscribe", organization_id=organization.pk):
-        engine.start_subscription(price, now=MAR1)
+        product_packages.change_base(Organization.objects.get(pk=organization.pk), bundle, now=MAR1)
         engine.settle_invoice(engine.current_subscription().invoices.get(), now=MAR1)
 
 
@@ -76,11 +65,11 @@ def upload(scenario, organization, note):
     )
 
 
-def test_block_mode_refuses_above_the_allowance_and_the_platform_override_wins(billing):
+def test_the_package_allowance_refuses_above_it_and_the_platform_override_wins(billing):
     from skeleton.files.models import StorageQuota
 
-    scenario, prices = billing
-    subscribe(scenario.a, prices["block"])
+    scenario, packages = billing
+    subscribe(scenario.a, packages["block"])
     note = scenario.create(scenario.a, code="Q-1", title="Q")
     assert upload(scenario, scenario.a, note).status_code == 201
     refused = upload(scenario, scenario.a, note)
@@ -90,32 +79,22 @@ def test_block_mode_refuses_above_the_allowance_and_the_platform_override_wins(b
     assert upload(scenario, scenario.a, note).status_code == 201
 
 
-def test_bill_mode_accepts_up_to_the_cap_and_invoices_the_peak(billing):
+def test_storage_above_the_allowance_is_never_billed_yet(billing):
     from skeleton.billing.models import UsageSnapshot
-    from skeleton.billing.quota import snapshot_usage
 
-    scenario, prices = billing
-    subscribe(scenario.a, prices["bill"])
-    note = scenario.create(scenario.a, code="Q-2", title="Q")
-    assert [upload(scenario, scenario.a, note).status_code for _ in range(4)] == [201, 201, 201, 409]
+    scenario, packages = billing
+    subscribe(scenario.a, packages["block"])
     with system_context(reason="test:quota-snapshot", organization_id=scenario.a.pk):
-        snapshot_usage(now=datetime(2026, 3, 10, tzinfo=UTC))
-        UsageSnapshot(organization=scenario.a, day=date(2026, 3, 20), bytes_used=290).save()  # The peak.
-        UsageSnapshot(organization=scenario.a, day=date(2026, 4, 1), bytes_used=999).save()  # Next period.
-        snapshot = UsageSnapshot.objects.get(day=date(2026, 3, 10))
-        assert (snapshot.bytes_used, snapshot.by_app) == (300, {"example_notes": 300})
+        UsageSnapshot(organization=scenario.a, day=date(2026, 3, 20), bytes_used=9000).save()
         invoice = engine.renew_due(now=APR1)
-        overage = invoice.lines.get(kind="overage")
-        # Peak 290, allowance 100: 190 bytes in blocks of 50 → 4 blocks of 7.00.
-        assert (overage.quantity, overage.amount) == (4, 2800)
-        assert invoice.total == 1000 + 2800
+        assert [line.kind for line in invoice.lines.all()] == ["subscription"] and invoice.total == 1000
 
 
 def test_snapshots_are_per_organization_and_expire(billing, settings):
     from skeleton.billing.models import UsageSnapshot
     from skeleton.billing.quota import purge_snapshots, snapshot_usage
 
-    scenario, prices = billing
+    scenario, _ = billing
     note = scenario.create(scenario.a, code="Q-3", title="Q")
     assert upload(scenario, scenario.a, note).status_code == 201
     with system_context(reason="test:quota-b", organization_id=scenario.b.pk):
@@ -128,14 +107,14 @@ def test_snapshots_are_per_organization_and_expire(billing, settings):
         assert list(UsageSnapshot.objects.values_list("day", flat=True)) == [date(2026, 3, 1)]
 
 
-def test_member_limit_counts_the_plan_and_the_packs(billing):
+def test_member_limit_counts_the_base_package_and_the_addons(billing):
     from skeleton.access.models import Role
     from skeleton.access.services import provision_membership, update_membership
     from skeleton.accounts.services import create_identity
-    from skeleton.tenancy.models import Membership
+    from skeleton.tenancy.models import Membership, Organization
 
-    scenario, prices = billing
-    subscribe(scenario.a, prices["members"])  # A has 3 members: admin, member, denied.
+    scenario, packages = billing
+    subscribe(scenario.a, packages["members"])  # A has 3 members: admin, member, denied.
     with system_context(reason="test:quota-people"):
         extra = [
             create_identity(email=f"extra{n}@billing-quota.example.test", password=scenario.password) for n in range(3)
@@ -146,8 +125,7 @@ def test_member_limit_counts_the_plan_and_the_packs(billing):
         with pytest.raises(QuotaLimitExceeded) as refused:
             provision_membership(organization=scenario.a, user=extra[1], role=role)
         assert refused.value.limit == 4
-        engine.add_item(prices["seats"], now=MAR1)
-        engine.settle_invoice(engine.current_subscription().invoices.get(status="open"), now=MAR1)
+        product_packages.add_addon(Organization.objects.get(pk=scenario.a.pk), packages["seats"], now=MAR1)
         provision_membership(organization=scenario.a, user=extra[1], role=role)  # One more seat.
         membership = Membership.objects.get(user=scenario.denied)
     with scenario.acting(scenario.admin_a) as admin:
@@ -161,35 +139,42 @@ def test_member_limit_counts_the_plan_and_the_packs(billing):
         provision_membership(organization=scenario.b, user=extra[0], role=Role.objects.get(code="member"))
 
 
-def test_the_instance_default_adds_to_the_plan(billing, settings):
+def test_the_instance_default_adds_to_the_package(billing, settings):
     from skeleton.system.limits import limit_status
 
-    scenario, prices = billing
+    scenario, packages = billing
     settings.SKELETON_ORGANIZATION_MEMBER_LIMIT = 1
     with system_context(reason="test:quota-default", organization_id=scenario.a.pk):
-        assert limit_status("members").limit == 1  # No subscription: only the instance default.
-    subscribe(scenario.a, prices["members"])
+        assert limit_status("members").limit == 1  # No package: only the instance default.
+    subscribe(scenario.a, packages["members"])
     with system_context(reason="test:quota-default-plan", organization_id=scenario.a.pk):
         status = limit_status("members")
-        assert (status.limit, status.base) == (5, 1)  # The default plus the plan's 4 (#695).
-        assert [(item.source, item.amount) for item in status.contributions] == [("billing", 4)]
+        assert (status.limit, status.base) == (5, 1)  # The default plus the package's 4 (#695, #1032).
+        # The price never limits (#1034): the packages are the only contribution.
+        assert [(item.source, item.amount) for item in status.contributions] == [("packages", 4)]
 
 
 def test_an_app_metric_is_checked_by_the_billing_quota(billing):
     from skeleton.billing import quota
-    from skeleton.billing.models import Price, Product
     from skeleton.service_api.internal_errors import classify
+    from skeleton.system.limits import set_limit_override
+    from skeleton.tenancy.context import request_context
+    from skeleton.testing.billing import _platform_actor
 
     scenario, _ = billing
     counter = lambda organization_id: Note.objects.count()  # noqa: E731
     quota.register_quota_metric("example_notes.notes", counter)
     try:
-        with system_context(reason="test:quota-app-catalog"):
-            plan = Product(code="small", kind="base_plan", name="Pequeno")
-            plan.save()
-            price = Price(product=plan, currency="BRL", unit_amount=1, limits={"example_notes.notes": 1})
-            price.save()
-        subscribe(scenario.a, price)
+        platform = _platform_actor()
+        with request_context(actor=platform, request_id=uuid4(), source="test:quota-app-limit"):
+            set_limit_override(
+                actor=platform,
+                organization=scenario.a,
+                metric="example_notes.notes",
+                mode="fixed",
+                value=1,
+                reason="Teste",
+            )
         with system_context(reason="test:quota-app", organization_id=scenario.a.pk):
             quota.check_quota("example_notes.notes")
             Note(organization=scenario.a, owner=scenario.member, code="N-1", title="One").save()
@@ -202,83 +187,3 @@ def test_an_app_metric_is_checked_by_the_billing_quota(billing):
         from skeleton.common import limits
 
         limits._metrics.pop("example_notes.notes", None)
-
-
-def test_overage_counts_removed_pack_mid_period_pack_and_scheduled_downgrade(billing, subtests):
-    """#882: storage overage uses period_items (removed packs, mid-period packs and outgoing downgrade plan)."""
-    import json
-    from io import StringIO
-
-    from django.core.management import call_command
-
-    from skeleton.billing.models import InvoiceLine, Price, Product, UsageSnapshot
-
-    scenario, prices = billing
-    with system_context(reason="test:quota-e1-catalog"):
-        pack_prod = Product(code="pack-100", kind="storage_pack", name="Pacote 100")
-        pack_prod.save()
-        pack = Price(product=pack_prod, currency="BRL", unit_amount=500, included_storage_bytes=100)
-        pack.save()
-        small_plan = Product(code="small-plan", kind="base_plan", name="Plano Menor")
-        small_plan.save()
-        small_price = Price(
-            product=small_plan,
-            currency="BRL",
-            unit_amount=500,
-            included_storage_bytes=50,
-            storage_overage="bill",
-            overage_unit_bytes=50,
-            overage_unit_amount=700,
-        )
-        small_price.save()
-
-    with subtests.test("pack scheduled for removal at period end still covers closing period"):
-        subscribe(scenario.a, prices["bill"])  # 100 bytes
-        with system_context(reason="test:e1-remove-pack", organization_id=scenario.a.pk):
-            pack_item = engine.add_item(pack, now=MAR1)  # +100 bytes = 200
-            engine.settle_invoice(engine.current_subscription().invoices.get(status="open"), now=MAR1)
-            engine.remove_item(pack_item, now=datetime(2026, 3, 15, tzinfo=UTC))
-            UsageSnapshot(organization=scenario.a, day=date(2026, 3, 20), bytes_used=180).save()
-            renewal = engine.renew_due(now=APR1)
-            assert not renewal.lines.filter(kind="overage").exists()
-            engine.settle_invoice(renewal, now=APR1)
-
-    with subtests.test("mid-period pack counts toward closing period allowance"):
-        with system_context(reason="test:e1-mid-pack", organization_id=scenario.a.pk):
-            mid_pack = engine.add_item(pack, now=datetime(2026, 4, 15, tzinfo=UTC))
-            engine.settle_invoice(
-                engine.current_subscription().invoices.get(status="open"), now=datetime(2026, 4, 15, tzinfo=UTC)
-            )
-            mid_pack.refresh_from_db()
-            assert mid_pack.status == "active"
-            UsageSnapshot(organization=scenario.a, day=date(2026, 4, 20), bytes_used=190).save()
-            may1 = datetime(2026, 5, 1, tzinfo=UTC)
-            renewal = engine.renew_due(now=may1)
-            assert not renewal.lines.filter(kind="overage").exists()
-
-    with subtests.test("scheduled downgrade uses outgoing plan allowance for closing period"):
-        subscribe(scenario.b, prices["bill"])  # 100 bytes
-        with system_context(reason="test:e1-downgrade", organization_id=scenario.b.pk):
-            engine.change_plan(small_price, now=datetime(2026, 3, 15, tzinfo=UTC))
-            UsageSnapshot(organization=scenario.b, day=date(2026, 3, 20), bytes_used=95).save()
-            renewal = engine.renew_due(now=APR1)
-            assert not renewal.lines.filter(kind="overage").exists()
-            # Simulate a historical buggy overage line on this invoice and verify the report finds it.
-            InvoiceLine(
-                organization_id=scenario.b.pk,
-                invoice=renewal,
-                kind="overage",
-                description="Excedente histórico",
-                quantity=1,
-                unit_amount=700,
-                amount=700,
-                period_start=MAR1,
-                period_end=APR1,
-            ).save()
-        out = StringIO()
-        call_command("billing_overage_report", "--since", "2026-03-01", "--format", "json", stdout=out)
-        findings = json.loads(out.getvalue())
-        assert len(findings) == 1
-        assert findings[0]["invoice_id"] == str(renewal.pk)
-        assert findings[0]["billed_overage"] == 700
-        assert findings[0]["expected_overage"] == 0

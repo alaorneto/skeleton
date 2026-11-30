@@ -23,22 +23,15 @@ def month(n):
 
 @pytest.fixture
 def billing(skeleton_db, settings):
-    from skeleton.billing.models import Price, Product
+    from skeleton.testing.billing import make_package, package_price
 
+    settings.SKELETON_BILLING_FREE_MONTHS = 0
     scenario = build_service_scenario(Note, slug="billing-vouchers")
     settings.SKELETON_BILLING_ENABLED = True
-    with system_context(reason="test:voucher-catalog"):
-        plan = Product(code="plan", kind="base_plan", name="Plano")
-        notes = Product(code="notes", kind="app", app_label="example_notes", name="Notas")
-        plan.save()
-        notes.save()
-        prices = {
-            "plan": Price(product=plan, currency="BRL", unit_amount=10000),
-            "trial": Price(product=plan, currency="BRL", unit_amount=10000, trial_days=7),
-            "notes": Price(product=notes, currency="BRL", unit_amount=2000),
-        }
-        for price in prices.values():
-            price.save()
+    prices = {
+        "plan": package_price(make_package("plan", price=10000)),
+        "notes": package_price(make_package("notes", kind="addon", apps=["example_notes"], price=2000)),
+    }
     return scenario, prices
 
 
@@ -103,14 +96,16 @@ def test_each_kind_and_duration_over_renewals(billing, subtests):
                 assert renewal_totals(3) == expected
 
 
-def test_trial_extension_moves_the_trial_once(billing):
+def test_trial_extension_moves_the_free_period_once(billing, settings):
     scenario, prices = billing
+    settings.SKELETON_BILLING_FREE_MONTHS = 1
     voucher(code="EXTRA", kind="trial_extension", value=10, duration="once")
     with system_context(reason="test:voucher-trial", organization_id=scenario.a.pk):
-        subscription = engine.start_subscription(prices["trial"], now=MAR1)
+        subscription = engine.start_subscription(prices["plan"], now=MAR1)
         vouchers.redeem("extra", now=MAR1)
         subscription.refresh_from_db()
-        assert subscription.trial_end == MAR1 + timedelta(days=17) == subscription.current_period_end
+        apr11 = datetime(2026, 4, 11, tzinfo=UTC)
+        assert subscription.trial_end == apr11 == subscription.current_period_end
         assert subscription.items.get().trial_end == subscription.trial_end
         assert engine.renew_due(now=MAR1 + timedelta(days=8)) is None
 

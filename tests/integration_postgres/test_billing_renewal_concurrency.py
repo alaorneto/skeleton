@@ -17,19 +17,17 @@ APR1 = datetime(2026, 4, 1, tzinfo=UTC)
 def test_concurrent_renewals_issue_one_invoice(skeleton_db, settings):
     from examples.notes.models import Note
     from skeleton.billing import engine
-    from skeleton.billing.models import Invoice, Price, Product
+    from skeleton.billing.models import Invoice
     from skeleton.tenancy.context import system_context
+    from skeleton.testing.billing import make_package, package_price
     from skeleton.testing.service_api import build_service_scenario
 
     disposable_database_pair()
     assert connection.vendor == "postgresql"
     scenario = build_service_scenario(Note, slug="billing-renewal")
     settings.SKELETON_BILLING_ENABLED = True
-    with system_context(reason="test:billing-renewal-catalog"):
-        product = Product(code="plan", kind="base_plan", name="Plano")
-        product.save()
-        price = Price(product=product, currency="BRL", unit_amount=5000)
-        price.save()
+    settings.SKELETON_BILLING_FREE_MONTHS = 0
+    price = package_price(make_package("plan", price=5000))
     with system_context(reason="test:billing-renewal-start", organization_id=scenario.a.pk):
         engine.start_subscription(price, now=MAR1)
         engine.settle_invoice(Invoice.objects.get(), now=MAR1)
@@ -60,25 +58,20 @@ def test_concurrent_plan_changes_allow_at_most_one_pending_upgrade(skeleton_db, 
 
     from examples.notes.models import Note
     from skeleton.billing import engine
-    from skeleton.billing.models import Invoice, Price, Product, SubscriptionItem
+    from skeleton.billing.models import Invoice, SubscriptionItem
     from skeleton.tenancy.context import system_context
+    from skeleton.testing.billing import make_package, package_price
     from skeleton.testing.service_api import build_service_scenario
 
     disposable_database_pair()
     assert connection.vendor == "postgresql"
     scenario = build_service_scenario(Note, slug="billing-upgrade-race")
     settings.SKELETON_BILLING_ENABLED = True
-    with system_context(reason="test:billing-upgrade-catalog"):
-        basic = Product(code="basic-race", kind="base_plan", name="Básico")
-        pro = Product(code="pro-race", kind="base_plan", name="Pro")
-        ent = Product(code="ent-race", kind="base_plan", name="Enterprise")
-        for product in (basic, pro, ent):
-            product.save()
-        basic_p = Price(product=basic, currency="BRL", unit_amount=10000)
-        pro_p = Price(product=pro, currency="BRL", unit_amount=20000)
-        ent_p = Price(product=ent, currency="BRL", unit_amount=30000)
-        for price in (basic_p, pro_p, ent_p):
-            price.save()
+    settings.SKELETON_BILLING_FREE_MONTHS = 0
+    basic_p, pro_p, ent_p = (
+        package_price(make_package(code, price=amount))
+        for code, amount in (("basic-race", 10000), ("pro-race", 20000), ("ent-race", 30000))
+    )
     with system_context(reason="test:billing-upgrade-start", organization_id=scenario.a.pk):
         engine.start_subscription(basic_p, now=MAR1)
         engine.settle_invoice(Invoice.objects.get(), now=MAR1)

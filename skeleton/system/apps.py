@@ -18,6 +18,11 @@ class SystemConfig(AppConfig):
 
         register_system_jobs()
         register_package_jobs()  # Scheduled package changes (#1032).
+        from skeleton.common.organization_hooks import register_organization_created
+
+        from .product_packages import apply_default_package
+
+        register_organization_created(apply_default_package)  # The default base package (#1034).
         from .limits import register_limits
 
         # Organization limits (#695): the core metrics and the resolver, with or without billing.

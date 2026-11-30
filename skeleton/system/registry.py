@@ -394,12 +394,6 @@ def register_core_specs():
             "global",
             (),
         ),
-        "sk_billing.bundleoffer": (
-            gettext_lazy("Ofertas de pacotes"),
-            gettext_lazy("O preço que vende um pacote de apps numa moeda."),
-            "global",
-            (),
-        ),
         "sk_system.componentinstallation": (
             gettext_lazy("Componentes instalados"),
             gettext_lazy("Versão e procedência global do release confirmado."),
@@ -672,13 +666,15 @@ def register_core_specs():
         ),
         "sk_billing.product": (
             gettext_lazy("Produtos de cobrança"),
-            gettext_lazy("O que a plataforma vende: plano base, app ou pacote de armazenamento."),
+            gettext_lazy("O lado de cobrança de um pacote: pacote base ou add-on, um por pacote."),
             "global",
             (),
         ),
         "sk_billing.price": (
             gettext_lazy("Preços"),
-            gettext_lazy("Preço de um produto, com moeda, ciclo, trial e franquias; os termos nunca mudam."),
+            gettext_lazy(
+                "Versões do preço mensal de um pacote por moeda, com usuário e MB adicionais; os termos nunca mudam."
+            ),
             "global",
             (),
         ),

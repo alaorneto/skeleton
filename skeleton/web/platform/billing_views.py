@@ -1,6 +1,7 @@
-"""Platform billing (/platform/billing/, #405): catalog, vouchers, provider accounts and accounts.
+"""Platform billing (/platform/billing/, #405): prices, vouchers, provider accounts and accounts.
 
-Explicit views over ``skeleton.billing.platform``. The catalog pages accept the platform
+Explicit views over ``skeleton.billing.platform``. The packages' prices are listed here and set
+on the packages page (#1035), never by a product or price form. The catalog pages accept the platform
 administrator and the limited ``billing`` role (``billing.operate``); provider secrets need a
 recent authentication and are never shown back. One organization's billing page and its
 actions (offline payment, void, access extension, courtesy) are for the administrator, and
@@ -32,8 +33,6 @@ from skeleton.web.forms import validation_messages
 from .billing_forms import (
     CourtesyForm,
     ExtendAccessForm,
-    PriceForm,
-    ProductForm,
     ProviderAccountForm,
     VoucherForm,
     day_start,
@@ -51,27 +50,10 @@ def _webhook_url(request, account):
     return f"{origin}{path}" if origin else request.build_absolute_uri(path)
 
 
-def _meters():
-    from skeleton.billing.usage import registered_usage_meters
-
-    return registered_usage_meters()
-
-
-def _metrics():
-    """Plan limits by metric (``skeleton.common.limits``): ``(code, label)``, sorted by code."""
-    from skeleton.common.limits import limit_metric, registered_limit_metrics
-
-    return [(code, limit_metric(code).label or code) for code in sorted(registered_limit_metrics())]
-
-
 def _products():
     from skeleton.billing.models import Product
 
     return list(Product.objects.order_by("kind", "code"))
-
-
-def _price_form(data=None, products=None):
-    return PriceForm(data, products=_products() if products is None else products, metrics=_metrics(), meters=_meters())
 
 
 def _voucher_value(voucher):
@@ -100,9 +82,11 @@ def _catalog_page(request, *, status=200, error=None, forms=None, open_panel="")
         "skeleton/web/platform/billing.html",
         {
             "platform_section": "billing",
-            "products": products,
+            # The packages' prices, read only: they are set on the packages page (#1035).
             "prices": list(
-                Price.objects.select_related("product").order_by("product__code", "currency", "unit_amount")
+                Price.objects.select_related("product", "product__bundle")
+                .filter(product__bundle__isnull=False)
+                .order_by("product__code", "currency", "-is_active", "-created_at")
             ),
             "vouchers": [
                 (voucher, _voucher_value(voucher)) for voucher in Voucher.objects.order_by("-created_at")[:100]
@@ -117,8 +101,6 @@ def _catalog_page(request, *, status=200, error=None, forms=None, open_panel="")
             ],
             "error": error,
             "open_panel": open_panel,
-            "product_form": forms.get("product") or ProductForm(),
-            "price_form": forms.get("price") or _price_form(products=products),
             "voucher_form": forms.get("voucher") or VoucherForm(products=products),
             "provider_form": forms.get("provider") or ProviderAccountForm(providers=all_providers()),
         },
@@ -158,63 +140,6 @@ def _save(request, form, panel, action, *, field_map=None, key=None):
             return redirect("platform:billing")
     forms = {"accounts": {key: form}} if key else {panel: form}
     return _catalog_page(request, status=400, forms=forms, open_panel=panel)
-
-
-@platform_page(capability=CAPABILITY, writes=True)
-@require_POST
-def billing_product(request):
-    def create(form):
-        data = form.cleaned_data
-        operations.create_product(
-            request.user,
-            code=data["code"],
-            kind=data["kind"],
-            name=data["name"],
-            app_label=data["app_label"],
-            is_public=data["is_public"],
-        )
-
-    return _save(request, ProductForm(request.POST), "product", create)
-
-
-@platform_page(capability=CAPABILITY, writes=True)
-@require_POST
-def billing_price(request):
-    from skeleton.billing.models import Product
-
-    form = _price_form(request.POST)
-
-    def create(form):
-        product = Product.objects.filter(pk=form.cleaned_data["product"]).first()
-        if product is None:
-            raise ValidationError({"product": gettext("Escolha um produto da lista.")})
-        operations.create_price(request.user, product, **form.terms())
-
-    return _save(request, form, "price", create, field_map=form.field_map())
-
-
-@platform_page(capability=CAPABILITY, writes=True)
-@require_POST
-def billing_price_flags(request, sysid):
-    from skeleton.billing.models import Price
-
-    price = get_object_or_404(Price.objects, pk=sysid)
-    data = request.POST
-    try:
-        with transaction.atomic():
-            operations.set_price_flags(
-                request.user,
-                price,
-                is_active=_flag(data, "is_active"),
-                is_default=_flag(data, "is_default"),
-                expected_revision=_revision(data),
-            )
-    except ValidationError as error:
-        return _catalog_page(request, status=400, error=" ".join(validation_messages(error)))
-    except ConcurrentUpdate:
-        return _catalog_page(request, status=400, error=gettext("O preço mudou desde que a página foi aberta."))
-    messages.success(request, gettext("Catálogo de cobrança atualizado."))
-    return redirect("platform:billing")
 
 
 @platform_page(capability=CAPABILITY, writes=True)
@@ -276,10 +201,10 @@ def _organization(sysid):
     return get_object_or_404(Organization.objects, pk=sysid)
 
 
-def _active_prices():
-    from skeleton.billing.models import Price
+def _base_bundles():
+    from skeleton.system.models import AppBundle
 
-    return list(Price.objects.select_related("product").filter(is_active=True).order_by("product__code"))
+    return list(AppBundle.objects.filter(kind="base", is_active=True).order_by("position", "label", "code"))
 
 
 def _organization_page(request, organization, *, status=200, error=None, extend_form=None, courtesy_form=None):
@@ -292,7 +217,7 @@ def _organization_page(request, organization, *, status=200, error=None, extend_
             "organization": organization,
             "error": error,
             "extend_form": extend_form or ExtendAccessForm(),
-            "courtesy_form": courtesy_form or CourtesyForm(prices=_active_prices()),
+            "courtesy_form": courtesy_form or CourtesyForm(bundles=_base_bundles()),
             **snapshot,
         },
         status=status,
@@ -368,8 +293,8 @@ def organization_billing_action(request, sysid, action):
             )
         messages.success(request, gettext("Cobrança da organização atualizada."))
         return redirect("platform:organization-billing", sysid=organization.pk)
-    prices = _active_prices()
-    form = ExtendAccessForm(data) if action == "extend" else CourtesyForm(data, prices=prices)
+    bundles = _base_bundles()
+    form = ExtendAccessForm(data) if action == "extend" else CourtesyForm(data, bundles=bundles)
     if form.is_valid():
         values = form.cleaned_data
         try:
@@ -379,10 +304,10 @@ def organization_billing_action(request, sysid, action):
                         request.user, organization.pk, until=day_start(values["until"]), reason=values["reason"]
                     )
                 else:
-                    price = next(price for price in prices if str(price.pk) == values["price"])
-                    operations.grant_courtesy(request.user, organization.pk, price, reason=values["reason"])
+                    bundle = next(bundle for bundle in bundles if str(bundle.pk) == values["bundle"])
+                    operations.grant_courtesy(request.user, organization.pk, bundle, reason=values["reason"])
         except ValidationError as error:
-            service_error(form, error, {"until": "until", "price": "price", "reason": "reason"})
+            service_error(form, error, {"until": "until", "bundle": "bundle", "price": "bundle", "reason": "reason"})
         else:
             messages.success(request, gettext("Cobrança da organização atualizada."))
             return redirect("platform:organization-billing", sysid=organization.pk)

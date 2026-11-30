@@ -1,8 +1,9 @@
 """Billing jobs (#396): one hourly cycle per organization.
 
-``billing.cycle`` runs in ``system_context`` of each active organization: it gives an
-organization without a subscription the default plan (an instance that turned billing on
-later), closes every period that ended (one invoice per period) and runs the dunning (#399). The periodic schedule is
+``billing.cycle`` runs in ``system_context`` of each active organization: it brings an
+organization without a subscription into billing from its packages (an instance that turned
+billing on later, ``package_policy.start_from_packages``), closes every period that ended (one
+invoice per period) and runs the dunning (#399). The periodic schedule is
 registered only with billing on, so an installation that does not sell the platform queues
 nothing.
 """
@@ -22,7 +23,12 @@ def cycle(**payload: object) -> None:
     if not engine.billing_enabled():
         return
     if engine.current_subscription() is None and engine.account() is None:
-        engine.start_default_subscription()
+        from skeleton.tenancy.context import current_context
+        from skeleton.tenancy.models import Organization
+
+        from .package_policy import start_from_packages
+
+        start_from_packages(Organization.all_objects.get(pk=current_context().organization_id))
     for _ in range(MAX_PERIODS_PER_RUN):
         before = engine.current_subscription()
         if before is None:

@@ -24,6 +24,10 @@ administrator), each function opens ``system_context(reason="platform:apps")`` f
 organization and assigns apps through ``assign_app``/``unassign_app``. Only the platform
 administrator writes packages (``save_bundle``) and assigns them.
 
+A new organization receives the default base package (``apply_default_package``, registered as
+an ``organization_created`` hook): with billing on, its policy then starts the subscription with
+the free months (#1034). The signup chooses another package inside ``skip_default_package()``.
+
 Not ``skeleton.system.packages``: that name is the stable facade of the ``.skapp`` packaging.
 ``skeleton.system.bundles`` re-exports the names used before #1032.
 """
@@ -34,6 +38,7 @@ import logging
 import re
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
@@ -610,6 +615,43 @@ def apply_due(*, now: datetime | None = None) -> int:
 
 
 # --------------------------------------------------------------------------- the platform
+
+
+_skip_default: ContextVar[bool] = ContextVar("skeleton_skip_default_package", default=False)
+
+
+@contextmanager
+def skip_default_package() -> Iterator[None]:
+    """Create organizations in the block without the default package (the signup chooses one)."""
+    token = _skip_default.set(True)
+    try:
+        yield
+    finally:
+        _skip_default.reset(token)
+
+
+def default_bundle() -> Any:
+    """The live, active default base package, or ``None``."""
+    from .models import AppBundle
+
+    return AppBundle.objects.filter(kind=BASE, is_default=True, is_active=True).first()
+
+
+def apply_default_package(organization: Any) -> Any:
+    """Give a new organization the default base package (``organization_created`` hook).
+
+    Nothing inside ``skip_default_package()``, when the organization already has a base package
+    or when there is no active default. Runs in the organization's system context, as
+    infrastructure (no actor): with billing on, the package policy starts the subscription.
+    """
+    from .models import OrganizationBundle
+
+    if _skip_default.get():
+        return None
+    bundle = default_bundle()
+    if bundle is None or OrganizationBundle.objects.filter(bundled_organization=organization).exists():
+        return None
+    return change_base(organization, bundle)
 
 
 def apply_bundle(organization: Any, bundle: Any, *, actor: Any = None, lock_apps: bool = False) -> Any:

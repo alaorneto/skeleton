@@ -179,34 +179,124 @@ def use_fake_provider(*, currencies: tuple[str, ...] = ()) -> Iterator[tuple[Fak
             base._providers[provider.code] = previous
 
 
+def make_package(
+    code: str,
+    *,
+    kind: str = "base",
+    apps: tuple[str, ...] | list[str] = (),
+    members: int | None = None,
+    storage_mb: int | None = None,
+    storage_bytes: int | None = None,
+    price: int | None = None,
+    extra_member: int | None = None,
+    extra_mb_micros: int | None = None,
+    currency: str = "BRL",
+    usage: Mapping[str, Mapping[str, Any]] | None = None,
+    is_default: bool = False,
+    signup_visible: bool = False,
+) -> Any:
+    """Create a package (#1032) and, with ``price``, its price in ``currency`` (#1034); returns the ``AppBundle``.
+
+    ``kind`` is ``"base"`` or ``"addon"``; ``storage_mb`` is in MB (1 MB = 1_048_576 bytes), or
+    ``storage_bytes`` in bytes for a test below one MB;
+    ``price`` and ``extra_member`` are minor units, ``extra_mb_micros`` millionths of the minor
+    unit per MB. Written as the platform (``save_bundle`` and ``set_package_price``), in tests only.
+    The price is ``skeleton.billing.packages.current_price(bundle, currency)``.
+    """
+    from uuid import uuid4 as request_id
+
+    from django.db import transaction
+
+    from skeleton.billing.packages import set_package_price
+    from skeleton.system.product_packages import MB, save_bundle
+    from skeleton.tenancy.context import request_context
+
+    actor = _platform_actor()
+    with transaction.atomic(), request_context(actor=actor, request_id=request_id(), source="test:billing-package"):
+        bundle = save_bundle(
+            actor=actor,
+            data={
+                "code": code,
+                "kind": kind,
+                "label": code.replace("-", " ").title(),
+                "apps": list(apps),
+                "included_members": members,
+                "included_storage_bytes": storage_bytes if storage_mb is None else storage_mb * MB,
+                "is_default": is_default,
+                "signup_visible": signup_visible,
+            },
+        )
+        if price is not None:
+            set_package_price(
+                actor=actor,
+                bundle=bundle,
+                currency=currency,
+                unit_amount=price,
+                extra_member_amount=extra_member,
+                extra_storage_mb_micros=extra_mb_micros,
+                usage=dict(usage or {}),
+            )
+    return bundle
+
+
+def package_price(bundle: Any, currency: str = "BRL") -> Any:
+    """The current price of ``bundle`` in ``currency`` (in the open context, else in a system context)."""
+    from skeleton.billing.packages import current_price
+    from skeleton.common.context import in_context
+    from skeleton.tenancy.context import system_context
+
+    if in_context():
+        return current_price(bundle, currency)
+    with system_context(reason="test:billing-package-price"):
+        return current_price(bundle, currency)
+
+
+def _platform_actor() -> Any:
+    """A platform administrator for the writes of the test helpers (created once per database)."""
+    from skeleton.accounts.models import User
+    from skeleton.tenancy.context import system_context
+
+    email = "platform-billing-helper@example.test"
+    with system_context(reason="test:billing-platform-actor"):
+        user = User.all_objects.filter(email=email).first()
+        if user is None:
+            from skeleton.accounts.services import create_identity
+
+            user = create_identity(email=email, password="Fixture-only-password-2026!")  # noqa: S106
+        if not (user.is_staff and user.is_superuser):
+            user.is_staff = user.is_superuser = True
+            user.save(update_fields={"is_staff", "is_superuser"})
+    return user
+
+
 def subscribe_with_usage(
     organization: Any,
     usage: Mapping[str, Mapping[str, Any]],
     *,
     now: datetime,
-    kind: str = "base_plan",
-    app_label: str = "",
     unit_amount: int = 1000,
     currency: str = "BRL",
 ) -> Any:
-    """Start and settle a subscription of ``organization`` to a new price with ``usage`` terms (#523).
+    """Give ``organization`` a new base package whose price has ``usage`` terms, paid (#523, #1034).
 
     For the tests of an app that records consumption: register the meter first
     (``skeleton.service_api.billing.register_usage_meter``), turn billing on
     (``SKELETON_BILLING_ENABLED``) and pin the billing clock if the test depends on the period.
-    Returns the subscription.
+    The subscription starts without free months and its first invoice is settled. Returns it.
     """
+    from django.test import override_settings
+
     from skeleton.billing import engine
-    from skeleton.billing.models import Price, Product
+    from skeleton.system.product_packages import change_base
     from skeleton.tenancy.context import system_context
 
-    with system_context(reason="test:billing-usage-plan"):
-        product = Product(code=f"plan-{uuid4().hex[:12]}", kind=kind, name="Plano de teste", app_label=app_label)
-        product.save()
-        price = Price(product=product, currency=currency, unit_amount=unit_amount, usage=dict(usage))
-        price.save()
-    with system_context(reason="test:billing-usage-subscribe", organization_id=organization.pk):
-        engine.start_subscription(price, now=now)
+    bundle = make_package(f"plan-{uuid4().hex[:12]}", price=unit_amount, currency=currency, usage=usage)
+    with (
+        override_settings(SKELETON_BILLING_FREE_MONTHS=0),
+        system_context(reason="test:billing-usage-subscribe", organization_id=organization.pk),
+    ):
+        change_base(organization, bundle, now=now)
         subscription = engine.current_subscription()
-        engine.settle_invoice(subscription.invoices.get(), now=now)
+        for invoice in subscription.invoices.filter(status="open"):
+            engine.settle_invoice(invoice, now=now)
         return engine.current_subscription()

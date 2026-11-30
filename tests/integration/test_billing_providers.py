@@ -14,7 +14,7 @@ from examples.notes.models import Note
 from skeleton.billing import engine, payments
 from skeleton.billing.providers.base import PaymentState
 from skeleton.tenancy.context import system_context
-from skeleton.testing.billing import FakeProvider, use_fake_provider
+from skeleton.testing.billing import FakeProvider, make_package, package_price, use_fake_provider
 from skeleton.testing.jobs import run_pending_jobs
 from skeleton.testing.service_api import build_service_scenario
 
@@ -24,16 +24,11 @@ MAR1 = datetime(2026, 3, 1, tzinfo=UTC)
 
 @pytest.fixture
 def billing(skeleton_db, settings):
-    from skeleton.billing.models import Price, Product
-
     settings.BILLING_ENCRYPTION_KEYS = [Fernet.generate_key().decode()]
     scenario = build_service_scenario(Note, slug="billing-providers")
     settings.SKELETON_BILLING_ENABLED = True
-    with system_context(reason="test:providers-catalog"):
-        plan = Product(code="plan", kind="base_plan", name="Plano")
-        plan.save()
-        price = Price(product=plan, currency="BRL", unit_amount=4990)
-        price.save()
+    settings.SKELETON_BILLING_FREE_MONTHS = 0
+    price = package_price(make_package("plan", price=4990))
     with use_fake_provider() as (provider, account):
         with system_context(reason="test:providers-start", organization_id=scenario.a.pk):
             engine.start_subscription(price, now=MAR1)

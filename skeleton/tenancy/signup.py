@@ -3,9 +3,11 @@
 With ``SKELETON_ORGANIZATION_SIGNUP_ENABLED``, an authenticated person with a verified email
 creates an organization at ``/organizations/new/`` and becomes its administrator. The platform's
 policy of new organizations (#703) and the default storage location (#706) apply, and the chosen
-bundle (#714) activates its apps. A paid bundle (a ``BundleOffer`` in the account's currency,
-billing on) contracts its price instead: the apps come with the payment, and the caller opens
-the checkout after the commit. Refused without creating anything: signup off, unverified email,
+bundle (#714) becomes the organization's base package instead of the default one. With billing
+on, the package's price starts the subscription (#1034): free for ``SKELETON_BILLING_FREE_MONTHS``
+months, so there is no invoice to pay at once; without free months the first invoice is open and
+the caller opens the checkout after the commit. A package without a price in the account's
+currency is refused (``no_price``). Refused without creating anything: signup off, unverified email,
 a service account, the per-person ceiling, the rate limit, a bundle not offered at the signup,
 an invalid or taken identifier, or a ``required`` rule of the policy (only the platform creates).
 """
@@ -73,18 +75,6 @@ def eligible(user: Any) -> bool:
     )
 
 
-def _offer(bundle: Any, currency: str) -> Any:
-    if not getattr(settings, "SKELETON_BILLING_ENABLED", False):
-        return None
-    from skeleton.billing.models import BundleOffer
-
-    return (
-        BundleOffer.objects.select_related("price", "price__product")
-        .filter(bundle=bundle, price__currency=currency, price__is_active=True)
-        .first()
-    )
-
-
 def signup_organization(
     *, user: Any, name: str, slug: str, bundle_code: str, accept_terms: bool = False
 ) -> SignupResult:
@@ -117,40 +107,40 @@ def signup_organization(
         User.all_objects.select_for_update().get(pk=user.pk)
         if remaining(user) <= 0:
             raise ValidationError(gettext("Você já criou o número máximo de organizações."), code="signup_ceiling")
-        organization = create_organization(owner=user, slug=slug, name=name.strip(), settings={})
+        from skeleton.system.product_packages import skip_default_package
+
+        with skip_default_package():  # The chosen package, not the default one.
+            organization = create_organization(owner=user, slug=slug, name=name.strip(), settings={})
         OrganizationSignup(signup_organization=organization, signup_user=user, bundle_code=bundle.code).save()
         invoice_id = _bundle(organization, bundle, accept_terms=accept_terms)
     return SignupResult(organization, invoice_id)
 
 
 def _bundle(organization: Any, bundle: Any, *, accept_terms: bool) -> Any:
-    """Free bundle: activate its apps. Paid bundle: contract its price and return the open invoice."""
-    from skeleton.system.bundles import apply_bundle, record_bundle
+    """The chosen package becomes the base package; with billing on, its price starts the subscription.
 
+    Returns the open invoice to pay at once (only without free months), else ``None``.
+    """
+    from skeleton.system.product_packages import change_base
+
+    billing = bool(getattr(settings, "SKELETON_BILLING_ENABLED", False))
     with system_context(reason=SIGNUP_REASON, organization_id=organization.pk):
-        currency = _currency()
-        offer = _offer(bundle, currency) if currency else None
-        if offer is None:
-            apply_bundle(organization, bundle)
-            return None
-        if not accept_terms:
+        if billing and not accept_terms and _priced(bundle):
             raise ValidationError({"accept_terms": gettext("Aceite os termos para contratar o pacote.")})
-        from skeleton.billing import engine
+        change_base(organization, bundle)
+        if not billing:
+            return None
         from skeleton.billing.models import Invoice
 
-        if offer.price.product.kind == "base_plan":
-            engine.change_plan(offer.price)
-        else:
-            engine.add_item(offer.price)
-        record_bundle(organization, bundle)
         invoice = Invoice.objects.filter(status=Invoice.Status.OPEN).order_by("-issued_at").first()
         return invoice.pk if invoice is not None else None
 
 
-def _currency() -> str:
-    if not getattr(settings, "SKELETON_BILLING_ENABLED", False):
-        return ""
+def _priced(bundle: Any) -> bool:
+    """Whether ``bundle`` costs something in the account's currency (a free package needs no terms)."""
     from skeleton.billing import engine
+    from skeleton.billing.packages import current_price
 
     account = engine.account()
-    return account.currency if account is not None else ""
+    price = current_price(bundle, account.currency if account is not None else engine.default_currency())
+    return price is not None and price.unit_amount > 0

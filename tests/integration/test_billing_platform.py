@@ -1,4 +1,4 @@
-"""Platform billing administration (#405): catalog, vouchers, provider accounts and accounts.
+"""Platform billing administration (#405, #1034): prices, vouchers, provider accounts and accounts.
 
 Runs on PostgreSQL with the runtime role, with billing on.
 """
@@ -26,6 +26,7 @@ def platform(skeleton_db, settings):
     settings.BILLING_ENCRYPTION_KEYS = [Fernet.generate_key().decode()]
     scenario = build_service_scenario(Note, slug="billing-platform")
     settings.SKELETON_BILLING_ENABLED = True
+    settings.SKELETON_BILLING_FREE_MONTHS = 0
     admin, _ = bootstrap_identity(
         email="root@billing-platform.example.test", organization="billing-root", name="Root", password=FIXTURE_PASSWORD
     )
@@ -43,54 +44,30 @@ def test_only_the_platform_reaches_the_billing_pages(platform):
     member = support.login(scenario.member, password=FIXTURE_PASSWORD)
     assert member.get(reverse("platform:billing")).status_code == 403
     assert member.get(reverse("platform:organization-billing", kwargs={"sysid": scenario.a.pk})).status_code == 403
-    refused = post(member, "platform:billing-product", {"code": "x", "kind": "base_plan", "name": "X"})
+    refused = post(
+        member, "platform:billing-voucher", {"code": "x", "kind": "percent", "percent": "5", "duration": "once"}
+    )
     assert refused.status_code == 403
 
 
-def test_catalog_products_prices_and_vouchers(platform):
-    from skeleton.billing.models import Price, Product, Voucher
+def test_catalog_lists_the_package_prices_and_creates_vouchers(platform):
+    from uuid import uuid4
 
-    _, _, client = platform
-    assert (
-        post(
-            client, "platform:billing-product", {"code": "pro", "kind": "base_plan", "name": "Pro", "is_public": "on"}
-        ).status_code
-        == 302
-    )
-    product = Product.objects.get(code="pro")
-    created = post(
-        client,
-        "platform:billing-price",
-        {
-            "product": product.pk,
-            "currency": "BRL",
-            "amount": "49.90",
-            "interval": "month",
-            "interval_count": "1",
-            "trial_days": "0",
-            "storage_overage": "block",
-            "included_storage_gb": "1",
-            "limit-members": "5",
-        },
-    )
-    assert created.status_code == 302
-    price = Price.objects.get(product=product)
-    assert (price.unit_amount, price.included_storage_bytes, price.limits) == (4990, 1024**3, {"members": 5})
-    refused = post(
-        client,
-        "platform:billing-price",
-        {"product": product.pk, "currency": "BRL", "amount": "1,999", "interval_count": "1", "trial_days": "0"},
-    )
-    assert refused.status_code == 400 and 'value="1,999"' in refused.content.decode()
-    flags = post(
-        client,
-        "platform:billing-price-flags",
-        {"is_active": "on", "is_default": "on", "revision": price.revision},
-        sysid=price.pk,
-    )
-    assert flags.status_code == 302 and Price.objects.get(pk=price.pk).is_default
-    stale = post(client, "platform:billing-price-flags", {"revision": price.revision}, sysid=price.pk)
-    assert stale.status_code == 400  # The revision moved.
+    from skeleton.billing.models import Voucher
+    from skeleton.billing.packages import set_package_price
+    from skeleton.tenancy.context import request_context
+    from skeleton.testing.billing import make_package
+
+    _, admin, client = platform
+    pro = make_package("pro", members=5, storage_mb=1024)
+    with request_context(actor=admin, request_id=uuid4(), source="test:billing-price"):
+        price = set_package_price(actor=admin, bundle=pro, currency="BRL", unit_amount=4990, extra_member_amount=1500)
+    assert (price.unit_amount, price.extra_member_amount, price.interval) == (4990, 1500, "month")
+    page = client.get(reverse("platform:billing")).content.decode()
+    assert "Pro" in page and "49,90" in page and "15,00" in page
+    # The product and price forms left /platform/billing/ (#1034); the packages page sets prices (#1035).
+    for path in ("products/", "prices/", f"prices/{price.pk}/"):
+        assert client.post(f"/platform/billing/{path}").status_code == 404
     assert (
         post(
             client,
@@ -104,7 +81,7 @@ def test_catalog_products_prices_and_vouchers(platform):
 
 def test_invalid_catalog_input_comes_back_on_its_field_never_500(platform):
     """#947 (B3, B6): a bad percent or date was a 500; a refusal lost what was typed."""
-    from skeleton.billing.models import Product, Voucher
+    from skeleton.billing.models import Voucher
 
     _, _, client = platform
     voucher = {"code": "promo", "kind": "percent", "percent": "abc", "duration": "once", "valid_until": "2026-02-31"}
@@ -128,14 +105,6 @@ def test_invalid_catalog_input_comes_back_on_its_field_never_500(platform):
         == 302
     )
     assert (Voucher.objects.get(code="DEZ").value, Voucher.objects.get(code="DEZ").currency) == (1050, "BRL")
-    product = {"code": "pro", "kind": "base_plan", "name": "Pro"}
-    assert post(client, "platform:billing-product", product).status_code == 302
-    repeated = post(client, "platform:billing-product", {**product, "name": "Outro Pro"})
-    html = repeated.content.decode()
-    assert repeated.status_code == 400 and 'value="Outro Pro"' in html and 'id="product_code_error"' in html
-    assert "code: " not in html and Product.objects.filter(code="pro").count() == 1
-    app = post(client, "platform:billing-product", {"code": "addon", "kind": "app", "name": "Addon"})
-    assert app.status_code == 400 and 'id="product_app_label_error"' in app.content.decode()
 
 
 def test_provider_secrets_are_never_shown_and_an_empty_secret_keeps_them(platform):
@@ -181,17 +150,13 @@ def test_provider_secrets_are_never_shown_and_an_empty_secret_keeps_them(platfor
 
 
 def _subscribed(scenario):
-    from skeleton.billing.models import Price, Product
+    from skeleton.testing.billing import make_package, package_price
 
-    with system_context(reason="test:platform-catalog"):
-        product = Product(code="plan", kind="base_plan", name="Plano")
-        product.save()
-        price = Price(product=product, currency="BRL", unit_amount=4990)
-        price.save()
+    bundle = make_package("plano", price=4990)
     with system_context(reason="test:platform-start", organization_id=scenario.a.pk):
-        engine.start_subscription(price, now=MAR1)
+        engine.start_subscription(package_price(bundle), now=MAR1)
         invoice = engine.current_subscription().invoices.get()
-    return price, invoice
+    return bundle, invoice
 
 
 def test_offline_payment_releases_and_actions_need_a_reason(platform):
@@ -228,7 +193,7 @@ def test_void_extend_and_courtesy(platform):
     from skeleton.billing.models import Invoice
 
     scenario, _, client = platform
-    price, invoice = _subscribed(scenario)
+    bundle, invoice = _subscribed(scenario)
     voided = post(
         client,
         "platform:organization-billing-action",
@@ -264,12 +229,15 @@ def test_void_extend_and_courtesy(platform):
     courtesy = post(
         client,
         "platform:organization-billing-action",
-        {"price": price.pk, "reason": "Parceiro"},
+        {"bundle": bundle.pk, "reason": "Parceiro"},
         sysid=scenario.b.pk,
         action="courtesy",
     )
     assert courtesy.status_code == 302
     with system_context(reason="test:platform-read-b", organization_id=scenario.b.pk):
+        from skeleton.system.product_packages import bundle_of
+
+        assert bundle_of(scenario.b.pk).pk == bundle.pk  # The courtesy gives the package, not only its price.
         subscription = engine.current_subscription()
         assert subscription.status == "active"
         renewal = engine.renew_due(now=subscription.current_period_end)
@@ -289,7 +257,9 @@ def test_the_billing_platform_role_runs_the_catalog_but_not_accounts(platform):
         PlatformRoleAssignment(user=operator, role="billing").save()
     client = support.login(operator, password=FIXTURE_PASSWORD)
     assert client.get(reverse("platform:billing")).status_code == 200
-    created = post(client, "platform:billing-product", {"code": "seats", "kind": "storage_pack", "name": "Assentos"})
+    created = post(
+        client, "platform:billing-voucher", {"code": "op10", "kind": "percent", "percent": "10", "duration": "once"}
+    )
     assert created.status_code == 302
     assert client.get(reverse("platform:organization-billing", kwargs={"sysid": scenario.a.pk})).status_code == 403
     assert client.get(reverse("platform:users")).status_code == 403

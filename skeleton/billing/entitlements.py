@@ -1,15 +1,15 @@
 """The billing entitlement policy (#396), registered in the core hooks of ``skeleton.common.entitlements``.
 
-What an organization may use comes from its current subscription:
+What an organization may use comes from its packages (#1034) and its billing standing:
 
-- **Apps:** an app with a product of kind ``app`` is paid. The organization is entitled to it
-  while an active item sells it, or while an active base plan includes it. An app without a
-  product is free and never closed by billing.
+- **Apps:** an app that is in some live package (``AppBundle.apps``, base package or add-on) is
+  paid. The organization is entitled to it while one of its packages in force brings it
+  (``product_packages.package_apps``). An app in no package is free and never closed by billing.
+  The platform offers the packages' apps to every organization and the package decides who
+  may use them; the activation stays when a package leaves, so contracting it again opens it.
 - **Access:** the account's ``access_state``, kept by the dunning job (#399).
-- **Storage:** the sum of ``included_storage_bytes × quantity`` of the active items, or the
-  overage hard cap when the base plan bills the excess (``quota.storage_quota``); ``NO_OPINION``
-  without a subscription or when no item includes storage, so the platform setting applies.
-- **Limits:** not here: the plan is one source of the core's organization limits (``quota.plan_source``, #695).
+- **Storage:** ``NO_OPINION``: the packages' allowance applies (``skeleton.files.quota``).
+- **Limits:** not here: the packages are one source of the core's organization limits (#1032).
 - **Exempt routes:** the billing pages, for who holds ``billing.manage`` (#404).
 
 With billing off (``SKELETON_BILLING_ENABLED``) every answer allows everything. The summary is
@@ -25,8 +25,7 @@ from uuid import UUID
 from skeleton.common.entitlements import NO_OPINION, AccessLevel
 from skeleton.tenancy.context import current_context, request_cache
 
-from . import engine
-from .engine import MEMO_KEY, billing_enabled, current_subscription, live_items
+from .engine import MEMO_KEY, billing_enabled
 
 
 @dataclass(frozen=True)
@@ -50,30 +49,28 @@ def _summary(organization_id: UUID) -> Summary | None:
     return summary
 
 
-def _load(organization_id: UUID) -> Summary:
-    from .engine import account
-    from .models import Product
+def paid_apps() -> frozenset[str]:
+    """Apps of every live package, base or add-on: global, no organization data."""
+    from skeleton.system.models import AppBundle
+    from skeleton.system.product_packages import bundle_apps
 
-    paid = frozenset(Product.objects.filter(kind=Product.Kind.APP).values_list("app_label", flat=True).distinct())
+    return frozenset(label for bundle in AppBundle.objects.all() for label in bundle_apps(bundle))
+
+
+def _load(organization_id: UUID) -> Summary:
+    from skeleton.system.product_packages import organization_packages, package_apps
+
+    from .engine import account
+
+    paid = paid_apps()
     if current_context().organization_id != organization_id:
         # The billing rows of another organization are not readable here: fail closed on paid apps.
         return Summary(paid, frozenset(), AccessLevel.ACTIVE, NO_OPINION)
     billing_account = account()
     access = AccessLevel(billing_account.access_state) if billing_account else AccessLevel.ACTIVE
-    subscription = current_subscription()
-    if subscription is None:
-        return Summary(paid, frozenset(), access, NO_OPINION)
-    from .quota import storage_quota
-
-    items = live_items(subscription, now=engine.clock())
-    entitled: set[str] = set()
-    for item in items:
-        if item.app_label:
-            entitled.add(item.app_label)
-        if item.price.product.kind == Product.Kind.BASE_PLAN:
-            entitled.update(item.price.included_apps)
-    # Block: the allowance (zero means the instance default); bill: the hard cap (#398).
-    return Summary(paid, frozenset(entitled), access, storage_quota(items))
+    entitled = frozenset(package_apps(organization_packages(organization_id)))
+    # The packages' allowance applies (#1032); billing's MB above it is #1037.
+    return Summary(paid, entitled, access, NO_OPINION)
 
 
 class BillingPolicy:

@@ -28,23 +28,19 @@ MAR1 = datetime(2026, 3, 1, tzinfo=UTC)
 
 @pytest.fixture
 def billing(skeleton_db, settings):
-    from skeleton.billing.models import Price, Product
+    from skeleton.testing.billing import make_package, package_price
 
     settings.BILLING_ENCRYPTION_KEYS = [Fernet.generate_key().decode()]
     settings.SKELETON_PUBLIC_URL = "https://app.example.test"
+    settings.SKELETON_BILLING_FREE_MONTHS = 0
     scenario = build_service_scenario(Note, slug="billing-surfaces")
     settings.SKELETON_BILLING_ENABLED = True
-    with system_context(reason="test:surfaces-catalog"):
-        plan = Product(code="plan", kind="base_plan", name="Plano")
-        notes = Product(code="notes", kind="app", app_label="example_notes", name="Notas")
-        plan.save()
-        notes.save()
-        prices = {
-            "plan": Price(product=plan, currency="BRL", unit_amount=4990),
-            "notes": Price(product=notes, currency="BRL", unit_amount=1000),
-        }
-        for price in prices.values():
-            price.save()
+    prices = {
+        "plan": package_price(make_package("plan", price=4990, signup_visible=True)),
+        "notes": package_price(
+            make_package("notes", kind="addon", apps=["example_notes"], price=1000, signup_visible=True)
+        ),
+    }
     with use_fake_provider() as (provider, account):
         yield scenario, prices, provider
 
@@ -206,7 +202,7 @@ def test_removing_a_subscription_item_is_confirmed(billing):
         [initial] = service.list_invoices(actor=admin).items
         engine.settle_invoice(engine.current_subscription().invoices.get(pk=initial.sysid))
         summary = service.contract(actor=admin, price_id=prices["notes"].pk)
-    item = next(item for item in summary.items if item.kind == "app")
+    item = next(item for item in summary.items if item.kind == "addon")
     client = login(scenario, scenario.admin_a)
     overview = client.get(reverse("billing-overview", kwargs={"organization_id": scenario.a.pk})).content.decode()
     url = reverse("billing-action", kwargs={"organization_id": scenario.a.pk, "action": "remove"})

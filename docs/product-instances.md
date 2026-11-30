@@ -23,7 +23,7 @@ Para cada app instalada, acesse `/platform/apps/<app>/availability/` e configure
 
 Com base `1`, o nível básico (A) oferece 3 membros e o completo (A e B) oferece 10 ([acréscimo por app](organization-limits.md#acréscimo-por-app)).
 
-## 4. Pacotes de apps e, com cobrança, preços e ofertas
+## 4. Pacotes de apps e, com cobrança, seus preços
 
 Em `/platform/bundles/`, crie um pacote para cada nível definindo suas apps, a ordem de exibição, o pacote padrão e quais opções aparecem no cadastro de clientes. Na página da organização, o seletor "Pacote base" mostra a prévia da troca — apps que entram e saem, o limite de membros e o armazenamento antes e depois — e aplica a mudança em uma única ação. Marcar "Travar as apps do pacote" impede que a organização as desative.
 
@@ -45,7 +45,7 @@ Na página da organização, a seção "Pacotes" mostra o pacote base, a troca a
 
 **Quando a mudança vale.** Sem política registrada (cobrança desligada), toda mudança vale na hora. A cobrança registra a política de pacotes (`skeleton.common.packages.register_package_policy`), que decide se a troca de pacote base ou a remoção de um add-on vale agora ou num instante futuro (o fim do período pago). Nesse caso a mudança fica agendada — `OrganizationBundle.scheduled_bundle`/`scheduled_for` ou `OrganizationAddon.ends_at` — e o job global `system.packages_due` (de hora em hora) a aplica no instante certo, numa transação por organização, sem consultar a política de novo. Escolher de novo o pacote base atual cancela a troca agendada; adicionar de novo um add-on com saída agendada desfaz a saída. A política é avisada de cada mudança na mesma transação (`after_change`, com um `PackageChange`) e diz se a cobrança decide o acesso às apps (`gates_apps`): nesse caso uma app que sai de um pacote não é desativada, porque o direito da cobrança a fecha e preserva a ativação.
 
-Com a [cobrança](billing.md) ativada, cada pacote pode receber uma oferta por moeda (`BundleOffer`, via `skeleton.billing.bundle_offers.set_bundle_offer`): um preço de plano base cujas `included_apps` cubram todas as apps do pacote, ou o preço de uma app dele. Tentar atribuir um pacote contendo uma app paga sem direito na cobrança é recusado (`app_not_entitled`), exigindo contratação pela cobrança da organização.
+**Preço ([#1034](https://github.com/alaorneto/skeleton/issues/1034)).** Com a [cobrança](billing.md#preço-dos-pacotes) ativada, cada pacote tem um produto de cobrança (`Product.bundle`) e versões de preço por moeda (`skeleton.billing.packages.set_package_price`): o pacote base tem o preço mensal e, opcionais, o preço do usuário adicional e o do MB adicional; o add-on tem só o preço mensal. Mudar o preço cria uma versão nova: organizações novas contratam a nova, as atuais continuam na delas. Atribuir pacotes com a cobrança ligada cria e encerra os itens da assinatura na mesma transação; um pacote sem preço na moeda da organização é recusado (`no_price`). As apps de qualquer pacote passam a ser pagas: a organização tem direito às apps dos seus pacotes vigentes. Toda organização nova recebe o pacote base padrão e, com a cobrança ligada, `SKELETON_BILLING_FREE_MONTHS` meses grátis (padrão `1`, uma vez por organização).
 
 ## 5. Política das organizações novas e travas
 
@@ -57,7 +57,7 @@ Para organizações já existentes, trave configurações individualmente em `/p
 
 Configure `FILES_STORAGE_ENCRYPTION_KEYS` e cadastre os buckets em `/platform/storage/`, marcando um deles como padrão. Toda organização nova nasce vinculada ao local padrão (ou ao escolhido no formulário de criação) sem visualizar qual local utiliza. A troca de local só é permitida enquanto a organização não tiver arquivos gravados ([locais de armazenamento](files.md#locais-de-armazenamento-da-plataforma)).
 
-A franquia de armazenamento e o valor por GB adicional são definidos no plano: `included_storage_bytes`, `storage_overage="bill"`, `overage_unit_bytes=1073741824` e `overage_unit_amount`. A cota definida manualmente pela plataforma continua atuando como teto soberano.
+A franquia de armazenamento é a dos pacotes (MB do pacote base mais os de cada add-on), e o preço do MB adicional fica no preço do pacote base (`extra_storage_mb_micros`, cobrado a partir de [#1037](https://github.com/alaorneto/skeleton/issues/1037)). A cota definida manualmente pela plataforma continua atuando como teto soberano.
 
 ## 7. Cadastro do cliente
 
@@ -66,7 +66,7 @@ Ative `SKELETON_ORGANIZATION_SIGNUP_ENABLED` e, se necessário, ajuste `SKELETON
 Com o cadastro ligado, qualquer pessoa autenticada com e-mail verificado pode criar sua organização em `/organizations/new/`:
 - o campo do identificador verifica em tempo real se o valor já está em uso, e o servidor revalida na submissão;
 - a pessoa escolhe um dos pacotes visíveis no cadastro e torna-se administradora da organização, já sujeita à política de organizações novas e ao local de armazenamento padrão;
-- se o pacote escolhido for pago, o sistema contrata o preço da oferta e direciona ao pagamento da primeira fatura, liberando as apps após a quitação.
+- o pacote escolhido vira o pacote base da organização (no lugar do padrão); com a cobrança ligada, o preço do pacote inicia a assinatura, gratuita nos primeiros `SKELETON_BILLING_FREE_MONTHS` meses (sem fatura no cadastro). Sem meses gratuitos, a primeira fatura fica em aberto e a pessoa vai ao pagamento. Um pacote pago exige aceitar os termos, e um pacote sem preço na moeda da conta é recusado (`no_price`).
 
 Se a política tiver alguma regra marcada como exigida na criação, o cadastro público fica indisponível (e a lista de organizações da plataforma exibe um aviso). O filtro "Criadas por cadastro" lista as organizações originadas por esse fluxo.
 

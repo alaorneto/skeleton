@@ -19,10 +19,9 @@ from skeleton.common.exceptions import ImmutableRecord
 from skeleton.common.models import OperationalRecord, OrganizationRecord, SystemRecord
 from skeleton.common.money import validate_currency
 
-_CODE = re.compile(r"[a-z][a-z0-9_-]{0,63}\Z")
+# A product code is its package code (#1034), which may start with a digit.
+_CODE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
 _APP_LABEL = re.compile(r"[a-z][a-z0-9_]*\Z")
-# A plan limit names a core metric ("members") or an app metric ("<app_label>.<name>").
-_LIMIT_KEY = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)?\Z")
 CURRENCY = Q(currency__regex=r"^[A-Z]{3}$")
 
 
@@ -32,22 +31,33 @@ class Interval(models.TextChoices):
 
 
 class Product(SystemRecord):
-    """Something the platform sells: a base plan, an app, a storage pack or a usage pack."""
+    """What the platform sells: the price side of a package (#1034), a base package or an add-on.
+
+    ``bundle`` is the package (``sk_system.AppBundle``) the product prices, one live product per
+    package, written by ``skeleton.billing.packages.ensure_product``. The kinds ``app``,
+    ``storage_pack`` and ``usage_pack`` (and products without a package) are history of the
+    catalog before #1034: their rows stay, none can be created.
+    """
 
     class Kind(models.TextChoices):
-        BASE_PLAN = "base_plan", gettext_lazy("Plano base")
+        BASE_PLAN = "base_plan", gettext_lazy("Pacote base")
+        ADDON = "addon", gettext_lazy("Add-on")
+        # History only (#1034): rows written before the packages, never created again.
         APP = "app", gettext_lazy("App")
         STORAGE_PACK = "storage_pack", gettext_lazy("Pacote de armazenamento")
         USAGE_PACK = "usage_pack", gettext_lazy("Pacote de uso")
 
     code = models.CharField(max_length=64)
     kind = models.CharField(max_length=16, choices=Kind.choices)
-    # The app this product sells (kind=app only): its subscription item grants the app.
+    # The app a historical product of kind ``app`` sold; always empty since #1034.
     app_label = models.CharField(max_length=100, blank=True, default="")
     name = models.CharField(max_length=200)
     description = models.TextField(blank=True, default="")
     is_public = models.BooleanField(default=True)
-    immutable_fields = ("code", "kind", "app_label")
+    bundle = models.ForeignKey(
+        "sk_system.AppBundle", on_delete=models.PROTECT, null=True, blank=True, related_name="billing_products"
+    )
+    immutable_fields = ("code", "kind", "app_label", "bundle_id")
 
     class Meta(SystemRecord.Meta):
         constraints = SystemRecord.Meta.constraints + [
@@ -57,8 +67,14 @@ class Product(SystemRecord):
                 name="sk_billing_product_code_live",
                 violation_error_code="unique",
             ),
+            models.UniqueConstraint(
+                fields=("bundle",),
+                condition=Q(deleted_at__isnull=True, bundle__isnull=False),
+                name="sk_billing_product_bundle_live",
+                violation_error_code="unique",
+            ),
             models.CheckConstraint(
-                condition=Q(kind__in=("base_plan", "app", "storage_pack", "usage_pack")),
+                condition=Q(kind__in=("base_plan", "addon", "app", "storage_pack", "usage_pack")),
                 name="sk_billing_product_kind",
             ),
             models.CheckConstraint(
@@ -70,60 +86,44 @@ class Product(SystemRecord):
     def clean(self):
         super().clean()
         if not _CODE.match(self.code or ""):
-            raise ValidationError({"code": gettext("Use letras minúsculas, dígitos, _ ou -, começando por letra.")})
-        if self.kind == self.Kind.APP and not _APP_LABEL.match(self.app_label or ""):
-            raise ValidationError({"app_label": gettext("Informe o label da app vendida.")})
-        if self.kind == self.Kind.APP:
-            from skeleton.system.app_registry import require_not_library
-
-            require_not_library(self.app_label)  # A library is not sold: it comes with its apps (#792).
+            raise ValidationError({"code": gettext("Use letras minúsculas, dígitos, _ ou -.")})
+        if self._state.adding and self.kind not in (self.Kind.BASE_PLAN, self.Kind.ADDON):
+            # The old kinds stay readable as history and are never created again (#1034).
+            raise ValidationError({"kind": ValidationError(gettext("Escolha pacote base ou add-on."), code="kind")})
 
     def __str__(self):
         return self.code
 
 
 class Price(SystemRecord):
-    """One price of a product. Its terms never change: a new price replaces it (grandfathering)."""
+    """One version of a product's price in a currency; its terms never change (grandfathering).
 
-    class Overage(models.TextChoices):
-        BLOCK = "block", gettext_lazy("Bloquear acima da franquia")
-        BILL = "bill", gettext_lazy("Cobrar o excedente")
+    A new version replaces the current one (``skeleton.billing.packages.set_package_price``):
+    at most one active price per product and currency. ``unit_amount`` is the monthly price
+    (``0``: a free package). Only a base package's price sells members above the allowance
+    (``extra_member_amount``, minor unit per member) and MB above it (``extra_storage_mb_micros``,
+    millionths of the minor unit per MB, 1 MB = 1_048_576 bytes); empty means it does not sell them.
+    """
 
     product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="prices")
     currency = models.CharField(max_length=3)
     unit_amount = models.PositiveBigIntegerField()
     interval = models.CharField(max_length=8, choices=Interval.choices, default=Interval.MONTH)
     interval_count = models.PositiveSmallIntegerField(default=1)
-    trial_days = models.PositiveSmallIntegerField(default=0)
-    included_storage_bytes = models.PositiveBigIntegerField(default=0)
-    # Base plans only: apps entitled without their own item.
-    included_apps = models.JSONField(default=list, blank=True)
-    # {"members": 10, "<app_label>.<metric>": N}: absent metric means unlimited.
-    limits = models.JSONField(default=dict, blank=True)
-    storage_overage = models.CharField(max_length=8, choices=Overage.choices, default=Overage.BLOCK)
-    overage_unit_bytes = models.PositiveBigIntegerField(null=True, blank=True)
-    overage_unit_amount = models.PositiveBigIntegerField(null=True, blank=True)
-    overage_hard_cap_bytes = models.PositiveBigIntegerField(null=True, blank=True)
+    extra_member_amount = models.PositiveBigIntegerField(null=True, blank=True)
+    extra_storage_mb_micros = models.PositiveBigIntegerField(null=True, blank=True)
     # {"<app_label>.<meter>": {"included": N, "overage": "block"|"bill", ...}}: see skeleton/billing/usage.py.
     usage = models.JSONField(default=dict, blank=True)
-    # The only terms the platform changes: an inactive price is not offered to new subscriptions,
-    # and the default base-plan price of a currency is what a new organization starts on (#396).
+    # The only term the platform changes: an inactive price is not offered to new subscriptions.
     is_active = models.BooleanField(default=True)
-    is_default = models.BooleanField(default=False)
     immutable_fields = (
         "product_id",
         "currency",
         "unit_amount",
         "interval",
         "interval_count",
-        "trial_days",
-        "included_storage_bytes",
-        "included_apps",
-        "limits",
-        "storage_overage",
-        "overage_unit_bytes",
-        "overage_unit_amount",
-        "overage_hard_cap_bytes",
+        "extra_member_amount",
+        "extra_storage_mb_micros",
         "usage",
     )
 
@@ -133,15 +133,10 @@ class Price(SystemRecord):
             models.CheckConstraint(condition=Q(interval__in=("month", "year")), name="sk_billing_price_interval"),
             models.CheckConstraint(condition=Q(interval_count__gte=1), name="sk_billing_price_interval_count"),
             models.UniqueConstraint(
-                fields=("currency",),
-                condition=Q(is_default=True, deleted_at__isnull=True),
-                name="sk_billing_price_default_currency",
+                fields=("product", "currency"),
+                condition=Q(is_active=True, deleted_at__isnull=True),
+                name="sk_billing_price_current",
                 violation_error_code="unique",
-            ),
-            models.CheckConstraint(
-                condition=Q(storage_overage="block")
-                | Q(storage_overage="bill", overage_unit_bytes__gte=1, overage_unit_amount__gte=1),
-                name="sk_billing_price_overage",
             ),
         ]
 
@@ -151,32 +146,16 @@ class Price(SystemRecord):
             validate_currency(self.currency)
         except ValidationError as exc:
             raise ValidationError({"currency": exc.messages}) from None
-        apps = self.included_apps
-        if not isinstance(apps, list) or not all(isinstance(app, str) and _APP_LABEL.match(app) for app in apps):
-            raise ValidationError({"included_apps": gettext("Use uma lista de labels de apps.")})
-        if len(set(apps)) != len(apps):
-            raise ValidationError({"included_apps": gettext("App repetida.")})
-        from skeleton.system.app_registry import is_library
-
-        if any(is_library(app) for app in apps):
-            message = gettext("Bibliotecas entram com as apps que dependem delas, não no plano.")
-            raise ValidationError({"included_apps": ValidationError(message, code="library")})
-        limits = self.limits
-        if not isinstance(limits, dict) or not all(
-            isinstance(key, str) and _LIMIT_KEY.match(key) and type(value) is int and value >= 0
-            for key, value in limits.items()
-        ):
-            raise ValidationError({"limits": gettext("Use métricas com limites inteiros não negativos.")})
-        if self.storage_overage == self.Overage.BILL and not (self.overage_unit_bytes and self.overage_unit_amount):
-            raise ValidationError({"storage_overage": gettext("Informe o bloco e o valor do excedente.")})
         kind = Product.all_objects.filter(pk=self.product_id).values_list("kind", flat=True).first()
+        if kind != Product.Kind.BASE_PLAN and (
+            self.extra_member_amount is not None or self.extra_storage_mb_micros is not None
+        ):
+            message = gettext("Só o pacote base tem preço adicional.")
+            raise ValidationError({"extra_member_amount": ValidationError(message, code="addon_extra")})
         if self._state.adding:  # The terms never change, so they are validated once.
             from .usage import validate_usage
 
             validate_usage(self.usage, product_kind=kind)
-        if self.is_default and self.product_id:
-            if kind != Product.Kind.BASE_PLAN:
-                raise ValidationError({"is_default": gettext("Só um preço de plano base pode ser o padrão.")})
 
     def __str__(self):
         return f"{self.product_id} {self.unit_amount} {self.currency}/{self.interval}"
@@ -914,14 +893,3 @@ class ProviderEvent(OperationalRecord):
 
     def __str__(self):
         return f"{self.provider_account_id} {self.event_id} {self.status}"
-
-
-class BundleOffer(SystemRecord):
-    """The price that sells a bundle of apps (#714), one per bundle and currency (checked by the service)."""
-
-    bundle = models.ForeignKey("sk_system.AppBundle", on_delete=models.PROTECT, related_name="offers")
-    price = models.ForeignKey(Price, on_delete=models.PROTECT, related_name="bundle_offers")
-    immutable_fields = ("bundle_id", "price_id")
-
-    def __str__(self):
-        return f"{self.bundle_id} → {self.price_id}"

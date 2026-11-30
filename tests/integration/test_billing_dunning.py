@@ -22,19 +22,17 @@ APR1 = datetime(2026, 4, 1, tzinfo=UTC)
 
 @pytest.fixture
 def billing(skeleton_db, settings, monkeypatch):
-    from skeleton.billing.models import Price, Product
+    from skeleton.testing.billing import make_package, package_price
 
+    settings.SKELETON_BILLING_FREE_MONTHS = 1
     scenario = build_service_scenario(Note, slug="billing-dunning")
     settings.SKELETON_BILLING_ENABLED = True
     clock = {"now": MAR1}
     monkeypatch.setattr(engine, "clock", lambda: clock["now"])
-    with system_context(reason="test:dunning-catalog"):
-        plan = Product(code="plan", kind="base_plan", name="Plano")
-        plan.save()
-        price = Price(product=plan, currency="BRL", unit_amount=10000, trial_days=10)
-        price.save()
+    price = package_price(make_package("plan", price=10000))
     with system_context(reason="test:dunning-start", organization_id=scenario.a.pk):
-        engine.start_subscription(price, now=MAR1)  # Trial until 11 March, first invoice then.
+        # The free month runs until 11 March, first invoice then.
+        engine.start_subscription(price, now=datetime(2026, 2, 11, tzinfo=UTC))
     return scenario, clock
 
 

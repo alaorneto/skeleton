@@ -261,12 +261,12 @@ Apps gravam lançamentos por meio de **regras** registradas, com autorização d
 
 Quando a plataforma é operada como SaaS ([cobrança](billing.md)), cada organização possui uma **conta de cobrança**:
 
-- **Produto:** o que é comercializado (plano base, app ou pacote de armazenamento).
-- **Preço:** oferta do produto em uma moeda e ciclo; seus termos são imutáveis para preservar contratos vigentes.
+- **Produto:** o lado de cobrança de um pacote (pacote base ou add-on).
+- **Preço:** versão do preço mensal de um pacote em uma moeda; seus termos são imutáveis para preservar contratos vigentes, e um novo valor é uma nova versão.
 - **Assinatura e itens:** o contrato recorrente da organização e cada preço contratado nele.
 - **Fatura e pagamento:** o valor devido no período (com número e linhas imutáveis após emissão) e cada tentativa de quitação.
 
-Com a cobrança ativa, **disponível ≠ contratado**: uma app paga só fica acessível à organização enquanto houver direito contratual válido.
+Com a cobrança ativa, **disponível ≠ contratado**: uma app que está em algum pacote só fica acessível à organização enquanto um dos seus pacotes vigentes a trouxer.
 
 ### Pacote de release, fonte e caminho de atualização
 
@@ -340,7 +340,7 @@ Uma **instância de produto** entrega um software comercializado como serviço: 
 
 - **Pacote base:** o nível da organização, com apps, usuários incluídos e MB incluídos. Cada organização tem no máximo um; trocar substitui o anterior.
 - **Add-on:** pacote que soma apps, usuários e MB ao pacote base. Uma organização pode ter vários, cada um uma vez.
-- **Franquia:** usuários e MB que os pacotes vigentes incluem, somados (pacote base mais add-ons). Um pacote base sem usuários não limita membros; sem MB, vale o padrão da instância ([pacote base e add-on](product-instances.md#4-pacotes-de-apps-e-com-cobrança-preços-e-ofertas)).
+- **Franquia:** usuários e MB que os pacotes vigentes incluem, somados (pacote base mais add-ons). Um pacote base sem usuários não limita membros; sem MB, vale o padrão da instância ([pacote base e add-on](product-instances.md#4-pacotes-de-apps-e-com-cobrança-seus-preços)).
 - **Mudança agendada:** com a cobrança ligada, a troca para um pacote base ou a saída de um add-on pode valer só no fim do período pago; o job `system.packages_due` aplica no instante marcado.
 
 A plataforma define a **política padrão das organizações novas**, **trava** configurações que não devem ser alteradas pelo cliente e escolhe o **local de armazenamento** de cada organização, enquanto o cliente pode se cadastrar e escolher seu nível. Uma **instância central** do mesmo operador pode monitorar várias instâncias remotas pela **API de gestão**, usando um token de plataforma por instância ([montar uma instância de produto](product-instances.md)).

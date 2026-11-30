@@ -182,10 +182,23 @@ def _invoice(invoice: object) -> InvoiceSummary:
     )
 
 
-def _price(price_id: UUID) -> object:
+def _offered() -> Any:
+    """Current prices of the packages offered to organizations (live, active, ``signup_visible``)."""
     from skeleton.billing.models import Price
 
-    price = Price.objects.select_related("product").filter(pk=price_id, is_active=True, product__is_public=True).first()
+    return Price.objects.select_related("product", "product__bundle").filter(
+        is_active=True,
+        product__is_public=True,
+        product__deleted_at__isnull=True,
+        product__bundle__isnull=False,
+        product__bundle__deleted_at__isnull=True,
+        product__bundle__is_active=True,
+        product__bundle__signup_visible=True,
+    )
+
+
+def _price(price_id: UUID) -> object:
+    price = _offered().filter(pk=price_id).first()
     if price is None:
         raise NotFound()
     return price
@@ -234,19 +247,16 @@ class BillingService(ServiceAPI):
         Erros: nenhum.
         Efeitos: nenhum.
         """
-        from skeleton.billing import engine
-        from skeleton.billing.quota import storage_terms
         from skeleton.files.quota import quota_for, usage_for
         from skeleton.tenancy.context import current_context
 
         organization_id = current_context().organization_id
         quota, _ = quota_for(organization_id)
-        subscription = engine.current_subscription()
-        items = engine.live_items(subscription, now=engine.clock()) if subscription is not None else []
+        # The packages' allowance blocks above it; the MB above it are billed in #1037.
         return StorageAllowance(
             quota_bytes=quota,
             used_bytes=int(usage_for(organization_id).bytes_used),
-            overage=storage_terms(items)[1],
+            overage="block",
         )
 
     @service_method(read_only=True, since="0.1.0", allow_system=True)
@@ -302,21 +312,18 @@ class BillingService(ServiceAPI):
 
     @service_method(read_only=True, since="0.1.0")
     def offers(self, *, actor: AbstractBaseUser) -> tuple[PriceOffer, ...]:
-        """Public active prices the organization can contract (its currency and cycle).
+        """Current prices of the packages offered (``signup_visible``) in the organization's currency and cycle.
 
         Autorização: capacidade ``billing.view``.
         Erros: ``NotFound`` sem a capacidade.
         Efeitos: nenhum.
         """
         from skeleton.billing import engine
-        from skeleton.billing.models import Price
 
         _view(actor)
         account = engine.account()
         currency = account.currency if account is not None else engine.default_currency()
-        prices = Price.objects.select_related("product").filter(
-            is_active=True, product__is_public=True, currency=currency
-        )
+        prices = _offered().filter(currency=currency)
         subscription = engine.current_subscription()
         if subscription is not None:
             prices = prices.filter(interval=subscription.interval, interval_count=subscription.interval_count)
@@ -331,38 +338,44 @@ class BillingService(ServiceAPI):
                 unit_amount=price.unit_amount,
                 interval=price.interval,
                 interval_count=price.interval_count,
-                trial_days=price.trial_days,
-                included_storage_bytes=price.included_storage_bytes,
+                # Kept until the billing API changes (#1040): the free months replace trial days.
+                trial_days=0,
+                included_storage_bytes=price.product.bundle.included_storage_bytes or 0,
             )
             for price in prices.order_by("product__kind", "unit_amount", "sysid")
         )
 
     @service_method(read_only=False, since="0.1.0")
     def contract(self, *, actor: AbstractBaseUser, price_id: UUID, terms_version: str = "") -> SubscriptionSummary:
-        """Contract ``price_id``: a plan starts or switches the subscription, an app or pack is added.
+        """Contract the package of ``price_id``: a base package replaces the current one, an add-on is added.
 
         Autorização: capacidade ``billing.manage``.
         Erros: ``NotFound`` (preço inexistente ou
-        não público); ``InvalidInput`` (moeda ou ciclo diferentes, app já contratada,
-        organização em modo restrito).
-        Efeitos: fatura proporcional, ativação ao pagar.
+        não oferecido); ``InvalidInput`` (moeda ou ciclo diferentes, add-on já contratado,
+        pacote sem preço na moeda); ``Conflict`` (organização em modo restrito).
+        Efeitos: a troca de pacotes, com a fatura proporcional; as apps seguem os pacotes.
         """
         from skeleton.billing import engine
         from skeleton.common.entitlements import AccessLevel, organization_access
+        from skeleton.system.product_packages import add_addon, change_base
         from skeleton.tenancy.context import current_context
+        from skeleton.tenancy.models import Organization
 
         _manage(actor)
         price = _price(price_id)
-        if organization_access(current_context().organization_id) in (  # type: ignore[arg-type]
+        organization_id = current_context().organization_id
+        if organization_access(organization_id) in (  # type: ignore[arg-type]
             AccessLevel.RESTRICTED,
             AccessLevel.SUSPENDED,
         ):
             raise Conflict("organization_restricted")
+        bundle = price.product.bundle  # type: ignore[attr-defined]
         try:
+            organization = Organization.objects.get(pk=organization_id)
             if price.product.kind == "base_plan":  # type: ignore[attr-defined]
-                engine.change_plan(price)
+                change_base(organization, bundle, now=engine.clock())
             else:
-                engine.add_item(price)
+                add_addon(organization, bundle, now=engine.clock())
         except ValidationError as error:
             raise _invalid(error) from None
         if terms_version:
@@ -380,21 +393,29 @@ class BillingService(ServiceAPI):
 
     @service_method(read_only=False, since="0.1.0")
     def remove_item(self, *, actor: AbstractBaseUser, item_id: UUID) -> SubscriptionSummary | None:
-        """End an app or storage pack at the period end (at once while unpaid).
+        """Remove an add-on: its package leaves and its item ends (at once while unpaid).
 
         Autorização: ``billing.manage``.
-        Erros: ``NotFound``; ``InvalidInput`` para o plano base.
-        Efeitos: o direito termina no fim do período.
+        Erros: ``NotFound``; ``InvalidInput`` para o pacote base.
+        Efeitos: as apps que nenhum outro pacote traz deixam de ter direito.
         """
         from skeleton.billing import engine
         from skeleton.billing.models import SubscriptionItem
+        from skeleton.system.product_packages import remove_addon
+        from skeleton.tenancy.context import current_context
+        from skeleton.tenancy.models import Organization
 
         _manage(actor)
-        item = SubscriptionItem.objects.filter(pk=item_id).first()
+        item = SubscriptionItem.objects.select_related("price__product__bundle").filter(pk=item_id).first()
         if item is None:
             raise NotFound()
+        bundle = item.price.product.bundle
         try:
-            engine.remove_item(item)
+            if bundle is not None and bundle.kind == "addon":
+                organization = Organization.objects.get(pk=current_context().organization_id)
+                remove_addon(organization, bundle, now=engine.clock())
+            else:
+                engine.remove_item(item)  # The base package (refused) or an item of the old catalog.
         except ValidationError as error:
             raise _invalid(error) from None
         subscription = engine.current_subscription()

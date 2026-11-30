@@ -70,11 +70,13 @@ def test_the_public_surface_re_exports_the_registry(meters):
                     "hard_cap": 5,
                 }
             },
-            "app",
+            "base_plan",
         ),
-        ({"acme_reminders.messages": {"overage": "bill", "unit": 1, "unit_amount": 9}}, "usage_pack"),
-        ({"acme_reminders.messages": {"overage": "bill", "unit": 1, "unit_amount": 9}}, "storage_pack"),
-        ({"acme_reminders.messages": {"included": 10, "overage": "block"}}, "usage_pack"),
+        ({"acme_reminders.messages": {"overage": "bill", "unit": 1, "unit_amount": 9}}, "addon"),
+        ({"acme_reminders.messages": {"included": 10, "overage": "block"}}, "addon"),
+        ({"acme_reminders.messages": {"included": 10, "hard_cap": 10}}, "addon"),
+        # The kinds before #1034 never bill and never carry terms other than included.
+        ({"acme_reminders.messages": {"overage": "bill", "unit": 1, "unit_amount": 9}}, "app"),
         ({"acme_reminders.messages": "1000"}, "base_plan"),
     ],
 )
@@ -85,9 +87,9 @@ def test_invalid_terms_are_refused_on_the_usage_field(meters, terms, kind):
 
 
 def test_valid_terms_and_the_registered_meters_in_the_error(meters):
-    usage.validate_usage({}, product_kind="storage_pack")
-    usage.validate_usage({"acme_reminders.messages": {"included": 1000}}, product_kind="usage_pack")
-    usage.validate_usage({"acme_reminders.messages": {"included": 0, "overage": "block"}}, product_kind="app")
+    usage.validate_usage({}, product_kind="addon")
+    usage.validate_usage({"acme_reminders.messages": {"included": 1000}}, product_kind="addon")
+    usage.validate_usage({"acme_reminders.messages": {"included": 0, "overage": "block"}}, product_kind="base_plan")
     usage.validate_usage(
         {
             "acme_reminders.messages": {
@@ -101,11 +103,11 @@ def test_valid_terms_and_the_registered_meters_in_the_error(meters):
         product_kind="base_plan",
     )
     with pytest.raises(ValidationError, match="acme_reminders.messages"):
-        usage.validate_usage({"acme_other.items": {"included": 1}}, product_kind="app")
+        usage.validate_usage({"acme_other.items": {"included": 1}}, product_kind="addon")
 
 
-def item(kind, terms, *, quantity=1, app_label=""):
-    product = SimpleNamespace(kind=kind, app_label=app_label)
+def item(kind, terms, *, quantity=1):
+    product = SimpleNamespace(kind=kind)
     return SimpleNamespace(price=SimpleNamespace(product=product, usage=terms), quantity=quantity)
 
 
@@ -113,27 +115,25 @@ BILL = {"overage": "bill", "unit": 100, "unit_amount": 900}
 M = "acme_reminders.messages"
 
 
-def test_resolution_sums_allowances_and_prefers_the_app_over_the_base_plan():
+def test_resolution_sums_the_addons_and_takes_the_policy_of_the_base_package():
     plan = item("base_plan", {M: {"included": 1000, **BILL, "unit_amount": 500, "hard_cap": 50000}})
-    app = item("app", {M: {"included": 200, **BILL, "hard_cap": 9000}}, app_label="acme_reminders")
-    pack = item("usage_pack", {M: {"included": 500}}, quantity=3)
-    terms = usage.resolve_terms(M, [plan, app, pack])
+    addon = item("addon", {M: {"included": 500}})
+    other = item("addon", {M: {"included": 200}})
+    terms = usage.resolve_terms(M, [plan, addon, other])
     assert (terms.included, terms.overage, terms.unit_amount, terms.hard_cap, terms.limit) == (
-        2700,
+        1700,
         "bill",
-        900,
-        9000,
-        9000,
+        500,
+        50000,
+        50000,
     )
-    only_plan = usage.resolve_terms(M, [plan, pack])
-    assert (only_plan.included, only_plan.unit_amount, only_plan.limit) == (2500, 500, 50000)
 
 
-def test_resolution_of_block_packs_other_apps_trials_and_unlimited():
-    pack = item("usage_pack", {M: {"included": 500}})
-    assert (usage.resolve_terms(M, [pack]).overage, usage.resolve_terms(M, [pack]).limit) == ("block", 500)
-    other_app = item("app", {M: {"included": 10, **BILL}}, app_label="acme_other")
-    assert usage.resolve_terms(M, [other_app]).overage == "block"  # Only the meter's own app bills it.
+def test_resolution_of_addons_alone_old_items_trials_and_unlimited():
+    addon = item("addon", {M: {"included": 500}})
+    assert (usage.resolve_terms(M, [addon]).overage, usage.resolve_terms(M, [addon]).limit) == ("block", 500)
+    old_app = item("app", {M: {"included": 10, **BILL}})
+    assert usage.resolve_terms(M, [old_app]).overage == "block"  # Only the base package bills (#1034).
     uncapped = item("base_plan", {M: {"included": 100, **BILL}})
     assert usage.resolve_terms(M, [uncapped]).limit is None  # Billed without a cap.
     for flags in ({"trialing": True}, {"cancel_scheduled": True}):

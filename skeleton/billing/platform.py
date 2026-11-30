@@ -1,8 +1,8 @@
-"""Platform operations of billing (#405): the catalog, vouchers, provider accounts and accounts.
+"""Platform operations of billing (#405): vouchers, provider accounts and accounts.
 
-The catalog (products, prices, vouchers, provider accounts) is global: the platform
-administrator and the limited ``billing`` platform role (capability ``billing.operate``)
-manage it. Acting on one organization's account (offline payment, voiding an invoice, an
+The catalog (the packages' prices in ``packages.py``, vouchers, provider accounts) is global:
+the platform administrator and the limited ``billing`` platform role (capability
+``billing.operate``) manage it. Acting on one organization's account (offline payment, voiding an invoice, an
 access extension, a courtesy plan) opens that organization's ``system_context`` with the
 ``platform:billing`` reason, which only the platform administrator may open. Every action on an
 account takes a reason, kept with the record it changed.
@@ -36,44 +36,6 @@ def require_reason(reason: str) -> str:
 
 
 # Catalog --------------------------------------------------------------------------------------
-
-
-def create_product(user: Any, *, code: str, kind: str, name: str, app_label: str = "", is_public: bool = True) -> Any:
-    from .models import Product
-
-    require_operator(user)
-    product = Product(code=code.strip(), kind=kind, app_label=app_label.strip(), name=name.strip(), is_public=is_public)
-    product.save()
-    return product
-
-
-def create_price(user: Any, product: Any, **terms: Any) -> Any:
-    from .models import Price
-
-    require_operator(user)
-    price = Price(product=product, **terms)
-    price.save()
-    return price
-
-
-def set_price_flags(user: Any, price: Any, *, is_active: bool, is_default: bool, expected_revision: int) -> Any:
-    from skeleton.common.exceptions import ConcurrentUpdate
-
-    from .models import Price
-
-    require_operator(user)
-    locked = Price.objects.select_for_update().get(pk=price.pk)
-    if locked.revision != expected_revision:
-        raise ConcurrentUpdate("The price changed.")
-    if is_default:
-        for other in (
-            Price.objects.select_for_update().filter(currency=locked.currency, is_default=True).exclude(pk=locked.pk)
-        ):
-            other.is_default = False
-            other.save(update_fields={"is_default"})
-    locked.is_active, locked.is_default = is_active, is_default
-    locked.save(update_fields={"is_active", "is_default"})
-    return locked
 
 
 def create_voucher(user: Any, **terms: Any) -> Any:
@@ -235,19 +197,24 @@ def extend_access(
         return account
 
 
-def grant_courtesy(user: Any, organization_id: Any, price: Any, *, reason: str, now: datetime | None = None) -> Any:
-    """A plan at no cost: the price is contracted and a private 100% voucher covers every renewal."""
+def grant_courtesy(user: Any, organization_id: Any, bundle: Any, *, reason: str, now: datetime | None = None) -> Any:
+    """A base package at no cost: it becomes the organization's, and a private 100% voucher covers every renewal.
+
+    The package's current price in the organization's currency is contracted (``no_price``
+    without one) through the package change, so the apps follow the package.
+    """
+    from skeleton.system.product_packages import change_base
+    from skeleton.tenancy.models import Organization
+
     from .models import Voucher, VoucherRedemption
 
     note = require_reason(reason)
     now = engine._now(now)
     with _in_organization(user, organization_id):
-        if engine.current_subscription() is None:
-            engine.start_subscription(price, now=now)
-        elif price.product.kind == "base_plan":
-            engine.change_plan(price, now=now)
-        else:
-            engine.add_item(price, now=now)
+        organization = Organization.all_objects.get(pk=organization_id)
+        if bundle is None or bundle.kind != "base":
+            raise ValidationError({"bundle": gettext("Escolha um pacote base.")})
+        change_base(organization, bundle, now=now)
         code = f"COURTESY-{str(organization_id)[:8].upper()}-{now.strftime('%Y%m%d%H%M%S')}"
         voucher = Voucher(
             code=code, kind=Voucher.Kind.PERCENT, value=10000, duration=Voucher.Duration.FOREVER, max_redemptions=1

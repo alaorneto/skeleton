@@ -480,9 +480,9 @@ Gerencia a [cobrança](billing.md) da organização. Apps consultam situação d
 | `usage(*, actor) -> tuple[UsageStatus, ...]` | qualquer membro, ou `system_context`; medidores das apps ativas | — |
 | `subscription(*, actor) -> SubscriptionSummary \| None` | `billing.view` | `NotFound` sem a capacidade |
 | `list_invoices(*, actor, page_size=20, cursor=None) -> Page[InvoiceSummary]` | `billing.view` | `NotFound` sem a capacidade |
-| `offers(*, actor) -> tuple[PriceOffer, ...]` | `billing.view`; preços públicos ativos na moeda e no ciclo da organização | `NotFound` sem a capacidade |
-| `contract(*, actor, price_id, terms_version="") -> SubscriptionSummary` | `billing.manage`; planos iniciam ou trocam a assinatura, apps ou pacotes entram como item | `NotFound` (preço inexistente ou não público); `InvalidInput` (ciclo incompatível, app já contratada); `Conflict("organization_restricted")` sob restrição |
-| `remove_item(*, actor, item_id)`, `cancel(*, actor, at_period_end=True)`, `resume(*, actor)` | `billing.manage` | `NotFound`; `InvalidInput` |
+| `offers(*, actor) -> tuple[PriceOffer, ...]` | `billing.view`; preços atuais dos pacotes oferecidos (`signup_visible`) na moeda e no ciclo da organização, com `kind` `base_plan` ou `addon` (`trial_days` é sempre `0` e `included_storage_bytes` vem do pacote, até [#1040](https://github.com/alaorneto/skeleton/issues/1040)) | `NotFound` sem a capacidade |
+| `contract(*, actor, price_id, terms_version="") -> SubscriptionSummary` | `billing.manage`; o pacote do preço vira o pacote base ou entra como add-on (a troca de pacotes cria o item da assinatura) | `NotFound` (preço inexistente ou não oferecido); `InvalidInput` (ciclo incompatível, add-on já contratado, `no_price`); `Conflict("organization_restricted")` sob restrição |
+| `remove_item(*, actor, item_id)`, `cancel(*, actor, at_period_end=True)`, `resume(*, actor)` | `billing.manage`; remover o item de um add-on remove o add-on da organização | `NotFound`; `InvalidInput` |
 | `redeem_voucher(*, actor, code)` | `billing.manage` | `InvalidInput` com o motivo (`invalid_voucher`, `already_redeemed`, `not_trialing`, `too_many_attempts`) |
 | `update_account(*, actor, legal_name, billing_email, tax_id, country) -> None` | `billing.manage` | `InvalidInput` |
 | `checkout(*, actor, invoice_id, return_url) -> CheckoutLink` | `billing.manage` | `NotFound` (fatura de outra organização); `InvalidInput` (fatura não aberta ou sem provedor) |
