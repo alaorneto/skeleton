@@ -90,39 +90,20 @@ def visible_widgets(user: Any) -> tuple[DashboardWidget, ...]:
     """Widgets of effective apps whose gate ``user`` passes, in a fixed number of queries.
 
     Requires the tenant context. The app states and the table permissions are read once each,
-    whatever the number of widgets; capabilities only when a widget asks for one.
+    whatever the number of widgets; capabilities only when a widget asks for one. The filter is
+    the one interface slots share (``skeleton.system.gates``).
     """
-    from .applications import application_states
+    from .gates import Gates
 
     widgets = dashboard_widgets()
     if not widgets:
         return ()
-    states = application_states()
-    candidates = [widget for widget in widgets if states.get(widget.owner_app, {}).get("effective")]
+    gates = Gates(user)
+    candidates = [widget for widget in widgets if gates.effective(widget.owner_app)]
     if not candidates:
         return ()
-    permissions: frozenset[tuple[str, str]] = frozenset()
-    capabilities: frozenset[str] = frozenset()
-    if any(widget.table_key for widget in candidates):
-        from skeleton.access.policies import table_permissions
-
-        permissions = table_permissions(user)
-    if any(widget.capability for widget in candidates):
-        from skeleton.access.capabilities import capabilities_for
-
-        capabilities = frozenset(capabilities_for(user))
-    result = []
-    for widget in candidates:
-        if widget.table_key:
-            owner = widget.table_key.split(".", 1)[0]
-            if owner in states and not states[owner]["effective"]:
-                continue
-            if (widget.table_key, widget.action) not in permissions:
-                continue
-        if widget.capability and widget.capability not in capabilities:
-            continue
-        result.append(widget)
-    return tuple(result)
+    gates.prime(candidates)
+    return tuple(widget for widget in candidates if gates.passes(widget))
 
 
 def dashboard_widget_problems() -> list[str]:

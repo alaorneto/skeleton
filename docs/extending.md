@@ -868,6 +868,56 @@ def register():
 - **Renderização segura:** `skeleton.web.widgets.render_widget(request, widget)` executa `context` no contexto de tenant da requisição (nunca em `system_context`) dentro de um savepoint e renderiza o template da app com o dicionário retornado somado a `organization_id` e `widget`, sem processadores de contexto. Qualquer exceção degrada para o quadro neutro "Este quadro não está disponível agora." (erros inesperados são registrados por `log_internal_error` com classe e pilha sanitizada, sem a mensagem; recusas da API de serviços como `NotFound`, `Forbidden` e `Unavailable` não contam como erro interno), garantindo que nenhum quadro cause erro 500 na página.
 - **Uso no painel:** o administrador adiciona o quadro ao [início interno](ui-design.md#início-da-organização) em `/o/<org>/admin/pages/home/` (bloco `widget`). No painel, ele é exibido como cartão com `label` como título apenas para quem passa na porta. Desativar a app oculta o quadro sem invalidar a página, e religá-la o restaura.
 
+## Encaixes de interface
+
+Seção provisória: o guia completo, com o desenho nas páginas, os checks, o kit de testes e o exemplo em `examples/notes`, chega com o epic [#1050](https://github.com/alaorneto/skeleton/issues/1050). A declaração e o registro já estão disponíveis desde 0.14.0 ([#1051](https://github.com/alaorneto/skeleton/issues/1051)).
+
+Um **encaixe** é um lugar reservado por uma app nas próprias telas (um destaque no cabeçalho de um registro, um aviso, um painel, uma ação, uma aba). Qualquer outra app o preenche com uma **contribuição** registrada só pelo nome do encaixe, sem importar a app dona e sem declará-la em `dependencies`: se a dona não estiver instalada ou efetiva na organização, a contribuição fica inerte. `skeleton.system.slots` é [superfície pública](service-api.md#superfícies-públicas-do-núcleo-para-apps) com `Slot`, `declare_slot`, `SlotContribution`, `contribute`, `Highlight`, `Notice` e `SlotItem`. Os nomes abaixo (`orders`, `crm`) são ilustrativos:
+
+```python
+# applications/orders/apps.py, em OrdersConfig.ready(): a app dona declara o encaixe.
+from django.utils.translation import gettext_lazy
+
+from skeleton.system.slots import Slot, declare_slot
+
+declare_slot(
+    Slot(
+        name="orders.customer_highlights",  # "<owner_app>.<slug>", slug [a-z0-9_]{1,40}
+        owner_app="orders",
+        kind="highlight",  # highlight, notice, panel, action ou tab
+        subject=("customer_id",),  # parâmetros que a tela passa, todos sysid (UUID)
+        label=gettext_lazy("Destaques do cliente"),
+    )
+)
+
+# applications/crm/apps.py, em CrmConfig.ready(): outra app contribui só pelo nome.
+from skeleton.system.slots import Highlight, SlotContribution, contribute
+
+from .service_api import LoyaltyService
+
+
+def loyalty(*, request, actor, customer_id):
+    # Autoriza pela API de serviços da própria app (default deny), como o context de um quadro.
+    since = LoyaltyService().member_since(actor=actor, customer_id=customer_id)
+    return Highlight(label=gettext_lazy("Cliente desde"), value=since.year, tone="info")
+
+
+contribute(
+    SlotContribution(
+        slot="orders.customer_highlights",
+        name="crm.loyalty",
+        owner_app="crm",
+        label=gettext_lazy("Fidelidade"),
+        context=loyalty,
+        table_key="crm.membership",  # porta opcional, como num quadro do painel
+    )
+)
+```
+
+- **Registro:** nome fora do formato ou que não começa com `owner_app` e outro objeto com um nome já registrado levantam `ImproperlyConfigured` no `ready()`; o mesmo objeto de novo é aceito. `contribute` recusa também `method` diferente de `get`/`post`, `order` não inteiro, `context` ou `visible` não chamáveis e `template` que não termina em `.html`, mas não exige o encaixe declarado.
+- **Visibilidade:** o núcleo devolve, para a pessoa do contexto e um sujeito, só as contribuições com as duas apps efetivas na organização, cuja porta (`(table_key, action)` ou `capability`) ela passa e cujo `visible(*, actor, **subject)` é verdadeiro, ordenadas por `order` e nome e cortadas em `Slot.limit`. Permissões, capacidades e estados das apps são lidos uma vez por requisição, qualquer que seja o número de encaixes na tela. A porta e `visible` apenas ocultam: o `context` autoriza pela API de serviços da própria app, no contexto de tenant da requisição (nunca em `system_context`). Uma exceção em `visible` esconde a contribuição e é registrada por `log_internal_error`, sem erro 500; uma contribuição incompatível com o tipo do encaixe (um `template` fora de `panel`, por exemplo) é ignorada com aviso.
+- **Sujeito:** só `UUID`s com exatamente os nomes de `Slot.subject`; nenhum dado pessoal circula pelo encaixe.
+
 ## Permissões e fluxo HTML
 
 Bootstrap e sincronização garantem automaticamente `TablePermission` para `organization_admin` em tabelas expostas; o papel `member` não recebe concessões automáticas. Para conceder acesso a outros usuários, acesse `/o/<org>/access/roles/`, crie um papel, atribua as ações desejadas (`read`, `create`, `update`, `delete`, `restore` e, se aplicável, `manage_access` e `audit`) em `table-permissions` e vincule pessoas via `MemberRole` ou `GroupRole` + `GroupMember`. Todas essas operações exigem administração da organização e, em produção, MFA.

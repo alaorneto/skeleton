@@ -54,6 +54,10 @@ PUBLIC_CORE_NAMES: dict[str, frozenset[str] | None] = {
     "skeleton.system.administration": frozenset({"register_admin_requirement"}),
     # Widgets of the organization dashboard (#620): registration in AppConfig.ready().
     "skeleton.system.dashboard_widgets": frozenset({"DashboardWidget", "register_dashboard_widget"}),
+    # Interface slots (#1051): declare a slot of the app, contribute to another app's slot by name.
+    "skeleton.system.slots": frozenset(
+        {"Highlight", "Notice", "Slot", "SlotContribution", "SlotItem", "contribute", "declare_slot"}
+    ),
     "skeleton.access.policies": frozenset(
         {"authorized_queryset", "require_record_action", "require_parent_action", "has_table_permission"}
     ),
