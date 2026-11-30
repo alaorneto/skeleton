@@ -433,7 +433,8 @@ def rollback(config: "Config | Mapping[str, Any]", *, root: StrPath | None = Non
             "switched_at": now(),
         }
         atomic_json(directory_root / "state.json", restored, 0o644)
-    return {**restored, "next_steps": ["docker compose up -d --force-recreate agent"]}
+    # Offline only (#1008): through the daemon the agent restarts by itself and answers no step (#1005).
+    return {**restored, "next_steps": ["restart the agent container: docker restart <agent container>"]}
 
 
 def confirm_start(config: "Config | Mapping[str, Any]", *, prefix: StrPath | None = None) -> bool:
