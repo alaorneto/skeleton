@@ -73,14 +73,14 @@ def test_runtime_accepts_require_only_on_owned_organization_custom_screens(subte
 
 
 def test_require_needs_the_core_floor_in_the_manifest(subtests):
-    assert ADMIN_REQUIREMENT_CORE_MINIMUM == "0.14.0"
-    accepted = validate_manifest(manifest("0.14.0", screen()))
+    assert ADMIN_REQUIREMENT_CORE_MINIMUM == "0.15.0"
+    accepted = validate_manifest(manifest("0.15.0", screen()))
     assert accepted["runtime"]["administration"]["screens"][0]["require"] == "acme_orders.unlocked"
     validate_manifest(manifest("0.3.0", screen(require=None)))  # Without require, old floors stay valid.
-    with subtests.test("below the floor"), pytest.raises(PackageError, match="core minimum of 0.14.0"):
+    with subtests.test("below the floor"), pytest.raises(PackageError, match="core minimum of 0.15.0"):
         validate_manifest(manifest("0.13.0", screen()))
     with subtests.test("another app"), pytest.raises(PackageError):
-        validate_manifest(manifest("0.14.0", screen(require="other_app.unlocked")))
+        validate_manifest(manifest("0.15.0", screen(require="other_app.unlocked")))
 
 
 def test_registration_is_owned_keyword_only_and_removed_with_the_app(monkeypatch):

@@ -95,10 +95,10 @@ PLATFORM_MANAGED_CONFIG_CORE_MINIMUM = "0.6.0"
 NAVIGATION_ICON_CORE_MINIMUM = "0.10.0"
 # ``require`` on organization custom screens (docs/application-admin-ui-plan.md, #1058): a condition
 # of the app that opens the screen read-only.
-ADMIN_REQUIREMENT_CORE_MINIMUM = "0.14.0"
+ADMIN_REQUIREMENT_CORE_MINIMUM = "0.15.0"
 # runtime.access_profiles and runtime.access_profile_contributions (docs/access-control.md, #1059):
 # the roles and groups an app offers, reconciled in each organization where it is effective.
-ACCESS_PROFILES_CORE_MINIMUM = "0.14.0"
+ACCESS_PROFILES_CORE_MINIMUM = "0.15.0"
 MAX_ACCESS_PROFILES = 32
 MAX_PROFILE_PERMISSIONS = 64
 # ``<app_label>.<name>``; at most 64 characters, the length of a role or group code.

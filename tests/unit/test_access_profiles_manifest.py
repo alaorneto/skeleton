@@ -21,7 +21,7 @@ CLERK = {
 SALES = {"profile": "acme_crm.sales", "table_permissions": [{"table_key": "acme_orders.order", "actions": ["read"]}]}
 
 
-def manifest(floor="0.14.0", profiles=(CLERK,), contributions=(SALES,)):
+def manifest(floor="0.15.0", profiles=(CLERK,), contributions=(SALES,)):
     value = manifest_template(
         app_id="org.test.orders", app_label="acme_orders", package_name="acme_orders", publisher="test-publisher"
     )
@@ -32,14 +32,14 @@ def manifest(floor="0.14.0", profiles=(CLERK,), contributions=(SALES,)):
 
 
 def test_profiles_and_contributions_are_accepted_from_the_floor():
-    assert ACCESS_PROFILES_CORE_MINIMUM == "0.14.0"
+    assert ACCESS_PROFILES_CORE_MINIMUM == "0.15.0"
     accepted = validate_manifest(manifest())
     assert accepted["runtime"]["access_profiles"][0]["id"] == "acme_orders.clerk"
     assert accepted["runtime"]["access_profile_contributions"][0]["profile"] == "acme_crm.sales"
     validate_manifest(manifest(profiles=(), contributions=()))  # Empty lists need no profile at all.
-    with pytest.raises(PackageError, match="core minimum of 0.14.0"):
+    with pytest.raises(PackageError, match="core minimum of 0.15.0"):
         validate_manifest(manifest(floor="0.13.0"))
-    with pytest.raises(PackageError, match="core minimum of 0.14.0"):
+    with pytest.raises(PackageError, match="core minimum of 0.15.0"):
         validate_manifest(manifest(floor="0.13.0", profiles=()))  # A contribution alone needs it too.
 
 

@@ -72,7 +72,7 @@ Todo núcleo publicado entende `manifest_version=2` e as dimensões `col_span` e
 | `url_name` | Somente `custom` de organização, resolvível no namespace da própria app |
 | `handler_id` | Somente `custom` de plataforma, callable registrado pelo código da app |
 | `organization_admin_only` | Obrigatório `true` para `custom` de organização; o nome é histórico, a tela exige `apps.manage` |
-| `require` | Opcional, somente `custom` de organização: nome `<app_label>.<nome>` de uma condição registrada pela própria app; exige piso `ADMIN_REQUIREMENT_CORE_MINIMUM` (0.14.0) ([condição da tela](#condição-da-tela-require)) |
+| `require` | Opcional, somente `custom` de organização: nome `<app_label>.<nome>` de uma condição registrada pela própria app; exige piso `ADMIN_REQUIREMENT_CORE_MINIMUM` (0.15.0) ([condição da tela](#condição-da-tela-require)) |
 | `sensitive` | Exige reautenticação recente na tela global |
 
 Handlers de plataforma recebem a `request` já protegida, sem permissão universal nem imports controlados pelo cliente. Seus módulos pertencem à app e os IDs não podem colidir. Código assinado é código confiável para execução, **não** uma sandbox: telas próprias devem respeitar o contrato de parâmetros e nunca implementar um viewer disfarçado.
@@ -92,7 +92,7 @@ from .admin import period_open  # def period_open(*, request, actor): devolve No
 register_admin_requirement("acme_orders.period_open", period_open)
 ```
 
-No manifesto, a tela declara `"require": "acme_orders.period_open"`; o build e o `package doctor` recusam o campo com piso de núcleo abaixo de `ADMIN_REQUIREMENT_CORE_MINIMUM` (0.14.0), e uma condição declarada sem registro é erro `skeleton.E013`.
+No manifesto, a tela declara `"require": "acme_orders.period_open"`; o build e o `package doctor` recusam o campo com piso de núcleo abaixo de `ADMIN_REQUIREMENT_CORE_MINIMUM` (0.15.0), e uma condição declarada sem registro é erro `skeleton.E013`.
 
 Exemplo do contrato atual:
 

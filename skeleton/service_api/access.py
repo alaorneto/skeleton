@@ -377,7 +377,7 @@ class AccessService(ServiceAPI):
         groups = AccessGroup.objects.filter(pk__in=group_ids(_user(actor))).order_by("code", "sysid")
         return tuple(GroupSummary(group.pk, group.code, group.name) for group in groups)
 
-    @service_method(read_only=True, since="0.14.0")
+    @service_method(read_only=True, since="0.15.0")
     def profile_group(self, *, actor: AbstractBaseUser, profile_id: str) -> GroupSummary | None:
         """Return the group an app's access profile keeps in this organization, or ``None`` (#1059).
 
