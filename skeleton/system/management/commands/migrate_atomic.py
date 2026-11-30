@@ -24,6 +24,9 @@ from django.db.migrations.executor import MigrationExecutor
 from skeleton.tenancy.context import CONTEXT_SETTINGS
 
 LOCK_TIMEOUT_S = 60
+# Held for the whole transaction: a new primary of a cluster never decides about a lost primary's
+# update while these migrations may still run (#1001). The same value is in deployment_agent.coordination.
+MIGRATION_LOCK_KEY = 0x736B5F6D69677261  # "sk_migra"
 
 
 def blocking_migrations(connection) -> list[str]:
@@ -68,6 +71,7 @@ class Command(MigrateCommand):
         with transaction.atomic(using=connection.alias):
             with connection.cursor() as cursor:
                 cursor.execute("SELECT set_config('lock_timeout', %s, true)", [f"{options['lock_timeout']}s"])
+                cursor.execute("SELECT pg_advisory_xact_lock(%s)", [MIGRATION_LOCK_KEY])
                 self._settings = session_settings(cursor)
             self._connection = connection
             super().handle(*args, **options)

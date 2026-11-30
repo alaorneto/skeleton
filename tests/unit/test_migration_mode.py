@@ -61,3 +61,11 @@ def test_the_summary_says_how_the_migrations_run_and_why(mode, reason, expected,
     assert (summary["migration_mode"], summary["migration_mode_reason"]) == (mode, reason)
     html = render_to_string("skeleton/web/platform/updates/plan-summary.html", {"summary": summary})
     assert expected in html and absent not in html
+
+
+def test_the_agent_and_the_command_share_the_migration_lock_key():
+    """A new primary (#1001) checks the very lock migrate_atomic holds."""
+    from deployment_agent.coordination import MIGRATION_LOCK_KEY
+    from skeleton.system.management.commands import migrate_atomic
+
+    assert migrate_atomic.MIGRATION_LOCK_KEY == MIGRATION_LOCK_KEY < 2**63
