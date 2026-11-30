@@ -92,6 +92,11 @@ def _internal_error_response(exc):
         "stale_revision": (412, "revision_conflict", gettext("O registro foi alterado por outra operação.")),
         "live_references": (409, "live_references", gettext("Existem vínculos ativos com este registro.")),
         "record_sealed": (409, "record_sealed", gettext("O registro está selado e não pode mais ser alterado.")),
+        "managed_by_app": (
+            409,
+            "managed_by_app",
+            gettext("Oferecido por um aplicativo: só os membros do grupo mudam aqui."),
+        ),
         "last_administrator": (
             409,
             "last_administrator",

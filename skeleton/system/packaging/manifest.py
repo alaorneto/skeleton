@@ -20,6 +20,8 @@ from skeleton.versioning import version_satisfies
 from . import limits
 from .errors import PackageError, _fail
 from .limits import (
+    ACCESS_PROFILE_ID,
+    ACCESS_PROFILES_CORE_MINIMUM,
     ADMIN_REQUIREMENT_CORE_MINIMUM,
     BUNDLED_KIND,
     BUNDLED_KINDS,
@@ -31,10 +33,13 @@ from .limits import (
     INSTANCE_THEME_RESERVED_DIRECTORIES,
     INSTANCE_THEME_SLUG,
     INSTANCE_THEMES_CORE_MINIMUM,
+    MAX_ACCESS_PROFILES,
     MAX_INSTANCE_THEMES,
+    MAX_PROFILE_PERMISSIONS,
     NAVIGATION_ICON_CORE_MINIMUM,
     PLATFORM_MANAGED_CONFIG_CORE_MINIMUM,
     PORTAL_CORE_MINIMUM,
+    PROFILE_ACTIONS,
     RESERVED_NAMES,
     SERVICE_API_CORE_MINIMUM,
     SERVICE_API_DOCUMENT,
@@ -176,6 +181,8 @@ def _runtime_fields(m, bundled):
             "portal_urls",
             "portal_api_urls",
             "instance_themes",
+            "access_profiles",
+            "access_profile_contributions",
         )
         if not _core_floor_at_least(m["compatibility"]["skeleton"], MANIFEST_V2_CORE_MINIMUM):
             _fail("Manifest v2 requires a core minimum of " + MANIFEST_V2_CORE_MINIMUM + ".")
@@ -311,6 +318,76 @@ def _validate_instance_themes(m, value):
         _fail("runtime.instance_themes requires a core minimum of " + INSTANCE_THEMES_CORE_MINIMUM + ".")
 
 
+def _validate_profile_permissions(value, label):
+    """The table permissions of a profile or contribution (#1059): own tables, table actions only."""
+    if not isinstance(value, list) or not 1 <= len(value) <= MAX_PROFILE_PERMISSIONS:
+        _fail(f"An access profile requires 1 to {MAX_PROFILE_PERMISSIONS} table permissions.")
+    tables = set()
+    for entry in value:
+        if isinstance(entry, dict) and set(entry) - {"table_key", "actions"}:
+            _fail("An access profile gives table permissions only, never capabilities.")
+        _object(entry, ("table_key", "actions"), ("table_key", "actions"))
+        table_key, actions = entry["table_key"], entry["actions"]
+        if not isinstance(table_key, str) or not re.fullmatch(re.escape(label) + r"\.[a-z][a-z0-9_]*", table_key):
+            _fail("An access profile gives permissions only on tables of its own application.")
+        if table_key in tables:
+            _fail("Duplicate table in an access profile.")
+        tables.add(table_key)
+        if (
+            not isinstance(actions, list)
+            or not actions
+            or len(set(actions)) != len(actions)
+            or any(action not in PROFILE_ACTIONS for action in actions)
+        ):
+            _fail("Access profile actions must be unique table actions: " + ", ".join(PROFILE_ACTIONS) + ".")
+
+
+def _validate_access_profiles(m, r, label):
+    """runtime.access_profiles and runtime.access_profile_contributions (#1059), with the core floor."""
+    profiles = r.get("access_profiles", [])
+    contributions = r.get("access_profile_contributions", [])
+    for value in (profiles, contributions):
+        if not isinstance(value, list) or len(value) > MAX_ACCESS_PROFILES:
+            _fail(f"Access profiles and contributions are lists of at most {MAX_ACCESS_PROFILES} entries.")
+    ids = set()
+    for profile in profiles:
+        if isinstance(profile, dict) and "capabilities" in profile:
+            _fail("An access profile gives table permissions only, never capabilities.")
+        _object(profile, ("id", "label", "description", "table_permissions"), ("id", "label", "table_permissions"))
+        identifier = profile["id"]
+        if (
+            not isinstance(identifier, str)
+            or not ACCESS_PROFILE_ID.fullmatch(identifier)
+            or identifier.split(".", 1)[0] != label
+        ):
+            _fail("An access profile ID is <app_label>.<name> of its own application, up to 64 characters.")
+        if identifier in ids:
+            _fail("Duplicate access profile ID.")
+        ids.add(identifier)
+        _string(profile["label"], 150)
+        if "description" in profile and (
+            not isinstance(profile["description"], str) or len(profile["description"]) > 500
+        ):
+            _fail("An access profile description is a text of up to 500 characters.")
+        _validate_profile_permissions(profile["table_permissions"], label)
+    targets = set()
+    for contribution in contributions:
+        if isinstance(contribution, dict) and "capabilities" in contribution:
+            _fail("An access profile gives table permissions only, never capabilities.")
+        _object(contribution, ("profile", "table_permissions"), ("profile", "table_permissions"))
+        target = contribution["profile"]
+        if not isinstance(target, str) or not ACCESS_PROFILE_ID.fullmatch(target) or target in ids:
+            _fail("A contribution names the access profile of another application.")
+        if target in targets:
+            _fail("Duplicate access profile contribution.")
+        targets.add(target)
+        _validate_profile_permissions(contribution["table_permissions"], label)
+    if (profiles or contributions) and not _core_floor_at_least(
+        m["compatibility"]["skeleton"], ACCESS_PROFILES_CORE_MINIMUM
+    ):
+        _fail("runtime.access_profiles requires a core minimum of " + ACCESS_PROFILES_CORE_MINIMUM + ".")
+
+
 def _validate_runtime(m, label, prefix, bundled):
     r = _object(
         m["runtime"],
@@ -334,6 +411,8 @@ def _validate_runtime(m, label, prefix, bundled):
         _validate_presentation(m, r, label, prefix)
     if "instance_themes" in r:
         _validate_instance_themes(m, r["instance_themes"])
+    if "access_profiles" in r or "access_profile_contributions" in r:
+        _validate_access_profiles(m, r, label)
 
 
 def _validate_core_identity(m):

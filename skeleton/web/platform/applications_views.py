@@ -91,8 +91,40 @@ def app_detail(request, app_label):
                 (screen for screen in manifest.administration.screens if screen.scope == "organization"),
                 key=lambda item: (item.order, item.id),
             ),
+            **_access_profiles(manifest),
         },
     )
+
+
+def _access_profiles(manifest):
+    """The access profiles the app offers and those it adds permissions to (#1059): manifest data only."""
+    from skeleton.access.profiles import declared_profiles
+
+    declared = declared_profiles()
+
+    def permissions(entries):
+        return [{"table_key": entry.table_key, "actions": ", ".join(entry.actions)} for entry in entries]
+
+    return {
+        "access_profiles": [
+            {
+                "id": profile.id,
+                "label": profile.label,
+                "description": profile.description,
+                "permissions": permissions(profile.table_permissions),
+            }
+            for profile in manifest.access_profiles
+        ],
+        "profile_contributions": [
+            {
+                "profile": contribution.profile,
+                # A profile nobody installed offers: the contribution stays inert until it is.
+                "label": declared[contribution.profile].label if contribution.profile in declared else "",
+                "permissions": permissions(contribution.table_permissions),
+            }
+            for contribution in manifest.access_profile_contributions
+        ],
+    }
 
 
 def _app_labels(labels):

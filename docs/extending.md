@@ -72,6 +72,21 @@ A seção `runtime` define campos de configuração escalares, navegação, mód
 
 **Ícones de menu.** No formato 2, cada entrada de `runtime.navigation` pode declarar seu ícone usando um de dois campos opcionais (mutuamente exclusivos): `icon` (um conceito do núcleo em `CONCEPT_ICONS` de `skeleton/common/icons.py`, como `calendar` ou `files`) ou `icon_svg` (caminho para um `.svg` próprio da app fora de `migrations/`, `templates/`, `docs/` e `wheels/`). O SVG segue o estilo de traço do núcleo: `viewBox="0 0 24 24"`, até 32 primitivas geométricas diretas (`path`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `rect`) e até 8 KiB; preenchimentos, cores, `style`, grupos, texto, referências, scripts, DOCTYPE e entidades são recusados (`skeleton/common/stroke_icons.py`). O arquivo original nunca é entregue ao navegador: o núcleo reconstrói a geometria em seu próprio `<svg>`. Pela regra **um conceito, um ícone**, um SVG igual ao do núcleo ou ao de outra app é recusado. Sem o campo, a entrada recebe o ícone `apps`. O recurso exige piso `NAVIGATION_ICON_CORE_MINIMUM` (0.10.0); o conceito e o arquivo são validados por `skeleton.E051`, e ícones inválidos nunca derrubam o processo (fazem fallback para `apps`).
 
+**Perfis de acesso no manifesto.** No formato 2, `runtime.access_profiles` declara até 32 perfis que a app oferece e `runtime.access_profile_contributions`, até 32 contribuições a perfis de outras apps; qualquer um dos dois exige piso `ACCESS_PROFILES_CORE_MINIMUM` (0.14.0):
+
+```json
+"access_profiles": [
+  {"id": "acme_orders.clerk", "label": "Atendente", "description": "Registra clientes e pedidos",
+   "table_permissions": [{"table_key": "acme_orders.order", "actions": ["read", "create", "update"]},
+                         {"table_key": "acme_orders.customer", "actions": ["read"]}]}
+],
+"access_profile_contributions": [
+  {"profile": "acme_crm.sales", "table_permissions": [{"table_key": "acme_orders.order", "actions": ["read"]}]}
+]
+```
+
+O `id` é `<app_label>.<nome>` da própria app, com até 64 caracteres e único entre as apps; `label` tem até 150 caracteres e `description`, até 500. Cada perfil ou contribuição traz de 1 a 64 entradas em `table_permissions`, uma por tabela **da própria app**, com ações únicas entre `read`, `create`, `update`, `delete`, `restore`, `manage_access` e `audit`; tabelas de outra app, capacidades e campos desconhecidos são recusados no `package build` e no `package doctor`, e `skeleton.E055` confere na carga que cada tabela é um `SecuredRecord` exposto da app. Uma contribuição nomeia o perfil de outra app e fica inerte enquanto nenhuma app instalada o oferece. Na organização, cada perfil vira um papel e um grupo geridos, reconciliados a cada ativação e desativação ([perfis de acesso das apps](access-control.md#perfis-de-acesso-das-apps)); o setup da app usa `AccessService.profile_group` para sugerir o grupo do perfil ao conceder acesso a registros.
+
 **Temas da instância embarcados.** No formato 2, `runtime.instance_themes` declara até 4 temas trazidos pela app (`{"slug": "aurora", "path": "themes/aurora"}`), com `slug` único em `[a-z][a-z0-9-]{0,31}` e `path` dentro da app (fora de `migrations/`, `templates/`, `static/`, `docs/` e `wheels/`, sem sobreposição entre temas), no formato do [pacote de tema](appearance.md#pacote-de-tema). Exige piso `INSTANCE_THEMES_CORE_MINIMUM` (0.3.0) em `compatibility.skeleton`. O `theme.json` deve declarar `id` igual a `<app_id>.theme.<slug>` e faixa `compatibility.skeleton` cobrindo a menor versão do núcleo aceita pela app. Temas inválidos são bloqueados em `package build`, reportados em `package doctor` (`instance_theme_invalid`) e convertidos em `skeleton.E047` na carga (ficando fora do catálogo sem derrubar o processo). O roteiro completo de autoria — incluindo `skeleton_startapp --with-theme <slug>` e `skeleton.testing.appearance.assert_app_themes_valid` — está em [criar e publicar um tema](themes.md#publicar-junto-de-uma-app), com exemplo em `examples/themes/caderno/`.
 
 **Rotas, guardas e templates.** As rotas da app são montadas antes dos gateways, exclusivamente sob `/o/<org>/apps/<app_label>/` e `/api/v1/o/<org>/apps/<app_label>/`, sempre recebendo contexto organizacional validado. Antes de executar qualquer view (mesmo sem `tenant_page`), o guarda do núcleo exige:

@@ -251,6 +251,8 @@ MARKERS = {
     # A package without a price in the instance currency: it cannot be contracted (#1035).
     "no_price": (_("Sem preço"), "warning"),
     "managed": (_("Gerenciado por outra app"), "neutral"),
+    # A role or group an app's access profile manages (#1059); the label names the app.
+    "offered_by_app": (_("Oferecido por um aplicativo"), "neutral"),
     "resend": (_("Reenvio"), "neutral"),
     "returning": (_("Já foi membro: aprovar reativa o vínculo"), "warning"),
     "cancel_at_period_end": (_("Cancela no fim do período"), "warning"),

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -375,6 +376,30 @@ class AccessService(ServiceAPI):
 
         groups = AccessGroup.objects.filter(pk__in=group_ids(_user(actor))).order_by("code", "sysid")
         return tuple(GroupSummary(group.pk, group.code, group.name) for group in groups)
+
+    @service_method(read_only=True, since="0.14.0")
+    def profile_group(self, *, actor: AbstractBaseUser, profile_id: str) -> GroupSummary | None:
+        """Return the group an app's access profile keeps in this organization, or ``None`` (#1059).
+
+        The group the reconciliation created for ``profile_id`` (``<app_label>.<name>``), so the
+        app's setup can offer it by default when it grants access to a record. ``None`` until the
+        profile's app is first effective here.
+        Autorização: vínculo ativo do ator, como ``OrganizationService.groups``.
+        Erros: InvalidInput para identificador de perfil inválido.
+        Efeitos: nenhum.
+        """
+        from skeleton.access.models import AccessGroup
+        from skeleton.access.policies import active_membership
+
+        if (
+            not isinstance(profile_id, str)
+            or len(profile_id) > 64
+            or not re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", profile_id)
+        ):
+            raise InvalidInput({"profile_id": [gettext("Use o identificador <app>.<perfil>.")]})
+        active_membership(_user(actor))
+        group = AccessGroup.objects.filter(profile_id=profile_id).first()
+        return GroupSummary(group.pk, group.code, group.name) if group is not None else None
 
     @service_method(read_only=False, since="0.1.0")
     def grant_member_table_access(

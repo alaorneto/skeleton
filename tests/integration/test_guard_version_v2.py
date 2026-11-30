@@ -94,7 +94,15 @@ def test_upgrade_record_guards_backwards_reinstalls_v1():
         guard_version=2,
     )
     operation.allow_migrate_model = lambda alias, model: True
-    state = SimpleNamespace(apps=SimpleNamespace(get_model=lambda app, name: Role))
+    from django.db.migrations.loader import MigrationLoader
+
+    # The model as that migration saw it: later columns (#1059) are not in the frozen 0002 specification.
+    historical = (
+        MigrationLoader(connection)
+        .project_state(("sk_access", "0002_upgrade_record_guards_v2"))
+        .apps.get_model("sk_access", "Role")
+    )
+    state = SimpleNamespace(apps=SimpleNamespace(get_model=lambda app, name: historical))
     forwards, backwards = Capture(connection), Capture(connection)
     operation.database_forwards("sk_access", forwards, state, state)
     operation.database_backwards("sk_access", backwards, state, state)
