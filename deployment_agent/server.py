@@ -182,6 +182,8 @@ class ControlHandler(QuietHandler):
             return self.server.service.sources()
         if path == "/cluster":
             return self.server.service.cluster_status()
+        if path == "/journal":
+            return self.server.service.journal()
         raise AgentError("not_found", 404)
 
     def _status_ticket(self, body: JSON) -> JSON:
@@ -246,6 +248,49 @@ class ControlHandler(QuietHandler):
 
         return release_archive_blob(self.server.service, body["release"])
 
+    def _recover(self, body: JSON) -> JSON:
+        """``recover`` with the daemon up (#1005): checked now, run in a thread like an execution."""
+        flags = ("acknowledge_new_writes", "external_restored")
+        if not {"operation_id", "action"} <= set(body) <= {"operation_id", "action", *flags}:
+            raise AgentError("invalid_recover_fields")
+        if any(not isinstance(body.get(flag, False), bool) for flag in flags):
+            raise AgentError("invalid_recover_fields")
+        return self.server.service.recover_online(
+            identifier(body["operation_id"]),
+            body["action"],
+            acknowledge_new_writes=body.get("acknowledge_new_writes", False),
+            external_restored=body.get("external_restored", False),
+        )
+
+    def _prune(self, body: JSON) -> JSON:
+        if set(body) - {"plan_days", "backup_days", "apply"}:
+            raise AgentError("unknown_fields")
+
+        def days(name: str, default: float | None) -> float | None:
+            value = body.get(name, default)
+            if value is None and default is None:
+                return None
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+                raise AgentError("invalid_prune_fields")
+            return float(value)
+
+        if not isinstance(body.get("apply", False), bool):
+            raise AgentError("invalid_prune_fields")
+        return self.server.service.prune(
+            plan_days=days("plan_days", 7) or 7, backup_days=days("backup_days", None), apply=body.get("apply", False)
+        )
+
+    def _agent_rollback(self, body: JSON) -> JSON:
+        """``agent-rollback`` with the daemon up (#1005): ``current`` back, then exit 75 to run it."""
+        if body:
+            raise AgentError("unknown_fields")
+        from .selfupdate import rollback
+
+        result = rollback(self.server.service.config)
+        result["next_steps"] = []  # The agent restarts on the previous version by itself.
+        self.restart_after_response = True
+        return result
+
     def _cluster_restart(self, body: JSON) -> JSON:
         if body:
             raise AgentError("unknown_fields")
@@ -261,6 +306,9 @@ class ControlHandler(QuietHandler):
         "/sources/set": _sources_set,
         "/sources/remove": _sources_remove,
         "/cluster/restart": _cluster_restart,
+        "/recover": _recover,
+        "/prune": _prune,
+        "/agent/rollback": _agent_rollback,
         "/cluster/release-archive": _release_archive,
     }
 

@@ -32,7 +32,8 @@ def build_parser() -> argparse.ArgumentParser:
     bootstrap.add_argument("--version", help="The core version to install (default: the newest published)")
     bootstrap.add_argument("--source", help="The catalogue source id to fetch from")
     commands.add_parser("inventory")
-    commands.add_parser("journal")
+    journal = commands.add_parser("journal")
+    journal.add_argument("--offline", action="store_true", help="Read the journal on disk (the daemon may be up)")
     status = commands.add_parser("operation")
     status.add_argument("operation_id")
     upload = commands.add_parser("upload")
@@ -55,7 +56,10 @@ def build_parser() -> argparse.ArgumentParser:
     fetch.add_argument("component_id")
     fetch.add_argument("version")
     fetch.add_argument("source_id")
-    recovery = commands.add_parser("recover", help="Offline exclusive recovery; stop the agent daemon first")
+    recovery = commands.add_parser(
+        "recover", help="Recovery through the running daemon (#1005); --offline only with the daemon stopped"
+    )
+    recovery.add_argument("--offline", action="store_true", help="Without the daemon: refused while it runs")
     recovery.add_argument("operation_id")
     recovery.add_argument("action", choices=("restore", "complete", "abort"))
     recovery.add_argument(
@@ -77,7 +81,10 @@ def build_parser() -> argparse.ArgumentParser:
     control.add_argument("services", nargs="+")
     control.add_argument("--release", default="")
     control.add_argument("--operation", default="")
-    rollback = commands.add_parser("agent-rollback", help="Offline: point the agent back at its previous version")
+    rollback = commands.add_parser(
+        "agent-rollback", help="Point the agent back at its previous version and restart it (through the daemon)"
+    )
+    rollback.add_argument("--offline", action="store_true", help="Without the daemon: refused while it runs")
     rollback.add_argument("--root", help="Agent root directory instead of agent_root")
     cluster = commands.add_parser("cluster", help="The agents of a cluster: status, handover, forget (#678)")
     cluster_actions = cluster.add_subparsers(dest="cluster_action", required=True)
@@ -90,6 +97,7 @@ def build_parser() -> argparse.ArgumentParser:
     prune = commands.add_parser(
         "prune", help="Offline: list, and with --apply remove, releases, plans, images and backups no operation needs"
     )
+    prune.add_argument("--offline", action="store_true", help="Without the daemon: refused while it runs")
     prune.add_argument("--plan-days", type=int, default=7, help="Unsubmitted previews older than N days")
     prune.add_argument("--backup-days", type=int, default=None, help="Also backups and logs older than N days")
     prune.add_argument("--apply", action="store_true", help="Remove; without it, only list")
@@ -147,6 +155,33 @@ ONLINE = {
         options.component_id, options.version, options.source_id
     ),
 }
+
+
+# The commands that run through the daemon by default (#1005); --offline keeps the old way.
+THROUGH_DAEMON = ("recover", "prune", "journal", "agent-rollback")
+RECOVERY_DONE = ("restored", "aborted", "ready", "recovery_failed")
+
+
+def through_daemon(client: Any, options: argparse.Namespace) -> JSON:
+    """``recover``, ``prune``, ``journal`` and ``agent-rollback`` with the daemon up (#1005)."""
+    if options.command == "journal":
+        return client.journal()
+    if options.command == "prune":
+        return client.prune(plan_days=options.plan_days, backup_days=options.backup_days, apply=options.apply)
+    if options.command == "agent-rollback":
+        return client.agent_rollback()
+    started = client.recover(
+        options.operation_id,
+        options.action,
+        acknowledge_new_writes=options.acknowledge_new_writes,
+        external_restored=options.external_restored,
+    )
+    stage = started.get("stage")
+    while True:  # The recovery runs in the daemon: follow it until its own final stage.
+        result = client.operation(options.operation_id)
+        if result.get("stage") != stage and result.get("stage") in RECOVERY_DONE:
+            return result
+        time.sleep(2)
 
 
 def control_services(config: Config, options: argparse.Namespace) -> JSON:
@@ -225,6 +260,14 @@ def main() -> int:
             return 0
         if options.command == "cluster":
             print(json.dumps(cluster_command(config, options), indent=2, sort_keys=True))
+            return 0
+        if options.command in THROUGH_DAEMON and not options.offline:
+            from skeleton.system.deployment_client import AgentClient
+
+            client = AgentClient(
+                config["socket_path"], config["token_file"], timeout=config.get("command_timeout", 1800)
+            )
+            print(json.dumps(through_daemon(client, options), indent=2, sort_keys=True))
             return 0
         if options.command in EXCLUSIVE:
             from .storage import hold_agent_lock

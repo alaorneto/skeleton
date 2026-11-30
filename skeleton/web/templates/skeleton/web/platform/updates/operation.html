@@ -40,6 +40,13 @@
     <form method="post">{% csrf_token %}{% include "skeleton/web/components/form-fields.html" with form=confirmation_form %}<input type="hidden" name="intent" value="retry"><button type="submit" class="btn btn-primary w-full" data-busy-label="{% translate "Enviando ao agente…" %}">{% translate "Reenviar solicitação ao agente" %}</button></form>
   </section>
   {% endif %}
+  {% if recovery_form %}
+  <section class="card" aria-labelledby="operation-recover">
+    <h2 id="operation-recover" class="mb-3">{% translate "Recuperar" %}</h2>
+    <p class="mb-4 text-sm/6 text-body">{% translate "A atualização não voltou sozinha. O agente que já está rodando faz a recuperação: escolha o caminho, e esta página acompanha o resultado. O guia de atualizações explica quando usar cada um." %}</p>
+    <form method="post" action="{% url 'platform:updates-recover' operation.sysid %}">{% csrf_token %}{% include "skeleton/web/components/form-fields.html" with form=recovery_form %}<button type="submit" class="btn btn-danger w-full" data-busy-label="{% translate "Pedindo ao agente…" %}">{% translate "Pedir a recuperação ao agente" %}</button></form>
+  </section>
+  {% endif %}
   {% if status_url %}<section class="card"><p class="text-sm/6"><a href="{{ status_url }}" target="_blank" rel="noopener noreferrer">{% translate "Abrir canal independente de acompanhamento" %}</a></p></section>{% endif %}
   {% if operation.result.release %}
   <section class="card" aria-labelledby="operation-result">

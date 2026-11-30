@@ -279,5 +279,6 @@ urlpatterns = [
     path("updates/cluster/restart/", updates.cluster_restart, name="updates-cluster-restart"),
     path("updates/operations/<uuid:operation_id>/", updates.operation, name="updates-operation"),
     path("updates/operations/<uuid:operation_id>/discard/", updates.discard, name="updates-discard"),
+    path("updates/operations/<uuid:operation_id>/recover/", updates.recover, name="updates-recover"),
     path("updates/operations/<uuid:operation_id>/status-link/", updates.status_link, name="updates-status-link"),
 ]

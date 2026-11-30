@@ -192,11 +192,11 @@ def test_prune_removes_frozen_release(agent):
     assert not preview.exists()
 
 
-def test_control_api_has_no_prune_route():
-    """prune is offline only: the control socket answers 404 for it, GET or POST (#245)."""
+def test_control_api_has_prune_only_by_post():
+    """prune through the running daemon is a POST (#1005); a GET of it stays 404 (#245)."""
     from deployment_agent.server import ControlHandler
 
-    for command in ("GET", "POST"):
+    for command in ("GET",):
         handler = ControlHandler.__new__(ControlHandler)
         handler.server = SimpleNamespace(service=SimpleNamespace(prune=lambda **kwargs: pytest.fail("reached prune")))
         handler.command, handler.path = command, "/prune"

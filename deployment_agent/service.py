@@ -35,10 +35,12 @@ from .storage import (
     atomic_bytes,
     atomic_json,
     canonical,
+    deployment_lock,
     digest,
     file_hash,
     identifier,
     load_json,
+    log_internal_error,
     now,
 )
 from .types import JSON, ActiveState, Plan, StrPath
@@ -436,6 +438,53 @@ class DeploymentService:
             acknowledge_new_writes=acknowledge_new_writes,
             external_restored=external_restored,
         )
+
+    def journal(self) -> JSON:
+        return {"operations": [self.public_operation(row) for row in self.store.operations()]}
+
+    def recover_online(
+        self, operation_id: str, action: str, *, acknowledge_new_writes: bool = False, external_restored: bool = False
+    ) -> JSON:
+        """``recover`` through the daemon (#1005): refused at once, or run in a thread.
+
+        What ``recover`` would refuse before doing anything is refused here, synchronously; the
+        recovery itself (minutes, for a restore) runs in ``self.worker`` and its outcome is in the
+        journal (``restored``, ``aborted``, ``ready`` or ``recovery_failed``).
+        """
+        if action not in ("restore", "complete", "abort"):
+            raise AgentError("invalid_recovery_action")
+        operation = self.store.get("operations", identifier(operation_id))
+        if operation["state"] not in ("failed", "interrupted"):
+            raise AgentError("operation_not_recoverable", 409)
+        record = self.store.get("plans", operation["binding"]["plan_id"])
+        if not recovery.recoverable(operation, record, self.state()):
+            raise AgentError("operation_superseded", 409)
+        if any(
+            row["id"] != operation["id"] and row["state"] in ("queued", "running", "interrupted")
+            for row in self.store.operations()
+        ):
+            raise AgentError("recovery_or_operation_pending", 409)
+        worker = getattr(self, "worker", None)
+        if worker is not None and worker.is_alive():
+            raise AgentError("deployment_busy", 409)
+        with deployment_lock(self.store.root):
+            pass  # Free now; recover takes it again in the thread.
+
+        def run() -> None:
+            try:
+                self.recover(
+                    operation["id"],
+                    action,
+                    acknowledge_new_writes=acknowledge_new_writes,
+                    external_restored=external_restored,
+                )
+            except Exception as error:  # noqa: BLE001 - recover journals recovery_failed; the class only here
+                if not isinstance(error, AgentError):
+                    log_internal_error(error)
+
+        self.worker = threading.Thread(target=run, daemon=False, name=f"recovery-{operation['id']}")
+        self.worker.start()
+        return {**self.public_operation(operation, include_plan=False), "recovery": action}
 
     def catalogue_suggestions(self, dependency: str, required: str, target: JSON, *, limit: int = 3) -> list[JSON]:
         return catalogue.catalogue_suggestions(self, dependency, required, target, limit=limit)

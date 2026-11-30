@@ -190,6 +190,25 @@ class ConfirmationForm(forms.Form):
             del self.fields["force_window"]  # Only a rolling-eligible plan in a cluster offers the choice (#682).
 
 
+class RecoveryForm(forms.Form):
+    """The recovery of a failed operation from the page (#1005)."""
+
+    revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
+    action = forms.ChoiceField(
+        label=gettext_lazy("O que fazer"),
+        choices=(
+            ("restore", gettext_lazy("Restaurar o backup e voltar à versão anterior")),
+            ("abort", gettext_lazy("Voltar à versão anterior sem restaurar (o banco não mudou)")),
+            ("complete", gettext_lazy("Concluir a atualização depois de corrigir a causa")),
+        ),
+    )
+    acknowledge_new_writes = forms.BooleanField(
+        required=False,
+        label=gettext_lazy("Sei que o que foi gravado depois da liberação do tráfego pode se perder"),
+        help_text=gettext_lazy("Só é exigido quando o tráfego já tinha voltado antes da falha."),
+    )
+
+
 class BoundedPackageUpload(FileUploadHandler):
     def __init__(self, request):
         super().__init__(request)
