@@ -28,15 +28,16 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
 
 if __package__ in (None, ""):  # Run as a plain file inside the runtime image.
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-    from deployment_agent.control import SERVICE, read_json, valid_request, write_json
+    from deployment_agent.control import HEARTBEAT_SECONDS, SERVICE, read_json, valid_request, write_json
 else:
-    from .control import SERVICE, read_json, valid_request, write_json
+    from .control import HEARTBEAT_SECONDS, SERVICE, read_json, valid_request, write_json
 
 POLL_SECONDS = 0.5
 
@@ -132,6 +133,9 @@ class Launcher:
         self.reason = ""
         self.ignored = ""
         self.terminating = False
+        self._state_lock = threading.Lock()
+        self._published: dict[str, Any] | None = None
+        self._beat_stop = threading.Event()
 
     # ------------------------------------------------------------------ state
 
@@ -149,8 +153,27 @@ class Launcher:
             value["wanted"] = self.wanted
         if reason:
             value["reason"] = reason
-        write_json(self.state_file, value)
+        with self._state_lock:
+            self._published = value
+            self._write_state()
         log(f"{self.service} {state}{' (' + reason + ')' if reason else ''}")
+
+    def _write_state(self) -> None:
+        """The last published state with a fresh ``heartbeat_at`` (wall clock); the caller holds the lock."""
+        if self._published is not None:
+            write_json(self.state_file, {**self._published, "heartbeat_at": time.time()})
+
+    def beat(self) -> None:
+        """The sign of life the agent reads (#1003): this launcher runs, even inside a long stop."""
+        with self._state_lock:
+            try:
+                self._write_state()
+            except OSError as error:
+                log(f"{self.service}: heartbeat not written: {error}")
+
+    def _beat_forever(self) -> None:
+        while not self._beat_stop.wait(HEARTBEAT_SECONDS):
+            self.beat()
 
     # ------------------------------------------------------------------ child
 
@@ -254,13 +277,18 @@ class Launcher:
 
         signal.signal(signal.SIGTERM, terminate)
         signal.signal(signal.SIGINT, terminate)
-        while not self.terminating:
-            code = self.step()
-            if code is not None:
-                return code
-            time.sleep(POLL_SECONDS)
-        self.stop()
-        return 0
+        # A thread of its own: a stop that waits --grace seconds for the child never silences it.
+        threading.Thread(target=self._beat_forever, name="launcher-heartbeat", daemon=True).start()
+        try:
+            while not self.terminating:
+                code = self.step()
+                if code is not None:
+                    return code
+                time.sleep(POLL_SECONDS)
+            self.stop()
+            return 0
+        finally:
+            self._beat_stop.set()
 
 
 def build_parser() -> argparse.ArgumentParser:

@@ -132,3 +132,27 @@ def test_the_images_create_the_volume_mount_points_for_the_service_user():
     assert "/agent/code" in agent.split("mkdir -p ", 1)[1].split("\n", 1)[0]
     assert "chmod 755 /agent/code" in agent
     assert 'CMD ["python", "-m", "deployment_agent.entry"]' in agent
+
+
+def _seconds(value):
+    number, unit = re.fullmatch(r"(\d+)([sm])", value).groups()
+    return int(number) * (60 if unit == "m" else 1)
+
+
+@pytest.mark.parametrize("name", FILES)
+def test_no_service_waits_for_the_web_and_each_stop_outlasts_its_launchers_grace(name):
+    """#1003: the web stays stopped during a maintenance; a stop never cuts the launcher's grace."""
+    _, services = compose_blocks(name)
+    for service in ("worker", "scheduler"):
+        assert "web: {condition: service_healthy}" not in services[service], service
+        assert "agent: {condition: service_started}" in services[service], service
+    for service in APPLICATION:
+        grace = float(re.search(r'"--grace", "(\d+)"', services[service]).group(1))
+        period = re.search(r"stop_grace_period: (\w+)", services[service])
+        assert period is not None and _seconds(period.group(1)) > grace, service
+
+
+@pytest.mark.parametrize("name", FILES)
+def test_the_agent_is_healthy_only_when_its_socket_accepts_a_connection(name):
+    _, services = compose_blocks(name)
+    assert "s.connect('/control/agent.sock')" in services["agent"] and "S_ISSOCK" not in services["agent"]

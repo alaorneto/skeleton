@@ -128,7 +128,7 @@ services:
       postgres: {condition: service_healthy}
     healthcheck:
       # Healthy once the first installation is done and the control socket is served.
-      test: ["CMD", "python", "-c", "import os, stat, sys; sys.exit(not stat.S_ISSOCK(os.stat('/control/agent.sock').st_mode))"]
+      test: ["CMD", "python", "-c", "import socket; s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect('/control/agent.sock')"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -141,6 +141,7 @@ services:
     expose: ["8000"]
     # Waits for the agent's first release, then runs it; the agent stops and restarts it through
     # the control files around each update. Unconfigured instance: setup mode, token in the log.
+    stop_grace_period: 45s  # Above the launcher's --grace 30 (#1003).
     command: ["python", "-m", "deployment_agent.launcher", "--service", "web", "--control", "/control/services", "--state", "/control-state", "--releases-root", "/releases", "--active", "/releases/current", "--grace", "30", "--", "{venv}/bin/gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--timeout", "120", "--no-control-socket"]
     environment:
       <<: *app-environment
@@ -174,12 +175,15 @@ services:
     <<: *hardened
     build: .
     restart: unless-stopped
-    stop_grace_period: 5m
+    stop_grace_period: 330s  # Above the launcher's --grace 300 (#1003).
     command: ["python", "-m", "deployment_agent.launcher", "--service", "worker", "--control", "/control/services", "--state", "/control-state", "--releases-root", "/releases", "--active", "/releases/current", "--grace", "300", "--", "{python}", "manage.py", "run_worker", "--queues", "default"]
     environment: *app-environment
     volumes: *app-volumes
     depends_on:
-      web: {condition: service_healthy}
+      # Never the web's health (#1003): the web stays stopped during a maintenance.
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      agent: {condition: service_started}
     healthcheck:
       # With the paths the launcher gives the release (deployment_agent.launcher.release_environment).
       test: ["CMD", "sh", "-c", "cd /releases/current && SKELETON_PROJECT_ROOT=$$PWD SKELETON_DEPLOYMENT_INVENTORY=$$PWD/inventory.json PYTHONPATH=$$PWD exec .venv/bin/python manage.py check_jobs --max-lag 900"]
@@ -192,11 +196,14 @@ services:
     <<: *hardened
     build: .
     restart: unless-stopped
+    stop_grace_period: 45s  # Above the launcher's --grace 30 (#1003).
     command: ["python", "-m", "deployment_agent.launcher", "--service", "scheduler", "--control", "/control/services", "--state", "/control-state", "--releases-root", "/releases", "--active", "/releases/current", "--grace", "30", "--", "{python}", "manage.py", "run_scheduler", "--interval", "30"]
     environment: *app-environment
     volumes: *app-volumes
     depends_on:
-      web: {condition: service_healthy}
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      agent: {condition: service_started}  # Never the web's health (#1003).
 
 volumes:
   postgres_data:
