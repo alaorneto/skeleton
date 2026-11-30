@@ -2,6 +2,29 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.15.0](https://github.com/alaorneto/skeleton/compare/v0.14.0...v0.15.0) — 2026-11-30
+
+### Funcionalidades
+
+- Mostrar as telas de configuração das apps nas áreas de configuração da organização e da plataforma ([#1058](https://github.com/alaorneto/skeleton/issues/1058)) — PR [#1060](https://github.com/alaorneto/skeleton/pull/1060)
+- Declarar perfis de acesso nas apps e reconciliá-los na ativação ([#1059](https://github.com/alaorneto/skeleton/issues/1059)) — PR [#1060](https://github.com/alaorneto/skeleton/pull/1060)
+- Declarar encaixes de interface e registrar contribuições de outras apps ([#1051](https://github.com/alaorneto/skeleton/issues/1051)) — PR [#1061](https://github.com/alaorneto/skeleton/pull/1061)
+- Desenhar encaixes nas páginas com isolamento de falhas ([#1052](https://github.com/alaorneto/skeleton/issues/1052)) — PR [#1061](https://github.com/alaorneto/skeleton/pull/1061)
+- Checar encaixes e contribuições e listar os dois ([#1053](https://github.com/alaorneto/skeleton/issues/1053)) — PR [#1061](https://github.com/alaorneto/skeleton/pull/1061)
+
+### Correções
+
+- Exemplo de notas quebra no núcleo anterior aos encaixes de interface ([#1063](https://github.com/alaorneto/skeleton/issues/1063)) — PR [#1064](https://github.com/alaorneto/skeleton/pull/1064)
+
+### Documentação
+
+- Guia de encaixes de interface e exemplo em examples/notes ([#1056](https://github.com/alaorneto/skeleton/issues/1056)) — PR [#1061](https://github.com/alaorneto/skeleton/pull/1061)
+
+### Manutenção
+
+- Kit de testes de contribuição em encaixes ([#1054](https://github.com/alaorneto/skeleton/issues/1054)) — PR [#1061](https://github.com/alaorneto/skeleton/pull/1061)
+- Apoiar os quadros do painel inicial nos encaixes ([#1055](https://github.com/alaorneto/skeleton/issues/1055)) — PR [#1061](https://github.com/alaorneto/skeleton/pull/1061)
+
 ## [0.14.0](https://github.com/alaorneto/skeleton/compare/v0.13.0...v0.14.0) — 2026-11-30
 
 ### ⚠ Mudanças incompatíveis
