@@ -39,6 +39,7 @@ from .storage import (
     file_hash,
     identifier,
     load_json,
+    log_internal_error,
     now,
 )
 from .types import JSON, ActiveState, Plan, StrPath
@@ -390,6 +391,27 @@ class DeploymentService:
             event["log"] = log  # Only the file name under logs/<operation>/ (#244), never its content.
         operation["events"].append(event)
         self.store.put("operations", operation["id"], operation)
+        self.publish_status(operation)
+
+    def publish_status(self, operation: JSON) -> None:
+        """What the maintenance page of the web container shows (#1006): never an error code or a path.
+
+        ``<service_control.control_root>/status.json``, which the application containers mount
+        read-only; a failure to write it never fails the operation.
+        """
+        control = self.config.get("service_control")
+        if not isinstance(control, dict) or not control.get("control_root"):
+            return
+        value = {
+            "stage": operation["stage"],
+            "state": operation["state"],
+            "rollback": operation.get("rollback"),
+            "updated_at": operation["updated_at"],
+        }
+        try:
+            atomic_json(Path(control["control_root"]) / "status.json", value, 0o644)
+        except OSError as error:
+            log_internal_error(error)
 
     def maintain(self, operation: JSON) -> None:
         atomic_json(
