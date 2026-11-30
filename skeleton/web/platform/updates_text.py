@@ -8,6 +8,23 @@ from django.utils.translation import gettext, gettext_lazy
 
 # Operator-facing text of the agent update codes (#497); any other code is shown as is.
 ERROR_TEXT = {
+    # The checks before any maintenance (#1007): what would fail the backup or the restore.
+    "backup_client_older_than_server": gettext_lazy(
+        "O pg_dump do agente é mais antigo que o servidor PostgreSQL: o backup ou o restore falhariam. "
+        "Use uma imagem do agente com cliente igual ou mais novo que o servidor."
+    ),
+    "insufficient_backup_space": gettext_lazy(
+        "Não há espaço livre no armazenamento do agente para o backup desta atualização. Libere espaço ou aumente o volume."
+    ),
+    "restore_lock_capacity": gettext_lazy(
+        "O banco não tem travas suficientes para restaurar o backup numa transação só: aumente max_locks_per_transaction."
+    ),
+    "backup_rehearsal_failed": gettext_lazy(
+        "O teste de backup do schema com a credencial do agente falhou (conexão, privilégios ou versões). Veja o log da operação."
+    ),
+    "database_check_failed": gettext_lazy(
+        "O agente não conseguiu conferir o banco antes da atualização. Veja o log da operação."
+    ),
     # The agent did not answer on its control socket (#776): say what it means, not the code.
     "agent_unavailable": gettext_lazy(
         "O agente de deployment não respondeu. Confira se o serviço do agente está no ar e tente de novo."

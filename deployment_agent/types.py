@@ -56,6 +56,7 @@ class Plan(TypedDict, total=False):
     rollout_reason: str | None
     migration_mode: str  # "atomic", "one_by_one" or "none" (#1000)
     migration_mode_reason: str | None
+    preflight: JSON  # database_checks (#1007)
     digest: str
 
 

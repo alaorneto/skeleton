@@ -252,6 +252,8 @@ def prepare(service: "DeploymentService", plan_id: str) -> Plan | None:
             plan["presentation_changes"] = presentation_diff(inventory, target)
             plan["rollout_mode"], plan["rollout_reason"] = rollout_eligibility(plan, inventory, target)
             plan["migration_mode"], plan["migration_mode_reason"] = migration_mode(graph, target)
+            # What would fail the backup or the restore, before any maintenance (#1007).
+            plan["preflight"] = service.backend.database_checks(source)
             plan["dropped_dependencies"] = dropped_dependencies(source, release)
             plan["resources"] = [
                 {
