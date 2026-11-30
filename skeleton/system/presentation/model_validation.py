@@ -246,7 +246,7 @@ def _validate_screens(manifest, routes):
     from django.core.exceptions import ValidationError
     from django.urls import NoReverseMatch, reverse
 
-    from . import get_admin_handler  # The package registry: tests and apps patch it there.
+    from . import get_admin_handler, get_admin_requirement  # The package registry: tests patch it there.
 
     for screen in manifest.administration.screens:
         if screen.handler_id:
@@ -254,6 +254,14 @@ def _validate_screens(manifest, routes):
                 get_admin_handler(manifest.app_label, screen.handler_id)
             except KeyError as exc:
                 raise ValidationError(f"{screen.id}: administrative handler is not registered.") from exc
+        if screen.require:
+            try:
+                get_admin_requirement(screen.require)
+            except KeyError as exc:
+                raise ValidationError(
+                    f"{screen.id}: screen requirement {screen.require} is not registered "
+                    "(register_admin_requirement in AppConfig.ready())."
+                ) from exc
         if screen.url_name:
             try:
                 if routes is None:

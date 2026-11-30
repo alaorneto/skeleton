@@ -29,6 +29,10 @@ class ImmutableRecord(RecordError):
     pass
 
 
+class ManagedRecord(RecordError):
+    """A role or group an app offers (#1059) changes only by its reconciliation; surfaces answer 409."""
+
+
 class RecordSealed(RecordError):
     """A sealed record (or a child of one) cannot change its frozen columns (#526); surfaces answer 409."""
 

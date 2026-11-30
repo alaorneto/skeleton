@@ -6,6 +6,7 @@ from skeleton.common.markdown import FEATURES as MARKDOWN_FEATURES
 
 from .specs import (
     _IDENTIFIER,
+    _REQUIREMENT,
     FIELD_DIMENSIONS_CORE_MINIMUM,
     MANIFEST_V2_CORE_MINIMUM,
     MARKDOWN_WIDGET_CORE_MINIMUM,
@@ -37,6 +38,7 @@ SCREEN_FIELDS = (
     "handler_id",
     "organization_admin_only",
     "sensitive",
+    "require",
 )
 
 
@@ -100,8 +102,19 @@ def _validate_tenant_screen(c, screen):
             c.fail("Custom tenant URL must use the application namespace.")
         if not screen.get("organization_admin_only", False):
             c.fail("Tenant custom parameter screens require organization-admin restriction.")
-    elif screen.get("url_name") is not None:
-        c.fail("Only custom tenant screens may declare a URL.")
+        requirement = screen.get("require")
+        if requirement is not None and (
+            not isinstance(requirement, str)
+            or len(requirement) > MAX_LABEL_LENGTH
+            or not _REQUIREMENT.fullmatch(requirement)
+            or requirement.split(".", 1)[0] != c.app_label
+        ):
+            c.fail("A screen requirement must name a condition of the application (<app_label>.<name>).")
+    else:
+        if screen.get("url_name") is not None:
+            c.fail("Only custom tenant screens may declare a URL.")
+        if screen.get("require") is not None:
+            c.fail("Only custom tenant screens may declare a requirement.")
 
 
 def _validate_screen(c, screen, section_ids):
@@ -123,6 +136,7 @@ def _validate_screen(c, screen, section_ids):
             or not screen.get("handler_id")
             or screen.get("url_name") is not None
             or screen.get("organization_admin_only", False)
+            or screen.get("require") is not None
         ):
             c.fail("Platform parameter screens require an owned handler, not tenant resources.")
         c.identifier(screen["handler_id"])

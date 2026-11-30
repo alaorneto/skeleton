@@ -18,6 +18,16 @@ GROUPS = ["personal", "organization", "people", "admission", "applications", "da
 PERSONAL = ["Seu vínculo", "Suas notificações", "Sua conta"]
 
 
+def app_screens_group():
+    """``["apps"]`` when an installed app declares an organization screen (#1058): every app is active here."""
+    from skeleton.system.app_registry import all_apps
+
+    declared = any(
+        screen.scope == "organization" for manifest in all_apps() for screen in manifest.administration.screens
+    )
+    return ["apps"] if declared else []
+
+
 @pytest.fixture
 def org(monkeypatch):
     from skeleton.access import capabilities
@@ -116,7 +126,7 @@ def test_administrator_reaches_every_group_through_the_gear(org, settings, subte
     assert re.search(rf'<a [^>]*href="{re.escape(hub_url)}"[^>]*{GEAR}', sidebar(dashboard))
     hub = client.get(hub_url)
     assert hub.status_code == 200
-    assert [group["id"] for group in hub.context["groups"]] == GROUPS
+    assert [group["id"] for group in hub.context["groups"]] == GROUPS + app_screens_group()
     html = hub.content.decode()
     for name in (
         "web:organization-settings",
@@ -144,7 +154,7 @@ def test_administrator_reaches_every_group_through_the_gear(org, settings, subte
         settings.SKELETON_BILLING_ENABLED = False
         settings.SKELETON_ORGANIZATION_CUSTOM_DOMAINS = False
         off = client.get(hub_url)
-        assert [group["id"] for group in off.context["groups"]] == GROUPS[:-1]
+        assert [group["id"] for group in off.context["groups"]] == GROUPS[:-1] + app_screens_group()
         assert url("billing-overview", organization) not in off.content.decode()
         assert url("web:site-domains", organization) not in off.content.decode()
 

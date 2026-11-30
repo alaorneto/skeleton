@@ -15,6 +15,8 @@ MANIFEST_V2_CORE_MINIMUM = "0.0.0"
 FIELD_DIMENSIONS_CORE_MINIMUM = "0.0.0"
 # Formatted text (#826): the release that publishes the markdown widget.
 MARKDOWN_WIDGET_CORE_MINIMUM = "0.9.0"
+# The name of a registered condition: the app label, a dot and a simple identifier.
+_REQUIREMENT = re.compile(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\Z")
 WIDGETS = frozenset(
     {
         "text",
@@ -56,6 +58,9 @@ class AdminScreenSpec:
     handler_id: str | None = None
     organization_admin_only: bool = False
     sensitive: bool = False
+    # Only on organization ``custom`` screens (#1058): a condition the app registers with
+    # ``register_admin_requirement``; with a reason, the screen opens read-only and refuses writes.
+    require: str | None = None
 
 
 @dataclass(frozen=True)

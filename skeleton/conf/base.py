@@ -113,6 +113,7 @@ TEMPLATES = [
                 "skeleton.accounts.platform.platform_admin_context",
                 "skeleton.web.platform.context.platform_update_notice",
                 "skeleton.web.platform.context.platform_notifications",
+                "skeleton.web.platform.context.platform_app_screens",
             ]
         },
     }

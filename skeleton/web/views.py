@@ -22,7 +22,7 @@ from skeleton.access.capabilities import (
 from skeleton.access.policies import require_record_action
 from skeleton.access.resources import LINKS, create_resource, dedicated_model, delete_resource, update_resource
 from skeleton.accounts.mfa import mfa_required
-from skeleton.common.exceptions import ConcurrentUpdate, LiveReferencesExist, RecordSealed
+from skeleton.common.exceptions import ConcurrentUpdate, LiveReferencesExist, ManagedRecord, RecordSealed
 from skeleton.records.dedicated import dedicated_input
 from skeleton.records.services import (
     ACCESS_FIELDS,
@@ -276,6 +276,8 @@ def form_error(form, error):
         form.add_error(None, gettext("Existem vínculos ativos. Revogue-os antes de remover."))
     elif code == "record_sealed":
         form.add_error(None, gettext("O registro está selado e não pode mais ser alterado."))
+    elif code == "managed_by_app":
+        form.add_error(None, gettext("Oferecido por um aplicativo: só os membros do grupo mudam aqui."))
     else:
         form.add_error(None, gettext("A operação conflita com os dados existentes."))
     return 409
@@ -552,6 +554,25 @@ def member_limit_meter(organization_id):
     }
 
 
+def _offered_by(resource, item):
+    """ "Oferecido por <app>" for what an app's access profile manages (#1059); "" otherwise.
+
+    The marker of a managed role or group, of a managed role's table permission and of a managed
+    group's role: those rows change only by the reconciliation, so the list offers no action on them.
+    """
+    from skeleton.access.profiles import managed_label
+
+    app_label = {
+        "roles": lambda: item.managed_by_app,
+        "groups": lambda: item.managed_by_app,
+        "table-permissions": lambda: item.role.managed_by_app,
+        "group-roles": lambda: item.group.managed_by_app,
+    }.get(resource, lambda: None)()
+    if not app_label:
+        return ""
+    return gettext("Oferecido por %(app)s") % {"app": managed_label(app_label)}
+
+
 @tenant_page(capability=access_capability)
 def access_list(request, organization_id, resource):
     model, fields = dedicated_model(resource)
@@ -572,6 +593,7 @@ def access_list(request, organization_id, resource):
             "secondary": item.code if coded else item.sysid,
             "revision": item.revision,
             "cells": [{**_cell(getattr(item, name), name), "label": labels[name]} for name in shown],
+            "offered_by": _offered_by(resource, item),
         }
         for item in rows
     ]
@@ -625,7 +647,14 @@ def access_edit(request, organization_id, resource, sysid=None):
                     create_resource(resource, user=request.user, data=values, request=request)
                 messages.success(request, gettext("Operação concluída."))
                 return redirect("web:access-list", organization_id=organization_id, resource=resource)
-            except (ValidationError, IntegrityError, ConcurrentUpdate, LiveReferencesExist, RecordSealed) as exc:
+            except (
+                ValidationError,
+                IntegrityError,
+                ConcurrentUpdate,
+                LiveReferencesExist,
+                RecordSealed,
+                ManagedRecord,
+            ) as exc:
                 status = form_error(form, exc)
         else:
             status = 400
@@ -691,7 +720,14 @@ def access_delete(request, organization_id, resource, sysid):
                 check_html_revision(form, item)
                 delete_resource(resource, item, user=request.user)
                 return redirect("web:access-list", organization_id=organization_id, resource=resource)
-            except (ValidationError, IntegrityError, ConcurrentUpdate, LiveReferencesExist, RecordSealed) as exc:
+            except (
+                ValidationError,
+                IntegrityError,
+                ConcurrentUpdate,
+                LiveReferencesExist,
+                RecordSealed,
+                ManagedRecord,
+            ) as exc:
                 status = form_error(form, exc)
         else:
             status = 400
@@ -1008,7 +1044,14 @@ def record_edit(request, organization_id, table_key, sysid=None, operation="edit
                 if operation == "delete":
                     return redirect("web:records", organization_id=organization_id, table_key=table_key)
                 return redirect("web:record", organization_id=organization_id, table_key=table_key, sysid=item.pk)
-            except (ValidationError, IntegrityError, ConcurrentUpdate, LiveReferencesExist, RecordSealed) as exc:
+            except (
+                ValidationError,
+                IntegrityError,
+                ConcurrentUpdate,
+                LiveReferencesExist,
+                RecordSealed,
+                ManagedRecord,
+            ) as exc:
                 status = form_error(form, exc)
         else:
             status = 400

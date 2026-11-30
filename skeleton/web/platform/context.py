@@ -1,4 +1,4 @@
-"""Template context of the platform pages: the lazy update notice (#501)."""
+"""Template context of the platform pages: the lazy update notice (#501) and the apps' screens (#1058)."""
 
 from django.utils.functional import SimpleLazyObject
 
@@ -36,3 +36,38 @@ def platform_notifications(request):
 
     # A point of attention, not a count (#815): templates only test whether there is something.
     return {"platform_unread": SimpleLazyObject(count)}
+
+
+def platform_app_screens(request):
+    """The platform screens of the installed apps, for the platform menu (#1058); empty elsewhere.
+
+    Only for the platform administrator, the only one ``app_screen`` lets in; a link grants
+    nothing: the screen keeps the platform guard (and the recent authentication when sensitive).
+    """
+    from skeleton.accounts.platform import is_platform_admin
+
+    user = getattr(request, "user", None)
+    path = getattr(request, "path", "")
+    if not path.startswith("/platform/") or not getattr(user, "is_authenticated", False) or not is_platform_admin(user):
+        return {}
+    from django.urls import reverse
+
+    from skeleton.system.administration import platform_screens
+    from skeleton.system.app_icons import EntryIcon, entry_icon, icons_shared_between_apps
+
+    screens = platform_screens()
+    shared = icons_shared_between_apps() if screens else None
+    entries = []
+    for manifest, screen in screens:
+        url = reverse("platform:app-screen", kwargs={"app_label": manifest.app_label, "screen_id": screen.id})
+        icon = entry_icon(manifest, manifest.navigation[0], shared=shared) if manifest.navigation else EntryIcon()
+        entries.append(
+            {
+                "label": screen.label,
+                "icon": icon.concept,
+                "icon_svg": icon.markup,
+                "url": url,
+                "current": path.startswith(url),
+            }
+        )
+    return {"platform_app_screens": entries}

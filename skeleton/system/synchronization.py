@@ -288,10 +288,13 @@ def sync_table_catalog(*, using="default", apps_registry=None):
         )
 
         def reconcile():
+            from skeleton.access.profiles import reconcile_app_profiles
             from skeleton.access.services import reconcile_builtin_roles
 
             for organization_id in organization_ids:
                 reconcile_builtin_roles(organization_id=organization_id, using=using)
+                # An updated app may have changed its profiles (#1059): one transaction per organization.
+                reconcile_app_profiles(organization_id=organization_id, using=using)
 
         transaction.on_commit(reconcile, using=using)
     return {"tables": len(names), "fields": field_count}

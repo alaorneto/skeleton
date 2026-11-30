@@ -178,6 +178,13 @@ def require_application_enabled(app_label):
             )
 
 
+def reconcile_profiles():
+    """The access profiles of the apps follow the activation just written (#1059), in this transaction."""
+    from skeleton.access.profiles import reconcile_app_profiles
+
+    reconcile_app_profiles(organization_id=current_context().organization_id)
+
+
 def require_activation_allowed(app_label, *, enabled):
     """Raise ValidationError unless the current organization may switch ``app_label`` to ``enabled`` (#282).
 
@@ -272,6 +279,7 @@ def _activate_by_infrastructure(app_label):
             record.save(update_fields={"enabled"})
         forget_application_states(everywhere=True)
         application_changed(record, was_enabled=False)
+        reconcile_profiles()
         return record
 
 
@@ -293,6 +301,7 @@ def _deactivate_by_infrastructure(app_label):
         record.save(update_fields={"enabled"})
         forget_application_states(everywhere=True)
         application_changed(record, was_enabled=True)
+        reconcile_profiles()
         return record
 
 
@@ -524,6 +533,8 @@ def configure_application(app_label, *, user, enabled, configuration, revision):
             record.configuration = values
             record.save(update_fields={"enabled", "configuration"})
         application_changed(record, was_enabled=was_enabled)
+        if enabled != was_enabled:
+            reconcile_profiles()
         return record
 
 

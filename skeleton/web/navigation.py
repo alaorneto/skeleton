@@ -21,6 +21,7 @@ __all__ = [
     "SETTINGS_GROUPS",
     "SETTINGS_ROUTE_NAMES",
     "SettingsItem",
+    "app_settings_entries",
     "can_open_settings",
     "organization_shell",
     "settings_navigation",
@@ -367,10 +368,13 @@ def settings_navigation(
     is_admin: bool,
     table_permissions: frozenset[tuple[str, str]],
     access_sections: list[dict[str, Any]],
+    app_entries: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """The groups of the settings area with only the entries this person sees (no query of its own).
 
     Each entry is ``{label, icon, description, url, current}``; a group without entries is left out.
+    ``app_entries`` (``app_settings_entries``) become the last group, "Apps" (#1058); when one of
+    them is the current page, it is the only entry marked.
     """
     from skeleton.tenancy.site_domains import custom_domains_enabled
 
@@ -409,7 +413,52 @@ def settings_navigation(
             )
         if entries:
             groups.append({"id": group_id, "label": label, "items": entries})
+    if app_entries:
+        if any(entry["current"] for entry in app_entries):
+            for group in groups:  # The apps panel also claims the screen's route: one mark only.
+                for entry in group["items"]:
+                    entry["current"] = False
+        groups.append({"id": "apps", "label": gettext_lazy("Apps"), "items": app_entries})
     return groups
+
+
+def app_settings_entries(organization_id: Any, *, capabilities: frozenset[str], path: str) -> list[dict[str, Any]]:
+    """The "Apps" group of the settings area (#1058): one entry per organization screen of an effective app.
+
+    Only for whom holds ``apps.manage``, the same gate as the screens themselves; each entry links
+    to the route the screen already has, which keeps its own authorization. In the order of the
+    apps in the navigation and of the screens in each app; the icon is the app's own.
+    """
+    from skeleton.access.capabilities import APPS_MANAGE
+
+    if APPS_MANAGE not in capabilities:
+        return []
+    from django.http import Http404
+    from django.urls import NoReverseMatch
+
+    from skeleton.system.administration import effective_organization_screens, tenant_screen_url
+    from skeleton.system.app_icons import EntryIcon, entry_icon, icons_shared_between_apps
+
+    screens = effective_organization_screens()
+    shared = icons_shared_between_apps() if screens else None
+    entries = []
+    for manifest, screen in screens:
+        try:
+            url = tenant_screen_url(manifest, screen, organization_id)
+        except (Http404, NoReverseMatch):
+            continue  # A custom URL outside the app's own routes is never linked (E013 reports it).
+        icon = entry_icon(manifest, manifest.navigation[0], shared=shared) if manifest.navigation else EntryIcon()
+        entries.append(
+            {
+                "label": screen.label,
+                "icon": icon.concept,
+                "icon_svg": icon.markup,
+                "description": manifest.label,
+                "url": url,
+                "current": path.startswith(url),
+            }
+        )
+    return entries
 
 
 def settings_navigation_for(request: HttpRequest, organization_id: Any) -> list[dict[str, Any]]:
@@ -426,6 +475,7 @@ def settings_navigation_for(request: HttpRequest, organization_id: Any) -> list[
         is_admin=facts["is_admin"],
         table_permissions=facts["table_permissions"],
         access_sections=access["access_sections"],
+        app_entries=app_settings_entries(organization_id, capabilities=facts["capabilities"], path=request.path),
     )
 
 
@@ -557,6 +607,7 @@ def _signed_in_shell(request: HttpRequest, user: Any, site: Any) -> dict[str, An
         is_admin=facts["is_admin"],
         table_permissions=facts["table_permissions"],
         access_sections=values["access_sections"],
+        app_entries=app_settings_entries(organization_id, capabilities=capabilities, path=request.path),
     )
     values["settings_navigation"] = groups
     values["can_open_settings"] = can_open_settings(groups)

@@ -93,6 +93,18 @@ INSTANCE_THEMES_CORE_MINIMUM = "0.3.0"
 PLATFORM_MANAGED_CONFIG_CORE_MINIMUM = "0.6.0"
 # ``icon`` and ``icon_svg`` in navigation entries (docs/extending.md, #842): the icon of the entry.
 NAVIGATION_ICON_CORE_MINIMUM = "0.10.0"
+# ``require`` on organization custom screens (docs/application-admin-ui-plan.md, #1058): a condition
+# of the app that opens the screen read-only.
+ADMIN_REQUIREMENT_CORE_MINIMUM = "0.15.0"
+# runtime.access_profiles and runtime.access_profile_contributions (docs/access-control.md, #1059):
+# the roles and groups an app offers, reconciled in each organization where it is effective.
+ACCESS_PROFILES_CORE_MINIMUM = "0.15.0"
+MAX_ACCESS_PROFILES = 32
+MAX_PROFILE_PERMISSIONS = 64
+# ``<app_label>.<name>``; at most 64 characters, the length of a role or group code.
+ACCESS_PROFILE_ID = re.compile(r"(?=.{3,64}\Z)[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\Z")
+# Table actions a profile may give: the actions of a table permission, never a capability.
+PROFILE_ACTIONS = ("read", "create", "update", "delete", "restore", "manage_access", "audit")
 CONFIGURATION_OWNERS = ("organization", "platform")
 MAX_INSTANCE_THEMES = 4
 INSTANCE_THEME_SLUG = re.compile(r"[a-z][a-z0-9-]{0,31}\Z")

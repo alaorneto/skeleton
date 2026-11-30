@@ -17,6 +17,7 @@ from django.db import IntegrityError
 from skeleton.common.exceptions import (
     ConcurrentUpdate,
     LiveReferencesExist,
+    ManagedRecord,
     MissingTenantContext,
     QuotaLimitExceeded,
     RecordSealed,
@@ -60,6 +61,8 @@ def classify(exc: BaseException) -> InternalError | None:
         return InternalError("conflict", "live_references")
     if isinstance(exc, RecordSealed):
         return InternalError("conflict", "record_sealed")
+    if isinstance(exc, ManagedRecord):
+        return InternalError("conflict", "managed_by_app")
     # Both are ValidationError subclasses: they come before the generic branch.
     if isinstance(exc, LastAdministrator):
         return InternalError("conflict", "last_administrator")

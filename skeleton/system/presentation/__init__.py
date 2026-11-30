@@ -16,6 +16,7 @@ from .routes import _validate_reserved_routes as _validate_reserved_routes
 from .runtime import presentation_from_runtime, required_presentation_core, validate_runtime_presentation
 from .specs import (
     _IDENTIFIER,
+    _REQUIREMENT,
     FIELD_DIMENSIONS_CORE_MINIMUM,
     MANIFEST_V2_CORE_MINIMUM,
     MARKDOWN_WIDGET_CORE_MINIMUM,
@@ -59,9 +60,11 @@ __all__ = [
     "ModelUISpec",
     "TabSpec",
     "get_admin_handler",
+    "get_admin_requirement",
     "get_model_ui",
     "presentation_from_runtime",
     "register_admin_handler",
+    "register_admin_requirement",
     "register_presentation",
     "required_presentation_core",
     "unregister_presentation",
@@ -71,6 +74,7 @@ __all__ = [
 
 _model_ui = {}
 _handlers = {}
+_requirements = {}
 
 
 def register_presentation(manifest):
@@ -95,6 +99,9 @@ def unregister_presentation(app_label):
     for key in tuple(_handlers):
         if key[0] == app_label:
             del _handlers[key]
+    for key in tuple(_requirements):
+        if key.split(".", 1)[0] == app_label:
+            del _requirements[key]
     from ..record_operations import unregister_record_operations
 
     unregister_record_operations(app_label)
@@ -142,3 +149,43 @@ def register_admin_handler(app_label, handler_id, handler):
 
 def get_admin_handler(app_label, handler_id):
     return _handlers[(app_label, handler_id)]
+
+
+def register_admin_requirement(name, check):
+    """Register the condition ``<app_label>.<name>`` a ``custom`` organization screen may ``require`` (#1058).
+
+    ``check(*, request, actor)`` returns ``None`` when the screen may be changed, else the reason
+    shown to the person: the screen then opens read-only and every write is refused with 403. It
+    only restricts what ``apps.manage`` already allows; it never opens a screen. Call it in
+    ``AppConfig.ready()`` with code owned by the app.
+    """
+    from django.apps import apps
+    from django.core.exceptions import ValidationError
+
+    from ..app_registry import get_app
+
+    if not isinstance(name, str) or len(name) > MAX_LABEL_LENGTH or not _REQUIREMENT.fullmatch(name):
+        raise ValidationError("A screen requirement is named <app_label>.<name>.")
+    app_label = name.split(".", 1)[0]
+    try:
+        get_app(app_label)
+        config = apps.get_app_config(app_label)
+    except (KeyError, LookupError) as exc:
+        raise ValidationError("Screen requirements require a registered owning application.") from exc
+    module = getattr(check, "__module__", "") or ""
+    if not callable(check) or not (module == config.name or module.startswith(config.name + ".")):
+        raise ValidationError("A screen requirement must be callable code owned by its application.")
+    from inspect import signature
+
+    try:
+        signature(check).bind(request=None, actor=None)
+    except (ValueError, TypeError) as exc:
+        raise ValidationError("A screen requirement must accept the keywords request and actor.") from exc
+    if name in _requirements and _requirements[name] is not check:
+        raise ValidationError("Duplicate screen requirement.")
+    _requirements[name] = check
+    return check
+
+
+def get_admin_requirement(name):
+    return _requirements[name]

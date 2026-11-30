@@ -59,12 +59,15 @@ def guard_application_urls(patterns, manifest):
                         return redirect_to_login(request.get_full_path())
                     if current_context().organization_id is None:
                         raise Http404
-                    guard_application_screen(request, request.resolver_match.view_name, app_label=manifest.app_label)
+                    # A screen with ``require`` (#1058) also gets read_only and read_only_reason.
+                    extra = guard_application_screen(
+                        request, request.resolver_match.view_name, app_label=manifest.app_label
+                    )
                     if _administrative_mfa_missing(request.user):
                         from django.shortcuts import redirect
 
                         return redirect("mfa_index")
-                    return callback(request, *args, **kwargs)
+                    return callback(request, *args, **kwargs, **(extra or {}))
 
                 return guarded
 

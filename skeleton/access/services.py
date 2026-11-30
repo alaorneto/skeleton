@@ -156,6 +156,29 @@ def _create[R: Model](
         return record
 
 
+def require_unmanaged(record: Any) -> None:
+    """Refuse a change to what an app's access profile manages (#1059) with ``ManagedRecord``.
+
+    A managed role or group, the table permissions of a managed role and the roles of a managed
+    group change only by ``skeleton.access.profiles``; the members of a managed group stay with
+    the administrator. A managed role may still be given to a person or to another group.
+    """
+    from skeleton.common.exceptions import ManagedRecord
+
+    from .models import AccessGroup, GroupRole, Role, TablePermission
+
+    if isinstance(record, Role | AccessGroup):
+        managed = record.managed_by_app
+    elif isinstance(record, TablePermission):
+        managed = record.role.managed_by_app
+    elif isinstance(record, GroupRole):
+        managed = record.group.managed_by_app
+    else:
+        return
+    if managed:
+        raise ManagedRecord(f"Managed by the application {managed}.")
+
+
 def _require_type(record: object, allowed: tuple[type[Model], ...]) -> None:
     """Each public service manages one kind of record; another kind is a caller bug (#268)."""
     if not isinstance(record, allowed):
@@ -190,6 +213,7 @@ def _update(
     capability: str = ACCESS_MANAGE,
 ) -> Any:
     _require_type(record, allowed)
+    require_unmanaged(record)
     if set(data) - set(fields):
         raise ValidationError(gettext("Campos não permitidos."))
     with organization_lock(user, capability=capability):
@@ -207,6 +231,7 @@ def _delete(
     record: Any, *, user: User | None, allowed: tuple[type[Model], ...], capability: str = ACCESS_MANAGE
 ) -> None:
     _require_type(record, allowed)
+    require_unmanaged(record)
     with organization_lock(user, capability=capability):
         _tenant_relation(record)
         if getattr(record, "is_builtin", False):
@@ -461,6 +486,8 @@ def add_group_member(*, user: User | None, data: Mapping[str, Any]) -> GroupMemb
 def assign_group_role(*, user: User | None, data: Mapping[str, Any]) -> GroupRole:
     from .models import GroupRole
 
+    if data.get("group") is not None:
+        require_unmanaged(data["group"])  # A managed group carries only its profile's role (#1059).
     return _create(GroupRole, user=user, data=data, fields=("group", "role"))
 
 
@@ -482,6 +509,8 @@ def _eligible_table(table: TableDefinition, action: str) -> TableSpec:
 def grant_table_permission(*, user: User | None, data: Mapping[str, Any]) -> TablePermission:
     from .models import TablePermission
 
+    if data.get("role") is not None:
+        require_unmanaged(data["role"])  # The permissions of a managed role come from its profile (#1059).
     _eligible_table(data["table"], data["action"])
     return _create(TablePermission, user=user, data=data, fields=("role", "table", "action"))
 

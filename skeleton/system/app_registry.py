@@ -58,6 +58,36 @@ class AppThemeDeclaration:
 
 
 @dataclass(frozen=True)
+class ProfilePermission:
+    """Table actions an access profile gives on one table of the declaring app (#1059)."""
+
+    table_key: str
+    actions: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class AccessProfile:
+    """A role and group an app offers (runtime.access_profiles, #1059): table permissions only."""
+
+    id: str
+    label: str
+    description: str = ""
+    table_permissions: tuple[ProfilePermission, ...] = ()
+
+
+@dataclass(frozen=True)
+class ProfileContribution:
+    """Table permissions of this app added to another app's profile (#1059); inert without it."""
+
+    profile: str
+    table_permissions: tuple[ProfilePermission, ...] = ()
+
+
+def _profile_permissions(entries):
+    return tuple(ProfilePermission(entry["table_key"], tuple(entry["actions"])) for entry in entries)
+
+
+@dataclass(frozen=True)
 class AppManifest:
     app_label: str
     label: str
@@ -90,6 +120,9 @@ class AppManifest:
     portal_api_urls: str | None = None
     # Instance themes shipped with the app (#642); read by skeleton.appearance.app_themes, never here.
     instance_themes: tuple[AppThemeDeclaration, ...] = ()
+    # Access profiles the app offers and its permissions on other apps' profiles (#1059).
+    access_profiles: tuple[AccessProfile, ...] = ()
+    access_profile_contributions: tuple[ProfileContribution, ...] = ()
     # Absolute and resolved package directory of the app; never shown, logged or put in a URL.
     root: str | None = None
 
@@ -188,6 +221,19 @@ class AppManifest:
             portal_urls=module(runtime.get("portal_urls")),
             portal_api_urls=module(runtime.get("portal_api_urls")),
             instance_themes=tuple(themes),
+            access_profiles=tuple(
+                AccessProfile(
+                    profile["id"],
+                    profile["label"],
+                    profile.get("description", ""),
+                    _profile_permissions(profile["table_permissions"]),
+                )
+                for profile in runtime.get("access_profiles", ())
+            ),
+            access_profile_contributions=tuple(
+                ProfileContribution(entry["profile"], _profile_permissions(entry["table_permissions"]))
+                for entry in runtime.get("access_profile_contributions", ())
+            ),
             root=str(root),
         )
 

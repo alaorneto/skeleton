@@ -28,7 +28,7 @@ Links não concedem acesso: cada tela revalida a autorização no servidor.
     {% for group in settings_navigation %}
     <p class="sidebar-heading" id="sidebar-settings-{{ group.id }}">{{ group.label }}</p>
     <ul class="sidebar-list" aria-labelledby="sidebar-settings-{{ group.id }}">
-      {% for item in group.items %}<li><a class="sidebar-link" href="{{ item.url }}"{% if item.current %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name=item.icon|concept_icon %}{{ item.label }}</a></li>{% endfor %}
+      {% for item in group.items %}<li><a class="sidebar-link" href="{{ item.url }}"{% if item.current %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name=item.icon|concept_icon app_icon_markup=item.icon_svg %}{{ item.label }}</a></li>{% endfor %}
     </ul>
     {% endfor %}
     {% else %}

@@ -28,10 +28,17 @@ class Role(OrganizationRecord):
     name = models.CharField(max_length=150)
     description = models.TextField(blank=True)
     is_builtin = models.BooleanField(default=False, editable=False)
+    # The access profile of an app this record carries (#1059); NULL for the organization's own.
+    # Written once by skeleton.access.profiles and immutable in the database guard: the services
+    # refuse to edit or remove a managed record or its permissions (ManagedRecord).
+    managed_by_app = models.CharField(max_length=100, null=True, blank=True, editable=False)  # noqa: DJ001 - NULL: not managed
+    profile_id = models.CharField(max_length=64, null=True, blank=True, editable=False)  # noqa: DJ001 - NULL: not managed
+    immutable_fields = ("managed_by_app", "profile_id")
 
     class Meta(OrganizationRecord.Meta):
         constraints = OrganizationRecord.Meta.constraints + [
-            live_unique(("organization", "code"), "sk_access_role_live_code")
+            live_unique(("organization", "code"), "sk_access_role_live_code"),
+            live_unique(("organization", "profile_id"), "sk_access_role_live_profile"),
         ]
 
     def clean(self):
@@ -91,10 +98,17 @@ class AccessGroup(OrganizationRecord):
     code = models.SlugField(max_length=64)
     name = models.CharField(max_length=150)
     description = models.TextField(blank=True)
+    # The access profile of an app this record carries (#1059); NULL for the organization's own.
+    # Written once by skeleton.access.profiles and immutable in the database guard: the services
+    # refuse to edit or remove a managed record or its permissions (ManagedRecord).
+    managed_by_app = models.CharField(max_length=100, null=True, blank=True, editable=False)  # noqa: DJ001 - NULL: not managed
+    profile_id = models.CharField(max_length=64, null=True, blank=True, editable=False)  # noqa: DJ001 - NULL: not managed
+    immutable_fields = ("managed_by_app", "profile_id")
 
     class Meta(OrganizationRecord.Meta):
         constraints = OrganizationRecord.Meta.constraints + [
-            live_unique(("organization", "code"), "sk_access_accessgroup_live_code")
+            live_unique(("organization", "code"), "sk_access_accessgroup_live_code"),
+            live_unique(("organization", "profile_id"), "sk_access_accessgroup_live_profile"),
         ]
 
     def __str__(self):
