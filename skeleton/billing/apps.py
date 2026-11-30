@@ -18,6 +18,7 @@ class BillingConfig(AppConfig):
         from .dunning import register_dunning
         from .entitlements import POLICY
         from .events import register_billing_events
+        from .extras import register_extras
         from .jobs import register_billing_jobs
         from .notices import register_notices
         from .package_policy import POLICY as PACKAGE_POLICY
@@ -34,6 +35,7 @@ class BillingConfig(AppConfig):
         register_billing_events()
         register_voucher_lines()
         register_usage()
+        register_extras()  # Members and MB above the allowance (#1037).
         register_dunning()
         register_notices()
         register_payment_jobs(enabled=bool(getattr(settings, "SKELETON_BILLING_ENABLED", False)))

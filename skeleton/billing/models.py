@@ -761,8 +761,11 @@ class VoucherRedemption(OrganizationRecord):
 
 
 class UsageSnapshot(OperationalRecord):
-    """Storage of one organization on one UTC day (#398): the overage reads the period's peak.
+    """Storage and members of one organization on one UTC day (#398, #1037).
 
+    The members and MB above the allowance are billed by the peak of the daily excess of the
+    month (``extras.py``), so the row keeps the allowance of that day too: ``members_included``
+    and ``storage_included_bytes`` (``NULL``: the packages set none, nothing exceeds).
     ``by_app`` is a report (bytes per app label of the attachments' tables); retention deletes
     rows older than ``SKELETON_BILLING_USAGE_RETENTION_DAYS``.
     """
@@ -773,6 +776,9 @@ class UsageSnapshot(OperationalRecord):
     day = models.DateField()
     bytes_used = models.PositiveBigIntegerField(default=0)
     by_app = models.JSONField(default=dict)
+    members = models.PositiveIntegerField(default=0)
+    members_included = models.PositiveIntegerField(null=True, blank=True)
+    storage_included_bytes = models.PositiveBigIntegerField(null=True, blank=True)
     immutable_fields = ("day",)
 
     class Meta(OperationalRecord.Meta):

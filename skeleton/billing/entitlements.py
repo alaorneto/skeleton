@@ -8,8 +8,12 @@ What an organization may use comes from its packages (#1034) and its billing sta
   The platform offers the packages' apps to every organization and the package decides who
   may use them; the activation stays when a package leaves, so contracting it again opens it.
 - **Access:** the account's ``access_state``, kept by the dunning job (#399).
-- **Storage:** ``NO_OPINION``: the packages' allowance applies (``skeleton.files.quota``).
-- **Limits:** not here: the packages are one source of the core's organization limits (#1032).
+- **Storage:** unlimited (``None``) while the base package sells MB above its storage allowance
+  and the subscription is paying (``extras.billing_extras``, #1037): the MB above it are billed.
+  Otherwise ``NO_OPINION``: the packages' allowance applies (``skeleton.files.quota``). The
+  platform's ``StorageQuota`` wins either way.
+- **Limits:** not here: the packages are one source of the core's organization limits (#1032);
+  billing's source ``billing`` (``extras.member_limit_source``) reads ``extra_members`` here.
 - **Exempt routes:** the billing pages, for who holds ``billing.manage`` (#404).
 
 With billing off (``SKELETON_BILLING_ENABLED``) every answer allows everything. The summary is
@@ -34,6 +38,8 @@ class Summary:
     entitled: frozenset[str]
     access: AccessLevel
     storage: int | None | object
+    # The base package sells members above its members allowance and the subscription pays (#1037).
+    extra_members: bool = False
 
 
 def _summary(organization_id: UUID) -> Summary | None:
@@ -58,9 +64,15 @@ def paid_apps() -> frozenset[str]:
 
 
 def _load(organization_id: UUID) -> Summary:
-    from skeleton.system.product_packages import organization_packages, package_apps
+    from skeleton.system.product_packages import (
+        included_members,
+        included_storage_bytes,
+        organization_packages,
+        package_apps,
+    )
 
-    from .engine import account
+    from .engine import account, clock, current_subscription
+    from .extras import billing_extras
 
     paid = paid_apps()
     if current_context().organization_id != organization_id:
@@ -68,9 +80,14 @@ def _load(organization_id: UUID) -> Summary:
         return Summary(paid, frozenset(), AccessLevel.ACTIVE, NO_OPINION)
     billing_account = account()
     access = AccessLevel(billing_account.access_state) if billing_account else AccessLevel.ACTIVE
-    entitled = frozenset(package_apps(organization_packages(organization_id)))
-    # The packages' allowance applies (#1032); billing's MB above it is #1037.
-    return Summary(paid, entitled, access, NO_OPINION)
+    packages = organization_packages(organization_id)
+    entitled = frozenset(package_apps(packages))
+    # Members and MB above the packages' allowance are billed instead of refused (#1037), only
+    # when the packages set that allowance; otherwise the allowance (or the default) applies.
+    extra_member, extra_mb = billing_extras(current_subscription(), at=clock())
+    storage = None if extra_mb is not None and included_storage_bytes(packages) is not None else NO_OPINION
+    extra_members = extra_member is not None and included_members(packages) is not None
+    return Summary(paid, entitled, access, storage, extra_members)
 
 
 class BillingPolicy:

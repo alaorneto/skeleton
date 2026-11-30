@@ -22,6 +22,15 @@ def test_combine_keeps_unlimited_without_a_default_or_contributions():
     assert limits.combine(1, [2, 7]) == 10  # The default plus app X (+2) and app Y (+7).
 
 
+def test_an_unlimited_contribution_lifts_the_limit():
+    packages, app = limits.LimitContribution("packages", 7), limits.LimitContribution("app:acme_crm", 2)
+    billing = limits.LimitContribution("billing", 0, unlimited=True)  # Extra members are billed (#1037).
+    assert limits.combine_contributions(None, []) is None
+    assert limits.combine_contributions(1, [packages, app]) == 10
+    assert limits.combine_contributions(1, [packages, billing, app]) is None
+    assert limits.combine_contributions(None, [billing]) is None
+
+
 def test_metric_codes_and_duplicates(registry):
     counter = lambda organization_id: 0  # noqa: E731
     registry.register_limit_metric("members", counter)

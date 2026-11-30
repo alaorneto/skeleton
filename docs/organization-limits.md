@@ -8,20 +8,22 @@ Uma organização pode ter limites de membros, de pessoas externas do portal ou 
 base = padrão da instância para a métrica (vazio: sem padrão)
 contribuições = o que cada fonte acrescenta para a organização
 se não há base nem contribuição: ilimitado
+se alguma contribuição é ilimitada: ilimitado
 senão: limite = (base ou 0) + soma das contribuições
 se a plataforma deu um limite fixo à organização: limite = o valor fixo (vazio: ilimitado)
 ```
 
-Instâncias sem padrão definido nem fontes com valor continuam sem limite. O preço de um pacote nunca limita ([#1034](https://github.com/alaorneto/skeleton/issues/1034)): os usuários vêm dos pacotes (fonte `packages`).
+Instâncias sem padrão definido nem fontes com valor continuam sem limite. O preço de um pacote nunca limita ([#1034](https://github.com/alaorneto/skeleton/issues/1034)): os usuários vêm dos pacotes (fonte `packages`). Ele pode, porém, **tirar** o limite de membros: quando o pacote base vende o usuário adicional e a assinatura paga, a fonte `billing` dá a `members` uma contribuição ilimitada (`LimitContribution(..., unlimited=True)`) e os usuários acima da franquia são cobrados pelo pico do mês ([cotas da cobrança](billing.md#cotas), [#1037](https://github.com/alaorneto/skeleton/issues/1037)). O limite fixo da plataforma continua valendo como teto.
 
-Por exemplo: com base 1, app X somando 2 e app Y somando 7, o limite é 10 quando ambas estão em uso, 3 apenas com X e 8 apenas com Y. Se a assinatura acrescentar mais 4, o limite chega a 14.
+Por exemplo: com base 1, app X somando 2 e app Y somando 7, o limite é 10 quando ambas estão em uso, 3 apenas com X e 8 apenas com Y. Se os pacotes acrescentarem mais 4, o limite chega a 14; com o usuário adicional pago, não há limite (e o excedente sobre 14 é cobrado).
 
 | Peça | Onde |
 |---|---|
-| Registro das métricas e das fontes, e a regra pura (`combine`) | `skeleton/common/limits.py` (sem import de `skeleton.*`) |
+| Registro das métricas e das fontes, e a regra pura (`combine`, `combine_contributions` com a contribuição ilimitada) | `skeleton/common/limits.py` (sem import de `skeleton.*`) |
 | Métricas do núcleo, padrão da instância, contagem e recusa (`limit_status`, `check_limit`) | `skeleton/system/limits.py`, registrado em `SystemConfig.ready` |
 | Fonte `packages` (ordem 50): usuários incluídos no pacote base mais os de cada add-on vigente; nada quando o pacote base não define usuários ([#1032](https://github.com/alaorneto/skeleton/issues/1032)) | `skeleton/system/limits.py` (`package_limit_contributions`, via `skeleton/system/product_packages.py`) |
 | Fonte `apps` (ordem 100): `AppAvailability.limits` de cada app **em uso** na organização | `skeleton/system/limits.py` (`app_limit_contributions`) |
+| Fonte `billing` (ordem 200, só com a cobrança ligada): contribuição ilimitada a `members` enquanto o pacote base vende o usuário adicional, a assinatura paga (fora da gratuidade, sem cancelamento agendado) e os pacotes definem usuários incluídos; na tela de limites da plataforma, "sem limite: usuários adicionais cobrados" | `skeleton/billing/extras.py` (`member_limit_source`) |
 | Fonte `platform` (ordem 300) e limite fixo: `OrganizationLimitOverride` | `skeleton/system/limits.py` (`platform_bonus`, `live_override`) |
 | Gancho chamado pelos pacotes de domínio | `skeleton.common.entitlements.check_limit` |
 

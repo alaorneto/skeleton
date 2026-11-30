@@ -101,7 +101,7 @@ Anexos excluídos, expurgados, pendentes, em quarentena, de outra organização 
 O uso atual fica registrado em `StorageUsage` ([tabela operacional](data-model.md#tabelas-operacionais-adr), uma linha por organização com RLS de tenant), e eventuais exceções definidas pela plataforma ficam em `StorageQuota` (`SystemRecord` global, auditado, campo `quota_organization`). A cota efetiva é resolvida na seguinte ordem:
 
 1. `StorageQuota` da organização (`quota_bytes` vazio significa ilimitado);
-2. a resposta da [cobrança](billing.md#cotas), quando habilitada: hoje ela não opina (`NO_OPINION`) e vale o passo seguinte ([#1034](https://github.com/alaorneto/skeleton/issues/1034));
+2. a resposta da [cobrança](billing.md#cotas), quando habilitada: ilimitado (`None`) quando o preço do pacote base vende o MB adicional, os pacotes definem MB incluídos e a assinatura paga (fora da gratuidade, sem cancelamento agendado), pois os MB acima da franquia são cobrados pelo pico do mês ([#1037](https://github.com/alaorneto/skeleton/issues/1037)); senão ela não opina (`NO_OPINION`) e vale o passo seguinte;
 3. franquia dos pacotes da organização, quando o pacote base define MB: o `included_storage_bytes` do pacote base mais o de cada add-on vigente ([pacotes](product-instances.md#4-pacotes-de-apps-e-com-cobrança-seus-preços), `skeleton.system.product_packages.included_storage_bytes`);
 4. `SKELETON_FILES_ORG_QUOTA_BYTES` como padrão da instância.
 

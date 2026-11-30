@@ -2,8 +2,9 @@
 
 ``skeleton.common.limits`` holds the registry and the rule; this module adds what needs the ORM:
 the core metrics, the instance default of each metric and the resolver that counts and refuses.
-It is registered in ``SystemConfig.ready``. Billing registers its plan as one more source
-(``skeleton/billing/quota.py``), so the subscription adds to the limit instead of owning it.
+It is registered in ``SystemConfig.ready``. Billing registers one more source (``billing``,
+``skeleton/billing/extras.py``, #1037): an unlimited contribution to ``members`` while the base
+package sells members above its allowance, so they are billed instead of refused.
 
 - ``members`` counts active memberships of **people**: service accounts are integrations and
   external people of the portal have their own metric (``external_people``).
@@ -29,7 +30,7 @@ from django.conf import settings
 from skeleton.common.exceptions import MissingTenantContext, QuotaLimitExceeded
 from skeleton.common.limits import (
     LimitContribution,
-    combine,
+    combine_contributions,
     limit_metric,
     limit_sources,
     register_limit_metric,
@@ -125,7 +126,7 @@ def _limit(organization_id: UUID, metric: str) -> tuple[int | None, int | None, 
     override = live_override(organization_id, metric)
     if override is not None and override.mode == "fixed":
         return override.value, base, contributions, True
-    return combine(base, (item.amount for item in contributions)), base, contributions, False
+    return combine_contributions(base, contributions), base, contributions, False
 
 
 def limit_status(metric: str, *, organization_id: UUID | None = None) -> LimitStatus:

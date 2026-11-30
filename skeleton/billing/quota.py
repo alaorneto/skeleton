@@ -1,11 +1,12 @@
 """Quotas (#398): the daily usage snapshots and the metrics apps register.
 
-**Storage.** The allowance comes from the packages (``skeleton.system.product_packages``,
-``skeleton.files.quota``, #1032); billing has no opinion on it until the MB above the allowance
-are billed (#1037). ``UsageSnapshot`` keeps one row per organization and UTC day, written by the
-daily job ``billing.usage_snapshot``, with the bytes per app as a report (by the app label of the
-table the attachment belongs to). Snapshots older than ``SKELETON_BILLING_USAGE_RETENTION_DAYS``
-are deleted by the same job; ``peak_usage`` reads the peak of a period.
+**Storage and members.** The allowance comes from the packages (``skeleton.system.product_packages``,
+``skeleton.files.quota``, #1032); the members and MB above it are billed by ``extras.py`` (#1037).
+``UsageSnapshot`` keeps one row per organization and UTC day, written by the daily job
+``billing.usage_snapshot``: the bytes (with the bytes per app as a report, by the app label of the
+table the attachment belongs to), the active members and the allowance of that day. Snapshots older
+than ``SKELETON_BILLING_USAGE_RETENTION_DAYS`` are deleted by the same job; ``peak_usage`` reads the
+peak of the bytes and ``extras.peak_excess`` the peak of the excess of a period.
 
 **Limits.** The metrics and the limit belong to the core (``skeleton.common.limits`` and
 ``skeleton.system.limits``, #695); the packages are one source of the limit (``packages``,
@@ -53,9 +54,25 @@ def _app_of(model_label: str | None) -> str:
     return (model_label or "").split(".", 1)[0] or "unknown"
 
 
+def members_allowance(organization_id: Any) -> int | None:
+    """The member limit without billing's members above the allowance (#1037); ``None``: no limit.
+
+    The instance default plus what the packages, the apps and the platform's bonus add: only
+    members above that are billed. A fixed limit of the platform is a cap, not an allowance.
+    """
+    from skeleton.common.limits import combine_contributions
+    from skeleton.system.limits import MEMBERS, limit_status
+
+    status = limit_status(MEMBERS, organization_id=organization_id)
+    return combine_contributions(status.base, (item for item in status.contributions if not item.unlimited))
+
+
 def snapshot_usage(*, now: datetime | None = None) -> Any:
-    """Write today's usage of the current organization (bytes of live attachments, per app)."""
+    """Write today's usage of the current organization: bytes of live attachments (per app),
+    active members and the allowance of the day (#1037)."""
     from skeleton.files.models import Attachment
+    from skeleton.system.limits import count_members
+    from skeleton.system.product_packages import included_storage_bytes, organization_packages
 
     from . import engine
     from .models import UsageSnapshot
@@ -77,6 +94,9 @@ def snapshot_usage(*, now: datetime | None = None) -> Any:
         snapshot = UsageSnapshot(organization_id=organization_id, day=day)
     snapshot.bytes_used = sum(by_app.values())
     snapshot.by_app = dict(sorted(by_app.items()))
+    snapshot.members = count_members(organization_id)
+    snapshot.members_included = members_allowance(organization_id)
+    snapshot.storage_included_bytes = included_storage_bytes(organization_packages(organization_id))
     snapshot.save()
     return snapshot
 

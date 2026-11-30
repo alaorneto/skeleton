@@ -764,7 +764,7 @@ def bundle_change_preview(*, actor: Any, organization_id: Any, bundle: Any) -> B
     """
     from skeleton.access.administration import read_only_inspection
     from skeleton.accounts.platform import require_context_actor, require_platform_admin
-    from skeleton.common.limits import combine
+    from skeleton.common.limits import LimitContribution, combine_contributions
     from skeleton.files.quota import quota_for
 
     from .applications import application_states
@@ -788,20 +788,25 @@ def bundle_change_preview(*, actor: Any, organization_id: Any, bundle: Any) -> B
     apps = package_apps(target)
     leaving = package_apps(current) - apps
     after_apps = (effective - leaving) | apps
+    # The other sources stay as they are (the platform's bonus, billing's members above the
+    # allowance, #1037); the packages and the apps are recalculated for the target.
     others = [
-        item.amount
-        for item in status.contributions
-        if not item.source.startswith("app:") and item.source != PACKAGES_SOURCE
+        item for item in status.contributions if not item.source.startswith("app:") and item.source != PACKAGES_SOURCE
     ]
     members = included_members(target)
     rows = dict(AppAvailability.objects.filter(app_label__in=after_apps).values_list("app_label", "limits"))
-    adds = [int((rows.get(label) or {}).get(MEMBERS, 0) or 0) for label in sorted(after_apps)]
+    adds = {label: int((rows.get(label) or {}).get(MEMBERS, 0) or 0) for label in sorted(after_apps)}
     override = live_override(organization_id, MEMBERS)
     after = (
         override.value
         if override is not None and override.mode == "fixed"
-        else combine(
-            status.base, [*others, *([members] if members is not None else []), *(amount for amount in adds if amount)]
+        else combine_contributions(
+            status.base,
+            [
+                *others,
+                *([LimitContribution(PACKAGES_SOURCE, members)] if members is not None else []),
+                *(LimitContribution(f"app:{label}", amount) for label, amount in adds.items() if amount),
+            ],
         )
     )
     return BundlePreview(

@@ -1,8 +1,8 @@
 """Quotas (#398, #1034): the packages' storage allowance, daily snapshots and limits on registered metrics.
 
 Runs on PostgreSQL with the runtime role, with billing on. Storage and members come from the
-packages (``make_package``); billing has no opinion on them until the MB above the allowance are
-billed (#1037).
+packages (``make_package``); these prices sell no extra member or MB, so the allowance refuses
+(the extras are ``test_billing_extras.py``, #1037).
 """
 
 from datetime import UTC, date, datetime
@@ -79,7 +79,7 @@ def test_the_package_allowance_refuses_above_it_and_the_platform_override_wins(b
     assert upload(scenario, scenario.a, note).status_code == 201
 
 
-def test_storage_above_the_allowance_is_never_billed_yet(billing):
+def test_storage_above_the_allowance_without_a_mb_price_is_never_billed(billing):
     from skeleton.billing.models import UsageSnapshot
 
     scenario, packages = billing

@@ -18,7 +18,7 @@
   {% for item in rows %}{% with row=item.row status=item.row.status %}<tr>
     <td data-label="{% translate "Métrica" %}"><span class="cell-primary">{{ row.label }}</span><span class="cell-secondary"><code>{{ status.metric }}</code></span></td>
     <td data-label="{% translate "Padrão" %}">{% if status.base is None %}—{% else %}{{ status.base }}{% endif %}</td>
-    <td data-label="{% translate "Acréscimos" %}">{% for name, amount in item.sources %}<span class="block text-sm">{{ name }}: +{{ amount }}</span>{% empty %}—{% endfor %}</td>
+    <td data-label="{% translate "Acréscimos" %}">{% for name, amount in item.sources %}<span class="block text-sm">{{ name }}: {{ amount }}</span>{% empty %}—{% endfor %}</td>
     <td data-label="{% translate "Ajuste" %}">{% if row.override %}{% if row.override.mode == "fixed" %}{% translate "Fixo" %}: {% if row.override.value is None %}{% translate "ilimitado" %}{% else %}{{ row.override.value }}{% endif %}{% else %}{% translate "Bônus" %}: +{{ row.override.value }}{% endif %}
       <span class="cell-secondary">{{ row.override.reason }}{% if row.override.expires_at %} · {% if row.expired %}{% translate "vencido em" %}{% else %}{% translate "até" %}{% endif %} {{ row.override.expires_at|moment }}{% endif %}</span>{% else %}—{% endif %}</td>
     <td data-label="{% translate "Limite" %}">{% if status.limit is None %}{% translate "Ilimitado" %}{% else %}{{ status.limit }}{% endif %}{% if status.fixed %} {{ "fixed"|marker }}{% endif %}</td>
