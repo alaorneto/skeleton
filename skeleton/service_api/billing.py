@@ -500,7 +500,7 @@ class BillingService(ServiceAPI):
         queryset = Invoice.objects.order_by("-number")
         return paginate(queryset, convert=_invoice, page_size=page_size, cursor=cursor, key=("-number",))
 
-    @service_method(read_only=True, since="0.13.0")
+    @service_method(read_only=True, since="0.14.0")
     def packages(self, *, actor: AbstractBaseUser) -> tuple[PackageOffer, ...]:
         """The packages the organization may choose: the offered ones (``signup_visible``) and the ones it has.
 
@@ -522,7 +522,7 @@ class BillingService(ServiceAPI):
         )
         return tuple(catalog.offer(bundle) for bundle in ordered)
 
-    @service_method(read_only=True, since="0.13.0")
+    @service_method(read_only=True, since="0.14.0")
     def current_packages(self, *, actor: AbstractBaseUser) -> OrganizationPackages:
         """The organization's base package and add-ons, with the change and the removals scheduled.
 
@@ -533,7 +533,7 @@ class BillingService(ServiceAPI):
         _view(actor)
         return _Catalog().current()
 
-    @service_method(read_only=False, since="0.13.0")
+    @service_method(read_only=False, since="0.14.0")
     def change_base_package(
         self, *, actor: AbstractBaseUser, code: str, terms_version: str = ""
     ) -> OrganizationPackages:
@@ -564,7 +564,7 @@ class BillingService(ServiceAPI):
             engine.accept_terms(terms_version, create=False)
         return _Catalog().current()
 
-    @service_method(read_only=False, since="0.13.0")
+    @service_method(read_only=False, since="0.14.0")
     def add_addon(self, *, actor: AbstractBaseUser, code: str, terms_version: str = "") -> OrganizationPackages:
         """Contract the add-on ``code`` now (or keep one whose removal is scheduled).
 
@@ -590,7 +590,7 @@ class BillingService(ServiceAPI):
             engine.accept_terms(terms_version, create=False)
         return _Catalog().current()
 
-    @service_method(read_only=False, since="0.13.0")
+    @service_method(read_only=False, since="0.14.0")
     def remove_addon(self, *, actor: AbstractBaseUser, code: str) -> OrganizationPackages:
         """Remove the add-on ``code``: at the end of the period already paid, without refund (now while free).
 
@@ -611,7 +611,7 @@ class BillingService(ServiceAPI):
             raise _invalid(error) from None
         return _Catalog().current()
 
-    @service_method(read_only=True, since="0.13.0")
+    @service_method(read_only=True, since="0.14.0")
     def next_invoice(self, *, actor: AbstractBaseUser) -> InvoicePreview | None:
         """The estimate of the invoice the next renewal issues, if nothing changes until then.
 
