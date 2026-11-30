@@ -92,3 +92,16 @@ def test_the_0009_of_0110_under_one_transaction_leaves_the_database_as_it_was(sc
             migrate_atomic(connection)  # The fixed 0009, in one transaction, over the same rows.
     connections["default"].close()
     assert submission(scenario, receipt.sysid)[0] == before[0] + 1
+
+
+def test_0009_goes_back_and_forward_with_the_executor_over_submissions(scenario):
+    """#1011: the reverse of 0009 restored the old infrastructure while its column still existed and failed."""
+    receipt = start(scenario)
+    fill(scenario)
+    revision, _, flow_version = submission(scenario, receipt.sysid)
+    with owner_connection() as connection:
+        MigrationExecutor(connection).migrate([(APP, BEFORE)])  # Django's own reverse, no workaround.
+        executor = MigrationExecutor(connection)
+        executor.migrate(executor.loader.graph.leaf_nodes())
+    connections["default"].close()
+    assert submission(scenario, receipt.sysid) == (revision + 1, flow_version, flow_version)

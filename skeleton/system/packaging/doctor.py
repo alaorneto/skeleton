@@ -132,6 +132,13 @@ def _doctor_migrations(root, manifest, report):
             "migration_leaves_mismatch",
             f"Manifest migrations.leaves {declared} differ from the migration files {sorted(actual)}.",
         )
+    from .build import migration_rule_errors
+
+    for violation in migration_rule_errors(root, manifest):  # What the record guards would refuse (#1011).
+        values = {"path": violation.path, "line": violation.line, "operation": violation.operation}
+        if not violation.is_error:
+            values["severity"] = "warning"
+        report(violation.code, violation.message, **values)
 
 
 def _doctor_provided(bundled_apps, report):
