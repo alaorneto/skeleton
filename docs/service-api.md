@@ -169,6 +169,7 @@ Comandos de alteração recebem `expected_revision` e utilizam o mecanismo CAS d
 - Adicionar método, parâmetro keyword opcional ou campo novo em DTO é mudança compatível (*minor*).
 - Antes de remover qualquer item, marque-o com `@deprecated(since=..., removal=...)` e mantenha-o por pelo menos uma versão *minor* antes da *major* de remoção.
 - Consumidores declaram a faixa compatível em `dependencies`, por exemplo `{"com.example.tasks": ">=1.2,<2.0"}`.
+- O nome, o tipo e o sujeito de um [encaixe de interface](extending.md#declarar-um-encaixe) declarado pela app seguem as mesmas regras: renomear ou mudar é *major*, precedida de depreciação, porque as contribuições de outras apps ficam inertes em silêncio.
 
 ## Consumir a API de outra app
 
@@ -189,7 +190,7 @@ def open_followup_task(invoice, *, actor):
         return None  # app de tarefas desligada nesta organização
 ```
 
-O manifesto de `billing` declara `com.example.tasks` em `dependencies`. Não existem dependências opcionais: toda integração que exige o código de outra app precisa declará-la no manifesto e tratar a desativação por organização capturando `Unavailable`.
+O manifesto de `billing` declara `com.example.tasks` em `dependencies`. Não existem dependências opcionais: toda integração que exige o código de outra app precisa declará-la no manifesto e tratar a desativação por organização capturando `Unavailable`. Para apenas aparecer nas telas de outra app (um destaque, um aviso, uma aba), sem chamar o código dela, contribua num [encaixe de interface](extending.md#contribuir-para-uma-app-que-pode-não-estar-instalada) só pelo nome: não há import nem dependência, e a contribuição fica inerte onde a outra app não estiver instalada ou ativa.
 
 Apps first-party, como a agenda, são declaradas da mesma maneira — pelo `app_id` com a faixa correspondente à versão do core: `"dependencies": {"org.skeleton.calendar": ">=0.14.0,<0.15.0"}`. Como a agenda e o livro contábil são bibliotecas first-party, a dependência é sempre satisfeita (a biblioteca é instalada junto com a app) e fica automaticamente efetiva nas organizações em que a app está ativa, sem exigir ativação própria — tanto em apps do projeto quanto em pacotes `.skapp` ([extensão](extending.md#apps-first-party-do-núcleo-skeletoncontrib)).
 
@@ -599,7 +600,8 @@ O arquivo `docs/service-api.md` de cada app deve conter:
 3. **Serviços:** para cada classe e método, assinatura, descrição, seções Autorização, Erros e Efeitos e um exemplo de chamada.
 4. **DTOs:** campos, tipos e significado.
 5. **Eventos publicados** (se houver): tipos e payload.
-6. **Histórico de versões:** métodos adicionados, depreciados e removidos.
+6. **Encaixes de interface** (se houver): os [encaixes](extending.md#encaixes-de-interface) que a app declara (nome, tipo, sujeito e tela) e as contribuições que registra em encaixes de outras apps.
+7. **Histórico de versões:** métodos e encaixes adicionados, depreciados e removidos.
 
 O modelo pronto está no skill `service-api` (`references/templates.md`).
 

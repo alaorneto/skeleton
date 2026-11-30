@@ -95,9 +95,19 @@ O campo `body` é classificado como sensível no `TableSpec` e não faz parte de
 ## Eventos publicados
 Não se aplica: a app de exemplo não publica eventos de domínio.
 
+## Encaixes de interface
+A app declara um encaixe na própria tela ([encaixes de interface](../../../docs/extending.md#encaixes-de-interface)). Outras apps contribuem nele só pelo nome, sem importar esta app nem declará-la em `dependencies`; sem a app instalada e ativa, a contribuição fica inerte.
+
+| Encaixe | Tipo | Sujeito | Onde aparece |
+|---|---|---|---|
+| `example_notes.note_highlights` | `highlight` (até 6 contribuições) | `note_id` (`sysid` da nota) | Topo da página da nota (`example_notes:note`, `/o/<org>/apps/example_notes/notes/<sysid>/`) |
+
+A própria app contribui com `example_notes.freshness` ("Atualizada há N dias", em tom de atenção a partir de 90 dias), com porta `read` em `example_notes.note` e leitura por `get_note`. O nome, o tipo e o sujeito do encaixe seguem as regras de versionamento deste contrato.
+
 ## Histórico de versões
 | Versão | Mudança |
 |---|---|
 | 0.3.0 | Primeira versão: `note_count`, `list_notes`, `get_note`, `create_note`, `update_note` e `NoteSummary` |
 | 0.4.0 | `request_publication`, `publication_status` e `PublicationStatus`, sobre o fluxo de processo `example_notes.publication` (núcleo com `skeleton.flows`) |
 | 0.6.0 | `recent_notes`, para alimentar o quadro `example_notes.recent` do painel |
+| 0.9.0 | Encaixe de interface `example_notes.note_highlights` na página da nota, sem mudança nos métodos |

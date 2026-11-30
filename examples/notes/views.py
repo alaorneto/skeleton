@@ -1,6 +1,7 @@
 from django.contrib import messages
 from django.db import transaction
 from django.shortcuts import redirect, render
+from django.urls import reverse
 from django.utils.translation import gettext
 from django.views.decorators.http import require_POST
 from rest_framework.response import Response
@@ -25,6 +26,19 @@ def home(request, organization_id):
         "example_notes/home.html",
         {"heading": configuration.get("heading"), "count": count, "organization_id": organization_id, "notes": notes},
     )
+
+
+@tenant_page()
+def note(request, organization_id, note_id):
+    """The page of one note, with the slot example_notes.note_highlights (#1056)."""
+    found = NoteService().get_note(actor=request.user, note_id=note_id)  # NotFound answers 404.
+    heading = ApplicationService().my_configuration(actor=request.user, app_label="example_notes").get("heading")
+    breadcrumbs = [
+        {"label": heading, "url": reverse("example_notes:home", kwargs={"organization_id": organization_id})},
+        {"label": found.title},
+    ]
+    context = {"organization_id": organization_id, "note": found, "breadcrumbs": breadcrumbs}
+    return render(request, "example_notes/note.html", context)
 
 
 @tenant_page()
