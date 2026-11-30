@@ -12,6 +12,7 @@ from . import (
     environment,  # noqa: F401 - registers its checks
     extensions,  # noqa: F401 - registers its checks
     frozen,  # noqa: F401 - registers its checks
+    migrations,  # noqa: F401 - registers its checks
     schema,  # noqa: F401 - registers its checks
     service_api,  # noqa: F401 - registers its checks
     shell,  # noqa: F401 - registers its checks

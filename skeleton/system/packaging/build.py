@@ -153,6 +153,24 @@ def check_migration_leaves(app_root, manifest):
     return f"Manifest migrations.leaves {sorted(declared)} differ from the migration files {sorted(actual)}."
 
 
+def migration_rule_errors(app_root, manifest):
+    """The E054/W054 violations of an app's own migrations, read from the files (#1011)."""
+    from skeleton.system.migration_rules import record_tables_in, scan_migrations
+
+    directory = Path(app_root) / "migrations"
+    if not directory.is_dir():
+        return []
+    return scan_migrations(directory, record_tables_in(directory, manifest["app_label"]), relative_to=Path(app_root))
+
+
+def migration_rule_error(app_root, manifest):
+    """The first E054 violation as a message, or None; W054 never refuses a build."""
+    for violation in migration_rule_errors(app_root, manifest):
+        if violation.is_error:
+            return f"{violation.code} {violation.path}:{violation.line} ({violation.operation}): {violation.message}"
+    return None
+
+
 def _scan_application_root(root, manifest_source):
     """Archive payloads plus (code, message, path) violations the build rejects, in walk order."""
     payloads, violations = {}, []
@@ -192,6 +210,9 @@ def build_package(app_root, manifest_path, output_path, private_key_path, wheels
     leaves_problem = check_migration_leaves(root, manifest)
     if leaves_problem:
         _fail(leaves_problem)
+    rule = migration_rule_error(root, manifest)
+    if rule:
+        _fail(rule)  # What the record guards would refuse in production (#1011).
     if "service_api" not in manifest["runtime"]:
         # Historical artifacts without it still load; a new publication must declare its service API.
         _fail("New releases require runtime.service_api (docs/service-api.md).")

@@ -956,7 +956,7 @@ def plan_summary(plan, inventory):
     """The plain-language summary that opens the preview and the approval (#823)."""
     migrations = [item for item in (plan.get("migrations") or ()) if isinstance(item, dict)]
     irreversible = any(
-        isinstance(step, dict) and step.get("reversible") is False
+        isinstance(step, dict) and (step.get("reversible") is False or step.get("data") == "lost")
         for item in migrations
         for step in item.get("operations") or ()
     )

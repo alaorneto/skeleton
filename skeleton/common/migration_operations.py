@@ -283,9 +283,11 @@ class InstallRecordInfrastructure(Operation):
     def database_backwards(self, app_label, schema_editor, from_state, to_state):
         if self.replaces is not None:
             # Superseding operation: restore the previous frozen infrastructure, never drop it.
-            InstallRecordInfrastructure(self.app_label, self.model_name, self.replaces).database_forwards(
-                app_label, schema_editor, from_state, to_state
-            )
+            previous = InstallRecordInfrastructure(self.app_label, self.model_name, self.replaces)
+            # A column added earlier in this same migration still exists until its AddField is undone,
+            # right after: the previous specification may lack it (sk_flows.0009, #1011).
+            previous.columns_may_exceed = True
+            previous.database_forwards(app_label, schema_editor, from_state, to_state)
             return
         require_postgresql(schema_editor.connection)
         model = from_state.apps.get_model(self.app_label, self.model_name)
@@ -361,7 +363,8 @@ class InstallRecordInfrastructure(Operation):
         declared = self.specification.get("columns")
         fields = {field.column: field for field in model._meta.concrete_fields}
         if declared is not None:
-            if {column["name"] for column in declared} != set(fields):
+            names = {column["name"] for column in declared}
+            if names != set(fields) and not (getattr(self, "columns_may_exceed", False) and names <= set(fields)):
                 raise ValueError(
                     f"{model._meta.label}: frozen infrastructure columns must exactly match the historical model."
                 )

@@ -6,6 +6,31 @@ import sys
 from pathlib import Path
 
 
+def data_reversibility(operation: object) -> str | None:
+    """What undoing ``operation`` does to the data (#1011): ``lost``, ``depends`` or None (nothing to say).
+
+    ``lost``: the reverse cannot bring the data back (a ``RunSQL`` or ``RunPython`` whose reverse is a
+    no-op, a removed field or model). ``depends``: it works or fails by the rows there are (a constraint,
+    an altered field, a real reverse SQL or code). The plan shows the first as "cannot be undone".
+    """
+    from django.db import migrations
+
+    if isinstance(operation, migrations.RunSQL):
+        reverse = operation.reverse_sql
+        if reverse is None:
+            return None  # Not reversible at all: ``reversible`` already says so.
+        return "lost" if reverse in (migrations.RunSQL.noop, "", [], ()) else "depends"
+    if isinstance(operation, migrations.RunPython):
+        if operation.reverse_code is None:
+            return None
+        return "lost" if operation.reverse_code is migrations.RunPython.noop else "depends"
+    if isinstance(operation, (migrations.RemoveField, migrations.DeleteModel)):
+        return "lost"
+    if isinstance(operation, (migrations.AddConstraint, migrations.AlterField)):
+        return "depends"
+    return None
+
+
 def main() -> None:
     import django
 
@@ -38,7 +63,11 @@ def main() -> None:
     for migration, backwards in plan:
         operations = []
         for operation in migration.operations:
-            operations.append({"type": type(operation).__name__, "reversible": bool(operation.reversible)})
+            entry = {"type": type(operation).__name__, "reversible": bool(operation.reversible)}
+            data = data_reversibility(operation)
+            if data is not None:
+                entry["data"] = data  # What the reverse does to the rows (#1011).
+            operations.append(entry)
         migrations.append(
             {
                 "app_label": migration.app_label,
