@@ -419,6 +419,12 @@ class DeploymentService:
         except OSError as error:
             log_internal_error(error)
 
+    def settle(self, operation: JSON, **changes: Any) -> None:
+        """Change the operation's fields, such as its state, without a new stage in its events."""
+        operation.update(changes)
+        operation["updated_at"] = now()
+        self.store.put("operations", operation["id"], operation)
+
     def maintain(self, operation: JSON) -> None:
         atomic_json(
             self.config["maintenance_marker"], {"operation": operation["id"], "stage": operation["stage"]}, 0o644
