@@ -156,3 +156,12 @@ def test_no_service_waits_for_the_web_and_each_stop_outlasts_its_launchers_grace
 def test_the_agent_is_healthy_only_when_its_socket_accepts_a_connection(name):
     _, services = compose_blocks(name)
     assert "s.connect('/control/agent.sock')" in services["agent"] and "S_ISSOCK" not in services["agent"]
+
+
+@pytest.mark.parametrize("name", FILES)
+def test_the_web_serves_the_maintenance_page_on_its_own_port_while_stopped(name):
+    """#1006: the proxy never shows its own 503 while the agent keeps the web stopped."""
+    _, services = compose_blocks(name)
+    assert '"--maintenance-bind", "0.0.0.0:8000"' in services["web"] and '"--bind", "0.0.0.0:8000"' in services["web"]
+    for service in ("worker", "scheduler"):
+        assert "--maintenance-bind" not in services[service]

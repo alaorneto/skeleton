@@ -40,6 +40,125 @@ else:
     from .control import HEARTBEAT_SECONDS, SERVICE, read_json, valid_request, write_json
 
 POLL_SECONDS = 0.5
+STATUS_FILE = "status.json"  # Written by the agent in the control directory (#1006).
+PHASES = {
+    "rollback": "A atualização não deu certo e o sistema está voltando sozinho para a versão anterior.",
+    "running": "A atualização está em andamento.",
+    "back": "A atualização foi desfeita; o site volta na versão anterior em instantes.",
+    "attention": "A atualização precisa da atenção do administrador do servidor.",
+    "done": "A atualização terminou; o site volta em instantes.",
+    "idle": "O site está em manutenção e volta em instantes.",
+}
+
+
+def public_phase(status: dict[str, Any] | None) -> str:
+    """The phase a visitor sees, from the agent's public status (#1006)."""
+    if not status:
+        return "idle"
+    state, stage = status.get("state"), status.get("stage")
+    if state == "running" and stage == "auto_rollback_started":
+        return "rollback"
+    if state in ("queued", "running"):
+        return "running"
+    if state in ("cancelled", "restored"):
+        return "back"
+    if state in ("failed", "interrupted"):
+        return "attention"
+    if state == "succeeded":
+        return "done"
+    return "idle"
+
+
+def maintenance_page(status: dict[str, Any] | None) -> bytes:
+    """The page the web container answers while its service is stopped: plain HTML, no script."""
+    import html
+
+    phase = public_phase(status)
+    stage = html.escape(str((status or {}).get("stage") or ""))
+    detail = f"<p>Etapa: <code>{stage}</code></p>" if stage and phase in ("running", "rollback") else ""
+    return (
+        '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta http-equiv="refresh" content="15"><title>Em manutenção</title></head>'
+        f"<body><main><h1>Em manutenção</h1><p>{html.escape(PHASES[phase])}</p>{detail}"
+        '<p><a href="/deployment-status/">Andamento</a></p></main></body></html>'
+    ).encode()
+
+
+class MaintenanceServer:
+    """While the child is not running, the port it serves answers 503 with the maintenance page (#1006).
+
+    Only GET and HEAD; ``/deployment-status/`` is the public status as JSON (stage, state, rollback and
+    when), never an error code, a path or a secret. No request is logged.
+    """
+
+    def __init__(self, bind: str, status_path: Path):
+        host, _, port = bind.rpartition(":")
+        self.address = (host or "0.0.0.0", int(port))  # noqa: S104 - the port the web serves
+        self.status_path = status_path
+        self.server: Any = None
+        self.thread: threading.Thread | None = None
+
+    def handler(self) -> Any:
+        from http.server import BaseHTTPRequestHandler
+
+        status_path = self.status_path
+
+        class Handler(BaseHTTPRequestHandler):
+            server_version = "skeleton-maintenance"
+            sys_version = ""
+
+            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - BaseHTTPRequestHandler's name
+                return  # Never a path, a query or an address in the logs.
+
+            def _answer(self, body: bool) -> None:
+                import json
+
+                status = read_json(status_path)
+                if self.path.split("?", 1)[0] == "/deployment-status/":
+                    value = {key: (status or {}).get(key) for key in ("stage", "state", "rollback", "updated_at")}
+                    value["phase"] = public_phase(status)
+                    payload, kind, code = json.dumps(value).encode(), "application/json", 200
+                else:
+                    payload, kind, code = maintenance_page(status), "text/html; charset=utf-8", 503
+                self.send_response(code)
+                self.send_header("Content-Type", kind)
+                self.send_header("Content-Length", str(len(payload)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Retry-After", "30")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                if body:
+                    self.wfile.write(payload)
+
+            def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler's name
+                self._answer(True)
+
+            def do_HEAD(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler's name
+                self._answer(False)
+
+        return Handler
+
+    def start(self) -> None:
+        if self.server is not None:
+            return
+        from http.server import ThreadingHTTPServer
+
+        try:
+            self.server = ThreadingHTTPServer(self.address, self.handler())
+        except OSError as error:
+            log(f"maintenance page not served: {error}")
+            self.server = None
+            return
+        self.thread = threading.Thread(target=self.server.serve_forever, name="launcher-maintenance", daemon=True)
+        self.thread.start()
+
+    def stop(self) -> None:
+        if self.server is None:
+            return
+        self.server.shutdown()
+        self.server.server_close()
+        self.server, self.thread = None, None
 
 
 def log(message: str) -> None:
@@ -133,6 +252,8 @@ class Launcher:
         self.reason = ""
         self.ignored = ""
         self.terminating = False
+        bind = getattr(options, "maintenance_bind", "") or ""
+        self.maintenance = MaintenanceServer(bind, Path(options.control) / STATUS_FILE) if bind else None
         self._state_lock = threading.Lock()
         self._published: dict[str, Any] | None = None
         self._beat_stop = threading.Event()
@@ -184,6 +305,8 @@ class Launcher:
             self.publish("waiting" if reason == "waiting" else "failed", reason)
             return
         self.release = release
+        if self.maintenance is not None:
+            self.maintenance.stop()  # The child takes the port back.
         command = command_for(self.template, release)
         kwargs: dict[str, Any] = {"cwd": release, "env": release_environment(release)}
         if os.name == "posix":
@@ -256,6 +379,8 @@ class Launcher:
     def step(self) -> int | None:
         """One pass of the loop; an exit code when the launcher must end."""
         self.apply()
+        if self.maintenance is not None and self.child is None:
+            self.maintenance.start()  # Nothing serves the port: the maintenance page does (#1006).
         if self.child is not None:
             code = self.child.poll()
             if code is not None:
@@ -289,6 +414,8 @@ class Launcher:
             return 0
         finally:
             self._beat_stop.set()
+            if self.maintenance is not None:
+                self.maintenance.stop()
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -298,6 +425,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--state", required=True, help="Directory of this service's state (written here)")
     parser.add_argument("--releases-root", required=True)
     parser.add_argument("--active", required=True, help="The active release pointer the agent switches")
+    parser.add_argument(
+        "--maintenance-bind",
+        default="",
+        help="HOST:PORT the child serves: while it is stopped, the maintenance page answers there (#1006)",
+    )
     parser.add_argument("--grace", type=float, default=30.0, help="Seconds between SIGTERM and SIGKILL")
     parser.add_argument(
         "--wait-for-agent", action="store_true", help="Start only on the agent's restart request (cluster, #681)"
