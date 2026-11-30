@@ -140,10 +140,16 @@ def fixture_words(scenario) -> set[str]:
             values += [(code,) for code in Role.objects.values_list("code", flat=True)]
     from skeleton.system.app_registry import all_apps
 
-    # App manifests are data of each app (name, description, menu labels), not core text.
+    # App manifests are data of each app (name, description, menu labels and the labels of its
+    # screens, listed in the settings areas since #1058), not core text.
     for manifest in all_apps():
         values.append(
-            (manifest.label, getattr(manifest, "description", ""), *(entry.label for entry in manifest.navigation))
+            (
+                manifest.label,
+                getattr(manifest, "description", ""),
+                *(entry.label for entry in manifest.navigation),
+                *(screen.label for screen in manifest.administration.screens),
+            )
         )
     for row in values:
         for value in row:

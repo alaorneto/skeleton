@@ -43,6 +43,8 @@ A configuração organizacional continua persistida em `AppInstallation`, com re
 
 Configuração e parâmetros da organização exigem a capacidade `apps.manage` (gestor de apps ou administrador); sem ela, o painel responde 404. Usuários com acesso apenas aos dados de negócio utilizam o catálogo e o viewer, não o painel de parâmetros. O painel exibe somente as apps disponibilizadas pela plataforma e sinaliza as ativas que foram retiradas ("Indisponibilizada pela plataforma"), permitindo apenas desativá-las. Telas de configuração permanecem acessíveis enquanto a app está desativada; já rotas próprias de negócio e API, listas, formulários e policies continuam bloqueadas pela ativação.
 
+**Nas áreas de configuração.** As telas de parâmetros também aparecem onde quem configura as procura, sem mudar a autorização de nenhuma delas (#1058). Na área de configuração da organização (`/o/<org>/admin/`), o grupo **Apps**, depois dos grupos fixos, traz uma entrada por tela `scope: "organization"` de cada app **efetiva** na organização, apenas para quem tem `apps.manage` (`app_settings_entries` em `skeleton/web/navigation.py`, sobre `effective_organization_screens` de `skeleton/system/administration.py`, sem consulta além dos estados já memorizados na requisição). Na administração da plataforma, o menu lateral ganha o grupo **Apps** com as telas `scope: "platform"` das apps instaladas cujo handler está registrado, apenas para o administrador da plataforma (`platform_app_screens` em `skeleton/web/platform/context.py`). A ordem segue a das apps na navegação e, dentro de cada app, a `order` da tela; o ícone é o da primeira entrada de navegação da app. Cada entrada leva à rota que a tela já tem, que continua revalidando no servidor (`apps.manage`, ativação, MFA e, na plataforma, o guarda e a reautenticação de telas `sensitive`). Desativar a app tira a entrada.
+
 Configurações globais não são inferidas da configuração da organização: uma app que precise de parâmetros globais declara tela própria de escopo `platform` e usa modelo e serviço globais dedicados. Segredos pertencem exclusivamente à configuração privada do deployment, nunca ao JSON organizacional.
 
 ### Lifecycle
@@ -70,9 +72,27 @@ Todo núcleo publicado entende `manifest_version=2` e as dimensões `col_span` e
 | `url_name` | Somente `custom` de organização, resolvível no namespace da própria app |
 | `handler_id` | Somente `custom` de plataforma, callable registrado pelo código da app |
 | `organization_admin_only` | Obrigatório `true` para `custom` de organização; o nome é histórico, a tela exige `apps.manage` |
+| `require` | Opcional, somente `custom` de organização: nome `<app_label>.<nome>` de uma condição registrada pela própria app; exige piso `ADMIN_REQUIREMENT_CORE_MINIMUM` (0.14.0) ([condição da tela](#condição-da-tela-require)) |
 | `sensitive` | Exige reautenticação recente na tela global |
 
 Handlers de plataforma recebem a `request` já protegida, sem permissão universal nem imports controlados pelo cliente. Seus módulos pertencem à app e os IDs não podem colidir. Código assinado é código confiável para execução, **não** uma sandbox: telas próprias devem respeitar o contrato de parâmetros e nunca implementar um viewer disfarçado.
+
+### Condição da tela (`require`)
+
+Uma tela `custom` de organização pode exigir, além de `apps.manage`, uma condição própria da app (#1058), por exemplo um período ainda aberto. A app registra a condição em `AppConfig.ready()` com `register_admin_requirement("<app_label>.<nome>", condicao)`, importado de `skeleton.system.administration`; a função tem a forma `condicao(*, request, actor) -> str | None` e devolve `None` quando a tela pode ser alterada ou o motivo, em texto, de não poder. O registro recusa nome fora do formato, app não registrada, código fora do pacote da app, assinatura sem as palavras-chave `request` e `actor` e outro callable sob um nome já usado.
+
+O guarda das rotas da app (`guard_application_screen`) avalia a condição depois da autorização normal da tela, que não muda: a condição só restringe e nunca abre uma tela a quem não tem `apps.manage`. A view da tela recebe os argumentos nomeados `read_only` e `read_only_reason`; com motivo, `read_only=True` e a tela deve se apresentar só para leitura, mostrando o motivo. Qualquer método que não seja `GET`, `HEAD` ou `OPTIONS` é recusado com 403 antes de a view rodar, então nada é gravado. A condição falha fechada: se levantar uma exceção ou devolver algo que não seja `None` nem texto, a tela fica só para leitura com o motivo neutro "Esta configuração não pode ser alterada agora." (o log recebe apenas o nome da condição e a classe do erro).
+
+```python
+# applications/acme_orders/apps.py, em ready()
+from skeleton.system.administration import register_admin_requirement
+
+from .admin import period_open  # def period_open(*, request, actor): devolve None ou o motivo
+
+register_admin_requirement("acme_orders.period_open", period_open)
+```
+
+No manifesto, a tela declara `"require": "acme_orders.period_open"`; o build e o `package doctor` recusam o campo com piso de núcleo abaixo de `ADMIN_REQUIREMENT_CORE_MINIMUM` (0.14.0), e uma condição declarada sem registro é erro `skeleton.E013`.
 
 Exemplo do contrato atual:
 
@@ -103,7 +123,7 @@ Esse bloco pertence à chave `runtime` do `applications/<package>/manifest.json`
 
 Antes de importar qualquer código, o validador do pacote verifica esquema fechado, tipos, propriedade, namespaces, limites, assinatura e inventário. Os limites estruturais são: até 100 entradas por lista de seções, telas ou abas; até 200 modelos de apresentação; até 200 entradas de campo por layout; rótulos de até 200 caracteres; textos de ajuda de até 2000 caracteres.
 
-Com o Django carregado no staging, `skeleton.E013` verifica modelos expostos da própria app, campos concretos e allowlists, cobertura do formulário, widgets, título escalar, rotas próprias HTML e API, handlers e colisões com as raízes reservadas `platform/` e `admin/`. Qualquer declaração inválida bloqueia o cutover, sem fallback silencioso.
+Com o Django carregado no staging, `skeleton.E013` verifica modelos expostos da própria app, campos concretos e allowlists, cobertura do formulário, widgets, título escalar, rotas próprias HTML e API, handlers, condições de `require` registradas e colisões com as raízes reservadas `platform/` e `admin/`. Qualquer declaração inválida bloqueia o cutover, sem fallback silencioso.
 
 ## 4. Viewer de negócio fora do admin
 

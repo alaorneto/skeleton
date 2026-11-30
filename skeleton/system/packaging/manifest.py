@@ -20,6 +20,7 @@ from skeleton.versioning import version_satisfies
 from . import limits
 from .errors import PackageError, _fail
 from .limits import (
+    ADMIN_REQUIREMENT_CORE_MINIMUM,
     BUNDLED_KIND,
     BUNDLED_KINDS,
     BUNDLED_LABEL_PREFIX,
@@ -274,6 +275,11 @@ def _validate_presentation(m, r, label, prefix):
         m["compatibility"]["skeleton"], MARKDOWN_WIDGET_CORE_MINIMUM
     ):
         _fail("The markdown widget requires a core minimum of " + MARKDOWN_WIDGET_CORE_MINIMUM + ".")
+    screens = r.get("administration", {}).get("screens", ())
+    if any(screen.get("require") is not None for screen in screens) and not _core_floor_at_least(
+        m["compatibility"]["skeleton"], ADMIN_REQUIREMENT_CORE_MINIMUM
+    ):
+        _fail("A screen requirement (require) needs a core minimum of " + ADMIN_REQUIREMENT_CORE_MINIMUM + ".")
     if "service_api" in r:
         _validate_service_api(r["service_api"], prefix)
         if not _core_floor_at_least(m["compatibility"]["skeleton"], SERVICE_API_CORE_MINIMUM):

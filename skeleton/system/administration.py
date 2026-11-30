@@ -1,14 +1,35 @@
 """Application administration is derived from the active, code-owned registry."""
 
+import logging
+
 from django.core.exceptions import PermissionDenied
 from django.http import Http404
 from django.urls import resolve, reverse
+from django.utils.translation import gettext
 
 from skeleton.access.capabilities import APPS_MANAGE, require_capability
 from skeleton.tenancy.context import current_context
 
 from .app_registry import get_app
 from .applications import require_application_enabled
+from .presentation import register_admin_requirement
+
+__all__ = [
+    "application_identity",
+    "application_manifest",
+    "effective_organization_screens",
+    "guard_application_screen",
+    "platform_screens",
+    "register_admin_requirement",
+    "require_apps_manager",
+    "resolve_application_screen",
+    "screen_requirement_reason",
+    "screen_sections",
+    "tenant_screen_url",
+]
+
+logger = logging.getLogger(__name__)
+SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
 def require_apps_manager(user):
@@ -94,8 +115,38 @@ def screen_sections(manifest, *, user, scope):
     ]
 
 
+def screen_requirement_reason(screen, *, request):
+    """``None`` when the person may change the screen, else why not (#1058); always ``None`` without ``require``.
+
+    The condition only restricts: it runs after the screen's own authorization. It fails closed: a
+    condition that is missing, raises or answers anything but ``None`` or a text keeps the screen
+    read-only, with a neutral reason when it gave none.
+    """
+    if not screen.require:
+        return None
+    from .presentation import get_admin_requirement
+
+    neutral = gettext("Esta configuração não pode ser alterada agora.")
+    try:
+        reason = get_admin_requirement(screen.require)(request=request, actor=request.user)
+    except Exception as exc:  # noqa: BLE001 - fail closed: read-only, only the class goes to the log.
+        logger.warning(
+            "admin_requirement_failed",
+            extra={"operation": "admin_requirement", "reason_code": screen.require, "error_class": type(exc).__name__},
+        )
+        return neutral
+    if reason is None:
+        return None
+    return reason if isinstance(reason, str) and reason.strip() else neutral
+
+
 def guard_application_screen(request, view_name, *, app_label=None):
-    """Parameter screens require tenant administration; other app routes require activation."""
+    """Parameter screens require tenant administration; other app routes require activation.
+
+    For a ``custom`` organization screen that declares ``require`` (#1058), returns the keyword
+    arguments its view receives: ``read_only`` and ``read_only_reason``. A refused condition lets
+    only safe methods through; any write is refused with 403 before the view runs.
+    """
     if app_label is not None:
         manifest = application_manifest(app_label)
     else:
@@ -103,12 +154,18 @@ def guard_application_screen(request, view_name, *, app_label=None):
         try:
             manifest = get_app(namespace)
         except KeyError:
-            return
+            return None
     for screen in manifest.administration.screens:
         if screen.scope == "organization" and screen.kind == "custom" and screen.url_name == view_name:
             resolve_application_screen(manifest.app_label, screen.id, user=request.user, scope="organization")
-            return
+            if not screen.require:
+                return None
+            reason = screen_requirement_reason(screen, request=request)
+            if reason is not None and request.method not in SAFE_METHODS:
+                raise PermissionDenied(reason)
+            return {"read_only": reason is not None, "read_only_reason": reason or ""}
     require_application_enabled(manifest.app_label)
+    return None
 
 
 def tenant_screen_url(manifest, screen, organization_id):
@@ -125,3 +182,41 @@ def tenant_screen_url(manifest, screen, organization_id):
     if not url.startswith(prefix) or url.startswith("//") or resolve(url).view_name != screen.url_name:
         raise Http404
     return url
+
+
+def effective_organization_screens():
+    """``(manifest, screen)`` of the organization screens of the apps effective here (#1058).
+
+    In the order of the apps in the navigation and, within an app, by the ``order`` of the screen.
+    No query beyond the memoized application states: the settings area lists them for whom holds
+    ``apps.manage``; each screen keeps its own authorization when opened.
+    """
+    from .app_registry import all_apps
+    from .applications import application_states
+
+    states = application_states()
+    return [
+        (manifest, screen)
+        for manifest in all_apps()
+        if states.get(manifest.app_label, {}).get("effective")
+        for screen in sorted(manifest.administration.screens, key=lambda item: (item.order, item.id))
+        if screen.scope == "organization"
+    ]
+
+
+def platform_screens():
+    """``(manifest, screen)`` of the platform screens of the installed apps whose handler is registered (#1058)."""
+    from .app_registry import all_apps
+    from .presentation import get_admin_handler
+
+    result = []
+    for manifest in all_apps():
+        for screen in sorted(manifest.administration.screens, key=lambda item: (item.order, item.id)):
+            if screen.scope != "platform" or screen.kind != "custom":
+                continue
+            try:
+                get_admin_handler(manifest.app_label, screen.handler_id)
+            except KeyError:
+                continue  # The screen answers 404 until the app registers it: no dead link.
+            result.append((manifest, screen))
+    return result

@@ -50,6 +50,8 @@ PUBLIC_CORE_NAMES: dict[str, frozenset[str] | None] = {
         {"TableSpec", "register", "AttachmentPolicy", "CommentPolicy", "GlobalSearchPolicy", "SealPolicy"}
     ),
     "skeleton.system.record_operations": frozenset({"RecordOperations", "register_record_operations"}),
+    # The condition an organization custom screen may require (#1058): registration in AppConfig.ready().
+    "skeleton.system.administration": frozenset({"register_admin_requirement"}),
     # Widgets of the organization dashboard (#620): registration in AppConfig.ready().
     "skeleton.system.dashboard_widgets": frozenset({"DashboardWidget", "register_dashboard_widget"}),
     "skeleton.access.policies": frozenset(
