@@ -8,21 +8,36 @@ API) in the request's tenant context: the gate only hides, and a note the person
 one from another organization, hides the contribution.
 """
 
+from importlib.util import find_spec
+
 from django.utils import timezone
 from django.utils.translation import gettext, gettext_lazy, ngettext
 
-from skeleton.system.slots import Highlight, Slot, SlotContribution, contribute, declare_slot
-
 from .service_api import NoteService
 
-NOTE_HIGHLIGHTS = Slot(
-    name="example_notes.note_highlights",
-    owner_app="example_notes",
-    kind="highlight",
-    subject=("note_id",),
-    label=gettext_lazy("Destaques da anotação"),
-    description=gettext_lazy("Indicadores curtos no topo da página de uma anotação."),
-    limit=6,
+
+def slots_available() -> bool:
+    """Whether the core has interface slots (0.15.0 on): the manifest still accepts older cores (#1063)."""
+    return find_spec("skeleton.system.slots") is not None
+
+
+if slots_available():
+    from skeleton.system.slots import Highlight, Slot, SlotContribution, contribute, declare_slot
+else:  # pragma: no cover - exercised against a core before 0.15.0 (upgrade rehearsal)
+    Highlight = Slot = SlotContribution = contribute = declare_slot = None
+
+NOTE_HIGHLIGHTS = (
+    None
+    if Slot is None
+    else Slot(
+        name="example_notes.note_highlights",
+        owner_app="example_notes",
+        kind="highlight",
+        subject=("note_id",),
+        label=gettext_lazy("Destaques da anotação"),
+        description=gettext_lazy("Indicadores curtos no topo da página de uma anotação."),
+        limit=6,
+    )
 )
 STALE_AFTER_DAYS = 90
 
@@ -40,14 +55,18 @@ def freshness(*, request, actor, note_id):
     )
 
 
-FRESHNESS = SlotContribution(
-    slot=NOTE_HIGHLIGHTS.name,
-    name="example_notes.freshness",
-    owner_app="example_notes",
-    label=gettext_lazy("Atualização"),
-    context=freshness,
-    table_key="example_notes.note",
-    action="read",
+FRESHNESS = (
+    None
+    if SlotContribution is None
+    else SlotContribution(
+        slot=NOTE_HIGHLIGHTS.name,
+        name="example_notes.freshness",
+        owner_app="example_notes",
+        label=gettext_lazy("Atualização"),
+        context=freshness,
+        table_key="example_notes.note",
+        action="read",
+    )
 )
 
 

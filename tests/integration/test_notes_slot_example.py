@@ -59,3 +59,22 @@ def test_the_note_page_shows_the_highlight(scenario, client, subtests, monkeypat
         monkeypatch.setattr("examples.notes.slots.timezone", SimpleNamespace(now=lambda: later))
         html = render_slot_for(SLOT, actor=scenario.member, organization=scenario.a, note_id=note.pk)
         assert "120" in html and "Considere revisar o conteúdo." in html and "Atenção:" in html
+
+
+def test_the_note_page_opens_without_slots_on_an_older_core(scenario, client, monkeypatch):
+    """A core before 0.15.0 has no ``skeleton.system.slots`` (#1063): the page opens without highlights."""
+    monkeypatch.setattr("examples.notes.views.slots_available", lambda: False)
+    note = make_note(scenario, scenario.a, "Sem encaixes")
+    client.force_login(scenario.member)
+    page = client.get(reverse("example_notes:note", kwargs={"organization_id": scenario.a.pk, "note_id": note.pk}))
+    assert page.status_code == 200
+    html = page.content.decode()
+    assert "Sem encaixes" in html and "Destaques da anotação" not in html and "Atualizada há" not in html
+
+
+def test_slots_are_detected_by_the_module_of_the_core(monkeypatch):
+    from examples.notes import slots
+
+    assert slots.slots_available()
+    monkeypatch.setattr(slots, "find_spec", lambda name: None)
+    assert not slots.slots_available()
