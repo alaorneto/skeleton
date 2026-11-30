@@ -71,6 +71,7 @@ Declaração no manifesto (`manifest_version` 2):
 - Declarar o campo exige `compatibility.skeleton` com piso mínimo `SERVICE_API_CORE_MINIMUM` (como todo núcleo publicado a partir de 0.1.0 entende o campo, o piso é `0.0.0`, mantendo o mecanismo pronto para releases futuras). `package build` grava esse piso no artefato.
 - Manifestos históricos sem o campo continuam carregando com o aviso `skeleton.W018` até a versão do core que o torne obrigatório; `package build` e `package doctor` já exigem o campo, o módulo e `docs/service-api.md`.
 - `skeleton.service_api.registry.service_registry()` devolve o mapa `app_id → classes` resolvidas para introspecção e documentação; `/platform/apps/<app_label>/documentation/` exibe o `service-api.md` da app.
+- `skeleton.service_api.inspection.app_slots()` devolve o mapa `app_label → AppSlots` com os [encaixes de interface](extending.md#encaixes-de-interface) que cada app declara e as contribuições que registra; `manage.py skeleton_slots` mostra o mesmo na linha de comando.
 
 ## Forma de um serviço e de seus métodos
 

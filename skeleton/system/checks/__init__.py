@@ -17,6 +17,7 @@ from . import (
     schema,  # noqa: F401 - registers its checks
     service_api,  # noqa: F401 - registers its checks
     shell,  # noqa: F401 - registers its checks
+    slots,  # noqa: F401 - registers its checks
     sqltext,  # noqa: F401 - registers its checks
     widgets,  # noqa: F401 - registers its checks
 )
