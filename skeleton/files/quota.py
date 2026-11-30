@@ -4,9 +4,10 @@ Every change of the counter happens in the transaction that writes the attachmen
 ``SELECT ... FOR UPDATE`` on the organization row and then on its ``StorageUsage`` row (always
 in this order, so writers never deadlock). Two uploads that together exceed the quota
 serialize on those locks and the second one fails. The quota is
-``StorageQuota.quota_bytes`` when the platform set one for the organization, otherwise
-``SKELETON_FILES_ORG_QUOTA_BYTES`` (empty: unlimited). ``files.quota_recount`` rebuilds the
-counter from the live attachments every day.
+``StorageQuota.quota_bytes`` when the platform set one for the organization, otherwise the
+billing policy's allowance (#395), otherwise the storage its packages include (base package plus
+add-ons, #1032), otherwise ``SKELETON_FILES_ORG_QUOTA_BYTES`` (empty: unlimited).
+``files.quota_recount`` rebuilds the counter from the live attachments every day.
 """
 
 from __future__ import annotations
@@ -33,9 +34,14 @@ class Usage:
     recounted_at: Any = None
 
 
-def quota_for(organization_id: Any) -> tuple[int | None, bool]:
-    """``(quota, overridden)``: the platform override, the subscription's allowance or the default setting."""
+def quota_for(organization_id: Any, *, packages: Any = None) -> tuple[int | None, bool]:
+    """``(quota, overridden)``: the platform override, the subscription's allowance, the packages' or the default.
+
+    ``packages`` (a ``skeleton.system.product_packages.Packages``) replaces the organization's packages
+    for the preview of a change; by default they are read.
+    """
     from skeleton.common.entitlements import NO_OPINION, storage_quota
+    from skeleton.system.product_packages import included_storage_bytes, organization_packages
 
     from .models import StorageQuota
 
@@ -46,6 +52,10 @@ def quota_for(organization_id: Any) -> tuple[int | None, bool]:
     allowance = storage_quota(organization_id)
     if allowance is not NO_OPINION:
         return allowance, False  # type: ignore[return-value]
+    # What the base package and the add-ons include (#1032), when the base package sets storage.
+    included = included_storage_bytes(packages if packages is not None else organization_packages(organization_id))
+    if included is not None:
+        return included, False
     default = getattr(settings, "SKELETON_FILES_ORG_QUOTA_BYTES", None)
     return (default or None), False
 

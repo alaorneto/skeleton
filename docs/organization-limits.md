@@ -20,6 +20,7 @@ Por exemplo: com base 1, app X somando 2 e app Y somando 7, o limite é 10 quand
 |---|---|
 | Registro das métricas e das fontes, e a regra pura (`combine`) | `skeleton/common/limits.py` (sem import de `skeleton.*`) |
 | Métricas do núcleo, padrão da instância, contagem e recusa (`limit_status`, `check_limit`) | `skeleton/system/limits.py`, registrado em `SystemConfig.ready` |
+| Fonte `packages` (ordem 50): usuários incluídos no pacote base mais os de cada add-on vigente; nada quando o pacote base não define usuários ([#1032](https://github.com/alaorneto/skeleton/issues/1032)) | `skeleton/system/limits.py` (`package_limit_contributions`, via `skeleton/system/product_packages.py`) |
 | Fonte `apps` (ordem 100): `AppAvailability.limits` de cada app **em uso** na organização | `skeleton/system/limits.py` (`app_limit_contributions`) |
 | Fonte `billing` (ordem 200): `Price.limits × quantity` dos itens vivos da assinatura | `skeleton/billing/quota.py` (`plan_source`) |
 | Fonte `platform` (ordem 300) e limite fixo: `OrganizationLimitOverride` | `skeleton/system/limits.py` (`platform_bonus`, `live_override`) |
@@ -42,6 +43,8 @@ Para registrar uma métrica própria, a app chama `skeleton.service_api.billing.
 | `SKELETON_ORGANIZATION_MEMBER_LIMIT` | vazio | Limite padrão de membros para todas as organizações. Vazio ou `0` significa sem padrão. Faz parte do catálogo da [instância](deployment.md) e pode ser editado em `/platform/instance/`. |
 
 Instâncias que vendem um produto em níveis costumam definir um padrão inicial (por exemplo, `1`) e deixar que as fontes acrescentem vagas adicionais.
+
+**Com pacotes que incluem usuários** ([pacote base e add-on](product-instances.md#4-pacotes-de-apps-e-com-cobrança-preços-e-ofertas)), deixe `SKELETON_ORGANIZATION_MEMBER_LIMIT` vazio: a fonte `packages` já dá o limite (por exemplo, 5 do pacote base + 2 de um add-on = 7), e um padrão da instância seria somado a ele. Um pacote base sem usuários não limita; os acréscimos por app e o bônus da plataforma continuam somando.
 
 ## Acréscimo por app
 
@@ -67,7 +70,7 @@ Na página da organização (`/platform/organizations/<id>/`), a seção "Aplica
 - **Atribuir** (`skeleton.system.applications.assign_app`): no modo `selected`, concede a app e as dependências ainda indisponíveis para a organização e as ativa, dependências primeiro, aplicando as mesmas validações da ativação pela organização. Apps pagas sem direito na cobrança são recusadas ("App paga: use a cobrança da organização") sem gravar nada. Apps já em uso permanecem inalteradas.
 - **Retirar** (`unassign_app`): desativa a app mantendo configuração e dados preservados e, no modo `selected`, revoga a concessão. Se houver app dependente ainda ativa, a retirada é bloqueada e a mensagem informa qual é.
 
-Um **pacote de apps** aplica a mesma lógica a um nível completo: atribuir o pacote ativa suas apps e desativa as do pacote anterior que não permanecem, exibindo a prévia do limite de membros ([instância de produto](product-instances.md#4-pacotes-de-apps-e-com-cobrança-preços-e-ofertas)). Ambas as operações abrem o contexto de sistema `platform:apps` restrito àquela organização, a partir da requisição do administrador da plataforma. Concluída a ação, a página informa a mudança no limite (por exemplo, `"Limite de membros: 3 → 10"`).
+Um **pacote de apps** aplica a mesma lógica a um nível completo: atribuir o pacote base ativa suas apps e desativa as do pacote anterior que nenhum pacote vigente (base ou add-on) mantém, exibindo a prévia dos limites de membros e de armazenamento ([instância de produto](product-instances.md#4-pacotes-de-apps-e-com-cobrança-preços-e-ofertas)). Ambas as operações abrem o contexto de sistema `platform:apps` restrito àquela organização, a partir da requisição do administrador da plataforma. Concluída a ação, a página informa a mudança no limite (por exemplo, `"Limite de membros: 3 → 10"`).
 
 ## Onde é conferido
 

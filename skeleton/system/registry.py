@@ -377,16 +377,20 @@ def register_core_specs():
             (),
         ),
         "sk_system.appbundle": (
-            gettext_lazy("Pacotes de apps"),
-            gettext_lazy(
-                "Nível do produto: conjunto de apps que uma organização recebe junto, definido pela plataforma."
-            ),
+            gettext_lazy("Pacotes"),
+            gettext_lazy("Pacote base ou add-on do produto: apps, usuários e MB incluídos, definidos pela plataforma."),
             "global",
             (),
         ),
         "sk_system.organizationbundle": (
-            gettext_lazy("Pacote das organizações"),
-            gettext_lazy("O pacote de apps (nível) atribuído a cada organização."),
+            gettext_lazy("Pacote base das organizações"),
+            gettext_lazy("O pacote base (nível) de cada organização, com a troca agendada, se houver."),
+            "global",
+            (),
+        ),
+        "sk_system.organizationaddon": (
+            gettext_lazy("Add-ons das organizações"),
+            gettext_lazy("Os add-ons contratados por cada organização, com a saída agendada, se houver."),
             "global",
             (),
         ),

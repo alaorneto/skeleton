@@ -14,9 +14,10 @@ class SystemConfig(AppConfig):
 
         register_core_specs()
         from . import checks  # noqa: F401 - registra os system checks
-        from .jobs import register_system_jobs
+        from .jobs import register_package_jobs, register_system_jobs
 
         register_system_jobs()
+        register_package_jobs()  # Scheduled package changes (#1032).
         from .limits import register_limits
 
         # Organization limits (#695): the core metrics and the resolver, with or without billing.

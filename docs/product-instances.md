@@ -25,7 +25,25 @@ Com base `1`, o nível básico (A) oferece 3 membros e o completo (A e B) oferec
 
 ## 4. Pacotes de apps e, com cobrança, preços e ofertas
 
-Em `/platform/bundles/`, crie um pacote para cada nível definindo suas apps, a ordem de exibição, o pacote padrão e quais opções aparecem no cadastro de clientes. Na página da organização, o seletor "Pacote de apps" mostra a prévia da troca — apps que entram e saem e o limite de membros antes e depois — e aplica a mudança em uma única ação. Marcar "Travar as apps do pacote" impede que a organização as desative.
+Em `/platform/bundles/`, crie um pacote para cada nível definindo suas apps, a ordem de exibição, o pacote padrão e quais opções aparecem no cadastro de clientes. Na página da organização, o seletor "Pacote base" mostra a prévia da troca — apps que entram e saem, o limite de membros e o armazenamento antes e depois — e aplica a mudança em uma única ação. Marcar "Travar as apps do pacote" impede que a organização as desative.
+
+**Pacote base, add-on e franquia ([#1032](https://github.com/alaorneto/skeleton/issues/1032)).** Todo pacote tem um tipo, que não muda depois de criado:
+
+- **pacote base**: o nível da organização. Cada organização tem no máximo um (`OrganizationBundle`); trocar substitui, nunca soma. Só um pacote base pode ser o padrão.
+- **add-on**: soma apps, usuários e MB ao pacote base. Uma organização pode ter vários add-ons distintos (`OrganizationAddon`, no máximo um vivo por pacote). Um add-on precisa trazer apps, usuários ou MB.
+
+Cada pacote define também a **franquia**: `included_members` (usuários) e `included_storage_bytes` (a interface fala em MB; 1 MB = 1.048.576 bytes). As apps da organização são a união das apps do pacote base e dos add-ons vigentes: trocar o pacote base, adicionar ou remover um add-on ativa as apps novas e desativa só as que nenhum outro pacote vigente traz. Os limites seguem a soma dos pacotes:
+
+| Franquia | Pacote base vazio | Pacote base com valor |
+|---|---|---|
+| Usuários | os pacotes não limitam membros | base + usuários de cada add-on, pela fonte `packages` ([limites](organization-limits.md#a-regra)) |
+| MB | vale o padrão da instância (`SKELETON_FILES_ORG_QUOTA_BYTES`) | base + MB de cada add-on ([cota de armazenamento](files.md#cota-por-organização)) |
+
+Exemplo: o pacote base *Essencial* com 5 usuários e 1.024 MB e o add-on *Relatórios* com +2 usuários e +512 MB dão 7 usuários e 1.536 MB. Com pacotes que incluem usuários, deixe `SKELETON_ORGANIZATION_MEMBER_LIMIT` vazio: o padrão da instância é somado ao que os pacotes incluem.
+
+Na página da organização, a seção "Pacotes" mostra o pacote base, a troca agendada (se houver) e os add-ons, com **Adicionar** e **Remover** (`POST /platform/organizations/<id>/addons/`, autenticação recente). O serviço é `skeleton.system.product_packages` (`change_base`, `add_addon`, `remove_addon`, `organization_packages`); `skeleton.system.bundles` continua exportando os nomes anteriores.
+
+**Quando a mudança vale.** Sem política registrada (cobrança desligada), toda mudança vale na hora. A cobrança registra a política de pacotes (`skeleton.common.packages.register_package_policy`), que decide se a troca de pacote base ou a remoção de um add-on vale agora ou num instante futuro (o fim do período pago). Nesse caso a mudança fica agendada — `OrganizationBundle.scheduled_bundle`/`scheduled_for` ou `OrganizationAddon.ends_at` — e o job global `system.packages_due` (de hora em hora) a aplica no instante certo, numa transação por organização, sem consultar a política de novo. Escolher de novo o pacote base atual cancela a troca agendada; adicionar de novo um add-on com saída agendada desfaz a saída. A política é avisada de cada mudança na mesma transação (`after_change`, com um `PackageChange`) e diz se a cobrança decide o acesso às apps (`gates_apps`): nesse caso uma app que sai de um pacote não é desativada, porque o direito da cobrança a fecha e preserva a ativação.
 
 Com a [cobrança](billing.md) ativada, cada pacote pode receber uma oferta por moeda (`BundleOffer`, via `skeleton.billing.bundle_offers.set_bundle_offer`): um preço de plano base cujas `included_apps` cubram todas as apps do pacote, ou o preço de uma app dele. Tentar atribuir um pacote contendo uma app paga sem direito na cobrança é recusado (`app_not_entitled`), exigindo contratação pela cobrança da organização.
 

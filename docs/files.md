@@ -102,7 +102,8 @@ O uso atual fica registrado em `StorageUsage` ([tabela operacional](data-model.m
 
 1. `StorageQuota` da organização (`quota_bytes` vazio significa ilimitado);
 2. franquia da assinatura (ou teto de excedente, em planos que cobram uso adicional) quando a [cobrança](billing.md#cotas) está habilitada;
-3. `SKELETON_FILES_ORG_QUOTA_BYTES` como padrão da instância.
+3. franquia dos pacotes da organização, quando o pacote base define MB: o `included_storage_bytes` do pacote base mais o de cada add-on vigente ([pacotes](product-instances.md#4-pacotes-de-apps-e-com-cobrança-preços-e-ofertas), `skeleton.system.product_packages.included_storage_bytes`);
+4. `SKELETON_FILES_ORG_QUOTA_BYTES` como padrão da instância.
 
 - **Reserva sob lock.** Após gravar os bytes, o upload bloqueia primeiro a linha da organização e depois a de `StorageUsage` (`SELECT ... FOR UPDATE`, sempre nessa ordem) para somar o tamanho na mesma transação em que grava `Attachment`. Uploads concorrentes que juntos ultrapassariam a cota são serializados por esses locks, e o segundo recebe 409 `quota_exceeded` com os bytes apagados. Uma verificação prévia sem lock já recusa arquivos que visivelmente não cabem antes mesmo da leitura.
 - **Liberação e restauração.** A exclusão lógica devolve o espaço ocupado; restaurar um anexo reserva o espaço novamente e retorna 409 caso ultrapasse a cota (na API e no serviço).

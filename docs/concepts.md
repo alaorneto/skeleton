@@ -338,4 +338,9 @@ Veja [autenticação e SSO](authentication-sso.md) e [testes e evidências](test
 
 Uma **instância de produto** entrega um software comercializado como serviço: cada cliente é uma organização e os **níveis** do plano correspondem a **pacotes de apps** (`AppBundle`), onde o limite de membros acompanha o que cada app adiciona.
 
+- **Pacote base:** o nível da organização, com apps, usuários incluídos e MB incluídos. Cada organização tem no máximo um; trocar substitui o anterior.
+- **Add-on:** pacote que soma apps, usuários e MB ao pacote base. Uma organização pode ter vários, cada um uma vez.
+- **Franquia:** usuários e MB que os pacotes vigentes incluem, somados (pacote base mais add-ons). Um pacote base sem usuários não limita membros; sem MB, vale o padrão da instância ([pacote base e add-on](product-instances.md#4-pacotes-de-apps-e-com-cobrança-preços-e-ofertas)).
+- **Mudança agendada:** com a cobrança ligada, a troca para um pacote base ou a saída de um add-on pode valer só no fim do período pago; o job `system.packages_due` aplica no instante marcado.
+
 A plataforma define a **política padrão das organizações novas**, **trava** configurações que não devem ser alteradas pelo cliente e escolhe o **local de armazenamento** de cada organização, enquanto o cliente pode se cadastrar e escolher seu nível. Uma **instância central** do mesmo operador pode monitorar várias instâncias remotas pela **API de gestão**, usando um token de plataforma por instância ([montar uma instância de produto](product-instances.md)).

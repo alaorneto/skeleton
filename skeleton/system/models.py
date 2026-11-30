@@ -256,22 +256,35 @@ class InstanceIdentity(SystemRecord):
 
 
 class AppBundle(SystemRecord):
-    """A tier of the product (#714): a named set of apps an organization receives together.
+    """A package of the product (#714, #1032): a base package or an add-on.
 
-    Written only by the platform administrator (``skeleton.system.bundles``). ``apps`` are
-    installed app labels, sorted and unique; at most one live bundle is the default and only
-    ``signup_visible`` ones are offered at the self-service signup (#715).
+    Written only by the platform administrator (``skeleton.system.packages``). ``apps`` are
+    installed app labels, sorted and unique. A **base** package is the tier of an organization
+    (exactly one per organization); an **add-on** adds apps, members and storage on top of it.
+    ``included_members`` and ``included_storage_bytes`` are the allowance: for a base package,
+    ``None`` means it does not limit members (or leaves storage to the instance default); for an
+    add-on, ``None`` adds nothing. At most one live base package is the default, an add-on never
+    is, and only ``signup_visible`` ones are offered at the self-service signup (#715).
     """
 
+    class Kind(models.TextChoices):
+        BASE = "base", gettext_lazy("Pacote base")
+        ADDON = "addon", gettext_lazy("Add-on")
+
     code = models.SlugField(max_length=64, unique=True)
+    kind = models.CharField(max_length=8, choices=Kind.choices, default=Kind.BASE)
     label = models.CharField(max_length=200)
     description = models.TextField(blank=True, default="")
     apps = models.JSONField(default=list, blank=True)
     position = models.PositiveIntegerField(default=0)
+    # Base: the members of the package; add-on: members on top of it. None: no limit / adds nothing.
+    included_members = models.PositiveIntegerField(null=True, blank=True)
+    # Bytes (the interface speaks MB, 1 MB = 1_048_576 bytes). None: instance default / adds nothing.
+    included_storage_bytes = models.PositiveBigIntegerField(null=True, blank=True)
     is_default = models.BooleanField(default=False)
     signup_visible = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True)
-    immutable_fields = ("code",)
+    immutable_fields = ("code", "kind")
 
     class Meta(SystemRecord.Meta):
         constraints = SystemRecord.Meta.constraints + [
@@ -281,6 +294,11 @@ class AppBundle(SystemRecord):
                 name="sk_system_appbundle_one_default",
                 violation_error_code="unique",
             ),
+            models.CheckConstraint(
+                condition=~models.Q(kind="addon") | models.Q(is_default=False),
+                name="sk_system_appbundle_default_is_base",
+            ),
+            models.CheckConstraint(condition=models.Q(kind__in=("base", "addon")), name="sk_system_appbundle_kind"),
         ]
 
     def __str__(self):
@@ -288,15 +306,58 @@ class AppBundle(SystemRecord):
 
 
 class OrganizationBundle(SystemRecord):
-    """The bundle (tier) of one organization (#714)."""
+    """The base package (tier) of one organization (#714), with a change scheduled by the policy (#1032)."""
 
     # Not named ``organization``: that name turns on tenant semantics for SystemRecord models (E017).
     bundled_organization = models.OneToOneField("sk_tenancy.Organization", on_delete=models.PROTECT, related_name="+")
     bundle = models.ForeignKey(AppBundle, on_delete=models.PROTECT, related_name="organizations")
+    # The base package that replaces ``bundle`` at ``scheduled_for`` (system.packages_due applies it).
+    scheduled_bundle = models.ForeignKey(AppBundle, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    scheduled_for = models.DateTimeField(null=True, blank=True)
     immutable_fields = ("bundled_organization_id",)
+
+    class Meta(SystemRecord.Meta):
+        constraints = SystemRecord.Meta.constraints + [
+            models.CheckConstraint(
+                condition=models.Q(scheduled_bundle__isnull=True, scheduled_for__isnull=True)
+                | models.Q(scheduled_bundle__isnull=False, scheduled_for__isnull=False),
+                name="sk_system_orgbundle_schedule",
+            ),
+        ]
 
     def __str__(self):
         return f"{self.bundled_organization_id} → {self.bundle_id}"
+
+
+class OrganizationAddon(SystemRecord):
+    """An add-on of one organization (#1032); ``ends_at`` set when it leaves at the period end.
+
+    Removing it is a soft delete at ``ends_at``; contracting it again later creates another row.
+    """
+
+    # Not named ``organization``: that name turns on tenant semantics for SystemRecord models (E017).
+    addon_organization = models.ForeignKey("sk_tenancy.Organization", on_delete=models.PROTECT, related_name="+")
+    bundle = models.ForeignKey(AppBundle, on_delete=models.PROTECT, related_name="organization_addons")
+    starts_at = models.DateTimeField()
+    ends_at = models.DateTimeField(null=True, blank=True)
+    immutable_fields = ("addon_organization_id", "bundle_id", "starts_at")
+
+    class Meta(SystemRecord.Meta):
+        constraints = SystemRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("addon_organization", "bundle"),
+                condition=models.Q(deleted_at__isnull=True),
+                name="sk_system_orgaddon_live",
+                violation_error_code="unique",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(ends_at__isnull=True) | models.Q(ends_at__gte=models.F("starts_at")),
+                name="sk_system_orgaddon_dates",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.addon_organization_id} + {self.bundle_id}"
 
 
 # Native client distribution (#606): defined next to their services, registered in this app.

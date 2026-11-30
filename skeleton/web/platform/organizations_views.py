@@ -180,13 +180,24 @@ def _organization_page(
 
 
 def _bundle_choices(organization):
-    """The organization's bundle (#714) and the active bundles to change to."""
-    from skeleton.system.bundles import bundle_of
-    from skeleton.system.models import AppBundle
+    """The organization's base package and add-ons (#714, #1032) and the active packages to choose.
 
+    The base package select lists only base packages; the add-on select only the active add-ons
+    the organization does not have.
+    """
+    from skeleton.system.models import AppBundle
+    from skeleton.system.product_packages import organization_packages
+
+    packages = organization_packages(organization.pk)
+    active = AppBundle.objects.filter(is_active=True).order_by("position", "label")
+    contracted = {addon.pk for addon in packages.addons}
     return {
-        "current": bundle_of(organization.pk),
-        "choices": list(AppBundle.objects.filter(is_active=True).order_by("position", "label")),
+        "current": packages.base,
+        "scheduled": packages.scheduled_base,
+        "scheduled_for": packages.scheduled_for,
+        "addons": [{"bundle": addon, "ends_at": packages.addon_ends.get(addon.pk)} for addon in packages.addons],
+        "choices": list(active.filter(kind=AppBundle.Kind.BASE)),
+        "addon_choices": [row for row in active.filter(kind=AppBundle.Kind.ADDON) if row.pk not in contracted],
     }
 
 

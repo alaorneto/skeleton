@@ -8,7 +8,10 @@ It is registered in ``SystemConfig.ready``. Billing registers its plan as one mo
 - ``members`` counts active memberships of **people**: service accounts are integrations and
   external people of the portal have their own metric (``external_people``).
 - The instance default of ``members`` is ``SKELETON_ORGANIZATION_MEMBER_LIMIT`` (empty or 0: no
-  default). The other metrics have no default.
+  default). The other metrics have no default. With packages that include members (#1032), keep
+  that default empty: it is added to what the packages include.
+- The source ``packages`` (#1032) adds the members included by the organization's base package
+  and add-ons; a base package without members contributes nothing (no limit by the package).
 - Counting happens in the organization's own context (RLS), under the ``organization_lock`` the
   membership services already hold, so two admissions for the last seat have one winner.
 - A lower limit never removes anyone: the organization is over the limit and admits nobody
@@ -40,7 +43,10 @@ MEMBERS = "members"
 EXTERNAL_PEOPLE = "external_people"
 # The instance setting with the default of a metric; a metric not listed has no default.
 BASE_SETTINGS = {MEMBERS: "SKELETON_ORGANIZATION_MEMBER_LIMIT"}
-# Order of the core sources: the apps (#696) before billing (200) and the platform (#697, 300).
+# Order of the core sources: the packages (#1032) and the apps (#696) before billing (200) and the
+# platform (#697, 300).
+PACKAGES_SOURCE = "packages"
+PACKAGES_SOURCE_ORDER = 50
 APPS_SOURCE_ORDER = 100
 PLATFORM_SOURCE_ORDER = 300
 MAX_APP_LIMIT = 100_000
@@ -147,6 +153,23 @@ def check_limit(organization_id: UUID | None, metric: str, increment: int = 1) -
         return
     if int(definition.counter(organization_id)) + increment > limit:
         raise QuotaLimitExceeded(metric, limit)
+
+
+# --------------------------------------------------------------------------- packages (#1032)
+
+
+def package_limit_contributions(organization_id: UUID, metric: str) -> tuple[LimitContribution, ...]:
+    """The source ``packages``: the members included by the base package and the add-ons in force.
+
+    Global rows read by organization (``skeleton.system.product_packages``); only ``members`` has an
+    allowance, and a base package without members contributes nothing.
+    """
+    from .product_packages import included_members, organization_packages
+
+    if metric != MEMBERS:
+        return ()
+    amount = included_members(organization_packages(organization_id))
+    return () if amount is None else (LimitContribution(PACKAGES_SOURCE, amount),)
 
 
 # --------------------------------------------------------------------------- apps (#696)
@@ -381,6 +404,7 @@ def limit_breakdown(*, actor: Any, organization: Any) -> tuple[LimitBreakdown, .
 
 def register_limits() -> None:
     register_core_metrics()
+    register_limit_source(PACKAGES_SOURCE, package_limit_contributions, order=PACKAGES_SOURCE_ORDER)
     register_limit_source("apps", app_limit_contributions, order=APPS_SOURCE_ORDER)
     register_limit_source("platform", platform_bonus, order=PLATFORM_SOURCE_ORDER)
     register_limit_resolver(check_limit)

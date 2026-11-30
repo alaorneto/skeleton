@@ -36,6 +36,11 @@ def clean_rate_limit():
 
 @pytest.fixture
 def setup(monkeypatch, settings):
+    from django.urls import get_resolver
+
+    # Load the URLconf before the stand-in exists: built with it, the URLs of the worker would
+    # keep a route for it (with the namespace of Notes) after the test.
+    get_resolver().url_patterns  # noqa: B018 - forces the import
     notes = app_registry.get_app(NOTES)
     base = replace(
         notes, app_label=BASE, app_id="org.example.base-stand-in", label="Base", dependencies=(), canonical=None

@@ -31,6 +31,7 @@ urlpatterns = [
     path("bundles/", bundles_views.bundle_list, name="bundles"),
     path("bundles/<uuid:sysid>/", bundles_views.bundle_detail, name="bundle"),
     path("organizations/<uuid:sysid>/bundle/", bundles_views.organization_bundle, name="organization-bundle"),
+    path("organizations/<uuid:sysid>/addons/", bundles_views.organization_addons, name="organization-addons"),
     path("storage/", storage_views.storage_locations, name="storage"),
     path("storage/new/", storage_views.storage_location_create, name="storage-create"),
     path("storage/<uuid:sysid>/", storage_views.storage_location, name="storage-location"),
