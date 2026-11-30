@@ -101,3 +101,26 @@ def test_an_external_backup_needs_no_dump_client(tmp_path, free):
     backend = Database(tmp_path, client=9, backup={"mode": "external"})
     result = backend.database_checks(tmp_path)
     assert result["client_major"] is None and backend.runs == []
+
+
+def test_the_open_sessions_never_fail_the_operation(tmp_path, monkeypatch):
+    backend = Database(tmp_path)
+    sql = []
+
+    def capture(arguments, *, env=None, cwd=None, code="command_failed"):
+        sql.append(arguments[-1])
+        return b"2\n"
+
+    backend.capture = capture
+    assert backend.open_sessions(tmp_path) == 2
+    assert "usename = 'skeleton_runtime'" in sql[-1] and ":'" not in sql[-1]
+
+    def broken(arguments, *, env=None, cwd=None, code="command_failed"):
+        raise AgentError(code, 409)
+
+    backend.capture = broken
+    assert backend.open_sessions(tmp_path) is None
+    monkeypatch.setattr(
+        Config, "environment", lambda self, profile, release: {"DATABASE_URL": "postgres://x'%3B--:p@db/skeleton"}
+    )
+    assert backend.open_sessions(tmp_path) is None  # Not a plain identifier: not counted, never quoted.
