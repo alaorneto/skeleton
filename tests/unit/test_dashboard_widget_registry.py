@@ -25,7 +25,10 @@ def widget(name="test_app.box", owner="test_app", **values):
 
 @pytest.fixture
 def registry(monkeypatch):
+    from skeleton.system import slots
+
     monkeypatch.setattr(dashboard_widgets, "_registry", {})
+    monkeypatch.setattr(slots, "_contributions", {})  # Each widget is also a slot contribution (#1055).
     return dashboard_widgets._registry
 
 

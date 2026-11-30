@@ -14,6 +14,10 @@ isolation of the rendering. These checks report it before a release:
   declares. Off by default: contributing to the slot of an app that is not installed is legitimate
   (the contribution stays inert).
 
+The dashboard widgets are contributions to the core's slot ``skeleton.dashboard`` (#1055): check
+``skeleton.E045`` keeps validating them, so ``E056`` skips them and only reports a contribution
+made to that slot with ``contribute`` instead of ``register_dashboard_widget``.
+
 Diagnosis only: nothing here reads organization data or runs ``context`` or ``visible``.
 """
 
@@ -24,6 +28,7 @@ from collections.abc import Iterator
 
 from django.core.checks import Error, Warning, register
 
+from skeleton.system.dashboard_widgets import DASHBOARD_SLOT, WidgetContext
 from skeleton.system.slots import (
     AUDIENCES,
     CORE_OWNER,
@@ -206,6 +211,16 @@ def slot_checks(app_configs=None, **kwargs):
         slot = get_slot(contribution.slot)
         if slot is None:
             continue  # Inert: the slot belongs to an app not installed here (W056 in strict mode).
+        if slot.name == DASHBOARD_SLOT.name:
+            if not isinstance(contribution.context, WidgetContext):
+                errors.append(
+                    Error(
+                        f"Slot contribution {contribution.name}: the slot {slot.name} only takes dashboard widgets.",
+                        hint="Registre o quadro com register_dashboard_widget (docs/extending.md, quadros do painel).",
+                        id="skeleton.E056",
+                    )
+                )
+            continue  # A dashboard widget: check E045 validates it.
         for message, hint in contribution_problems(contribution, slot, installed):
             errors.append(Error(f"Slot contribution {contribution.name}: {message}.", hint=hint, id="skeleton.E056"))
     if getattr(settings, STRICT_SETTING, False):

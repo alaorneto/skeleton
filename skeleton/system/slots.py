@@ -54,6 +54,7 @@ __all__ = [
     "subject_values",
     "uncontribute",
     "unregister_slot",
+    "visible_among",
     "visible_contributions",
 ]
 
@@ -369,26 +370,43 @@ def visible_contributions(slot_name: str, *, user: Any, subject: Mapping[str, UU
     ``name``, cut at ``Slot.limit``. ``context`` does not run here. Requires the tenant (or
     external) context; ``ValueError`` when ``subject`` does not fit the slot.
     """
+    slot = _slots.get(slot_name)
+    if slot is None:
+        return ()
+    return visible_among(slot, slot_contributions(slot_name), user=user, subject=subject)
+
+
+def visible_among(
+    slot: Slot,
+    candidates: tuple[SlotContribution, ...] | list[SlotContribution],
+    *,
+    user: Any,
+    subject: Mapping[str, UUID],
+) -> tuple[SlotContribution, ...]:
+    """The filter of ``visible_contributions`` applied to ``candidates`` of ``slot`` (#1055).
+
+    For a core slot whose contributions come from another registry of the core, such as the
+    dashboard widgets (``skeleton.system.dashboard_widgets``): the same rules, in the same fixed
+    number of queries, without reading the registry of contributions.
+    """
     from skeleton.tenancy.context import current_context
 
     from .gates import Gates
 
-    slot = _slots.get(slot_name)
-    if slot is None:
-        return ()
     values = subject_values(slot, subject)
     context = current_context()
     if context.external != (slot.audience == "external"):
         return ()
     if context.actor is None or str(context.actor) != str(getattr(user, "pk", None)):
         return ()
-    candidates = slot_contributions(slot_name)
     if not candidates:
         return ()
     gates = Gates(user, memo=True)
     if not _effective(gates, slot.owner_app):
         return ()
-    candidates = tuple(item for item in candidates if _effective(gates, item.owner_app))
+    candidates = sorted(
+        (item for item in candidates if _effective(gates, item.owner_app)), key=lambda item: (item.order, item.name)
+    )
     if not candidates:
         return ()
     gates.prime(candidates)

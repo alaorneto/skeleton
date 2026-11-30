@@ -18,6 +18,11 @@ ones a ``Highlight`` or ``Notice`` names in ``href_args``, every subject value f
 tab (the same arguments the system check of the route tries). Nothing else enters a URL. The
 result of ``resolve_slot`` is kept on the request for the same slot, person and subject, so a
 screen may call ``slot_items`` and ``render_slot`` without running ``context`` twice.
+
+``panel_html`` runs one contribution of a panel slot and returns only its inner HTML, for a
+screen that draws its own frame around each panel: the organization dashboard runs its widgets
+this way (``skeleton.web.widgets``, #1055), with its own neutral box and log event
+(``PanelOptions``).
 """
 
 from __future__ import annotations
@@ -52,7 +57,15 @@ from skeleton.system.slots import (
 )
 from skeleton.tenancy.context import current_context
 
-__all__ = ["KIND_TEMPLATES", "UNAVAILABLE_TEMPLATE", "render_slot_html", "resolve_slot"]
+__all__ = [
+    "KIND_TEMPLATES",
+    "SLOT_PANELS",
+    "UNAVAILABLE_TEMPLATE",
+    "PanelOptions",
+    "panel_html",
+    "render_slot_html",
+    "resolve_slot",
+]
 
 KIND_TEMPLATES = {kind: f"skeleton/web/slots/{kind}.html" for kind in ("highlight", "notice", "panel", "action", "tab")}
 UNAVAILABLE_TEMPLATE = "skeleton/web/slots/unavailable.html"
@@ -60,6 +73,23 @@ UNAVAILABLE_TEMPLATE = "skeleton/web/slots/unavailable.html"
 REFUSALS = (PermissionDenied, ServiceRefusal, service_errors.NotFound, Http404)
 FAILED_EVENT = "slots.contribution_failed"
 _MEMO = "_skeleton_slots"
+
+
+@dataclass(frozen=True)
+class PanelOptions:
+    """How ``panel_html`` shows a panel that cannot be drawn and where it logs the failure.
+
+    ``refusal_shows_box``: a refusal of the app's service API shows the neutral box (not logged)
+    instead of hiding the panel, as the dashboard always did for its widgets.
+    """
+
+    unavailable_template: str = UNAVAILABLE_TEMPLATE
+    refusal_shows_box: bool = False
+    failed_event: str = FAILED_EVENT
+    source: str = "web:slots"
+
+
+SLOT_PANELS = PanelOptions()
 
 
 class SlotDataError(TypeError):
@@ -113,6 +143,47 @@ def render_slot_html(request: Any, slot_name: str, **subject: UUID) -> SafeStrin
             values["current_path"] = request.path
     # No context processor runs: the page around it already has the shell.
     return SafeString(render_to_string(KIND_TEMPLATES[slot.kind], values))
+
+
+def panel_html(
+    request: Any,
+    slot: Slot,
+    contribution: SlotContribution,
+    subject: Mapping[str, UUID],
+    *,
+    options: PanelOptions = SLOT_PANELS,
+    extra: Mapping[str, Any] | None = None,
+) -> SafeString | None:
+    """The inner HTML of one panel contribution: the app's template, the neutral box, or ``None`` when hidden.
+
+    For a contribution that ``visible_contributions`` (or ``visible_among``) already returned.
+    ``context`` and the template run in one savepoint, in the request's context; the template gets
+    the app's mapping plus ``organization_id``, ``slot``, ``contribution`` and ``extra``, the box
+    ``contribution`` and ``extra``. A refusal hides the panel (or shows the box, by ``options``);
+    any other error, or data that is not a mapping, shows the box and is logged without the message.
+    ``None`` from ``context`` hides the panel: nothing to show now.
+    """
+    if slot.kind != "panel" or contribution.context is None:
+        raise ValueError(f"panel_html draws a contribution with a context in a panel slot, not in {slot.name!r}.")
+    values = subject_values(slot, subject)
+    extra = dict(extra or {})
+    html = None
+    try:
+        with transaction.atomic():  # A failed query of the app never breaks the page's transaction.
+            data = _checked(slot, contribution.context(request=request, actor=request.user, **values))
+            if data is None:
+                return None
+            organization_id = current_context().organization_id
+            context = {**dict(data), "organization_id": organization_id, "slot": slot, "contribution": contribution}
+            html = render_to_string(contribution.template, {**context, **extra})
+    except REFUSALS:
+        if not options.refusal_shows_box:
+            return None
+    except Exception as error:  # noqa: BLE001 - a contribution never takes the owner screen down
+        log_internal_error(options.failed_event, error, source=options.source, reason_code=contribution.name)
+    if html is None:
+        html = render_to_string(options.unavailable_template, {"contribution": contribution, **extra})
+    return SafeString(html)
 
 
 def _entries(request: Any, slot_name: str, subject: Mapping[str, UUID]) -> tuple[_Entry, ...]:

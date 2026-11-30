@@ -476,7 +476,7 @@ O painel inicial da organização (`/o/<org>/`, rota `web:dashboard`; [#624](htt
 | `apps` | Cartões das entradas `navigation` dos apps ativos acessíveis ao papel da pessoa (`application_navigation`). |
 | `tasks` | Até 5 tarefas abertas atribuídas à pessoa nesta organização (`skeleton/flows/inbox.py`), com link para `flows:tasks`. |
 | `notifications` | Até 5 notificações não lidas da pessoa nesta organização (`skeleton/notifications/inbox.py`), com link para `notifications:organization`. |
-| `widget` | Um [quadro de app](extending.md#quadros-do-painel-da-organização), exibido apenas se `visible_widgets` o autorizar; some se a app for desligada ou a porta falhar, e degrada para quadro neutro em caso de erro. |
+| `widget` | Um [quadro de app](extending.md#quadros-do-painel-da-organização) (contribuição do encaixe `skeleton.dashboard`), exibido apenas se `visible_widgets` o autorizar; some se a app for desligada ou a porta falhar, e degrada para quadro neutro em caso de erro. |
 | `text`, `contact`, `links` | Os mesmos blocos das páginas públicas. |
 
 No editor, o seletor de `widget` lista os quadros visíveis ao administrador, mas a validação aceita qualquer nome registrado para que desativar uma app não invalide a página. A pré-visualização (`…/home/preview/`) renderiza o próprio painel com o rascunho. No layout padrão, o início de um membro executa um número fixo de consultas (`tests/integration/test_organization_home_page.py`).
