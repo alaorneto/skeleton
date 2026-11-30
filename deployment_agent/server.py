@@ -157,6 +157,10 @@ class ControlHandler(QuietHandler):
             forwarded = (
                 self.body(upload=True) if path.path == "/uploads" else self.body() if self.command == "POST" else None
             )
+            from .source_tokens import seal_forwarded
+
+            # A source's token never goes on the bus in clear text: sealed to the primary's key (#1043).
+            forwarded = seal_forwarded(self.server.service, path.path, forwarded)
             return bus.forward(self.command, path.path, forwarded)
         if self.command == "GET":
             return self._get(path.path)
@@ -227,10 +231,24 @@ class ControlHandler(QuietHandler):
         return result
 
     def _sources_set(self, body: JSON) -> JSON:
-        if set(body) - {"id", "github", "publisher", "channels", "private", "actor_id"}:
+        """``token`` (#1043) is write-only: as typed on the page, or sealed by a follower; never returned."""
+        if set(body) - {"id", "github", "publisher", "channels", "private", "actor_id", "token", "remove_token"}:
             raise AgentError("unknown_fields")
-        payload = {key: value for key, value in body.items() if key != "actor_id"}
-        return self.server.service.set_source(payload, actor_id=body.get("actor_id"))
+        from .source_tokens import received_token
+
+        token = received_token(self.server.service, body)
+        payload = {key: value for key, value in body.items() if key not in ("actor_id", "token", "remove_token")}
+        options: JSON = {}
+        if token is not None:
+            options["token"] = token
+        if "remove_token" in body:
+            options["remove_token"] = body["remove_token"]
+        return self.server.service.set_source(payload, actor_id=body.get("actor_id"), **options)
+
+    def _sources_probe(self, body: JSON) -> JSON:
+        if set(body) != {"id"}:
+            raise AgentError("unknown_fields")
+        return self.server.service.probe_source(body["id"])
 
     def _sources_remove(self, body: JSON) -> JSON:
         if set(body) - {"id", "actor_id"} or "id" not in body:
@@ -319,6 +337,7 @@ class ControlHandler(QuietHandler):
         "/agent/update": _agent_update,
         "/sources/set": _sources_set,
         "/sources/remove": _sources_remove,
+        "/sources/probe": _sources_probe,
         "/publishers/add": _publishers_add,
         "/publishers/remove": _publishers_remove,
         "/cluster/restart": _cluster_restart,
@@ -469,8 +488,10 @@ def run_coordination(service: "DeploymentService", stop: threading.Event, *, int
         service.reconcile_interrupted()
         service.publish_cluster_release()
         from .publishers import publish_mirror
+        from .source_tokens import publish_transport_key
 
         publish_mirror(service)  # The app publishers registered on the page, for the followers (#1042).
+        publish_transport_key(service)  # The key a follower seals a source's token to (#1043).
         roll_back_interrupted()
 
     bus = getattr(service, "bus", None)

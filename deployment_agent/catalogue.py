@@ -18,6 +18,7 @@ from skeleton.system.packages import PackageError, validate_catalog
 from .github import INDEX_ASSET, MAX_INDEX_BYTES, GitHub, NoRedirect, artifact_reference, find_asset
 from .paths import component_path
 from .publishers import entry_allowed, service_trust
+from .source_tokens import registered_private, token_file_for
 from .sources import managed_sources
 from .storage import (
     AgentError,
@@ -125,7 +126,8 @@ CORE_COMPONENT = "django-skeleton"
 def _source_content(service: "DeploymentService", source: JSON) -> bytes:
     """The raw index of one source: from a GitHub release, downloaded (``url``) or read (``path``)."""
     if source.get("github"):
-        github, private = GitHub(service.config), bool(source.get("private"))
+        private = bool(source.get("private"))
+        github = GitHub(service.config, token_file=token_file_for(service, source))  # Its own token (#1043).
         release = github.latest_release(source["github"], private=private)
         asset = find_asset(release, INDEX_ASSET, missing="source_index_missing")
         return github.download_asset(source["github"], asset, limit=MAX_INDEX_BYTES, private=private)
@@ -383,7 +385,8 @@ def fetch_release(service: "DeploymentService", component_id: str, version: str,
         content = stored.read_bytes()
     elif source.get("github"):
         tag, name = artifact_reference(entry["artifact"])
-        github, private = GitHub(service.config), bool(source.get("private"))
+        private = bool(source.get("private"))
+        github = GitHub(service.config, token_file=token_file_for(service, source))
         asset = find_asset(
             github.release_by_tag(source["github"], tag, private=private), name, missing="github_asset_missing"
         )
@@ -391,6 +394,8 @@ def fetch_release(service: "DeploymentService", component_id: str, version: str,
             source["github"], asset, limit=service.config.get("max_upload_bytes", 128 * 1024 * 1024), private=private
         )
         origin = {"type": "github", "source": source["id"], "repository": source["github"], "tag": tag, "asset": name}
+        if registered_private(service, source):
+            origin = None  # Its token never leaves the primary: the other nodes get a blob (#1043).
     elif source.get("url"):
         parts = urlsplit(source["url"])
         location = urljoin(source["url"], entry["artifact"])

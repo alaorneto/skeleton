@@ -547,8 +547,13 @@ class DeploymentService:
     def sources(self) -> JSON:
         return sources.listing(self)
 
-    def set_source(self, payload: JSON, actor_id: str | None = None) -> JSON:
-        return sources.set_source(self, payload, actor_id=actor_id)
+    def set_source(
+        self, payload: JSON, actor_id: str | None = None, *, token: str | None = None, remove_token: bool = False
+    ) -> JSON:
+        return sources.set_source(self, payload, actor_id=actor_id, token=token, remove_token=remove_token)
+
+    def probe_source(self, source_id: str) -> JSON:
+        return sources.probe_source(self, source_id)
 
     def remove_source(self, source_id: str, actor_id: str | None = None) -> JSON:
         return sources.remove_source(self, source_id, actor_id=actor_id)

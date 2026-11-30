@@ -151,9 +151,17 @@ Qualquer publicador pode desenvolver e publicar aplicativos para o Skeleton. Par
 
 ## Repositórios privados
 
-Crie um token de acesso com escopo mínimo (somente leitura de conteúdo nos repositórios desejados) e salve-o em um arquivo pertencente ao usuário do agente, com permissão `0600` e fora do diretório de releases.
+Cada fonte privada cadastrada na plataforma tem o **próprio token de leitura** (#1043), informado no cadastro ou na edição da fonte em "Fontes":
 
-Referencie o arquivo em `"github": {"token_file": "/agent/private/github-token"}` e marque a fonte com `"private": true` (no arquivo do agente ou pela interface web, que só exibe essa opção quando há token configurado). O token é enviado exclusivamente ao host de `api_url`, nunca acompanha o redirecionamento de download e nunca aparece em erros, logs ou telas.
+1. No GitHub, crie um token **fine-grained** com acesso **só ao repositório da fonte** e a permissão **Contents: Read-only** (nada mais). Um token fine-grained vale para um único dono (usuário ou organização): fontes de donos diferentes têm tokens diferentes, e nenhuma recebe mais acesso do que precisa. Evite o token clássico com escopo `repo`, que lê e escreve tudo da conta.
+2. Em "Fontes", marque "Repositório privado" e cole o token no campo "Token de leitura desta fonte". Ao salvar, o agente lê o repositório na hora e a tela diz se o token funciona (`github_token_rejected` quando o GitHub o recusa, `github_release_not_found` quando o token não enxerga o repositório ou ele não tem release).
+3. Para **trocar** o token, use "Editar" na linha da fonte e cole o novo; ele vale a partir da próxima leitura. Para **remover**, marque "Remover o token desta fonte". Remover a fonte apaga o token.
+
+O campo é só de escrita: o token passa pela página uma vez, nunca é preenchido de volta e nunca aparece na tela, em respostas do agente, erros, logs, journal, histórico das fontes ou auditoria, que registram só que ele mudou, quando e por quem. O agente o guarda em `source-tokens/<id da fonte>` no armazenamento privado (0600) e o envia **só** nas requisições daquele repositório ao host de `api_url`; ele nunca acompanha o redirecionamento de download. A lista de fontes mostra se cada uma tem token próprio, quando foi trocado, por quem e o resultado da última leitura.
+
+`github.token_file` no arquivo do agente continua valendo, agora como **padrão opcional**: é o token das fontes privadas do próprio arquivo e das cadastradas sem token próprio. Uma fonte privada sem token nenhum é recusada com `github_token_missing`.
+
+**Cluster.** O token não trafega em texto claro pelo barramento: quando o pedido chega a um seguidor, ele cifra o token com a chave pública do primário (publicada no barramento) antes de repassá-lo, e só o primário o abre. Os pacotes de uma fonte privada cadastrada na plataforma chegam aos outros nós pelo barramento, baixados pelo primário com o token da fonte; cada nó confere o SHA-256 e a assinatura antes de usar, e nenhum seguidor precisa do token ([detalhes](deployment.md#upload-plano-aprovado-e-execução)).
 
 ## Atualizar o agente
 
@@ -224,7 +232,7 @@ Antes de adotar o primeiro pacote de release, mova as dependências específicas
 2. A interface web define **onde procurar** (`dono/nome`). **Em quem confiar** para o núcleo, os pacotes de release e o agente fica só no servidor (`approved_publishers`). A plataforma pode cadastrar publicadores **só de aplicativos**, com a chave pública confirmada pela impressão digital, salvo `platform_publishers: false`; a chave fica com o agente, nunca no banco da web. A interface nunca cadastra hosts, caminhos ou URLs, e recusa chaves privadas.
 3. Todo dado vindo da rede é tratado como não confiável: passa por limites de tamanho e validação de formato, nunca virando caminho ou comando diretamente.
 4. Tráfego de saída: o agente comunica-se apenas com `api.github.com` (ou o `api_url` configurado), os hosts listados em `download_hosts` durante downloads (padrão `*.githubusercontent.com`) e os hosts das fontes `url`; o processo web só acessa `api.github.com` quando o aviso opt-in sem agente está ligado. Restrinja o firewall de saída a esses destinos.
-5. Chaves privadas de publicação ficam fora da produção (no ambiente `release` do repositório) e tokens residem em arquivos privados do agente. Nenhum segredo aparece em logs, erros, journals ou telas.
+5. Chaves privadas de publicação ficam fora da produção (no ambiente `release` do repositório). O token de leitura de uma fonte privada passa pela interface uma vez, num campo só de escrita, e fica num arquivo privado do agente, nunca no banco da web; cada fonte usa o próprio token, só nas chamadas do seu repositório. Nenhum segredo aparece em logs, erros, journals, auditoria ou telas.
 6. Downgrade é proibido e saltos de linha minor são recusados por padrão.
 7. Toda operação exige `updates.operate`, autenticação recente e confirmação explícita do plano — não existe aplicação automática.
 8. A instalação ocorre inteiramente offline (`pip --no-index --require-hashes`).
@@ -259,7 +267,10 @@ Antes de adotar o primeiro pacote de release, mova as dependências específicas
 | `source_index_missing` | O release mais recente ainda não possui `skeleton-index.json`. | Logo após uma publicação, aguarde alguns minutos até o workflow anexar o índice. |
 | `github_rate_limited` | O GitHub atingiu o limite de requisições para este IP. | Aguarde, ou configure um token e evite intervalos menores que 1 hora. |
 | `github_release_not_found` | O repositório não possui releases ou não está acessível. | Confira `dono/nome` e, para repositórios privados, o token configurado. |
-| `github_token_missing` | Fonte privada sem arquivo de token legível. | Configure `github.token_file` com permissão `0600`. |
+| `github_token_missing` | Fonte privada sem token: nem o da fonte nem `github.token_file`. | Informe o token de leitura da fonte em "Fontes" ([repositórios privados](#repositórios-privados)). |
+| `github_token_rejected` | O GitHub recusou o token da fonte (expirado, revogado ou sem acesso ao repositório). | Gere outro token e troque-o pela edição da fonte. |
+| `invalid_github_token` | O valor colado não tem a forma de um token (espaços, caracteres fora de ASCII ou longo demais). | Cole o token inteiro, sem espaços. |
+| `token_transport_unavailable`, `token_transport_failed` | Num cluster, o seguidor não encontrou a chave do primário para proteger o token, ou o primário não conseguiu abri-lo. | Tente de novo em instantes; o token nunca é enviado sem proteção. |
 | `github_asset_missing` | Um asset listado no índice não existe no release. | Notifique o publicador. |
 | `github_asset_url_rejected` | O download redirecionou para um destino fora da lista permitida. | Revise `download_hosts`; não amplie a lista sem justificativa. |
 | `catalogue_artifact_path_rejected` | O índice aponta para um caminho fora do formato `<tag>/<asset>` ou do diretório da fonte. | Notifique o publicador. |

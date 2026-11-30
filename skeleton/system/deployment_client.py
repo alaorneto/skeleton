@@ -268,7 +268,19 @@ class AgentClient:
         """Release sources (#499): ids, repositories and approved publisher ids, never keys or URLs."""
         return self._request("GET", "/sources", timeout=STATUS_TIMEOUT)
 
-    def set_source(self, *, id, github, publisher, channels, private, actor_id):  # noqa: A002 - the source field
+    def set_source(
+        self,
+        *,
+        id,  # noqa: A002 - the source field
+        github,
+        publisher,
+        channels,
+        private,
+        actor_id,
+        token=None,
+        remove_token=False,
+    ):
+        """Register or replace a source; ``token`` (#1043) goes once, write-only, and never comes back."""
         body = {
             "id": id,
             "github": github,
@@ -277,7 +289,15 @@ class AgentClient:
             "private": bool(private),
             "actor_id": str(actor_id),
         }
+        if token:
+            body["token"] = token
+        if remove_token:
+            body["remove_token"] = True
         return self._request("POST", "/sources/set", body, timeout=STATUS_TIMEOUT)
+
+    def probe_source(self, source_id):
+        """Whether the agent reads a source now, with its token (#1043): ``{id, state, error_code}``."""
+        return self._request("POST", "/sources/probe", {"id": source_id}, timeout=WEB_TIMEOUT)
 
     def remove_source(self, source_id, *, actor_id):
         return self._request(

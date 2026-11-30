@@ -298,3 +298,61 @@ def test_publishers_routes(agent):
     )
     assert send(agent, json_request("/publishers/add", body, token=None))[0] == 401
     assert len(calls) == 2
+
+
+def test_source_token_is_write_only_and_probe_route(agent):
+    """#1043: ``token`` reaches the service once; ``/sources/probe`` takes only the id."""
+    calls = []
+    agent.server.service.set_source = lambda payload, actor_id=None, **options: (
+        calls.append(("set", payload, options)) or {"sources": []}
+    )
+    agent.server.service.probe_source = lambda source_id: calls.append(("probe", source_id)) or {"state": "available"}
+    body = {"id": "a", "github": "acme/apps", "publisher": "acme", "private": True, "actor_id": OPERATION}
+    token = "github_pat_secret-0123456789"
+    status, answer = send(agent, json_request("/sources/set", {**body, "token": token}))
+    assert status == 200 and token not in str(answer)
+    assert send(agent, json_request("/sources/set", {**body, "remove_token": True}))[0] == 200
+    assert send(agent, json_request("/sources/set", {**body, "token": "with space"})) == (
+        400,
+        {"error": "invalid_github_token"},
+    )
+    assert send(agent, json_request("/sources/probe", {"id": "a"})) == (200, {"state": "available"})
+    assert send(agent, json_request("/sources/probe", {"id": "a", "token": token})) == (
+        400,
+        {"error": "unknown_fields"},
+    )
+    payload = {key: value for key, value in body.items() if key != "actor_id"}
+    assert calls == [
+        ("set", payload, {"token": token}),
+        ("set", payload, {"remove_token": True}),
+        ("probe", "a"),
+    ]
+
+
+def test_a_follower_never_forwards_a_token_in_clear_text(agent):
+    """#1043: the bus row carries the token sealed to the primary's key, or nothing at all."""
+    import base64
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+
+    forwarded = []
+    public = (
+        X25519PrivateKey.generate()
+        .public_key()
+        .public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    )
+    published = [base64.b64encode(public).decode()]
+    agent.server.service.coordinator = SimpleNamespace(transport_key=lambda: published[0])
+    agent.server.service.bus = SimpleNamespace(
+        should_forward=lambda method, path: True,
+        forward=lambda method, path, body: forwarded.append((path, body)) or {"sources": []},
+    )
+    token = "github_pat_secret-0123456789"
+    body = {"id": "a", "github": "acme/apps", "publisher": "acme", "private": True, "token": token}
+    assert send(agent, json_request("/sources/set", body))[0] == 200
+    ((path, sent),) = forwarded
+    assert path == "/sources/set" and token not in str(sent) and set(sent["token"]) == {"sealed"}
+    published[0] = None
+    assert send(agent, json_request("/sources/set", body)) == (503, {"error": "token_transport_unavailable"})
+    assert len(forwarded) == 1

@@ -20,6 +20,7 @@ from django.utils import timezone
 from django.utils.http import urlencode
 from django.utils.translation import gettext, gettext_lazy
 from django.views.decorators.csrf import csrf_exempt, csrf_protect
+from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods, require_safe
 from packaging.version import InvalidVersion, Version
 
@@ -41,6 +42,7 @@ from skeleton.system.releases import (
     plan_scope,
     preview_is_stale,
     preview_status,
+    probe_update_source,
     reconcile_operation,
     record_preview,
     remove_update_publisher,
@@ -1156,40 +1158,116 @@ def _fetched_plan(request, identifiers, artifact, message=None, *, automatic=Tru
     )
 
 
+def _managed_source(listing, source_id):
+    """The row of a source registered on the page, or None (the agent file's are read-only)."""
+    for row in listing.get("sources") or ():
+        if isinstance(row, dict) and row.get("origin") == "managed" and row.get("id") == source_id:
+            return row
+    return None
+
+
+def _own_token(row):
+    token = row.get("token") if isinstance(row, dict) else None
+    return isinstance(token, dict) and token.get("own") is True
+
+
+def _code_text(code):
+    return ERROR_TEXT.get(code) if isinstance(code, str) else None
+
+
+def _source_row(row, names):
+    """What the page shows of a source: never a token, only whether it has one and when it changed (#1043)."""
+    token = row.get("token") if isinstance(row.get("token"), dict) else None
+    check = row.get("last_check") if isinstance(row.get("last_check"), dict) else None
+    return {
+        **row,
+        "problem_text": _code_text(row.get("problem")),
+        "token_state": None
+        if token is None
+        else {
+            "uses": token.get("uses") if token.get("uses") in ("source", "default") else None,
+            "changed_at": _text(token.get("changed_at"), 64),
+            "changed_by": _actor_label(names, token.get("changed_by")),
+        },
+        "check": None
+        if check is None
+        else {
+            "available": check.get("state") == "available",
+            "error": _code_text(check.get("error_code")) or _text(check.get("error_code"), 64),
+            "checked_at": _text(check.get("checked_at"), 64),
+        },
+    }
+
+
 def _sources_page(request, form=None, *, listing=None, status=200):
     listing = listing or {}
-    rows = listing.get("sources") if isinstance(listing.get("sources"), list) else []
+    rows = [row for row in listing.get("sources") or () if isinstance(row, dict)]
     publishers = [value for value in listing.get("publishers", []) if isinstance(value, str)]
     private_available = bool(listing.get("private_available"))
+    editing = _managed_source(listing, request.GET.get("edit")) if request.method == "GET" else None
     if form is None and publishers:
         initial = {"channel": "stable"}
-        if not any(isinstance(row, dict) and row.get("type") == "github" for row in rows):
+        if editing is not None:
+            initial.update(
+                source_id=editing["id"],
+                repository=editing.get("github"),
+                publisher=editing.get("publisher"),
+                private=bool(editing.get("private")),
+            )
+        elif not any(row.get("type") == "github" for row in rows):
             initial.update(source_id="skeleton", repository=UPSTREAM_REPOSITORY)
-        form = SourceForm(initial=initial, publishers=publishers, private_available=private_available)
+        form = SourceForm(
+            initial=initial,
+            publishers=publishers,
+            private_available=private_available,
+            has_token=_own_token(editing),
+        )
+    names = _emails(row.get("token", {}).get("changed_by") for row in rows if isinstance(row.get("token"), dict))
     return render(
         request,
         "skeleton/web/platform/updates/sources.html",
         _context(
             PLATFORM,
             "sources",
-            sources=[
-                {**row, "problem_text": ERROR_TEXT.get(row["problem"]) if isinstance(row.get("problem"), str) else None}
-                for row in rows
-                if isinstance(row, dict)
-            ],
+            sources=[_source_row(row, names) for row in rows],
             source_form=form if publishers else None,
+            editing=editing,
             publishers=publishers,
+            default_token=listing.get("default_token") is True,
             listing_loaded=bool(listing),
         ),
         status=status,
     )
 
 
+def _probe_message(request, source_id):
+    """Read the source just saved, with its token, and say how it answered (#1043); never the token."""
+    try:
+        result = probe_update_source(user=request.user, source_id=source_id)
+    except (ValueError, RuntimeError, OSError):
+        messages.success(request, gettext("Fonte salva. Ela passa a ser consultada em Verificar agora."))
+        return
+    if isinstance(result, dict) and result.get("state") == "available":
+        messages.success(request, gettext("Fonte salva. O agente leu o repositório com o token desta fonte."))
+        return
+    code = result.get("error_code") if isinstance(result, dict) else None
+    messages.warning(
+        request,
+        gettext("Fonte salva, mas a leitura do repositório falhou: %(reason)s")
+        % {"reason": _code_text(code) or _text(code, 64) or gettext("motivo desconhecido.")},
+    )
+
+
 @platform_page(capability="updates.operate", writes=True)
+@sensitive_post_parameters("token")
 @require_http_methods(["GET", "POST"])
 @recent_authentication_required(allow_get=True)
 def sources(request):
-    """The release sources the agent consults; registering one changes only where it looks (#499)."""
+    """The release sources the agent consults; registering one changes only where it looks (#499).
+
+    A private source may get its own read token (#1043): a write-only field, handed to the agent
+    once and never shown again; saving it reads the repository at once to say whether it works.
+    """
     try:
         listing = update_sources(user=request.user)
     except (ValueError, RuntimeError, OSError) as exc:
@@ -1201,9 +1279,11 @@ def sources(request):
         request.POST,
         publishers=[value for value in listing.get("publishers", []) if isinstance(value, str)],
         private_available=bool(listing.get("private_available")),
+        has_token=_own_token(_managed_source(listing, request.POST.get("source_id"))),
     )
     if not form.is_valid():
         return _sources_page(request, form, listing=listing, status=400)
+    private = form.cleaned_data.get("private", False)
     try:
         save_update_source(
             user=request.user,
@@ -1211,12 +1291,17 @@ def sources(request):
             repository=form.cleaned_data["repository"],
             publisher=form.cleaned_data["publisher"],
             channel=form.cleaned_data["channel"],
-            private=form.cleaned_data.get("private", False),
+            private=private,
+            token=form.cleaned_data.get("token") or None,
+            remove_token=form.cleaned_data.get("remove_token", False),
         )
     except (ValueError, RuntimeError, OSError) as exc:
         _error(request, exc)
         return _sources_page(request, form, listing=listing, status=400)
-    messages.success(request, gettext("Fonte salva. Ela passa a ser consultada em Verificar agora."))
+    if private:
+        _probe_message(request, form.cleaned_data["source_id"])
+    else:
+        messages.success(request, gettext("Fonte salva. Ela passa a ser consultada em Verificar agora."))
     return redirect("platform:updates-sources")
 
 
@@ -1266,16 +1351,21 @@ def _uuid_key(value):
         return None
 
 
-def _actor_names(listing):
-    """The e-mail of each actor of the list and the history that is still an account (#1042)."""
+def _emails(values):
+    """The e-mail of each identifier that is still an account; the others stay out."""
     from .helpers import _model
 
-    values = [entry.get("actor_id") for entry in listing.get("history") or () if isinstance(entry, dict)]
-    values += [row.get("added_by") for row in listing.get("publishers") or () if isinstance(row, dict)]
     ids = {key for key in map(_uuid_key, values) if key is not None}
     if not ids:
         return {}
     return dict(_model("sk_accounts.User").objects.filter(pk__in=ids).values_list("pk", "email"))
+
+
+def _actor_names(listing):
+    """The e-mail of each actor of the list and the history that is still an account (#1042)."""
+    values = [entry.get("actor_id") for entry in listing.get("history") or () if isinstance(entry, dict)]
+    values += [row.get("added_by") for row in listing.get("publishers") or () if isinstance(row, dict)]
+    return _emails(values)
 
 
 def _actor_label(names, value):

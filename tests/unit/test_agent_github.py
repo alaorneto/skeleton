@@ -169,7 +169,8 @@ def test_sizes_are_bounded_before_and_while_reading(tmp_path, network):
         (http_error("x", 403, x_ratelimit_remaining="0"), "github_rate_limited"),
         (http_error("x", 429, retry_after="60"), "github_rate_limited"),
         (http_error("x", 404), "github_release_not_found"),
-        (http_error("x", 401), "catalogue_unavailable"),
+        (http_error("x", 401), "github_token_rejected"),  # #1043: the token was refused.
+        (http_error("x", 403), "github_token_rejected"),
         (http_error("x", 502), "catalogue_unavailable"),
         (OSError("refused"), "catalogue_unavailable"),
         (b"not json", "catalogue_unavailable"),

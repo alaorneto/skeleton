@@ -261,6 +261,8 @@ def test_save_and_remove_a_source(admin, monkeypatch):
                 "channels": ["stable"],
                 "private": False,
                 "actor_id": admin.pk,
+                "token": None,
+                "remove_token": False,
             },
         )
     ]

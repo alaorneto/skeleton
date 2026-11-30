@@ -157,15 +157,49 @@ class SourceForm(forms.Form):
     publisher = forms.ChoiceField(label=gettext_lazy("Publicador (chave aprovada no servidor)"), choices=())
     # The only channel published: said as text on the page, not a select of one option (#958).
     channel = forms.ChoiceField(choices=(("stable", "stable"),), initial="stable", widget=forms.HiddenInput)
-    private = forms.BooleanField(
-        label=gettext_lazy("Repositório privado (token configurado no servidor)"), required=False
+    private = forms.BooleanField(label=gettext_lazy("Repositório privado"), required=False)
+    # Write-only (#1043): never filled back, never shown; empty keeps the token the source has.
+    token = show_when(
+        forms.CharField(
+            label=gettext_lazy("Token de leitura desta fonte"),
+            required=False,
+            max_length=512,
+            strip=True,
+            widget=forms.PasswordInput(render_value=False, attrs={"autocomplete": "off", "spellcheck": "false"}),
+            help_text=gettext_lazy(
+                "Só para repositório privado: um token fine-grained do GitHub com Contents: Read-only, só neste "
+                "repositório. Fica guardado pelo agente e nunca é mostrado. Em branco, mantém o token atual ou usa "
+                "o padrão do servidor."
+            ),
+        ),
+        "private",
+        "on",
+    )
+    remove_token = forms.BooleanField(
+        label=gettext_lazy("Remover o token desta fonte (passa a usar o padrão do servidor, se houver)"),
+        required=False,
     )
 
-    def __init__(self, *args, publishers=(), private_available=False, **kwargs):
+    def __init__(self, *args, publishers=(), private_available=False, has_token=False, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["publisher"].choices = [(publisher, publisher) for publisher in publishers]
         if not private_available:
             del self.fields["private"]
+            del self.fields["token"]
+        if not has_token:
+            del self.fields["remove_token"]
+
+    def clean(self):
+        cleaned = super().clean()
+        if cleaned.get("token") and not cleaned.get("private"):
+            self.add_error("token", gettext("O token só vale para repositório privado: marque a opção acima."))
+        if cleaned.get("token") and cleaned.get("remove_token"):
+            self.add_error("remove_token", gettext("Informe um token novo ou remova o atual, não os dois."))
+        if cleaned.get("token") and (
+            not cleaned["token"].isascii() or any(character.isspace() for character in cleaned["token"])
+        ):
+            self.add_error("token", gettext("Token inválido: cole o token sem espaços."))
+        return cleaned
 
     def clean_repository(self):
         value = self.cleaned_data["repository"].strip()

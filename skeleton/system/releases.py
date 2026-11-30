@@ -88,14 +88,38 @@ def update_sources(*, user):
     return agent_client().sources()
 
 
-def save_update_source(*, user, source_id, repository, publisher, channel, private):
-    """Register (or replace) a GitHub source; the agent validates it against approved_publishers."""
+def save_update_source(*, user, source_id, repository, publisher, channel, private, token=None, remove_token=False):
+    """Register (or replace) a GitHub source; the agent validates it against the approved publishers.
+
+    ``token`` (#1043) is the read token of a private source: handed to the agent once and kept only
+    there; the log of security events says only that it changed, never the value.
+    """
+    from skeleton.common.logging import security_event
+
     require_release_operator(user)
     if not isinstance(repository, str) or not GITHUB_REPOSITORY.fullmatch(repository):
         raise ValidationError("Invalid GitHub repository.")
-    return agent_client().set_source(
-        id=source_id, github=repository, publisher=publisher, channels=[channel], private=private, actor_id=user.pk
+    result = agent_client().set_source(
+        id=source_id,
+        github=repository,
+        publisher=publisher,
+        channels=[channel],
+        private=private,
+        actor_id=user.pk,
+        token=token or None,
+        remove_token=bool(remove_token),
     )
+    if token:
+        security_event("deployment.source_token_changed", reason_code=source_id, outcome="replaced")
+    elif remove_token:
+        security_event("deployment.source_token_changed", reason_code=source_id, outcome="removed")
+    return result
+
+
+def probe_update_source(*, user, source_id):
+    """Read a source now, with its token, and say how it answered; never the token (#1043)."""
+    require_release_operator(user)
+    return agent_client().probe_source(source_id)
 
 
 def remove_update_source(*, user, source_id):

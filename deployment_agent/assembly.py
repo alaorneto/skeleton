@@ -21,7 +21,8 @@ each package of its inputs verified locally.
 
 Origins never carry a token, a key or a local path; a follower downloads only from a source of its
 own ``catalogue_sources`` or of the bus mirror of the platform page's sources (``source``), with the
-token of its own configuration.
+token of its own configuration. A package of a private source registered on the page, whose token
+only the primary keeps (#1043), is recorded as a blob instead: the follower never needs the token.
 """
 
 from __future__ import annotations

@@ -97,7 +97,21 @@ ERROR_TEXT = {
         "Um publicador cadastrado na plataforma só assina aplicativos. O núcleo e os pacotes de release "
         "exigem um publicador do arquivo do agente."
     ),
-    "github_token_missing": gettext_lazy("Repositório privado exige o token configurado no arquivo do agente."),
+    "github_token_missing": gettext_lazy(
+        "Repositório privado sem token: informe o token de leitura desta fonte ou peça ao operador o padrão "
+        "do servidor (github.token_file)."
+    ),
+    # The read token of each private source (#1043).
+    "github_token_rejected": gettext_lazy(
+        "O GitHub recusou o token desta fonte: ele expirou, foi revogado ou não lê este repositório. Troque o token."
+    ),
+    "invalid_github_token": gettext_lazy("Token inválido: cole o token do GitHub inteiro, sem espaços."),
+    "token_transport_unavailable": gettext_lazy(
+        "O agente primário ainda não publicou a chave que protege o token no cluster. Tente de novo em instantes."
+    ),
+    "token_transport_failed": gettext_lazy(
+        "O token não pôde ser entregue ao agente primário com segurança. Informe o token de novo."
+    ),
     # Update path and sources (#500).
     "version_jump_forbidden": gettext_lazy(
         "Esta versão está mais de uma linha à frente da instalada. Siga os passos indicados em Atualizações da plataforma."
