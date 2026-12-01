@@ -157,6 +157,30 @@ def test_times_are_shown_in_the_profile_time_zone(agenda, login):
     html = login(agenda.alice).get(URL + f"?date={DAY.isoformat()}").content.decode()
     row = html.split("Meio-dia UTC")[0].rsplit("<tr>", 1)[1]
     assert "09:00" in row and "12:00" not in row
+    assert "no fuso Horário de Brasília." in html
+
+
+def test_without_a_profile_zone_the_aggregated_agenda_follows_the_instance(agenda, login, settings):
+    """No organization applies here: an organization default never chooses the zone (#1079)."""
+    from skeleton.tenancy.organization_settings import update_settings
+    from tests.site_support import BLANK
+
+    settings.SKELETON_DEFAULT_TIMEZONE = "America/Manaus"
+    noon = datetime(2027, 5, 11, 12, 0, tzinfo=ZoneInfo("UTC"))
+    with actor_tenant(agenda.alice, agenda.a):
+        calendar = services.ensure_personal_calendar(agenda.alice)
+        services.create_event(
+            actor=agenda.alice,
+            calendar_id=calendar.pk,
+            data={"title": "Meio-dia UTC", "starts_at": noon, "ends_at": noon + timedelta(hours=1)},
+        )
+    with actor_tenant(agenda.admin, agenda.a):
+        update_settings(actor=agenda.admin, data={**BLANK, "default_timezone": "Asia/Tokyo"}, expected_revision=0)
+    _profile_zone(agenda.alice, "")
+    html = login(agenda.alice).get(URL + f"?date={DAY.isoformat()}").content.decode()
+    row = html.split("Meio-dia UTC")[0].rsplit("<tr>", 1)[1]
+    assert "08:00" in row and "21:00" not in row
+    assert "no fuso Horário do Amazonas." in html
 
 
 def test_on_the_organization_host_only_that_organization_appears(agenda, settings):

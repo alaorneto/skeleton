@@ -217,3 +217,18 @@ def test_the_platform_shows_libraries_read_only(setup):
 
     choices = dict(PackageForm().fields["apps"].choices)
     assert USER in choices and CALENDAR not in choices and LEDGER not in choices
+
+
+def test_the_menu_says_which_apps_a_library_serves(setup):
+    """The calendar comes after the business apps with "Usada por <app>" (#1078)."""
+    platform, org_a, _, _ = setup
+    as_platform(platform, lambda: applications.assign_app(USER, user=platform, organization_id=org_a.pk))
+    client = Client()
+    assert client.post(reverse("account_login"), {"login": platform.email, "password": PASSWORD}).status_code == 302
+    html = client.get(reverse("web:dashboard", kwargs={"organization_id": org_a.pk})).content.decode()
+    sidebar = html.split('id="org-sidebar"', 1)[1].split("</nav>", 1)[0]
+    calendar = app_registry.get_app(CALENDAR)
+    entry = calendar.navigation[0]
+    assert entry.label in sidebar
+    assert "Usada por Usa a agenda" in sidebar
+    assert "Usada por Usa a agenda" in html.split("<main", 1)[1]

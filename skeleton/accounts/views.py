@@ -43,14 +43,22 @@ def invitation_view(request, organization_id, token):
             return render(
                 request,
                 "account/invitation.html",
-                {"invitation_email": proof.email, "error": " ".join(full.messages)},
+                {
+                    "invitation_email": proof.email,
+                    "organization_name": proof.organization_name,
+                    "error": " ".join(full.messages),
+                },
                 status=409,
             )
         except ValidationError:
             return render(request, "account/invitation_invalid.html", status=400)
         request.session.pop("skeleton_invitation", None)
         return redirect("web:dashboard", organization_id=organization_id)
-    return render(request, "account/invitation.html", {"invitation_email": proof.email})
+    return render(
+        request,
+        "account/invitation.html",
+        {"invitation_email": proof.email, "organization_name": proof.organization_name},
+    )
 
 
 @require_http_methods(["GET", "POST"])

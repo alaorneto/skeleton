@@ -67,6 +67,21 @@ def _accept_pending(request: Any, user: User) -> bool:
     return True
 
 
+def _name_from_invitation(user: User, form: Any) -> None:
+    """The name of an account created from an invitation (#1076): the "Nome" of the sign-up form.
+
+    The form starts with the name typed on the invitation; what the person sends wins. The first
+    word becomes the first name and the rest the last name, as on the profile page.
+    """
+    cleaned = getattr(form, "cleaned_data", None) or {}
+    name = " ".join(str(cleaned.get("name") or "").split())
+    if not name or user.first_name or user.last_name:
+        return
+    first, _, last = name.partition(" ")
+    user.first_name = first[:150]
+    user.last_name = last[:150]
+
+
 def _link_signup(request: HttpRequest) -> JoinLinkProof | None:
     """The join link this session opened, when its organization lets people sign up through it (#27)."""
     from skeleton.tenancy.links import pending_join_link
@@ -116,6 +131,8 @@ class AccountAdapter(DefaultAccountAdapter):
             proof = pending_invitation(request)
             if proof is not None and user.email != proof.email:
                 raise ValidationError({"email": gettext("O email do convite não pode ser alterado.")})
+            if proof is not None:
+                _name_from_invitation(user, form)
             if commit:
                 user.save()
                 ensure_profile(user)

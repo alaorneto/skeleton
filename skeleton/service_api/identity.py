@@ -55,6 +55,14 @@ class UserProfileInfo:
 
 
 @dataclass(frozen=True, slots=True)
+class DisplayTimezone:
+    """Where to show times to the actor (#1079): the IANA ``name`` and its readable ``label``."""
+
+    name: str
+    label: str
+
+
+@dataclass(frozen=True, slots=True)
 class PersonSummary:
     """Another member as an app may show them; ``email`` only for holders of ``members.view``."""
 
@@ -116,6 +124,23 @@ class IdentityService(ServiceAPI):
         Efeitos: nenhum.
         """
         return _me(actor)
+
+    @service_method(read_only=True, since="0.16.0", tenant=False)
+    def display_timezone(self, *, actor: AbstractBaseUser) -> DisplayTimezone:
+        """Return the time zone in which to show times to the actor in the current context.
+
+        Autorização: o próprio ator autenticado; funciona com ou sem organização no contexto.
+        Erros: Forbidden se o ator divergir do contexto.
+        Efeitos: nenhum. Ordem: o fuso do perfil, o padrão da organização do contexto (só quando
+        houver uma) e o fuso da instância (``SKELETON_DEFAULT_TIMEZONE``, ou UTC); um valor
+        gravado inválido passa ao próximo, sem erro. ``label`` é o nome legível para a interface
+        ("Horário de Brasília"); fusos sem nome próprio mostram o nome IANA.
+        """
+        from skeleton.accounts.models import User
+        from skeleton.common.locale import preferences_for, timezone_label
+
+        name = preferences_for(User.objects.select_related("profile").get(pk=actor.pk)).timezone
+        return DisplayTimezone(name=name, label=timezone_label(name))
 
     @service_method(read_only=True, since="0.1.0")
     def get_person(self, *, actor: AbstractBaseUser, user_id: UUID) -> PersonSummary:

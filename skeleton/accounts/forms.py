@@ -83,6 +83,12 @@ class GuidedReauthenticateForm(GuideFieldsMixin, ReauthenticateForm):
 
 
 class InvitationSignupForm(SignupForm):
+    """The sign-up; from an invitation, the email is fixed and the name comes from it (#1076).
+
+    The name the administrator typed on the invitation is the initial value of "Nome": the person
+    keeps it or changes it, and ``AccountAdapter.save_user`` writes it to the new account.
+    """
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         guide_fields(self)
@@ -91,6 +97,15 @@ class InvitationSignupForm(SignupForm):
         if proof is not None:
             self.initial["email"] = proof.email
             self.fields["email"].disabled = True
+            self.fields["name"] = forms.CharField(
+                label=gettext_lazy("Nome"),
+                max_length=300,
+                required=False,
+                initial=proof.name,
+                help_text=gettext_lazy("Como você aparece para as outras pessoas. Dá para mudar depois no perfil."),
+                widget=forms.TextInput(attrs={"autocomplete": "name"}),
+            )
+            self.order_fields(["name", "email"])
 
     def clean_email(self):
         email = super().clean_email()

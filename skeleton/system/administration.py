@@ -58,7 +58,18 @@ def application_identity(manifest):
         "origin": manifest.origin,
         "compatibility": (manifest.canonical or {}).get("compatibility", {}),
         "dependencies": manifest.dependencies,
+        # The names a person recognizes (#1077); a label not registered here stays as it is.
+        "dependency_labels": [_app_label_or_code(label) for label in manifest.dependencies],
     }
+
+
+def _app_label_or_code(app_label):
+    from .app_registry import get_app
+
+    try:
+        return get_app(app_label).label
+    except KeyError:
+        return app_label
 
 
 def resolve_application_screen(app_label, screen_id, *, user, scope):

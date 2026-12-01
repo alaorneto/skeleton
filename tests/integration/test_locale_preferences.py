@@ -164,3 +164,55 @@ def test_html_lang_follows_the_active_language(scenario):
         set_profile(scenario.member)
         page = client.get(reverse("web:dashboard", kwargs={"organization_id": scenario.a.pk})).content.decode()
     assert '<html lang="en">' in page
+
+
+@override_settings(SKELETON_DEFAULT_TIMEZONE="America/Manaus")
+@pytest.mark.needs_example_app
+def test_display_timezone_follows_the_profile_then_the_organization_then_the_instance(scenario, subtests):
+    """The public rule apps use to show times (#1079), with its readable name."""
+    from uuid import uuid4
+
+    from django.db import connection
+
+    from skeleton.accounts.models import UserProfile
+    from skeleton.service_api.identity import DisplayTimezone
+    from skeleton.tenancy.context import request_context
+    from skeleton.testing.service_api import assert_rejects_other_actor
+
+    service = IdentityService()
+
+    def in_organization(organization):
+        with acting_as(scenario.member, organization) as actor:
+            return service.display_timezone(actor=actor)
+
+    def outside():
+        with request_context(actor=scenario.member, request_id=uuid4(), source="test:display-zone"):
+            return service.display_timezone(actor=scenario.member)
+
+    set_profile(scenario.member)
+    set_organization(scenario.admin_a, scenario.a, zone="America/Sao_Paulo")
+    with subtests.test("organization default"):
+        assert in_organization(scenario.a) == DisplayTimezone("America/Sao_Paulo", "Horário de Brasília")
+    with subtests.test("no organization default: the instance"):
+        assert in_organization(scenario.b) == DisplayTimezone("America/Manaus", "Horário do Amazonas")
+    with subtests.test("outside an organization: the instance"):
+        assert outside() == DisplayTimezone("America/Manaus", "Horário do Amazonas")
+    with subtests.test("another actor"), acting_as(scenario.member, scenario.a):
+        assert_rejects_other_actor(lambda: service.display_timezone(actor=scenario.admin_a))
+    set_profile(scenario.member, zone="Asia/Tokyo")
+    with subtests.test("the profile wins"):
+        assert in_organization(scenario.a) == DisplayTimezone("Asia/Tokyo", "Asia/Tokyo")
+        assert outside() == DisplayTimezone("Asia/Tokyo", "Asia/Tokyo")
+    # Written before validation existed: the model and its queryset refuse it now, SQL does not.
+    with system_context(reason="test:locale-profile"), connection.cursor() as cursor:
+        table = UserProfile._meta.db_table
+        cursor.execute(
+            f'UPDATE "{table}" SET "timezone" = %s, "revision" = "revision" + 1 WHERE "user_id" = %s',
+            ["Not/AZone", scenario.member.pk],
+        )
+        assert cursor.rowcount == 1
+    with subtests.test("an invalid profile zone falls to the next one"):
+        assert in_organization(scenario.a).name == "America/Sao_Paulo"
+        assert outside().name == "America/Manaus"
+    with override_settings(SKELETON_DEFAULT_TIMEZONE="Not/AZone"), subtests.test("an invalid instance zone is UTC"):
+        assert outside() == DisplayTimezone("UTC", "UTC")

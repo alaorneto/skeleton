@@ -94,6 +94,29 @@ def register_core_metrics() -> None:
     register_limit_metric(EXTERNAL_PEOPLE, count_external_people, label="Pessoas externas")
 
 
+def metric_label(code: str) -> str:
+    """The name a person reads for a metric (#1077): its label, else "<App>: <name>" for an app's.
+
+    A metric an app registered without a label used to show its code (``app_label.name``); the
+    app's display name and the name with spaces read better, and an unknown code stays as it is.
+    """
+    try:
+        label = limit_metric(code).label
+    except KeyError:
+        label = ""
+    if label:
+        return str(label)
+    owner, _, name = code.partition(".")
+    if not name:
+        return code
+    from .app_registry import get_app
+
+    try:
+        return f"{get_app(owner).label}: {name.replace('_', ' ')}"
+    except KeyError:
+        return code
+
+
 def base_for(metric: str) -> int | None:
     """The instance default of ``metric``; ``None`` when the instance sets none."""
     name = BASE_SETTINGS.get(metric)
@@ -396,7 +419,7 @@ def limit_breakdown(*, actor: Any, organization: Any) -> tuple[LimitBreakdown, .
         return tuple(
             LimitBreakdown(
                 limit_status(code, organization_id=organization.pk),
-                limit_metric(code).label or code,
+                metric_label(code),
                 overrides.get(code),
             )
             for code in sorted(registered_limit_metrics())

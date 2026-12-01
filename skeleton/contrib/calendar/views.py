@@ -1,7 +1,8 @@
 """Organization pages of the calendar under /o/<org>/apps/skeleton_calendar/ (#71).
 
 Server-rendered month, week, day and list views on a CSS grid, without JavaScript. ``?view=`` and
-``?date=`` are validated (anything else is a 400 page). Times are shown in the profile time zone.
+``?date=`` are validated (anything else is a 400 page). Times are shown in the profile time zone,
+else the organization's, else the instance's (#1079).
 The pages read through ``CalendarService``, so an unreadable event is never rendered and private
 events show as "Ocupado"; the ICS download (and the feed) read ``policies.readable_events`` with the
 same masking.
@@ -12,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
 from django import forms
 from django.contrib import messages
@@ -21,6 +22,7 @@ from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.utils import timezone as django_timezone
 from django.utils.translation import gettext, gettext_lazy
 from django.views.decorators.http import require_http_methods, require_POST
 
@@ -47,13 +49,20 @@ PRESETS = {
 MANAGED = gettext_lazy("Este evento é gerenciado por outra app; altere-o na origem.")
 
 
-def _zone(user: Any) -> ZoneInfo:
+def display_zone(user: Any) -> tuple[ZoneInfo, str]:
+    """The zone of the times on screen and its readable name (#1079).
+
+    The person's profile, then the organization of the context, then the instance; an invalid
+    stored zone falls to the next one (``IdentityService.display_timezone``).
+    """
     from skeleton.service_api.identity import IdentityService
 
-    try:
-        return ZoneInfo(IdentityService().me(actor=user).timezone or "UTC")
-    except (ZoneInfoNotFoundError, ValueError):  # An unknown stored zone falls back to UTC for display.
-        return ZoneInfo("UTC")
+    display = IdentityService().display_timezone(actor=user)
+    return ZoneInfo(display.name), display.label
+
+
+def _zone(user: Any) -> ZoneInfo:
+    return display_zone(user)[0]
 
 
 def _bad_request(request: HttpRequest, organization_id: UUID, detail: str, *, status: int = 400) -> HttpResponse:
@@ -118,7 +127,7 @@ def home(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     view = request.GET.get("view", "week")
     if view not in VIEWS:
         return _bad_request(request, organization_id, gettext("Visão desconhecida: use month, week, day ou list."))
-    zone = _zone(request.user)
+    zone, zone_label = display_zone(request.user)
     raw = request.GET.get("date")
     try:
         day = date.fromisoformat(raw) if raw else datetime.now(zone).date()
@@ -153,23 +162,24 @@ def home(request: HttpRequest, organization_id: UUID) -> HttpResponse:
                 }
             )
     base = reverse("skeleton_calendar:home", kwargs={"organization_id": organization_id})
-    return render(
-        request,
-        "skeleton_calendar/home.html",
-        {
-            "organization_id": organization_id,
-            "calendars": calendars,
-            "view": view,
-            "views": VIEWS,
-            "day": day,
-            "days": sorted(days.items()),
-            "zone": str(zone),
-            "previous_url": f"{base}?view={view}&date={_step(view, day, -1).isoformat()}",
-            "next_url": f"{base}?view={view}&date={_step(view, day, 1).isoformat()}",
-            "today_url": f"{base}?view={view}",
-            "base_url": base,
-        },
-    )
+    with django_timezone.override(zone):  # The rendered times and their datetime attributes use the same zone.
+        return render(
+            request,
+            "skeleton_calendar/home.html",
+            {
+                "organization_id": organization_id,
+                "calendars": calendars,
+                "view": view,
+                "views": VIEWS,
+                "day": day,
+                "days": sorted(days.items()),
+                "zone": zone_label,
+                "previous_url": f"{base}?view={view}&date={_step(view, day, -1).isoformat()}",
+                "next_url": f"{base}?view={view}&date={_step(view, day, 1).isoformat()}",
+                "today_url": f"{base}?view={view}",
+                "base_url": base,
+            },
+        )
 
 
 class EventForm(forms.Form):

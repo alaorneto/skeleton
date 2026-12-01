@@ -35,7 +35,7 @@ Por exemplo: com base 1, app X somando 2 e app Y somando 7, o limite é 10 quand
 | `external_people` | Acessos externos ativos do [portal](portal.md) | Nenhum |
 | `<app_label>.<nome>` | Quantidade retornada pelo contador da app | Nenhum |
 
-Para registrar uma métrica própria, a app chama `skeleton.service_api.billing.register_quota_metric("<app_label>.<nome>", contador)` em `ready()`, onde `contador(organization_id)` devolve a contagem atual no contexto da organização. Um código deve ser métrica de limite ou [medidor de uso](billing.md#medidores-de-uso), nunca ambos. Antes de criar um recurso, a app valida a disponibilidade chamando `BillingService().check_quota(actor=..., metric=..., increment=1)`, que levanta `Conflict("quota_exceeded")` se o limite for ultrapassado.
+Para registrar uma métrica própria, a app chama `skeleton.service_api.billing.register_quota_metric("<app_label>.<nome>", contador, label=...)` em `ready()` (o `label`, desde 0.16.0, é o nome que as telas de limites mostram; sem ele, aparecem o nome da app e o da métrica), onde `contador(organization_id)` devolve a contagem atual no contexto da organização. Um código deve ser métrica de limite ou [medidor de uso](billing.md#medidores-de-uso), nunca ambos. Antes de criar um recurso, a app valida a disponibilidade chamando `BillingService().check_quota(actor=..., metric=..., increment=1)`, que levanta `Conflict("quota_exceeded")` se o limite for ultrapassado.
 
 ## Configuração
 

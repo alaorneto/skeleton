@@ -14,7 +14,7 @@ DEDICATED = {
     "memberships": ("sk_tenancy.Membership", ("user", "is_active")),
     "roles": ("sk_access.Role", ("code", "name", "description")),
     "groups": ("sk_access.AccessGroup", ("code", "name", "description")),
-    "invitations": ("sk_tenancy.Invitation", ("email", "role")),
+    "invitations": ("sk_tenancy.Invitation", ("email", "name", "role")),
     "member-roles": ("sk_access.MemberRole", ("membership", "role")),
     "group-members": ("sk_access.GroupMember", ("group", "membership")),
     "group-roles": ("sk_access.GroupRole", ("group", "role")),

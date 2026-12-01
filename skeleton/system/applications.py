@@ -13,6 +13,7 @@ from .app_registry import (
     dependent_app_labels,
     effective_map,
     get_app,
+    is_library,
     require_not_library,
     required_app_labels,
     validate_configuration,
@@ -561,9 +562,11 @@ def navigation_for_user(user, *, permissions=None):
         return []
     allowed = permissions if permissions is not None else table_permissions(user)
     from .app_icons import entry_icon, icons_shared_between_apps
+    from .navigation_visibility import navigation_visible
 
     shared = icons_shared_between_apps()
     result = []
+    visible: dict[str, bool] = {}
     for manifest, entry in entries:
         try:
             spec = get_spec(entry.table_key)
@@ -576,6 +579,11 @@ def navigation_for_user(user, *, permissions=None):
             continue
         if (spec.model._meta.label_lower, entry.action) not in allowed:
             continue
+        # The app may hide its entries from whom has nothing to use in it (#1078): presentation only.
+        if manifest.app_label not in visible:
+            visible[manifest.app_label] = navigation_visible(manifest.app_label, actor=user)
+        if not visible[manifest.app_label]:
+            continue
         icon = entry_icon(manifest, entry, shared=shared)
         result.append(
             {
@@ -585,9 +593,25 @@ def navigation_for_user(user, *, permissions=None):
                 # The concept whose icon the menu draws, or the app's own stroke icon (#842).
                 "concept": icon.concept,
                 "icon_svg": icon.markup,
+                # A library says which apps it serves (#1078): "Usada por Projetos".
+                "hint": _library_hint(manifest, states),
+                "library": manifest.library,
             }
         )
-    return result
+    # Business apps first, then the libraries that serve them; each keeps its own order.
+    return sorted(result, key=lambda item: item["library"])
+
+
+def _library_hint(manifest, states):
+    """ "Usada por <apps>" for a first-party library, from the effective apps that depend on it; "" otherwise."""
+    if not manifest.library:
+        return ""
+    users = [
+        get_app(label).label
+        for label in dependent_app_labels(manifest.app_label)
+        if states.get(label, {}).get("effective")
+    ]
+    return gettext("Usada por %(apps)s") % {"apps": ", ".join(users)} if users else ""
 
 
 def mark_current_entry(entries, path):
@@ -642,6 +666,12 @@ def active_applications_for(user):
     return result
 
 
+def _platform_admin(user):
+    from skeleton.accounts.platform import is_platform_admin
+
+    return is_platform_admin(user)
+
+
 def application_navigation(request):
     context = current_context()
     if context.organization_id is None or not getattr(request.user, "is_authenticated", False):
@@ -663,10 +693,15 @@ def application_navigation(request):
         "is_admin": is_admin,
         "table_permissions": permissions,
     }
+    entries = mark_current_entry(navigation_for_user(request.user, permissions=permissions), request.path)
+    states = application_states()
+    # The first steps of an empty organization (#1077): no app (a library follows an app) in use.
+    without_apps = not any(state.get("effective") for label, state in states.items() if not is_library(label))
     return {
-        "application_navigation": mark_current_entry(
-            navigation_for_user(request.user, permissions=permissions), request.path
-        ),
+        "application_navigation": entries,
+        "organization_without_apps": without_apps,
+        # Only who already administers the platform gets the link to the apps it offers (#1077).
+        "can_offer_applications": without_apps and is_admin and _platform_admin(request.user),
         "can_manage_applications": APPS_MANAGE in capabilities,
         "can_manage_organization": is_admin,
         # The billing area (#404), only when the platform is sold with billing on.

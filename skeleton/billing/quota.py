@@ -27,13 +27,13 @@ from django.db.models import Max, Sum
 from skeleton.common.limits import register_limit_metric, registered_limit_metrics
 
 
-def register_quota_metric(code: str, counter: Callable[[Any], int]) -> None:
+def register_quota_metric(code: str, counter: Callable[[Any], int], *, label: Any = "") -> None:
     """Declare a metric the core limits; ``code`` is ``<app_label>.<name>`` (the core registers its own)."""
     from .usage import is_meter
 
     if isinstance(code, str) and is_meter(code):
         raise ValueError(f"{code} is already a usage meter; a code is either a metric or a meter.")
-    register_limit_metric(code, counter)
+    register_limit_metric(code, counter, label=label)
 
 
 def registered_metrics() -> frozenset[str]:

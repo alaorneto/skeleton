@@ -156,6 +156,114 @@ def test_times_are_shown_in_the_profile_time_zone(agenda, login):
     assert ">09:00</time>" in html
 
 
+# --------------------------------------------------------------------------- display zone order (#1079)
+
+
+def _organization_zone(agenda, zone):
+    from skeleton.tenancy.organization_settings import update_settings
+    from tests.site_support import BLANK
+
+    with actor_tenant(agenda.admin, agenda.a):
+        update_settings(actor=agenda.admin, data={**BLANK, "default_timezone": zone}, expected_revision=0)
+
+
+def _write_invalid_zone(model, column, **where):
+    """A zone written before validation existed: the model and its queryset refuse it now, SQL does not."""
+    from django.db import connection
+
+    ((key, value),) = where.items()
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f'UPDATE "{model._meta.db_table}" SET "{column}" = %s, "revision" = "revision" + 1 WHERE "{key}" = %s',
+            ["Not/AZone", value],
+        )
+        assert cursor.rowcount == 1
+
+
+def _invalid_profile_zone(user):
+    from skeleton.accounts.models import UserProfile
+    from skeleton.tenancy.context import system_context
+
+    with system_context(reason="test:calendar-profile-zone"):
+        _write_invalid_zone(UserProfile, "timezone", user_id=user.pk)
+
+
+def _noon_event(agenda):
+    noon = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
+    with actor_tenant(agenda.alice, agenda.a):
+        calendar = services.ensure_personal_calendar(agenda.alice)
+        services.create_event(
+            actor=agenda.alice,
+            calendar_id=calendar.pk,
+            data={"title": "Meio-dia UTC", "starts_at": noon, "ends_at": noon + timedelta(hours=1)},
+        )
+    return calendar
+
+
+def _week(agenda, login):
+    return login(agenda.alice).get(home(agenda.a) + "?view=week&date=2026-12-14").content.decode()
+
+
+def test_without_a_profile_zone_times_follow_the_organization(agenda, login, settings):
+    settings.SKELETON_DEFAULT_TIMEZONE = "UTC"
+    _noon_event(agenda)
+    _profile_zone(agenda.alice, "")
+    _organization_zone(agenda, "America/Sao_Paulo")
+    html = _week(agenda, login)
+    assert "Horários no fuso Horário de Brasília." in html
+    assert '<time datetime="2026-12-14T09:00:00-03:00">09:00</time>–10:00' in html
+
+
+def test_the_profile_zone_wins_over_the_organization(agenda, login):
+    _noon_event(agenda)
+    _profile_zone(agenda.alice, "Asia/Tokyo")
+    _organization_zone(agenda, "America/Sao_Paulo")
+    html = _week(agenda, login)
+    assert "Horários no fuso Asia/Tokyo." in html
+    assert ">21:00</time>" in html
+
+
+def test_without_profile_or_organization_zone_times_follow_the_instance(agenda, login, settings):
+    settings.SKELETON_DEFAULT_TIMEZONE = "America/Manaus"
+    _noon_event(agenda)
+    _profile_zone(agenda.alice, "")
+    html = _week(agenda, login)
+    assert "Horários no fuso Horário do Amazonas." in html
+    assert ">08:00</time>" in html
+
+
+def test_an_invalid_stored_zone_falls_to_the_next_one(agenda, login, settings):
+    from skeleton.tenancy.models import OrganizationSettings
+
+    settings.SKELETON_DEFAULT_TIMEZONE = "America/Manaus"
+    _noon_event(agenda)
+    _invalid_profile_zone(agenda.alice)
+    _organization_zone(agenda, "America/Sao_Paulo")
+    assert "Horários no fuso Horário de Brasília." in _week(agenda, login)
+    with actor_tenant(agenda.admin, agenda.a):
+        _write_invalid_zone(OrganizationSettings, "default_timezone", organization_id=agenda.a.pk)
+    html = _week(agenda, login)
+    assert "Horários no fuso Horário do Amazonas." in html and ">08:00</time>" in html
+
+
+def test_the_organization_zone_changes_neither_stored_events_nor_the_ics(agenda, login, settings):
+    settings.SKELETON_DEFAULT_TIMEZONE = "UTC"
+    calendar = _noon_event(agenda)
+    _profile_zone(agenda.alice, "")
+    url = reverse("skeleton_calendar:calendar-ics", kwargs={"organization_id": agenda.a.pk, "sysid": calendar.pk})
+
+    def snapshot():
+        with actor_tenant(agenda.alice, agenda.a):
+            stored = list(Event.objects.filter(calendar=calendar).values_list("starts_at", "tzid"))
+        body = login(agenda.alice).get(url).content.decode()
+        return stored, [line for line in body.splitlines() if not line.startswith("DTSTAMP")]
+
+    before = snapshot()
+    _organization_zone(agenda, "America/Sao_Paulo")
+    assert "Horário de Brasília" in _week(agenda, login)
+    assert snapshot() == before
+
+
 def test_event_form_shows_field_errors(agenda, login):
     from skeleton.contrib.calendar.models import Calendar
 

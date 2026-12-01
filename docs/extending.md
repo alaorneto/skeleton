@@ -108,6 +108,8 @@ Nos templates de apps:
 
 **Instalação global vs. ativação por organização.** Instalar torna o código e as migrations disponíveis no ambiente compartilhado; ativar autoriza uma organização específica a usar a app, sem instalar pacotes Python nem executar DDL. `/o/<org>/apps/` gerencia ativação e configuração exibindo a versão declarada. O estado fica persistido em `AppInstallation` (`OrganizationRecord` com UUID, infraestrutura de migration e auditoria). Se uma configuração persistida deixar de caber no manifesto (por exemplo, campo removido), apenas aquela app naquela organização é bloqueada (`configuration_valid` falso, recusa em `require_application_enabled` e remoção do menu): a tela explica o problema e nem página nem API permitem sobrescrever — a correção deve vir por data migration.
 
+**Primeiros passos numa organização vazia (#1077).** Enquanto nenhuma app está em uso na organização, o início, o menu e `/o/<org>/apps/` mostram a quem tem `apps.manage` o cartão "Comece por aqui": liberar (a plataforma oferece a app à organização), ativar e convidar pessoas. O link para a página da organização na Plataforma aparece só para quem já administra a plataforma; quem não administra lê que deve pedir a liberação a quem administra a organização. Em `/o/<org>/apps/`, cada app liberada e desativada tem o botão **Ativar** (`POST /o/<org>/apps/<app_label>/activate/`, com CSRF e a revisão da ativação como CAS), que liga a app mantendo a configuração e confirma com o nome dela ("Anotações ativado."); a ativação travada pela plataforma, a dependência desativada e a revisão antiga voltam como mensagem na lista. Salvar o formulário de configuração também confirma o que foi feito. Na Plataforma, a tabela de aplicativos da organização oferece **Liberar** (a disponibilidade da app) para o que ainda não foi oferecido. Dependências e métricas de limite aparecem pelo nome de exibição: a métrica de uma app sem `label` aparece como "<nome da app>: <nome da métrica>", e `register_quota_metric` aceita `label=` desde 0.16.0.
+
 A configuração JSON é integralmente redigida na auditoria; segredos pertencem exclusivamente à configuração privada do deployment, nunca ao JSON organizacional. Sem linha persistida em `AppInstallation`, a app permanece **desativada** na organização (`default_enabled` no manifesto não ativa apps). Na API, `If-Match` é obrigatório — use revisão virtual `"0"` na primeira gravação e a revisão atual nas seguintes — garantindo CAS, enquanto o bloqueio de `Organization` serializa a validação de dependências.
 
 Configurar apps exige a capacidade `apps.manage` (gestor de apps `app_manager` ou administrador); quem não a possui recebe 404 no painel e na API. O painel lista apenas apps disponíveis para a organização; uma app ativa posteriormente retirada pela plataforma aparece sinalizada, com negócio bloqueado, aceitando apenas desativação (outros `PUT` retornam 400 `app_unavailable`). Telas organizacionais `custom` com `organization_admin_only` no manifesto também exigem `apps.manage` (o nome do campo permanece por compatibilidade).
@@ -824,6 +826,26 @@ def test_items_follow_the_workspace(isolated_db):
 - `TablePermission`, escopos de token e concessões são avaliados na âncora com mapeamento de ação: `read` no filho exige `read` na âncora; `create`, `update`, `delete` e `restore` exigem `update`; `manage_access` no filho é sempre negado.
 - Eventos de domínio, notificações, anexos, comentários, selo, `AccessService.can`/`require`, histórico de auditoria e origem de lançamento no livro contábil suportam filhos derivando a autorização da âncora.
 - Permanecem fechados para tabelas derivadas: gateway genérico de registros, API REST genérica e OpenAPI, seletor de referências, `RecordOperations`, concessão direta de `TablePermission`/`RecordGrant`, CSV, interface declarativa e sujeito de fluxo. A app apresenta e edita os filhos em suas próprias páginas.
+
+## Visibilidade da app no menu
+
+Uma entrada de menu da app (`runtime.navigation`) aparece para quem tem a permissão de tabela da entrada. Quando essa permissão não basta para dizer se a pessoa tem algo a usar na app (por exemplo, todos leem a tabela, mas só veem os registros concedidos a eles), a app registra um predicado em `ready()` (desde 0.16.0, [#1078](https://github.com/alaorneto/skeleton/issues/1078)):
+
+```python
+# acme_projects/apps.py, em ready()
+from skeleton.system.navigation_visibility import register_navigation_visibility
+
+from .service_api import ProjectService  # a API de serviços da própria app
+
+# Aparece para quem pode criar projetos ou já tem algum projeto concedido.
+register_navigation_visibility("acme_projects", lambda *, actor: ProjectService().has_access(actor=actor))
+```
+
+- `predicate(*, actor) -> bool` responde se as entradas da app aparecem para a pessoa; com `False`, elas saem do menu lateral e do bloco de aplicativos da página inicial. Sem predicado, nada muda.
+- Só esconde: as páginas da app continuam decidindo o acesso no servidor, e a URL direta responde exatamente como antes. O predicado autoriza pela API de serviços da própria app, no contexto de tenant da requisição, nunca em `system_context`.
+- Falha aberta: exceção, resposta que não é booleana ou consulta cancelada pelo orçamento de tempo (`statement_timeout` de 200 ms num savepoint) mostram as entradas, e o log registra só o `app_label` (`navigation_visibility_failed`, `navigation_visibility_slow`). O resultado é lido uma vez por requisição.
+
+As bibliotecas first-party (Agenda, Livro contábil) aparecem depois das apps de negócio, com a linha "Usada por <apps>" no menu e no cartão da página inicial, a partir das apps efetivas que dependem delas.
 
 ## Quadros do painel da organização
 

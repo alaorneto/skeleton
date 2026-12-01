@@ -1,4 +1,5 @@
 from django import forms
+from django.contrib import messages
 from django.http import Http404
 from django.shortcuts import redirect
 from django.utils.translation import gettext
@@ -30,4 +31,5 @@ def resend(request, organization_id, sysid):
         resend_invitation(invitation, user=request.user, revision=form.cleaned_data["revision"], request=request)
     except ConcurrentUpdate:
         return error_response(request, gettext("Convite alterado. Atualize a lista."), status=409)
+    messages.success(request, gettext("Convite reenviado para %(email)s.") % {"email": invitation.email})
     return redirect("web:access-list", organization_id=organization_id, resource="invitations")

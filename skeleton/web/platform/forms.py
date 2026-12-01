@@ -404,8 +404,8 @@ class AppLimitsForm(forms.Form):
     expected_revision = forms.IntegerField(min_value=0, widget=forms.HiddenInput)
 
     def __init__(self, *args, **kwargs):
-        from skeleton.common.limits import limit_metric, registered_limit_metrics
-        from skeleton.system.limits import MAX_APP_LIMIT
+        from skeleton.common.limits import registered_limit_metrics
+        from skeleton.system.limits import MAX_APP_LIMIT, metric_label
 
         super().__init__(*args, **kwargs)
         self.metrics: dict[str, str] = {}
@@ -413,7 +413,7 @@ class AppLimitsForm(forms.Form):
             name = f"limit_{index}"
             self.metrics[name] = code
             self.fields[name] = forms.IntegerField(
-                label=limit_metric(code).label or code,
+                label=metric_label(code),
                 required=False,
                 min_value=0,
                 max_value=MAX_APP_LIMIT,
@@ -465,12 +465,11 @@ class LimitOverrideForm(forms.Form):
     expected_revision = forms.IntegerField(min_value=0, widget=forms.HiddenInput)
 
     def __init__(self, *args, **kwargs):
-        from skeleton.common.limits import limit_metric, registered_limit_metrics
+        from skeleton.common.limits import registered_limit_metrics
+        from skeleton.system.limits import metric_label
 
         super().__init__(*args, **kwargs)
-        self.fields["metric"].choices = [
-            (code, limit_metric(code).label or code) for code in sorted(registered_limit_metrics())
-        ]
+        self.fields["metric"].choices = [(code, metric_label(code)) for code in sorted(registered_limit_metrics())]
 
     def clean(self):
         data = super().clean()
