@@ -2,6 +2,25 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.16.0](https://github.com/alaorneto/skeleton/compare/v0.15.0...v0.16.0) — 2026-12-01
+
+### Melhorias
+
+- Concessões de registro: mostrar e escolher o registro pelo nome, e fazer "Atualizar" incluir a leitura ([#1075](https://github.com/alaorneto/skeleton/issues/1075)) — PR [#1080](https://github.com/alaorneto/skeleton/pull/1080)
+- Convites e membros: nome no convite, recusar convite repetido, adicionar pessoa por e-mail, listas pelo nome e erro legível ao repetir pessoa no grupo ([#1076](https://github.com/alaorneto/skeleton/issues/1076)) — PR [#1080](https://github.com/alaorneto/skeleton/pull/1080)
+- Primeiro acesso: orientar a liberar e ativar apps numa organização vazia, confirmar a ativação e usar nomes não técnicos ([#1077](https://github.com/alaorneto/skeleton/issues/1077)) — PR [#1080](https://github.com/alaorneto/skeleton/pull/1080)
+- Menu: deixar a app esconder sua entrada de quem não tem acesso, e explicar "Agenda" e "Livro contábil" junto das apps de negócio ([#1078](https://github.com/alaorneto/skeleton/issues/1078)) — PR [#1080](https://github.com/alaorneto/skeleton/pull/1080)
+- Calendário: mostrar os horários no fuso da organização, não em UTC por omissão ([#1079](https://github.com/alaorneto/skeleton/issues/1079)) — PR [#1080](https://github.com/alaorneto/skeleton/pull/1080)
+
+### Manutenção
+
+- Incorporar as atualizações de dependências abertas pelo Dependabot ([#1065](https://github.com/alaorneto/skeleton/issues/1065)) — PR [#1066](https://github.com/alaorneto/skeleton/pull/1066)
+- Atualizar o skill dev-workflow para a 1.2.3 ([#1071](https://github.com/alaorneto/skeleton/issues/1071)) — PR [#1072](https://github.com/alaorneto/skeleton/pull/1072)
+- **deps:** Bump postgres from 16.15 to 16.16 in /deploy/coolify (PR [#1067](https://github.com/alaorneto/skeleton/pull/1067))
+- **deps:** Bump redis from 8.10.3 to 8.12.0 in /deploy/data-server (PR [#1068](https://github.com/alaorneto/skeleton/pull/1068))
+- **deps:** Bump redis from 8.10.3 to 8.12.0 (PR [#1070](https://github.com/alaorneto/skeleton/pull/1070))
+- **deps-dev:** Bump @codemirror/view from 6.44.0 to 6.44.2 in /frontend (PR [#1069](https://github.com/alaorneto/skeleton/pull/1069))
+
 ## [0.15.0](https://github.com/alaorneto/skeleton/compare/v0.14.0...v0.15.0) — 2026-11-30
 
 ### Funcionalidades
