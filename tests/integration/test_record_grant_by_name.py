@@ -7,6 +7,8 @@ from django.urls import reverse
 from tests import support
 from tools.security_fixtures import actor_tenant, build_security_fixture
 
+pytestmark = pytest.mark.needs_example_app
+
 PASSWORD = "Fixture-only-password-2026!"  # noqa: S105 - disposable password of the local test fixture
 
 
