@@ -141,14 +141,15 @@ DEDICATED_HELP = {
     ("memberships", "user"): gettext_lazy("Identificador (UUID) da conta que entra na organização."),
     ("invitations", "email"): gettext_lazy("A pessoa recebe o convite neste endereço."),
     ("invitations", "role"): gettext_lazy("Papel que a pessoa recebe ao aceitar o convite."),
-    ("record-grants", "record_sysid"): gettext_lazy("Identificador (UUID) do registro, na tabela escolhida."),
+    ("record-grants", "record_sysid"): gettext_lazy(
+        "Digite parte do nome do registro, na tabela escolhida, ou cole o identificador (UUID) dele."
+    ),
     ("record-grants", "membership"): gettext_lazy("Vale quando a concessão é para uma pessoa."),
     ("record-grants", "group"): gettext_lazy("Vale quando a concessão é para um grupo."),
     ("record-grants", "role"): gettext_lazy("Vale quando a concessão é para um papel."),
 }
 DEDICATED_PLACEHOLDERS = {
     ("memberships", "user"): "00000000-0000-0000-0000-000000000000",
-    ("record-grants", "record_sysid"): "00000000-0000-0000-0000-000000000000",
     ("invitations", "email"): "nome@empresa.com.br",
 }
 # Relations offered as a list of the organization's items (#948). The person of a new
@@ -215,8 +216,13 @@ class RecordGrantForm(forms.Form):
     """A record grant goes to one person, group or role (#948): "Conceder a" and the field it asks for.
 
     The three targets stay fields of the form (without JavaScript all are shown); only the chosen
-    one is kept, and it is required.
+    one is kept, and it is required. The record is typed by its display name or its UUID (#1075):
+    a name that finds one readable row of the chosen table becomes its UUID; several rows turn the
+    field into the list of those rows to choose one; the service checks the row again on creation.
+    ``include_read`` also grants "Ler" with "Atualizar" or "Excluir" (#1075).
     """
+
+    user = None
 
     def clean(self):
         cleaned = super().clean()
@@ -226,7 +232,54 @@ class RecordGrantForm(forms.Form):
                 cleaned.pop(name, None)
         if chosen in GRANTEES and not cleaned.get(chosen) and not self.has_error(chosen):
             self.add_error(chosen, gettext("Escolha a quem conceder o acesso."))
+        if cleaned.get("action") == "read":
+            cleaned["include_read"] = False
+        self._resolve_record(cleaned)
         return cleaned
+
+    def _resolve_record(self, cleaned):
+        from uuid import UUID
+
+        from django.core.exceptions import PermissionDenied, ValidationError
+
+        from skeleton.access.record_targets import find_grant_records
+        from skeleton.system.models import TableDefinition
+
+        text = cleaned.get("record_sysid")
+        table_id = cleaned.get("table")
+        if not text or not table_id or self.has_error("record_sysid") or self.has_error("table"):
+            return
+        try:
+            cleaned["record_sysid"] = str(UUID(str(text).strip()))
+            return
+        except ValueError:
+            pass
+        not_found = gettext("Nenhum registro com esse nome nesta tabela.")
+        table = TableDefinition.objects.filter(pk=str(table_id), available=True).first()
+        if table is None or self.user is None:
+            self.add_error("record_sysid", not_found)
+            return
+        try:
+            matches = find_grant_records(table, text, user=self.user)
+        except ValidationError as error:
+            self.add_error("record_sysid", error.messages)
+            return
+        except PermissionDenied:
+            self.add_error("record_sysid", not_found)
+            return
+        if len(matches) == 1:
+            cleaned["record_sysid"] = str(matches[0][0])
+            return
+        if not matches:
+            self.add_error("record_sysid", not_found)
+            return
+        # Several rows share the name: the field becomes the list of them (searchable like any select).
+        field = self.fields["record_sysid"]
+        field.widget = form_widgets.SearchSelect(
+            attrs=field.widget.attrs,
+            choices=[("", gettext("Selecione"))] + [(str(pk), f"{label} · {str(pk)[:8]}") for pk, label in matches],
+        )
+        self.add_error("record_sysid", gettext("Mais de um registro tem esse nome. Escolha um na lista."))
 
 
 def _offer_relations(form, model, fields, *, user):
@@ -255,7 +308,16 @@ def _record_grant_fields(form):
     for name in GRANTEES:
         form.fields[name].required = False
         form_widgets.show_when(form.fields[name], "grantee", name)
+    record = form.fields["record_sysid"]
+    form.fields["record_sysid"] = forms.CharField(
+        label=record.label,
+        max_length=200,
+        help_text=record.help_text,
+        widget=forms.TextInput(attrs={"autocomplete": "off", "spellcheck": "false"}),
+    )
     action = form.fields["action"]
+    # Each action grants only itself (docs/access-control.md): "Atualizar" and "Excluir" do not
+    # show the record, so the form offers "Ler" with them, checked (#1075).
     form.fields["action"] = forms.ChoiceField(
         label=action.label,
         choices=[(value, label) for value, label in action.choices if value != ""],
@@ -263,13 +325,27 @@ def _record_grant_fields(form):
         widget=form_widgets.ChoiceCards(
             descriptions={
                 "read": gettext_lazy("Ver o registro."),
-                "update": gettext_lazy("Ver e alterar o registro."),
-                "delete": gettext_lazy("Ver e remover o registro."),
+                "update": gettext_lazy("Alterar o registro. Para vê-lo, é preciso também Ler."),
+                "delete": gettext_lazy("Excluir o registro. Para vê-lo, é preciso também Ler."),
             },
             icons={"read": "eye", "update": "pencil", "delete": "trash"},
         ),
     )
-    form.order_fields(["table", "record_sysid", "grantee", *GRANTEES, "action"])
+    form.fields["include_read"] = form_widgets.show_when(
+        forms.BooleanField(
+            label=gettext_lazy("Conceder também Ler"),
+            required=False,
+            initial=True,
+            help_text=gettext_lazy(
+                "Vale para Atualizar e Excluir: sem Ler, a pessoa não vê o registro nas telas para alterá-lo"
+                " ou excluí-lo."
+            ),
+        ),
+        "action",
+        "update",
+        "delete",
+    )
+    form.order_fields(["table", "record_sysid", "grantee", *GRANTEES, "action", "include_read"])
 
 
 def dedicated_form(resource, *, user, data=None, instance=None):
@@ -292,6 +368,7 @@ def dedicated_form(resource, *, user, data=None, instance=None):
         _offer_relations(form, model, fields, user=user)
         if resource == "record-grants":
             _record_grant_fields(form)
+            form.user = user
     return form
 
 

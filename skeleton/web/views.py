@@ -573,6 +573,15 @@ def _offered_by(resource, item):
     return gettext("Oferecido por %(app)s") % {"app": managed_label(app_label)}
 
 
+def _access_value(item, name, record_labels):
+    """One column of an access list: the record by its name (#1075), a choice by its label."""
+    if name == "record_sysid":
+        return record_labels.get((item.table_id, item.record_sysid), str(item.record_sysid))
+    if item._meta.get_field(name).choices:
+        return getattr(item, f"get_{name}_display")()
+    return getattr(item, name)
+
+
 @tenant_page(capability=access_capability)
 def access_list(request, organization_id, resource):
     model, fields = dedicated_model(resource)
@@ -587,12 +596,22 @@ def access_list(request, organization_id, resource):
     coded = "code" in fields and "name" in fields
     labels = {name: dedicated_label(model, name) for name in fields}
     shown = ("name", *(name for name in fields if name not in ("code", "name"))) if coded else tuple(fields)
+    grants = resource == "record-grants"
+    record_labels = {}
+    if grants:
+        # The record by its display name, then its table; the UUID goes on the second line (#1075).
+        from skeleton.access.record_targets import grant_record_labels
+
+        shown = ("record_sysid", *(name for name in fields if name != "record_sysid"))
+        record_labels = grant_record_labels(((item.table, item.record_sysid) for item in rows), user=request.user)
     rows.object_list = [
         {
             "sysid": item.sysid,
-            "secondary": item.code if coded else item.sysid,
+            "secondary": item.code if coded else item.record_sysid if grants else item.sysid,
             "revision": item.revision,
-            "cells": [{**_cell(getattr(item, name), name), "label": labels[name]} for name in shown],
+            "cells": [
+                {**_cell(_access_value(item, name, record_labels), name), "label": labels[name]} for name in shown
+            ],
             "offered_by": _offered_by(resource, item),
         }
         for item in rows
@@ -638,14 +657,17 @@ def access_edit(request, organization_id, resource, sysid=None):
             try:
                 if item:
                     check_html_revision(form, item)
-                values = dedicated_input(
-                    resource, wire_values(form.cleaned_data), user=request.user, creating=item is None
-                )
+                cleaned = dict(form.cleaned_data)
+                include_read = cleaned.pop("include_read", False)
+                values = dedicated_input(resource, wire_values(cleaned), user=request.user, creating=item is None)
                 if item:
-                    update_resource(resource, item, user=request.user, data=values)
+                    saved = update_resource(resource, item, user=request.user, data=values)
                 else:
-                    create_resource(resource, user=request.user, data=values, request=request)
-                messages.success(request, gettext("Operação concluída."))
+                    saved = create_resource(resource, user=request.user, data=values, request=request)
+                if resource == "record-grants":
+                    _record_grant_done(request, saved, values, include_read=include_read)
+                else:
+                    messages.success(request, gettext("Operação concluída."))
                 return redirect("web:access-list", organization_id=organization_id, resource=resource)
             except (
                 ValidationError,
@@ -671,6 +693,50 @@ def access_edit(request, organization_id, resource, sysid=None):
         },
         status=status,
     )
+
+
+def _record_grant_done(request, grant, values, *, include_read):
+    """After a record grant (#1075): "Ler" too when asked, a message naming what was granted, and
+    a note when the record refers to rows of other tables, which the grant does not reach.
+
+    "Ler" goes through the same service and authorization as the grant itself, in the same
+    transaction, and is skipped when the grantee already has it.
+    """
+    from skeleton.access.models import Action, RecordGrant
+    from skeleton.access.record_targets import grant_record_labels, linked_tables
+    from skeleton.web.people import person_label
+
+    actions = [grant.get_action_display()]
+    if include_read and grant.action != Action.READ:
+        if not RecordGrant.objects.filter(
+            table_id=grant.table_id,
+            record_sysid=grant.record_sysid,
+            action=Action.READ,
+            membership_id=grant.membership_id,
+            group_id=grant.group_id,
+            role_id=grant.role_id,
+        ).exists():
+            create_resource("record-grants", user=request.user, data={**values, "action": Action.READ})
+        actions.insert(0, str(Action.READ.label))
+    if grant.membership_id:
+        grantee = person_label(grant.membership.user)
+    else:
+        grantee = (grant.group or grant.role).name
+    record = grant_record_labels([(grant.table, grant.record_sysid)], user=request.user).get(
+        (grant.table_id, grant.record_sysid), str(grant.record_sysid)
+    )
+    texts = {"grantee": grantee, "actions": ", ".join(actions), "record": record, "table": grant.table.label}
+    messages.success(request, gettext("Acesso concedido a %(grantee)s: %(actions)s em %(record)s (%(table)s).") % texts)
+    linked = linked_tables(grant.table, grant.record_sysid, user=request.user)
+    if linked:
+        messages.info(
+            request,
+            gettext(
+                "%(record)s se liga a registros de %(tables)s. A concessão vale só para este registro: se for"
+                " preciso acessar aqueles, conceda o acesso a eles também."
+            )
+            % {"record": record, "tables": ", ".join(linked)},
+        )
 
 
 # Title and button of each access form (#957): the object is named, and the button says what it does.
