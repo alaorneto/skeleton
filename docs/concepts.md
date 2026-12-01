@@ -18,7 +18,7 @@ O **idioma e o fuso horário** de cada resposta e de cada email seguem esta prec
 2. Padrão da organização atual, configurado pelo administrador em `/o/<org>/settings/`.
 3. Padrão da instância (`SKELETON_DEFAULT_LANGUAGE` e `SKELETON_DEFAULT_TIMEZONE`).
 
-Se um nível estiver em branco, vale o seguinte. Antes do login, usa-se apenas o cabeçalho `Accept-Language` do navegador, limitado aos idiomas de `LANGUAGES`. A organização ativa vem sempre do contexto aberto pelo middleware de tenant, nunca de cabeçalho ou parâmetro livre. O núcleo entrega apenas `pt-BR`; outros idiomas entram pelo catálogo do projeto derivado.
+Se um nível estiver em branco ou guardar um fuso inválido, vale o seguinte; fora de uma organização (a agenda pessoal agregada, por exemplo), o perfil e depois a instância. As apps mostram horários nesse mesmo fuso, com o nome legível ("Horário de Brasília" para `America/Sao_Paulo`), por `IdentityService.display_timezone` ([API de serviços](service-api.md#identityservice), [#1079](https://github.com/alaorneto/skeleton/issues/1079)). Antes do login, usa-se apenas o cabeçalho `Accept-Language` do navegador, limitado aos idiomas de `LANGUAGES`. A organização ativa vem sempre do contexto aberto pelo middleware de tenant, nunca de cabeçalho ou parâmetro livre. O núcleo entrega apenas `pt-BR`; outros idiomas entram pelo catálogo do projeto derivado.
 
 **Organização** (`Organization`) é a unidade dona dos dados de negócio — uma clínica, empresa ou equipe. No contexto de isolamento de dados, chamamos essa organização de **tenant**. **Multi-tenancy** significa atender várias organizações na mesma instalação sem misturar os dados de uma com os de outra.
 

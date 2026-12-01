@@ -263,7 +263,7 @@ O núcleo expõe sua própria API de serviços em submódulos de `skeleton.servi
 
 | Serviço | Módulo | Métodos | Issue |
 |---|---|---|---|
-| `IdentityService` | `skeleton.service_api.identity` | `me`, `get_person`, `people`, `update_my_preferences`, `update_my_profile` | [#102](https://github.com/alaorneto/skeleton/issues/102), [#475](https://github.com/alaorneto/skeleton/issues/475) |
+| `IdentityService` | `skeleton.service_api.identity` | `me`, `display_timezone`, `get_person`, `people`, `update_my_preferences`, `update_my_profile` | [#102](https://github.com/alaorneto/skeleton/issues/102), [#475](https://github.com/alaorneto/skeleton/issues/475), [#1079](https://github.com/alaorneto/skeleton/issues/1079) |
 | `OrganizationService` | `skeleton.service_api.organizations` | `current`, `my_organizations`, `members`, `groups`, `is_member`, `member_refs`, `settings`, `update_settings`, `limits` | [#103](https://github.com/alaorneto/skeleton/issues/103), [#167](https://github.com/alaorneto/skeleton/issues/167), [#698](https://github.com/alaorneto/skeleton/issues/698) |
 | `ExternalAccessService` | `skeleton.service_api.external` | `invite`, `revoke_invitation`, `resend_invitation`, `accesses`, `invitations`, `access_for`, `revoke`, `me` | [#532](https://github.com/alaorneto/skeleton/issues/532) |
 | `AccessService` | `skeleton.service_api.access` | `can`, `require`, `capabilities`, `granted_record_ids`, `my_groups`, `profile_group`, `grant_member_table_access`, `grant_record_access`, `revoke_record_access`, `record_grants` | [#104](https://github.com/alaorneto/skeleton/issues/104), [#1059](https://github.com/alaorneto/skeleton/issues/1059) |
@@ -287,6 +287,7 @@ O núcleo expõe sua própria API de serviços em submódulos de `skeleton.servi
 from skeleton.service_api.identity import IdentityService
 
 me = IdentityService().me(actor=request.user)  # UserProfileInfo
+zone = IdentityService().display_timezone(actor=request.user)  # DisplayTimezone (desde 0.16.0)
 person = IdentityService().get_person(actor=request.user, user_id=assignee_id)  # PersonSummary
 names = IdentityService().people(
     actor=request.user, user_ids=(author_id, assignee_id)
@@ -297,12 +298,13 @@ IdentityService().update_my_preferences(actor=request.user, expected_revision=me
 | Método | Autorização | Erros |
 |---|---|---|
 | `me(*, actor) -> UserProfileInfo` | o próprio ator; funciona com ou sem organização no contexto | `Forbidden` (ator divergente) |
+| `display_timezone(*, actor) -> DisplayTimezone` (desde 0.16.0) | o próprio ator; funciona com ou sem organização no contexto. Fuso em que a interface mostra horários: o do perfil, o padrão da organização do contexto (só quando houver uma) e o da instância (`SKELETON_DEFAULT_TIMEZONE`, ou UTC); um valor gravado inválido passa ao próximo, sem erro | `Forbidden` (ator divergente) |
 | `get_person(*, actor, user_id) -> PersonSummary` | vínculo ativo do ator; `email` só com a capacidade `members.view` | `NotFound` se a pessoa não tiver vínculo ativo na organização atual, mesmo que exista |
 | `people(*, actor, user_ids) -> tuple[PersonSummary, ...]` | vínculo ativo do ator; `email` só com `members.view`; quem não tem vínculo ativo na organização atual é omitido | `InvalidInput` (mais de 200 IDs ou ID inválido) |
 | `update_my_preferences(*, actor, expected_revision, language=None, timezone=None, color_scheme=None) -> UserProfileInfo` | somente o próprio ator; `color_scheme` (desde 0.4.0) aceita `""` (seguir o sistema), `light` ou `dark` | `InvalidInput` (idioma, fuso ou tema inválido; nada a alterar); `Conflict("stale_revision")` |
 | `update_my_profile(*, actor, expected_user_revision, expected_revision, changes) -> UserProfileInfo` | somente o próprio ator; `changes` aceita `first_name`, `last_name`, `display_name`, `timezone`, `language` e `color_scheme` (desde 0.4.0) | `InvalidInput` (campo não permitido ou valor inválido); `Conflict("stale_revision")` em qualquer das duas revisões |
 
-`UserProfileInfo` expõe `sysid`, `email`, `display_name`, `language`, `timezone`, `kind`, `revision` (do perfil, para CAS), `first_name`, `last_name`, `user_revision`, `profile_sysid`, `profile_display_name` (valor gravado, sem fallback), `effective_language`, `effective_timezone` (valor efetivo no contexto: perfil → organização → instância) e `color_scheme` (desde 0.4.0: `""`, `light` ou `dark`). `PersonSummary` expõe `sysid`, `display_name`, `email` (ou `None`) e `kind` (`person` ou `service` para contas de serviço). Nenhum DTO expõe senha, MFA, flags de plataforma ou `auth_version`.
+`UserProfileInfo` expõe `sysid`, `email`, `display_name`, `language`, `timezone`, `kind`, `revision` (do perfil, para CAS), `first_name`, `last_name`, `user_revision`, `profile_sysid`, `profile_display_name` (valor gravado, sem fallback), `effective_language`, `effective_timezone` (valor efetivo no contexto: perfil → organização → instância) e `color_scheme` (desde 0.4.0: `""`, `light` ou `dark`). `DisplayTimezone` expõe `name` (nome IANA, sempre válido) e `label` (nome legível para a interface, como "Horário de Brasília" para `America/Sao_Paulo`; fusos sem nome próprio mostram o nome IANA com espaços). Use-o para mostrar horários e o nome do fuso, nunca para gravar: eventos e datas gravados mantêm o próprio fuso. `PersonSummary` expõe `sysid`, `display_name`, `email` (ou `None`) e `kind` (`person` ou `service` para contas de serviço). Nenhum DTO expõe senha, MFA, flags de plataforma ou `auth_version`.
 
 ### OrganizationService
 

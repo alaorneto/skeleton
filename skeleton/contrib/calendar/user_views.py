@@ -20,7 +20,7 @@ from skeleton.tenancy.aggregate import aggregate_route, for_each_organization, u
 
 from .recurrence import YEARS
 from .service_api import CalendarService
-from .views import _zone
+from .views import display_zone
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -31,8 +31,9 @@ APP_LABEL = "skeleton_calendar"
 @aggregate_route
 # Any: aggregate_route admits only an authenticated person, and the middleware sets request_id.
 def my_agenda(request: Any) -> HttpResponse:
-    with user_context(request, source="http:calendar-mine-zone"):  # The profile zone needs the person's context.
-        zone = _zone(request.user)
+    # The profile zone needs the person's context; with no organization, the instance's follows it (#1079).
+    with user_context(request, source="http:calendar-mine-zone"):
+        zone, zone_label = display_zone(request.user)
     raw_date = request.GET.get("date")
     if raw_date:
         try:
@@ -89,7 +90,7 @@ def my_agenda(request: Any) -> HttpResponse:
     ]
     from django.utils import timezone
 
-    with timezone.override(zone):  # Times render in the profile zone, not the default one (#312).
+    with timezone.override(zone):  # Times render in the display zone, not the default one (#312).
         return render(
             request,
             "skeleton_calendar/mine.html",
@@ -97,7 +98,7 @@ def my_agenda(request: Any) -> HttpResponse:
                 "items": items,
                 "organizations": organizations,
                 "day": day,
-                "zone": str(zone),
+                "zone": zone_label,
                 "skipped": [row.organization_name for row in results if row.value is None],
             },
         )

@@ -22,6 +22,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from django.conf import settings
 from django.utils import timezone, translation
 from django.utils.cache import patch_vary_headers
+from django.utils.translation import gettext_lazy
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +92,47 @@ def preferences_for(user: Any) -> Preferences:
         zone = zone or org_zone
     fallback = instance_preferences()
     return Preferences(language or fallback.language, zone or fallback.timezone)
+
+
+_BRASILIA = gettext_lazy("Horário de Brasília")
+_AMAZONAS = gettext_lazy("Horário do Amazonas")
+_ACRE = gettext_lazy("Horário do Acre")
+_UTC = gettext_lazy("UTC")
+
+# Readable names of the zones of the default language (#1079). Any other zone shows its IANA
+# name, which stays unambiguous; the names are interface text only, never stored or compared.
+TIMEZONE_LABELS: dict[str, Any] = {
+    "UTC": _UTC,
+    "Etc/UTC": _UTC,
+    "America/Sao_Paulo": _BRASILIA,
+    "America/Bahia": _BRASILIA,
+    "America/Fortaleza": _BRASILIA,
+    "America/Recife": _BRASILIA,
+    "America/Belem": _BRASILIA,
+    "America/Maceio": _BRASILIA,
+    "America/Araguaina": _BRASILIA,
+    "America/Santarem": _BRASILIA,
+    "America/Manaus": _AMAZONAS,
+    "America/Cuiaba": _AMAZONAS,
+    "America/Campo_Grande": _AMAZONAS,
+    "America/Porto_Velho": _AMAZONAS,
+    "America/Boa_Vista": _AMAZONAS,
+    "America/Rio_Branco": _ACRE,
+    "America/Eirunepe": _ACRE,
+    "America/Noronha": gettext_lazy("Horário de Fernando de Noronha"),
+    "Europe/Lisbon": gettext_lazy("Horário de Portugal continental"),
+    "Atlantic/Madeira": gettext_lazy("Horário da Madeira"),
+    "Atlantic/Azores": gettext_lazy("Horário dos Açores"),
+}
+
+
+def timezone_label(name: str) -> str:
+    """Readable name of an IANA zone for interface text: ``America/Sao_Paulo`` is "Horário de Brasília".
+
+    A zone without a curated name shows its IANA name with spaces (``America/New York``).
+    """
+    label = TIMEZONE_LABELS.get(name)
+    return str(label) if label is not None else name.replace("_", " ")
 
 
 def browser_language(request: Any) -> str | None:
