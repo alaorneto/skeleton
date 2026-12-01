@@ -805,6 +805,8 @@ def register_core_specs():
         "sk_billing.billingaccount": ("legal_name", "billing_email", "tax_id"),
         # The invited address of an external person (#532).
         "sk_tenancy.externalinvitation": ("email",),
+        # The name typed on a member invitation (#1076).
+        "sk_tenancy.invitation": ("name",),
     }
     # Identifiers the core lifecycle events carry (#43); everything else stays unreadable.
     read_fields = {

@@ -39,5 +39,10 @@ def person_label(user) -> str:
         profile = user.profile
     except ObjectDoesNotExist:
         profile = None
+    from django.utils.translation import gettext
+
     name = (getattr(profile, "display_name", "") or "").strip() or user.get_full_name()
-    return f"{name} ({user.email})" if name else user.email
+    label = f"{name} ({user.email})" if name else user.email
+    if getattr(user, "is_service_account", False):
+        label = gettext("%(label)s (conta de serviço)") % {"label": label}  # Marked as in str(user) (#44).
+    return label

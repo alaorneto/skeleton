@@ -115,7 +115,10 @@ class Invitation(OrganizationRecord):
     expires_at = models.DateTimeField()
     accepted_at = models.DateTimeField(null=True, blank=True, editable=False)
     accepted_by = models.UUIDField(null=True, blank=True, editable=False)
-    immutable_fields = ("email", "role_id", "token_digest", "expires_at")
+    # The invited person's name (#1076), optional: it fills the name of an account created from
+    # the invitation. Personal data, redacted in the audit; never logged nor put in a URL.
+    name = models.CharField(max_length=150, blank=True, default="")
+    immutable_fields = ("email", "role_id", "token_digest", "expires_at", "name")
 
     class Meta(OrganizationRecord.Meta):
         constraints = OrganizationRecord.Meta.constraints + [

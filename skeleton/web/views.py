@@ -14,6 +14,8 @@ from django.views.decorators.http import require_http_methods
 
 from skeleton.access import services as access_services
 from skeleton.access.capabilities import (
+    INVITATIONS_MANAGE,
+    capabilities_for,
     has_any_capability,
     require_admin_surface,
     require_resource_capability,
@@ -574,12 +576,22 @@ def _offered_by(resource, item):
 
 
 def _access_value(item, name, record_labels):
-    """One column of an access list: the record by its name (#1075), a choice by its label."""
+    """One column of an access list: the record by its name (#1075), a choice by its label and a
+    person by name and e-mail (#1076)."""
+    from skeleton.web.people import person_label
+
     if name == "record_sysid":
         return record_labels.get((item.table_id, item.record_sysid), str(item.record_sysid))
     if item._meta.get_field(name).choices:
         return getattr(item, f"get_{name}_display")()
-    return getattr(item, name)
+    value = getattr(item, name)
+    if name == "user" and value is not None:
+        return person_label(value)
+    if name == "membership" and value is not None:
+        return person_label(value.user)
+    if name == "email" and getattr(item, "name", ""):
+        return f"{item.name} ({value})"  # An invitation with the invited person's name.
+    return value
 
 
 @tenant_page(capability=access_capability)
@@ -588,7 +600,9 @@ def access_list(request, organization_id, resource):
     queryset = model.objects.order_by("created_at", "sysid")
     relations = [name for name in fields if model._meta.get_field(name).is_relation]
     if "membership" in relations:
-        relations.append("membership__user")  # Membership.__str__ reads the user's email (#302).
+        relations.append("membership__user__profile")  # The person by name and e-mail (#302, #1076).
+    if "user" in relations:
+        relations.append("user__profile")
     if relations:
         queryset = queryset.select_related(*relations)
     rows = pagination(request, queryset)
@@ -596,6 +610,10 @@ def access_list(request, organization_id, resource):
     coded = "code" in fields and "name" in fields
     labels = {name: dedicated_label(model, name) for name in fields}
     shown = ("name", *(name for name in fields if name not in ("code", "name"))) if coded else tuple(fields)
+    if resource == "invitations":
+        # The invited person by name and e-mail in one column (#1076).
+        shown = tuple(name for name in shown if name != "name")
+        labels["email"] = gettext("Pessoa")
     grants = resource == "record-grants"
     record_labels = {}
     if grants:
@@ -659,15 +677,19 @@ def access_edit(request, organization_id, resource, sysid=None):
                     check_html_revision(form, item)
                 cleaned = dict(form.cleaned_data)
                 include_read = cleaned.pop("include_read", False)
-                values = dedicated_input(resource, wire_values(cleaned), user=request.user, creating=item is None)
-                if item:
-                    saved = update_resource(resource, item, user=request.user, data=values)
-                else:
-                    saved = create_resource(resource, user=request.user, data=values, request=request)
-                if resource == "record-grants":
-                    _record_grant_done(request, saved, values, include_read=include_read)
-                else:
-                    messages.success(request, gettext("Operação concluída."))
+                if resource == "memberships" and item is None:
+                    cleaned["user"] = _member_identity(cleaned["user"], user=request.user)
+                # A savepoint: a refusal after the first write (the "Ler" of a grant) leaves nothing.
+                with transaction.atomic():
+                    values = dedicated_input(resource, wire_values(cleaned), user=request.user, creating=item is None)
+                    if item:
+                        saved = update_resource(resource, item, user=request.user, data=values)
+                    else:
+                        saved = create_resource(resource, user=request.user, data=values, request=request)
+                    if resource == "record-grants":
+                        _record_grant_done(request, saved, values, include_read=include_read)
+                    else:
+                        messages.success(request, _access_done(resource, saved, editing=item is not None))
                 return redirect("web:access-list", organization_id=organization_id, resource=resource)
             except (
                 ValidationError,
@@ -681,11 +703,30 @@ def access_edit(request, organization_id, resource, sysid=None):
         else:
             status = 400
     title, submit_label = _access_form_texts(resource, editing=item is not None)
+    description, actions = "", []
+    if resource == "memberships" and item is None:
+        # "Adicionar pessoa" takes someone who already belonged here; anyone else gets an invitation (#1076).
+        description = gettext(
+            "Adicione pelo e-mail quem já fez parte da organização. Para trazer alguém novo, envie um convite."
+        )
+        if INVITATIONS_MANAGE in capabilities_for(request.user):
+            actions = [
+                {
+                    "url": reverse(
+                        "web:access-create", kwargs={"organization_id": organization_id, "resource": "invitations"}
+                    ),
+                    "label": gettext("Convidar pessoa"),
+                    "kind": "secondary",
+                    "icon": "envelope",
+                }
+            ]
     return render(
         request,
         "skeleton/web/form.html",
         {
             "title": title,
+            "description": description,
+            "actions": actions,
             "submit_label": submit_label,
             "form": form,
             "organization_id": organization_id,
@@ -693,6 +734,60 @@ def access_edit(request, organization_id, resource, sysid=None):
         },
         status=status,
     )
+
+
+def _member_identity(value, *, user):
+    """The account of "Adicionar pessoa": a UUID as before, or an e-mail resolved without telling
+    whether it has an account elsewhere (``member_by_email``, #1076)."""
+    from uuid import UUID
+
+    try:
+        return str(UUID(str(value).strip()))
+    except ValueError:
+        return str(access_services.member_by_email(str(value).strip(), user=user).pk)
+
+
+def _access_done(resource, item, *, editing):
+    """The success message of an access form, naming what was done (#1076)."""
+    from skeleton.web.people import person_label
+
+    if resource == "memberships":
+        person = person_label(item.user)
+        if editing:
+            return gettext("Vínculo de %(person)s salvo.") % {"person": person}
+        return gettext("%(person)s agora faz parte da organização.") % {"person": person}
+    if resource == "invitations":
+        return gettext("Convite enviado para %(email)s.") % {"email": item.email}
+    if resource in ("roles", "groups"):
+        texts = {
+            ("roles", False): gettext("Papel %(name)s criado."),
+            ("roles", True): gettext("Papel %(name)s salvo."),
+            ("groups", False): gettext("Grupo %(name)s criado."),
+            ("groups", True): gettext("Grupo %(name)s salvo."),
+        }
+        return texts[(resource, editing)] % {"name": item.name}
+    if resource == "member-roles":
+        return gettext("Papel %(role)s atribuído a %(person)s.") % {
+            "role": item.role.name,
+            "person": person_label(item.membership.user),
+        }
+    if resource == "group-members":
+        return gettext("%(person)s entrou no grupo %(group)s.") % {
+            "person": person_label(item.membership.user),
+            "group": item.group.name,
+        }
+    if resource == "group-roles":
+        return gettext("Papel %(role)s atribuído ao grupo %(group)s.") % {
+            "role": item.role.name,
+            "group": item.group.name,
+        }
+    if resource == "table-permissions":
+        return gettext("Permissão %(action)s em %(table)s concedida ao papel %(role)s.") % {
+            "action": item.get_action_display(),
+            "table": item.table.label,
+            "role": item.role.name,
+        }
+    return gettext("Operação concluída.")
 
 
 def _record_grant_done(request, grant, values, *, include_read):
@@ -785,6 +880,8 @@ def access_delete(request, organization_id, resource, sysid):
             try:
                 check_html_revision(form, item)
                 delete_resource(resource, item, user=request.user)
+                if resource == "invitations":
+                    messages.success(request, gettext("Convite para %(email)s revogado.") % {"email": item.email})
                 return redirect("web:access-list", organization_id=organization_id, resource=resource)
             except (
                 ValidationError,
@@ -797,7 +894,7 @@ def access_delete(request, organization_id, resource, sysid):
                 status = form_error(form, exc)
         else:
             status = 400
-    title, submit_label, confirmation = _access_delete_texts(resource)
+    title, submit_label, confirmation = _access_delete_texts(resource, item)
     return render(
         request,
         "skeleton/web/form.html",
@@ -814,8 +911,9 @@ def access_delete(request, organization_id, resource, sysid):
     )
 
 
-def _access_delete_texts(resource):
-    """Title, button and consequence of removing one access resource (#771)."""
+def _access_delete_texts(resource, item=None):
+    """Title, button and consequence of removing one access resource (#771); the invitation names
+    its e-mail (#1076)."""
     if resource == "memberships":
         return (
             gettext("Remover pessoa"),
@@ -826,7 +924,8 @@ def _access_delete_texts(resource):
         return (
             gettext("Revogar convite"),
             gettext("Revogar convite"),
-            gettext("O link do convite deixa de funcionar. Para convidar de novo, envie outro convite."),
+            gettext("O link do convite para %(email)s deixa de funcionar. Para convidar de novo, envie outro convite.")
+            % {"email": getattr(item, "email", "")},
         )
     if resource == "roles":
         return (

@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils.translation import gettext
 
 from skeleton.tenancy.context import current_context
@@ -335,6 +335,55 @@ def create_membership(*, user: User | None, data: Mapping[str, Any]) -> Membersh
         return record
 
 
+def member_by_email(email: Any, *, user: User) -> User:
+    """The account "Adicionar pessoa" adds by e-mail (#1076), or one uniform refusal.
+
+    The answer never tells an organization administrator whether an address has an account in
+    the instance: only an account that already has a membership here (inactive or removed) is
+    found, since the administrator already knows it; a platform administrator finds any active
+    person. No account, an inactive one, a service account and an account that never belonged to
+    the organization all get the same refusal, which points to the invitation. Requires
+    ``members.manage``; ``create_membership`` checks the account again.
+    """
+    from skeleton.accounts.models import AccountType
+    from skeleton.accounts.models import User as Account
+    from skeleton.accounts.platform import is_platform_admin
+    from skeleton.accounts.services import normalized_email
+    from skeleton.tenancy.models import Membership
+
+    require_capability(user, MEMBERS_MANAGE)
+    refusal = ValidationError(
+        {
+            "user": ValidationError(
+                gettext(
+                    "Não é possível adicionar uma pessoa com este e-mail. Para trazer alguém à organização,"
+                    " envie um convite: a pessoa entra com a conta que já tiver ou cria uma."
+                ),
+                code="unavailable",
+            )
+        }
+    )
+    try:
+        address = normalized_email(email if isinstance(email, str) else "")
+    except ValidationError:
+        raise refusal from None
+    identity = Account.objects.filter(
+        email=address, is_active=True, deleted_at__isnull=True, account_type=AccountType.HUMAN
+    ).first()
+    if identity is None:
+        raise refusal
+    previous = (
+        Membership.objects.with_deleted()
+        .filter(organization_id=current_context().organization_id, user=identity)
+        .first()
+    )
+    if previous is None and not is_platform_admin(user):
+        raise refusal
+    if previous is not None and previous.deleted_at is None and previous.is_active:
+        raise ValidationError({"user": gettext("Esta pessoa já faz parte da organização.")})
+    return identity
+
+
 def revoke_membership_links(record: Membership) -> None:
     from .models import GroupMember, MemberRole, RecordGrant
 
@@ -480,7 +529,20 @@ def assign_member_role(*, user: User | None, data: Mapping[str, Any]) -> MemberR
 def add_group_member(*, user: User | None, data: Mapping[str, Any]) -> GroupMember:
     from .models import GroupMember
 
-    return _create(GroupMember, user=user, data=data, fields=("group", "membership"))
+    try:
+        return _create(GroupMember, user=user, data=data, fields=("group", "membership"))
+    except (ValidationError, IntegrityError):
+        group, membership = data.get("group"), data.get("membership")
+        if (
+            group is None
+            or membership is None
+            or not GroupMember.objects.filter(group=group, membership=membership).exists()
+        ):
+            raise
+        # The person is already there (#1076): say so, never the name of the database constraint.
+        # Code "unique": the REST answers 409 integrity_conflict, the forms show the message.
+        message = gettext("Esta pessoa já está no grupo %(group)s.") % {"group": group.name}
+        raise ValidationError({"membership": ValidationError(message, code="unique")}) from None
 
 
 def assign_group_role(*, user: User | None, data: Mapping[str, Any]) -> GroupRole:
@@ -593,7 +655,7 @@ def reconcile_builtin_roles(*, organization_id: UUID, using: str = "default") ->
 
 def assert_user_deactivation(user: User, *, using: str = "default") -> None:
     """Narrow global identity guard, retaining organization locks until caller commit."""
-    from django.db import IntegrityError, connections
+    from django.db import connections
 
     context = current_context()
     connection = connections[using]

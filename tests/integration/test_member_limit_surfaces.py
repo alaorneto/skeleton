@@ -82,6 +82,20 @@ def invite(owner, organization, email):
         return issue_invitation(user=owner, email=email, role=chosen)
 
 
+def legacy_duplicate(owner, organization, invitation):
+    """A second pending invitation to the same email, as issued before #1076 refused them."""
+    from skeleton.tenancy.models import Invitation
+
+    with tenant_context(organization_id=organization.pk, actor=owner, source="test:limit-legacy"):
+        Invitation(
+            organization=organization,
+            email=invitation.email,
+            role=invitation.role,
+            token_digest="d" * 64,
+            expires_at=invitation.expires_at,
+        ).save()
+
+
 def later(monkeypatch, days=8):
     """Move the clock of the invitation services forward: invitations of 7 days expire."""
     from types import SimpleNamespace
@@ -100,7 +114,7 @@ def test_pending_invitations_count_distinct_live_emails(orgs, monkeypatch):
 
     owner, a = orgs["owner_a"], orgs["a"]
     first = invite(owner, a, "ana@limits.example.test")
-    invite(owner, a, "ana@limits.example.test")  # Same email again: one seat.
+    legacy_duplicate(owner, a, first)  # Same email again, from before #1076: one seat.
     invite(owner, a, "bia@limits.example.test")
     revoked = invite(owner, a, "caio@limits.example.test")
     invite(owner, a, owner.email)  # Someone already active here reserves nothing.
@@ -122,7 +136,9 @@ def test_invitations_reserve_seats(orgs, settings, monkeypatch):
     with pytest.raises(ValidationError) as full:
         invite(owner, a, "late@limits.example.test")
     assert full.value.error_dict["email"][0].code == "quota_exceeded"
-    invite(owner, a, "invited@limits.example.test")  # The same email reserves nothing more.
+    with pytest.raises(ValidationError) as again:
+        invite(owner, a, "invited@limits.example.test")  # One pending invitation per email (#1076).
+    assert again.value.error_dict["email"][0].code == "pending"
     # The reserved seat is taken by its invitation: the acceptance does not count twice.
     person = identity("invited@limits.example.test")
     with request_context(actor=person, request_id=uuid4(), source="test:limit-accept"):

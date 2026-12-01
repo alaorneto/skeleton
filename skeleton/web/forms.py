@@ -138,8 +138,13 @@ DEDICATED_LABELS = {
     "record_sysid": gettext_lazy("Registro"),
 }
 DEDICATED_HELP = {
-    ("memberships", "user"): gettext_lazy("Identificador (UUID) da conta que entra na organização."),
+    ("memberships", "user"): gettext_lazy(
+        "E-mail da conta de quem já fez parte da organização. Para trazer alguém novo, envie um convite."
+    ),
     ("invitations", "email"): gettext_lazy("A pessoa recebe o convite neste endereço."),
+    ("invitations", "name"): gettext_lazy(
+        "Opcional. Aparece nas listas e vira o nome da conta que a pessoa criar pelo convite; ela pode mudar."
+    ),
     ("invitations", "role"): gettext_lazy("Papel que a pessoa recebe ao aceitar o convite."),
     ("record-grants", "record_sysid"): gettext_lazy(
         "Digite parte do nome do registro, na tabela escolhida, ou cole o identificador (UUID) dele."
@@ -149,11 +154,12 @@ DEDICATED_HELP = {
     ("record-grants", "role"): gettext_lazy("Vale quando a concessão é para um papel."),
 }
 DEDICATED_PLACEHOLDERS = {
-    ("memberships", "user"): "00000000-0000-0000-0000-000000000000",
+    ("memberships", "user"): "nome@empresa.com.br",
     ("invitations", "email"): "nome@empresa.com.br",
+    ("invitations", "name"): "Ana Souza",
 }
 # Relations offered as a list of the organization's items (#948). The person of a new
-# membership is not listed (there is no global identity list): it stays an account identifier.
+# membership is not listed (there is no global identity list): it is typed by e-mail (#1076).
 CHOICE_LIMIT = 500
 SEARCH_THRESHOLD = 15
 GRANTEES = ("membership", "group", "role")
@@ -187,7 +193,13 @@ def relation_choices(model, name, *, user):
         return []
     related = queryset.model
     if related._meta.label_lower == "sk_tenancy.membership":
-        rows = queryset.order_by("user__email", "pk").values_list("pk", "user__email")
+        # A person by name and e-mail (#1076).
+        from skeleton.web.people import person_label
+
+        members = list(queryset.select_related("user__profile").order_by("user__email", "pk")[: CHOICE_LIMIT + 1])
+        if len(members) > CHOICE_LIMIT:
+            return None
+        return [(str(member.pk), person_label(member.user)) for member in members]
     else:
         title = label_field(related)
         if title is None:
@@ -356,6 +368,12 @@ def dedicated_form(resource, *, user, data=None, instance=None):
     form = explicit_form(
         model, fields, user=user, data=data, instance=instance, revision=instance is not None, base=base
     )
+    if resource == "memberships" and instance is None:
+        # The account by e-mail (#1076); a UUID is still accepted. The view resolves it.
+        form.fields["user"] = forms.CharField(
+            max_length=254,
+            widget=forms.TextInput(attrs={"autocomplete": "off", "spellcheck": "false", "autocapitalize": "none"}),
+        )
     for name in fields:
         form.fields[name].label = dedicated_label(model, name)
         help_text = DEDICATED_HELP.get((resource, name))
@@ -365,6 +383,8 @@ def dedicated_form(resource, *, user, data=None, instance=None):
         if placeholder:
             form.fields[name].widget.attrs["placeholder"] = placeholder
     if instance is None:
+        if resource == "memberships":
+            form.fields["user"].label = gettext_lazy("E-mail da pessoa")
         _offer_relations(form, model, fields, user=user)
         if resource == "record-grants":
             _record_grant_fields(form)

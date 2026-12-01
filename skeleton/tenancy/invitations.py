@@ -29,6 +29,10 @@ class InvitationProof:
     email: str
     role_id: UUID
     token_digest: str
+    # Shown only to the invited person on the invitation and sign-up pages (#1076); the session
+    # keeps only the identifiers, never these.
+    name: str = ""
+    organization_name: str = ""
 
 
 def _digest(token):
@@ -59,7 +63,15 @@ def _validate_reference(organization_id, digest, invitation_id=None):
         invitation = candidates.first()
         if organization is None or invitation is None or invitation.role.deleted_at:
             raise InvalidInvitation()
-        return InvitationProof(invitation.pk, organization.pk, invitation.email, invitation.role_id, digest)
+        return InvitationProof(
+            invitation.pk,
+            organization.pk,
+            invitation.email,
+            invitation.role_id,
+            digest,
+            name=invitation.name,
+            organization_name=organization.name,
+        )
 
 
 def pending_invitation(request):
@@ -132,7 +144,19 @@ def _require_seat(email):
         raise ValidationError({"email": ValidationError(message, code="quota_exceeded")})
 
 
-def issue_invitation(*, user, email, role, request=None):
+def pending_invitation_exists(email):
+    """Whether the current organization already waits on an invitation to ``email`` (#1076).
+
+    Pending is not accepted, not revoked and not expired: a revoked or expired invitation never
+    blocks a new one. Called under the organization lock, so two concurrent invitations to the
+    same address have one winner.
+    """
+    from skeleton.tenancy.models import Invitation
+
+    return Invitation.objects.filter(email=email, accepted_at__isnull=True, expires_at__gt=timezone.now()).exists()
+
+
+def issue_invitation(*, user, email, role, name="", request=None):
     from skeleton.access.capabilities import INVITATIONS_MANAGE, require_capability
     from skeleton.access.services import organization_lock, require_unprivileged_target
     from skeleton.accounts.services import normalized_email
@@ -144,13 +168,22 @@ def issue_invitation(*, user, email, role, request=None):
     if role.organization_id != organization_id or role.deleted_at:
         raise ValidationError({"role": gettext("O papel precisa estar ativo nesta organização.")})
     require_unprivileged_target(user, role=role)
+    if not isinstance(name, str):
+        raise ValidationError({"name": gettext("Use um valor textual.")})
+    name = " ".join(name.split())
     token = secrets.token_urlsafe(32)
     email = normalized_email(email)
     with transaction.atomic(), organization_lock() as organization:
+        if pending_invitation_exists(email):
+            # One valid link per address (#1076): resend or revoke the pending one instead.
+            raise ValidationError(
+                {"email": ValidationError(gettext("Já existe um convite pendente para este e-mail."), code="pending")}
+            )
         _require_seat(email)
         invitation = Invitation(
             organization=organization,
             email=email,
+            name=name,
             role=role,
             token_digest=_digest(token),
             expires_at=timezone.now() + timedelta(days=7),
@@ -248,4 +281,4 @@ def resend_invitation(invitation, *, user, revision, request):
         raise InvalidInvitation()
     # The immutable old digest is revoked; only the new message contains the new token.
     locked.delete()
-    return issue_invitation(user=user, email=locked.email, role=locked.role, request=request)
+    return issue_invitation(user=user, email=locked.email, role=locked.role, name=locked.name, request=request)
