@@ -827,6 +827,26 @@ def test_items_follow_the_workspace(isolated_db):
 - Eventos de domínio, notificações, anexos, comentários, selo, `AccessService.can`/`require`, histórico de auditoria e origem de lançamento no livro contábil suportam filhos derivando a autorização da âncora.
 - Permanecem fechados para tabelas derivadas: gateway genérico de registros, API REST genérica e OpenAPI, seletor de referências, `RecordOperations`, concessão direta de `TablePermission`/`RecordGrant`, CSV, interface declarativa e sujeito de fluxo. A app apresenta e edita os filhos em suas próprias páginas.
 
+## Visibilidade da app no menu
+
+Uma entrada de menu da app (`runtime.navigation`) aparece para quem tem a permissão de tabela da entrada. Quando essa permissão não basta para dizer se a pessoa tem algo a usar na app (por exemplo, todos leem a tabela, mas só veem os registros concedidos a eles), a app registra um predicado em `ready()` (desde 0.16.0, [#1078](https://github.com/alaorneto/skeleton/issues/1078)):
+
+```python
+# acme_projects/apps.py, em ready()
+from skeleton.system.navigation_visibility import register_navigation_visibility
+
+from .service_api import ProjectService  # a API de serviços da própria app
+
+# Aparece para quem pode criar projetos ou já tem algum projeto concedido.
+register_navigation_visibility("acme_projects", lambda *, actor: ProjectService().has_access(actor=actor))
+```
+
+- `predicate(*, actor) -> bool` responde se as entradas da app aparecem para a pessoa; com `False`, elas saem do menu lateral e do bloco de aplicativos da página inicial. Sem predicado, nada muda.
+- Só esconde: as páginas da app continuam decidindo o acesso no servidor, e a URL direta responde exatamente como antes. O predicado autoriza pela API de serviços da própria app, no contexto de tenant da requisição, nunca em `system_context`.
+- Falha aberta: exceção, resposta que não é booleana ou consulta cancelada pelo orçamento de tempo (`statement_timeout` de 200 ms num savepoint) mostram as entradas, e o log registra só o `app_label` (`navigation_visibility_failed`, `navigation_visibility_slow`). O resultado é lido uma vez por requisição.
+
+As bibliotecas first-party (Agenda, Livro contábil) aparecem depois das apps de negócio, com a linha "Usada por <apps>" no menu e no cartão da página inicial, a partir das apps efetivas que dependem delas.
+
 ## Quadros do painel da organização
 
 Uma app pode oferecer quadros para o painel inicial interno da organização ([páginas em blocos](ui-design.md#páginas-em-blocos)) registrando um `DashboardWidget` em `AppConfig.ready()` ([#620](https://github.com/alaorneto/skeleton/issues/620)). `skeleton.system.dashboard_widgets` é [superfície pública](service-api.md#superfícies-públicas-do-núcleo-para-apps) expondo `DashboardWidget` e `register_dashboard_widget`. Exemplo completo do quadro `example_notes.recent` em `examples/notes`:

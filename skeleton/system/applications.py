@@ -562,9 +562,11 @@ def navigation_for_user(user, *, permissions=None):
         return []
     allowed = permissions if permissions is not None else table_permissions(user)
     from .app_icons import entry_icon, icons_shared_between_apps
+    from .navigation_visibility import navigation_visible
 
     shared = icons_shared_between_apps()
     result = []
+    visible: dict[str, bool] = {}
     for manifest, entry in entries:
         try:
             spec = get_spec(entry.table_key)
@@ -577,6 +579,11 @@ def navigation_for_user(user, *, permissions=None):
             continue
         if (spec.model._meta.label_lower, entry.action) not in allowed:
             continue
+        # The app may hide its entries from whom has nothing to use in it (#1078): presentation only.
+        if manifest.app_label not in visible:
+            visible[manifest.app_label] = navigation_visible(manifest.app_label, actor=user)
+        if not visible[manifest.app_label]:
+            continue
         icon = entry_icon(manifest, entry, shared=shared)
         result.append(
             {
@@ -586,9 +593,25 @@ def navigation_for_user(user, *, permissions=None):
                 # The concept whose icon the menu draws, or the app's own stroke icon (#842).
                 "concept": icon.concept,
                 "icon_svg": icon.markup,
+                # A library says which apps it serves (#1078): "Usada por Projetos".
+                "hint": _library_hint(manifest, states),
+                "library": manifest.library,
             }
         )
-    return result
+    # Business apps first, then the libraries that serve them; each keeps its own order.
+    return sorted(result, key=lambda item: item["library"])
+
+
+def _library_hint(manifest, states):
+    """ "Usada por <apps>" for a first-party library, from the effective apps that depend on it; "" otherwise."""
+    if not manifest.library:
+        return ""
+    users = [
+        get_app(label).label
+        for label in dependent_app_labels(manifest.app_label)
+        if states.get(label, {}).get("effective")
+    ]
+    return gettext("Usada por %(apps)s") % {"apps": ", ".join(users)} if users else ""
 
 
 def mark_current_entry(entries, path):
