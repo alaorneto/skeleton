@@ -4,6 +4,7 @@ from django.urls import path
 
 from skeleton.tenancy.routing import ORG
 from skeleton.web.applications import (
+    application_activate,
     application_admin,
     application_admin_screen,
     application_configuration,
@@ -18,6 +19,7 @@ urlpatterns = [
         application_admin_screen,
         name="application-admin-screen",
     ),
+    path(f"{ORG}apps/<str:app_label>/activate/", application_activate, name="application-activate"),
     path(
         f"{ORG}apps/<str:app_label>/configuration/",
         application_configuration,

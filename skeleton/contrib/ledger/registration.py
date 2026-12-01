@@ -35,7 +35,7 @@ def register_ledger_tables() -> None:
             restore=services.restore_book_record,
         ),
     )
-    register_quota_metric("skeleton_ledger.books", services.book_count)
+    register_quota_metric("skeleton_ledger.books", services.book_count, label=gettext_lazy("Livros contábeis"))
     from .models import Account, AccountBinding, CostCenter
 
     for model, label, description, fields in (

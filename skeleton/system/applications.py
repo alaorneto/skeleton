@@ -13,6 +13,7 @@ from .app_registry import (
     dependent_app_labels,
     effective_map,
     get_app,
+    is_library,
     require_not_library,
     required_app_labels,
     validate_configuration,
@@ -642,6 +643,12 @@ def active_applications_for(user):
     return result
 
 
+def _platform_admin(user):
+    from skeleton.accounts.platform import is_platform_admin
+
+    return is_platform_admin(user)
+
+
 def application_navigation(request):
     context = current_context()
     if context.organization_id is None or not getattr(request.user, "is_authenticated", False):
@@ -663,10 +670,15 @@ def application_navigation(request):
         "is_admin": is_admin,
         "table_permissions": permissions,
     }
+    entries = mark_current_entry(navigation_for_user(request.user, permissions=permissions), request.path)
+    states = application_states()
+    # The first steps of an empty organization (#1077): no app (a library follows an app) in use.
+    without_apps = not any(state.get("effective") for label, state in states.items() if not is_library(label))
     return {
-        "application_navigation": mark_current_entry(
-            navigation_for_user(request.user, permissions=permissions), request.path
-        ),
+        "application_navigation": entries,
+        "organization_without_apps": without_apps,
+        # Only who already administers the platform gets the link to the apps it offers (#1077).
+        "can_offer_applications": without_apps and is_admin and _platform_admin(request.user),
         "can_manage_applications": APPS_MANAGE in capabilities,
         "can_manage_organization": is_admin,
         # The billing area (#404), only when the platform is sold with billing on.

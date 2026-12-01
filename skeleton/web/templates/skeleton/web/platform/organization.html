@@ -76,7 +76,7 @@
         <form method="post" action="{% url 'platform:organization-app-unassign' subject.pk app.app_label %}" data-reversible>{% csrf_token %}<button type="submit" class="btn btn-danger-outline btn-sm">{% translate "Retirar" %}<span class="sr-only"> {{ app.label }}</span></button></form>
       {% else %}
         <form method="post" action="{% url 'platform:organization-app-assign' subject.pk app.app_label %}">{% csrf_token %}<button type="submit" class="btn btn-secondary btn-sm">{% translate "Atribuir" %}<span class="sr-only"> {{ app.label }}</span></button></form>
-      {% endif %}</div>{% elif not row.offered %}<span class="text-sm text-body-subtle">Sem disponibilidade</span>{% endif %}</td>
+      {% endif %}</div>{% elif not row.offered and subject.is_active %}<a class="btn btn-secondary btn-sm" href="{% url 'platform:app-availability' app.app_label %}">{% translate "Liberar" %}<span class="sr-only"> {{ app.label }}</span></a>{% endif %}</td>
     </tr>{% endwith %}{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=6 message="Nenhum aplicativo instalado." icon="apps"|concept_icon %}{% endfor %}
     </tbody></table></div>
   </section>

@@ -28,15 +28,17 @@ if TYPE_CHECKING:
     from django.contrib.auth.base_user import AbstractBaseUser
 
 
-def register_quota_metric(code: str, counter: Callable[[Any], int]) -> None:
+def register_quota_metric(code: str, counter: Callable[[Any], int], *, label: Any = "") -> None:
     """Declare a state metric a price can limit, from the ``ready()`` of an app (#542).
 
     ``code`` is ``<app_label>.<name>``; ``counter(organization_id)`` returns the current quantity.
-    A thin public surface over the billing's registry: apps never import ``skeleton.billing``.
+    ``label`` (since 0.16.0) is the name the limit screens show; without it they show the app's
+    name and the metric's. A thin public surface over the billing's registry: apps never import
+    ``skeleton.billing``.
     """
     from skeleton.billing.quota import register_quota_metric as register
 
-    register(code, counter)
+    register(code, counter, label=label)
 
 
 @dataclass(frozen=True, slots=True)

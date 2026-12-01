@@ -86,6 +86,57 @@ def application_admin_screen(request, organization_id, app_label, screen_id):
     return redirect(tenant_screen_url(manifest, screen, organization_id))
 
 
+def _activation_message(label, *, was_enabled, enabled):
+    """What the save did, in the app's own name (#1077)."""
+    if enabled and not was_enabled:
+        return gettext("%(label)s ativado.") % {"label": label}
+    if was_enabled and not enabled:
+        return gettext("%(label)s desativado. Os registros foram preservados.") % {"label": label}
+    return gettext("Configuração de %(label)s salva.") % {"label": label}
+
+
+@tenant_page(capability=_apps_capability)
+@require_http_methods(["POST"])
+def application_activate(request, organization_id, app_label):
+    """Activate an available app in one step from the apps panel (#1077), keeping its configuration.
+
+    The same service, CAS and refusals as the configuration form: a locked activation, a disabled
+    dependency or a stale revision come back as a message on the list, never as a 500.
+    """
+    service = ApplicationAdministrationService()
+    state = service.application(actor=request.user, app_label=app_label)  # NotFound: 404.
+    revision = request.POST.get("revision", "")
+    if not revision.isdigit():
+        messages.error(request, gettext("A página estava desatualizada. Tente de novo."))
+        return redirect("application-list", organization_id=organization_id)
+    try:
+        service.configure(
+            actor=request.user,
+            app_label=app_label,
+            enabled=True,
+            configuration=tuple((item.name, item.value) for item in state.configuration),
+            expected_revision=int(revision),
+        )
+    except service_errors.Conflict as exc:
+        if exc.code == "setting_locked":
+            messages.error(
+                request, gettext("A ativação de %(label)s é definida pela plataforma.") % {"label": state.label}
+            )
+        elif exc.code == "stale_revision":
+            messages.error(
+                request, gettext("%(label)s mudou em outra aba. Confira e tente de novo.") % {"label": state.label}
+            )
+        else:
+            raise
+    except service_errors.InvalidInput as exc:
+        found = [message for messages_ in exc.errors.values() for message in messages_]
+        for message in found or [gettext("Verifique as dependências ativas.")]:
+            messages.error(request, message)
+    else:
+        messages.success(request, _activation_message(state.label, was_enabled=state.enabled, enabled=True))
+    return redirect("application-list", organization_id=organization_id)
+
+
 @tenant_page(capability=_apps_capability)
 @require_http_methods(["GET", "POST"])
 def application_configuration(request, organization_id, app_label):
@@ -156,6 +207,7 @@ def application_configuration(request, organization_id, app_label):
                     configuration=tuple(data.items()),
                     expected_revision=revision,
                 )
+                messages.success(request, _activation_message(state.label, was_enabled=state.enabled, enabled=enabled))
                 return redirect("application-admin", organization_id=organization_id, app_label=app_label)
             except service_errors.Conflict as exc:
                 if exc.code == "setting_locked":
