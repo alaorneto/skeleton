@@ -150,6 +150,9 @@ O mesmo resolvedor (`skeleton.system.dependencies.resolve_dependencies`) executa
 | `incompatible_platform` | `compatibility` não aceita o core, o Python ou o Django do alvo. |
 | `identity_collision`, `namespace_collision` | Duas apps com o mesmo ID, label ou pacote Python. |
 | `wheel_pin_conflict` | Duas apps fixam versões ou builds diferentes da mesma distribuição Python. |
+| `no_compatible_release` | Ao escolher versões para um núcleo alvo, nenhuma versão publicada da app aceita esse núcleo (ou a plataforma); o detalhe traz a versão instalada. |
+| `project_local_incompatible` | Uma app do projeto local (que só pode ser mantida) não aceita o núcleo alvo. |
+| `resolution_too_complex` | Combinações demais para escolher o conjunto de versões; reduza as faixas ou atualize por partes. |
 
 A ordem resolvida define o inventário e `INSTALLED_APPS`: toda app é carregada depois de suas dependências, garantindo que seu `ready()` já encontre as dependências registradas.
 
