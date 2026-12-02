@@ -10,6 +10,7 @@ What an organization may use comes from its packages (#1034) and its billing sta
 - **Access:** the account's ``access_state``, kept by the dunning job (#399).
 - **Storage:** unlimited (``None``) while the base package sells MB above its storage allowance
   and the subscription is paying (``extras.billing_extras``, #1037): the MB above it are billed.
+  With GB contracted (#1085) and the packages setting an allowance, the allowance plus them.
   Otherwise ``NO_OPINION``: the packages' allowance applies (``skeleton.files.quota``). The
   platform's ``StorageQuota`` wins either way.
 - **Limits:** not here: the packages are one source of the core's organization limits (#1032);
@@ -40,6 +41,9 @@ class Summary:
     storage: int | None | object
     # The base package sells members above its members allowance and the subscription pays (#1037).
     extra_members: bool = False
+    # Members and bytes contracted above the packages' allowance (#1085).
+    contracted_members: int = 0
+    contracted_bytes: int = 0
 
 
 def _summary(organization_id: UUID) -> Summary | None:
@@ -71,7 +75,7 @@ def _load(organization_id: UUID) -> Summary:
         package_apps,
     )
 
-    from .engine import account, clock, current_subscription
+    from .engine import GB, account, clock, contracted, current_subscription
     from .extras import billing_extras
 
     paid = paid_apps()
@@ -84,10 +88,19 @@ def _load(organization_id: UUID) -> Summary:
     entitled = frozenset(package_apps(packages))
     # Members and MB above the packages' allowance are billed instead of refused (#1037), only
     # when the packages set that allowance; otherwise the allowance (or the default) applies.
-    extra_member, extra_mb = billing_extras(current_subscription(), at=clock())
-    storage = None if extra_mb is not None and included_storage_bytes(packages) is not None else NO_OPINION
+    subscription = current_subscription()
+    now = clock()
+    extra_member, extra_mb = billing_extras(subscription, at=now)
+    quantities = contracted(subscription, at=now)
+    contracted_bytes = quantities["storage"] * GB
+    allowance = included_storage_bytes(packages)
+    storage: int | None | object = NO_OPINION
+    if extra_mb is not None and allowance is not None:
+        storage = None
+    elif contracted_bytes and allowance is not None:
+        storage = allowance + contracted_bytes
     extra_members = extra_member is not None and included_members(packages) is not None
-    return Summary(paid, entitled, access, storage, extra_members)
+    return Summary(paid, entitled, access, storage, extra_members, quantities["members"], contracted_bytes)
 
 
 class BillingPolicy:

@@ -385,6 +385,13 @@ class Subscription(OrganizationRecord):
         return f"{self.organization_id} {self.status}"
 
 
+class AllowanceMetric(models.TextChoices):
+    """What a contracted quantity adds to the packages' allowance (#1085)."""
+
+    MEMBERS = "members", gettext_lazy("Usuários")
+    STORAGE = "storage", gettext_lazy("Espaço (GB)")
+
+
 class SubscriptionItem(OrganizationRecord):
     """One priced line of a subscription: the base plan, an app or a storage pack.
 
@@ -408,11 +415,25 @@ class SubscriptionItem(OrganizationRecord):
     trial_end = models.DateTimeField(null=True, blank=True)
     # The base-plan item an upgrade replaces: it ends when this item's invoice is paid (#396).
     replaces = models.ForeignKey("self", on_delete=models.PROTECT, null=True, blank=True, related_name="replaced_by")
-    immutable_fields = ("subscription_id", "price_id", "app_label", "replaces_id")
+    # Members or GB contracted above the packages' allowance (#1085): ``quantity`` of them at the
+    # base package's extra price (``price`` is the live base price). Empty for a package item.
+    allowance_metric = models.CharField(max_length=8, blank=True, default="", choices=AllowanceMetric.choices)
+    # A smaller quantity (0: none) that takes effect at the end of the period already paid.
+    scheduled_quantity = models.PositiveIntegerField(null=True, blank=True)
+    immutable_fields = ("subscription_id", "price_id", "app_label", "replaces_id", "allowance_metric")
 
     class Meta(OrganizationRecord.Meta):
         constraints = OrganizationRecord.Meta.constraints + [
             models.CheckConstraint(condition=Q(quantity__gte=1), name="sk_billing_item_quantity"),
+            models.CheckConstraint(
+                condition=Q(allowance_metric__in=("", "members", "storage")), name="sk_billing_item_allowance_metric"
+            ),
+            models.UniqueConstraint(
+                fields=("subscription", "allowance_metric"),
+                condition=Q(status__in=("pending", "active"), deleted_at__isnull=True) & ~Q(allowance_metric=""),
+                name="sk_billing_item_allowance_live",
+                violation_error_code="unique",
+            ),
             models.CheckConstraint(
                 condition=Q(status__in=("pending", "active", "ended")), name="sk_billing_item_status"
             ),
