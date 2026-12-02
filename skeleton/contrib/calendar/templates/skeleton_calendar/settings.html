@@ -1,0 +1,12 @@
+{% extends "skeleton/web/base.html" %}{% load i18n %}{% block title %}{% translate "Agenda" %} · {% translate "Configurações" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Configurações" %}</p><h1>{% translate "Agenda" %}</h1><p class="page-description">{% translate "Calendários e eventos que as apps desta organização usam. Calendários e eventos são vistos e alterados nas telas dessas apps." %}</p></div></div>
+{% if used_by %}<p class="text-sm text-body-subtle">{% blocktranslate with apps=used_by|join:", " %}Usada por: {{ apps }}.{% endblocktranslate %}</p>{% endif %}
+<section class="card mt-6" aria-labelledby="member-access-heading">
+  <h2 id="member-access-heading">{% translate "Acesso dos membros" %}</h2>
+  <p class="mt-1 text-sm text-body-subtle">{% translate "Dá ao papel member as permissões básicas da agenda: cada pessoa lê e altera o próprio calendário e os calendários compartilhados com ela." %}</p>
+  <form method="post" action="{% url 'skeleton_calendar:member-access' organization_id %}" class="mt-3">{% csrf_token %}
+    <button type="submit" class="btn btn-primary">{% translate "Conceder acesso aos membros" %}</button>
+  </form>
+</section>
+{% endblock %}

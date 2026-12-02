@@ -65,14 +65,6 @@ def test_bysetpos_out_of_range_rejected_with_validation_error(agenda):
             )
 
 
-def test_my_agenda_rejects_extreme_date_with_400(agenda, login):
-    client = login(agenda.alice)
-    resp = client.get("/me/apps/skeleton_calendar/?date=9999-12-25")
-    assert resp.status_code == 400
-    bad = client.get("/me/apps/skeleton_calendar/?date=not-a-date")
-    assert bad.status_code == 400
-
-
 def test_all_day_recurring_window_across_timezones_and_dst(agenda, subtests):
     # Test Asia/Tokyo (UTC+9), America/Sao_Paulo (UTC-3), and America/New_York across DST spring-forward (2027-03-14).
     cases = [

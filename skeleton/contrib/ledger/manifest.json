@@ -12,7 +12,22 @@
   "compatibility": {"skeleton": ">=0.18.0,<0.19.0", "python": ">=3.12,<3.15", "django": ">=6.1,<6.2"},
   "dependencies": {},
   "conflicts": {},
-  "runtime": {"urls": "skeleton.contrib.ledger.urls", "default_enabled": false, "configuration_fields": [], "navigation": [{"label": "Livro contábil", "url_name": "skeleton_ledger:home", "table_key": "skeleton_ledger.book", "action": "read"}], "documentation_root": "docs", "service_api": {"module": "skeleton.contrib.ledger.service_api", "classes": ["LedgerService"]}},
+  "runtime": {
+    "urls": "skeleton.contrib.ledger.urls",
+    "default_enabled": false,
+    "configuration_fields": [],
+    "navigation": [],
+    "documentation_root": "docs",
+    "service_api": {"module": "skeleton.contrib.ledger.service_api", "classes": ["LedgerService"]},
+    "administration": {
+      "configuration_sections": [],
+      "sections": [{"id": "ledger", "label": "Livro contábil", "order": 10}],
+      "screens": [
+        {"id": "settings", "section_id": "ledger", "label": "Livro contábil", "order": 10, "scope": "organization", "kind": "custom", "organization_admin_only": true, "url_name": "skeleton_ledger:settings", "routes": ["skeleton_ledger:default-book", "skeleton_ledger:lock", "skeleton_ledger:member-access"]},
+        {"id": "accounts", "section_id": "ledger", "label": "Plano de contas", "order": 20, "scope": "organization", "kind": "custom", "organization_admin_only": true, "url_name": "skeleton_ledger:accounts", "routes": ["skeleton_ledger:apply-chart", "skeleton_ledger:bind-key", "skeleton_ledger:account-active"]}
+      ]
+    }
+  },
   "migrations": {"leaves": ["0007_upgrade_record_guards_v2"], "from_versions": ">=0.0.0", "labels": ["skeleton_ledger"]},
   "files": [],
   "python_dependencies": [],

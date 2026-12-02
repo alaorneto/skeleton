@@ -97,12 +97,18 @@ def test_gateway_creates_shared_calendars(agenda, login):
     assert bad.status_code == 400
 
 
-def test_member_without_table_permission_gets_404_and_b_is_isolated(agenda, login):
-    home_b = reverse("skeleton_calendar:home", kwargs={"organization_id": agenda.b.pk})
+def test_the_calendar_has_only_its_settings_screen_and_b_is_isolated(agenda, login):
+    """No member page (#1111): the settings screen needs apps.manage; the old pages answer 404."""
     alice = login(agenda.alice)
-    assert alice.get(home_b).status_code == 404  # Alice is a member of B without calendar permission.
-    home_a = reverse("skeleton_calendar:home", kwargs={"organization_id": agenda.a.pk})
-    assert alice.get(home_a).status_code == 200
+    settings_a = reverse("skeleton_calendar:settings", kwargs={"organization_id": agenda.a.pk})
+    assert alice.get(settings_a).status_code in (403, 404)  # A member without apps.manage.
+    for old in ("", "calendars/", "events/new/"):
+        assert alice.get(f"/o/{agenda.a.pk}/apps/skeleton_calendar/{old}").status_code == 404
+    assert alice.get("/me/apps/skeleton_calendar/").status_code == 404
+    assert alice.get("/me/apps/skeleton_calendar/feed-token/").status_code == 404
+    page = login(agenda.admin).get(settings_a)
+    assert page.status_code == 200
+    assert reverse("skeleton_calendar:member-access", kwargs={"organization_id": agenda.a.pk}) in page.content.decode()
     with actor_tenant(agenda.alice, agenda.a):
         personal = services.ensure_personal_calendar(agenda.alice)
     bob = login(agenda.bob)
@@ -115,9 +121,11 @@ def test_member_without_table_permission_gets_404_and_b_is_isolated(agenda, logi
 def test_member_access_is_an_admin_action(agenda, login):
     url = reverse("skeleton_calendar:member-access", kwargs={"organization_id": agenda.a.pk})
     alice = login(agenda.alice)
-    assert alice.post(url, {"csrfmiddlewaretoken": alice.cookies["csrftoken"].value}).status_code == 404
+    assert alice.post(url, {"csrfmiddlewaretoken": alice.cookies["csrftoken"].value}).status_code in (403, 404)
     admin = login(agenda.admin)
-    assert admin.post(url, {"csrfmiddlewaretoken": admin.cookies["csrftoken"].value}).status_code == 302
+    response = admin.post(url, {"csrfmiddlewaretoken": admin.cookies["csrftoken"].value})
+    assert response.status_code == 302
+    assert response["Location"] == reverse("skeleton_calendar:settings", kwargs={"organization_id": agenda.a.pk})
     with actor_tenant(agenda.admin, agenda.a):
         assert services.grant_member_access(actor=agenda.admin) == ()  # Already granted: no change.
 
@@ -126,9 +134,9 @@ def test_capability_holder_without_mfa_is_sent_to_mfa_setup(agenda, login, setti
     """An administrator without MFA is sent to set it up before granting anything (#234)."""
     settings.SKELETON_REQUIRE_ADMIN_MFA = True
     bob = login(agenda.bob)  # Bob administers B, where the member role has no calendar access yet.
-    home_b = reverse("skeleton_calendar:home", kwargs={"organization_id": agenda.b.pk})
+    settings_b = reverse("skeleton_calendar:settings", kwargs={"organization_id": agenda.b.pk})
     url = reverse("skeleton_calendar:member-access", kwargs={"organization_id": agenda.b.pk})
-    assert bob.get(home_b)["Location"] == reverse("mfa_index")
+    assert bob.get(settings_b)["Location"] == reverse("mfa_index")
     response = bob.post(url, {"csrfmiddlewaretoken": bob.cookies["csrftoken"].value})
     assert response.status_code == 302 and response["Location"] == reverse("mfa_index")
     with actor_tenant(agenda.bob, agenda.b):

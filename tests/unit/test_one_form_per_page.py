@@ -22,9 +22,7 @@ FIELD_MARKER = re.compile(
 # in its own issue (or because the flow is inherently one cohesive panel).
 ALLOWED = {
     "skeleton/comments/templates/skeleton/comments/panel.html": "painel de comentários embutido: editar comentário existente e adicionar novo",
-    "skeleton/contrib/calendar/templates/skeleton_calendar/calendar_detail.html": "detalhe da agenda: editar agenda e conceder compartilhamento (divisão em issue própria)",
     "skeleton/contrib/ledger/templates/skeleton_ledger/accounts.html": "plano de contas: edição de conta e criação de conta (divisão em issue própria)",
-    "skeleton/contrib/ledger/templates/skeleton_ledger/home.html": "visão do livro contábil: criar livro e lançar (divisão em issue própria)",
     "skeleton/flows/templates/skeleton/flows/task.html": "execução de tarefa de fluxo: formulário da tarefa e decisão/comentário no mesmo fluxo",
     "skeleton/web/templates/skeleton/web/billing.html": "cobrança da organização: dados de cobrança e aplicação de voucher (divisão em issue própria)",
     "skeleton/web/templates/skeleton/web/platform/app_availability.html": "disponibilidade de app na plataforma: modo global e concessão por organização",

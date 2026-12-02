@@ -16,3 +16,11 @@ O administrador consegue ver que o calendário pessoal existe, mas enxerga os ev
 **Decision.** O evento recebe os campos imutáveis `source_app`, `source_key` e `source_path`, escritos exclusivamente pelo serviço de eventos gerenciados, inclusive em `system_context`. O evento nasce privado e sem descrição por padrão, e os participantes são sincronizados já com estado `accepted`, sem disparar notificações. Como a API é em processo, a regra de cada app informar apenas o próprio label é assegurada por revisão de código.
 
 **Consequences.** A agenda nunca armazena os detalhes do compromisso, que permanecem na app de origem acessados pelo link. Alterar o calendário de um compromisso exclui o evento antigo e cria um novo com outro UID. Grade de horários, detecção de conflitos e lista de espera continuam sob responsabilidade da app de agendamento.
+
+## Biblioteca sem telas de membro (#1111)
+
+**Context.** A agenda aparecia no menu e tinha telas próprias (grade, calendários, "Minha agenda", emissão de links), embora seja uma biblioteca: quem a usa é sempre uma app construída sobre ela, que já tem as próprias telas de atendimento.
+
+**Decision.** A agenda fica só com a tela de configuração da organização e os feeds `.ics`. O que as telas faziam virou método do `CalendarService` (renomear, compartilhar, excluir, exportar e emitir links), e a app dona da experiência desenha tudo. A notificação de um evento gerenciado leva à página de origem; a dos demais eventos não tem link.
+
+**Consequences.** Uma instância só com a agenda não oferece agenda ao usuário: é preciso uma app sobre ela. `calendar_links` fica depreciado e as rotas antigas respondem 404.

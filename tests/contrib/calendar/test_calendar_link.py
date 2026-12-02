@@ -1,6 +1,8 @@
-"""Subscription link of one calendar (#669): one token per person and calendar, authorization reread."""
+"""Subscription link of one calendar (#669): one token per person and calendar, authorization reread.
 
-import re
+Issued by ``CalendarService.issue_calendar_link`` (#1111): the calendar has no page of its own.
+"""
+
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
@@ -13,6 +15,7 @@ from icalendar import Calendar as ICalendar
 
 from skeleton.contrib.calendar import services
 from skeleton.contrib.calendar.models import Calendar
+from skeleton.contrib.calendar.service_api import CalendarService
 from skeleton.service_api import NotFound
 from skeleton.service_api.access import AccessService
 from skeleton.service_api.tokens import FeedTokenService
@@ -42,15 +45,12 @@ def event(agenda, row, title, **extra):
         )
 
 
-def link_page(agenda, row):
-    return reverse("skeleton_calendar:calendar-link", kwargs={"organization_id": agenda.a.pk, "sysid": row.pk})
-
-
-def issue_link(client, agenda, row):
-    response = client.post(link_page(agenda, row), {"csrfmiddlewaretoken": client.cookies["csrftoken"].value})
-    assert response.status_code == 201 and "no-store" in response["Cache-Control"]
-    [url] = re.findall(r"https?://[^\s<\"]+/calendar-feed/skt_[^<\s\"]+\.ics", response.content.decode())
-    return url.split("testserver", 1)[1]
+def issue_link(agenda, user, row):
+    with actor_tenant(user, agenda.a):
+        link = CalendarService().issue_calendar_link(actor=user, calendar_id=row.pk)
+    assert link.path.startswith("/me/apps/skeleton_calendar/calendar-feed/skt_") and link.path.endswith(".ics")
+    assert link.expires_at > timezone.now() + timedelta(days=360)
+    return link.path
 
 
 def summaries(response):
@@ -74,9 +74,7 @@ def test_each_calendar_has_its_own_link_and_revoking_one_keeps_the_other(agenda,
     team, rooms = calendar(agenda, "Time"), calendar(agenda, "Salas")
     event(agenda, team, "Reunião do time")
     event(agenda, rooms, "Sala reservada")
-    client = login(agenda.bob)
-    assert client.get(link_page(agenda, team)).status_code == 200
-    team_url, rooms_url = issue_link(client, agenda, team), issue_link(client, agenda, rooms)
+    team_url, rooms_url = issue_link(agenda, agenda.bob, team), issue_link(agenda, agenda.bob, rooms)
     assert team_url != rooms_url
     assert summaries(Client().get(team_url)) == ["Reunião do time"]
     assert summaries(Client().get(rooms_url)) == ["Sala reservada"]
@@ -89,7 +87,7 @@ def test_each_calendar_has_its_own_link_and_revoking_one_keeps_the_other(agenda,
     assert Client().get(team_url).status_code == 404
     assert summaries(Client().get(rooms_url)) == ["Sala reservada"]
     # The profile token list names the calendar, and each link is revoked on its own there.
-    listed = client.get(reverse("integrations:personal-tokens")).content.decode()
+    listed = login(agenda.bob).get(reverse("integrations:personal-tokens")).content.decode()
     assert "Calendário: Salas" in listed
 
 
@@ -97,14 +95,14 @@ def test_the_link_masks_like_the_pages_and_busy_only(agenda, login):
     team = calendar(agenda, "Time")
     event(agenda, team, "Aberto", description="Pauta", location="Sala 1")
     event(agenda, team, "Sigilo", is_private=True)
-    url = issue_link(login(agenda.bob), agenda, team)
+    url = issue_link(agenda, agenda.bob, team)
     body = Client().get(url)
     assert summaries(body) == ["Aberto", "Ocupado"]
     busy = [item for item in ICalendar.from_ical(body.content).walk("VEVENT") if str(item["SUMMARY"]) == "Ocupado"]
     assert busy and all("DESCRIPTION" not in item and "LOCATION" not in item for item in busy)
     assert summaries(Client().get(url + "?busy=1")) == ["Ocupado", "Ocupado"]
     # The organizer (and the calendar owner) sees their own private event.
-    assert summaries(Client().get(issue_link(login(agenda.alice), agenda, team))) == ["Aberto", "Sigilo"]
+    assert summaries(Client().get(issue_link(agenda, agenda.alice, team))) == ["Aberto", "Sigilo"]
 
 
 @pytest.mark.needs_example_app
@@ -125,7 +123,7 @@ def test_a_managed_event_leaves_no_source_in_the_link(agenda, login):
             data={"title": "Atendimento", "starts_at": SOON, "ends_at": SOON + timedelta(hours=1), "is_private": False},
             source_path="apps/example_notes/appointments/7/",
         )
-    response = Client().get(issue_link(login(agenda.bob), agenda, team))
+    response = Client().get(issue_link(agenda, agenda.bob, team))
     assert summaries(response) == ["Atendimento"]
     assert b"apps/example_notes" not in response.content and b"example_notes" not in response.content
 
@@ -137,7 +135,7 @@ def test_losing_read_drops_the_link_and_reading_again_restores_it(agenda, login)
         AccessService().grant_record_access(
             actor=agenda.admin, table_key=TABLE, record_id=private.pk, action="read", membership_user_id=agenda.bob.pk
         )
-    url = issue_link(login(agenda.bob), agenda, private)
+    url = issue_link(agenda, agenda.bob, private)
     assert summaries(Client().get(url)) == ["Conselho"]
     with actor_tenant(agenda.admin, agenda.a):
         AccessService().revoke_record_access(
@@ -154,7 +152,7 @@ def test_losing_read_drops_the_link_and_reading_again_restores_it(agenda, login)
 def test_the_link_token_opens_nothing_else(agenda, login):
     team = calendar(agenda, "Time")
     event(agenda, team, "Reunião do time")
-    url = issue_link(login(agenda.bob), agenda, team)
+    url = issue_link(agenda, agenda.bob, team)
     text = token_of(url)
     # Not the personal feed, not the API.
     assert Client().get(f"/me/apps/skeleton_calendar/feed/{text}.ics").status_code == 404
@@ -174,7 +172,7 @@ def test_unknown_expired_and_rate_limited_links_answer_404(agenda, login, monkey
     from skeleton.integrations.tokens import services as token_services
 
     team = calendar(agenda, "Time")
-    url = issue_link(login(agenda.bob), agenda, team)
+    url = issue_link(agenda, agenda.bob, team)
     assert Client().get("/me/apps/skeleton_calendar/calendar-feed/skt_00000000_" + "A" * 43 + ".ics").status_code == 404
     with override_settings(SKELETON_API_TOKEN_RATE_PER_MINUTE=1):
         assert Client().get(url).status_code == 200
@@ -184,15 +182,10 @@ def test_unknown_expired_and_rate_limited_links_answer_404(agenda, login, monkey
     assert Client().get(url).status_code == 404
 
 
-def test_the_link_page_needs_reading_the_calendar(agenda, login):
+def test_issuing_a_link_needs_reading_the_calendar(agenda):
     private = calendar(agenda, "Diretoria", visibility="private")
-    bob = login(agenda.bob)
-    assert bob.get(link_page(agenda, private)).status_code == 404
-    response = bob.post(link_page(agenda, private), {"csrfmiddlewaretoken": bob.cookies["csrftoken"].value})
-    assert response.status_code == 404
-    # Another organization's page of the same calendar does not exist either.
-    other = reverse("skeleton_calendar:calendar-link", kwargs={"organization_id": agenda.b.pk, "sysid": private.pk})
-    assert login(agenda.alice).get(other).status_code == 404
+    with actor_tenant(agenda.bob, agenda.a), pytest.raises(NotFound):
+        CalendarService().issue_calendar_link(actor=agenda.bob, calendar_id=private.pk)
     with actor_tenant(agenda.bob, agenda.a), pytest.raises(NotFound):
         FeedTokenService().issue_for_record(
             actor=agenda.bob,
@@ -204,13 +197,20 @@ def test_the_link_page_needs_reading_the_calendar(agenda, login):
         )
 
 
+def test_the_calendar_has_no_link_page_any_more(agenda, login):
+    """The calendar is a library (#1111): the app built on it shows the link."""
+    team = calendar(agenda, "Time")
+    page = f"/o/{agenda.a.pk}/apps/skeleton_calendar/calendars/{team.pk}/link/"
+    assert login(agenda.bob).get(page).status_code == 404
+
+
 def test_a_link_of_organization_a_stops_when_the_membership_ends(agenda, login):
     from skeleton.access.services import update_membership
     from skeleton.tenancy.models import Membership
 
     team = calendar(agenda, "Time")
     event(agenda, team, "Reunião do time")
-    url = issue_link(login(agenda.alice), agenda, team)
+    url = issue_link(agenda, agenda.alice, team)
     assert summaries(Client().get(url)) == ["Reunião do time"]
     with actor_tenant(agenda.admin, agenda.a):
         membership = Membership.objects.get(user=agenda.alice)

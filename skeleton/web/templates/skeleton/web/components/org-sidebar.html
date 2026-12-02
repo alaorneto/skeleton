@@ -38,7 +38,7 @@ Links não concedem acesso: cada tela revalida a autorização no servidor.
     <p class="sidebar-heading" id="sidebar-apps">{% translate "Aplicativos" %}</p>
     {% if application_navigation %}
     <ul class="sidebar-list" aria-labelledby="sidebar-apps">
-      {% for entry in application_navigation %}<li><a class="sidebar-link" href="{{ entry.url }}"{% if entry.current %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name=entry.concept|concept_icon app_icon_markup=entry.icon_svg %}{% if entry.hint %}<span class="min-w-0"><span class="block truncate">{{ entry.label }}</span><span class="block truncate text-xs font-normal text-body-subtle">{{ entry.hint }}</span></span>{% else %}{{ entry.label }}{% endif %}</a></li>{% endfor %}
+      {% for entry in application_navigation %}<li><a class="sidebar-link" href="{{ entry.url }}"{% if entry.current %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name=entry.concept|concept_icon app_icon_markup=entry.icon_svg %}{{ entry.label }}</a></li>{% endfor %}
     </ul>
     {% else %}
     <p class="px-3 text-sm/6 text-body-subtle">{% if organization_without_apps and can_manage_applications %}{% translate "Nenhum aplicativo em uso." %} <a href="{{ dashboard_url }}#apps-getting-started">{% translate "Comece por aqui" %}</a>{% elif organization_without_apps %}{% translate "Peça a quem administra a organização para liberar os aplicativos." %}{% else %}{% translate "Nenhum aplicativo disponível." %}{% endif %}</p>

@@ -17,9 +17,14 @@
     "user_urls": "skeleton.contrib.calendar.user_urls",
     "default_enabled": false,
     "configuration_fields": [],
-    "navigation": [{"label": "Agenda", "url_name": "skeleton_calendar:home", "table_key": "skeleton_calendar.calendar", "action": "read"}],
+    "navigation": [],
     "documentation_root": "docs",
-    "service_api": {"module": "skeleton.contrib.calendar.service_api", "classes": ["CalendarService"]}
+    "service_api": {"module": "skeleton.contrib.calendar.service_api", "classes": ["CalendarService"]},
+    "administration": {
+      "configuration_sections": [],
+      "sections": [{"id": "calendar", "label": "Agenda", "order": 10}],
+      "screens": [{"id": "settings", "section_id": "calendar", "label": "Agenda", "order": 10, "scope": "organization", "kind": "custom", "organization_admin_only": true, "url_name": "skeleton_calendar:settings", "routes": ["skeleton_calendar:member-access"]}]
+    }
   },
   "migrations": {"leaves": ["0009_upgrade_record_guards_v2"], "from_versions": ">=0.0.0", "labels": ["skeleton_calendar"]},
   "files": [],

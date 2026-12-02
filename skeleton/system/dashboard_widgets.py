@@ -177,6 +177,7 @@ def dashboard_widget_problems() -> list[str]:
 
     from skeleton.access.policies import ACTIONS
 
+    from .app_registry import is_library
     from .registry import get_spec
 
     problems = []
@@ -184,6 +185,9 @@ def dashboard_widget_problems() -> list[str]:
     for widget in dashboard_widgets():
         if widget.owner_app not in installed:
             problems.append(f"{widget.name}: owner_app {widget.owner_app!r} is not an installed app")
+        elif is_library(widget.owner_app):
+            # A library shows no screens (#1113): the dashboard widget belongs to the app built on it.
+            problems.append(f"{widget.name}: owner_app {widget.owner_app!r} is a first-party library")
         if widget.table_key:
             try:
                 get_spec(widget.table_key)

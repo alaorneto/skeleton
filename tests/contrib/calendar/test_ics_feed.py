@@ -1,4 +1,7 @@
-"""ICS export and feed (#76): RFC 5545 output, current authorization, busy blocks, token lifecycle."""
+"""ICS export and feed (#76): RFC 5545 output, current authorization, busy blocks, token lifecycle.
+
+The export and the feed link come from ``CalendarService`` (#1111): the calendar has no page of its own.
+"""
 
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
@@ -11,6 +14,7 @@ from icalendar import Calendar as ICalendar
 
 from skeleton.contrib.calendar import services
 from skeleton.contrib.calendar.models import Calendar
+from skeleton.contrib.calendar.service_api import CalendarService
 from skeleton.service_api.tokens import FeedTokenService
 from skeleton.tenancy.context import request_context
 from tools.security_fixtures import actor_tenant
@@ -61,16 +65,20 @@ def components(body):
     return [component for component in ICalendar.from_ical(body).walk() if component.name == "VEVENT"]
 
 
+def export(agenda, user, calendar, *, busy_only=False):
+    with actor_tenant(user, agenda.a):
+        body = CalendarService().export_calendar(actor=user, calendar_id=calendar.pk, busy_only=busy_only)
+    assert isinstance(body, str) and body.startswith("BEGIN:VCALENDAR")
+    return body.encode("utf-8")
+
+
 def issue(user, *, scope="calendar.feed", expires=timedelta(days=30)):
     with request_context(actor=user, request_id=uuid4(), source="test:feed"):
         return FeedTokenService().issue(actor=user, name="Feed", scope=scope, expires_at=timezone.now() + expires)
 
 
 def test_download_is_valid_rfc5545_with_rrule_exdate_and_recurrence_id(agenda, login, series):
-    url = reverse("skeleton_calendar:calendar-ics", kwargs={"organization_id": agenda.a.pk, "sysid": series.pk})
-    response = login(agenda.alice).get(url)
-    assert response.status_code == 200 and response["Content-Type"].startswith("text/calendar")
-    events = components(response.content)
+    events = components(export(agenda, agenda.alice, series))
     master = next(item for item in events if "RRULE" in item)
     assert master["RRULE"]["FREQ"] == ["WEEKLY"] and master["RRULE"]["COUNT"] == [4]
     assert master.get("EXDATE") is not None
@@ -122,13 +130,14 @@ def test_revoked_expired_or_foreign_tokens_answer_404(agenda, series, monkeypatc
     assert api.status_code == 401
 
 
-def test_feed_token_page_shows_the_url_once(agenda, login):
-    client = login(agenda.alice)
-    url = reverse("skeleton_calendar_me:feed-token")
-    assert client.get(url).status_code == 200
-    created = client.post(url, {"csrfmiddlewaretoken": client.cookies["csrftoken"].value})
-    assert created.status_code == 201 and "no-store" in created["Cache-Control"]
-    assert "/me/apps/skeleton_calendar/feed/skt_" in created.content.decode()
+def test_the_service_issues_the_personal_feed(agenda, series):
+    """``issue_personal_feed`` (#1111): the app built on the calendar shows the address once."""
+    with actor_tenant(agenda.bob, agenda.a):
+        link = CalendarService().issue_personal_feed(actor=agenda.bob)
+    assert link.path.startswith("/me/apps/skeleton_calendar/feed/skt_") and link.expires_at > timezone.now()
+    response = Client().get(link.path)
+    assert response.status_code == 200 and response["Content-Type"].startswith("text/calendar")
+    assert {"Semanal", "Movida"} <= {str(item["SUMMARY"]) for item in components(response.content)}
 
 
 def test_feed_is_windowed_and_capped(agenda, series, monkeypatch):
@@ -157,16 +166,13 @@ def test_feed_is_windowed_and_capped(agenda, series, monkeypatch):
     assert len(components(Client().get(url).content)) == 2
 
 
-def test_export_query_count_is_constant(agenda, login, series):
+def test_export_query_count_is_constant(agenda, series):
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
 
-    url = reverse("skeleton_calendar:calendar-ics", kwargs={"organization_id": agenda.a.pk, "sysid": series.pk})
-    client = login(agenda.bob)
-
     def measured():
-        with CaptureQueriesContext(connection) as queries:
-            assert client.get(url).status_code == 200
+        with actor_tenant(agenda.bob, agenda.a), CaptureQueriesContext(connection) as queries:
+            CalendarService().export_calendar(actor=agenda.bob, calendar_id=series.pk)
         return len(queries)
 
     few = measured()
@@ -199,10 +205,7 @@ def _shared_calendar(agenda):
 
 
 def _export(agenda, login, calendar):
-    url = reverse("skeleton_calendar:calendar-ics", kwargs={"organization_id": agenda.a.pk, "sysid": calendar.pk})
-    response = login(agenda.alice).get(url)
-    assert response.status_code == 200
-    return response.content
+    return export(agenda, agenda.alice, calendar)
 
 
 def test_ics_recurring_event_keeps_local_time_across_dst(agenda, login):
@@ -304,7 +307,6 @@ def test_ics_contains_the_timezone_definition(agenda, login, series):
 def test_cancelled_override_is_exported_as_cancelled(agenda, login, series):
     """An override marked is_cancelled leaves the expansion and is exported as STATUS:CANCELLED (#345)."""
     from skeleton.contrib.calendar.models import Event
-    from skeleton.contrib.calendar.service_api import CalendarService
 
     with actor_tenant(agenda.alice, agenda.a):
         master = Event.objects.get(calendar=series, series__isnull=True, rrule__startswith="FREQ=WEEKLY")
@@ -316,6 +318,25 @@ def test_cancelled_override_is_exported_as_cancelled(agenda, login, series):
         )
     assert override.pk not in {item.event_id for item in listed if item.recurrence_id == override.recurrence_id}
     assert all(item.recurrence_id != override.recurrence_id for item in listed)
-    url = reverse("skeleton_calendar:calendar-ics", kwargs={"organization_id": agenda.a.pk, "sysid": series.pk})
-    exported = next(item for item in components(login(agenda.alice).get(url).content) if "RECURRENCE-ID" in item)
+    exported = next(item for item in components(export(agenda, agenda.alice, series)) if "RECURRENCE-ID" in item)
     assert str(exported["STATUS"]) == "CANCELLED"
+
+
+def test_export_masks_for_the_reader_and_refuses_what_it_cannot_read(agenda, series):
+    """``export_calendar`` masks like everywhere (#1111) and answers NotFound for an unreadable calendar."""
+    from skeleton.service_api import InvalidInput, NotFound
+
+    shown = {str(item["SUMMARY"]) for item in components(export(agenda, agenda.bob, series))}
+    assert "Ocupado" in shown and "Sigilo" not in shown
+    busy = components(export(agenda, agenda.bob, series, busy_only=True))
+    assert busy and {str(item["SUMMARY"]) for item in busy} == {"Ocupado"}
+    assert all("DESCRIPTION" not in item for item in busy)
+    with actor_tenant(agenda.alice, agenda.a):
+        private = Calendar(
+            organization_id=agenda.a.pk, owner=agenda.alice, name="Diretoria", kind="shared", visibility="private"
+        )
+        private.save()
+    with actor_tenant(agenda.bob, agenda.a), pytest.raises(NotFound):
+        CalendarService().export_calendar(actor=agenda.bob, calendar_id=private.pk)
+    with actor_tenant(agenda.bob, agenda.a), pytest.raises(InvalidInput):
+        CalendarService().export_calendar(actor=agenda.bob, calendar_id=series.pk, busy_only="1")

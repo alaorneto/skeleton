@@ -1,7 +1,7 @@
 # API de serviços: Livro contábil
 
 ## Visão geral
-`LedgerService` é o contrato em processo do livro contábil. Outras apps o utilizam para gerar lançamentos a partir de seus registros, criar e baixar títulos e consultar saldos, sempre respeitando a autorização do ator no contexto. As telas do próprio livro consomem o mesmo serviço.
+`LedgerService` é o contrato em processo do livro contábil. Outras apps o utilizam para gerar lançamentos a partir de seus registros, criar e baixar títulos e consultar saldos, sempre respeitando a autorização do ator no contexto. O livro é uma biblioteca e não tem telas de membro ([#1112](https://github.com/alaorneto/skeleton/issues/1112)): a app que o usa desenha lançamentos, títulos, recorrências e relatórios com estes métodos; as telas de configuração do livro consomem o mesmo serviço.
 
 ## Dependência
 `app_id`: `org.skeleton.ledger`. Faixa recomendada: `{"org.skeleton.ledger": ">=0.18.0,<0.19.0"}` (a versão acompanha a do núcleo e a faixa é atualizada na release; a primeira versão publicada com o livro é a 0.1.0, veja [histórico](#histórico-de-versões)). Importe exclusivamente `skeleton.contrib.ledger.service_api`.
@@ -130,6 +130,7 @@ O conjunto mínimo de verificações para uma app que lança no livro deve compr
 O cenário completo de referência está em `tests/contrib/ledger/test_scenario.py`.
 
 ## Histórico de versões
+- **0.19.0:** o livro deixa de ter páginas de membro e menu ([#1112](https://github.com/alaorneto/skeleton/issues/1112)); só as telas de configuração permanecem. Contratos e DTOs não mudam.
 - **0.7.0:** o livro contábil passa a ser uma biblioteca first-party — os métodos exigem uma app ativa na organização que dependa dele, em vez de ativação própria, e `testing.enable_ledger` passa a conceder apenas as ações nas tabelas; contratos e DTOs permanecem iguais.
 - **0.2.0:** `title`, `titles_for_source` e `settlements` passam a aceitar `system_context` (`actor=None`), acompanhando as escritas de título.
 - **0.1.0 (primeira versão do núcleo):** `books` e `create_default_book`; plano de contas, chaves e centros de custo; lançamentos selados, estorno e trava de período; regras de lançamento autorizadas pela origem (`post`, `entries_for_source` e estorno pela origem); títulos, parcelas e baixas; títulos recorrentes e job `ledger.recurrences`; saldos e relatórios; `title` e `EntryInfo.revision` para suporte às telas.

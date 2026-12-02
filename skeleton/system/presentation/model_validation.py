@@ -372,3 +372,46 @@ def validate_presentation(manifest) -> None:
     routes = _validate_application_routes(manifest)
     _validate_navigation(manifest, routes)
     _validate_screens(manifest, routes)
+    _validate_library_routes(manifest)
+
+
+def _route_names(patterns, prefix=""):
+    """Qualified names of the routes in ``patterns`` (``None`` for an unnamed route), includes walked."""
+    from django.urls import URLResolver
+
+    for pattern in patterns:
+        if isinstance(pattern, URLResolver):
+            namespace = f"{prefix}{pattern.namespace}:" if pattern.namespace else prefix
+            yield from _route_names(pattern.url_patterns, namespace)
+        else:
+            yield f"{prefix}{pattern.name}" if pattern.name else None
+
+
+def _validate_library_routes(manifest) -> None:
+    """A library's organization routes are its settings screens only (#1113).
+
+    A first-party library provides tables, services and APIs to the apps built on it, and the apps
+    show the screens: every route of ``runtime.urls`` belongs to an organization ``custom`` screen
+    of ``administration.screens`` (its ``url_name`` or one of its ``routes``), reached from
+    Settings → Apps with ``apps.manage``. API routes stay allowed; ``user_urls`` only for data
+    endpoints such as calendar feeds (checked by each library's tests).
+    """
+    from django.core.exceptions import ValidationError
+    from django.urls import include
+
+    if not manifest.library or not manifest.urls:
+        return
+    module, _, _ = include(manifest.urls)
+    patterns = module.urlpatterns if hasattr(module, "urlpatterns") else module
+    screen_routes = set()
+    for screen in manifest.administration.screens:
+        if screen.scope == "organization" and screen.kind == "custom":
+            screen_routes.update(name for name in (screen.url_name, *screen.routes) if name)
+    loose = sorted(
+        name or "(unnamed)" for name in _route_names(patterns, f"{manifest.app_label}:") if name not in screen_routes
+    )
+    if loose:
+        raise ValidationError(
+            f"{manifest.app_label}: a first-party library has no member pages; route(s) "
+            f"{', '.join(loose)} must belong to an organization settings screen in administration.screens."
+        )

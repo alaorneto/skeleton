@@ -31,13 +31,43 @@ class CalendarInfo:
 
 @dataclass(frozen=True, slots=True)
 class CalendarLinks:
-    """Paths of the pages of a calendar, relative to the organization (#670).
+    """Deprecated (#1111): the calendar has no member pages any more.
 
-    Prefix them with the organization address (``/o/<org>/`` or the organization host) to link.
+    ``calendar_path`` is the page of a managed calendar in its source app (relative to the
+    organization), empty otherwise; ``subscription_path`` is always empty. Use
+    ``CalendarService.issue_calendar_link`` and ``export_calendar`` instead.
     """
 
     calendar_path: str
     subscription_path: str
+
+
+@dataclass(frozen=True, slots=True)
+class CalendarSharing:
+    """Who reads and who writes a shared calendar by record grant (#1111): groups and people.
+
+    ``revision`` is the calendar's: pass it back as ``expected_revision`` to change the sharing.
+    """
+
+    calendar_id: UUID
+    revision: int
+    reader_group_ids: tuple[UUID, ...]
+    writer_group_ids: tuple[UUID, ...]
+    reader_user_ids: tuple[UUID, ...]
+    writer_user_ids: tuple[UUID, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class FeedLink:
+    """A subscription address for calendar clients (#1111), shown once and never stored by the caller.
+
+    ``path`` starts at the site root (``/me/apps/skeleton_calendar/...``): the app that shows it
+    makes it absolute with ``request.build_absolute_uri(path)``. Only the digest of the token is
+    kept; the feed rereads the person's authorization on every request.
+    """
+
+    path: str
+    expires_at: datetime
 
 
 def calendar_info(calendar: Calendar, *, writable: bool = False) -> CalendarInfo:

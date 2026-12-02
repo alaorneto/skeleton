@@ -4,6 +4,23 @@ Registro do que rodou em cada rodada, com os comandos da época. As rodadas ante
 
 As rodadas anteriores à primeira release publicada (`v0.1.0`, #569) citam números de versão do desenvolvimento ("core/agente 0.3.0", "0.4.0", "0.5.0"), que nunca foram publicados e não correspondem às releases de mesmo número: são marcos internos daquela época, conservados como foram registrados. As versões publicadas e o que cada uma trouxe estão no [CHANGELOG](../CHANGELOG.md).
 
+## Bibliotecas sem menu nem telas de membro (epic #1114: #1111, #1112, #1113)
+
+Rodada de 2026-12-02. Windows 11, PostgreSQL de `tools/dev_postgres.py` com a role runtime, `SKELETON_ENABLE_EXAMPLE_APP=true`.
+
+| Comando | Resultado |
+|---|---|
+| `python -m pytest tests/unit -q -n 8` | 2726 passed, 212 skipped, 980 subtests passed |
+| `SKELETON_BUNDLED_APPS=calendar,ledger python -m pytest tests/contrib -q -n 8` | 351 passed, 14 subtests passed |
+| `python -m pytest tests -q -n 8` (sem `SKELETON_BUNDLED_APPS`) | 5419 passed, 242 skipped, 5 failed, 5 errors (abaixo) |
+| `SKELETON_BUNDLED_APPS=calendar,ledger python -m mypy` | sem problemas em 363 arquivos |
+| `ruff check .` e `ruff format --check .` | sem problemas |
+
+- **#1111:** `tests/contrib/calendar/test_calendar_management.py` (renomear, compartilhar, excluir, calendários gerenciados, isolamento A/B, `calendar_links` depreciado), `test_calendar_link.py` e `test_ics_feed.py` (link e exportação pelo serviço, mascaramento, sem página de emissão), `test_managed_views.py` (link da notificação para a origem e sem link com a app de origem desligada) e `test_calendars.py` (só a tela de configuração; 403 sem `apps.manage`).
+- **#1112:** `tests/contrib/ledger/test_ledger_settings.py` (telas de configuração sem script inline, rotas antigas sem `reverse` e 404, 403 sem `apps.manage`, livro padrão, trava com CAS, plano de contas e chaves, acesso dos membros, B não alcança A), `test_ledger_books.py` e `test_f2_ledger_fixes.py` (moeda do livro pelo serviço).
+- **#1113:** `tests/contrib/test_libraries.py` (biblioteca nunca no menu; telas em Configurações → Apps) e `tests/unit/test_first_party_libraries.py` (manifesto com `navigation`, portal ou `model_ui` recusado; rota de biblioteca fora de tela de configuração recusada; quadro, encaixe e contribuição de biblioteca recusados).
+- **Falhas fora do escopo:** `test_agent_bus.py` e `test_agent_rollout.py` exigem POSIX (`insecure_storage_root` no Windows) e ficam para o CI; os dois testes de disputa de domínio passam isolados (corrida sob `-n 8`); `test_oidc_provider.py::test_authorization_code_is_rejected_after_auth_version_change` falha também na `main` limpa.
+
 ## Suítes de apps e atualização conjunta (epic #1094: #1088–#1093)
 
 Rodada de 2026-12-02. Windows 11 com Python 3.13 e o PostgreSQL de `tools/dev_postgres.py` com a role runtime; os testes POSIX do agente rodaram no WSL (Debian).

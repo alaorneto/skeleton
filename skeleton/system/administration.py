@@ -122,6 +122,11 @@ def resolve_application_screen(app_label, screen_id, *, user, scope):
 
             from .availability import app_available
 
+            if manifest.library:
+                # A library has no availability of its own (#792): its settings screens (its only
+                # screens, #1113) open while an effective app here uses it.
+                require_application_enabled(app_label)
+                return manifest, screen
             # App-owned code never runs for an organization the platform did not admit (#253); the
             # core configuration screen stays reachable so the organization can disable the app.
             if not app_available(app_label):

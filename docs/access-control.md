@@ -302,7 +302,7 @@ Um projeto derivado pode liberar rotas globais próprias no host de organizaçã
 
 ### Leitura agregada entre organizações
 
-Enquanto uma requisição comum opera em um único tenant, visões como "Minha agenda" ou o feed do calendário precisam consolidar itens de todas as organizações da pessoa. Para isso, o núcleo oferece `skeleton.tenancy.aggregate.for_each_organization(user, fn, *, source, app_label=None, limit=50)`:
+Enquanto uma requisição comum opera em um único tenant, visões como o feed pessoal da agenda precisam consolidar itens de todas as organizações da pessoa. Para isso, o núcleo oferece `skeleton.tenancy.aggregate.for_each_organization(user, fn, *, source, app_label=None, limit=50)`:
 
 - A view deve ser decorada com `@aggregate_route`, fazendo o `TenantContextMiddleware` não abrir contexto nem transação; `for_each_organization` recusa executar se já houver um contexto aberto (`InvalidContext`).
 - Os vínculos ativos da pessoa são listados em uma transação curta, ordenados por nome, até o teto de `limit` (no máximo 50 organizações).
