@@ -77,20 +77,30 @@ def billing_extras(
 
 
 def member_limit_source(organization_id: UUID, metric: str) -> tuple[LimitContribution, ...]:
-    """The source ``billing`` of the core limits: no limit on ``members`` while extra members are sold.
+    """The source ``billing`` of the core limits: the contracted members, and no limit while extra members are sold.
 
-    Only when the packages set a members allowance (without one, the package does not limit and
-    the instance default still does). Reads the memoized summary of the entitlement policy, which
-    fails closed outside the organization's own context.
+    The members contracted (#1085) add to the allowance; while the base package sells members
+    above it (only when the packages set one: without it the package does not limit and the
+    instance default still does), the limit goes away. Reads the memoized summary of the
+    entitlement policy, which fails closed outside the organization's own context.
     """
     from .entitlements import _summary
 
     if metric != MEMBERS:
         return ()
     summary = _summary(organization_id)
-    if summary is None or not summary.extra_members:
+    if summary is None:
         return ()
-    return (LimitContribution(SOURCE, 0, unlimited=True),)
+    found = []
+    if summary.contracted_members:
+        found.append(LimitContribution(SOURCE, summary.contracted_members))
+    if summary.extra_members:
+        if summary.members_cap is None:
+            found.append(LimitContribution(SOURCE, 0, unlimited=True))
+        else:
+            # The organization's own ceiling on the billed excess (#1086).
+            found.append(LimitContribution(SOURCE, summary.members_cap, capped=True))
+    return tuple(found)
 
 
 def _period_rows(start: datetime, end: datetime, *, now: datetime | None = None) -> list[tuple[Any, ...]]:

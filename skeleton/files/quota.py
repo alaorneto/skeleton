@@ -23,7 +23,26 @@ RECOUNT_JOB = "files.quota_recount"
 
 
 class QuotaExceeded(Exception):
-    """The organization's live attachments would exceed its storage quota."""
+    """The organization's live attachments would exceed its storage quota.
+
+    ``capped``: the quota is the ceiling the organization set for the extra storage (#1086).
+    """
+
+    def __init__(self, capped: bool = False) -> None:
+        super().__init__()
+        self.capped = capped
+
+
+def quota_message(error: QuotaExceeded) -> str:
+    """The text a person reads for a refused upload."""
+    from django.utils.translation import gettext
+
+    if getattr(error, "capped", False):
+        return gettext(
+            "A organização atingiu o teto de espaço adicional que definiu. Quem administra a cobrança pode"
+            " aumentá-lo em Configuração › Consumo."
+        )
+    return gettext("A cota de armazenamento da organização foi atingida.")
 
 
 @dataclass(frozen=True)
@@ -92,7 +111,9 @@ def reserve(organization_id: Any, size: int) -> None:
     usage = _locked_usage(organization_id)
     quota, _ = quota_for(organization_id)
     if quota is not None and usage.bytes_used + size > quota:
-        raise QuotaExceeded()
+        from skeleton.common.entitlements import storage_capped
+
+        raise QuotaExceeded(capped=storage_capped(organization_id))
     usage.bytes_used += size
     usage.save(update_fields={"bytes_used"})
 

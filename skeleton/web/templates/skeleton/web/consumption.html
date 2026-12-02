@@ -1,0 +1,111 @@
+{% extends 'skeleton/web/base.html' %}
+{% load i18n billing skeleton_format %}{% comment %}
+Consumo da organização (#1087): pacotes, usuários e espaço contra a franquia (pacote base,
+add-ons e o que foi contratado), o pico e o excedente do período e o teto. As mudanças vão para
+as páginas de cobrança (que voltam para cá) ou para a confirmação de consumption_action. Sem a
+cobrança, só leitura.
+{% endcomment %}{% block title %}{% translate "Consumo" %} · {{ site_name }}{% endblock %}
+{% block content %}
+{% with data=consumption packages=consumption.packages currency=consumption.currency %}
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Plano e consumo" %}</p><h1>{% translate "Consumo" %}</h1>
+<p class="page-description">{% if data.billing %}{% translate "O que a organização usa do pacote base e dos add-ons, os usuários e o espaço contra a franquia e o que passa dela. Mudanças valem na hora ou no fim do período, e a próxima fatura cobra a diferença." %}{% else %}{% translate "O que a organização usa do pacote base e dos add-ons, e os usuários e o espaço contra a franquia." %}{% endif %}</p></div>
+{% if data.billing %}<nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-secondary" href="{% url 'billing-overview' organization_id %}">{% include "skeleton/web/components/icon.html" with name="billing"|concept_icon %}{% translate "Faturas e pagamento" %}</a></nav>{% endif %}</div>
+
+{% if not data.billing %}<div class="message info mb-6" role="status">{% include "skeleton/web/components/icon.html" with name="info" %}<div class="min-w-0">{% translate "Para mudar o pacote ou a franquia, fale com quem administra a plataforma." %}</div></div>{% endif %}
+
+<section aria-labelledby="consumption-packages" class="mb-8">
+  <h2 id="consumption-packages" class="section-heading">{% translate "Pacotes" %}</h2>
+  <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Item" %}</th><th scope="col">{% translate "Usuários" %}</th><th scope="col">{% translate "Espaço" %}</th>{% if data.billing %}<th scope="col" class="col-num">{% translate "Por mês" %}</th>{% endif %}{% if can_manage %}<th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th>{% endif %}</tr></thead><tbody>
+  {% with base=packages.base %}{% if base %}<tr>
+    <td data-label="{% translate "Item" %}"><span class="cell-primary">{{ base.name }}</span><span class="cell-secondary">{% translate "Pacote base" %}{% if base_apps %} · {{ base_apps|join:", " }}{% endif %}</span>{% if packages.scheduled_base %}<span class="cell-secondary">{% blocktranslate with name=packages.scheduled_base.name date=packages.scheduled_for|moment:"date" %}Muda para {{ name }} em {{ date }}{% endblocktranslate %}</span>{% endif %}</td>
+    <td data-label="{% translate "Usuários" %}">{% if base.included_members is None %}{% translate "sem limite" %}{% else %}{{ base.included_members }}{% endif %}</td>
+    <td data-label="{% translate "Espaço" %}">{% if base.included_storage_bytes is None %}{% translate "padrão da instância" %}{% else %}{{ base.included_storage_bytes|megabytes }} MB{% endif %}</td>
+    {% if data.billing %}<td data-label="{% translate "Por mês" %}" class="col-num">{% if base.unit_amount is not None %}{{ base.unit_amount|money:base.currency }}{% else %}—{% endif %}</td>{% endif %}
+    {% if can_manage %}<td data-label="" class="col-actions">{% if other_bases %}<a class="btn btn-secondary btn-sm" href="{% url 'billing-package' organization_id %}?next={{ here|urlencode }}">{% translate "Trocar de pacote" %}</a>{% endif %}</td>{% endif %}
+  </tr>{% else %}<tr><td data-label="" colspan="5" class="text-body-subtle">{% translate "A organização ainda não tem pacote base." %}{% if can_manage and other_bases %} <a href="{% url 'billing-package' organization_id %}?next={{ here|urlencode }}">{% translate "Escolher um pacote" %}</a>{% endif %}</td></tr>{% endif %}{% endwith %}
+  {% for row in addon_rows %}{% with addon=row.offer %}<tr>
+    <td data-label="{% translate "Item" %}"><span class="cell-primary">{{ addon.name }}</span><span class="cell-secondary">{% translate "Add-on" %}{% if row.apps %} · {{ row.apps|join:", " }}{% endif %}{% if row.ends_at %} · {% blocktranslate with date=row.ends_at|moment:"date" %}sai em {{ date }}{% endblocktranslate %}{% endif %}</span></td>
+    <td data-label="{% translate "Usuários" %}">{% if addon.included_members %}+{{ addon.included_members }}{% else %}—{% endif %}</td>
+    <td data-label="{% translate "Espaço" %}">{% if addon.included_storage_bytes %}+{{ addon.included_storage_bytes|megabytes }} MB{% else %}—{% endif %}</td>
+    {% if data.billing %}<td data-label="{% translate "Por mês" %}" class="col-num">{% if addon.unit_amount is not None %}{{ addon.unit_amount|money:addon.currency }}{% else %}—{% endif %}</td>{% endif %}
+    {% if can_manage %}<td data-label="" class="col-actions"><div class="row-actions">{% if row.ends_at %}<form method="post" action="{% url 'billing-action' organization_id 'keep-addon' %}" data-reversible>{% csrf_token %}<input type="hidden" name="code" value="{{ addon.code }}"><input type="hidden" name="next" value="{{ here }}"><button type="submit" class="btn btn-secondary btn-sm">{% translate "Manter" %}<span class="sr-only"> {{ addon.name }}</span></button></form>{% else %}<a class="btn btn-danger-outline btn-sm" href="{% url 'billing-action' organization_id 'remove-addon' %}?code={{ addon.code|urlencode }}&amp;next={{ here|urlencode }}">{% translate "Remover" %}<span class="sr-only"> {{ addon.name }}</span></a>{% endif %}</div></td>{% endif %}
+  </tr>{% endwith %}{% endfor %}
+  {% if data.members.contracted_quantity or data.storage.contracted_quantity %}<tr>
+    <td data-label="{% translate "Item" %}"><span class="cell-primary">{% translate "Contratado à parte" %}</span><span class="cell-secondary">{% translate "Usuários e espaço além dos pacotes" %}</span></td>
+    <td data-label="{% translate "Usuários" %}">{% if data.members.contracted_quantity %}+{{ data.members.contracted_quantity }}{% else %}—{% endif %}</td>
+    <td data-label="{% translate "Espaço" %}">{% if data.storage.contracted_quantity %}+{{ data.storage.contracted_quantity }} GB{% else %}—{% endif %}</td>
+    {% if data.billing %}<td data-label="{% translate "Por mês" %}" class="col-num">{% if contracted_monthly is not None %}{{ contracted_monthly|money:currency }}{% else %}—{% endif %}</td>{% endif %}
+    {% if can_manage %}<td data-label="" class="col-actions"></td>{% endif %}
+  </tr>{% endif %}
+  </tbody>{% if data.monthly_total is not None %}<tfoot><tr><th scope="row" colspan="3">{% translate "Total fixo por mês" %}</th><td data-label="{% translate "Total fixo por mês" %}" class="col-num font-semibold text-heading">{{ data.monthly_total|money:currency }}</td>{% if can_manage %}<td data-label=""></td>{% endif %}</tr></tfoot>{% endif %}</table></div>
+  {% if data.period_end %}<p class="helptext mt-2">{% blocktranslate with date=data.period_end|moment:"date" %}Próxima fatura em {{ date }}.{% endblocktranslate %}</p>{% endif %}
+  {% if can_manage and available_addons %}<h3 class="mt-6 mb-3 text-base">{% translate "Add-ons disponíveis" %}</h3>
+  <ul class="grid gap-3 sm:grid-cols-2">{% for addon in available_addons %}<li class="card flex flex-col gap-2 p-5"><h4 class="text-base">{{ addon.name }}</h4><p class="text-sm/6 text-body">{% include "skeleton/web/billing_addon_extras.html" %}</p><p class="text-sm/6 font-semibold text-heading tabular-nums">{% if addon.unit_amount is not None %}{% blocktranslate with price=addon.unit_amount|money:addon.currency %}{{ price }} por mês{% endblocktranslate %}{% else %}{% translate "Sem preço nesta moeda" %}{% endif %}</p><p class="mt-auto"><a class="btn btn-secondary btn-sm" href="{% url 'billing-action' organization_id 'add-addon' %}?code={{ addon.code|urlencode }}&amp;next={{ here|urlencode }}">{% translate "Contratar" %}<span class="sr-only"> {{ addon.name }}</span></a></p></li>{% endfor %}</ul>{% endif %}
+</section>
+
+<section aria-labelledby="consumption-use" class="mb-8">
+  <h2 id="consumption-use" class="section-heading">{% translate "Usuários e espaço" %}</h2>
+  <ul class="grid gap-3 lg:grid-cols-2">
+  {% with meter=members.meter %}<li class="card" aria-labelledby="consumption-members">
+    <h3 id="consumption-members" class="text-base">{% translate "Usuários" %}</h3>
+    <p class="mt-1 text-sm/6 text-body">{% if meter.included_total is None %}{% blocktranslate count n=meter.used %}{{ n }} usuário, sem limite pelo pacote{% plural %}{{ n }} usuários, sem limite pelo pacote{% endblocktranslate %}{% else %}{% blocktranslate with used=meter.used total=meter.included_total %}{{ used }} de {{ total }} na franquia{% endblocktranslate %}{% endif %}</p>
+    {% if members.percent is not None %}<progress class="mt-2 w-full" max="100" value="{{ members.percent }}" aria-label="{% translate "Usuários da franquia" %}">{{ members.percent }}%</progress>{% endif %}
+    {% if meter.included_total is not None %}<p class="mt-2 text-sm/6 text-body-subtle">{% blocktranslate with base=meter.included_base addons=meter.included_addons contracted=meter.contracted %}Franquia: {{ base }} do pacote base + {{ addons }} dos add-ons + {{ contracted }} contratados{% endblocktranslate %}</p>{% endif %}
+    {% if data.billing %}<p class="mt-1 text-sm/6 text-body-subtle">{% blocktranslate with peak=meter.peak %}Pico do período: {{ peak }}{% endblocktranslate %}</p>{% endif %}
+    {% if meter.excess %}<p class="mt-1 text-sm/6 text-heading">{% if meter.unit_amount is not None %}{% blocktranslate with amount=meter.excess_amount|money:currency count n=meter.excess %}{{ n }} usuário acima da franquia ({{ amount }} na próxima fatura){% plural %}{{ n }} usuários acima da franquia ({{ amount }} na próxima fatura){% endblocktranslate %}{% else %}{% blocktranslate count n=meter.excess %}{{ n }} acima da franquia, sem cobrança{% plural %}{{ n }} acima da franquia, sem cobrança{% endblocktranslate %}{% endif %}</p>{% endif %}
+    {% if data.billing %}<dl class="meta-list mt-3">
+      <div><dt>{% translate "Usuário adicional" %}</dt><dd>{% if meter.unit_amount is not None %}{% blocktranslate with price=meter.unit_amount|money:currency %}{{ price }} por usuário, pelo pico do mês{% endblocktranslate %}{% else %}{% translate "não cobrado agora: o uso para na franquia" %}{% endif %}</dd></div>
+      <div><dt>{% translate "Teto do excedente" %}</dt><dd>{% if meter.cap is None %}{% translate "sem teto" %}{% else %}{% blocktranslate count n=meter.cap %}{{ n }} usuário{% plural %}{{ n }} usuários{% endblocktranslate %}{% endif %}{% if members.over_cap %} {{ "over_limit"|status_badge }}{% endif %}</dd></div>
+      {% if meter.scheduled_quantity is not None %}<div><dt>{% translate "Contratados" %}</dt><dd>{% blocktranslate with now=meter.contracted_quantity next=meter.scheduled_quantity date=data.period_end|moment:"date" %}{{ now }} até {{ date }}; depois, {{ next }}{% endblocktranslate %}</dd></div>{% endif %}
+    </dl>{% endif %}
+  </li>{% endwith %}
+  {% with meter=storage.meter %}<li class="card" aria-labelledby="consumption-storage">
+    <h3 id="consumption-storage" class="text-base">{% translate "Espaço" %}</h3>
+    <p class="mt-1 text-sm/6 text-body">{% if meter.included_total is None %}{% blocktranslate with used=meter.used|megabytes %}{{ used }} MB, no padrão da instância{% endblocktranslate %}{% else %}{% blocktranslate with used=meter.used|megabytes total=meter.included_total|megabytes %}{{ used }} MB de {{ total }} MB na franquia{% endblocktranslate %}{% endif %}</p>
+    {% if storage.percent is not None %}<progress class="mt-2 w-full" max="100" value="{{ storage.percent }}" aria-label="{% translate "Espaço da franquia" %}">{{ storage.percent }}%</progress>{% endif %}
+    {% if meter.included_total is not None %}<p class="mt-2 text-sm/6 text-body-subtle">{% blocktranslate with base=meter.included_base|megabytes addons=meter.included_addons|megabytes contracted=meter.contracted|megabytes %}Franquia: {{ base }} MB do pacote base + {{ addons }} MB dos add-ons + {{ contracted }} MB contratados{% endblocktranslate %}</p>{% endif %}
+    {% if data.billing %}<p class="mt-1 text-sm/6 text-body-subtle">{% blocktranslate with peak=meter.peak|megabytes %}Pico do período: {{ peak }} MB{% endblocktranslate %}</p>{% endif %}
+    {% if meter.excess %}<p class="mt-1 text-sm/6 text-heading">{% if meter.unit_amount is not None %}{% blocktranslate with mb=meter.excess|megabytes amount=meter.excess_amount|money:currency %}{{ mb }} MB acima da franquia ({{ amount }} na próxima fatura){% endblocktranslate %}{% else %}{% blocktranslate with mb=meter.excess|megabytes %}{{ mb }} MB acima da franquia, sem cobrança{% endblocktranslate %}{% endif %}</p>{% endif %}
+    {% if data.billing %}<dl class="meta-list mt-3">
+      <div><dt>{% translate "MB adicional" %}</dt><dd>{% if meter.unit_amount is not None %}{% blocktranslate with price=meter.unit_amount|money_micros:currency %}{{ price }} por MB, pelo pico do mês{% endblocktranslate %}{% else %}{% translate "não cobrado agora: o uso para na franquia" %}{% endif %}</dd></div>
+      <div><dt>{% translate "Teto do excedente" %}</dt><dd>{% if meter.cap is None %}{% translate "sem teto" %}{% else %}{{ meter.cap|megabytes }} MB{% endif %}{% if storage.over_cap %} {{ "over_limit"|status_badge }}{% endif %}</dd></div>
+      {% if meter.scheduled_quantity is not None %}<div><dt>{% translate "Contratado" %}</dt><dd>{% blocktranslate with now=meter.contracted_quantity next=meter.scheduled_quantity date=data.period_end|moment:"date" %}{{ now }} GB até {{ date }}; depois, {{ next }} GB{% endblocktranslate %}</dd></div>{% endif %}
+    </dl>{% endif %}
+  </li>{% endwith %}
+  </ul>
+</section>
+
+{% if can_manage and data.can_contract %}
+<section aria-labelledby="consumption-adjust" class="mb-8">
+  <h2 id="consumption-adjust" class="section-heading">{% translate "Ajustar usuários e espaço" %}</h2>
+  <p class="mb-3 text-sm/6 text-body">{% translate "Aumentar vale na hora e a próxima fatura cobra o proporcional; reduzir vale no fim do período já pago. Você confirma antes de salvar." %}</p>
+  <ul class="grid gap-3 lg:grid-cols-3">
+    {% with meter=data.members %}{% if meter.contract_unit_amount is not None %}<li class="card"><form method="get" action="{% url 'consumption-action' organization_id 'allowance' %}">
+      <input type="hidden" name="metric" value="members"><input type="hidden" name="expected_quantity" value="{% if meter.scheduled_quantity is not None %}{{ meter.scheduled_quantity }}{% else %}{{ meter.contracted_quantity }}{% endif %}">
+      <h3 id="allowance-members-title" class="text-base">{% translate "Usuários contratados" %}</h3>
+      <p class="mt-1 text-sm/6 text-body-subtle">{% blocktranslate with price=meter.contract_unit_amount|money:currency %}{{ price }} por usuário por mês, além da franquia dos pacotes.{% endblocktranslate %}</p>
+      <input id="allowance-members" aria-labelledby="allowance-members-title" class="mt-3" type="number" name="quantity" min="0" max="100000" step="1" inputmode="numeric" required value="{% if meter.scheduled_quantity is not None %}{{ meter.scheduled_quantity }}{% else %}{{ meter.contracted_quantity }}{% endif %}">
+      <div class="form-actions"><button type="submit" class="btn btn-primary btn-sm">{% translate "Revisar e confirmar" %}</button></div>
+    </form></li>{% endif %}{% endwith %}
+    {% with meter=data.storage %}{% if meter.contract_unit_amount is not None %}<li class="card"><form method="get" action="{% url 'consumption-action' organization_id 'allowance' %}">
+      <input type="hidden" name="metric" value="storage"><input type="hidden" name="expected_quantity" value="{% if meter.scheduled_quantity is not None %}{{ meter.scheduled_quantity }}{% else %}{{ meter.contracted_quantity }}{% endif %}">
+      <h3 id="allowance-storage-title" class="text-base">{% translate "Espaço contratado (GB)" %}</h3>
+      <p class="mt-1 text-sm/6 text-body-subtle">{% blocktranslate with price=meter.contract_unit_amount|money:currency %}{{ price }} por GB por mês, além da franquia dos pacotes.{% endblocktranslate %}</p>
+      <input id="allowance-storage" aria-labelledby="allowance-storage-title" class="mt-3" type="number" name="quantity" min="0" max="100000" step="1" inputmode="numeric" required value="{% if meter.scheduled_quantity is not None %}{{ meter.scheduled_quantity }}{% else %}{{ meter.contracted_quantity }}{% endif %}">
+      <div class="form-actions"><button type="submit" class="btn btn-primary btn-sm">{% translate "Revisar e confirmar" %}</button></div>
+    </form></li>{% endif %}{% endwith %}
+    <li class="card"><form method="get" action="{% url 'consumption-action' organization_id 'cap' %}">
+      <input type="hidden" name="expected_revision" value="{{ data.revision }}">
+      <h3 class="text-base">{% translate "Teto do excedente" %}</h3>
+      <p class="mt-1 text-sm/6 text-body-subtle">{% translate "Quanto acima da franquia a organização aceita pagar. Vazio: sem teto." %}</p>
+      <div class="mt-3 grid grid-cols-2 gap-3">
+        <div><label for="cap-members" class="text-sm">{% translate "Usuários" %}</label><input id="cap-members" type="number" name="members" min="0" step="1" inputmode="numeric" value="{{ data.members.cap|default_if_none:"" }}"></div>
+        <div><label for="cap-storage" class="text-sm">{% translate "Espaço (MB)" %}</label><input id="cap-storage" type="number" name="storage_mb" min="0" step="1" inputmode="numeric" value="{{ storage_cap_mb|default_if_none:"" }}"></div>
+      </div>
+      <div class="form-actions"><button type="submit" class="btn btn-secondary btn-sm">{% translate "Revisar e confirmar" %}</button></div>
+    </form></li>
+  </ul>
+</section>
+{% endif %}
+{% endwith %}
+{% endblock %}

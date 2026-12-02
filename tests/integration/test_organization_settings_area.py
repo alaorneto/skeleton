@@ -145,6 +145,7 @@ def test_administrator_reaches_every_group_through_the_gear(org, settings, subte
         "web:catalog",
         "web:audit",
         "billing-overview",
+        "billing-consumption",
     ):
         with subtests.test(name):
             assert f'href="{url(name, organization)}"' in html
@@ -154,8 +155,12 @@ def test_administrator_reaches_every_group_through_the_gear(org, settings, subte
         settings.SKELETON_BILLING_ENABLED = False
         settings.SKELETON_ORGANIZATION_CUSTOM_DOMAINS = False
         off = client.get(hub_url)
-        assert [group["id"] for group in off.context["groups"]] == GROUPS[:-1] + app_screens_group()
-        assert url("billing-overview", organization) not in off.content.decode()
+        # "Plano e consumo" stays with only the consumption page, which reads without billing (#1087).
+        assert [group["id"] for group in off.context["groups"]] == GROUPS + app_screens_group()
+        billing_group = next(group for group in off.context["groups"] if group["id"] == "billing")
+        assert [str(item["label"]) for item in billing_group["items"]] == ["Consumo"]
+        assert f'href="{url("billing-overview", organization)}"' not in off.content.decode()
+        assert f'href="{url("billing-consumption", organization)}"' in off.content.decode()
         assert url("web:site-domains", organization) not in off.content.decode()
 
 

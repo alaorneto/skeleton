@@ -35,7 +35,9 @@ def _precheck_quota(organization_id, size: int) -> None:
 
     quota, _ = quota_for(organization_id)
     if quota is not None and usage_for(organization_id).bytes_used + size > quota:
-        raise QuotaExceeded()
+        from skeleton.common.entitlements import storage_capped
+
+        raise QuotaExceeded(capped=storage_capped(organization_id))
 
 
 class StorageChanged(ValidationError):

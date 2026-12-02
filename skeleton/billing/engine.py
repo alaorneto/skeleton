@@ -291,16 +291,224 @@ def has_payment_method(billing_account: Any) -> bool:
     return bool(getattr(billing_account, "payment_method_ref", ""))
 
 
-def live_items(subscription: Any, *, now: datetime, statuses: tuple[str, ...] = ("active",)) -> list[Any]:
-    """Items in ``statuses`` that started and did not end at ``now``."""
+def live_items(
+    subscription: Any, *, now: datetime, statuses: tuple[str, ...] = ("active",), allowance: bool = False
+) -> list[Any]:
+    """Items in ``statuses`` that started and did not end at ``now``.
+
+    The packages' items only: an item of a contracted quantity (#1085) carries the base package's
+    price too, so it joins only with ``allowance`` (what charges or counts it asks for it).
+    """
     from django.db.models import Q
 
-    return list(
-        subscription.items.filter(status__in=statuses, starts_at__lte=now)
-        .filter(Q(ends_at__isnull=True) | Q(ends_at__gt=now))
-        .select_related("price", "price__product")
-        .order_by("created_at", "sysid")
+    items = subscription.items.filter(status__in=statuses, starts_at__lte=now).filter(
+        Q(ends_at__isnull=True) | Q(ends_at__gt=now)
     )
+    if not allowance:
+        items = items.filter(allowance_metric="")
+    return list(items.select_related("price", "price__product").order_by("created_at", "sysid"))
+
+
+# Contracted quantities (#1085) -------------------------------------------------------------------
+
+MB_PER_GB = 1024
+GB = MB_PER_GB * 1_048_576
+MAX_ALLOWANCE_QUANTITY = 100_000
+
+
+def allowance_unit_amount(price: Any, metric: str) -> int | None:
+    """The monthly price of one contracted member or GB at the base ``price``; ``None``: not sold.
+
+    A member costs ``extra_member_amount``; a GB, 1024 MB at ``extra_storage_mb_micros`` (half-up
+    to the minor unit, never ``float``).
+    """
+    from .models import AllowanceMetric
+
+    if metric == AllowanceMetric.MEMBERS:
+        return price.extra_member_amount
+    if metric == AllowanceMetric.STORAGE:
+        micros = price.extra_storage_mb_micros
+        return None if micros is None else money.scale(MB_PER_GB, micros, money.MICROS)
+    return None
+
+
+def item_unit_amount(item: Any, price: Any = None) -> int:
+    """What one unit of ``item`` costs in a full period: the price, or the contracted member or GB."""
+    price = price if price is not None else item.price
+    metric = getattr(item, "allowance_metric", "") if item is not None else ""
+    if not metric:
+        return price.unit_amount
+    return allowance_unit_amount(price, metric) or 0
+
+
+def item_name(item: Any, price: Any, quantity: int | None = None) -> str:
+    """The line's name: the package, or "Usuários contratados: 5 × R$ 15,00"."""
+    from .models import AllowanceMetric
+
+    metric = getattr(item, "allowance_metric", "") if item is not None else ""
+    if not metric:
+        return price.product.name
+    count = item.quantity if quantity is None else quantity
+    unit = money.format_localized(allowance_unit_amount(price, metric) or 0, price.currency)
+    if metric == AllowanceMetric.MEMBERS:
+        return gettext("Usuários contratados: %(n)s × %(price)s") % {"n": count, "price": f"{unit} {price.currency}"}
+    return gettext("Espaço contratado: %(n)s GB × %(price)s") % {"n": count, "price": f"{unit} {price.currency}"}
+
+
+def contracted(subscription: Any, *, at: datetime) -> dict[str, int]:
+    """The members and GB contracted at ``at`` (``{"members": n, "storage": n}``); zeros without a subscription."""
+    from .models import AllowanceMetric
+
+    found = {AllowanceMetric.MEMBERS.value: 0, AllowanceMetric.STORAGE.value: 0}
+    if subscription is None:
+        return found
+    for item in live_items(subscription, now=at, allowance=True):
+        if item.allowance_metric:
+            found[item.allowance_metric] = item.quantity
+    return found
+
+
+def allowance_item(subscription: Any, metric: str, *, at: datetime) -> Any:
+    """The live item of ``metric`` at ``at``, or ``None``."""
+    return next(
+        (item for item in live_items(subscription, now=at, allowance=True) if item.allowance_metric == metric),
+        None,
+    )
+
+
+def _roll_allowance(subscription: Any, *, at: datetime, price: Any = None, apply_schedule: bool) -> None:
+    """Move the contracted quantities at ``at``: to ``price`` (a new base package) and/or their scheduled quantity.
+
+    ``apply_schedule`` (the renewal): a scheduled smaller quantity takes effect. Otherwise (a base
+    change in the period) the quantity and its schedule go on at the new price. A new base that
+    sells no extra ends them.
+    """
+    from .models import SubscriptionItem
+
+    for item in live_items(subscription, now=at, statuses=("active",), allowance=True):
+        if not item.allowance_metric:
+            continue
+        new_price = price if price is not None else item.price
+        quantity = item.scheduled_quantity if apply_schedule and item.scheduled_quantity is not None else item.quantity
+        if (
+            new_price.pk == item.price_id
+            and quantity == item.quantity
+            and not (apply_schedule and item.scheduled_quantity is not None)
+        ):
+            continue
+        _end_item(item, at=at)
+        if quantity <= 0 or allowance_unit_amount(new_price, item.allowance_metric) is None:
+            continue
+        SubscriptionItem(
+            organization_id=subscription.organization_id,
+            subscription=subscription,
+            price=new_price,
+            quantity=quantity,
+            status=SubscriptionItem.Status.ACTIVE,
+            starts_at=at,
+            trial_end=item.trial_end if item.trial_end and item.trial_end > at else None,
+            replaces=item,
+            allowance_metric=item.allowance_metric,
+            scheduled_quantity=None if apply_schedule else item.scheduled_quantity,
+        ).save()
+
+
+MAX_MEMBERS_CAP = 1_000_000
+MAX_STORAGE_CAP_MB = 1_000_000_000
+
+
+def set_overage_cap(*, members: int | None, storage_mb: int | None, expected_revision: int) -> Any:
+    """The most members and MB above the allowance the organization accepts to pay for (#1086).
+
+    ``None`` is no cap. Stored in members and bytes on the subscription with its revision (CAS:
+    ``ConcurrentUpdate`` for a stale one). It only stops what comes next: a cap below the use of
+    now removes nothing. The platform's ``StorageQuota`` and fixed limits keep their say.
+    """
+    from skeleton.common.exceptions import ConcurrentUpdate
+
+    for field, value, ceiling in (
+        ("members", members, MAX_MEMBERS_CAP),
+        ("storage_mb", storage_mb, MAX_STORAGE_CAP_MB),
+    ):
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= ceiling:
+            raise _invalid(field, gettext("Informe um número inteiro de 0 a %(max)s.") % {"max": ceiling}, "invalid")
+    subscription = current_subscription(lock=True)
+    if subscription is None:
+        raise _invalid("subscription", gettext("Não há assinatura ativa."), "no_subscription")
+    if subscription.revision != expected_revision:
+        raise ConcurrentUpdate("The subscription changed.")
+    storage = None if storage_mb is None else storage_mb * 1_048_576
+    if (subscription.members_overage_cap, subscription.storage_overage_cap_bytes) == (members, storage):
+        return subscription
+    subscription.members_overage_cap = members
+    subscription.storage_overage_cap_bytes = storage
+    subscription.save(update_fields={"members_overage_cap", "storage_overage_cap_bytes", "updated_at"})
+    forget()
+    _subscription_changed(subscription)
+    return subscription
+
+
+def set_allowance(metric: str, quantity: int, *, now: datetime | None = None) -> Any:
+    """Contract ``quantity`` members or GB above the packages' allowance (#1085); returns the subscription.
+
+    At the base package's extra price (``allowance_unit_amount``); refused with ``no_extra_price``
+    when it sells none. More takes effect now (the next renewal charges the rest of the month and
+    credits the part of the old quantity not used); less, or none, at the end of the period already
+    paid (``scheduled_quantity``); while free (``trialing``) everything takes effect now. The
+    quantity in force (or already scheduled) again changes nothing.
+    """
+    from .models import AllowanceMetric, Subscription, SubscriptionItem
+
+    now = _now(now)
+    if metric not in AllowanceMetric.values:
+        raise _invalid("metric", gettext("Escolha usuários ou espaço."), "invalid")
+    if isinstance(quantity, bool) or not isinstance(quantity, int) or not 0 <= quantity <= MAX_ALLOWANCE_QUANTITY:
+        raise _invalid(
+            "quantity",
+            gettext("Informe um número inteiro de 0 a %(max)s.") % {"max": MAX_ALLOWANCE_QUANTITY},
+            "invalid",
+        )
+    subscription = current_subscription(lock=True)
+    if subscription is None:
+        raise _invalid("subscription", gettext("Não há assinatura ativa."), "no_subscription")
+    _require_active(subscription)
+    base = _base_items(subscription, now=now)
+    price = next((item.price for item in base if item.status == SubscriptionItem.Status.ACTIVE), None)
+    if price is None or allowance_unit_amount(price, metric) is None:
+        raise _invalid("quantity", gettext("O pacote base não vende usuários ou espaço adicionais."), "no_extra_price")
+    current = allowance_item(subscription, metric, at=now)
+    in_force = current.quantity if current is not None else 0
+    target = current.scheduled_quantity if current is not None and current.scheduled_quantity is not None else in_force
+    if quantity == target:
+        return subscription
+    trialing = subscription.status == Subscription.Status.TRIALING
+    if quantity == in_force:
+        # Back to the quantity in force: the scheduled reduction is dropped.
+        current.scheduled_quantity = None
+        current.save(update_fields={"scheduled_quantity"})
+    elif quantity < in_force and not trialing:
+        current.scheduled_quantity = quantity
+        current.save(update_fields={"scheduled_quantity"})
+    else:
+        if current is not None:
+            _end_item(current, at=now)
+        if quantity > 0:
+            SubscriptionItem(
+                organization_id=subscription.organization_id,
+                subscription=subscription,
+                price=price,
+                quantity=quantity,
+                status=SubscriptionItem.Status.ACTIVE,
+                starts_at=now,
+                trial_end=subscription.trial_end if trialing else None,
+                replaces=current,
+                allowance_metric=metric,
+            ).save()
+    forget()
+    _subscription_changed(subscription)
+    return subscription
 
 
 def period_items(subscription: Any, *, start: datetime, end: datetime) -> list[Any]:
@@ -530,9 +738,9 @@ def _line(kind: str, item: Any, amount: int, *, start: datetime, end: datetime) 
     price = item.price
     return LineDraft(
         kind=kind,
-        description=price.product.name,
+        description=item_name(item, price),
         amount=amount,
-        unit_amount=price.unit_amount,
+        unit_amount=item_unit_amount(item, price),
         quantity=item.quantity,
         price=price,
         app_label=item.app_label,
@@ -663,7 +871,7 @@ def issue_opening_invoice(*, now: datetime | None = None) -> Any:
         .order_by("created_at", "sysid")
     )
     lines = [
-        _line("subscription", item, item.price.unit_amount * item.quantity, start=start, end=end) for item in pending
+        _line("subscription", item, item_unit_amount(item) * item.quantity, start=start, end=end) for item in pending
     ]
     if not lines:
         return None
@@ -761,6 +969,7 @@ def switch_base(price: Any, *, now: datetime | None = None) -> Any:
     ).save()
     for item in current:
         _drop(item, at=now)
+    _roll_allowance(subscription, at=now, price=price, apply_schedule=False)
     forget()
     _subscription_changed(subscription)
     return subscription
@@ -952,14 +1161,22 @@ def _day(moment: datetime) -> str:
 
 
 def _draft(
-    kind: str, price: Any, amount: int, *, item: Any, start: datetime, end: datetime, description: str = ""
+    kind: str,
+    price: Any,
+    amount: int,
+    *,
+    item: Any,
+    start: datetime,
+    end: datetime,
+    description: str = "",
+    quantity: int | None = None,
 ) -> LineDraft:
     return LineDraft(
         kind=kind,
-        description=description or price.product.name,
+        description=description or item_name(item, price, quantity),
         amount=amount,
-        unit_amount=price.unit_amount,
-        quantity=item.quantity if item is not None else 1,
+        unit_amount=item_unit_amount(item, price),
+        quantity=quantity if quantity is not None else (item.quantity if item is not None else 1),
         price=price,
         app_label=item.app_label if item is not None else "",
         period_start=start,
@@ -989,34 +1206,67 @@ def advance_lines(subscription: Any, *, start: datetime, end: datetime) -> list[
 
     basis_end = cycle_basis_end(start, end, months=cycle_months(subscription.interval, subscription.interval_count))
     basis = seconds_between(start, basis_end)
-    drafts = [(item, item.price) for item in live_items(subscription, now=start) if item.price.product.bundle_id]
+    drafts = [
+        (item, item.price)
+        for item in live_items(subscription, now=start, allowance=True)
+        if item.price.product.bundle_id
+    ]
     if subscription.scheduled_price_id:
-        drafts = [(None, subscription.scheduled_price)] + [
-            (item, price) for item, price in drafts if price.product.kind != Product.Kind.BASE_PLAN
+        scheduled = subscription.scheduled_price
+        drafts = [(None, scheduled)] + [
+            # A contracted quantity follows the base package to its scheduled price (#1085).
+            (item, scheduled if item.allowance_metric else price)
+            for item, price in drafts
+            if item.allowance_metric or price.product.kind != Product.Kind.BASE_PLAN
         ]
     lines = []
     for item, price in drafts:
         billable = start if item is None else max(start, item.trial_end or start, item.starts_at)
         if billable >= end:
             continue
-        full = price.unit_amount * (item.quantity if item is not None else 1)
+        quantity = item.quantity if item is not None else 1
+        if item is not None and item.allowance_metric:
+            if item.scheduled_quantity is not None:
+                quantity = item.scheduled_quantity  # An estimate: the renewal applies it first.
+            if quantity <= 0 or allowance_unit_amount(price, item.allowance_metric) is None:
+                continue
+        full = item_unit_amount(item, price) * quantity
+        name = item_name(item, price, quantity)
         if billable == start and basis_end == end:
-            lines.append(_draft("subscription", price, full, item=item, start=start, end=end))
+            lines.append(_draft("subscription", price, full, item=item, start=start, end=end, quantity=quantity))
             continue
         amount = money.scale(full, seconds_between(billable, end), basis) if basis else 0
         if billable == start:
             description = gettext("%(name)s (de %(start)s a %(end)s)") % {
-                "name": price.product.name,
+                "name": name,
                 "start": _day(start),
                 "end": _day(end),
             }
             lines.append(
-                _draft("subscription", price, amount, item=item, start=start, end=end, description=description)
+                _draft(
+                    "subscription",
+                    price,
+                    amount,
+                    item=item,
+                    start=start,
+                    end=end,
+                    description=description,
+                    quantity=quantity,
+                )
             )
         else:
-            description = _proportional(price.product.name, billable, end)
+            description = _proportional(name, billable, end)
             lines.append(
-                _draft("proration", price, amount, item=item, start=billable, end=end, description=description)
+                _draft(
+                    "proration",
+                    price,
+                    amount,
+                    item=item,
+                    start=billable,
+                    end=end,
+                    description=description,
+                    quantity=quantity,
+                )
             )
     return lines
 
@@ -1064,7 +1314,7 @@ def reconciliation_lines(subscription: Any, *, start: datetime, end: datetime) -
         ItemWindow(
             item_id=item.pk,
             price_id=item.price_id,
-            full=item.price.unit_amount * item.quantity,
+            full=item_unit_amount(item) * item.quantity,
             starts_at=item.starts_at,
             ends_at=item.ends_at,
             trial_end=item.trial_end,
@@ -1075,7 +1325,7 @@ def reconciliation_lines(subscription: Any, *, start: datetime, end: datetime) -
     lines = []
     for item_id, difference, since, until in reconcile(windows, charged, start=start, end=end, basis_end=basis_end):
         item = items[item_id]
-        name = item.price.product.name
+        name = item_name(item, item.price)
         if difference > 0:
             kind, description = "proration", _proportional(name, since, until)
         else:
@@ -1219,6 +1469,9 @@ def renew_due(*, now: datetime | None = None) -> Any:
             replaces=current[0] if current else None,
         ).save()
         subscription.scheduled_price = None
+        _roll_allowance(subscription, at=start, price=scheduled, apply_schedule=True)
+    else:
+        _roll_allowance(subscription, at=start, apply_schedule=True)
     for item in subscription.items.filter(status=SubscriptionItem.Status.ACTIVE, ends_at__lte=start):
         item.status = SubscriptionItem.Status.ENDED
         item.save(update_fields={"status"})

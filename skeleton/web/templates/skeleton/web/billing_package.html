@@ -6,7 +6,7 @@
 <div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Cobrança" %}</p><h1>{% translate "Trocar de pacote" %}</h1>
 <p class="page-description">{% translate "Um pacote de preço maior ou igual vale na hora; um mais barato, no fim do período já pago. As apps seguem o pacote." %}</p></div></div>
 {% if free_until %}<div class="message info mb-5" role="status">{% include "skeleton/web/components/icon.html" with name="info" %}<div class="min-w-0">{% blocktranslate with date=free_until|moment:"date" %}Grátis até {{ date }}: a troca vale agora e não tem custo até lá.{% endblocktranslate %}</div></div>{% endif %}
-<form method="post" class="card">{% csrf_token %}
+<form method="post" class="card">{% csrf_token %}{% if back_hidden %}<input type="hidden" name="next" value="{{ back_hidden }}">{% endif %}
   {% include "skeleton/web/components/error-summary.html" with message=error extra_class="mb-4" %}
   <fieldset><legend class="mb-3 text-sm/6 font-semibold text-heading">{% translate "Pacote base" %}</legend>
   <div class="choice-cards">
@@ -19,7 +19,7 @@
   {% empty %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum pacote disponível.") icon="billing"|concept_icon %}{% endfor %}
   </div></fieldset>
   <label class="mt-4 flex items-center gap-2 text-sm"><input type="checkbox" name="accept_terms" required> {% translate "Aceito os termos de uso" %}</label>
-  <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Trocar de pacote" %}</button><a class="btn btn-secondary" href="{% url 'billing-overview' organization_id %}">{% translate "Cancelar" %}</a></div>
+  <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Trocar de pacote" %}</button><a class="btn btn-secondary" href="{{ back_url }}">{% translate "Cancelar" %}</a></div>
 </form>
 </div>
 {% endblock %}
