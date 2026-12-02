@@ -609,6 +609,41 @@ def install_candidates(status, inventory):
     return [best[component][1] for component in sorted(best)]
 
 
+SUITE_STATES = ("installed", "partial", "available", "incompatible")
+MAX_SUITES_SHOWN = 64
+
+
+def suite_cards(status, names=None):
+    """The suites the agent evaluated (#1093), in a closed shape; anything else is dropped."""
+    cards = []
+    for raw in (status.get("suites") if isinstance(status, dict) else None) or ():
+        if not isinstance(raw, dict) or raw.get("state") not in SUITE_STATES:
+            continue
+        suite_id, version = _text(raw.get("suite_id"), 128), _text(raw.get("version"), 64)
+        source_id = _text(raw.get("source_id"), 128)
+        if not (suite_id and version and source_id):
+            continue
+        members = set_changes(raw.get("members"), names)
+        if raw["state"] != "incompatible" and not members:
+            continue
+        cards.append(
+            {
+                "suite_id": suite_id,
+                "version": version,
+                "source_id": source_id,
+                "name": _text(raw.get("name"), 200) or suite_id,
+                "description": _text(raw.get("description"), 2000) or "",
+                "state": raw["state"],
+                "members": members,
+                "extra": set_changes(raw.get("extra"), names),
+                "problems": [problem["text"] for problem in describe_problems(sanitize_details(raw.get("problems")))],
+            }
+        )
+        if len(cards) >= MAX_SUITES_SHOWN:
+            break
+    return cards
+
+
 def update_all_card(status, names=None):
     """ "Atualizar todas as apps" (#1092): the agent's consistent set, or why there is none."""
     raw = status.get("apps_update_all") if isinstance(status, dict) else None
@@ -652,6 +687,7 @@ def apps_overview(request):
             apps=rows,
             candidates=install_candidates(status, inventory),
             update_all=update_all_card(status, names),
+            suites=suite_cards(status, names),
             pending=open_previews(APPS),
             active=active_operations(),
         ),

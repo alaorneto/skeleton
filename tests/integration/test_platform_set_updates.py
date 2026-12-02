@@ -264,3 +264,78 @@ def test_the_preview_shows_the_download_progress(admin, monkeypatch):
     assert "Baixando" not in body and "Preparando a prévia" in body
     plan["progress"] = {"fetched": "x", "total": True}
     assert "Preparando a prévia" in client.get(reverse("platform:updates-preview", args=[PLAN_ID])).content.decode()
+
+
+def suite(state, members=(), *, extra=(), problems=(), suite_id="acme-core"):
+    return {
+        "suite_id": suite_id,
+        "version": "1.4.0",
+        "source_id": "acme",
+        "name": "Acme Core",
+        "description": "Apps base da Acme.",
+        "notes": "",
+        "state": state,
+        "members": list(members),
+        "extra": list(extra),
+        "problems": list(problems),
+    }
+
+
+def member(component_id, action, installed=None):
+    return {"component_id": component_id, "version": "1.4.0", "installed": installed, "action": action}
+
+
+def test_the_suites_section_installs_or_completes_a_suite(admin, monkeypatch, subtests):
+    client = support.login(admin, password=PASSWORD, csrf=False)
+    url = reverse("platform:updates-apps")
+    with subtests.test("available: every member, the dependencies and one button"):
+        available = suite(
+            "available",
+            [member("acme_a", "install"), member("acme_b", "install")],
+            extra=[change("acme_lib", "2.0.0", "install")],
+        )
+        set_agent(monkeypatch, status=status([], suites=[available]))
+        body = client.get(url).content.decode()
+        assert "Suítes" in body and "Acme Core 1.4.0" in body and "Apps base da Acme." in body
+        assert "Instalar a suíte completa" in body and 'name="kind" value="suite_install"' in body
+        assert 'name="suite_id" value="acme-core"' in body and "1.4.0 (instalar)" in body
+        assert "Vão junto, como dependências:" in body and "acme_lib" in body
+    with subtests.test("partial: complete it"):
+        partial = suite("partial", [member("acme_a", "keep", "1.4.0"), member("acme_b", "install")])
+        set_agent(monkeypatch, status=status([], suites=[partial]))
+        body = client.get(url).content.decode()
+        assert "Completar a suíte" in body and "1.4.0 (já instalada)" in body
+    with subtests.test("installed: no button"):
+        set_agent(monkeypatch, status=status([], suites=[suite("installed", [member("acme_a", "keep", "1.4.0")])]))
+        body = client.get(url).content.decode()
+        assert "Acme Core 1.4.0" in body and "Instalar a suíte completa" not in body and "Completar a suíte" not in body
+    with subtests.test("incompatible: the problems, no button"):
+        problems = [
+            {"code": "no_compatible_release", "component": "acme_a", "dependency": "skeleton", "required": "0.6.4"}
+        ]
+        set_agent(monkeypatch, status=status([], suites=[suite("incompatible", problems=problems)]))
+        body = client.get(url).content.decode()
+        assert "não pode ser instalada nesta versão do núcleo" in body and "Instalar a suíte completa" not in body
+    with subtests.test("malformed suites and v2 sources show no section"):
+        bad = [{"state": "available"}, {**suite("available", [member("acme_a", "install")]), "state": "weird"}, "x"]
+        set_agent(monkeypatch, status=status([], suites=bad))
+        assert 'id="apps-suites"' not in client.get(url).content.decode()
+        set_agent(monkeypatch, status={**status([]), "suites": "not a list"})
+        assert client.get(url).status_code == 200
+
+
+def test_installing_a_suite_posts_only_its_identity(admin, monkeypatch):
+    double = set_agent(monkeypatch, status=status([]))
+    client = support.login(admin, password=PASSWORD, csrf=False)
+    response = client.post(
+        reverse("platform:updates-set"),
+        {"kind": "suite_install", "suite_id": "acme-core", "version": "1.4.0", "source_id": "acme", "members": "x"},
+    )
+    assert response["Location"] == reverse("platform:updates-preview", args=[PLAN_ID])
+    assert sets(double) == [{"kind": "suite_install", "suite_id": "acme-core", "version": "1.4.0", "source_id": "acme"}]
+    double.refuse_set = AgentError("invalid_catalogue_selection", 400)
+    response = client.post(
+        reverse("platform:updates-set"),
+        {"kind": "suite_install", "suite_id": "forged", "version": "1.4.0", "source_id": "acme"},
+    )
+    assert response.status_code == 302 and response["Location"] == reverse("platform:updates-apps")

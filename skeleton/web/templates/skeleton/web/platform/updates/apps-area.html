@@ -14,6 +14,11 @@
   </tbody></table></div>
   {% include "skeleton/web/platform/updates/check-status.html" %}
 </section>
+{% if suites %}<section class="mt-8" aria-labelledby="apps-suites">
+  <h2 id="apps-suites" class="section-heading">{% translate "Suítes" %}</h2>
+  <p class="mb-3 text-sm/6 text-body">{% translate "Conjuntos de aplicativos que o publicador distribui juntos. Instalar a suíte prepara um plano só, com todos os aplicativos dela e as dependências." %}</p>
+  <div class="space-y-4">{% for suite in suites %}{% include "skeleton/web/platform/updates/suite-card.html" %}{% endfor %}</div>
+</section>{% endif %}
 <section class="mt-8" aria-labelledby="apps-install">
   <h2 id="apps-install" class="section-heading">{% translate "Disponíveis para instalar" %}</h2>
   <p class="mb-3 text-sm/6 text-body">{% translate "Aplicativos publicados nas fontes que esta instância ainda não tem. As dependências entram no mesmo plano. Instalar não libera o aplicativo para nenhuma organização: isso é feito depois, em Aplicativos instalados." %}</p>
