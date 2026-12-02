@@ -169,6 +169,61 @@ class CheckoutLink:
     url: str
 
 
+@dataclass(frozen=True, slots=True)
+class ConsumptionMeter:
+    """Members (``metric="members"``, in people) or storage (``"storage"``, in bytes) against the allowance (#1087).
+
+    ``included_base`` is the base package's (``None``: it sets none, so the packages do not limit
+    members or the instance default limits storage), ``included_addons`` what the add-ons add,
+    ``contracted`` the quantity contracted (#1085) and ``included_total`` their sum (``None`` with
+    ``included_base`` ``None``). ``used`` is now, ``peak`` the largest daily value of the period,
+    ``excess`` the peak above the allowance and ``excess_amount`` what it adds to the next invoice so
+    far (minor units). ``cap`` is the organization's cap on the excess (#1086, ``None``: none).
+    ``unit_amount`` is the price of one member (minor units) or MB (millionths) above the
+    allowance while it is billed (``None``: the use stops at the allowance);
+    ``contract_unit_amount`` the monthly price of one contracted member or GB (``None``: the base
+    package sells none). ``contracted_quantity`` is in members or GB and
+    ``scheduled_quantity`` the smaller one that takes effect at the period end (``None``: none).
+    """
+
+    metric: str
+    used: int
+    peak: int
+    included_base: int | None
+    included_addons: int
+    contracted: int
+    included_total: int | None
+    excess: int
+    excess_amount: int
+    cap: int | None
+    unit_amount: int | None
+    contract_unit_amount: int | None
+    contracted_quantity: int
+    scheduled_quantity: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class Consumption:
+    """What the organization consumes of its packages (#1087): the packages, members and storage.
+
+    ``billing`` is whether billing is on; without it there are no prices, peaks nor changes.
+    ``monthly_total`` is the fixed monthly amount (base package, add-ons and the quantities
+    contracted, minor units; ``None`` without billing). ``period_end`` is when the next invoice is
+    issued. ``revision`` is the subscription's, for ``set_overage_cap``; ``can_contract`` whether
+    the base package sells members or storage to contract.
+    """
+
+    billing: bool
+    currency: str | None
+    packages: OrganizationPackages
+    monthly_total: int | None
+    members: ConsumptionMeter
+    storage: ConsumptionMeter
+    period_end: datetime | None
+    revision: int | None
+    can_contract: bool
+
+
 def _require(actor: AbstractBaseUser, capability: str) -> None:
     from skeleton.access.capabilities import has_capability
 
@@ -396,6 +451,100 @@ def _preview(preview: Any) -> InvoicePreview:
     )
 
 
+def _consumption() -> Consumption:
+    """The organization of the context's consumption (#1087), reading only."""
+    from skeleton.billing import engine
+    from skeleton.billing.extras import period_use
+    from skeleton.billing.models import AllowanceMetric, Subscription
+
+    catalog = _Catalog()
+    current = catalog.current()
+    now = engine.clock()
+    subscription = engine.current_subscription() if catalog.billing else None
+    if subscription is not None and subscription.status == Subscription.Status.CANCELED:
+        subscription = None
+    members_use, storage_use = period_use(subscription, now=now)
+    base_price = None
+    items: dict[str, Any] = {}
+    if subscription is not None:
+        base_price = next(
+            (item.price for item in engine.live_items(subscription, now=now) if item.price.product.kind == "base_plan"),
+            None,
+        )
+        for metric in AllowanceMetric.values:
+            items[metric] = engine.allowance_item(subscription, metric, at=now)
+
+    def meter(metric: str, use: Any, base_value: Any, addon_values: list[Any], unit: int) -> ConsumptionMeter:
+        item = items.get(metric)
+        quantity = item.quantity if item is not None else 0
+        contracted = quantity * unit
+        addons = sum(value or 0 for value in addon_values)
+        total = None if base_value is None else base_value + addons + contracted
+        cap = None
+        if subscription is not None:
+            cap = subscription.members_overage_cap if metric == "members" else subscription.storage_overage_cap_bytes
+        return ConsumptionMeter(
+            metric=metric,
+            used=use.used,
+            peak=use.peak,
+            included_base=base_value,
+            included_addons=addons,
+            contracted=contracted,
+            included_total=total,
+            excess=use.excess,
+            excess_amount=use.amount,
+            cap=cap,
+            unit_amount=use.unit_amount,
+            contract_unit_amount=engine.allowance_unit_amount(base_price, metric) if base_price is not None else None,
+            contracted_quantity=quantity,
+            scheduled_quantity=item.scheduled_quantity if item is not None else None,
+        )
+
+    base = current.base
+    members = meter(
+        "members",
+        members_use,
+        base.included_members if base is not None else None,
+        [addon.included_members for addon in current.addons],
+        1,
+    )
+    storage = meter(
+        "storage",
+        storage_use,
+        base.included_storage_bytes if base is not None else None,
+        [addon.included_storage_bytes for addon in current.addons],
+        engine.GB,
+    )
+    monthly = None
+    if catalog.billing:
+        offers = [offer for offer in (base, *current.addons) if offer is not None]
+        monthly = sum(offer.unit_amount or 0 for offer in offers)
+        for item in items.values():
+            if item is not None:
+                monthly += engine.item_unit_amount(item) * item.quantity
+    return Consumption(
+        billing=catalog.billing,
+        currency=catalog.currency if catalog.billing else None,
+        packages=current,
+        monthly_total=monthly,
+        members=members,
+        storage=storage,
+        period_end=as_utc(subscription.current_period_end) if subscription is not None else None,
+        revision=subscription.revision if subscription is not None else None,
+        can_contract=bool(
+            base_price is not None
+            and (base_price.extra_member_amount is not None or base_price.extra_storage_mb_micros is not None)
+        ),
+    )
+
+
+def _require_billing() -> None:
+    from skeleton.billing import engine
+
+    if not engine.billing_enabled():
+        raise InvalidInput({"__all__": ["A cobrança não está ligada nesta instância."]})
+
+
 class BillingService(ServiceAPI):
     """The organization's billing: standing and quotas for apps, the account for its pages."""
 
@@ -612,6 +761,86 @@ class BillingService(ServiceAPI):
         except ValidationError as error:
             raise _invalid(error) from None
         return _Catalog().current()
+
+    @service_method(read_only=True, since="0.17.0")
+    def consumption(self, *, actor: AbstractBaseUser) -> Consumption:
+        """What the organization consumes of its packages: base package, add-ons, members and storage.
+
+        With billing off it reads only the packages' allowance and the use of now, without prices.
+        Autorização: capacidade ``billing.view``.
+        Erros: ``NotFound`` sem a capacidade.
+        Efeitos: nenhum.
+        """
+        _view(actor)
+        return _consumption()
+
+    @service_method(read_only=False, since="0.17.0")
+    def set_contracted_allowance(
+        self, *, actor: AbstractBaseUser, metric: str, quantity: int, expected_quantity: int
+    ) -> Consumption:
+        """Contract ``quantity`` members or GB above the allowance (``metric`` ``members`` or ``storage``).
+
+        More takes effect now (the next invoice charges the rest of the month and credits the part
+        not used); less, or 0, at the end of the period already paid; during the free period, now and
+        free. ``expected_quantity`` is the quantity the caller saw (the one in force, or the one
+        already scheduled): another one is a concurrent change. The same quantity again changes nothing.
+        Autorização: capacidade ``billing.manage``.
+        Erros: ``InvalidInput`` (``no_extra_price``, quantidade fora de 0 a 100.000, métrica
+        desconhecida, cobrança desligada, ``subscription_not_active``); ``Conflict("stale_revision")``
+        para ``expected_quantity`` diferente; ``Conflict("organization_restricted")``.
+        Efeitos: grava os itens da assinatura na transação do chamador, sem fatura avulsa.
+        """
+        from skeleton.billing import engine
+        from skeleton.billing.models import AllowanceMetric
+
+        _manage(actor)
+        _require_billing()
+        _require_unrestricted()
+        if metric not in AllowanceMetric.values:
+            raise InvalidInput({"metric": ["Escolha usuários ou espaço."]})
+        subscription = engine.current_subscription(lock=True)
+        if subscription is not None:
+            item = engine.allowance_item(subscription, metric, at=engine.clock())
+            seen = (
+                0
+                if item is None
+                else (item.scheduled_quantity if item.scheduled_quantity is not None else item.quantity)
+            )
+            if seen != expected_quantity:
+                raise Conflict("stale_revision")
+        try:
+            engine.set_allowance(metric, quantity, now=engine.clock())
+        except ValidationError as error:
+            raise _invalid(error) from None
+        return _consumption()
+
+    @service_method(read_only=False, since="0.17.0")
+    def set_overage_cap(
+        self, *, actor: AbstractBaseUser, members: int | None, storage_mb: int | None, expected_revision: int
+    ) -> Consumption:
+        """The most members and MB above the allowance the organization accepts to pay for (``None``: no cap).
+
+        It only stops what comes next (a cap below the use of now removes nothing) and never
+        loosens a limit or quota of the platform.
+        Autorização: capacidade ``billing.manage``.
+        Erros: ``InvalidInput`` (valor fora do intervalo, cobrança desligada, sem assinatura);
+        ``Conflict("stale_revision")`` para revisão da assinatura diferente;
+        ``Conflict("organization_restricted")``.
+        Efeitos: grava a assinatura na transação do chamador.
+        """
+        from skeleton.billing import engine
+        from skeleton.common.exceptions import ConcurrentUpdate
+
+        _manage(actor)
+        _require_billing()
+        _require_unrestricted()
+        try:
+            engine.set_overage_cap(members=members, storage_mb=storage_mb, expected_revision=expected_revision)
+        except ConcurrentUpdate:
+            raise Conflict("stale_revision") from None
+        except ValidationError as error:
+            raise _invalid(error) from None
+        return _consumption()
 
     @service_method(read_only=True, since="0.14.0")
     def next_invoice(self, *, actor: AbstractBaseUser) -> InvoicePreview | None:

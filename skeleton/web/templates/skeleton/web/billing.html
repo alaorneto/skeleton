@@ -48,7 +48,7 @@
 </section>
 
 <section aria-labelledby="usage-heading" class="mb-8">
-  <h2 id="usage-heading" class="section-heading">{% translate "Uso neste período" %}</h2>
+  <div class="flex flex-wrap items-baseline justify-between gap-2"><h2 id="usage-heading" class="section-heading">{% translate "Uso neste período" %}</h2><a class="text-sm font-medium" href="{% url 'billing-consumption' organization_id %}">{% translate "Ver consumo e ajustar usuários e espaço" %}</a></div>
   <ul class="grid gap-3 sm:grid-cols-2">
     <li class="card">
       <h3 class="text-base">{% translate "Usuários" %}</h3>

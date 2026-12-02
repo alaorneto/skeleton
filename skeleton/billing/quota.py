@@ -88,7 +88,6 @@ def read_usage() -> UsageReading:
     active members and the allowance of now."""
     from skeleton.files.models import Attachment
     from skeleton.system.limits import count_members
-    from skeleton.system.product_packages import included_storage_bytes, organization_packages
 
     from . import engine
 
@@ -107,8 +106,21 @@ def read_usage() -> UsageReading:
         bytes_used=sum(by_app.values()),
         members=count_members(organization_id),
         members_included=members_allowance(organization_id),
-        storage_included_bytes=included_storage_bytes(organization_packages(organization_id)),
+        storage_included_bytes=_storage_allowance(organization_id),
     )
+
+
+def _storage_allowance(organization_id: Any) -> int | None:
+    """The packages' storage allowance plus the GB contracted (#1085); ``None`` when the packages set none."""
+    from skeleton.system.product_packages import included_storage_bytes, organization_packages
+
+    from . import engine
+
+    allowance = included_storage_bytes(organization_packages(organization_id))
+    if allowance is None or not engine.billing_enabled():
+        return allowance
+    quantities = engine.contracted(engine.current_subscription(), at=engine.clock())
+    return allowance + quantities["storage"] * engine.GB
 
 
 def snapshot_usage(*, now: datetime | None = None) -> Any:
