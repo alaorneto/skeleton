@@ -15,7 +15,15 @@ from typing import Any
 from django import forms
 from django.utils.translation import gettext_lazy as _
 
-__all__ = ["form_layout", "natural_form_span", "natural_model_span", "pack_spans", "value_layout"]
+__all__ = [
+    "form_layout",
+    "natural_form_span",
+    "natural_model_span",
+    "overlong_texts",
+    "pack_spans",
+    "row_text_budget",
+    "value_layout",
+]
 
 FULL = 12
 
@@ -185,6 +193,54 @@ def form_layout(form: forms.BaseForm) -> list[dict[str, Any]]:
         fields = [{"bound": visible[name], "span": span} for (name, _), span in zip(group["names"], spans, strict=True)]
         result.append({"title": group["title"], "fields": fields, "show_when": group["show_when"]})
     return result
+
+
+def row_text_budget(span: int) -> tuple[int, int]:
+    """Characters that fit on one line in a field of ``span`` columns that shares its row (#1097).
+
+    ``(label, help)``: the label (with "(opcional)" when it applies) and the help or error text.
+    Measured on the narrowest form card of the interface (646 px: the setup, or an organization page
+    on a 1024 px screen with the side menu), about 7.3 px per label character and 6.2 px per help
+    character. Wider screens fit more; a text over the budget is cut with an ellipsis there.
+    """
+    return 7 * span, 9 * span - 4
+
+
+def overlong_texts(form: forms.BaseForm) -> list[str]:
+    """The labels and help texts that would not fit on one line in a field that shares its row.
+
+    A field narrower than the grid shares its row, so its label, help and error stay on one line
+    (``site.css``) to keep every column aligned, and what does not fit ends in an ellipsis. This
+    lists, as ``"name: label|help (length > budget)"``, every text over ``row_text_budget``, and any
+    help that is a list or has several lines, so a test can keep forms short enough: shorten the
+    text, or give the field a row of its own (width 12), where texts wrap as usual.
+    """
+    from django.forms.utils import pretty_name
+    from django.utils.html import strip_tags
+
+    from skeleton.web.templatetags.skeleton_format import _required
+
+    problems = []
+    for group in form_layout(form):
+        for item in group["fields"]:
+            span, bound = item["span"], item["bound"]
+            if span >= FULL:
+                continue
+            label_budget, help_budget = row_text_budget(span)
+            field = bound.field
+            label = str(field.label if field.label is not None else pretty_name(bound.name))
+            checkbox = isinstance(field.widget, forms.CheckboxInput)
+            if not checkbox and not _required(field):
+                label += " " + str(_("(opcional)"))
+            if len(label) > label_budget:
+                problems.append(f"{bound.name}: label {label!r} ({len(label)} > {label_budget})")
+            raw = str(field.help_text or "")
+            text = " ".join(strip_tags(raw).split())
+            if any(tag in raw for tag in ("<ul", "<ol", "<br", "<p")):
+                problems.append(f"{bound.name}: help has several lines")
+            elif len(text) > help_budget:
+                problems.append(f"{bound.name}: help {text!r} ({len(text)} > {help_budget})")
+    return problems
 
 
 EMPTY = "—"

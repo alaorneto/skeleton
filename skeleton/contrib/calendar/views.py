@@ -185,7 +185,7 @@ def home(request: HttpRequest, organization_id: UUID) -> HttpResponse:
 class EventForm(forms.Form):
     sections = (
         (gettext_lazy("Evento"), ("title", "location", "description")),
-        (gettext_lazy("Quando"), (("day", 3), ("start", 2), ("end", 2), ("all_day", 5), "repeat", "count")),
+        (gettext_lazy("Quando"), (("day", 3), ("start", 3), ("end", 3), ("all_day", 3), "repeat", "count")),
         (gettext_lazy("Visibilidade"), ("calendar", "is_private")),
     )
 

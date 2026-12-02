@@ -299,7 +299,7 @@ class AccountForm(forms.Form):
         label=gettext_lazy("Código"),
         max_length=32,
         widget=forms.TextInput(attrs={"placeholder": "5.9"}),
-        help_text=gettext_lazy("Ordena o plano: 5.9 fica depois de 5.8."),
+        help_text=gettext_lazy("Ordena o plano."),
     )
     name = forms.CharField(label=gettext_lazy("Nome"), max_length=150)
     kind = forms.ChoiceField(label=gettext_lazy("Tipo"), choices=KINDS, widget=KIND_CARDS)
@@ -719,7 +719,7 @@ class TitleForm(forms.Form):
     due_date = forms.DateField(
         label=gettext_lazy("Vencimento"),
         widget=_date_input(),
-        help_text=gettext_lazy("Com parcelas, o da primeira."),
+        help_text=gettext_lazy("Da primeira parcela."),
     )
     installments = forms.IntegerField(label=gettext_lazy("Parcelas"), min_value=1, max_value=120, initial=1)
 
@@ -1005,7 +1005,7 @@ def settlement_reverse(request: HttpRequest, organization_id: UUID, sysid: UUID,
 # --------------------------------------------------------------------------- recurrences
 
 
-DAYS_AHEAD_HELP = gettext_lazy("Quantos dias antes do vencimento o título é gerado.")
+DAYS_AHEAD_HELP = gettext_lazy("Antes do vencimento.")
 
 
 class RecurrenceForm(forms.Form):
@@ -1033,7 +1033,7 @@ class RecurrenceForm(forms.Form):
         min_value=1,
         max_value=52,
         initial=1,
-        help_text=gettext_lazy("2 com Mensal: um título a cada dois meses."),
+        help_text=gettext_lazy("Períodos entre títulos."),
     )
     day_of_month = show_when(
         forms.IntegerField(
@@ -1041,7 +1041,7 @@ class RecurrenceForm(forms.Form):
             min_value=1,
             max_value=31,
             required=False,
-            help_text=gettext_lazy("Só para Mensal; vazio usa o dia do início."),
+            help_text=gettext_lazy("Vazio: o dia do início."),
         ),
         "frequency",
         "monthly",

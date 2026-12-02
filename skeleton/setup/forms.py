@@ -247,10 +247,7 @@ class DatabaseForm(SetupSections, forms.Form):
         label=gettext_lazy("Servidor (host)"),
         max_length=255,
         required=False,
-        help_text=gettext_lazy(
-            "Nome ou IP do servidor PostgreSQL, como este processo o enxerga. No Docker Compose deste projeto:"
-            " postgres. Na mesma máquina, fora do Docker: 127.0.0.1."
-        ),
+        help_text=gettext_lazy("Como este processo o vê: postgres no Compose, 127.0.0.1 fora do Docker."),
     )
     db_port = forms.IntegerField(
         label=gettext_lazy("Porta"),
@@ -258,7 +255,7 @@ class DatabaseForm(SetupSections, forms.Form):
         max_value=65535,
         initial=5432,
         required=False,
-        help_text=gettext_lazy("O padrão do PostgreSQL é 5432."),
+        help_text=gettext_lazy("Padrão: 5432."),
     )
     db_name = forms.CharField(
         label=gettext_lazy("Nome do banco"),
@@ -269,14 +266,11 @@ class DatabaseForm(SetupSections, forms.Form):
         ),
     )
     db_user = forms.CharField(
-        label=gettext_lazy("Usuário (role de aplicação)"),
+        label=gettext_lazy("Usuário"),
         max_length=63,
         required=False,
         initial="skeleton_runtime",
-        help_text=gettext_lazy(
-            "A role que o sistema usa no dia a dia. O bootstrap cria skeleton_runtime. Não pode ser superusuário"
-            " nem dona do schema."
-        ),
+        help_text=gettext_lazy("O bootstrap cria skeleton_runtime."),
     )
     db_password = forms.CharField(
         label=gettext_lazy("Senha dessa role"),
@@ -284,7 +278,7 @@ class DatabaseForm(SetupSections, forms.Form):
         required=False,
         strip=False,
         widget=SecretInput(purpose="service"),
-        help_text=gettext_lazy("A senha definida com \\password skeleton_runtime. Pode conter qualquer caractere."),
+        help_text=gettext_lazy("A definida com \\password skeleton_runtime."),
     )
     database_url = forms.CharField(
         label=gettext_lazy("URL completa (avançado)"),
@@ -345,11 +339,11 @@ class SchemaForm(SetupSections, forms.Form):
     )
 
     owner_user = forms.CharField(
-        label=gettext_lazy("Usuário dono do schema"),
+        label=gettext_lazy("Usuário"),
         max_length=63,
         required=False,
         initial="skeleton_owner",
-        help_text=gettext_lazy("A role que cria e altera as tabelas. O bootstrap cria skeleton_owner."),
+        help_text=gettext_lazy("O bootstrap cria skeleton_owner."),
     )
     owner_password = forms.CharField(
         label=gettext_lazy("Senha dessa role"),
@@ -357,7 +351,7 @@ class SchemaForm(SetupSections, forms.Form):
         required=False,
         strip=False,
         widget=SecretInput(purpose="service"),
-        help_text=gettext_lazy("Usada só agora, para criar as tabelas. Não é gravada em lugar nenhum."),
+        help_text=gettext_lazy("Usada só agora; nunca é gravada."),
     )
     owner_url = forms.CharField(
         label=gettext_lazy("URL completa (avançado)"),
@@ -457,10 +451,7 @@ class EmailForm(SetupSections, forms.Form):
         widget=forms.TextInput(
             attrs={"placeholder": "smtp.exemplo.com.br", "spellcheck": "false", "autocapitalize": "none"}
         ),
-        help_text=gettext_lazy(
-            "Endereço do servidor de envio, como smtp.gmail.com, smtp.office365.com ou"
-            " email-smtp.sa-east-1.amazonaws.com."
-        ),
+        help_text=gettext_lazy("Como smtp.gmail.com ou smtp.office365.com."),
     )
     smtp_port = forms.IntegerField(
         label=gettext_lazy("Porta"),
@@ -468,7 +459,7 @@ class EmailForm(SetupSections, forms.Form):
         max_value=65535,
         initial=587,
         required=False,
-        help_text=gettext_lazy("Normalmente 587 ou 465."),
+        help_text=gettext_lazy("Em geral, 587 ou 465."),
     )
     smtp_security = forms.ChoiceField(
         label=gettext_lazy("Segurança da conexão"),
@@ -492,10 +483,7 @@ class EmailForm(SetupSections, forms.Form):
         label=gettext_lazy("Usuário"),
         max_length=255,
         required=False,
-        help_text=gettext_lazy(
-            "Em geral o endereço de e-mail completo ou a chave de acesso do provedor. Em branco se o servidor não"
-            " pede autenticação."
-        ),
+        help_text=gettext_lazy("Em geral, o e-mail. Vazio se não há login."),
     )
     smtp_password = forms.CharField(
         label=gettext_lazy("Senha"),
@@ -503,21 +491,19 @@ class EmailForm(SetupSections, forms.Form):
         required=False,
         strip=False,
         widget=SecretInput(purpose="service"),
-        help_text=gettext_lazy(
-            "Em provedores com verificação em duas etapas (Gmail, Microsoft 365), use uma senha de aplicativo."
-        ),
+        help_text=gettext_lazy("Com duas etapas, uma senha de aplicativo."),
     )
     default_from_email = forms.EmailField(
         label=gettext_lazy("Remetente padrão"),
         required=False,
         widget=forms.EmailInput(attrs={"placeholder": "nao-responda@exemplo.com.br", "autocomplete": "off"}),
-        help_text=gettext_lazy("O remetente das mensagens do sistema. O servidor SMTP precisa aceitar enviar por ele."),
+        help_text=gettext_lazy("O SMTP precisa aceitar enviar por ele."),
     )
     test_recipient = forms.EmailField(
         label=gettext_lazy("Enviar o teste para"),
         required=False,
         widget=forms.EmailInput(attrs={"placeholder": "nome@empresa.com.br", "autocomplete": "email"}),
-        help_text=gettext_lazy("Uma mensagem de teste vai agora para este endereço. Use um que você possa conferir."),
+        help_text=gettext_lazy("Recebe agora uma mensagem de teste."),
     )
     email_url = forms.CharField(
         label=gettext_lazy("URL completa (avançado)"),
@@ -600,7 +586,7 @@ class StorageForm(SetupSections, forms.Form):
         (gettext_lazy("Cache (Redis)"), ("cache_location", ("cache_password", 6), ("cache_key_prefix", 6))),
         (gettext_lazy("Arquivos anexados"), ("files_backend",)),
         (gettext_lazy("Pasta neste servidor"), ("files_root",)),
-        (gettext_lazy("Armazenamento S3"), (("files_s3_bucket", 6), ("files_s3_region", 6), "files_s3_endpoint")),
+        (gettext_lazy("Armazenamento S3"), (("files_s3_bucket", 12), ("files_s3_region", 4), ("files_s3_endpoint", 8))),
     )
 
     cache_location = forms.CharField(
@@ -624,10 +610,7 @@ class StorageForm(SetupSections, forms.Form):
         max_length=50,
         required=False,
         widget=forms.TextInput(attrs={"spellcheck": "false", "autocapitalize": "none"}),
-        help_text=gettext_lazy(
-            "Um nome desta instância (a-z, 0-9, _ e -), para várias instâncias usarem o mesmo Redis sem misturar"
-            " chaves."
-        ),
+        help_text=gettext_lazy("Separa instâncias num mesmo Redis."),
     )
     files_backend = forms.ChoiceField(
         label=gettext_lazy("Onde guardar os anexos"),
@@ -660,7 +643,7 @@ class StorageForm(SetupSections, forms.Form):
         required=False,
         widget=forms.TextInput(attrs={"spellcheck": "false", "autocapitalize": "none"}),
         help_text=gettext_lazy(
-            "Vale com S3. Só o nome do bucket. As credenciais vêm do ambiente do processo (AWS_ACCESS_KEY_ID e"
+            "Só o nome do bucket. As credenciais vêm do ambiente do processo (AWS_ACCESS_KEY_ID e"
             " AWS_SECRET_ACCESS_KEY, ou o papel da máquina), e o S3 exige o extra opcional [s3] instalado."
         ),
     )
@@ -669,14 +652,14 @@ class StorageForm(SetupSections, forms.Form):
         max_length=100,
         required=False,
         widget=forms.TextInput(attrs={"placeholder": "sa-east-1", "spellcheck": "false", "autocapitalize": "none"}),
-        help_text=gettext_lazy("Na AWS, a região do bucket. Em serviços compatíveis, costuma ficar em branco."),
+        help_text=gettext_lazy("Vazio nos compatíveis."),
     )
     files_s3_endpoint = forms.CharField(
         label=gettext_lazy("Endpoint S3"),
         max_length=500,
         required=False,
         widget=forms.URLInput(attrs={"placeholder": "https://s3.exemplo.com.br", "spellcheck": "false"}),
-        help_text=gettext_lazy("Em branco para a AWS. Para MinIO, R2 ou Spaces, o endereço completo com https://."),
+        help_text=gettext_lazy("Vazio na AWS; MinIO, R2 ou Spaces: a URL https://."),
     )
 
     def __init__(self, *args, strict: bool | None = None, kept_password: str | None = None, **kwargs):
@@ -743,7 +726,7 @@ class StorageForm(SetupSections, forms.Form):
 
 class AdminForm(SetupSections, forms.Form):
     sections = (
-        (gettext_lazy("Administrador da plataforma"), (("email", 12), ("password1", 6), ("password2", 6))),
+        (gettext_lazy("Administrador da plataforma"), (("email", 12), ("password1", 12), ("password2", 12))),
         (gettext_lazy("Primeira organização"), (("organization_name", 7), ("organization_slug", 5))),
     )
 
@@ -770,9 +753,7 @@ class AdminForm(SetupSections, forms.Form):
         label=gettext_lazy("Nome da primeira organização"),
         max_length=200,
         widget=forms.TextInput(attrs={"placeholder": "Prefeitura de Exemplo", "autocomplete": "organization"}),
-        help_text=gettext_lazy(
-            "O nome da empresa, órgão ou equipe. Pode ser alterado depois nas configurações da organização."
-        ),
+        help_text=gettext_lazy("Empresa, órgão ou equipe; muda depois."),
     )
     organization_slug = forms.SlugField(
         label=gettext_lazy("Identificador da organização"),
@@ -780,10 +761,7 @@ class AdminForm(SetupSections, forms.Form):
         widget=forms.TextInput(
             attrs={"placeholder": "prefeitura-exemplo", "spellcheck": "false", "autocapitalize": "none"}
         ),
-        help_text=gettext_lazy(
-            "Vai no endereço da organização e nas integrações: de 1 a 63 letras minúsculas, números e hífen, sem"
-            " espaços nem acentos."
-        ),
+        help_text=gettext_lazy("No endereço: minúsculas, números e hífen."),
     )
 
     def __init__(self, *args, **kwargs):

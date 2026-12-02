@@ -232,7 +232,7 @@ class IdentityProviderCreateForm(_SamlOptions, _LdapOptions):
         label=gettext_lazy("Identificador (provider_id)"),
         regex=r"^[a-z0-9][a-z0-9_-]{0,63}$",
         max_length=64,
-        help_text=gettext_lazy("Minúsculas, dígitos, _ e -. Aparece na URL de login e não muda depois."),
+        help_text=gettext_lazy("Vai na URL de login e não muda depois."),
         widget=forms.TextInput(attrs={"autocapitalize": "none", "spellcheck": "false", "autocomplete": "off"}),
     )
     name = forms.CharField(label=gettext_lazy("Nome exibido"), max_length=200)

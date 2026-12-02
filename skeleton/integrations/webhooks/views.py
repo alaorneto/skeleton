@@ -78,7 +78,7 @@ class EndpointForm(forms.Form):
     url = forms.CharField(
         label=gettext_lazy("URL de entrega"),
         max_length=2000,
-        help_text=gettext_lazy("Endereço HTTPS que recebe os eventos. Destinos internos são recusados ao salvar."),
+        help_text=gettext_lazy("Endereço HTTPS que recebe os eventos; nunca interno."),
         widget=forms.URLInput(attrs={"placeholder": "https://sistema.empresa.com.br/webhooks", "autocomplete": "off"}),
     )
     principal = forms.ChoiceField(

@@ -148,9 +148,7 @@ class BillingAccountForm(forms.Form):
         label=gettext_lazy("CPF ou CNPJ"),
         max_length=32,
         required=False,
-        help_text=gettext_lazy(
-            "Com ou sem pontuação. Fora do Brasil, o número fiscal do país. Alguns meios de pagamento exigem."
-        ),
+        help_text=gettext_lazy("Fora do Brasil, o número fiscal do país."),
         widget=forms.TextInput(
             attrs={"autocomplete": "off", "placeholder": "00.000.000/0000-00", "spellcheck": "false"}
         ),

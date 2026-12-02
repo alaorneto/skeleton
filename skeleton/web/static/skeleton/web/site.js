@@ -236,6 +236,7 @@ for (const input of document.querySelectorAll("input[data-slug-check]")) {
     status.classList.toggle("text-fg-danger", refused.has(state));
     if (refused.has(state)) input.setAttribute("aria-invalid", "true");
     else if (!field || !field.querySelector(".errorlist")) input.removeAttribute("aria-invalid");
+    markCutIn(status); // Only called after the page has loaded, once markCutIn exists.
   };
   let timer = 0;
   let controller = null;
@@ -771,6 +772,37 @@ for (const area of document.querySelectorAll("textarea[maxlength]")) {
   update();
 }
 
+// Text cut to one line (#1097): in a field that shares its row with others, the label, help and
+// error stay on one line (site.css) and end in an ellipsis when they do not fit. The whole text goes
+// to the title, so it shows on hover; screen readers read the text itself, which the page keeps
+// whole. A ResizeObserver catches every change of width, including a section shown by show_when.
+const sharedRowField = ":where(.form-grid, .section-fields) > [class*='field-span-']:not(.field-span-12)";
+const cutParts = ".field-label, label, legend, dt, .read-only-label, .helptext, .help, .errorlist > li";
+const markCut = element => {
+  if (element.clientWidth && element.scrollWidth > element.clientWidth + 1) {
+    if (element.hasAttribute("title") && element.dataset.cut === undefined) return;
+    element.title = element.textContent.replace(/\s+/g, " ").trim();
+    element.dataset.cut = "";
+  } else if (element.dataset.cut !== undefined) {
+    element.removeAttribute("title");
+    delete element.dataset.cut;
+  }
+};
+const markFieldCut = field => {
+  for (const part of field.querySelectorAll(cutParts)) markCut(part);
+};
+const cutObserver = "ResizeObserver" in window
+  ? new ResizeObserver(entries => { for (const entry of entries) markFieldCut(entry.target); })
+  : null;
+for (const field of document.querySelectorAll(sharedRowField)) {
+  if (cutObserver) cutObserver.observe(field);
+  else markFieldCut(field);
+}
+const markCutIn = element => {
+  const field = element && element.closest(sharedRowField);
+  if (field) markFieldCut(field);
+};
+
 // Validation when leaving a field (#944): the browser's own format checks (type, pattern, min/max,
 // length) shown under the field when the person leaves it, never while typing and never for an
 // empty field on the way past. Once shown, it is checked on every key and goes away when fixed.
@@ -799,6 +831,7 @@ const showClientError = input => {
   }
   list.firstChild.textContent = input.validationMessage;
   input.setAttribute("aria-invalid", "true");
+  markCutIn(list);
 };
 const clearClientError = input => {
   const list = clientList(input);
