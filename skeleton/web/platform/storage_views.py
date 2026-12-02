@@ -138,7 +138,7 @@ class StorageLocationForm(forms.Form):
             label=gettext_lazy("Prefixo das chaves"),
             max_length=100,
             required=False,
-            help_text=gettext_lazy("Só no tipo S3: minúsculas, dígitos, hífen e /. Vazio usa a raiz do bucket."),
+            help_text=gettext_lazy("Só no tipo S3. Vazio: a raiz do bucket."),
         ),
         "backend",
         "s3",

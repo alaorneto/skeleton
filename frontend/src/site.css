@@ -1508,6 +1508,53 @@
   .field-span-11 { grid-column: span 11 / span 11; }
   .field-span-12 { grid-column: span 12 / span 12; }
 
+  /* Campos que dividem a linha (#1097): rótulo, ajuda e erro em uma linha só, para que as partes de
+   * todas as colunas comecem na mesma altura. O texto deve ser curto para caber; o que ainda assim
+   * não cabe termina em reticências (o site.js põe o texto inteiro no title, e ele continua no DOM
+   * para leitores de tela). "(opcional)" nunca é cortado. Campos de largura 12 e telas até 600px
+   * quebram a linha normalmente. */
+  @media (min-width: 601px) {
+    :where(.form-grid, .section-fields) > :is(.form-field, .field)[class*="field-span-"]:not(.field-span-12) {
+      /* Com "(opcional)", o rótulo é uma linha flexível em que só o nome encolhe. */
+      &:not(.form-field-check) > label:has(> .optional) {
+        @apply flex min-w-0 items-baseline gap-1 whitespace-nowrap;
+      }
+      &:not(.form-field-check) > label:not(:has(> .optional)) {
+        @apply max-w-full truncate;
+      }
+      &.form-field-check > label,
+      & > .change-control > label {
+        @apply min-w-0 flex-1 truncate;
+      }
+      & .field-label {
+        @apply min-w-0 truncate;
+      }
+      & .optional {
+        @apply shrink-0;
+      }
+      & > fieldset > legend,
+      & > dt,
+      & > .read-only-label,
+      & :is(.helptext, .help) {
+        @apply max-w-full truncate;
+      }
+      & .errorlist > li {
+        @apply block truncate;
+        &::before {
+          @apply me-1.5 inline-block align-[-0.1875rem];
+        }
+      }
+      /* Uma caixa de seleção que divide a linha fica na altura dos outros controles: abaixo da linha
+       * dos rótulos e centrada na altura de um campo de texto. */
+      &.form-field-check {
+        @apply content-start pt-6.5;
+      }
+      & > input[type="checkbox"] {
+        @apply my-3.25;
+      }
+    }
+  }
+
   /* Até 600px tudo vira uma coluna, sem rolagem horizontal da página. */
   @media (max-width: 600px) {
     .section-fields {

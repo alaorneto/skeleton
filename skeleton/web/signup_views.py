@@ -59,9 +59,7 @@ class SignupForm(forms.Form):
         widget=forms.TextInput(
             attrs={"placeholder": "empresa-exemplo", "spellcheck": "false", "autocapitalize": "none"}
         ),
-        help_text=gettext_lazy(
-            "Letras minúsculas, dígitos e hífen; aparece no endereço. O administrador pode trocá-lo depois."
-        ),
+        help_text=gettext_lazy("No endereço: minúsculas, números e hífen."),
     )
     bundle = forms.ChoiceField(label=gettext_lazy("Escolha o pacote base"), choices=())
     addons = forms.MultipleChoiceField(label=gettext_lazy("Escolha os add-ons que quiser"), choices=(), required=False)
@@ -70,7 +68,7 @@ class SignupForm(forms.Form):
         max_length=40,
         required=False,
         widget=forms.TextInput(attrs={"autocomplete": "off", "spellcheck": "false", "autocapitalize": "characters"}),
-        help_text=gettext_lazy("O desconto aparece no resumo ao atualizá-lo."),
+        help_text=gettext_lazy("O desconto aparece no resumo."),
     )
     accept_terms = forms.BooleanField(
         label=gettext_lazy("Aceito os termos de contratação dos pacotes escolhidos"),
@@ -101,7 +99,7 @@ class SignupForm(forms.Form):
             self.fields["bundle"].initial = default.code
         slug_check_attrs(self.fields["slug"], url=reverse("web:organization-signup-slug"))
         self.sections = (
-            (gettext("Organização"), (("name", 8), ("slug", 4))),
+            (gettext("Organização"), (("name", 7), ("slug", 5))),
             (gettext("Pacote base"), ("bundle",)),
             (gettext("Add-ons"), ("addons",)),
             (gettext("Voucher"), (("voucher", 4),)),

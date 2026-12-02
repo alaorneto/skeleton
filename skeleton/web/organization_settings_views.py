@@ -226,7 +226,7 @@ class OrganizationSettingsForm(forms.Form):
         label=gettext_lazy("Nome de exibição"),
         max_length=200,
         required=False,
-        help_text=gettext_lazy("Aparece no menu e nos e-mails. Em branco, vale o nome da organização."),
+        help_text=gettext_lazy("Aparece no menu e nos e-mails. Vazio: o nome da organização."),
         widget=forms.TextInput(attrs={"autocomplete": "organization"}),
     )
     default_language = forms.ChoiceField(
@@ -244,9 +244,7 @@ class OrganizationSettingsForm(forms.Form):
         label=gettext_lazy("Cor da marca"),
         max_length=7,
         required=False,
-        help_text=gettext_lazy(
-            "Formato #RRGGBB, com contraste de pelo menos 4,5:1 com o branco. Em branco, vale a cor padrão."
-        ),
+        help_text=gettext_lazy("Contraste de 4,5:1 com o branco."),
         widget=forms.TextInput(attrs={"placeholder": "#1d4ed8", "autocomplete": "off"}),
     )
     business_hours = BusinessHoursField(

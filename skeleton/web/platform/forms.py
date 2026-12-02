@@ -38,7 +38,7 @@ class PlatformUserCreateForm(forms.Form):
 
     sections = (
         (gettext_lazy("Pessoa"), ("email", "first_name", "last_name")),
-        (gettext_lazy("Senha inicial"), ("password1", "password2")),
+        (gettext_lazy("Senha inicial"), (("password1", 12), ("password2", 12))),
     )
 
     email = forms.EmailField(
