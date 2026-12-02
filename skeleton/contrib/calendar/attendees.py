@@ -169,34 +169,40 @@ def notify_attendees(event: Any, type_code: str, *, users: tuple[UUID, ...] | No
 
 
 def event_url(user: Any, row: Any) -> str | None:
-    """Where an event notification leads (#806): the day of the event, while the person reads it."""
-    from datetime import date, datetime
+    """Where an event notification leads: the event's page in the app that manages it (#1111).
 
+    The calendar is a library without pages: the link is the ``source_path`` of the managed event
+    (or of its managed calendar) while the person reads the event and the source app is effective
+    here; otherwise the notification has no link.
+    """
     from django.urls import NoReverseMatch, reverse
-    from django.utils import timezone
 
+    from skeleton.system.applications import application_state
+
+    from .models import valid_source_path
     from .policies import readable_events
 
-    payload = row.payload
     try:
-        event_id = UUID(str(payload.get("event")))
+        event_id = UUID(str(row.payload.get("event")))
     except (TypeError, ValueError):
         return None
-    if not readable_events(user).filter(pk=event_id).exists():
+    event = readable_events(user).select_related("calendar").filter(pk=event_id).first()
+    if event is None:
         return None
-    day = ""
+    source_app, source_path = event.source_app, event.source_path
+    if not (source_app and source_path):
+        source_app, source_path = event.calendar.source_app, event.calendar.source_path
+    if not (source_app and source_path) or not valid_source_path(source_app, source_path):
+        return None
     try:
-        if payload.get("start_date"):
-            day = date.fromisoformat(str(payload["start_date"])).isoformat()
-        elif payload.get("starts_at"):
-            day = timezone.localtime(datetime.fromisoformat(str(payload["starts_at"]))).date().isoformat()
-    except (TypeError, ValueError):
-        day = ""
+        if not application_state(source_app)["effective"]:
+            return None
+    except KeyError:  # The source app is not installed any more.
+        return None
     try:
-        home = reverse("skeleton_calendar:home", kwargs={"organization_id": row.organization_id})
+        return reverse("web:dashboard", kwargs={"organization_id": row.organization_id}) + source_path
     except NoReverseMatch:
         return None
-    return f"{home}?view=day&date={day}" if day else home
 
 
 def register_attendee_notifications() -> None:

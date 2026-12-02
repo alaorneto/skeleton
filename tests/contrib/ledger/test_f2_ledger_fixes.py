@@ -1,12 +1,10 @@
 """F2 (#889): block direct reversal of accrual/settlement entries, bound composed settlement keys,
-and use the title/recurrence's own book currency and accounts in detail views.
+and keep a title or recurrence in its own book's currency and accounts.
 """
 
 import datetime as dt
 
 import pytest
-from django.test import Client
-from django.urls import reverse
 
 from skeleton.contrib.ledger.models import Book, Entry
 from skeleton.contrib.ledger.service_api import LedgerService
@@ -128,7 +126,7 @@ def test_settle_title_accepts_180_char_idempotency_key_and_replays():
         assert len(Entry.objects.get(pk=first.entry_id).idempotency_key) <= 200
 
 
-def test_title_and_recurrence_detail_views_use_object_book_currency_and_accounts():
+def test_a_title_and_a_recurrence_stay_in_their_own_book_and_currency():
     org, admin = _setup_org("f2-multibook")
     service = LedgerService()
     with acting_as(admin, org) as actor:
@@ -170,43 +168,20 @@ def test_title_and_recurrence_detail_views_use_object_book_currency_and_accounts
             idempotency_key="f2-jpy-r1",
         )
 
-    client = Client()
-    client.force_login(admin)
-    title_url = reverse("skeleton_ledger:title", kwargs={"organization_id": org.pk, "sysid": title.sysid})
-    resp = client.get(title_url)
-    assert resp.status_code == 200
-    assert resp.context["book"].sysid == book_jpy.pk
-    assert resp.context["currency"] == "JPY"
-    # The initial amount is the integer in minor units (MoneyField, #959), shown with exponent 0
-    # ("1.500", not "15,00").
-    assert resp.context["form"].initial["amount"] == 1500
-    assert 'value="1.500"' in str(resp.context["form"]["amount"])
-    # Payment account choices come from the JPY book.
-    choices = dict(resp.context["form"].fields["payment_account"].choices)
-    assert str(jpy_cash) in choices
-
-    # Settling 1500 via POST parses in JPY (exponent 0 -> 1500, settling the full title).
-    csrf = client.cookies["csrftoken"].value
-    post = client.post(
-        title_url,
-        {
-            "csrfmiddlewaretoken": csrf,
-            "revision": str(title.revision),
-            "date": DAY.isoformat(),
-            "payment_account": str(jpy_cash),
-            "method": "transfer",
-            "amount": "1500",
-            "idempotency_key": "view-jpy-settle",
-        },
-    )
-    assert post.status_code == 302
+    # The amounts are integers in the JPY minor unit (exponent 0): 1500 means ¥1500, not ¥15.00.
     with acting_as(admin, org) as actor:
+        assert service.title(actor=actor, title_id=title.sysid).amount == 1500
+        assert [item.amount for item in service.recurrences(actor=actor, book_id=book_jpy.pk)] == [2500]
+        settled = service.settle_title(
+            actor=actor,
+            title_id=title.sysid,
+            amount=1500,
+            date=DAY,
+            payment_account_id=jpy_cash,
+            method="transfer",
+            expected_revision=title.revision,
+            idempotency_key="jpy-settle",
+        )
         assert service.title(actor=actor, title_id=title.sysid).status == "settled"
-
-    rec_url = reverse("skeleton_ledger:recurrence", kwargs={"organization_id": org.pk, "sysid": rule.sysid})
-    rec_resp = client.get(rec_url)
-    assert rec_resp.status_code == 200
-    assert rec_resp.context["book"].sysid == book_jpy.pk
-    assert rec_resp.context["currency"] == "JPY"
-    assert rec_resp.context["form"].initial["amount"] == 2500
-    assert 'value="2.500"' in str(rec_resp.context["form"]["amount"])
+        assert Entry.objects.get(pk=settled.entry_id).book_id == book_jpy.pk
+    assert rule.book_id == book_jpy.pk

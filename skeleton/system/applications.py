@@ -542,7 +542,8 @@ def configure_application(app_label, *, user, enabled, configuration, revision):
 def navigation_for_user(user, *, permissions=None):
     """Menu entries of usable apps whose table the user may act on, in a fixed number of queries.
 
-    The same gates as ``authorized_queryset`` (activation of the app and of the model's app,
+    A first-party library never has a menu entry (#1113): it provides tables, services and APIs
+    to the apps built on it, which are the ones that show screens. The same gates as ``authorized_queryset`` (activation of the app and of the model's app,
     exposed ``SecuredRecord``, table permission and token scope), evaluated in batch. A link
     grants nothing: every page revalidates on the server. ``permissions`` is the result of
     ``table_permissions(user)`` when the caller already read it in this request.
@@ -555,7 +556,7 @@ def navigation_for_user(user, *, permissions=None):
     entries = [
         (manifest, entry)
         for manifest in all_apps()
-        if states.get(manifest.app_label, {}).get("effective")
+        if not manifest.library and states.get(manifest.app_label, {}).get("effective")
         for entry in manifest.navigation
     ]
     if not entries:
@@ -593,25 +594,9 @@ def navigation_for_user(user, *, permissions=None):
                 # The concept whose icon the menu draws, or the app's own stroke icon (#842).
                 "concept": icon.concept,
                 "icon_svg": icon.markup,
-                # A library says which apps it serves (#1078): "Usada por Projetos".
-                "hint": _library_hint(manifest, states),
-                "library": manifest.library,
             }
         )
-    # Business apps first, then the libraries that serve them; each keeps its own order.
-    return sorted(result, key=lambda item: item["library"])
-
-
-def _library_hint(manifest, states):
-    """ "Usada por <apps>" for a first-party library, from the effective apps that depend on it; "" otherwise."""
-    if not manifest.library:
-        return ""
-    users = [
-        get_app(label).label
-        for label in dependent_app_labels(manifest.app_label)
-        if states.get(label, {}).get("effective")
-    ]
-    return gettext("Usada por %(apps)s") % {"apps": ", ".join(users)} if users else ""
+    return result
 
 
 def mark_current_entry(entries, path):

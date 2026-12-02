@@ -84,14 +84,17 @@ def test_a_private_default_book_of_someone_else_is_not_found(scenario):
         scenario.caller(lambda actor: LedgerService().create_default_book(actor=actor))()
 
 
-def test_the_page_is_404_without_read_permission(scenario, book):
+def test_the_settings_screen_is_only_for_who_manages_apps(scenario, book):
+    """The ledger is a library (#1112): its only page is the settings screen, behind ``apps.manage``."""
     from django.test import Client
 
+    address = reverse("skeleton_ledger:settings", kwargs={"organization_id": scenario.a.pk})
     client = Client()
-    client.force_login(scenario.denied)
-    assert client.get(reverse("skeleton_ledger:home", kwargs={"organization_id": scenario.a.pk})).status_code == 404
-    client.force_login(scenario.member)
-    page = client.get(reverse("skeleton_ledger:home", kwargs={"organization_id": scenario.a.pk}))
+    for person in (scenario.denied, scenario.member):  # The member reads the book, but does not manage apps.
+        client.force_login(person)
+        assert client.get(address).status_code == 403
+    client.force_login(scenario.admin_a)
+    page = client.get(address)
     assert page.status_code == 200 and "Livro principal" in page.content.decode()
 
 

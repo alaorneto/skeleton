@@ -1,4 +1,9 @@
-"""Subscription feed (#76): ``/me/apps/skeleton_calendar/feed/<token>.ics``.
+"""Subscription feeds (#76): ``/me/apps/skeleton_calendar/feed/<token>.ics``.
+
+The only routes of the calendar outside the organization settings (#1111): data endpoints for
+calendar clients (``text/calendar``), never pages. The links are issued by
+``CalendarService.issue_personal_feed`` and ``issue_calendar_link``, on the screens of the app
+built on the calendar.
 
 Calendar clients send no headers, so the feed token travels in the path; proxies must redact it
 from their logs (docs/deployment.md). The token is a feed API token with the ``calendar.feed``
@@ -9,7 +14,7 @@ busy blocks.
 
 The link of one calendar (#669), ``/me/apps/skeleton_calendar/calendar-feed/<token>.ics``, carries a
 feed token of the ``calendar.link`` scope bound to that calendar (``FeedTokenService.issue_for_record``,
-from the calendar's link page). Each request opens only the calendar's organization, rereads
+through ``CalendarService.issue_calendar_link``). Each request opens only the calendar's organization, rereads
 whether the person still reads the calendar and exports it with the same masking; an unreadable
 calendar answers 404 like an unknown token, and reading it again brings the link back.
 """
@@ -19,14 +24,12 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
-from django.contrib import messages
 from django.http import Http404, HttpRequest, HttpResponse
-from django.shortcuts import render
 from django.utils import timezone
 from django.utils.translation import gettext
-from django.views.decorators.http import require_http_methods, require_safe
+from django.views.decorators.http import require_safe
 
-from skeleton.service_api.tokens import FeedTokenService, authenticate_feed, authenticate_record_feed
+from skeleton.service_api.tokens import authenticate_feed, authenticate_record_feed
 from skeleton.tenancy.aggregate import aggregate_route, for_each_organization
 
 if TYPE_CHECKING:
@@ -116,48 +119,6 @@ def calendar_feed(request: HttpRequest, token: str) -> HttpResponse:
 
 
 calendar_feed.skeleton_token_route = True  # type: ignore[attr-defined]
-
-
-def issue_calendar_link(request: Any, calendar: Any) -> str:
-    """Issue the person's link to ``calendar`` (session, POST + CSRF) and return its address, shown once."""
-    from django.urls import reverse
-
-    issued = FeedTokenService().issue_for_record(
-        actor=request.user,
-        name=(gettext("Calendário: %(name)s") % {"name": calendar.name})[:150],
-        scope=LINK_SCOPE,
-        expires_at=timezone.now() + timedelta(days=365),
-        table_key=TABLE_KEY,
-        record_id=calendar.pk,
-    )
-    return request.build_absolute_uri(reverse("skeleton_calendar_me:calendar-feed", kwargs={"token": issued.text}))
-
-
-@aggregate_route
-@require_http_methods(["GET", "POST"])
-# Any: aggregate_route admits only an authenticated person, and the middleware sets request_id.
-def feed_token(request: Any) -> HttpResponse:
-    """Issue a feed token (session, POST + CSRF); its URL is shown once."""
-    from skeleton.service_api import Forbidden, InvalidInput
-    from skeleton.tenancy.aggregate import user_context
-
-    url = None
-    if request.method == "POST":
-        with user_context(request, source="http:calendar-feed-token"):
-            try:
-                issued = FeedTokenService().issue(
-                    actor=request.user,
-                    name="Feed da agenda",
-                    scope=FEED_SCOPE,
-                    expires_at=timezone.now() + timedelta(days=365),
-                )
-            except (Forbidden, InvalidInput):
-                messages.error(request, gettext("Não foi possível criar o feed."))
-            else:
-                url = request.build_absolute_uri(f"/me/apps/{APP_LABEL}/feed/{issued.text}.ics")
-    response = render(request, "skeleton_calendar/feed_token.html", {"url": url}, status=201 if url else 200)
-    response["Cache-Control"] = "no-store"
-    return response
 
 
 def register_feed_scope() -> None:

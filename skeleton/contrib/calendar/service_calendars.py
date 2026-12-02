@@ -15,7 +15,6 @@ from skeleton.tenancy.context import current_context
 
 from .models import Calendar
 from .service_support import (
-    APP_LABEL,
     _readable_calendar,
     _require_source_app,
 )
@@ -88,9 +87,8 @@ class CalendarMethods:
         team: the groups in ``writer_group_ids`` get ``read`` and ``update``, those in
         ``reader_group_ids`` only ``read``, by record grants of the core; ``writer_user_ids`` and
         ``reader_user_ids`` (#670) do the same for people. With ``source_app`` (#670) the calendar
-        is **managed** by that app: the calendar pages show it with "abrir na origem"
-        (``source_path``, inside ``apps/<source_app>/``) and never rename it, change its access
-        or delete it.
+        is **managed** by that app (its page there is ``source_path``, inside
+        ``apps/<source_app>/``): only that app renames it, changes its access or deletes it.
         Autorização: ``create`` em skeleton_calendar.calendar e a capacidade ``access.manage``
         (a gestão de acesso do núcleo).
         Erros: Forbidden sem uma das duas; InvalidInput para nome, fuso, dono que não é membro ativo,
@@ -228,14 +226,22 @@ class CalendarMethods:
 
     @service_method(read_only=True, since="0.4.0")
     def calendar_links(self, *, actor: Any, calendar_id: UUID) -> CalendarLinks:
-        """Paths of the page of a calendar and of its subscription page, relative to the organization (#670).
+        """Deprecated (#1111): the calendar has no member pages any more; removed in a later version.
 
-        The subscription page (#669) issues the person's own link to that calendar; the paths
-        stay the same across versions of the calendar.
+        ``calendar_path`` is the page of a managed calendar in its source app (relative to the
+        organization), empty otherwise; ``subscription_path`` is always empty. Offer the download
+        with ``export_calendar`` and the subscription with ``issue_calendar_link`` on the app's
+        own screens.
         Autorização: leitura do calendário.
         Erros: NotFound para calendário inexistente, ilegível ou de outra organização.
-        Efeitos: nenhum.
+        Efeitos: nenhum (emite ``DeprecationWarning``).
         """
+        import warnings
+
+        warnings.warn(
+            "CalendarService.calendar_links is deprecated: use export_calendar and issue_calendar_link.",
+            DeprecationWarning,
+            stacklevel=3,
+        )
         calendar = _readable_calendar(actor, calendar_id)
-        base = f"apps/{APP_LABEL}/calendars/{calendar.pk}/"
-        return CalendarLinks(calendar_path=base, subscription_path=f"{base}link/")
+        return CalendarLinks(calendar_path=calendar.source_path, subscription_path="")

@@ -412,6 +412,12 @@ def _validate_runtime(m, label, prefix, bundled):
     if m["kind"] == BUNDLED_LIBRARY_KIND and (r["default_enabled"] or r["configuration_fields"]):
         # A library has no activation of its own, so nothing to switch on nor configure (#792).
         _fail("A first-party library has no activation nor configuration of its own.")
+    if m["kind"] == BUNDLED_LIBRARY_KIND and (
+        r["navigation"] or any(r.get(key) for key in ("portal_urls", "portal_api_urls", "model_ui"))
+    ):
+        # A library provides tables, services and APIs to the apps built on it; the apps show the
+        # screens (#1113). Its only screens are organization and platform settings.
+        _fail("A first-party library has no menu entries, portal routes nor member screens.")
     for key in ("urls", "api_urls", "user_urls", "portal_urls", "portal_api_urls"):
         if r.get(key) is not None and (not isinstance(r[key], str) or not _owned_module(r[key], prefix)):
             _fail("Runtime module must belong to the application.")

@@ -219,16 +219,25 @@ def test_the_platform_shows_libraries_read_only(setup):
     assert USER in choices and CALENDAR not in choices and LEDGER not in choices
 
 
-def test_the_menu_says_which_apps_a_library_serves(setup):
-    """The calendar comes after the business apps with "Usada por <app>" (#1078)."""
-    platform, org_a, _, _ = setup
+def test_a_library_is_never_in_the_menu_and_its_screens_are_settings(setup):
+    """No menu entry for a library (#1113): its only screens are in Settings → Apps, for apps.manage."""
+    platform, org_a, admin_b, org_b = setup
     as_platform(platform, lambda: applications.assign_app(USER, user=platform, organization_id=org_a.pk))
-    client = Client()
-    assert client.post(reverse("account_login"), {"login": platform.email, "password": PASSWORD}).status_code == 302
+    client = login(platform)
     html = client.get(reverse("web:dashboard", kwargs={"organization_id": org_a.pk})).content.decode()
     sidebar = html.split('id="org-sidebar"', 1)[1].split("</nav>", 1)[0]
-    calendar = app_registry.get_app(CALENDAR)
-    entry = calendar.navigation[0]
-    assert entry.label in sidebar
-    assert "Usada por Usa a agenda" in sidebar
-    assert "Usada por Usa a agenda" in html.split("<main", 1)[1]
+    calendar_settings = reverse("skeleton_calendar:settings", kwargs={"organization_id": org_a.pk})
+    ledger_settings = reverse("skeleton_ledger:settings", kwargs={"organization_id": org_a.pk})
+    assert calendar_settings not in sidebar and "Usada por" not in html
+    page = client.get(calendar_settings)
+    assert page.status_code == 200 and page.context["settings_area"]
+    apps_group = next(group for group in page.context["settings_navigation"] if group["id"] == "apps")
+    assert calendar_settings in {item["url"] for item in apps_group["items"]}
+    assert ledger_settings not in {item["url"] for item in apps_group["items"]}  # Nothing in A uses the ledger.
+    assert "Usada por: Usa a agenda." in page.content.decode()
+    # Where no app uses it, the library and its settings screen are closed (B).
+    other = login(admin_b)
+    assert other.get(reverse("skeleton_calendar:settings", kwargs={"organization_id": org_b.pk})).status_code in (
+        403,
+        404,
+    )

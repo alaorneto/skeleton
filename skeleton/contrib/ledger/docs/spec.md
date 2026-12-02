@@ -2,6 +2,8 @@
 
 O livro contábil (`skeleton_ledger`, `org.skeleton.ledger`) é uma app first-party do núcleo ([extensão](../../../../docs/extending.md#apps-first-party-do-núcleo-skeletoncontrib)). Trata-se de uma **biblioteca** (`kind: "bundled_library"`): ela é instalada junto com a app que depende dela ou via `SKELETON_BUNDLED_APPS=ledger`, não possui disponibilidade nem ativação próprias e fica efetiva em uma organização enquanto houver uma app ativa ali que a utilize.
 
+Como toda biblioteca, o livro **não entrega telas ao usuário** ([#1112](https://github.com/alaorneto/skeleton/issues/1112)): não aparece no menu e não tem páginas de membro. Ele provê as tabelas, o `LedgerService`, as regras de lançamento e os relatórios; lançamentos, títulos, recorrências e relatórios são desenhados pelas apps construídas sobre ele. Suas únicas telas são as de configuração da organização (em Configurações → Apps, para quem tem `apps.manage`).
+
 O livro contábil não se confunde com a cobrança da plataforma (`skeleton/billing`, usada para cobrar as organizações): ele nunca importa `skeleton.billing` e representa todos os valores monetários com `skeleton.common.money` (inteiros da menor unidade da moeda, nunca `float`).
 
 ## Contract
@@ -10,7 +12,7 @@ O livro contábil não se confunde com a cobrança da plataforma (`skeleton/bill
 `Book` (`SecuredRecord`) pertence a uma organização e contém `name` (até 150 caracteres), `currency` (código ISO 4217 da tabela de `skeleton.common.money`, imutável), `basis` (`cash` para caixa ou `accrual` para competência, imutável), `is_default` e `locked_until` (trava de período). Uma organização pode manter vários livros (por exemplo, pessoa física e pessoa jurídica separadas) e possui **um único** livro padrão vivo, garantido por restrição única parcial; duas criações simultâneas resultam em apenas um livro.
 
 - Ler um livro e todos os seus dados exige `read` em `Book`; gerir (contas, vínculos, lançamentos manuais e trava de período) exige `update` nele — concedido ao dono, ao administrador da organização ou via concessão de registro.
-- Sem `TablePermission` de leitura em `skeleton_ledger.book`, a app não existe para o membro (404). A ação administrativa `member-access` concede leitura ao papel `member`.
+- Sem `TablePermission` de leitura em `skeleton_ledger.book`, o livro não existe para o membro (`Forbidden` no serviço). A ação `member-access` da tela de configuração concede leitura ao papel `member`.
 - O gateway genérico da tabela (`/api/v1/o/<org>/tables/skeleton_ledger.book/records/`) permite editar apenas `name`; moeda, regime e trava mudam exclusivamente pelos serviços da app (`RecordOperations`). O livro padrão não pode ser excluído.
 - A métrica de estado de plano `skeleton_ledger.books` contabiliza os livros vivos da organização.
 
@@ -73,25 +75,19 @@ Todos os números são calculados diretamente das partidas de lançamentos selad
 - `aging`: saldo em aberto dos títulos emitidos até a data de referência, distribuído nas faixas a vencer, 1–30, 31–60, 61–90 e mais de 90 dias.
 - Todos os relatórios aceitam janelas de até cinco anos (com fim posterior ao início), exigem leitura do livro e executam número fixo de consultas independentemente do volume (contas do livro mais uma agregação; duas agregações no razão e no fluxo de caixa).
 
-### Telas (#549)
-As páginas são renderizadas no servidor, sem JavaScript, operando sobre o livro padrão da organização e organizadas em abas:
+### Telas de configuração (#549, #1112)
+O livro tem apenas duas telas, ambas de configuração da organização (`administration.screens`, `organization_admin_only`), renderizadas no servidor e sem JavaScript, sobre o livro padrão:
 
-- **Livros e trava de período**;
-- **Plano de contas** (contas, ativação e desativação, chaves e vínculos, centros de custo e aplicação do modelo inicial);
-- **Lançamentos** (listagem por período, detalhe com partidas, lançamento manual com até seis partidas e estorno);
-- **A receber e a pagar** (listagem filtrável por tipo, situação e vencimento, criação de título único ou parcelado, detalhe com baixas, baixa, estorno de baixa e cancelamento);
-- **Recorrências** (listagem, criação, edição, pausa e retomada);
-- **Relatórios** (balancete, razão por conta, demonstração de resultado, fluxo de caixa e títulos por atraso).
+- **Livro contábil** (`settings/`): livros da organização, criação do livro padrão (regime de caixa ou competência), trava de período e concessão de leitura aos membros, com a linha "Usado por <apps>".
+- **Plano de contas** (`settings/accounts/`): contas, ativação e desativação, vínculos das chaves, centros de custo e aplicação do modelo inicial.
 
-Regras transversais das telas:
+Regras transversais:
 
 - Toda leitura e escrita passa pelo `LedgerService`; nenhuma view consulta modelos diretamente.
-- Valores são digitados na unidade da moeda com vírgula para os centavos e ponto para o milhar (`1.234,56`; `1.234` é mil duzentos e trinta e quatro, e `1234.56` colado também vale) pelo campo monetário comum (`skeleton.web.form_widgets.MoneyField`, sempre em inteiros da menor unidade); o valor sugerido aparece no mesmo formato (`1.234,56`). Casas decimais excedentes geram erro de formulário, e os valores são renderizados com o filtro `money` (`{% load ledger_money %}`), que aplica `format_amount` no idioma da página.
-- Os formulários seguem o guia de formulários ([#959](https://github.com/alaorneto/skeleton/issues/959)): seções e linhas (título: tipo, descrição, contraparte e categoria; depois valor, parcelas, emissão e vencimento na mesma linha; baixa: data, valor e forma, conta de pagamento e, à parte, desconto, juros e tarifa; recorrência: título gerado, repetição e fim), tipos de conta, de título e frequências em cartões de escolha, contas e categorias em listas com busca. No lançamento manual, cada partida recebe a mensagem do que falta ("Informe o valor a débito ou a crédito." ou "Preencha só débito ou só crédito.") e, ao voltar com erro, a linha de totais mostra débitos e créditos digitados.
-- Na leitura, códigos aparecem pelo rótulo (tipo de conta e de lançamento, forma de baixa, frequência; o filtro `ledger_label`), e a situação do título usa o selo do vocabulário visual (`skeleton_ledger.title`, registrado em `ready()`).
-- Estornar lançamento, estornar baixa e cancelar título não voltam atrás: o botão leva à página de confirmação (`skeleton.web.confirm`), que mostra o alvo, a consequência e pede o motivo; o estorno de lançamento escolhe a data antes, num formulário `GET`. Ativar e desativar conta são reversíveis e continuam num clique (`data-reversible`).
-- Toda mutação envia a revisão lida pela página (CAS), exibindo conflitos como mensagem legível; formulários de criação incluem chave de idempotência para evitar duplicações em reenvios.
-- Datas ou filtros inválidos na URL respondem 400; registros ilegíveis ou de outra organização respondem 404. Controles de escrita só aparecem para quem pode gerir o livro, e o servidor sempre revalida.
+- Toda mutação envia a revisão lida pela página (CAS), exibindo conflitos como mensagem legível. Ativar e desativar conta são reversíveis e ficam num clique (`data-reversible`).
+- Datas inválidas respondem 400; quem não tem `apps.manage` recebe 403, e outra organização ou registro ilegível, 404. Controles de escrita só aparecem para quem pode gerir o livro, e o servidor sempre revalida.
+
+Lançamento manual, estorno, títulos, baixas, recorrências e relatórios ficam nas telas das apps que usam o livro, pelos métodos do `LedgerService`. O campo monetário comum (`skeleton.web.form_widgets.MoneyField`, inteiros da menor unidade, vírgula para os centavos e ponto para o milhar) e a confirmação de ações irreversíveis (`skeleton.web.confirm`) continuam à disposição dessas apps.
 
 ## Acceptance
 - Instalar uma app que depende de `org.skeleton.ledger` ou definir `SKELETON_BUNDLED_APPS=ledger` instala o livro; sem nenhum dos dois, nada do ledger é importado.
@@ -103,4 +99,4 @@ Regras transversais das telas:
 - Títulos, parcelas e baixas gerando os lançamentos esperados em caixa e em competência; CAS nas baixas; cancelamento permitido somente sem baixas ativas.
 - Recorrências geradas pelo job diário sem duplicação, respeitando término, limite, pausa e retomada.
 - Relatórios considerando apenas partidas seladas, com número fixo de consultas e janelas de até cinco anos.
-- Telas sem JavaScript operando via serviço, com formatação monetária no idioma, CAS, tratamento 400/404 e cenário de ponta a ponta com app consumidora.
+- O livro não aparece no menu e não tem páginas de membro; suas telas de configuração funcionam sem JavaScript, operam via serviço, usam CAS e só abrem para quem tem `apps.manage`.

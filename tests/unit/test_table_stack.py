@@ -15,7 +15,6 @@ SCROLL_ONLY = {
     "skeleton/web/templates/skeleton/web/components/audit-table.html": "auditoria: colunas comparadas linha a linha",
     "skeleton/web/templates/skeleton/web/platform/jobs.html": "jobs: nove colunas operacionais",
     "skeleton/web/templates/skeleton/web/platform/updates/plan-details.html": "plano de atualização: tabelas técnicas",
-    "skeleton/contrib/ledger/templates/skeleton_ledger/report.html": "relatórios contábeis: colunas de valores",
     # Columns inside {% if %}: the cells do not line up with the headings statically.
     "skeleton/contrib/ledger/templates/skeleton_ledger/accounts.html": "colunas condicionais",
     "skeleton/files/templates/skeleton/files/attachments_panel.html": "colunas condicionais",

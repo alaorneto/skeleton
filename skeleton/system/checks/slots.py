@@ -28,6 +28,7 @@ from collections.abc import Iterator
 
 from django.core.checks import Error, Warning, register
 
+from skeleton.system.app_registry import is_library
 from skeleton.system.dashboard_widgets import DASHBOARD_SLOT, WidgetContext
 from skeleton.system.slots import (
     AUDIENCES,
@@ -82,6 +83,13 @@ def slot_problems(slot: Slot, installed: set[str] | None = None) -> list[tuple[s
             (
                 f"owner_app {slot.owner_app!r} is not an installed app",
                 "Declare o encaixe no ready() da própria app instalada e use o app_label dela em owner_app.",
+            )
+        )
+    elif is_library(slot.owner_app):
+        problems.append(
+            (
+                f"owner_app {slot.owner_app!r} is a first-party library",
+                "Biblioteca não tem telas de membro (#1113): declare o encaixe na tela da app construída sobre ela.",
             )
         )
     if slot.kind not in SLOT_KINDS:
@@ -140,6 +148,13 @@ def contribution_problems(
             (
                 f"owner_app {contribution.owner_app!r} is not an installed app",
                 "Registre a contribuição no ready() da própria app instalada e use o app_label dela em owner_app.",
+            )
+        )
+    elif is_library(contribution.owner_app):
+        problems.append(
+            (
+                f"owner_app {contribution.owner_app!r} is a first-party library",
+                "Biblioteca não contribui com telas (#1113): a contribuição pertence à app construída sobre ela.",
             )
         )
     if slot.kind in SLOT_KINDS:

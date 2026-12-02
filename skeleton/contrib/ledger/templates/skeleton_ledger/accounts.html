@@ -1,7 +1,6 @@
-{% extends "skeleton/web/base.html" %}{% load i18n ledger_money skeleton_format %}{% block title %}{% translate "Plano de contas" %} · {% translate "Livro contábil" %} · {{ site_name }}{% endblock %}
+{% extends "skeleton/web/base.html" %}{% load i18n ledger_money skeleton_format %}{% block title %}{% translate "Plano de contas" %} · {% translate "Configurações" %} · {{ site_name }}{% endblock %}
 {% block content %}
-<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Livro contábil" %}</p><h1>{% translate "Plano de contas" %}</h1><p class="page-description">{% translate "Contas do livro padrão, as chaves que as apps usam e os centros de custo." %}</p></div></div>
-{% include "skeleton_ledger/_nav.html" with section="accounts" %}
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Configurações" %}</p><h1>{% translate "Plano de contas" %}</h1><p class="page-description">{% translate "Contas do livro padrão, as chaves que as apps usam e os centros de custo." %}</p></div></div>
 {% if book.writable and not accounts %}<form method="post" action="{% url 'skeleton_ledger:apply-chart' organization_id %}" class="mb-6">{% csrf_token %}<button type="submit" class="btn btn-primary">{% translate "Aplicar o plano de contas de serviços" %}</button></form>{% endif %}
 <div class="table-scroll mb-6"><table>
   <caption class="sr-only">{% translate "Contas" %}</caption>
