@@ -413,6 +413,43 @@ def _roll_allowance(subscription: Any, *, at: datetime, price: Any = None, apply
         ).save()
 
 
+MAX_MEMBERS_CAP = 1_000_000
+MAX_STORAGE_CAP_MB = 1_000_000_000
+
+
+def set_overage_cap(*, members: int | None, storage_mb: int | None, expected_revision: int) -> Any:
+    """The most members and MB above the allowance the organization accepts to pay for (#1086).
+
+    ``None`` is no cap. Stored in members and bytes on the subscription with its revision (CAS:
+    ``ConcurrentUpdate`` for a stale one). It only stops what comes next: a cap below the use of
+    now removes nothing. The platform's ``StorageQuota`` and fixed limits keep their say.
+    """
+    from skeleton.common.exceptions import ConcurrentUpdate
+
+    for field, value, ceiling in (
+        ("members", members, MAX_MEMBERS_CAP),
+        ("storage_mb", storage_mb, MAX_STORAGE_CAP_MB),
+    ):
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= ceiling:
+            raise _invalid(field, gettext("Informe um número inteiro de 0 a %(max)s.") % {"max": ceiling}, "invalid")
+    subscription = current_subscription(lock=True)
+    if subscription is None:
+        raise _invalid("subscription", gettext("Não há assinatura ativa."), "no_subscription")
+    if subscription.revision != expected_revision:
+        raise ConcurrentUpdate("The subscription changed.")
+    storage = None if storage_mb is None else storage_mb * 1_048_576
+    if (subscription.members_overage_cap, subscription.storage_overage_cap_bytes) == (members, storage):
+        return subscription
+    subscription.members_overage_cap = members
+    subscription.storage_overage_cap_bytes = storage
+    subscription.save(update_fields={"members_overage_cap", "storage_overage_cap_bytes", "updated_at"})
+    forget()
+    _subscription_changed(subscription)
+    return subscription
+
+
 def set_allowance(metric: str, quantity: int, *, now: datetime | None = None) -> Any:
     """Contract ``quantity`` members or GB above the packages' allowance (#1085); returns the subscription.
 

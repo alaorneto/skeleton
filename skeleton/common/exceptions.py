@@ -56,12 +56,18 @@ class QuotaLimitExceeded(ValidationError):
     seats; for another metric, which limit was reached.
     """
 
-    def __init__(self, metric, limit):
+    def __init__(self, metric, limit, *, capped=False):
         from django.utils.translation import gettext
 
         self.metric = metric
         self.limit = limit
-        if metric == "members":
+        self.capped = capped
+        if metric == "members" and capped:
+            message = gettext(
+                "A organização atingiu o teto de usuários adicionais que definiu (%(limit)s no total)."
+                " Quem administra a cobrança pode aumentá-lo em Configuração › Consumo."
+            ) % {"limit": limit}
+        elif metric == "members":
             message = gettext("Esta organização não tem vagas no momento. Fale com o administrador.")
         else:
             message = gettext("A organização atingiu o limite de %(metric)s (%(limit)s).") % {

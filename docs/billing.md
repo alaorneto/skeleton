@@ -205,6 +205,15 @@ Como funciona (`skeleton/billing/extras.py`):
 
 A medição é diária: um pico que começa e termina entre duas fotografias não é cobrado.
 
+#### Teto do excedente
+
+A organização pode limitar o excedente automático: `members_overage_cap` (usuários) e `storage_overage_cap_bytes` (o serviço recebe MB) na assinatura dizem quantos usuários e bytes acima da franquia total (pacotes mais o contratado) ela aceita pagar ([#1086](https://github.com/alaorneto/skeleton/issues/1086)). `NULL` é sem teto, o comportamento padrão.
+
+- **Membros:** com teto, a fonte `billing` contribui o teto (`LimitContribution(capped=True)`) em vez da contribuição ilimitada; a recusa (`quota_exceeded`) diz "A organização atingiu o teto de usuários adicionais que definiu".
+- **Armazenamento:** com teto, a política responde franquia + contratado + teto em vez de ilimitado; o envio recusado diz "A organização atingiu o teto de espaço adicional que definiu" (`skeleton.common.entitlements.storage_capped`).
+- **Limites:** o teto só vale enquanto o excedente é cobrado (preço adicional e assinatura pagando); fora disso a franquia já bloqueia. Ele nunca afrouxa a `StorageQuota` nem o limite fixo da plataforma, e um teto abaixo do uso atual não remove nada: só recusa o que vier depois.
+- **Escrita:** `engine.set_overage_cap(members=..., storage_mb=..., expected_revision=...)`, com CAS pela revisão da assinatura (`ConcurrentUpdate`); os mesmos valores não gravam nada.
+
 #### Quantidade contratada
 
 Além do excedente automático, a organização pode contratar uma **quantidade fixa** de usuários e de espaço, cobrada adiantada todo mês e somada à franquia ([#1085](https://github.com/alaorneto/skeleton/issues/1085)). Ela é guardada como um item da assinatura com `allowance_metric` (`members` ou `storage`), `quantity` (usuários ou GB) e o `price` do pacote base vigente; há no máximo um item vivo por métrica.

@@ -21,7 +21,9 @@ def _translate(error):
     if isinstance(error, services.UploadTooLarge):
         return BoundaryError("request_too_large", gettext("O arquivo excede o limite permitido."), 413)
     if isinstance(error, services.QuotaExceeded):
-        return BoundaryError("quota_exceeded", gettext("A cota de armazenamento da organização foi atingida."), 409)
+        from .quota import quota_message
+
+        return BoundaryError("quota_exceeded", quota_message(error), 409)
     if isinstance(error, services.UnsupportedFileType):
         return BoundaryError("unsupported_type", gettext("Tipo de arquivo não permitido."), 400)
     if isinstance(error, services.StorageChanged):

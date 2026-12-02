@@ -44,6 +44,9 @@ class Summary:
     # Members and bytes contracted above the packages' allowance (#1085).
     contracted_members: int = 0
     contracted_bytes: int = 0
+    # The organization's caps on the automatic excess (#1086); ``None``: no cap.
+    members_cap: int | None = None
+    storage_capped: bool = False
 
 
 def _summary(organization_id: UUID) -> Summary | None:
@@ -95,12 +98,25 @@ def _load(organization_id: UUID) -> Summary:
     contracted_bytes = quantities["storage"] * GB
     allowance = included_storage_bytes(packages)
     storage: int | None | object = NO_OPINION
+    storage_cap = subscription.storage_overage_cap_bytes if subscription is not None else None
+    members_cap = subscription.members_overage_cap if subscription is not None else None
     if extra_mb is not None and allowance is not None:
-        storage = None
+        # The excess is billed; the organization's cap, when it set one, stops it (#1086).
+        storage = None if storage_cap is None else allowance + contracted_bytes + storage_cap
     elif contracted_bytes and allowance is not None:
         storage = allowance + contracted_bytes
     extra_members = extra_member is not None and included_members(packages) is not None
-    return Summary(paid, entitled, access, storage, extra_members, quantities["members"], contracted_bytes)
+    return Summary(
+        paid,
+        entitled,
+        access,
+        storage,
+        extra_members,
+        quantities["members"],
+        contracted_bytes,
+        members_cap if extra_members else None,
+        extra_mb is not None and allowance is not None and storage_cap is not None,
+    )
 
 
 class BillingPolicy:
@@ -117,6 +133,10 @@ class BillingPolicy:
     def storage_quota(self, organization_id: UUID) -> int | None | object:
         summary = _summary(organization_id)
         return NO_OPINION if summary is None else summary.storage
+
+    def storage_capped(self, organization_id: UUID) -> bool:
+        summary = _summary(organization_id)
+        return summary is not None and summary.storage_capped
 
     def may_use_exempt_routes(self, organization_id: UUID, user: Any) -> bool:
         from skeleton.access.capabilities import BILLING_MANAGE, has_capability

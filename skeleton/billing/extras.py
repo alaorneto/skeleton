@@ -95,7 +95,11 @@ def member_limit_source(organization_id: UUID, metric: str) -> tuple[LimitContri
     if summary.contracted_members:
         found.append(LimitContribution(SOURCE, summary.contracted_members))
     if summary.extra_members:
-        found.append(LimitContribution(SOURCE, 0, unlimited=True))
+        if summary.members_cap is None:
+            found.append(LimitContribution(SOURCE, 0, unlimited=True))
+        else:
+            # The organization's own ceiling on the billed excess (#1086).
+            found.append(LimitContribution(SOURCE, summary.members_cap, capped=True))
     return tuple(found)
 
 

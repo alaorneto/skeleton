@@ -345,6 +345,10 @@ class Subscription(OrganizationRecord):
     # its reason: the next renewal then opens a transition period up to the new day.
     billing_anchor_day = models.PositiveSmallIntegerField(default=1)
     billing_anchor_reason = models.CharField(max_length=500, blank=True, default="")
+    # The most members and bytes above the allowance the organization accepts to pay for (#1086);
+    # ``None``: no cap (the excess is limited only by the platform).
+    members_overage_cap = models.PositiveIntegerField(null=True, blank=True)
+    storage_overage_cap_bytes = models.PositiveBigIntegerField(null=True, blank=True)
     # Base-plan price that replaces the current one at the period end (a downgrade).
     scheduled_price = models.ForeignKey(
         Price, on_delete=models.PROTECT, null=True, blank=True, related_name="scheduled_subscriptions"
