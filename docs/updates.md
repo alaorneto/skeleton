@@ -21,12 +21,12 @@ publicador ── workflow "Artefatos de release" ──► release do GitHub
 
 ## Plataforma e aplicativos
 
-A interface divide o ponto de entrada entre plataforma e aplicativos, mas o motor de execução é único: o agente prepara o plano, o operador confere o impacto e aprova, e a execução é acompanhada na mesma tela — tanto para o núcleo quanto para uma app. Um plano do núcleo também pode incorporar apps compatíveis ("Adicionar ao plano").
+A interface divide o ponto de entrada entre plataforma e aplicativos, mas o motor de execução é único: o agente prepara o plano, o operador confere o impacto e aprova, e a execução é acompanhada na mesma tela — tanto para o núcleo quanto para uma app. Um plano do núcleo também leva as apps compatíveis com ele: com um clique pelo catálogo ("Atualizar tudo para X") ou, num pacote enviado, por "Adicionar ao plano".
 
 | Área | No menu | O que faz |
 |---|---|---|
-| **Atualizações da plataforma** (`/platform/updates/`) | "Atualizações", no topo, logo abaixo de "Configuração da instância" | Gerencia o núcleo e o agente de deployment: versão instalada, versão mais nova, seletor "Atualizar até a versão", lista de passos e "Preparar atualização para X", painel de nós do cluster e detalhes técnicos recolhidos (geração, digest, inventário confirmado no banco e versões publicadas). Abas: Visão geral, Histórico, Fontes e Enviar pacote. |
-| **Atualizações de aplicativos** (`/platform/updates/apps/`) | "Atualizações", no grupo Aplicativos | Lista atualizações disponíveis para apps instaladas, apps publicadas nas fontes ainda não instaladas ("Preparar instalação") e ações para apps instaladas — "Retirar o código" (preservando dados) e "Reinstalar código" (reativando dados preservados), sem exigir digitação de digest ou ID. Abas: Visão geral, Histórico e Enviar pacote. |
+| **Atualizações da plataforma** (`/platform/updates/`) | "Atualizações", no topo, logo abaixo de "Configuração da instância" | Gerencia o núcleo e o agente de deployment: versão instalada, versão mais nova, seletor "Atualizar até a versão", lista de passos com as apps que vão junto e "Atualizar tudo para X" / "Atualizar só o necessário" (ou "Preparar atualização para X", quando nenhuma app muda), painel de nós do cluster e detalhes técnicos recolhidos (geração, digest, inventário confirmado no banco e versões publicadas). Abas: Visão geral, Histórico, Fontes e Enviar pacote. |
+| **Atualizações de aplicativos** (`/platform/updates/apps/`) | "Atualizações", no grupo Aplicativos | Lista atualizações disponíveis para apps instaladas ("Atualizar todas as apps", num plano só), as suítes das fontes ("Instalar a suíte completa"), apps publicadas nas fontes ainda não instaladas ("Preparar instalação", com as dependências no mesmo plano) e ações para apps instaladas — "Retirar o código" (preservando dados) e "Reinstalar código" (reativando dados preservados), sem exigir digitação de digest ou ID. Abas: Visão geral, Histórico e Enviar pacote. |
 
 Ambas as áreas ficam visíveis para quem tem `updates.operate`, mesmo sem ser administrador completo. As abas não são numeradas por não formarem uma sequência fixa. A sequência existe dentro de cada plano, estruturada em quatro etapas:
 
@@ -58,6 +58,7 @@ O agente valida a assinatura do índice e de cada pacote contra as chaves que o 
 | alvo | Combinação de interpretador e plataforma: `implementation_name`, `python_version`, `platform_machine` e `sys_platform` (ex.: `cp314-manylinux_2_28_x86_64`). |
 | ambiente do publicador | Lock e wheels de um alvo, extraídos de um pacote de release e armazenados pelo agente. |
 | índice de releases | Catálogo assinado, publicado como o asset `skeleton-index.json` do release mais recente. |
+| suíte | Conjunto nomeado de apps, cada uma numa versão exata, que o publicador declara no índice assinado (formato 3) para serem instaladas juntas ([publicar uma suíte](extending.md#suítes-de-apps)). |
 | fonte | Origem consultada pelo agente para descobrir releases: `path`, `url` ou `github` (definida no arquivo do agente ou cadastrada pela tela). |
 | caminho de atualização | Sequência ordenada de versões entre a instalada e a mais recente alcançável. |
 | passo | Uma operação completa do agente: plano, confirmação, manutenção, backup, migrations e cutover. |
@@ -95,12 +96,12 @@ $AGENT --config "$CONFIG" operation "$OPERATION_UUID"
 1. Na aba "Fontes", cadastre o repositório (`dono/nome`) e escolha um dos publicadores aprovados ([publicadores confiáveis](#publicadores-confiáveis)). Quando ainda não há fonte GitHub cadastrada, o formulário sugere o repositório oficial (`alaorneto/skeleton`).
 2. Clique em "Verificar agora" para consultar as fontes. "Atualizações da plataforma" exibe a última verificação, a versão instalada do núcleo, a mais nova e os passos intermediários. "Atualizações de aplicativos" mostra as informações equivalentes para cada app, além das apps publicadas ainda não instaladas.
 3. No núcleo, o seletor "Atualizar até a versão" permite escolher qualquer versão alcançável a partir da instalada — listando a versão mais recente de cada linha do caminho (lida dos índices verificados, sem acesso à rede) e marcando a mais nova por padrão. Por exemplo, a partir de `0.3.0`, com `0.3.1`, `0.4.0`, `0.4.2` e `0.5.0` publicadas, os alvos são `0.3.1`, `0.4.2` e `0.5.0`; selecionar `0.5.0` mostra os passos `0.4.2 → 0.5.0`. Sem seleção explícita, o alvo é a mais recente alcançável. Apps avançam sempre até a versão mais nova.
-4. Clique em "Preparar atualização para X" (disponível apenas no primeiro passo): o agente baixa o pacote e abre o plano. Confirme como no fluxo por arquivo — cada passo requer prévia e aprovação próprias, com autenticação recente e `updates.operate`; nada é aplicado automaticamente.
+4. No primeiro passo, clique em "Atualizar tudo para X" (o núcleo e a versão mais nova compatível de cada app, num plano só) ou em "Atualizar só o necessário" (o núcleo e só as apps sem as quais ele não funciona); quando nenhuma app muda, o botão é "Preparar atualização para X". A tela envia apenas a escolha: o agente recalcula o conjunto a partir dos índices verificados, baixa os pacotes enquanto prepara o plano (a prévia mostra "Baixando os pacotes (2 de 4)") e abre o plano. Confirme como no fluxo por arquivo — cada passo requer prévia e aprovação próprias, com autenticação recente e `updates.operate`; nada é aplicado automaticamente.
 5. Ao término de cada passo, a tela oferece o próximo rumo ao alvo escolhido. Ao atingir o alvo, nenhum novo passo do núcleo é sugerido e a seleção é limpa.
 
 A escolha de alvo permanece apenas na sessão do operador e não é tratada como dado confiável: a cada passo, a tela revalida que o alvo segue alcançável e que o passo solicitado é o primeiro até ele, enquanto o agente revalida assinatura, linha minor e ordem de versões. Caso um alvo deixe de ser alcançável (por índice expirado, versão removida ou falta de linha intermediária), o pedido é recusado com aviso — nunca substituído silenciosamente por outra versão.
 
-Pelo shell, use os comandos `check-updates`, `update-status` (sem rede), `sources` e `fetch-release <component_id> <versão> <source_id>`.
+Pelo shell, use os comandos `check-updates`, `update-status` (sem rede), `sources` e `fetch-release <component_id> <versão> <source_id>`. Para preparar de uma vez um plano escolhido no catálogo (#1091), `preview-set` recebe só a escolha e o agente calcula o conjunto, baixa os pacotes e prepara o plano: `preview-set core_step --version 0.17.0 --source-id oficial --scope all` (núcleo e todas as apps compatíveis; `--scope required`, só as obrigatórias), `preview-set app_install --component-id acme_a --version 1.4.0 --source-id acme` (a app e as dependências), `preview-set apps_update_all` e `preview-set suite_install --suite-id acme-core --version 1.4.0 --source-id acme`.
 
 ## Passo a passo e a regra de linhas
 
@@ -112,6 +113,9 @@ Assim, partindo de `0.5.2` com `0.5.3`, `0.6.0`, `0.6.4` e `0.7.1` publicadas, o
 |---|---|---|
 | `missing_intermediate_release` | Falta publicar um release de uma linha intermediária. | Solicite ao publicador o release da linha ausente; não force o salto. |
 | `incompatible_runtime` | Nenhuma versão mais nova é compatível com o Python ou com o núcleo desta instalação. | Atualize primeiro o runtime (ou o núcleo, no caso de apps). |
+| `apps_incompatible` | Há um núcleo mais novo alcançável, mas falta, nas fontes, uma versão compatível de alguma app instalada (ou de uma app de que ela depende). | Peça ao publicador da app citada uma versão compatível; o passo aparece sozinho quando ela for publicada. |
+
+**As apps instaladas acompanham cada passo (#1090).** Um passo do núcleo só é oferecido quando existe, nos índices já verificados, uma versão compatível de **cada** app instalada para aquela versão do núcleo, seguindo toda a cadeia: uma app que depende de outra também precisa de uma versão que aceite a nova versão da dependência, e uma dependência nova entra no conjunto como instalação. O agente escolhe, de cima para baixo, a maior versão da linha para a qual esse conjunto existe; as apps avançam com o conjunto escolhido, e o passo seguinte parte delas. Uma versão escolhida em "Atualizar até a versão" só aparece quando todos os passos até ela têm conjunto. Cada passo traz duas listas: as apps **obrigatórias** (o mínimo para o núcleo funcionar) e, quando houver, as atualizações **opcionais** compatíveis. O Django do núcleo alvo não está no índice; ele é conferido na prévia, contra o lock do pacote baixado. Apps do código do projeto (`project-local`) nunca são trocadas: se não aceitam o núcleo alvo, o passo fica bloqueado com `project_local_incompatible`.
 
 A chave `allow_version_jumps: true` no arquivo do agente desativa essa proteção. Trata-se de um recurso de **emergência**, não de rotina, pois aplica migrations de várias linhas de uma só vez sem passar pelos pontos de parada testados pelo publicador. Utilize-o somente com backup verificado, para uma única operação, e desligue-o logo em seguida.
 
@@ -210,7 +214,9 @@ O protocolo detalhado, o efeito de cada falha e os procedimentos de recuperaçã
 
 Apps continuam distribuídas como pacotes de componente. Cada app publica seu índice em seu próprio repositório: `package build` gera o `.skapp`, e `package index --previous` acumula o índice anterior. Anexe ao release do GitHub o pacote e o asset `skeleton-index.json`, usando `artifact` no formato `<tag>/<arquivo>` (`--artifact-base <tag>`). Declare `migrations.from_versions` seguindo a mesma política do núcleo — a própria linha e a anterior ([extensão](extending.md#publicar-apps-e-releases-assinados)).
 
-Após um passo do núcleo, qualquer app que se torne incompatível aparece na checagem de dependências da prévia, já com sugestão de versão quando disponível nas fontes.
+**Suítes (#1093).** Um publicador que distribui várias apps no mesmo índice pode declará-las como uma suíte ([extensão](extending.md#suítes-de-apps)). Em "Atualizações de aplicativos", a seção "Suítes" mostra cada suíte das fontes na versão mais nova que funciona com o núcleo instalado, com o que o plano faz com cada app (instalar, atualizar ou manter) e as dependências que vão junto. "Instalar a suíte completa" prepara um plano só com todas elas; numa suíte já em parte instalada, o botão é "Completar a suíte"; uma suíte sem conjunto compatível mostra o motivo e não tem botão. A tela envia só a identificação da suíte: o agente busca os membros no índice assinado já verificado. Depois de instalada, cada app da suíte segue o caminho normal ("Atualizar todas as apps" ou junto com o núcleo).
+
+Um passo do núcleo só é oferecido quando todas as apps instaladas têm versão compatível nas fontes ([passo a passo](#passo-a-passo-e-a-regra-de-linhas)); um pacote do núcleo enviado à mão que deixe uma app incompatível ainda é recusado na checagem de dependências da prévia, com sugestão de versão quando disponível nas fontes.
 
 Se uma app fornece temas da instância ([aparência](appearance.md#temas-trazidos-por-apps)), a prévia de desinstalação avisa quais temas sairão do catálogo e, caso um deles esteja ativo, informa que a instância retornará ao tema do núcleo (o aviso não altera o plano aprovado). Ao reinstalar a app, os temas retornam ao catálogo e, se nenhum outro tema tiver sido ativado nesse meio tempo, o tema dela volta a vigorar.
 
@@ -247,6 +253,10 @@ Antes de adotar o primeiro pacote de release, mova as dependências específicas
 |---|---|---|
 | `version_jump_forbidden` | O pacote está mais de uma linha minor à frente do núcleo instalado. | Siga o caminho indicado em "Atualizações da plataforma", um passo por vez. |
 | `agent_update_required` | O agente está em uma linha anterior à do núcleo de destino. | Atualize o agente primeiro. |
+| `set_unsatisfiable` | Não existe, nas fontes verificadas, um conjunto de versões das apps que funcione junto; os detalhes dizem qual app impede. | Peça ao publicador a versão que falta ou verifique as fontes de novo. |
+| `set_step_not_first` | O passo pedido não é mais o primeiro do caminho (fontes atualizadas, versão retirada ou outra já aplicada). | Recarregue "Atualizações da plataforma" e use o passo indicado. |
+| `set_unavailable` | Não há conjunto com as versões mais novas das apps para este passo. | Use "Atualizar só o necessário". |
+| `nothing_to_update` | O conjunto pedido não muda nenhuma app. | Nada a fazer. |
 | `agent_self_update_unavailable` | `agent_root` não está configurado. | Monte o volume `agent_code` no serviço `agent` (`SKELETON_AGENT_CODE`) e recrie-o com a imagem nova. |
 | `release_without_agent` | O pacote de release não inclui o wheel do agente. | Utilize um pacote completo ou atualize o agente manualmente. |
 | `agent_publisher_not_allowed` | O publicador do pacote difere do publicador do núcleo instalado e não consta em `agent_publishers`. | Verifique a procedência e adicione o ID em `agent_publishers` apenas se confiar nele. |
@@ -349,6 +359,8 @@ As respostas servem os bytes verificados com `ETag` (o SHA-256), `Content-Length
 - A espera automática pelo novo agente dura até 30 minutos; em um cluster, um nó cujo agente não informa `agent_version` em `GET /cluster` faz a espera aguardar até esse limite.
 - Alvos ausentes no pacote de release continuam dependendo do lock e do wheelhouse mantidos pelo operador.
 - Apps locais do projeto e apps first-party não possuem fonte de catálogo própria.
+- A conferência das apps em cada passo do núcleo usa as faixas de `skeleton` e `python` dos índices; a de `django` só acontece na prévia, contra o lock do pacote baixado.
+- A suíte não é atualizada como unidade: depois de instalada, suas apps seguem por "Atualizar todas as apps" ou com o núcleo.
 - GitHub Enterprise Server não é testado, embora as chaves `api_url` e `download_hosts` existam.
 - O aviso sem agente é meramente informativo e não dispara e-mails.
 - Índices expirados bloqueiam a fonte até que o publicador os renove.
@@ -369,5 +381,6 @@ Em um servidor de teste Linux com Docker Compose (`compose.yaml` e o servidor de
 10. No sandbox (`compose.sandbox.yaml`, [sandbox no Coolify](deployment.md#sandbox-no-coolify-369)) recriado do zero, confirme que a primeira partida instalou o release publicado mais recente, que "Atualizações da plataforma" exibe agente, core e fonte oficial, que agenda, livro contábil e app de exemplo estão instaladas e que a cobrança sobe sem `skeleton.E037`. Após publicar um novo release, escolha-o como alvo e conclua os passos.
 11. No sandbox, atualize o agente pela tela e confirme que o container reinicia automaticamente na nova versão e a preserva depois de reiniciar o container do agente; com `SKELETON_AGENT_USE_IMAGE=1`, confirme que o agente da imagem é usado; remova o virtualenv da versão no volume e confirme que, após 3 partidas, o container recorre ao agente da imagem registrando `agent.entry_fallback` no log.
 12. Em "Atualizações de aplicativos", instale uma app publicada, retire seu código e reinstale-a; confira em 390 px e em largura de desktop que nenhuma tela apresenta rolagem horizontal.
-13. Verifique nos logs do agente e do web que nenhum token, chave ou URL assinada de download foi registrado.
-14. Siga [instalar apps de outro publicador](#instalar-apps-de-outro-publicador) com um publicador de teste: cadastre-o, cadastre a fonte e instale uma app; tente enviar um pacote de núcleo assinado por ele e confirme `publisher_not_allowed_for_kind`; retire-o e confirme que a fonte fica indisponível com o motivo e que a app instalada continua no ar.
+13. Publique, num repositório de teste, um índice com a suíte de três apps (a; b, que depende de a; c, que depende de b) e instale-a com "Instalar a suíte completa": confira um único plano com as três. Publique um núcleo da linha seguinte sem versão nova de c e confirme o passo bloqueado citando c; publique c compatível e confirme que "Atualizar tudo para X" gera um plano com o núcleo e as três apps e conclui. Depois, publique versões novas de a e b e use "Atualizar todas as apps".
+14. Verifique nos logs do agente e do web que nenhum token, chave ou URL assinada de download foi registrado.
+15. Siga [instalar apps de outro publicador](#instalar-apps-de-outro-publicador) com um publicador de teste: cadastre-o, cadastre a fonte e instale uma app; tente enviar um pacote de núcleo assinado por ele e confirme `publisher_not_allowed_for_kind`; retire-o e confirme que a fonte fica indisponível com o motivo e que a app instalada continua no ar.

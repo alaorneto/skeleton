@@ -348,6 +348,13 @@ class DeploymentService:
         self.worker.start()
         return {"id": plan_id, "state": "preparing"}
 
+    def preview_set(self, body: JSON) -> JSON:
+        """A plan chosen from the catalogue (#1091): recorded now, fetched and built in a thread."""
+        plan_id = planning.request_set_preview(self, body)
+        self.worker = threading.Thread(target=self.prepare, args=(plan_id,), daemon=False, name=f"preview-{plan_id}")
+        self.worker.start()
+        return {"id": plan_id, "state": "preparing"}
+
     def prepare(self, plan_id: str) -> Plan | None:
         return planning.prepare(self, plan_id)
 

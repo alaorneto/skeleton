@@ -78,6 +78,16 @@ def configure_parser(parser):
     index.add_argument(
         "--previous", help="Previous signed index whose entries are kept (may be expired); its generation must grow."
     )
+    index.add_argument(
+        "--suite",
+        action="append",
+        default=[],
+        help="suite.json declaring a suite of this index's apps (#1088); repeatable. The index becomes v3.",
+    )
+    index.add_argument(
+        "--suite-version",
+        help="Version of every --suite; by default the version its members share in this call's artifacts.",
+    )
     validate_index = commands.add_parser("validate-index")
     validate_index.add_argument("path")
     validate_index.add_argument("--trust-store", required=True)
@@ -227,21 +237,81 @@ def _run_extract(options):
 
 
 def _previous_entries(path, store, *, publisher, generation):
-    """Entries of the previous index, verified (expiry aside) and older than the new generation."""
+    """Entries and suites of the previous index, verified (expiry aside) and older than the new generation."""
     path = Path(path)
     if path.stat().st_size > limits.MAX_METADATA_BYTES:
         _fail("Catalog size limit exceeded.")
     envelope = _json(path.read_bytes())
-    entries = envelope.get("catalog", {}).get("entries") if isinstance(envelope, dict) else None
-    if not isinstance(entries, list) or not isinstance(envelope.get("catalog"), dict):
+    catalog = envelope.get("catalog") if isinstance(envelope, dict) else None
+    entries = catalog.get("entries") if isinstance(catalog, dict) else None
+    if not isinstance(entries, list):
         _fail("Previous index is not a release catalog.")
-    channels = {entry.get("channel") for entry in entries if isinstance(entry, dict)}
-    body = validate_catalog(envelope, store, allow_expired=True, channels=tuple(channels))
+    suites = catalog.get("suites", [])
+    channels = {item.get("channel") for item in [*entries, *(suites if isinstance(suites, list) else [])]}
+    body = validate_catalog(
+        envelope, store, allow_expired=True, channels=tuple(channel for channel in channels if channel)
+    )
     if body["publisher"] != publisher:
         _fail("Previous index belongs to another publisher.")
     if generation <= body["generation"]:
         _fail("Index generation must be greater than the previous index generation.")
-    return body["entries"]
+    return body["entries"], body["suites"]
+
+
+SUITE_FILE_FIELDS = ("suite_id", "name", "description", "members")
+
+
+def _suite_file(path):
+    """The publisher's suite.json: ``{suite_id, name, description, members: [app_id, ...]}`` (#1088)."""
+    path = Path(path)
+    if path.stat().st_size > limits.MAX_METADATA_BYTES:
+        _fail("Suite file size limit exceeded.")
+    value = _object(_json(path.read_bytes()), SUITE_FILE_FIELDS, SUITE_FILE_FIELDS)
+    members = value["members"]
+    if (
+        not isinstance(members, list)
+        or not members
+        or len(members) != len(set(map(str, members)))
+        or not all(isinstance(member, str) for member in members)
+    ):
+        _fail("Suite members must be a non-empty list of distinct app ids.")
+    return value
+
+
+def _suite_entries(options, entries, fresh):
+    """The suites of --suite, pinned to their members' versions; validated with the catalogue.
+
+    ``fresh`` maps app_id -> version of the app artifacts of this call. Without --suite-version
+    the members must share one version among them; with it, a member may also be an entry the
+    previous index already has.
+    """
+    suites = []
+    available = {(entry["component_id"], entry["version"]) for entry in entries if entry["kind"] == "app"}
+    for path in options.get("suite") or ():
+        declared = _suite_file(path)
+        version = options.get("suite_version")
+        if not version:
+            versions = {fresh.get(member) for member in declared["members"]}
+            if None in versions:
+                _fail("Every suite member needs an artifact in this call, or pass --suite-version.")
+            if len(versions) != 1:
+                _fail("Suite members have different versions; pass --suite-version.")
+            version = versions.pop()
+        for member in declared["members"]:
+            if (member, version) not in available:
+                _fail(f"Suite member {member} {version} is neither an artifact nor in the previous index.")
+        suites.append(
+            {
+                "suite_id": declared["suite_id"],
+                "version": version,
+                "channel": options["channel"],
+                "name": declared["name"],
+                "description": declared["description"],
+                "notes": "",
+                "members": {member: version for member in declared["members"]},
+            }
+        )
+    return suites
 
 
 def _run_index(options):
@@ -249,9 +319,12 @@ def _run_index(options):
     previous = options.get("previous")
     if not options["artifacts"] and not previous:
         _fail("At least one artifact is required without --previous.")
-    entries = []
+    entries, suites = [], []
     if previous:
-        entries = _previous_entries(previous, store, publisher=options["publisher"], generation=options["generation"])
+        entries, suites = _previous_entries(
+            previous, store, publisher=options["publisher"], generation=options["generation"]
+        )
+    fresh = {}
     for artifact in options["artifacts"]:
         base = options["artifact_base"]
         reference = urljoin(base.rstrip("/") + "/", Path(artifact).name) if base else Path(artifact).name
@@ -263,6 +336,8 @@ def _run_index(options):
             entry = catalog_entry(
                 artifacts.validate_package(artifact, store), artifact=reference, channel=options["channel"]
             )
+        if entry["kind"] == "app":
+            fresh[entry["component_id"]] = entry["version"]
         identity = (entry["component_id"], entry["version"], entry["channel"])
         positions = [
             i for i, old in enumerate(entries) if (old["component_id"], old["version"], old["channel"]) == identity
@@ -271,6 +346,10 @@ def _run_index(options):
             entries[positions[0]] = entry  # The new artifact replaces the entry of the same identity.
         else:
             entries.append(entry)
+    for suite in _suite_entries(options, entries, fresh):
+        identity = (suite["suite_id"], suite["version"], suite["channel"])
+        suites = [old for old in suites if (old["suite_id"], old["version"], old["channel"]) != identity]
+        suites.append(suite)  # A new declaration replaces the suite of the same identity.
     path = build_catalog(
         entries,
         options["output"],
@@ -278,8 +357,9 @@ def _run_index(options):
         publisher=options["publisher"],
         generation=options["generation"],
         expires_at=options["expires_at"],
+        suites=suites,
     )
-    return {"index": str(path), "entries": len(entries), "generation": options["generation"]}
+    return {"index": str(path), "entries": len(entries), "suites": len(suites), "generation": options["generation"]}
 
 
 def _run_validate_index(options):

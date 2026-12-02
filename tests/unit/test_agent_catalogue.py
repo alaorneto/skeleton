@@ -256,6 +256,14 @@ def expiring(monkeypatch):
     return state
 
 
+NO_APP_SETS = {"suites": [], "apps_update_all": {"apps": [], "problems": []}}
+
+
+def step(version, source_id, apps=(), apps_all=()):
+    """A core step; without installed apps it brings no app (#1090)."""
+    return {"version": version, "source_id": source_id, "apps": list(apps), "apps_all": list(apps_all)}
+
+
 def core_path(installed="0.6.0", latest=None, steps=(), blocked=None):
     steps = list(steps)
     return {
@@ -278,26 +286,36 @@ def test_refresh_then_evaluate_and_check_updates_adds_paths(service, tmp_path, e
     assert set(refreshed) == {"checked_at", "sources"}
     assert refreshed["sources"] == [{"id": "official", "state": "available", "error_code": None}]
     result = service.check_updates()
-    assert set(result) == {"checked_at", "sources", "releases", "paths"}
+    assert set(result) == {"checked_at", "sources", "releases", "paths", "suites", "apps_update_all"}
     assert [(row["version"], row["state"]) for row in result["releases"]] == [
         ("0.6.3", "available"),
         ("0.7.2", "available"),
     ]
-    steps = [{"version": "0.6.3", "source_id": "official"}, {"version": "0.7.2", "source_id": "official"}]
+    steps = [step("0.6.3", "official"), step("0.7.2", "official")]
     assert result["paths"] == [core_path(latest="0.7.2", steps=steps)]
-    assert catalogue_module.evaluate(service) == {"releases": result["releases"], "paths": result["paths"]}
+    assert catalogue_module.evaluate(service) == {
+        "releases": result["releases"],
+        "paths": result["paths"],
+        **NO_APP_SETS,
+    }
     assert network.requests == []
 
 
 def test_update_status_never_reaches_the_network_and_follows_the_inventory(service, expiring, network):
-    assert service.update_status() == {"checked_at": None, "sources": [], "releases": [], "paths": [core_path()]}
+    assert service.update_status() == {
+        "checked_at": None,
+        "sources": [],
+        "releases": [],
+        "paths": [core_path()],
+        **NO_APP_SETS,
+    }
     network.responses[CATALOG_URL] = json.dumps({"signed": True, "body": body(core_entry("0.6.3"))}).encode()
     service.config["catalogue_sources"] = [{"id": "remote", "url": CATALOG_URL}]
     checked = service.check_updates()
     assert len(network.requests) == 1
     status = service.update_status()
     assert status["checked_at"] == checked["checked_at"] and status["sources"] == checked["sources"]
-    assert status["paths"][0]["steps"] == [{"version": "0.6.3", "source_id": "remote"}]
+    assert status["paths"][0]["steps"] == [step("0.6.3", "remote")]
     state = service.state()
     state["inventory"]["core"]["version"] = "0.6.3"
     catalogue_module.atomic_json(service.store.root / "active.json", state)
@@ -308,7 +326,7 @@ def test_update_status_never_reaches_the_network_and_follows_the_inventory(servi
 def test_update_status_without_deployment_is_empty(tmp_path, expiring):
     service = bare_service(tmp_path)
     (service.store.root / "active.json").unlink()
-    assert service.update_status() == {"checked_at": None, "sources": [], "releases": [], "paths": []}
+    assert service.update_status() == {"checked_at": None, "sources": [], "releases": [], "paths": [], **NO_APP_SETS}
 
 
 def test_core_entry_ignores_the_installed_django_but_app_entry_does_not(service, tmp_path, expiring):
@@ -339,7 +357,7 @@ def test_expired_cache_offers_nothing_and_keeps_other_sources(service, tmp_path,
     expiring.now_valid = False
     status = service.update_status()
     assert [row["source_id"] for row in status["releases"]] == ["other"]
-    assert status["paths"][0]["steps"] == [{"version": "0.6.5", "source_id": "other"}]
+    assert status["paths"][0]["steps"] == [step("0.6.5", "other")]
 
 
 def test_tampered_cache_is_verified_again(service, tmp_path, expiring):
@@ -360,7 +378,7 @@ def test_malformed_from_versions_is_listed_but_never_a_step(service, tmp_path, e
     service.config["catalogue_sources"] = [{"id": "local", "path": str(folder / "index.json")}]
     result = service.check_updates()
     assert [row["version"] for row in result["releases"]] == ["0.6.3", "0.6.2"]
-    assert result["paths"][0]["steps"] == [{"version": "0.6.2", "source_id": "local"}]
+    assert result["paths"][0]["steps"] == [step("0.6.2", "local")]
 
 
 def test_app_paths_cover_installed_managed_apps(tmp_path, expiring):
@@ -391,7 +409,7 @@ def test_same_version_from_two_sources_keeps_the_first(service, tmp_path, expiri
         {"id": "first", "path": str(first / "index.json")},
         {"id": "second", "path": str(second / "index.json")},
     ]
-    assert service.check_updates()["paths"][0]["steps"] == [{"version": "0.6.3", "source_id": "first"}]
+    assert service.check_updates()["paths"][0]["steps"] == [step("0.6.3", "first")]
 
 
 def test_scheduled_check_skips_without_touching_the_network(service, tmp_path, network):
@@ -415,10 +433,113 @@ def test_scheduled_check_refreshes_and_never_raises(service, expiring, network, 
     service.config["catalogue_sources"] = [{"id": "remote", "url": CATALOG_URL}]
     assert catalogue_module.scheduled_check(service) == "checked"
     assert service.update_status()["checked_at"] is not None
-    assert service.update_status()["paths"][0]["steps"] == [{"version": "0.6.3", "source_id": "remote"}]
+    assert service.update_status()["paths"][0]["steps"] == [step("0.6.3", "remote")]
 
     def broken(service):
         raise RuntimeError("boom")
 
     monkeypatch.setattr(catalogue_module, "refresh_sources", broken)
     assert catalogue_module.scheduled_check(service) == "failed"
+
+
+# --------------------------------------------------------------------------- apps of each step, suites, update all (#1090)
+
+
+def app_entry(app_id, version, skeleton, *, dependencies=None, from_versions=">=0.0.0"):
+    return entry(
+        component_id=app_id,
+        kind="app",
+        version=version,
+        compatibility={"skeleton": skeleton, "python": ">=3", "django": ">=5"},
+        migrations={"leaves": [], "from_versions": from_versions},
+        dependencies=dependencies or {},
+        conflicts={},
+        artifact=f"{app_id}-{version}.skapp",
+    )
+
+
+def suite(suite_id, version, members):
+    return {
+        "suite_id": suite_id,
+        "version": version,
+        "channel": "stable",
+        "name": suite_id.title(),
+        "description": "",
+        "notes": "",
+        "members": members,
+    }
+
+
+def test_evaluate_brings_the_apps_of_each_core_step_the_suites_and_update_all(tmp_path, expiring):
+    manifest = {
+        "app_id": "acme_a",
+        "version": "1.0.0",
+        "compatibility": {"skeleton": ">=0.6,<0.7", "python": ">=3", "django": ">=5"},
+        "dependencies": {},
+        "conflicts": {},
+    }
+    inventory = {"generation": 1, "core": {"version": "0.6.0"}, "apps": [{"manifest": manifest, "state": "installed"}]}
+    service = bare_service(tmp_path, inventory=inventory)
+    releases = body(
+        core_entry("0.7.0", from_versions=">=0.6.0"),
+        app_entry("acme_a", "1.0.5", ">=0.6,<0.7"),
+        app_entry("acme_a", "1.1.0", ">=0.7,<0.8"),
+        app_entry("acme_b", "1.0.0", ">=0.6,<0.7", dependencies={"acme_a": ">=1.0.5"}),
+        app_entry("acme_x", "1.0.0", ">=0.9"),
+    )
+    releases["suites"] = [
+        suite("acme-core", "1.0.0", {"acme_b": "1.0.0"}),
+        suite("acme-core", "0.9.0", {"acme_x": "1.0.0"}),
+        suite("acme-extra", "1.0.0", {"acme_x": "1.0.0"}),
+        suite("acme-mine", "1.0.0", {"acme_a": "1.0.0"}),
+    ]
+    folder = write_catalogue(tmp_path, "apps", {"signed": True, "body": releases})
+    service.config["catalogue_sources"] = [{"id": "apps", "path": str(folder / "index.json")}]
+    result = service.check_updates()
+
+    [core_step] = result["paths"][0]["steps"]
+    assert [(c["component_id"], c["version"], c["action"]) for c in core_step["apps"]] == [
+        ("acme_a", "1.1.0", "update")
+    ]
+    assert result["apps_update_all"] == {
+        "apps": [
+            {
+                "component_id": "acme_a",
+                "version": "1.0.5",
+                "action": "update",
+                "installed": "1.0.0",
+                "source_id": "apps",
+                "digest": "d" * 64,
+            }
+        ],
+        "problems": [],
+    }
+    suites = {card["suite_id"]: card for card in result["suites"]}
+    core_suite = suites["acme-core"]
+    assert (core_suite["version"], core_suite["state"], core_suite["source_id"]) == ("1.0.0", "available", "apps")
+    assert core_suite["members"] == [
+        {"component_id": "acme_b", "version": "1.0.0", "installed": None, "action": "install"}
+    ]
+    assert [(c["component_id"], c["action"]) for c in core_suite["extra"]] == [("acme_a", "update")]
+    assert suites["acme-extra"]["state"] == "incompatible"
+    assert [p["code"] for p in suites["acme-extra"]["problems"]] == ["no_compatible_release"]
+    assert suites["acme-mine"]["state"] == "installed"
+
+
+def test_a_core_step_without_compatible_apps_is_blocked(tmp_path, expiring):
+    manifest = {
+        "app_id": "acme_c",
+        "version": "1.0.0",
+        "compatibility": {"skeleton": ">=0.6,<0.7", "python": ">=3", "django": ">=5"},
+        "dependencies": {},
+        "conflicts": {},
+    }
+    inventory = {"generation": 1, "core": {"version": "0.6.0"}, "apps": [{"manifest": manifest, "state": "installed"}]}
+    service = bare_service(tmp_path, inventory=inventory)
+    folder = write_catalogue(
+        tmp_path, "c", {"signed": True, "body": body(core_entry("0.7.0", from_versions=">=0.6.0"))}
+    )
+    service.config["catalogue_sources"] = [{"id": "c", "path": str(folder / "index.json")}]
+    core = service.check_updates()["paths"][0]
+    assert (core["steps"], core["blocked"], core["targets"]) == ([], "apps_incompatible", [])
+    assert core["blocking"]["problems"][0]["component"] == "acme_c"

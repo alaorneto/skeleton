@@ -1,8 +1,17 @@
 """Structured dependency resolution, independent of built artifacts and of the platform."""
 
+import random
+
 import pytest
 
-from skeleton.system.dependencies import dependency_closure, dependents_of, resolve_dependencies
+from skeleton.system.dependencies import (
+    MESSAGES,
+    SetChoice,
+    dependency_closure,
+    dependents_of,
+    resolve_dependencies,
+    solve_component_set,
+)
 from skeleton.system.packages import (
     PackageError,
     _catalog,
@@ -262,3 +271,271 @@ def test_conflict_with_provided_first_party_is_reported():
     assert codes(resolution) == ["conflicting_release"]
     assert resolution.problems[0].found == "0.5.0"
     assert resolve_dependencies([consumer], **BILLING_TARGET).ok  # Not installed: no conflict.
+
+
+# solve_component_set (#1089): choosing one version per app for a target core.
+
+SET_CORE = "0.5.0"
+CURRENT = {"skeleton": ">=0.5.0,<0.6.0", "python": ">=3.12", "django": ">=6.0"}
+OUTDATED = {"skeleton": ">=0.4.0,<0.5.0", "python": ">=3.12", "django": ">=6.0"}
+
+
+def installed_app(version="1.0.0", compatibility=CURRENT, *, local=False, dependencies=None, conflicts=None):
+    return {
+        "version": version,
+        "dependencies": dependencies or {},
+        "conflicts": conflicts or {},
+        "compatibility": compatibility,
+        "local": local,
+    }
+
+
+def release(component, version, compatibility=CURRENT, *, from_versions=">=0", source="main", **fields):
+    entry = {
+        "component_id": component,
+        "kind": "app",
+        "version": version,
+        "compatibility": compatibility,
+        "dependencies": {},
+        "conflicts": {},
+        "migrations": {"leaves": [], "from_versions": from_versions},
+        "digest": f"{component}-{version}",
+        "source_id": source,
+    }
+    entry.update(fields)
+    return entry
+
+
+def solve(installed, candidates, **options):
+    return solve_component_set(
+        core=SET_CORE, python="3.14.0", django="6.1.3", installed=installed, candidates=candidates, **options
+    )
+
+
+def picked(resolution):
+    return {choice.component_id: (choice.action, choice.version) for choice in resolution.choices}
+
+
+def test_set_keeps_everything_compatible_in_minimal_and_takes_newest_reachable_in_newest():
+    installed = {"acme_a": installed_app("1.0.0"), "acme_b": installed_app("2.0.0")}
+    candidates = [
+        release("acme_a", "1.1.0", from_versions=">=1.0"),
+        release("acme_a", "1.2.0", from_versions=">=1.1"),  # Does not migrate from 1.0.
+        release("acme_a", "1.3.0", OUTDATED),
+    ]
+    minimal = solve(installed, candidates)
+    assert minimal.ok and minimal.changes == ()
+    assert picked(minimal) == {"acme_a": ("keep", "1.0.0"), "acme_b": ("keep", "2.0.0")}
+    newest = solve(installed, candidates, prefer="newest")
+    assert picked(newest) == {"acme_a": ("update", "1.1.0"), "acme_b": ("keep", "2.0.0")}
+    assert [choice.as_dict() for choice in newest.changes] == [
+        {
+            "component_id": "acme_a",
+            "version": "1.1.0",
+            "action": "update",
+            "installed": "1.0.0",
+            "source_id": "main",
+            "digest": "acme_a-1.1.0",
+        }
+    ]
+    assert newest.choices[1] == SetChoice("acme_b", "2.0.0", "keep", "2.0.0", None)
+    with pytest.raises(ValueError):
+        solve(installed, candidates, prefer="latest")
+
+
+def test_set_updates_an_incompatible_app_or_reports_no_compatible_release(subtests):
+    installed = {"acme_a": installed_app("1.0.0", OUTDATED), "acme_b": installed_app()}
+    with subtests.test("candidate"):
+        resolution = solve(installed, [release("acme_a", "2.0.0")])
+        assert picked(resolution) == {"acme_a": ("update", "2.0.0"), "acme_b": ("keep", "1.0.0")}
+    with subtests.test("no candidate"):
+        resolution = solve(installed, [release("acme_a", "2.0.0", OUTDATED)])
+        assert resolution.choices == ()
+        assert [problem.as_dict() for problem in resolution.problems] == [
+            {
+                "code": "no_compatible_release",
+                "component": "acme_a",
+                "dependency": "skeleton",
+                "required": SET_CORE,
+                "found": "1.0.0",
+            }
+        ]
+        assert resolution.problems[0].message == MESSAGES["no_compatible_release"].format(component="acme_a")
+
+
+def test_set_moves_a_dependent_along_with_its_dependency_or_names_the_pair(subtests):
+    installed = {
+        "acme_a": installed_app("1.0.0", OUTDATED),
+        "acme_b": installed_app("1.0.0", dependencies={"acme_a": ">=1,<2"}),
+    }
+    candidates = [release("acme_a", "2.0.0"), release("acme_a", "1.5.0", OUTDATED)]
+    with subtests.test("a dependent release accepts the new dependency"):
+        accepting = release("acme_b", "1.1.0", dependencies={"acme_a": ">=2"})
+        resolution = solve(installed, [*candidates, accepting])
+        assert picked(resolution) == {"acme_a": ("update", "2.0.0"), "acme_b": ("update", "1.1.0")}
+    with subtests.test("no dependent release accepts it"):
+        resolution = solve(installed, [*candidates, release("acme_b", "1.1.0", dependencies={"acme_a": "<2"})])
+        assert [problem.as_dict() for problem in resolution.problems] == [
+            {
+                "code": "incompatible_dependency_version",
+                "component": "acme_b",
+                "dependency": "acme_a",
+                "required": ">=1,<2",
+                "found": "2.0.0",
+                "path": ["acme_b", "acme_a"],
+            }
+        ]
+
+
+def test_set_installs_new_dependencies_and_checks_provided_ones_against_the_core(subtests):
+    installed = {"acme_b": installed_app("1.0.0", OUTDATED)}
+    libraries = [release("acme_c", "1.0.0"), release("acme_c", "1.1.0", OUTDATED)]
+    with subtests.test("new dependency"):
+        candidates = [release("acme_b", "2.0.0", dependencies={"acme_c": ">=1.0"}), *libraries]
+        resolution = solve(installed, candidates)
+        assert picked(resolution) == {"acme_b": ("update", "2.0.0"), "acme_c": ("install", "1.0.0")}
+        assert resolution.choices[1].installed is None and resolution.choices[1].source_id == "main"
+    with subtests.test("new dependency without a compatible release"):
+        candidates = [release("acme_b", "2.0.0", dependencies={"acme_c": ">=1.0"})]
+        problem = solve(installed, candidates).problems[0]
+        assert (problem.code, problem.component, problem.found, problem.path) == (
+            "no_compatible_release",
+            "acme_c",
+            None,
+            ("acme_b", "acme_c"),
+        )
+    for spec, ok in ((">=0.5.0,<0.6.0", True), (">=0.6.0", False)):
+        with subtests.test("provided", spec=spec):
+            candidates = [release("acme_b", "2.0.0", dependencies={CALENDAR: spec})]
+            resolution = solve(installed, candidates, provided=(CALENDAR,))
+            assert resolution.ok is ok
+            if ok:
+                assert picked(resolution) == {"acme_b": ("update", "2.0.0")}
+            else:
+                problem = resolution.problems[0]
+                assert (problem.code, problem.dependency, problem.found) == (
+                    "incompatible_dependency_version",
+                    CALENDAR,
+                    SET_CORE,
+                )
+
+
+def test_set_conflicts_exclude_the_combination_in_both_directions(subtests):
+    upgrade = release("acme_b", "2.0.0")
+    scenarios = {
+        "declared by the candidate": (
+            {"acme_b": installed_app()},
+            release("acme_a", "2.0.0", conflicts={"acme_b": "<2"}),
+        ),
+        "declared by the installed app": (
+            {"acme_b": installed_app(conflicts={"acme_a": ">=2"})},
+            release("acme_a", "2.0.0"),
+        ),
+    }
+    for name, (others, candidate) in scenarios.items():
+        installed = {"acme_a": installed_app("1.0.0", OUTDATED), **others}
+        with subtests.test(name):
+            assert picked(solve(installed, [candidate, upgrade])) == {
+                "acme_a": ("update", "2.0.0"),
+                "acme_b": ("update", "2.0.0"),
+            }
+            problem = solve(installed, [candidate]).problems[0]
+            assert problem.code == "conflicting_release"
+            assert {problem.component, problem.dependency} == {"acme_a", "acme_b"}
+
+
+def test_set_skips_releases_that_do_not_migrate_from_the_installed_version(subtests):
+    installed = {"acme_a": installed_app("1.0.0", OUTDATED)}
+    for from_versions, expected in (
+        (">=1.5", None),
+        (">=1.0,<2", ("update", "2.0.0")),
+        ("not a range", None),
+    ):
+        with subtests.test(from_versions=from_versions):
+            resolution = solve(installed, [release("acme_a", "2.0.0", from_versions=from_versions)])
+            if expected is None:
+                assert [problem.code for problem in resolution.problems] == ["no_compatible_release"]
+            else:
+                assert picked(resolution) == {"acme_a": expected}
+
+
+def test_set_only_keeps_project_local_apps():
+    candidates = [release("acme_local", "2.0.0")]
+    kept = solve({"acme_local": installed_app(local=True)}, candidates, prefer="newest")
+    assert picked(kept) == {"acme_local": ("keep", "1.0.0")}
+    blocked = solve({"acme_local": installed_app(local=True, compatibility=OUTDATED)}, candidates)
+    assert [(problem.code, problem.component, problem.found) for problem in blocked.problems] == [
+        ("project_local_incompatible", "acme_local", "1.0.0")
+    ]
+
+
+def test_set_required_pins_the_exact_version_and_never_downgrades(subtests):
+    installed = {"acme_a": installed_app("1.0.0")}
+    candidates = [
+        release("acme_a", "1.1.0"),
+        release("acme_a", "1.2.0"),
+        release("acme_c", "1.0.0"),
+        release("acme_c", "2.0.0"),
+    ]
+    cases = [
+        ({"acme_a": "1.1.0"}, {"acme_a": ("update", "1.1.0")}),
+        ({"acme_a": "0.9.0"}, {"acme_a": ("keep", "1.0.0")}),
+        ({"acme_c": "1.0.0"}, {"acme_a": ("keep", "1.0.0"), "acme_c": ("install", "1.0.0")}),
+        ({"acme_c": None}, {"acme_a": ("keep", "1.0.0"), "acme_c": ("install", "2.0.0")}),
+    ]
+    for required, expected in cases:
+        with subtests.test(required=required):
+            assert picked(solve(installed, candidates, required=required)) == expected
+    with subtests.test("pinned version is not published"):
+        problem = solve(installed, candidates, required={"acme_c": "3.0.0"}).problems[0]
+        assert (problem.code, problem.component, problem.found) == ("no_compatible_release", "acme_c", None)
+
+
+def test_set_never_chooses_v1_entries_or_other_kinds():
+    installed = {"acme_a": installed_app("1.0.0", OUTDATED)}
+    v1 = release("acme_a", "2.0.0")
+    del v1["dependencies"]
+    core = release("acme_a", "3.0.0", kind="core")
+    assert [problem.code for problem in solve(installed, [v1, core]).problems] == ["no_compatible_release"]
+
+
+def test_set_is_deterministic_and_the_first_source_of_a_version_wins():
+    installed = {
+        "acme_a": installed_app("1.0.0", OUTDATED),
+        "acme_b": installed_app("1.0.0", dependencies={"acme_a": ">=1,<3"}),
+    }
+    candidates = [
+        release("acme_a", version, dependencies={"acme_c": ">=1"}) for version in ("2.0.0", "2.1.0", "3.0.0")
+    ] + [release("acme_b", "1.1.0", dependencies={"acme_a": ">=2"}), release("acme_c", "1.0.0")]
+    candidates += [release("acme_c", "1.1.0", source=source) for source in ("first", "second")]
+    expected = solve(installed, candidates, prefer="newest")
+    assert picked(expected) == {
+        "acme_a": ("update", "3.0.0"),
+        "acme_b": ("update", "1.1.0"),
+        "acme_c": ("install", "1.1.0"),
+    }
+    assert expected.choices[2].source_id == "first"
+    shuffler = random.Random(1089)
+    for _ in range(20):
+        shuffled = list(candidates)
+        shuffler.shuffle(shuffled)
+        # Only the source of the duplicated acme_c 1.1.0 follows the input order.
+        first = [entry for entry in shuffled if entry["source_id"] != "main"][0]["source_id"]
+        resolution = solve(installed, shuffled, prefer="newest")
+        assert picked(resolution) == picked(expected)
+        assert resolution.choices[2].source_id == first
+
+
+def test_set_budget_exhausted_is_resolution_too_complex():
+    # Ten apps with five usable versions each and a last app that rejects every one of them:
+    # the search would visit 5**10 combinations before giving up.
+    installed = {f"acme_{index}": installed_app("1.0.0", OUTDATED) for index in range(10)}
+    installed["acme_z"] = installed_app("1.0.0", OUTDATED)
+    candidates = [release(f"acme_{index}", f"2.{minor}.0") for index in range(10) for minor in range(5)]
+    candidates.append(release("acme_z", "2.0.0", dependencies={"acme_0": ">=3"}))
+    resolution = solve(installed, candidates, budget=1_000)
+    assert resolution.choices == ()
+    assert [problem.as_dict() for problem in resolution.problems] == [
+        {"code": "resolution_too_complex", "component": "*"}
+    ]
+    assert solve({"acme_0": installed["acme_0"]}, candidates, budget=1).ok

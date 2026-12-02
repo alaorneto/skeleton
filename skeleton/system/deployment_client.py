@@ -222,6 +222,10 @@ class AgentClient:
             timeout=WEB_TIMEOUT,
         )
 
+    def preview_set(self, **body):
+        """A plan chosen from the catalogue (#1091): ``kind`` and identifiers only; the agent builds the set."""
+        return self._request("POST", "/plan-set", body, timeout=WEB_TIMEOUT)
+
     def submit(self, plan_id, plan_digest, generation, operation_id, actor_id, request_id, mode=None):
         body = {
             "plan_id": str(plan_id),

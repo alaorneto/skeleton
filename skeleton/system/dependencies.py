@@ -12,8 +12,9 @@ from dataclasses import dataclass, field
 from importlib.metadata import version as distribution_version
 from typing import Any
 
+from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.utils import canonicalize_name
-from packaging.version import Version
+from packaging.version import InvalidVersion, Version
 
 from skeleton.versioning import core_version, version_satisfies
 
@@ -29,6 +30,9 @@ MESSAGES = {
     "incompatible_dependency_version": "Missing or incompatible application dependency.",
     "dependency_cycle": "Cyclic component dependency.",
     "conflicting_release": "Conflicting application releases.",
+    "no_compatible_release": "No release of {component} is compatible with the target platform.",
+    "project_local_incompatible": "Project application {component} is incompatible with the target platform.",
+    "resolution_too_complex": "Too many combinations to resolve the application set.",
 }
 
 
@@ -282,3 +286,338 @@ def catalog_candidates(
     ]
     matches.sort(key=lambda entry: Version(entry["version"]), reverse=True)
     return matches[:limit]
+
+
+# Choosing a compatible set of application versions for a target core (#1089).
+
+SET_PREFERENCES = ("minimal", "newest")
+
+
+@dataclass(frozen=True)
+class SetChoice:
+    """The version chosen for one application: keep the installed one, update it or install it."""
+
+    component_id: str
+    version: str
+    action: str  # "keep" | "update" | "install"
+    installed: str | None
+    source_id: str | None  # None for "keep": nothing is downloaded.
+    digest: str | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "component_id": self.component_id,
+            "version": self.version,
+            "action": self.action,
+            "installed": self.installed,
+            "source_id": self.source_id,
+            "digest": self.digest,
+        }
+
+
+@dataclass(frozen=True)
+class SetResolution:
+    """A proposed application set (sorted by component_id), or the problems that prevent one."""
+
+    choices: tuple[SetChoice, ...]
+    problems: tuple[DependencyProblem, ...] = ()
+
+    @property
+    def ok(self) -> bool:
+        return not self.problems
+
+    @property
+    def changes(self) -> tuple[SetChoice, ...]:
+        return tuple(choice for choice in self.choices if choice.action != "keep")
+
+
+@dataclass(frozen=True)
+class _Option:
+    """One version an application may take inside the set; keep options come from the installation."""
+
+    version: Version
+    text: str
+    keep: bool
+    dependencies: Mapping[str, str]
+    conflicts: Mapping[str, str]
+    source_id: str | None = None
+    digest: str | None = None
+
+
+class _BudgetExhaustedError(Exception):
+    pass
+
+
+def _satisfies(version: str, specifier: Any) -> bool:
+    """version_satisfies that treats a malformed range or version as unsatisfied, never as an error."""
+    try:
+        return version_satisfies(version, specifier)
+    except (ValueError, InvalidSpecifier, InvalidVersion, TypeError):
+        return False
+
+
+def _parse_version(value: Any) -> Version | None:
+    try:
+        return Version(str(value))
+    except InvalidVersion:
+        return None
+
+
+def _platform_compatible(compatibility: Any, platform: Mapping[str, str | None]) -> bool:
+    """Whether every platform range accepts the target; a target of None (offline Django) is not checked."""
+    if not isinstance(compatibility, Mapping):
+        return False
+    return all(
+        running is None or (key in compatibility and _satisfies(running, compatibility[key]))
+        for key, running in platform.items()
+    )
+
+
+def _accepts_upgrade_from(entry: Mapping[str, Any], installed: str) -> bool:
+    """Whether the release migrates from the installed version, as deployment_agent.paths checks it."""
+    try:
+        return SpecifierSet(entry["migrations"]["from_versions"]).contains(installed, prereleases=True)
+    except (InvalidSpecifier, KeyError, TypeError):
+        return False
+
+
+def _catalogue_index(candidates: Iterable[Mapping[str, Any]]) -> dict[str, dict[Version, Mapping[str, Any]]]:
+    """Index app entries by component and version; the first source of a version wins (as in evaluate).
+
+    Entries without a dependencies key come from v1 catalogues: their requirements are unknown,
+    so they can never be chosen.
+    """
+    index: dict[str, dict[Version, Mapping[str, Any]]] = {}
+    for entry in candidates:
+        if entry.get("kind") != "app" or not isinstance(entry.get("dependencies"), Mapping):
+            continue
+        version = _parse_version(entry.get("version"))
+        if version is not None:
+            index.setdefault(str(entry.get("component_id")), {}).setdefault(version, entry)
+    return index
+
+
+def _entry_option(entry: Mapping[str, Any], version: Version) -> _Option:
+    return _Option(
+        version=version,
+        text=str(entry["version"]),
+        keep=False,
+        dependencies=entry["dependencies"],
+        conflicts=entry.get("conflicts") or {},
+        source_id=entry.get("source_id"),
+        digest=entry.get("digest"),
+    )
+
+
+class _SetSolver:
+    """Backtracking search for one option per application, visiting the lowest component_id first."""
+
+    def __init__(
+        self,
+        *,
+        core: str,
+        platform: Mapping[str, str | None],
+        installed: Mapping[str, Mapping[str, Any]],
+        catalogue: Mapping[str, Mapping[Version, Mapping[str, Any]]],
+        provided: frozenset[str],
+        required: Mapping[str, str | None],
+        prefer: str,
+        budget: int,
+    ) -> None:
+        self.core = core
+        self.platform = platform
+        self.installed = installed
+        self.catalogue = catalogue
+        self.provided = provided
+        self.required = required
+        self.prefer = prefer
+        self.budget = budget
+        self._options: dict[str, tuple[_Option, ...]] = {}
+        self.first_conflict: DependencyProblem | None = None
+        # Dependencies pulled in by some option that have no usable release at all, with their path.
+        self.unavailable: dict[str, tuple[str, ...]] = {}
+
+    def options(self, app_id: str) -> tuple[_Option, ...]:
+        if app_id not in self._options:
+            self._options[app_id] = self._build_options(app_id)
+        return self._options[app_id]
+
+    def _build_options(self, app_id: str) -> tuple[_Option, ...]:
+        record = self.installed.get(app_id)
+        pin = _parse_version(self.required[app_id]) if self.required.get(app_id) is not None else None
+        releases = self.catalogue.get(app_id, {})
+        if record is None:
+            newer = [
+                _entry_option(entry, version)
+                for version, entry in releases.items()
+                if _platform_compatible(entry.get("compatibility"), self.platform)
+            ]
+            keep = None
+        else:
+            current = _parse_version(record.get("version"))
+            if current is None:
+                return ()
+            keep = None
+            if _platform_compatible(record.get("compatibility"), self.platform):
+                keep = _Option(
+                    version=current,
+                    text=str(record["version"]),
+                    keep=True,
+                    dependencies=record.get("dependencies") or {},
+                    conflicts=record.get("conflicts") or {},
+                )
+            # A project-local app has no releases, and a suite never downgrades: an installed
+            # version at or above the pin counts as keeping it.
+            if record.get("local") or (pin is not None and current >= pin):
+                return (keep,) if keep is not None and (pin is None or current >= pin) else ()
+            newer = [
+                _entry_option(entry, version)
+                for version, entry in releases.items()
+                if version > current
+                and _accepts_upgrade_from(entry, str(record["version"]))
+                and _platform_compatible(entry.get("compatibility"), self.platform)
+            ]
+        if pin is not None:
+            # Below the pin the installed version no longer qualifies: only the pinned release does.
+            keep = None
+            newer = [option for option in newer if option.version == pin]
+        newer.sort(key=lambda option: option.version, reverse=True)
+        if keep is None:
+            return tuple(newer)
+        # Candidates are always newer than the installation, so "newest" tries keep last.
+        return (keep, *newer) if self.prefer == "minimal" else (*newer, keep)
+
+    def violation(self, app_id: str, option: _Option, chosen: Mapping[str, _Option]) -> DependencyProblem | None:
+        """The first rule the option breaks against the choices already made, if any."""
+        for dependency, spec in sorted(option.dependencies.items()):
+            if dependency in chosen:
+                found = chosen[dependency].text
+            elif dependency in self.provided:
+                found = self.core  # First-party apps run at the core's own version.
+            else:
+                continue  # Checked when the dependency itself is chosen.
+            if not _satisfies(found, spec):
+                return DependencyProblem(
+                    "incompatible_dependency_version", app_id, dependency, spec, found, (app_id, dependency)
+                )
+        for other_id, other in sorted(chosen.items()):
+            wanted = other.dependencies.get(app_id)
+            if wanted is not None and not _satisfies(option.text, wanted):
+                return DependencyProblem(
+                    "incompatible_dependency_version", other_id, app_id, wanted, option.text, (other_id, app_id)
+                )
+            # Conflicts count in both directions: either side may declare them.
+            for owner, target, rules, found in (
+                (app_id, other_id, option.conflicts, other.text),
+                (other_id, app_id, other.conflicts, option.text),
+            ):
+                if target in rules and _satisfies(found, rules[target]):
+                    return DependencyProblem(
+                        "conflicting_release", owner, target, rules[target], found, (owner, target)
+                    )
+        for conflict, spec in sorted(option.conflicts.items()):
+            if conflict in self.provided and _satisfies(self.core, spec):
+                return DependencyProblem("conflicting_release", app_id, conflict, spec, self.core, (app_id, conflict))
+        return None
+
+    def search(self, needed: Mapping[str, tuple[str, ...]], chosen: dict[str, _Option]) -> dict[str, _Option] | None:
+        """Assign the lowest pending component_id; needed maps each app in the set to why it is there."""
+        pending = sorted(set(needed) - set(chosen))
+        if not pending:
+            return dict(chosen)
+        app_id = pending[0]
+        options = self.options(app_id)
+        if not options:
+            self.unavailable.setdefault(app_id, needed[app_id])
+        for option in options:
+            self.budget -= 1
+            if self.budget < 0:
+                raise _BudgetExhaustedError
+            problem = self.violation(app_id, option, chosen)
+            if problem is not None:
+                self.first_conflict = self.first_conflict or problem
+                continue
+            # A dependency that is neither installed nor provided joins the set, to be installed.
+            grown = dict(needed)
+            for dependency in sorted(option.dependencies):
+                if dependency not in grown and dependency not in self.provided:
+                    grown[dependency] = (*needed[app_id], dependency)
+            chosen[app_id] = option
+            result = self.search(grown, chosen)
+            if result is not None:
+                return result
+            del chosen[app_id]
+        return None
+
+    def choice(self, app_id: str, option: _Option) -> SetChoice:
+        record = self.installed.get(app_id)
+        installed = str(record["version"]) if record is not None else None
+        if option.keep:
+            return SetChoice(app_id, option.text, "keep", installed, None)
+        action = "update" if record is not None else "install"
+        return SetChoice(app_id, option.text, action, installed, option.source_id, option.digest)
+
+    def unavailable_problem(self, app_id: str, path: tuple[str, ...] = ()) -> DependencyProblem:
+        record = self.installed.get(app_id)
+        installed = str(record["version"]) if record is not None else None
+        code = "project_local_incompatible" if record is not None and record.get("local") else "no_compatible_release"
+        return DependencyProblem(code, app_id, "skeleton", self.core, installed, path)
+
+
+def solve_component_set(
+    *,
+    core: str,
+    python: str,
+    django: str | None,
+    installed: Mapping[str, Mapping[str, Any]],
+    candidates: Iterable[Mapping[str, Any]],
+    provided: Iterable[str] = (),
+    required: Mapping[str, str | None] | None = None,
+    prefer: str = "minimal",
+    budget: int = 20_000,
+) -> SetResolution:
+    """Choose one version per application so the whole set runs on the target core.
+
+    installed maps each app_id (the caller already leaves out schema_retained apps) to its
+    version, dependencies, conflicts, compatibility and local flag. candidates are catalogue
+    entries with their source_id; only kind "app" entries that carry dependencies are used.
+    provided lists the first-party apps of the target core, which count at the core's version.
+    required pins suite members to an exact version (None accepts any) and never downgrades.
+    prefer "minimal" keeps what already works; "newest" takes the newest releases that work.
+    django None skips the Django ranges (offline path).
+
+    The result depends only on the inputs, not on their order, except that the first source
+    of a duplicated (component_id, version) wins. It is a proposal: the agent still validates
+    the verified manifests before applying it.
+    """
+    if prefer not in SET_PREFERENCES:
+        raise ValueError(f"prefer must be one of {SET_PREFERENCES}.")
+    provided_ids = frozenset(provided)
+    required = dict(required or {})
+    solver = _SetSolver(
+        core=core,
+        platform={"skeleton": core, "python": python, "django": django},
+        installed=installed,
+        catalogue=_catalogue_index(candidates),
+        provided=provided_ids,
+        required=required,
+        prefer=prefer,
+        budget=budget,
+    )
+    needed = {app_id: (app_id,) for app_id in sorted({*installed, *required}) if app_id not in provided_ids}
+
+    # An application with no usable option fails every set: report all of them without searching.
+    unavailable = [solver.unavailable_problem(app_id) for app_id in needed if not solver.options(app_id)]
+    if unavailable:
+        return SetResolution((), tuple(unavailable))
+    try:
+        chosen = solver.search(needed, {})
+    except _BudgetExhaustedError:
+        return SetResolution((), (DependencyProblem("resolution_too_complex", "*"),))
+    if chosen is not None:
+        return SetResolution(tuple(solver.choice(app_id, chosen[app_id]) for app_id in sorted(chosen)))
+    if solver.first_conflict is not None:
+        return SetResolution((), (solver.first_conflict,))
+    return SetResolution(
+        (), tuple(solver.unavailable_problem(app_id, path) for app_id, path in sorted(solver.unavailable.items()))
+    )

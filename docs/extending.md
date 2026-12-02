@@ -150,6 +150,9 @@ O mesmo resolvedor (`skeleton.system.dependencies.resolve_dependencies`) executa
 | `incompatible_platform` | `compatibility` não aceita o core, o Python ou o Django do alvo. |
 | `identity_collision`, `namespace_collision` | Duas apps com o mesmo ID, label ou pacote Python. |
 | `wheel_pin_conflict` | Duas apps fixam versões ou builds diferentes da mesma distribuição Python. |
+| `no_compatible_release` | Ao escolher versões para um núcleo alvo, nenhuma versão publicada da app aceita esse núcleo (ou a plataforma); o detalhe traz a versão instalada. |
+| `project_local_incompatible` | Uma app do projeto local (que só pode ser mantida) não aceita o núcleo alvo. |
+| `resolution_too_complex` | Combinações demais para escolher o conjunto de versões; reduza as faixas ou atualize por partes. |
 
 A ordem resolvida define o inventário e `INSTALLED_APPS`: toda app é carregada depois de suas dependências, garantindo que seu `ready()` já encontre as dependências registradas.
 
@@ -442,9 +445,28 @@ Extração offline exige um diretório destino novo e vazio: `package extract AR
   --generation 12 --expires-at 2027-01-31T00:00:00Z
 ```
 
+#### Suítes de apps
+
+Um produto distribuído como várias apps pode declarar uma **suíte** no índice, para que o operador instale todas de uma vez ("Instalar a suíte completa" em [Atualizações de aplicativos](updates.md#apps)). A suíte fica num `suite.json` do repositório das apps, fora dos pacotes:
+
+```json
+{"suite_id": "acme-core", "name": "Acme Core", "description": "Apps base da Acme.",
+ "members": ["acme_a", "acme_b", "acme_c", "acme_d"]}
+```
+
+```sh
+.venv/bin/python -m skeleton.system.packages index dist/acme_a-1.4.0.skapp dist/acme_b-1.4.0.skapp   dist/acme_c-1.4.0.skapp dist/acme_d-1.4.0.skapp --suite suite.json   --previous previous/skeleton-index.json --artifact-base v1.4.0   --output dist/skeleton-index.json --private-key /private/publisher.pem   --trust-store /private/trusted-publishers.json --publisher example-publisher   --generation 13 --expires-at 2027-01-31T00:00:00Z
+```
+
+- `--suite` pode ser repetido (uma suíte por arquivo). A versão da suíte é a que os membros compartilham entre os artefatos da chamada; quando eles têm versões diferentes, ou quando algum membro já está só no índice anterior, informe `--suite-version` (cada membro precisa existir no índice com essa versão).
+- A entrada gravada é `{"suite_id", "version", "channel", "name", "description", "notes", "members": {"<app_id>": "<versão>"}}`. Ela não tem assinatura própria: a assinatura do índice a cobre, então o publicador da suíte é sempre o do índice, e todo membro precisa ser uma entrada `kind: "app"` do mesmo índice, no mesmo canal.
+- Limites: até 64 membros por suíte e 256 suítes por índice; `suite_id` segue o formato dos IDs de componente e não pode repetir um `component_id` do índice.
+- `--previous` preserva as suítes já publicadas; uma declaração nova com a mesma identidade (`suite_id`, versão e canal) substitui a anterior.
+- **Formato 3 e piso do agente.** Um índice com suíte sai com `catalog_version: 3`; sem suíte, continua no formato 2. Agentes anteriores à `0.17.0` recusam o formato 3 e marcam a fonte como indisponível (`catalogue_verification_failed`): só passe a publicar suítes quando as instâncias que leem a fonte estiverem com o agente `0.17.0` ou mais novo.
+
 O [guia de atualização](updates.md#apps) explica como publicar o índice de uma app em um repositório do GitHub e configurá-lo nas instâncias. Como boa prática, declare `migrations.from_versions` seguindo a política do core (linha atual e linha anterior, como `>=1.4.0,<=1.5.2` para `1.5.2` após a linha `1.4`); em apps, o agente respeita exatamente o `from_versions` do publicador sem forçar parada em cada linha.
 
-O índice tem o formato `{catalog: {...}, signature: "<base64>"}`, assinado sobre o JSON canônico do corpo, com entradas contendo componente, tipo, versão, canal, compatibilidade, caminho HTTPS ou relativo do artefato, SHA-256 do ZIP, assinatura do manifesto, publicador, notas e migrations. O formato 2 (`catalog_version: 2`, gerado por `package index`) acrescenta `dependencies` e `conflicts` para que a prévia sugira dependências; índices no formato 1 continuam válidos e, em ambos, o manifesto dentro do artefato baixado é a autoridade final. Índices expirados, adulterados ou com geração inferior à última confirmada são rejeitados; canais seguem allowlist do operador e o agente consulta apenas fontes previamente autorizadas. `package versions` diferencia distribuições instaladas de checkouts (`origin: source`) e manifestos locais (`project-local`); um JSON isolado nunca comprova release instalado.
+O índice tem o formato `{catalog: {...}, signature: "<base64>"}`, assinado sobre o JSON canônico do corpo, com entradas contendo componente, tipo, versão, canal, compatibilidade, caminho HTTPS ou relativo do artefato, SHA-256 do ZIP, assinatura do manifesto, publicador, notas e migrations. O formato 2 (`catalog_version: 2`, gerado por `package index`) acrescenta `dependencies` e `conflicts` para que a prévia sugira dependências; o formato 3 acrescenta `suites` e só é gerado quando o índice declara uma ([suítes de apps](#suítes-de-apps)); índices no formato 1 continuam válidos e, em ambos, o manifesto dentro do artefato baixado é a autoridade final. Índices expirados, adulterados ou com geração inferior à última confirmada são rejeitados; canais seguem allowlist do operador e o agente consulta apenas fontes previamente autorizadas. `package versions` diferencia distribuições instaladas de checkouts (`origin: source`) e manifestos locais (`project-local`); um JSON isolado nunca comprova release instalado.
 
 Para testar a publicação com o exemplo Notes, rode `package build --app-root examples/notes --manifest examples/notes/manifest.json --output /private/notes.skapp --private-key /private/publisher.pem` e cadastre o publicador `skeleton-examples` no trust store. Ativação e configuração organizacionais continuam independentes da instalação global.
 

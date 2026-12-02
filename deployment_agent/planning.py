@@ -45,7 +45,11 @@ def plan_status(service: "DeploymentService", plan_id: str) -> JSON:
     state = record.get("state", "ready")  # Records written before #298 are ready plans.
     result = {"id": plan_id, "state": state, "created_at": record.get("created_at")}
     if isinstance(record.get("request"), dict):
-        result["request"] = {key: record["request"].get(key) for key in ("action", "artifacts", "app_ids")}
+        # fetch and set: a plan chosen from the catalogue (#1091); absent on the older path.
+        keys = ("action", "artifacts", "app_ids", "fetch", "set")
+        result["request"] = {key: record["request"][key] for key in keys if key in record["request"]}
+    if isinstance(record.get("progress"), dict):
+        result["progress"] = record["progress"]
     if state == "ready":
         result["plan"] = record["plan"]
         result["created_at"] = result["created_at"] or record["plan"].get("created_at")
@@ -164,8 +168,46 @@ def check_preview(
     return state, source, inventory
 
 
+def fetch_set(service: "DeploymentService", plan_id: str) -> bool:
+    """Download the packages of a plan chosen from the catalogue (#1091), outside the lock.
+
+    Each package goes through ``fetch_release`` (the signed index, digest, signature and
+    identity checks of any fetch; an uploaded package is not downloaded again) and its digest
+    joins ``request.artifacts``; ``progress`` counts them for the page. False when the plan
+    failed or is no longer ``preparing``.
+    """
+    try:
+        record = service.store.get("plans", plan_id)
+    except AgentError:
+        return False
+    request = record.get("request") or {}
+    fetch = request.get("fetch") or []
+    if record.get("state") != "preparing":
+        return False
+    if not fetch or len(request.get("artifacts") or []) == len(fetch):
+        return True
+    request_record = {key: record.get(key) for key in ("request", "generation", "created_at")}
+    artifacts: list[str] = []
+    try:
+        for index, item in enumerate(fetch):
+            result = service.fetch_release(item["component_id"], item["version"], item["source_id"])
+            artifacts.append(result["digest"])
+            current = service.store.get("plans", plan_id)
+            if current.get("state") != "preparing":
+                return False
+            service.store.put("plans", plan_id, {**current, "progress": {"fetched": index + 1, "total": len(fetch)}})
+    except Exception as error:  # noqa: BLE001 - any failure marks the plan failed with its code or class
+        preparation_failed(service, plan_id, request_record, error)
+        return False
+    current = service.store.get("plans", plan_id)
+    service.store.put("plans", plan_id, {**current, "request": {**current["request"], "artifacts": artifacts}})
+    return True
+
+
 def prepare(service: "DeploymentService", plan_id: str) -> Plan | None:
     """Build the release and the plan of a ``preparing`` record; ``ready`` or ``failed`` at the end."""
+    if not fetch_set(service, plan_id):
+        return None
     with deployment_lock(service.store.root, blocking=True):
         try:
             request_record = service.store.get("plans", plan_id)
@@ -173,7 +215,7 @@ def prepare(service: "DeploymentService", plan_id: str) -> Plan | None:
             return None
         if request_record.get("state", "ready") != "preparing":
             return None
-        request_record = {key: request_record.get(key) for key in ("request", "generation", "created_at")}
+        request_record = {key: request_record.get(key) for key in ("request", "generation", "created_at", "progress")}
         action = request_record["request"]["action"]
         artifacts, app_ids = request_record["request"]["artifacts"], request_record["request"]["app_ids"]
         try:
@@ -421,6 +463,44 @@ def request_preview(service: "DeploymentService", action: str, artifacts: Any, a
                 "request": {"action": action, "artifacts": artifacts, "app_ids": app_ids},
                 "generation": state["inventory"]["generation"],
                 "created_at": now(),
+                "error": None,
+                "details": None,
+            },
+        )
+    return plan_id
+
+
+def request_set_preview(service: "DeploymentService", body: object) -> str:
+    """A plan chosen from the catalogue (#1091): the ``preparing`` record of its set; the plan id.
+
+    The set comes from the verified caches, never from the body. A core above the agent's line
+    is refused before any download; the packages are fetched by the preparation thread.
+    """
+    from .catalogue import set_request, set_selection
+
+    request = set_request(body)
+    with deployment_lock(service.store.root):
+        service.ensure_available()
+        state = service.state()
+        selection = set_selection(service, request)
+        if selection["core"] is not None:
+            check_agent_line([{"kind": "core", "version": selection["core"]}])
+        plan_id = str(uuid4())
+        service.store.put(
+            "plans",
+            plan_id,
+            {
+                "state": "preparing",
+                "request": {
+                    "action": selection["action"],
+                    "artifacts": [],
+                    "app_ids": [],
+                    "fetch": selection["fetch"],
+                    "set": {**request, "changes": selection["changes"]},
+                },
+                "generation": state["inventory"]["generation"],
+                "created_at": now(),
+                "progress": {"fetched": 0, "total": len(selection["fetch"])},
                 "error": None,
                 "details": None,
             },

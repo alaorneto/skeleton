@@ -4,6 +4,42 @@ Registro do que rodou em cada rodada, com os comandos da época. As rodadas ante
 
 As rodadas anteriores à primeira release publicada (`v0.1.0`, #569) citam números de versão do desenvolvimento ("core/agente 0.3.0", "0.4.0", "0.5.0"), que nunca foram publicados e não correspondem às releases de mesmo número: são marcos internos daquela época, conservados como foram registrados. As versões publicadas e o que cada uma trouxe estão no [CHANGELOG](../CHANGELOG.md).
 
+## Suítes de apps e atualização conjunta (epic #1094: #1088–#1093)
+
+Rodada de 2026-12-02. Windows 11 com Python 3.13 e o PostgreSQL de `tools/dev_postgres.py` com a role runtime; os testes POSIX do agente rodaram no WSL (Debian).
+
+- **#1088:** `tests/unit/test_catalog_suites.py` cobre a montagem pelo `index --suite`:
+  - um índice sem suíte continua no formato 2, e com suíte sai no formato 3;
+  - `--suite-version`, membro herdado do índice anterior, `--previous` preservando ou substituindo a suíte;
+  - as recusas de `validate_catalog`: membro ausente ou `core`, versão divergente, `suite_id` igual a um componente, identidade repetida, limites, campo desconhecido, `suites` em v1/v2 e v3 sem `suites`;
+  - a assinatura invalidada quando um membro é alterado.
+- **#1089:** `tests/unit/test_dependencies.py` (31 passed) cobre:
+  - manter, atualizar e instalar dependência, nos modos `minimal` e `newest`;
+  - a cadeia entre apps, `from_versions`, `conflicts` nos dois sentidos, a app de projeto local e as versões fixadas sem rebaixar;
+  - a entrada sem `dependencies`, o determinismo com as entradas embaralhadas e o teto de tentativas.
+- **#1090:**
+  - `tests/unit/test_agent_paths.py`: o bloqueio `apps_incompatible` com `blocking`, o estado encadeado entre passos, os alvos só com o caminho completo e o caminho igual ao antigo sem apps.
+  - `tests/unit/test_agent_catalogue.py`: `evaluate` com `suites` e `apps_update_all`.
+  - `tests/integration/test_platform_update_target.py`: o cartão do núcleo com as apps do passo e com o bloqueio que cita a app.
+- **#1091:** `tests/unit/test_agent_plan_set.py` (10 passed, no WSL) cobre:
+  - cada `kind`, com o corpo fechado (`unknown_fields`, `invalid_set_request`);
+  - `set_step_not_first`, `set_unavailable`, `set_unsatisfiable` com detalhes e `nothing_to_update`;
+  - o download na thread com `progress` e a falha de download levando o plano a `failed`;
+  - o agente atrasado recusado antes de qualquer download.
+- **#1092 e #1093:** `tests/integration/test_platform_set_updates.py` (10 passed) cobre:
+  - os botões "Atualizar tudo", "Atualizar só o necessário", "Atualizar todas as apps", "Preparar instalação" e "Instalar a suíte completa"/"Completar a suíte", cada um enviando só a escolha;
+  - o formulário inválido (400), sem `updates.operate` (negado) e a continuação do agente primeiro com o mesmo `scope`;
+  - os problemas mostrados, o progresso na prévia e as formas inválidas vindas do agente descartadas sem 500.
+- `SKELETON_ENABLE_EXAMPLE_APP=true pytest tests/unit -n 8` → 2671 passed.
+- No WSL, os testes do agente e do empacotamento POSIX → 666 passed e 1 error, do ambiente: o build do wheel por pip em `test_core_distribution`.
+- Suíte inteira, `SKELETON_ENABLE_EXAMPLE_APP=true pytest tests -n 8` → 5339 passed, 242 skipped, 1840 subtests passed, 4 failed e 5 errors. Nenhum é desta mudança:
+  - `test_agent_bus.py` (5 errors) e `test_agent_rollout.py` (2 failed): o banco local não tem o schema `skeleton_deploy`, como já registrado em rodadas anteriores;
+  - `test_site_domains.py::test_concurrent_site_domain_claim_returns_domain_unavailable_without_500` passou ao repetir o arquivo isolado;
+  - `test_oidc_provider.py::test_authorization_code_is_rejected_after_auth_version_change` falha igual num checkout de `origin/main` neste ambiente.
+- `ruff check` e `ruff format --check` (0.17.4) estão limpos. O `mypy` só aponta os erros que a `main` já tem em `skeleton/contrib`.
+- `tools/i18n_check.py` não rodou: exige o GNU gettext, ausente nesta máquina, e fica com o CI.
+- **Não verificado:** o roteiro manual (itens 13–15 de [atualizações](updates.md#roteiro-de-verificação-manual)), que pede um índice real publicado no GitHub com suíte e núcleo da linha seguinte. As telas não foram vistas num navegador, nem a 390 px.
+
 ## Tempo de cada etapa da requisição (#1014)
 
 Rodada de 2026-11-29, Windows 11, Python 3.14.7, PostgreSQL de `tools/dev_postgres.py` com a role runtime.

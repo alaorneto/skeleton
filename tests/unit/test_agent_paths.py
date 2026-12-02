@@ -123,3 +123,136 @@ def test_jumps_allowed_reach_a_target_in_one_step():
     entries = [entry("0.3.1"), entry("0.5.0", from_versions=">=0.3.0,<=0.5.0")]
     assert steps_to("0.3.0", entries, "0.5.0", enforce_lines=True) is None
     assert [step["version"] for step in steps_to("0.3.0", entries, "0.5.0", enforce_lines=False)] == ["0.5.0"]
+
+
+# --------------------------------------------------------------------------- the apps of each core step (#1090)
+
+
+def app(app_id, version, skeleton, *, dependencies=None, from_versions=">=0.0.0", source="apps"):
+    return {
+        "component_id": app_id,
+        "kind": "app",
+        "version": version,
+        "source_id": source,
+        "digest": "d" * 64,
+        "compatibility": {"skeleton": skeleton, "python": ">=3", "django": ">=5"},
+        "migrations": {"leaves": [], "from_versions": from_versions},
+        "dependencies": dependencies or {},
+        "conflicts": {},
+    }
+
+
+def installed_app(version, skeleton, dependencies=None):
+    return {
+        "version": version,
+        "dependencies": dependencies or {},
+        "conflicts": {},
+        "compatibility": {"skeleton": skeleton, "python": ">=3", "django": ">=5"},
+        "local": False,
+    }
+
+
+def solver(candidates):
+    """The solve callable of evaluate(), over the given catalogue app entries."""
+    from skeleton.system.dependencies import solve_component_set
+
+    index = {(entry["component_id"], entry["version"]): entry for entry in candidates}
+
+    def solve(core, state, prefer):
+        resolution = solve_component_set(
+            core=core, python="3.13.0", django=None, installed=state, candidates=candidates, prefer=prefer
+        )
+        after = dict(state)
+        for choice in resolution.changes:
+            entry = index[(choice.component_id, choice.version)]
+            after[choice.component_id] = {**installed_app(entry["version"], ""), **entry, "local": False}
+        return resolution, after
+
+    return solve
+
+
+def apps_path(installed, cores, state, candidates):
+    from deployment_agent.paths import core_path_with_apps
+
+    return core_path_with_apps(
+        "django-skeleton", installed, cores, enforce_lines=True, apps_state=state, solve=solver(candidates)
+    )
+
+
+CORES = [entry("0.7.0", from_versions=">=0.6.0"), entry("0.8.0", from_versions=">=0.7.0")]
+
+
+def test_a_core_step_waits_for_a_compatible_release_of_every_installed_app():
+    state = {"acme_c": installed_app("1.0.0", ">=0.6,<0.7")}
+    blocked = apps_path("0.6.0", CORES[:1], state, [])
+    assert (blocked["steps"], blocked["blocked"], blocked["targets"]) == ([], "apps_incompatible", [])
+    assert blocked["blocking"]["version"] == "0.7.0"
+    assert [(p["code"], p["component"]) for p in blocked["blocking"]["problems"]] == [
+        ("no_compatible_release", "acme_c")
+    ]
+    ready = apps_path("0.6.0", CORES[:1], state, [app("acme_c", "1.1.0", ">=0.7,<0.8")])
+    assert ready["blocked"] is None and "blocking" not in ready
+    [step] = ready["steps"]
+    assert step["version"] == "0.7.0"
+    assert [(c["component_id"], c["installed"], c["version"], c["action"]) for c in step["apps"]] == [
+        ("acme_c", "1.0.0", "1.1.0", "update")
+    ]
+
+
+def test_the_step_follows_the_chain_between_apps_and_installs_new_dependencies():
+    state = {
+        "acme_a": installed_app("1.0.0", ">=0.6,<0.7"),
+        "acme_b": installed_app("1.0.0", ">=0.6,<0.7", {"acme_a": ">=1,<2"}),
+    }
+    candidates = [
+        app("acme_a", "2.0.0", ">=0.7,<0.8"),
+        app("acme_b", "1.1.0", ">=0.7,<0.8", dependencies={"acme_a": ">=1,<2"}),
+        app("acme_b", "2.0.0", ">=0.7,<0.8", dependencies={"acme_a": ">=2", "acme_d": ">=1"}),
+        app("acme_d", "1.0.0", ">=0.6,<1"),
+    ]
+    [step] = apps_path("0.6.0", CORES[:1], state, candidates)["steps"]
+    assert [(c["component_id"], c["version"], c["action"]) for c in step["apps"]] == [
+        ("acme_a", "2.0.0", "update"),
+        ("acme_b", "2.0.0", "update"),
+        ("acme_d", "1.0.0", "install"),
+    ]
+
+
+def test_each_step_starts_from_the_apps_of_the_previous_one_and_targets_need_every_step():
+    state = {"acme_c": installed_app("1.0.0", ">=0.6,<0.7")}
+    line_7 = app("acme_c", "1.1.0", ">=0.7,<0.8")
+    line_8 = app("acme_c", "1.2.0", ">=0.8,<0.9", from_versions=">=1.1.0")
+    full = apps_path("0.6.0", CORES, state, [line_7, line_8])
+    assert [s["version"] for s in full["steps"]] == ["0.7.0", "0.8.0"]
+    assert [c["installed"] for c in full["steps"][1]["apps"]] == ["1.1.0"]
+    assert [t["version"] for t in full["targets"]] == ["0.7.0", "0.8.0"]
+    partial = apps_path("0.6.0", CORES, state, [line_7])
+    assert [s["version"] for s in partial["steps"]] == ["0.7.0"]
+    assert (partial["blocked"], partial["blocking"]["version"]) == ("apps_incompatible", "0.8.0")
+    assert [t["version"] for t in partial["targets"]] == ["0.7.0"]
+
+
+def test_apps_all_adds_the_optional_updates_of_the_step():
+    state = {"acme_e": installed_app("1.0.0", ">=0.6,<1")}
+    [step] = apps_path("0.6.0", CORES[:1], state, [app("acme_e", "1.5.0", ">=0.6,<1")])["steps"]
+    assert step["apps"] == []
+    assert [(c["component_id"], c["version"]) for c in step["apps_all"]] == [("acme_e", "1.5.0")]
+
+
+def test_without_apps_the_path_is_the_plain_core_path():
+    plain = component_path("django-skeleton", "core", "0.3.0", PUBLISHED, enforce_lines=True, with_targets=True)
+    with_apps = apps_path("0.3.0", PUBLISHED, {}, [])
+    bare = {
+        **with_apps,
+        "steps": [{"version": s["version"], "source_id": s["source_id"]} for s in with_apps["steps"]],
+        "targets": [
+            {
+                "version": t["version"],
+                "steps": [{"version": s["version"], "source_id": s["source_id"]} for s in t["steps"]],
+            }
+            for t in with_apps["targets"]
+        ],
+    }
+    assert bare == plain
+    assert all(s["apps"] == [] and s["apps_all"] == [] for s in with_apps["steps"])
+    assert apps_path("0.3.0", [entry("0.3.1"), entry("0.5.0")], {}, [])["blocked"] == "missing_intermediate_release"

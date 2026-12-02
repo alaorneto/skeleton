@@ -49,6 +49,7 @@ from skeleton.system.releases import (
     remove_update_source,
     request_preview,
     request_recovery,
+    request_set_preview,
     require_release_operator,
     retry_submission,
     save_update_source,
@@ -68,6 +69,7 @@ from .updates_forms import (  # noqa: F401 - the facade of #929
     PublisherConfirmForm,
     PublisherForm,
     RecoveryForm,
+    SetPlanForm,
     SourceForm,
     UploadForm,
     _plan_values,
@@ -100,6 +102,7 @@ __all__ = [
     "publishers",
     "remove_publisher",
     "remove_source",
+    "set_preview",
     "sources",
     "status_link",
     "update_agent",
@@ -304,7 +307,7 @@ def _identifiers(values):
     return None
 
 
-def _start_agent_update(request, *, digest, required, action, identifiers=None, artifacts=None):
+def _start_agent_update(request, *, digest, required, action, identifiers=None, artifacts=None, scope=None):
     """Ask the agent to replace itself and remember where to go after it restarts (#773).
 
     Raises what the agent raises, before anything is kept in the session. Without a version to wait
@@ -323,6 +326,8 @@ def _start_agent_update(request, *, digest, required, action, identifiers=None, 
         "action": action,
         "identifiers": identifiers,
         "artifacts": artifacts if isinstance(artifacts, str) and DIGEST.fullmatch(artifacts) else None,
+        # A core step chosen with its apps (#1092): after the restart, the same set is asked for.
+        "scope": scope if scope in SET_SCOPES and identifiers is not None else None,
         "started_at": timezone.now().isoformat(),
     }
     return redirect("platform:updates-agent-wait")
@@ -339,6 +344,7 @@ def _continuation(request):
             and raw["action"] == "core_update"
             and (raw["identifiers"] is None or _identifiers(raw["identifiers"]) == raw["identifiers"])
             and (raw["artifacts"] is None or DIGEST.fullmatch(raw["artifacts"]))
+            and raw.get("scope") in (None, *SET_SCOPES)
             and started.tzinfo is not None
         )
     except (KeyError, TypeError, ValueError, AttributeError, InvalidVersion):
@@ -349,7 +355,7 @@ def _continuation(request):
     return {**raw, "started_at": started}
 
 
-def _agent_first(request, artifact, agent, *, identifiers=None, artifacts=None, automatic=True):
+def _agent_first(request, artifact, agent, *, identifiers=None, artifacts=None, automatic=True, scope=None):
     """A core step that needs a newer agent (#500, #773).
 
     With an agent that replaces itself, the step starts by updating it and goes on to the wait page;
@@ -365,6 +371,7 @@ def _agent_first(request, artifact, agent, *, identifiers=None, artifacts=None, 
                 action="core_update",
                 identifiers=identifiers,
                 artifacts=artifacts,
+                scope=scope,
             )
         except (ValueError, RuntimeError, OSError) as exc:
             _error(request, exc)
@@ -602,6 +609,53 @@ def install_candidates(status, inventory):
     return [best[component][1] for component in sorted(best)]
 
 
+SUITE_STATES = ("installed", "partial", "available", "incompatible")
+MAX_SUITES_SHOWN = 64
+
+
+def suite_cards(status, names=None):
+    """The suites the agent evaluated (#1093), in a closed shape; anything else is dropped."""
+    cards = []
+    for raw in (status.get("suites") if isinstance(status, dict) else None) or ():
+        if not isinstance(raw, dict) or raw.get("state") not in SUITE_STATES:
+            continue
+        suite_id, version = _text(raw.get("suite_id"), 128), _text(raw.get("version"), 64)
+        source_id = _text(raw.get("source_id"), 128)
+        if not (suite_id and version and source_id):
+            continue
+        members = set_changes(raw.get("members"), names)
+        if raw["state"] != "incompatible" and not members:
+            continue
+        cards.append(
+            {
+                "suite_id": suite_id,
+                "version": version,
+                "source_id": source_id,
+                "name": _text(raw.get("name"), 200) or suite_id,
+                "description": _text(raw.get("description"), 2000) or "",
+                "state": raw["state"],
+                "members": members,
+                "extra": set_changes(raw.get("extra"), names),
+                "problems": [problem["text"] for problem in describe_problems(sanitize_details(raw.get("problems")))],
+            }
+        )
+        if len(cards) >= MAX_SUITES_SHOWN:
+            break
+    return cards
+
+
+def update_all_card(status, names=None):
+    """ "Atualizar todas as apps" (#1092): the agent's consistent set, or why there is none."""
+    raw = status.get("apps_update_all") if isinstance(status, dict) else None
+    if not isinstance(raw, dict):
+        return None
+    apps = set_changes(raw.get("apps"), names)
+    problems = [problem["text"] for problem in describe_problems(sanitize_details(raw.get("problems")))]
+    if not apps and not problems:
+        return None
+    return {"apps": apps, "problems": problems}
+
+
 @platform_page(capability="updates.operate", writes=True)
 @require_safe
 def apps_overview(request):
@@ -620,6 +674,7 @@ def apps_overview(request):
         if card["component_id"] != CORE_COMPONENT
     }
     rows = app_rows(inventory, cards)
+    names = _component_names(inventory)
     return render(
         request,
         "skeleton/web/platform/updates/apps-area.html",
@@ -631,6 +686,8 @@ def apps_overview(request):
             updates=[row for row in rows if row["update"]],
             apps=rows,
             candidates=install_candidates(status, inventory),
+            update_all=update_all_card(status, names),
+            suites=suite_cards(status, names),
             pending=open_previews(APPS),
             active=active_operations(),
         ),
@@ -676,12 +733,62 @@ TARGET_UNREACHABLE = gettext_lazy(
 )
 
 
-def _steps(value):
-    return [
-        {"version": step["version"], "source_id": step["source_id"]}
-        for step in (value if isinstance(value, list) else [])
-        if isinstance(step, dict) and _text(step.get("version")) and _text(step.get("source_id"))
-    ]
+SET_ACTIONS = ("keep", "update", "install")
+MAX_SET_CHANGES = 64
+
+
+def set_changes(value, names=None):
+    """The app changes the agent proposes with a core step or a set (#1090); other shapes are dropped."""
+    names = names or {}
+    changes = []
+    for item in (value if isinstance(value, list) else [])[:MAX_SET_CHANGES]:
+        if not isinstance(item, dict) or item.get("action") not in SET_ACTIONS:
+            continue
+        component, version = _text(item.get("component_id"), 128), _text(item.get("version"), 64)
+        if not component or not version:
+            continue
+        changes.append(
+            {
+                "component_id": component,
+                "name": names.get(component) or component,
+                "version": version,
+                "installed": _text(item.get("installed"), 64),
+                "action": item["action"],
+            }
+        )
+    return changes
+
+
+def _steps(value, names=None):
+    steps = []
+    for step in value if isinstance(value, list) else []:
+        if not isinstance(step, dict) or not _text(step.get("version")) or not _text(step.get("source_id")):
+            continue
+        apps = set_changes(step.get("apps"), names)
+        every = set_changes(step.get("apps_all"), names) if isinstance(step.get("apps_all"), list) else None
+        required = {change["component_id"] for change in apps}
+        steps.append(
+            {
+                "version": step["version"],
+                "source_id": step["source_id"],
+                "apps": apps,
+                # None: the newest set does not resolve, only the required one may be prepared.
+                "apps_all": every,
+                "optional": [change for change in every or () if change["component_id"] not in required],
+            }
+        )
+    return steps
+
+
+def _blocking(path, names):
+    """Version and problems of an ``apps_incompatible`` core path (#1090), for the operator."""
+    blocking = path.get("blocking")
+    if path.get("blocked") != "apps_incompatible" or not isinstance(blocking, dict):
+        return None
+    problems = []
+    for problem in describe_problems(sanitize_details(blocking.get("problems"))):
+        problems.append(problem["text"])
+    return {"version": _text(blocking.get("version"), 64) or "—", "problems": problems}
 
 
 def update_paths(status, names=None):
@@ -691,15 +798,16 @@ def update_paths(status, names=None):
     for path in status.get("paths") or () if isinstance(status, dict) else ():
         if not isinstance(path, dict) or not _text(path.get("component_id")):
             continue
-        steps = _steps(path.get("steps"))
+        steps = _steps(path.get("steps"), names)
         targets = []
         if path["component_id"] == CORE_COMPONENT:
             for target in path.get("targets") if isinstance(path.get("targets"), list) else ():
-                target_steps = _steps(target.get("steps")) if isinstance(target, dict) else []
+                target_steps = _steps(target.get("steps"), names) if isinstance(target, dict) else []
                 if target_steps and _text(target.get("version")) == target_steps[-1]["version"]:
                     targets.append({"version": target["version"], "steps": target_steps})
         latest = _text(path.get("latest"))
         blocked = BLOCKED_TEXT.get(path.get("blocked"))
+        blocking = _blocking(path, names)
         component = path["component_id"]
         default = gettext("Núcleo") if component == CORE_COMPONENT else component
         cards.append(
@@ -709,7 +817,12 @@ def update_paths(status, names=None):
                 "installed": _text(path.get("installed")) or "—",
                 "latest": latest,
                 "steps": steps,
-                "blocked": str(blocked).format(latest=latest or "—") if blocked else None,
+                "blocked": (
+                    str(blocked).format(latest=latest or "—", version=blocking["version"] if blocking else "—")
+                    if blocked
+                    else None
+                ),
+                "blocking": blocking,
                 "targets": targets,
                 "target": None,
             }
@@ -739,11 +852,11 @@ def toward_target(cards, target):
         chosen = next((item for item in card["targets"] if item["version"] == target), None)
         card["target"] = target
         if _version_at_least(card["installed"], target):
-            card["steps"], card["blocked"], reached = [], None, True
+            card["steps"], card["blocked"], card["blocking"], reached = [], None, None, True
         elif chosen is not None:
-            card["steps"], card["blocked"] = chosen["steps"], None
+            card["steps"], card["blocked"], card["blocking"] = chosen["steps"], None, None
         else:
-            card["steps"], card["blocked"] = [], str(TARGET_UNREACHABLE).format(target=target)
+            card["steps"], card["blocked"], card["blocking"] = [], str(TARGET_UNREACHABLE).format(target=target), None
     return cards, reached
 
 
@@ -1035,11 +1148,25 @@ def preview(request, plan_id):
             flow="review",
             plan_id=str(plan_id),
             plan_state=status["state"],
+            progress=plan_progress(status),
             plan=plan_data,
             summary=plan_summary(plan_data, _inventory()) if status["state"] == "ready" else None,
             theme_warnings=uninstall_theme_warnings(source),
         ),
     )
+
+
+def plan_progress(status):
+    """``{fetched, total}`` of a plan whose packages the agent downloads (#1092), or ``None``."""
+    progress = status.get("progress") if isinstance(status, dict) else None
+    if not isinstance(progress, dict):
+        return None
+    fetched, total = progress.get("fetched"), progress.get("total")
+    if not all(isinstance(value, int) and not isinstance(value, bool) for value in (fetched, total)):
+        return None
+    if not 0 <= fetched <= total or total == 0:
+        return None
+    return {"fetched": fetched, "total": total}
 
 
 def uninstall_theme_warnings(request_data):
@@ -1088,7 +1215,9 @@ def add_dependency(request):
         return HttpResponse(gettext("Plano de origem inválido."), status=400)
     try:
         artifact = agent_client().fetch_release(**identifiers)
-        action = "update" if request.POST.get("upgrade") == "1" else form.cleaned_data["action"]
+        action = form.cleaned_data["action"]
+        if request.POST.get("upgrade") == "1" and action != "core_update":  # A core update stays one (#1091).
+            action = "update"
         artifacts = list(dict.fromkeys([*form.cleaned_data["artifacts"], plan_artifact(artifact)[0]]))
         form = PlanForm({"action": action, "artifacts": " ".join(artifacts)})
         form.is_valid()
@@ -1139,6 +1268,62 @@ def fetch_release(request):
     except (ValueError, RuntimeError, OSError) as exc:
         _error(request, exc)
         return redirect(back)
+
+
+SET_SCOPES = ("required", "all")
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_http_methods(["POST"])
+@recent_authentication_required
+def set_preview(request):
+    """A plan chosen from the catalogue with one click (#1092): the agent computes the set.
+
+    Only the kind and identifiers go to the agent, which downloads every package while it
+    prepares the plan. A core step first fetches the core alone, as "Preparar atualização" does,
+    so a step that needs a newer agent updates it first and comes back to the same set.
+    """
+    form = SetPlanForm(request.POST)
+    if not form.is_valid():
+        return HttpResponse(gettext("Escolha de atualização inválida."), status=400)
+    selection = form.selection()
+    back = AREAS[PLATFORM if selection["kind"] == "core_step" else APPS]["url_name"]
+    if selection["kind"] != "core_step":
+        return _set_plan(request, selection, back=back)
+    identifiers = {"component_id": CORE_COMPONENT, "version": selection["version"], "source_id": selection["source_id"]}
+    target = form.cleaned_data["target"]
+    try:
+        if target:
+            refusal = _target_refusal(identifiers, target)
+            if refusal is not None:
+                messages.error(request, refusal)
+                return redirect(back)
+            request.session[TARGET_SESSION_KEY] = target
+        else:
+            request.session.pop(TARGET_SESSION_KEY, None)
+        artifact = agent_client().fetch_release(**identifiers)
+    except (ValueError, RuntimeError, OSError) as exc:
+        _error(request, exc)
+        return redirect(back)
+    blocking = _agent_behind(artifact)
+    if blocking is not None:
+        digest, _action = plan_artifact(artifact)
+        return _agent_first(
+            request, artifact, blocking, identifiers=identifiers, artifacts=digest, scope=selection["scope"]
+        )
+    return _set_plan(request, selection, back=back)
+
+
+def _set_plan(request, selection, *, back):
+    """Ask the agent for the plan of ``selection``; its preview, or the problems on the area page."""
+    try:
+        plan_id = request_set_preview(user=request.user, **selection)
+    except (ValueError, RuntimeError, OSError) as exc:
+        _error(request, exc)
+        for problem in describe_problems(getattr(exc, "details", ()) or ()):
+            messages.error(request, problem["text"])
+        return redirect(back)
+    return redirect("platform:updates-preview", plan_id=plan_id)
 
 
 def _fetched_plan(request, identifiers, artifact, message=None, *, automatic=True):
@@ -1650,6 +1835,18 @@ def agent_wait(request):
     request.session.pop(AGENT_CONTINUATION_KEY, None)
     message = gettext("Agente atualizado para %(version)s. Confira o impacto antes de aprovar.") % {"version": required}
     identifiers = continuation["identifiers"]
+    if identifiers is not None and continuation.get("scope"):
+        messages.success(request, message)
+        return _set_plan(
+            request,
+            {
+                "kind": "core_step",
+                "version": identifiers["version"],
+                "source_id": identifiers["source_id"],
+                "scope": continuation["scope"],
+            },
+            back="platform:updates",
+        )
     if identifiers is None:
         messages.success(request, message)
         initial = {"artifacts": continuation["artifacts"] or "", "action": continuation["action"]}

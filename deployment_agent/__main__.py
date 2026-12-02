@@ -42,6 +42,15 @@ def build_parser() -> argparse.ArgumentParser:
     preview.add_argument("action", choices=("install", "update", "uninstall", "reinstall", "core_update"))
     preview.add_argument("--artifact", action="append", default=[], help="Previously uploaded artifact digest")
     preview.add_argument("--app-id", action="append", default=[])
+    preview_set = commands.add_parser(
+        "preview-set", help="Prepare a plan chosen from the verified catalogues: the agent computes the set (#1091)"
+    )
+    preview_set.add_argument("kind", choices=("core_step", "app_install", "apps_update_all", "suite_install"))
+    preview_set.add_argument("--version")
+    preview_set.add_argument("--source-id")
+    preview_set.add_argument("--scope", choices=("required", "all"))
+    preview_set.add_argument("--component-id")
+    preview_set.add_argument("--suite-id")
     submit = commands.add_parser("submit")
     submit.add_argument("--plan-id", required=True)
     submit.add_argument("--plan-digest", required=True)
@@ -239,9 +248,23 @@ def cluster_command(config: Config, options: argparse.Namespace) -> JSON:
         coordinator.close()
 
 
+SET_OPTIONS = ("version", "source_id", "scope", "component_id", "suite_id")
+
+
+def set_body(options: argparse.Namespace) -> JSON:
+    """The ``/plan-set`` body of ``preview-set``: the kind and the options given; the agent checks them."""
+    return {
+        "kind": options.kind,
+        **{name: getattr(options, name) for name in SET_OPTIONS if getattr(options, name) is not None},
+    }
+
+
 def follow_preview(client: Any, options: argparse.Namespace) -> Any:
     """The plan is prepared in the agent (#298): follow it until it is ready (plan) or failed (None)."""
-    result = client.preview(options.action, artifacts=options.artifact, app_ids=options.app_id)
+    if options.command == "preview-set":
+        result = client.preview_set(**set_body(options))
+    else:
+        result = client.preview(options.action, artifacts=options.artifact, app_ids=options.app_id)
     while result.get("state") == "preparing":
         time.sleep(2)
         result = client.plan(result["id"])
@@ -295,7 +318,7 @@ def main() -> int:
             client = AgentClient(
                 config["socket_path"], config["token_file"], timeout=config.get("command_timeout", 1800)
             )
-            if options.command == "preview":
+            if options.command in ("preview", "preview-set"):
                 result = follow_preview(client, options)
                 if result is None:
                     return 1

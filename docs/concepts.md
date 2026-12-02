@@ -274,6 +274,8 @@ Um **pacote de release** é um `.skapp` do tipo `kind: "release"` que empacota o
 
 Uma **fonte** é onde o agente busca releases (`path`, `url` ou repositório GitHub), lendo o **índice de releases** assinado publicado nela. A **linha** de versão corresponde ao par `major.minor`; o **caminho de atualização** calcula a sequência de versões um minor por vez, executando cada **passo** como uma operação completa do agente ([guia de atualização](updates.md)).
 
+Uma **suíte** é um conjunto nomeado de apps que o publicador declara no índice assinado (por exemplo, as quatro apps de um produto, cada uma numa versão exata). Ela não é um arquivo: os pacotes continuam sendo um `.skapp` por app, e a suíte só diz quais deles instalar juntos, num único plano. Não confunda com o pacote `.skapp` nem com o **pacote** comercial de uma organização (pacote base ou add-on) ([publicar uma suíte](extending.md#suítes-de-apps), [instalar](updates.md#apps)).
+
 ### Release, preparação e troca
 
 - **Deployment:** a instalação operacional em produção.

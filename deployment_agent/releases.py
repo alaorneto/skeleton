@@ -13,7 +13,7 @@ from packaging.specifiers import SpecifierSet
 from packaging.utils import canonicalize_name
 from packaging.version import Version
 
-from skeleton.system.dependencies import dependents_of, resolve_dependencies
+from skeleton.system.dependencies import CORE_COMPONENT_ID, dependents_of, resolve_dependencies
 from skeleton.system.packages import (
     PackageError,
     extract_package,
@@ -217,6 +217,9 @@ def dependency_error(resolution: "Resolution", suggest: Callable[..., Any] | Non
         for detail in details:
             if detail["code"] in SUGGESTIBLE_CODES:
                 detail["suggestions"] = suggest(detail["dependency"], detail["required"])
+            elif detail["code"] == "incompatible_platform" and detail["component"] != CORE_COMPONENT_ID:
+                # An app the target core no longer runs (#1091): its releases that do, any version.
+                detail["suggestions"] = suggest(detail["component"], ">=0")
     if any(problem.code in DEPENDENCY_CODES for problem in resolution.problems):
         return AgentError("dependency_unsatisfied", 409, details=details)
     return AgentError("target_runtime_incompatible", 409, details=details)
