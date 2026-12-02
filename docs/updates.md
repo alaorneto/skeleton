@@ -58,6 +58,7 @@ O agente valida a assinatura do índice e de cada pacote contra as chaves que o 
 | alvo | Combinação de interpretador e plataforma: `implementation_name`, `python_version`, `platform_machine` e `sys_platform` (ex.: `cp314-manylinux_2_28_x86_64`). |
 | ambiente do publicador | Lock e wheels de um alvo, extraídos de um pacote de release e armazenados pelo agente. |
 | índice de releases | Catálogo assinado, publicado como o asset `skeleton-index.json` do release mais recente. |
+| suíte | Conjunto nomeado de apps, cada uma numa versão exata, que o publicador declara no índice assinado (formato 3) para serem instaladas juntas ([publicar uma suíte](extending.md#suítes-de-apps)). |
 | fonte | Origem consultada pelo agente para descobrir releases: `path`, `url` ou `github` (definida no arquivo do agente ou cadastrada pela tela). |
 | caminho de atualização | Sequência ordenada de versões entre a instalada e a mais recente alcançável. |
 | passo | Uma operação completa do agente: plano, confirmação, manutenção, backup, migrations e cutover. |

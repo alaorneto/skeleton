@@ -107,12 +107,62 @@ def _catalog_entry(entry, catalog_version):
     _catalog_migrations(entry["migrations"])
 
 
+SUITE_FIELDS = ("suite_id", "version", "channel", "name", "description", "notes", "members")
+
+
+def _catalog_suite(suite, identities):
+    """One suite of a v3 catalogue (#1088): a named set of this catalogue's app releases.
+
+    A suite has no artifact or signature of its own: the catalogue signature covers it, so its
+    publisher is always the catalogue's. ``identities`` are the ``(component_id, version,
+    channel)`` of the catalogue's app entries; every member must be one of them.
+    """
+    _object(suite, SUITE_FIELDS, SUITE_FIELDS)
+    _stable_id(suite["suite_id"])
+    _stable_id(suite["channel"])
+    if _version(suite["version"]) != suite["version"]:
+        _fail("Suite version must be normalized.")
+    _string(suite["name"], 200)
+    for name, maximum in (("description", 2000), ("notes", 10000)):
+        if not isinstance(suite[name], str) or len(suite[name]) > maximum or "\x00" in suite[name]:
+            _fail("Invalid suite text.")
+    members = suite["members"]
+    if not isinstance(members, dict) or not 1 <= len(members) <= limits.MAX_SUITE_MEMBERS:
+        _fail("Invalid suite members.")
+    for app_id, version in members.items():
+        _stable_id(app_id)
+        if not isinstance(version, str) or _version(version) != version:
+            _fail("Suite member versions must be normalized.")
+        if (app_id, version, suite["channel"]) not in identities:
+            _fail("Suite member is not an app release of this catalog.")
+
+
+def _catalog_suites(value):
+    """The suites of a v3 catalogue; v1 and v2 never carry the key (#1088)."""
+    if value["catalog_version"] < limits.SUITES_CATALOG_VERSION:
+        if "suites" in value:
+            _fail("Only a v3 catalog declares suites.")
+        return
+    suites = value.get("suites")
+    if not isinstance(suites, list) or len(suites) > limits.MAX_SUITES:
+        _fail("Invalid catalog suites.")
+    apps = {(e["component_id"], e["version"], e["channel"]) for e in value["entries"] if e["kind"] == "app"}
+    components = {entry["component_id"] for entry in value["entries"]} | {"django-skeleton"}
+    seen = set()
+    for suite in suites:
+        _catalog_suite(suite, apps)
+        if suite["suite_id"] in components:
+            _fail("Suite id collides with a component id.")
+        identity = (suite["suite_id"], suite["version"], suite["channel"])
+        if identity in seen:
+            _fail("Duplicate catalog suite identity.")
+        seen.add(identity)
+
+
 def _catalog(value):
-    _object(
-        value,
-        ("catalog_version", "publisher", "generation", "expires_at", "entries"),
-        ("catalog_version", "publisher", "generation", "expires_at", "entries"),
-    )
+    required = ("catalog_version", "publisher", "generation", "expires_at", "entries")
+    v3 = isinstance(value, dict) and value.get("catalog_version") == limits.SUITES_CATALOG_VERSION
+    _object(value, (*required, "suites"), (*required, "suites") if v3 else required)
     if (
         type(value["catalog_version"]) is not int
         or value["catalog_version"] not in CATALOG_VERSIONS
@@ -131,19 +181,27 @@ def _catalog(value):
         if identity in identities:
             _fail("Duplicate catalog release identity.")
         identities.add(identity)
+    _catalog_suites(value)
     return value
 
 
-def build_catalog(entries, output_path, private_key_path, *, publisher, generation, expires_at):
-    catalog = _catalog(
-        {
-            "catalog_version": CATALOG_VERSIONS[-1],
-            "publisher": publisher,
-            "generation": generation,
-            "expires_at": expires_at,
-            "entries": entries,
-        }
-    )
+def build_catalog(entries, output_path, private_key_path, *, publisher, generation, expires_at, suites=()):
+    """Sign and write a catalogue: v3 when it declares suites, otherwise v2 (#1088).
+
+    Agents before v3 refuse a v3 index, so an index without suites stays v2 and keeps
+    serving them unchanged.
+    """
+    suites = list(suites)
+    body = {
+        "catalog_version": limits.SUITES_CATALOG_VERSION if suites else 2,
+        "publisher": publisher,
+        "generation": generation,
+        "expires_at": expires_at,
+        "entries": entries,
+    }
+    if suites:
+        body["suites"] = suites
+    catalog = _catalog(body)
     if _timestamp(expires_at) <= datetime.now(UTC):
         _fail("Cannot publish an already expired catalog.")
     signature = b64encode(_private_key(private_key_path).sign(canonical_json(catalog))).decode("ascii")
@@ -171,7 +229,12 @@ def validate_catalog(
         _fail("Release catalog is expired.")
     if catalog["generation"] < minimum_generation:
         _fail("Release catalog generation rollback.")
-    return {**catalog, "entries": [e for e in catalog["entries"] if e["channel"] in channels]}
+    return {
+        **catalog,
+        "entries": [e for e in catalog["entries"] if e["channel"] in channels],
+        # Always present for the reader: [] for v1 and v2 (#1088).
+        "suites": [s for s in catalog.get("suites", []) if s["channel"] in channels],
+    }
 
 
 def catalog_entry(package, *, artifact, channel="stable", notes=""):

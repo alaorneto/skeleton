@@ -118,8 +118,13 @@ SERVICE_API_DOCUMENT = "service-api.md"
 SERVICE_API_HEADINGS = ("## Serviços", "## DTOs", "## Histórico de versões")
 
 
-# v1 entries lack dependency ranges; the verified artifact manifest stays authoritative.
-CATALOG_VERSIONS = (1, 2)
+# v1 entries lack dependency ranges; the verified artifact manifest stays authoritative. v3 adds
+# the publisher's suites (#1088): an index is v3 only when it declares one, so agents that read
+# only v1 and v2 keep reading every index without suites.
+CATALOG_VERSIONS = (1, 2, 3)
+SUITES_CATALOG_VERSION = 3
+MAX_SUITES = 256
+MAX_SUITE_MEMBERS = 64
 
 
 BUILD_EXCLUDED_DIRECTORIES = frozenset(
