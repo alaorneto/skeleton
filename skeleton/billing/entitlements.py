@@ -10,6 +10,7 @@ What an organization may use comes from its packages (#1034) and its billing sta
 - **Access:** the account's ``access_state``, kept by the dunning job (#399).
 - **Storage:** unlimited (``None``) while the base package sells MB above its storage allowance
   and the subscription is paying (``extras.billing_extras``, #1037): the MB above it are billed.
+  With GB contracted (#1085) and the packages setting an allowance, the allowance plus them.
   Otherwise ``NO_OPINION``: the packages' allowance applies (``skeleton.files.quota``). The
   platform's ``StorageQuota`` wins either way.
 - **Limits:** not here: the packages are one source of the core's organization limits (#1032);
@@ -40,6 +41,12 @@ class Summary:
     storage: int | None | object
     # The base package sells members above its members allowance and the subscription pays (#1037).
     extra_members: bool = False
+    # Members and bytes contracted above the packages' allowance (#1085).
+    contracted_members: int = 0
+    contracted_bytes: int = 0
+    # The organization's caps on the automatic excess (#1086); ``None``: no cap.
+    members_cap: int | None = None
+    storage_capped: bool = False
 
 
 def _summary(organization_id: UUID) -> Summary | None:
@@ -71,7 +78,7 @@ def _load(organization_id: UUID) -> Summary:
         package_apps,
     )
 
-    from .engine import account, clock, current_subscription
+    from .engine import GB, account, clock, contracted, current_subscription
     from .extras import billing_extras
 
     paid = paid_apps()
@@ -84,10 +91,32 @@ def _load(organization_id: UUID) -> Summary:
     entitled = frozenset(package_apps(packages))
     # Members and MB above the packages' allowance are billed instead of refused (#1037), only
     # when the packages set that allowance; otherwise the allowance (or the default) applies.
-    extra_member, extra_mb = billing_extras(current_subscription(), at=clock())
-    storage = None if extra_mb is not None and included_storage_bytes(packages) is not None else NO_OPINION
+    subscription = current_subscription()
+    now = clock()
+    extra_member, extra_mb = billing_extras(subscription, at=now)
+    quantities = contracted(subscription, at=now)
+    contracted_bytes = quantities["storage"] * GB
+    allowance = included_storage_bytes(packages)
+    storage: int | None | object = NO_OPINION
+    storage_cap = subscription.storage_overage_cap_bytes if subscription is not None else None
+    members_cap = subscription.members_overage_cap if subscription is not None else None
+    if extra_mb is not None and allowance is not None:
+        # The excess is billed; the organization's cap, when it set one, stops it (#1086).
+        storage = None if storage_cap is None else allowance + contracted_bytes + storage_cap
+    elif contracted_bytes and allowance is not None:
+        storage = allowance + contracted_bytes
     extra_members = extra_member is not None and included_members(packages) is not None
-    return Summary(paid, entitled, access, storage, extra_members)
+    return Summary(
+        paid,
+        entitled,
+        access,
+        storage,
+        extra_members,
+        quantities["members"],
+        contracted_bytes,
+        members_cap if extra_members else None,
+        extra_mb is not None and allowance is not None and storage_cap is not None,
+    )
 
 
 class BillingPolicy:
@@ -104,6 +133,10 @@ class BillingPolicy:
     def storage_quota(self, organization_id: UUID) -> int | None | object:
         summary = _summary(organization_id)
         return NO_OPINION if summary is None else summary.storage
+
+    def storage_capped(self, organization_id: UUID) -> bool:
+        summary = _summary(organization_id)
+        return summary is not None and summary.storage_capped
 
     def may_use_exempt_routes(self, organization_id: UUID, user: Any) -> bool:
         from skeleton.access.capabilities import BILLING_MANAGE, has_capability

@@ -67,8 +67,10 @@ def upload(request, organization_id, table_key, sysid):
         return _refused(request, back, _too_large())
     except (services.UnsupportedFileType, services.StorageChanged) as error:
         return _refused(request, back, " ".join(error.messages))
-    except services.QuotaExceeded:
-        return _refused(request, back, gettext("A cota de armazenamento da organização foi atingida."))
+    except services.QuotaExceeded as error:
+        from .quota import quota_message
+
+        return _refused(request, back, quota_message(error))
     except RecordSealed:
         return _refused(request, back, gettext("O registro está selado: os anexos não podem mais mudar."))
     return _detail(organization_id, table_key, sysid)

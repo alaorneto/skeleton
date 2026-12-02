@@ -23,17 +23,21 @@ def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value is not None else None
 
 
-def monthly_amount(price: Any, quantity: int) -> int:
-    """The recurring amount of an item normalized to one month (MRR), rounded half up."""
+def monthly_amount(price: Any, quantity: int, *, unit_amount: int | None = None) -> int:
+    """The recurring amount of an item normalized to one month (MRR), rounded half up.
+
+    ``unit_amount`` replaces the price's for a contracted member or GB (#1085).
+    """
     months = price.interval_count * (12 if price.interval == "year" else 1)
-    return (price.unit_amount * quantity * 2 + months) // (2 * months)
+    unit = price.unit_amount if unit_amount is None else unit_amount
+    return (unit * quantity * 2 + months) // (2 * months)
 
 
 def organization_billing_summary(*, now: datetime | None = None) -> dict[str, Any]:
     """Access state, subscription, MRR, open and overdue amounts of the context organization; {} without billing."""
     if not enabled():
         return {}
-    from .engine import current_subscription, live_items
+    from .engine import current_subscription, item_unit_amount, live_items
     from .models import BillingAccount, Invoice, Payment
 
     now = now or timezone.now()
@@ -41,9 +45,16 @@ def organization_billing_summary(*, now: datetime | None = None) -> dict[str, An
     if account is None:
         return {}
     subscription = current_subscription()
-    items = live_items(subscription, now=now) if subscription is not None else []
-    plan = next((item.price.product.code for item in items if item.price.product.kind == "base_plan"), "")
-    mrr = sum(monthly_amount(item.price, item.quantity) for item in items)
+    items = live_items(subscription, now=now, allowance=True) if subscription is not None else []
+    plan = next(
+        (
+            item.price.product.code
+            for item in items
+            if item.price.product.kind == "base_plan" and not item.allowance_metric
+        ),
+        "",
+    )
+    mrr = sum(monthly_amount(item.price, item.quantity, unit_amount=item_unit_amount(item)) for item in items)
     open_invoices = list(Invoice.objects.filter(status=Invoice.Status.OPEN).values("total", "amount_paid", "due_at"))
     open_amount = sum(max(row["total"] - row["amount_paid"], 0) for row in open_invoices)
     overdue = [row for row in open_invoices if row["due_at"] < now]

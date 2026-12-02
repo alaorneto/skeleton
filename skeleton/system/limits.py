@@ -172,11 +172,11 @@ def check_limit(organization_id: UUID | None, metric: str, increment: int = 1) -
         raise MissingTenantContext("Checking a limit requires the target organization's tenant context.")
     if increment <= 0:
         return
-    limit, _, _, _ = _limit(organization_id, metric)
+    limit, _, contributions, _ = _limit(organization_id, metric)
     if limit is None:
         return
     if int(definition.counter(organization_id)) + increment > limit:
-        raise QuotaLimitExceeded(metric, limit)
+        raise QuotaLimitExceeded(metric, limit, capped=any(item.capped for item in contributions))
 
 
 # --------------------------------------------------------------------------- packages (#1032)

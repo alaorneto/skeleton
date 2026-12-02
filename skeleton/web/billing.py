@@ -40,6 +40,21 @@ def _overview_url(organization_id):
     return reverse("billing-overview", kwargs={"organization_id": organization_id})
 
 
+def _back_url(request, organization_id):
+    """Where a change returns: the consumption page when it came from there (#1087), else the overview.
+
+    Only that exact address of this organization is accepted, never an address from the request.
+    """
+    consumption = reverse("billing-consumption", kwargs={"organization_id": organization_id})
+    wanted = request.POST.get("next") or request.GET.get("next") or ""
+    return consumption if wanted == consumption else _overview_url(organization_id)
+
+
+def _back_hidden(request, organization_id):
+    back = _back_url(request, organization_id)
+    return {"next": back} if back != _overview_url(organization_id) else {}
+
+
 def _meter_rows(statuses):
     """The contracted meters of the period with the share of the limit used (#525); unlimited ones are left out."""
     rows = []
@@ -377,7 +392,7 @@ def billing_package(request, organization_id):
                     )
                 else:
                     messages.success(request, gettext("Pacote trocado."))
-                return redirect(_overview_url(organization_id))
+                return redirect(_back_url(request, organization_id))
     elif request.method not in ("GET", "HEAD"):
         return HttpResponseNotAllowed(["GET", "HEAD", "POST"])
     packages, options = _package_options(service, actor, subscription)
@@ -391,6 +406,8 @@ def billing_package(request, organization_id):
             "chosen": chosen,
             "error": error,
             "free_until": _free_until(subscription),
+            "back_url": _back_url(request, organization_id),
+            "back_hidden": _back_hidden(request, organization_id).get("next", ""),
         },
         status=status,
     )
@@ -445,8 +462,8 @@ def _describe_addon(request, organization_id):
         subject=offer.name,
         message=message,
         submit_label=gettext("Contratar"),
-        cancel_url=_overview_url(organization_id),
-        hidden={"code": offer.code},
+        cancel_url=_back_url(request, organization_id),
+        hidden={"code": offer.code, **_back_hidden(request, organization_id)},
         template="skeleton/web/billing_confirm.html",
         context={"organization_id": organization_id, "terms": True},
     )
@@ -477,8 +494,8 @@ def _describe_removal(request, organization_id):
         subject=offer.name,
         message=message,
         submit_label=gettext("Remover add-on"),
-        cancel_url=_overview_url(organization_id),
-        hidden={"code": offer.code},
+        cancel_url=_back_url(request, organization_id),
+        hidden={"code": offer.code, **_back_hidden(request, organization_id)},
         context={"organization_id": organization_id},
     )
 
@@ -553,7 +570,7 @@ def _addon_action(request, organization_id, action):
         return confirmation_page(request, confirmation, status=400, error=_first_error(error))
     except service_errors.Conflict as error:
         return confirmation_page(request, confirmation, status=409, error=_conflict_message(error))
-    return redirect(_overview_url(organization_id))
+    return redirect(_back_url(request, organization_id))
 
 
 @tenant_page(capability=BILLING_MANAGE)
@@ -592,7 +609,7 @@ def billing_action(request, organization_id, action):
         messages.error(request, _first_error(error))
     except service_errors.Conflict as error:
         messages.error(request, _conflict_message(error))
-    return redirect(_overview_url(organization_id))
+    return redirect(_back_url(request, organization_id))
 
 
 @tenant_page()

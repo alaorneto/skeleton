@@ -57,6 +57,8 @@ Para organizações já existentes, trave configurações individualmente em `/p
 
 ## 6. Armazenamento por cliente e GB adicional
 
+A organização acompanha o próprio consumo em Configuração › Plano e consumo › **Consumo** ([cobrança](billing.md#superfícies)): pacote base, add-ons, usuários e espaço contra a franquia, pico e excedente. Com a cobrança ligada, ela troca o pacote, contrata e remove add-ons, contrata usuários e GB à parte e define o teto do excedente ali; sem a cobrança, a tela é só leitura e as mudanças ficam com a plataforma.
+
 Configure `FILES_STORAGE_ENCRYPTION_KEYS` e cadastre os buckets em `/platform/storage/`, marcando um deles como padrão. Toda organização nova nasce vinculada ao local padrão (ou ao escolhido no formulário de criação) sem visualizar qual local utiliza. A troca de local só é permitida enquanto a organização não tiver arquivos gravados ([locais de armazenamento](files.md#locais-de-armazenamento-da-plataforma)).
 
 A franquia de armazenamento é a dos pacotes (MB do pacote base mais os de cada add-on), e o preço do MB adicional fica no preço do pacote base (`extra_storage_mb_micros`, cobrado a partir de [#1037](https://github.com/alaorneto/skeleton/issues/1037)). A cota definida manualmente pela plataforma continua atuando como teto soberano.

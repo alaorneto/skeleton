@@ -105,6 +105,12 @@ def storage_quota(organization_id: UUID) -> int | None | object:
     return _policy.storage_quota(organization_id)
 
 
+def storage_capped(organization_id: UUID) -> bool:
+    """Whether the storage quota is a ceiling the organization set for itself (#1086), for the refusal's text."""
+    capped = getattr(_policy, "storage_capped", None)
+    return bool(capped(organization_id)) if capped is not None else False
+
+
 def may_use_exempt_routes(organization_id: UUID, user: Any) -> bool:
     if _policy is None:
         return True

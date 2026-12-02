@@ -44,6 +44,8 @@ class LimitContribution:
     amount: int
     # The source lifts the limit of the metric (#1037): the limit is ``None`` whatever the others add.
     unlimited: bool = False
+    # The amount is a ceiling the organization set for itself (#1086): a refusal says so.
+    capped: bool = False
 
 
 # A source answers the contributions it has for (organization, metric); empty: no opinion.
