@@ -2,6 +2,31 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.17.0](https://github.com/alaorneto/skeleton/compare/v0.16.0...v0.17.0) — 2026-12-02
+
+### Funcionalidades
+
+- Contratar usuários e espaço adicionais em quantidade fixa ([#1085](https://github.com/alaorneto/skeleton/issues/1085)) — PR [#1095](https://github.com/alaorneto/skeleton/pull/1095)
+- Teto do excedente de usuários e espaço definido pela organização ([#1086](https://github.com/alaorneto/skeleton/issues/1086)) — PR [#1095](https://github.com/alaorneto/skeleton/pull/1095)
+- Tela de consumo na configuração da organização ([#1087](https://github.com/alaorneto/skeleton/issues/1087)) — PR [#1095](https://github.com/alaorneto/skeleton/pull/1095)
+- Declarar suítes de apps no índice assinado (catálogo v3) ([#1088](https://github.com/alaorneto/skeleton/issues/1088)) — PR [#1101](https://github.com/alaorneto/skeleton/pull/1101)
+- Resolver o conjunto de versões de apps compatível com um núcleo alvo ([#1089](https://github.com/alaorneto/skeleton/issues/1089)) — PR [#1101](https://github.com/alaorneto/skeleton/pull/1101)
+- Conferir as apps instaladas em cada passo do núcleo e calcular suítes e "atualizar todas" ([#1090](https://github.com/alaorneto/skeleton/issues/1090)) — PR [#1101](https://github.com/alaorneto/skeleton/pull/1101)
+- Preparar no agente um plano por seleção do catálogo, baixando os pacotes na preparação ([#1091](https://github.com/alaorneto/skeleton/issues/1091)) — PR [#1101](https://github.com/alaorneto/skeleton/pull/1101)
+- Atualizar o núcleo e as apps com um comando na tela ([#1092](https://github.com/alaorneto/skeleton/issues/1092)) — PR [#1101](https://github.com/alaorneto/skeleton/pull/1101)
+- Instalar uma suíte completa pela tela ([#1093](https://github.com/alaorneto/skeleton/issues/1093)) — PR [#1101](https://github.com/alaorneto/skeleton/pull/1101)
+
+### Melhorias
+
+- Trocar o visual das abas para pílulas suaves em todo o sistema ([#1096](https://github.com/alaorneto/skeleton/issues/1096)) — PR [#1099](https://github.com/alaorneto/skeleton/pull/1099)
+- Abrir cada tela com o foco no campo ou na ação principal ([#1098](https://github.com/alaorneto/skeleton/issues/1098)) — PR [#1102](https://github.com/alaorneto/skeleton/pull/1102)
+- Alinhar os campos de uma mesma linha nos formulários ([#1097](https://github.com/alaorneto/skeleton/issues/1097)) — PR [#1100](https://github.com/alaorneto/skeleton/pull/1100)
+
+### Manutenção
+
+- Refazer os assets do frontend nos PRs do Dependabot e agrupar as atualizações de npm ([#1073](https://github.com/alaorneto/skeleton/issues/1073)) — PR [#1074](https://github.com/alaorneto/skeleton/pull/1074)
+- **deps:** Bump python from `9aaa474` to `f57c4c2` (PR [#1082](https://github.com/alaorneto/skeleton/pull/1082))
+
 ## [0.16.0](https://github.com/alaorneto/skeleton/compare/v0.15.0...v0.16.0) — 2026-12-01
 
 ### Melhorias
