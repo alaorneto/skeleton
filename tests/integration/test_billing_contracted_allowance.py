@@ -85,11 +85,11 @@ def test_contracted_members_and_gb_are_charged_in_advance_and_for_the_month_that
         invoice = engine.renew_due(now=APR1)
         found = lines(invoice)
         # In advance for April and, by the reconciliation, the March they were already in force.
-        assert ("subscription", "Usuários contratados: 3 × BRL 15,00", 3, 4500) in found
-        assert ("subscription", "Espaço contratado: 2 GB × BRL 0,51", 2, 102) in found
+        assert ("subscription", "Usuários contratados: 3 × 15,00 BRL", 3, 4500) in found
+        assert ("subscription", "Espaço contratado: 2 GB × 0,51 BRL", 2, 102) in found
         assert (
             "proration",
-            "Usuários contratados: 3 × BRL 15,00 — proporcional de 01/03/2026 a 01/04/2026",
+            "Usuários contratados: 3 × 15,00 BRL — proporcional de 01/03/2026 a 01/04/2026",
             3,
             4500,
         ) in found
@@ -125,7 +125,7 @@ def test_more_takes_effect_now_and_less_at_the_period_end(billing):
         live.refresh_from_db()
         assert live.revision == revision
         june = engine.renew_due(now=datetime(2026, 6, 1, tzinfo=UTC))
-        assert ("subscription", "Usuários contratados: 1 × BRL 15,00", 1, 1500) in lines(june)
+        assert ("subscription", "Usuários contratados: 1 × 15,00 BRL", 1, 1500) in lines(june)
         assert engine.contracted(engine.current_subscription(), at=datetime(2026, 6, 2, tzinfo=UTC))["members"] == 1
 
 

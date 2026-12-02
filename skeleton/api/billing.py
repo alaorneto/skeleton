@@ -31,7 +31,18 @@ from skeleton.api.openapi import (
 from skeleton.api.views import TenantAPI, request_fields
 
 ACTIONS = frozenset(
-    {"change-package", "add-addon", "remove-addon", "cancel", "resume", "voucher", "account", "checkout"}
+    {
+        "change-package",
+        "add-addon",
+        "remove-addon",
+        "cancel",
+        "resume",
+        "voucher",
+        "account",
+        "checkout",
+        "set-allowance",
+        "set-overage-cap",
+    }
 )
 PACKAGE = obj(
     {
@@ -82,8 +93,41 @@ OVERVIEW = obj(
         "usage": array(OBJECT),
     }
 )
+METER = obj(
+    {
+        "metric": string(enum=["members", "storage"]),
+        "used": INTEGER,
+        "peak": INTEGER,
+        "included_base": nullable(INTEGER),
+        "included_addons": INTEGER,
+        "contracted": INTEGER,
+        "included_total": nullable(INTEGER),
+        "excess": INTEGER,
+        "excess_amount": INTEGER,
+        "cap": nullable(INTEGER),
+        "unit_amount": nullable(INTEGER),
+        "contract_unit_amount": nullable(INTEGER),
+        "contracted_quantity": INTEGER,
+        "scheduled_quantity": nullable(INTEGER),
+    }
+)
+CONSUMPTION = obj(
+    {
+        "billing": BOOLEAN,
+        "currency": nullable(string()),
+        "packages": PACKAGES,
+        "monthly_total": nullable(INTEGER),
+        "members": METER,
+        "storage": METER,
+        "period_end": nullable(DATETIME),
+        "revision": nullable(INTEGER),
+        "can_contract": BOOLEAN,
+    }
+)
 ACTION_RESULT = obj(
-    {"packages": PACKAGES, "subscription": nullable(OBJECT), "url": string()}, required=(), closed=False
+    {"packages": PACKAGES, "subscription": nullable(OBJECT), "url": string(), "consumption": CONSUMPTION},
+    required=(),
+    closed=False,
 )
 
 
@@ -137,6 +181,31 @@ class BillingAPI(TenantAPI):
         )
 
 
+class ConsumptionAPI(TenantAPI):
+    """``GET /api/v1/o/<org>/billing/consumption/`` (#1087): the packages, members and storage against the allowance."""
+
+    openapi = {
+        "GET": Operation("Consumo da organização", CONSUMPTION, detail=False, capability="billing.view"),
+    }
+
+    def get(self, request, organization_id):
+        from skeleton.service_api.billing import BillingService
+
+        return Response(_dto(BillingService().consumption(actor=request.user)))
+
+
+def _optional_int(data, name):
+    value = data.get(name)
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        raise BoundaryError("invalid_request", gettext("Informe um número inteiro."), 400)
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        raise BoundaryError("invalid_request", gettext("Informe um número inteiro."), 400) from None
+
+
 class BillingActionAPI(TenantAPI):
     openapi_detail = "action"
     openapi = {
@@ -154,6 +223,12 @@ class BillingActionAPI(TenantAPI):
                     "billing_email": string(),
                     "tax_id": string(),
                     "country": string(),
+                    "metric": string(enum=["members", "storage"]),
+                    "quantity": INTEGER,
+                    "expected_quantity": INTEGER,
+                    "members": nullable(INTEGER),
+                    "storage_mb": nullable(INTEGER),
+                    "expected_revision": INTEGER,
                 },
                 required=(),
             ),
@@ -180,6 +255,25 @@ class BillingActionAPI(TenantAPI):
             return Response({"packages": _dto(packages)})
         if action == "remove-addon":
             return Response({"packages": _dto(service.remove_addon(actor=actor, code=code))})
+        if action == "set-allowance":
+            quantity, expected = _optional_int(data, "quantity"), _optional_int(data, "expected_quantity")
+            if quantity is None or expected is None:
+                raise BoundaryError("invalid_request", gettext("Informe a quantidade e a quantidade atual."), 400)
+            consumption = service.set_contracted_allowance(
+                actor=actor, metric=str(data.get("metric", "")), quantity=quantity, expected_quantity=expected
+            )
+            return Response({"consumption": _dto(consumption)})
+        if action == "set-overage-cap":
+            revision = _optional_int(data, "expected_revision")
+            if revision is None:
+                raise BoundaryError("invalid_request", gettext("Informe a revisão."), 400)
+            consumption = service.set_overage_cap(
+                actor=actor,
+                members=_optional_int(data, "members"),
+                storage_mb=_optional_int(data, "storage_mb"),
+                expected_revision=revision,
+            )
+            return Response({"consumption": _dto(consumption)})
         if action == "cancel":
             result = service.cancel(actor=actor)
         elif action == "resume":

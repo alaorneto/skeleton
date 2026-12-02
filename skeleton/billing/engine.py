@@ -351,8 +351,8 @@ def item_name(item: Any, price: Any, quantity: int | None = None) -> str:
     count = item.quantity if quantity is None else quantity
     unit = money.format_localized(allowance_unit_amount(price, metric) or 0, price.currency)
     if metric == AllowanceMetric.MEMBERS:
-        return gettext("Usuários contratados: %(n)s × %(price)s") % {"n": count, "price": f"{price.currency} {unit}"}
-    return gettext("Espaço contratado: %(n)s GB × %(price)s") % {"n": count, "price": f"{price.currency} {unit}"}
+        return gettext("Usuários contratados: %(n)s × %(price)s") % {"n": count, "price": f"{unit} {price.currency}"}
+    return gettext("Espaço contratado: %(n)s GB × %(price)s") % {"n": count, "price": f"{unit} {price.currency}"}
 
 
 def contracted(subscription: Any, *, at: datetime) -> dict[str, int]:

@@ -280,14 +280,23 @@ SETTINGS_GROUPS: tuple[tuple[str, Any, tuple[SettingsItem, ...]], ...] = (
     ),
     (
         "billing",
-        gettext_lazy("Cobrança"),
+        gettext_lazy("Plano e consumo"),
         (
+            # What the organization consumes of its packages (#1087); with billing off, only reading.
+            SettingsItem(
+                "billing-consumption",
+                gettext_lazy("Consumo"),
+                "insights",
+                "billing.view",
+                ("billing-consumption", "consumption-action"),
+                description=gettext_lazy("Pacotes, usuários e espaço: franquia, uso e excedente."),
+            ),
             SettingsItem(
                 "billing-overview",
                 gettext_lazy("Cobrança"),
                 "billing",
                 "billing",
-                ("billing-overview", "billing-action", "billing-pay"),
+                ("billing-overview", "billing-action", "billing-pay", "billing-package"),
             ),
         ),
     ),
@@ -317,7 +326,7 @@ _SETTINGS_DESCRIPTIONS = {
     "flows": gettext_lazy("Processos que a organização define sem código."),
     "tables": gettext_lazy("As tabelas que você pode consultar."),
     "audit": gettext_lazy("O que mudou nos registros, por quem e quando."),
-    "billing": gettext_lazy("Plano, apps contratadas e faturas."),
+    "billing": gettext_lazy("Faturas, pagamento, descontos e dados de cobrança."),
 }
 SETTINGS_GROUPS = tuple(
     (
