@@ -1,4 +1,4 @@
-{% load i18n skeleton_format %}<section aria-labelledby="attachments-heading" class="mt-8">
+{% load i18n skeleton_format %}<section aria-labelledby="attachments-heading" class="mt-8" data-no-initial-focus>
   <h2 id="attachments-heading" class="section-heading">{% translate "Anexos" %}</h2>
   <div class="table-scroll"><table><thead><tr><th scope="col">{% translate "Arquivo" %}</th><th scope="col" class="col-num">{% translate "Tamanho" %}</th><th scope="col">{% translate "Estado" %}</th>{% if attachments.can_write %}<th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th>{% endif %}</tr></thead><tbody>
   {% for row in attachments.rows %}<tr>

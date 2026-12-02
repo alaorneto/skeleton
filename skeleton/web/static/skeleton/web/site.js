@@ -871,3 +871,50 @@ for (const form of document.querySelectorAll("form[data-warn-unsaved]")) {
     event.returnValue = "";
   });
 }
+
+// Initial focus (#1098): a page opens with the focus where the person starts. In this order: the
+// error summary (above), a #fragment in the address (the browser's own), an element of the content
+// marked autofocus, the first field of the first form one fills in (a POST form, or a GET form with
+// a single field, such as a search) and, when the content has only buttons, its action button
+// (Cancel, when the action is the final, irreversible one of a confirmation).
+// Only what shows on the first screen counts, so a form at the end of a page never pulls it down;
+// a focus already placed is kept; forms in table rows and data-no-initial-focus regions are left out.
+(() => {
+  const main = document.querySelector("main");
+  const current = document.activeElement;
+  if (!main || summary || location.hash.length > 1) return;
+  if (current && current !== document.body && current !== document.documentElement) return;
+  const excluded = "[data-no-initial-focus]";
+  // A select is shown as its field with search (#996).
+  const shown = element => comboboxes.get(element) || element;
+  const onScreen = element => {
+    if (!element.getClientRects().length || element.closest(excluded)) return false;
+    const box = element.getBoundingClientRect();
+    return box.bottom > 0 && box.top < window.innerHeight;
+  };
+  const place = element => shown(element).focus({preventScroll: true});
+
+  const marked = main.querySelector("[autofocus]");
+  if (marked && !marked.disabled && shown(marked).getClientRects().length) return place(marked);
+
+  const fillable = "input:not([type=hidden], [type=submit], [type=button], [type=reset], [type=image], [role=combobox]), textarea, select";
+  for (const form of main.querySelectorAll("form")) {
+    if (form.closest("table") || form.closest(excluded)) continue;
+    const fields = [...form.querySelectorAll(fillable)].filter(field => !field.disabled && !field.readOnly && onScreen(shown(field)));
+    if (!fields.length) continue;
+    if ((form.getAttribute("method") || "get").toLowerCase() !== "post" && fields.length !== 1) continue;
+    let field = fields[0];
+    // In a group of options, the chosen one (ChoiceCards).
+    if (field.type === "radio") field = form.querySelector(`input[type=radio][name="${CSS.escape(field.name)}"]:checked`) || field;
+    return place(field);
+  }
+
+  // Only buttons: every visible control of the content, breadcrumbs aside, is a button.
+  const controls = [...main.querySelectorAll("a[href], button, input, select, textarea, [contenteditable=true]")]
+    .filter(element => element.getClientRects().length && !element.closest(".breadcrumbs") && !element.closest(excluded));
+  if (!controls.length || !controls.every(element => element.matches(".btn, .button"))) return;
+  let action = controls.find(element => element.matches(".btn-primary, .button, .btn-danger"));
+  // An irreversible action is never one key away: its confirmation opens on Cancel.
+  if (action && action.matches(".btn-danger")) action = (action.closest(".form-actions, form") || main).querySelector(".btn-secondary");
+  if (action && onScreen(action)) place(action);
+})();

@@ -85,6 +85,8 @@ class MarkdownEditor {
     if (textarea.rows) this.root.style.setProperty("--markdown-rows", String(textarea.rows));
     if (MAC) for (const button of this.buttons) button.title = button.title.replace(/Ctrl\+/g, "⌘").replace(/Alt\+/g, "⌥");
 
+    // O foco inicial da página (#1098) pode já estar no textarea: ele passa para o editor.
+    const focused = document.activeElement === textarea;
     textarea.before(this.root);
     this.root.append(textarea);
     textarea.classList.add("markdown-editor-source");
@@ -95,7 +97,7 @@ class MarkdownEditor {
     this.wireTabs();
     this.wireDialog();
     this.wireTextarea();
-    this.setMode(storedMode(), { focus: false });
+    this.setMode(storedMode(), { focus: focused });
   }
 
   // ------------------------------------------------------------- acessibilidade do conteúdo
