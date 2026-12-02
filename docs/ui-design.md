@@ -248,6 +248,25 @@ Avisos, erros e estados vazios seguem componentes padronizados em todas as telas
 - **Lista vazia:** tabelas usam `components/empty-row.html`; cartões e listas usam `{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum aplicativo instalado.") icon="apps"|concept_icon %}` (com `hint`, `action_url` e `action_label` opcionais), sempre com o ícone do conceito listado.
 - `tests/unit/test_ui_vocabulary.py` bloqueia `alert`, `error-summary` e `empty-state` escritos manualmente fora dos componentes (única exceção: o estado vazio da página inicial, com seus links).
 
+### Foco inicial
+
+Toda tela abre com o foco do teclado no lugar em que a pessoa começa ([#1098](https://github.com/alaorneto/skeleton/issues/1098)): quem usa teclado ou leitor de tela não atravessa cabeçalho e menu para chegar ao que veio fazer. O `site.js` aplica a regra ao carregar cada página do shell, do setup e das apps que estendem `skeleton/web/base.html`, olhando só o conteúdo (`<main>`), na primeira ordem que se aplica:
+
+1. **Resumo de erros:** com erro de validação, o foco fica no resumo (`components/form-errors.html` ou `error-summary.html`), que leva a cada campo.
+2. **Âncora no endereço:** com `#alvo` na URL, o navegador decide e o foco não é movido.
+3. **Escolha explícita:** um elemento do conteúdo com o atributo `autofocus` (um `select` recebe o foco no seu campo com busca).
+4. **Formulário:** o primeiro campo preenchível do primeiro formulário `POST` visível; num formulário `GET`, só quando ele tem um campo único, como uma busca. Num grupo de opções (`ChoiceCards`), a opção marcada; numa lista de escolha, o campo com busca; num texto formatado, o editor. Exemplos: login, perfil, criação e edição de registro, confirmação com motivo, página de busca.
+5. **Só botões:** quando todos os controles visíveis do conteúdo, fora o breadcrumb, são botões (`.btn`), o foco vai para o botão de ação (`btn-primary`). Exemplos: aceitar convite, criar link de assinatura, "Pedir acesso". Na [confirmação](#ações-pela-intenção) de uma ação irreversível (envio final `btn-danger`), o foco vai para "Cancelar" (o `btn-secondary` ao lado), para que um Enter logo ao abrir nunca execute a ação. Exemplos: confirmação sem motivo, "Sair da organização", excluir bloco ou registro.
+
+Telas de conteúdo (listas com tabela, painéis, detalhes, hubs de cartões) não recebem foco automático: a pessoa começa pela leitura. A regra também nunca:
+
+- tira um foco já colocado (pela pessoa ou pelo navegador);
+- move a página: só conta o que aparece na primeira tela, então um formulário no fim de um detalhe não puxa a rolagem;
+- considera formulários em linhas de tabela, campos desabilitados ou somente leitura, painéis recolhidos (`details` fechado, `create-panel`) e abas ocultas;
+- considera regiões marcadas com `data-no-initial-focus`, usadas no conteúdo complementar de uma tela: os painéis de comentários e de anexos do registro e os encaixes do tipo `panel`.
+
+Para desviar da regra numa tela, marque com `autofocus` o campo ou botão certo, ou com `data-no-initial-focus` a região que não deve receber o foco; nunca chame `focus()` em script próprio ao carregar. O portal de pessoas externas e as páginas de erro autônomas (`error_base.html`) não carregam `site.js`: neles, o `autofocus` é escrito no template quando houver um campo ou ação principal (as páginas de erro já o trazem em "Ir para o início" e, na página expirada, em "Entrar novamente"). Um template nunca tem mais de um `autofocus` (`tests/unit/test_initial_focus.py`).
+
 ### Encaixes de interface
 
 Uma app reserva lugares nas próprias telas para outras apps preencherem ([encaixes de interface](extending.md#encaixes-de-interface), desde 0.15.0, [#1052](https://github.com/alaorneto/skeleton/issues/1052)). A tela dona escreve `{% load skeleton_slots %}{% render_slot "orders.customer_highlights" customer_id=customer.sysid %}` e o núcleo desenha as contribuições visíveis com os componentes abaixo (templates em `skeleton/web/templates/skeleton/web/slots/`); sem contribuição visível, nada sai. Quando usar cada tipo está em [os cinco tipos](extending.md#os-cinco-tipos), e a página da nota de `examples/notes` (`examples/notes/templates/example_notes/note.html`) mostra um encaixe de destaques abaixo do cabeçalho, envolto numa `<section aria-label>` só quando há contribuição. Para um leiaute próprio, `{% slot_items "orders.customer_tabs" customer_id=customer.sysid as abas %}` entrega os `SlotItem` (`contribution`, `data`, `urls`, `url`, `enabled`) sem executar o `context` de novo.
@@ -383,6 +402,7 @@ Todo texto visível em templates deve passar pelo gettext ([#172](https://github
 - Sem scripts inline nem CDN: o JavaScript do Flowbite é servido localmente de `static/skeleton/web/vendor/flowbite-4.0.2/`.
 - Degradação graciosa sem JavaScript: menus móveis e menu da conta abrem via `@media (scripting: none)` (variante `noscript:`), e abas de registros voltam a seções empilhadas.
 - Abas mantêm semântica ARIA e navegação por teclado (`ArrowLeft`, `ArrowRight`, `Home`, `End`) em `site.js`.
+- Toda tela abre com o foco no primeiro campo do formulário, no campo único ou, numa tela só de botões, no botão de ação; numa confirmação irreversível, em "Cancelar" ([foco inicial](#foco-inicial)).
 - **Proteção contra envio duplo:** `site.js` bloqueia um segundo envio do mesmo formulário POST até a navegação mudar, aplicando `aria-disabled` aos botões (nunca `disabled`, que omitiria `name`/`value` do botão acionado) e reabilitando ao voltar pelo histórico (`pageshow`). Formulários que devolvem download na mesma página usam `data-allow-resubmit`.
 - **Estado de processamento:** o `<button>` que submeteu o formulário recebe `aria-busy="true"`, trocando seu ícone por um anel giratório via CSS; `data-busy-label` troca também o texto (por exemplo, "Gerando o plano…"), recomendado em operações de vários segundos como etapas de atualização. Páginas de espera auto-recarregadas usam `<span class="spinner" aria-hidden="true"></span>` no lugar do ícone de `message info`. Com `prefers-reduced-motion: reduce`, a rotação para, mantendo o feedback textual.
 - **Pílula de atividade (`activity-pill`):** reúne Notificações e Tarefas no cabeçalho em um grupo rotulado "Atividade" com dois links — ícones nas pontas e contadores centralizados (`activity-count`, largura fixa para `"9+"`), sempre visíveis (`0` em cinza via `activity-count-empty`, valor na cor da marca e `"9+"` acima de 9, `COUNTER_CAP`). Nome e quantidade de cada link vão em `sr-only`, enquanto o número visível leva `aria-hidden`.
