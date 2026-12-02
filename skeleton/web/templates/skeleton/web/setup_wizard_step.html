@@ -1,0 +1,19 @@
+{% extends "skeleton/web/base.html" %}
+{% load i18n %}
+{% block title %}{{ wizard_step.label }} · {% translate "Assistente de configuração" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div>
+<div class="page-header">
+  <div class="min-w-0">
+    <p class="page-eyebrow">{% blocktranslate with current=wizard_step.number total=wizard_progress.total %}Assistente de configuração · Passo {{ current }} de {{ total }}{% endblocktranslate %}</p>
+    <h1>{{ wizard_step.label }}</h1>
+    {% if wizard_step.description %}<p class="page-description">{{ wizard_step.description }}</p>{% endif %}
+  </div>
+</div>
+{% include "skeleton/web/components/flow-steps.html" with steps=flow_steps %}
+<div class="mt-6">
+{% block wizard_body %}{% endblock %}
+</div>
+{% block wizard_footer %}{% endblock %}
+</div>
+{% endblock %}

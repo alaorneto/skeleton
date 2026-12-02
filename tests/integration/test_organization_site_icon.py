@@ -178,7 +178,9 @@ def test_removing_the_icon_goes_through_the_confirmation(scenario):
     assert page.status_code == 200 and "Remover ícone" in page.content.decode()
     assert dict(page.context["hidden"]) == {"action": "remove", "revision": 2}
     assert settings_row(scenario.a).icon_key  # The GET changes nothing.
-    assert admin.get(url).status_code == 405
+    upload_page = admin.get(url)
+    assert upload_page.status_code == 200 and 'name="icon"' in upload_page.content.decode()
+    assert settings_row(scenario.a).icon_key  # Opening the upload page changes nothing.
     assert remove(admin, scenario.a, 2).status_code == 302
     assert not settings_row(scenario.a).icon_key
     # The settings page: sections and a single primary button.

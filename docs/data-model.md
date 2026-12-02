@@ -21,7 +21,7 @@ As classes base de registro são **abstratas**: o Django copia seus campos para 
 | Dado de negócio com proprietário e controle de acesso por registro | `SecuredRecord` | Tudo acima mais proprietário, visibilidade e grupo; base para negócio organizacional e gateway genérico |
 | Tabela de Django ou allauth | Modelo oficial da biblioteca | Não adaptar às bases próprias; registrar a exceção técnica nominal no catálogo |
 
-Um `OrganizationRecord` não exposto que pertence a um registro de negócio — como o item de uma área de trabalho ou a linha de um documento — pode atuar como **tabela derivada**: ele declara `TableSpec.access_parent` e tem seu acesso decidido pelo `SecuredRecord` exposto do pai, sem autorização própria ([tabelas derivadas](access-control.md#tabelas-derivadas)).
+Um `OrganizationRecord` não exposto que pertence a um registro de negócio — como o item de uma área de trabalho ou a linha de um documento — pode atuar como **tabela derivada**: ele declara `TableSpec.access_parent` e tem seu acesso decidido pelo `SecuredRecord` exposto do pai, sem autorização própria ([tabelas derivadas](access-control.md#tabelas-derivadas)). Um contêiner `SecuredRecord` exposto também pode declarar `TableSpec.admin_reads=False` quando o papel `organization_admin` não deve ler suas linhas nem as derivadas sem concessão explícita ([contêiner sem leitura administrativa](access-control.md#contêiner-sem-leitura-administrativa)).
 
 Existe ainda uma quarta base, **`OperationalRecord`**, reservada ao estado de pipelines do núcleo (jobs, outbox, entregas e estado de leitura de notificações). Ela não deve ser usada para dados de negócio; veja a seção [Tabelas operacionais (ADR)](#tabelas-operacionais-adr).
 

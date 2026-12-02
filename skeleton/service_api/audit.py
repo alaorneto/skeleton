@@ -135,9 +135,10 @@ class AuditService(ServiceAPI):
         route = access_route(spec.model)
         if route is None:
             raise NotFound()
-        if not is_organization_admin(_user(actor)):
+        audited = route.anchor if route.path else spec.model
+        admin_reads = bool(getattr(get_spec(audited._meta.label_lower), "admin_reads", True))
+        if not (is_organization_admin(_user(actor)) and admin_reads):
             # A derived row (#564): audit on the anchor table and read on its anchor record.
-            audited = route.anchor if route.path else spec.model
             try:
                 allowed = has_table_permission(audited, user=_user(actor), action="audit")
             except PermissionDenied:

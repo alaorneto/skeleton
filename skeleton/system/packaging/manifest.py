@@ -23,6 +23,7 @@ from .limits import (
     ACCESS_PROFILE_ID,
     ACCESS_PROFILES_CORE_MINIMUM,
     ADMIN_REQUIREMENT_CORE_MINIMUM,
+    ADMIN_SCREEN_SETTINGS_CORE_MINIMUM,
     BUNDLED_KIND,
     BUNDLED_KINDS,
     BUNDLED_LABEL_PREFIX,
@@ -287,6 +288,18 @@ def _validate_presentation(m, r, label, prefix):
         m["compatibility"]["skeleton"], ADMIN_REQUIREMENT_CORE_MINIMUM
     ):
         _fail("A screen requirement (require) needs a core minimum of " + ADMIN_REQUIREMENT_CORE_MINIMUM + ".")
+    if any(
+        screen.get("routes")
+        or screen.get("capability") is not None
+        or screen.get("permission") is not None
+        or (
+            screen.get("scope") == "organization"
+            and screen.get("kind") == "custom"
+            and not screen.get("organization_admin_only", False)
+        )
+        for screen in screens
+    ) and not _core_floor_at_least(m["compatibility"]["skeleton"], ADMIN_SCREEN_SETTINGS_CORE_MINIMUM):
+        _fail("Screen routes or custom gates require a core minimum of " + ADMIN_SCREEN_SETTINGS_CORE_MINIMUM + ".")
     if "service_api" in r:
         _validate_service_api(r["service_api"], prefix)
         if not _core_floor_at_least(m["compatibility"]["skeleton"], SERVICE_API_CORE_MINIMUM):

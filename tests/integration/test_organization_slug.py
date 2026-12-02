@@ -335,10 +335,11 @@ def test_pages_mark_the_input_and_change_the_slug(change_scenario):
     settings_url = reverse("web:organization-settings", kwargs={"organization_id": b.pk})
     check_url = reverse("web:organization-slug-check", kwargs={"organization_id": b.pk})
     admin = support.login(admin_b, password=PASSWORD)
-    page = admin.get(settings_url).content.decode()
+    url = reverse("web:organization-slug", kwargs={"organization_id": b.pk})
+    assert f'href="{url}"' in admin.get(settings_url).content.decode()
+    page = admin.get(url).content.decode()
     assert f'data-slug-check="{check_url}"' in page and 'data-slug-current="slug-change-b"' in page
     token = admin.cookies["csrftoken"].value
-    url = reverse("web:organization-slug", kwargs={"organization_id": b.pk})
     refused = admin.post(url, {"slug": a.slug, "expected_revision": b.revision, "csrfmiddlewaretoken": token})
     assert refused.status_code == 400 and TAKEN in refused.content.decode()
     stale = admin.post(url, {"slug": "slug-change-x", "expected_revision": 999, "csrfmiddlewaretoken": token})

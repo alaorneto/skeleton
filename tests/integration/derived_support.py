@@ -33,8 +33,8 @@ def _meta(base, table):
 
 
 @contextmanager
-def derived_tables(owner_schema_editor, *, item_spec=None, sealable=False):
-    """Create and register the three tables; ``item_spec`` adds TableSpec options to ``WorkItem``."""
+def derived_tables(owner_schema_editor, *, item_spec=None, workspace_spec=None, sealable=False):
+    """Create and register the three tables; ``item_spec``/``workspace_spec`` add TableSpec options."""
     workspace = type(
         "Workspace",
         (SecuredRecord,),
@@ -72,6 +72,7 @@ def derived_tables(owner_schema_editor, *, item_spec=None, sealable=False):
             read_fields=("title",),
             write_fields=("title",),
             expose_api=True,
+            **(workspace_spec or {}),
         ),
         registry.TableSpec(
             model=item,

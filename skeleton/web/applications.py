@@ -78,11 +78,13 @@ def application_admin(request, organization_id, app_label):
     )
 
 
-@tenant_page(capability=_apps_capability)
+@tenant_page()
 @require_safe
 def application_admin_screen(request, organization_id, app_label, screen_id):
-    ApplicationAdministrationService().application(actor=request.user, app_label=app_label)  # 404 if hidden.
+    """Redirect to the screen's canonical route inside the settings area (#1103)."""
     manifest, screen = resolve_application_screen(app_label, screen_id, user=request.user, scope="organization")
+    if screen.kind == "configuration" or screen.organization_admin_only:
+        ApplicationAdministrationService().application(actor=request.user, app_label=app_label)  # 404 if hidden.
     return redirect(tenant_screen_url(manifest, screen, organization_id))
 
 

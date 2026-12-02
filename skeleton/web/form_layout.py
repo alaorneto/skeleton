@@ -41,6 +41,8 @@ def _text_span(max_length: int | None) -> tuple[int, bool]:
 
 def natural_form_span(field: forms.Field) -> tuple[int, bool]:
     """``(span, flexible)`` of a form field: its natural width and whether it may take a row's rest."""
+    if getattr(field, "missing_prerequisite", None) is not None:
+        return FULL, False
     widget = field.widget
     if isinstance(widget, (forms.RadioSelect, forms.CheckboxSelectMultiple, forms.Textarea)):
         return FULL, False

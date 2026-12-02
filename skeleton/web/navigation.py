@@ -128,7 +128,20 @@ SETTINGS_GROUPS: tuple[tuple[str, Any, tuple[SettingsItem, ...]], ...] = (
                 gettext_lazy("Geral"),
                 "organization",
                 "organization_admin",
-                ("web:organization-settings", "web:organization-logo-update", "web:organization-icon-update"),
+                (
+                    "web:organization-settings",
+                    "web:organization-slug",
+                    "web:organization-logo-update",
+                    "web:organization-icon-update",
+                ),
+            ),
+            SettingsItem(
+                "web:organization-setup",
+                gettext_lazy("Assistente de configuração"),
+                "configuration",
+                "setup_wizard",
+                ("web:organization-setup",),
+                description=gettext_lazy("Passos iniciais das apps para deixar a organização pronta para uso."),
             ),
             SettingsItem(
                 "web:site-domains",
@@ -364,6 +377,8 @@ def _gate_open(gate: str, facts: dict[str, Any]) -> bool:
         return facts["billing"] and "billing.view" in facts["capabilities"]
     if gate == "audit":
         return facts["is_admin"] or any(action == "audit" for _, action in facts["table_permissions"])
+    if gate == "setup_wizard":
+        return "apps.manage" in facts["capabilities"] and facts["setup_wizard"]
     if gate.startswith("access:"):
         return gate.removeprefix("access:") in facts["access_sections"]
     return gate in facts["capabilities"]
@@ -385,8 +400,12 @@ def settings_navigation(
     ``app_entries`` (``app_settings_entries``) become the last group, "Apps" (#1058); when one of
     them is the current page, it is the only entry marked.
     """
+    from skeleton.system.setup_wizard import all_setup_steps, effective_setup_steps
     from skeleton.tenancy.site_domains import custom_domains_enabled
 
+    has_setup_wizard = bool(
+        all_setup_steps() and current_context().organization_id is not None and effective_setup_steps()
+    )
     sections = {section["id"]: section for section in access_sections}
     facts = {
         "capabilities": capabilities,
@@ -395,6 +414,7 @@ def settings_navigation(
         "access_sections": sections,
         "custom_domains": custom_domains_enabled(),
         "billing": bool(getattr(settings, "SKELETON_BILLING_ENABLED", False)),
+        "setup_wizard": has_setup_wizard,
     }
     in_area = view_name in SETTINGS_ROUTE_NAMES
     groups = []
@@ -431,32 +451,44 @@ def settings_navigation(
     return groups
 
 
-def app_settings_entries(organization_id: Any, *, capabilities: frozenset[str], path: str) -> list[dict[str, Any]]:
-    """The "Apps" group of the settings area (#1058): one entry per organization screen of an effective app.
+def app_settings_entries(
+    organization_id: Any,
+    *,
+    capabilities: frozenset[str],
+    path: str,
+    view_name: str = "",
+    table_permissions: frozenset[tuple[str, str]] = frozenset(),
+) -> list[dict[str, Any]]:
+    """The "Apps" group of the settings area (#1058, #1103): organization screens of effective apps.
 
-    Only for whom holds ``apps.manage``, the same gate as the screens themselves; each entry links
-    to the route the screen already has, which keeps its own authorization. In the order of the
-    apps in the navigation and of the screens in each app; the icon is the app's own.
+    Each screen uses its own visibility gate (``apps.manage`` by default, or the capability /
+    table permission declared on the screen); every target route still revalidates on the server.
+    A screen is marked current on its own route, on any sub-route declared in ``routes``, or on
+    any path under its URL prefix.
     """
-    from skeleton.access.capabilities import APPS_MANAGE
-
-    if APPS_MANAGE not in capabilities:
-        return []
     from django.http import Http404
     from django.urls import NoReverseMatch
 
-    from skeleton.system.administration import effective_organization_screens, tenant_screen_url
+    from skeleton.system.administration import effective_organization_screens, screen_gate_open, tenant_screen_url
     from skeleton.system.app_icons import EntryIcon, entry_icon, icons_shared_between_apps
 
-    screens = effective_organization_screens()
-    shared = icons_shared_between_apps() if screens else None
+    screens = [
+        (manifest, screen)
+        for manifest, screen in effective_organization_screens()
+        if screen_gate_open(screen, capabilities=capabilities, table_permissions=table_permissions)
+    ]
+    if not screens:
+        return []
+    shared = icons_shared_between_apps()
     entries = []
+    matches: list[tuple[tuple[int, int], int]] = []
     for manifest, screen in screens:
         try:
             url = tenant_screen_url(manifest, screen, organization_id)
         except (Http404, NoReverseMatch):
             continue  # A custom URL outside the app's own routes is never linked (E013 reports it).
         icon = entry_icon(manifest, manifest.navigation[0], shared=shared) if manifest.navigation else EntryIcon()
+        idx = len(entries)
         entries.append(
             {
                 "label": screen.label,
@@ -464,9 +496,17 @@ def app_settings_entries(organization_id: Any, *, capabilities: frozenset[str], 
                 "icon_svg": icon.markup,
                 "description": manifest.label,
                 "url": url,
-                "current": path.startswith(url),
+                "current": False,
             }
         )
+        prefix = url if url.endswith("/") else url + "/"
+        if view_name and (view_name == screen.url_name or view_name in screen.routes):
+            matches.append(((2, len(url)), idx))
+        elif path == url or path.startswith(prefix):
+            matches.append(((1, len(url)), idx))
+    if matches:
+        _, best = max(matches)
+        entries[best]["current"] = True
     return entries
 
 
@@ -476,15 +516,22 @@ def settings_navigation_for(request: HttpRequest, organization_id: Any) -> list[
     facts = _navigation_facts(request, user, organization_id)
     match = getattr(request, "resolver_match", None)
     resource = match.kwargs.get("resource") if match is not None else None
+    view_name = match.view_name if match is not None else ""
     access = _access_navigation(organization_id, resource, facts["capabilities"])
     return settings_navigation(
         organization_id,
-        view_name=match.view_name if match is not None else "",
+        view_name=view_name,
         capabilities=facts["capabilities"],
         is_admin=facts["is_admin"],
         table_permissions=facts["table_permissions"],
         access_sections=access["access_sections"],
-        app_entries=app_settings_entries(organization_id, capabilities=facts["capabilities"], path=request.path),
+        app_entries=app_settings_entries(
+            organization_id,
+            capabilities=facts["capabilities"],
+            path=request.path,
+            view_name=view_name,
+            table_permissions=facts["table_permissions"],
+        ),
     )
 
 
@@ -608,7 +655,15 @@ def _signed_in_shell(request: HttpRequest, user: Any, site: Any) -> dict[str, An
     capabilities = facts["capabilities"]
     values.update(_access_navigation(organization_id, resource, capabilities))
     values["admission_links"] = _admission_links(organization_id, capabilities, request.path)
-    # The settings area (#621): the gear for whom sees some entry, and the settings menu on its routes.
+    # The settings area (#621, #1103): the gear for whom sees some entry, and the settings menu on its routes
+    # as well as on any app configuration screen (and its sub-routes).
+    app_entries = app_settings_entries(
+        organization_id,
+        capabilities=capabilities,
+        path=request.path,
+        view_name=view_name,
+        table_permissions=facts["table_permissions"],
+    )
     groups = settings_navigation(
         organization_id,
         view_name=view_name,
@@ -616,11 +671,11 @@ def _signed_in_shell(request: HttpRequest, user: Any, site: Any) -> dict[str, An
         is_admin=facts["is_admin"],
         table_permissions=facts["table_permissions"],
         access_sections=values["access_sections"],
-        app_entries=app_settings_entries(organization_id, capabilities=capabilities, path=request.path),
+        app_entries=app_entries,
     )
     values["settings_navigation"] = groups
     values["can_open_settings"] = can_open_settings(groups)
-    values["settings_area"] = view_name in SETTINGS_ROUTE_NAMES
+    values["settings_area"] = view_name in SETTINGS_ROUTE_NAMES or any(entry["current"] for entry in app_entries)
     values["organization_brand"] = _brand(organization_id, site)
     from skeleton.records.search import global_search_declared
 

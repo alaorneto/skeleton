@@ -17,6 +17,8 @@ FIELD_DIMENSIONS_CORE_MINIMUM = "0.0.0"
 MARKDOWN_WIDGET_CORE_MINIMUM = "0.9.0"
 # The name of a registered condition: the app label, a dot and a simple identifier.
 _REQUIREMENT = re.compile(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\Z")
+_CAPABILITY = re.compile(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\Z")
+_PERMISSION_ACTIONS = ("read", "create", "update", "delete", "restore", "manage_access", "audit")
 WIDGETS = frozenset(
     {
         "text",
@@ -61,6 +63,12 @@ class AdminScreenSpec:
     # Only on organization ``custom`` screens (#1058): a condition the app registers with
     # ``register_admin_requirement``; with a reason, the screen opens read-only and refuses writes.
     require: str | None = None
+    # Sub-routes owned by an organization ``custom`` screen (#1103): keep ``settings_area`` active.
+    routes: tuple[str, ...] = ()
+    # Optional visibility/access gates on organization ``custom`` screens (#1103): a core capability
+    # (e.g. ``flows.manage``) or an owned table permission (``<app_label>.<model>:<action>``).
+    capability: str | None = None
+    permission: str | None = None
 
 
 @dataclass(frozen=True)

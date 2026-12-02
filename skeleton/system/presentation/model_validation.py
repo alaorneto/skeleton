@@ -240,13 +240,33 @@ def _validate_navigation(manifest, routes):
             raise ValidationError("Application navigation must resolve within its own namespace.") from exc
 
 
+def _collect_route_names(patterns, prefix=""):
+    """Every ``namespace:name`` defined inside a URL pattern tree (including routes with extra kwargs, #1103)."""
+    from django.urls.resolvers import URLPattern, URLResolver
+
+    names = set()
+    for pattern in patterns or ():
+        if isinstance(pattern, URLResolver):
+            ns = pattern.namespace or pattern.app_name
+            nested = f"{prefix}:{ns}" if prefix and ns else (ns or prefix)
+            names.update(_collect_route_names(pattern.url_patterns, nested))
+        elif isinstance(pattern, URLPattern) and pattern.name:
+            names.add(f"{prefix}:{pattern.name}" if prefix else pattern.name)
+    return names
+
+
 def _validate_screens(manifest, routes):
     from uuid import UUID
 
     from django.core.exceptions import ValidationError
     from django.urls import NoReverseMatch, reverse
 
+    from skeleton.access.capabilities import BUILTIN_ROLES
+
     from . import get_admin_handler, get_admin_requirement  # The package registry: tests patch it there.
+
+    defined_routes = _collect_route_names(routes)
+    known_capabilities = frozenset().union(*(role.capabilities for role in BUILTIN_ROLES.values()))
 
     for screen in manifest.administration.screens:
         if screen.handler_id:
@@ -262,6 +282,11 @@ def _validate_screens(manifest, routes):
                     f"{screen.id}: screen requirement {screen.require} is not registered "
                     "(register_admin_requirement in AppConfig.ready())."
                 ) from exc
+        if screen.capability and screen.capability not in known_capabilities:
+            raise ValidationError(f"{screen.id}: unknown capability {screen.capability!r}.")
+        if screen.permission:
+            table_key, _action = screen.permission.split(":", 1)
+            _owned_spec(manifest, table_key)
         if screen.url_name:
             try:
                 if routes is None:
@@ -269,6 +294,65 @@ def _validate_screens(manifest, routes):
                 reverse(screen.url_name, urlconf=routes, kwargs={"organization_id": UUID(int=1)})
             except NoReverseMatch as exc:
                 raise ValidationError(f"{screen.id}: custom URL cannot resolve within its application.") from exc
+        for route_name in screen.routes:
+            if route_name not in defined_routes:
+                raise ValidationError(
+                    f"{screen.id}: declared route {route_name!r} does not exist in {manifest.app_label}."
+                )
+
+
+def navigation_configuration_warnings(manifest) -> list[str]:
+    """Warn when a ``navigation`` entry points to an organization configuration screen or sub-route (#1105)."""
+    from uuid import UUID
+
+    from django.core.exceptions import ValidationError
+    from django.urls import NoReverseMatch, reverse
+
+    if not manifest.navigation or not manifest.administration.screens:
+        return []
+    try:
+        routes = _validate_application_routes(manifest)
+    except ValidationError:
+        return []
+    if routes is None:
+        return []
+    sample = UUID(int=1)
+    screen_route_names: set[str] = set()
+    screen_prefixes: list[tuple[str, str]] = []
+    for screen in manifest.administration.screens:
+        if screen.scope != "organization" or screen.kind != "custom":
+            continue
+        if screen.url_name:
+            screen_route_names.add(screen.url_name)
+            try:
+                resolved = reverse(screen.url_name, urlconf=routes, kwargs={"organization_id": sample})
+            except NoReverseMatch:
+                resolved = ""
+            if resolved:
+                prefix = resolved if resolved.endswith("/") else resolved + "/"
+                screen_prefixes.append((screen.id, prefix))
+        screen_route_names.update(screen.routes)
+
+    warnings = []
+    for entry in manifest.navigation:
+        if entry.url_name in screen_route_names:
+            warnings.append(
+                f"{manifest.app_label}: navigation entry {entry.label!r} ({entry.url_name}) points to a "
+                "configuration screen or sub-route declared in administration.screens."
+            )
+            continue
+        try:
+            nav_path = reverse(entry.url_name, urlconf=routes, kwargs={"organization_id": sample})
+        except NoReverseMatch:
+            continue
+        for screen_id, prefix in screen_prefixes:
+            if nav_path == prefix.rstrip("/") or nav_path.startswith(prefix):
+                warnings.append(
+                    f"{manifest.app_label}: navigation entry {entry.label!r} ({entry.url_name}) points under "
+                    f"configuration screen {screen_id!r}."
+                )
+                break
+    return warnings
 
 
 def validate_presentation(manifest) -> None:

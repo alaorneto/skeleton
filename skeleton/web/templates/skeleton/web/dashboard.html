@@ -12,5 +12,6 @@ Configuração › Você › Seu vínculo (#1029), não aqui.
     <h1>{{ organization.name }}</h1>
   </div>
 </div>
+{% if setup_wizard_card %}{% include "skeleton/web/components/setup-wizard-card.html" %}{% endif %}
 {% include "skeleton/web/pages/blocks.html" %}
 {% endblock %}

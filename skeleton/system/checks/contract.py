@@ -2,13 +2,13 @@
 
 from django.apps import apps
 from django.conf import settings
-from django.core.checks import Error, register
+from django.core.checks import Error, Warning, register
 from django.db import models
 
 from skeleton.common.migration_operations import SENSITIVE
 
 from ..app_registry import CORE_APP_LABELS, all_apps, dependency_problems, validate_documentation
-from ..presentation import validate_presentation
+from ..presentation import navigation_configuration_warnings, validate_presentation
 from ..registry import all_specs
 
 
@@ -108,6 +108,17 @@ def record_contract_checks(app_configs=None, **kwargs):
                 Error(
                     f"{model._meta.label}: operational tables are pipeline state; never exposed or externally writable.",
                     id="skeleton.E020",
+                )
+            )
+        if getattr(spec, "admin_reads", True) is False and (
+            not spec.expose_api or not issubclass(model, SecuredRecord) or getattr(spec, "access_parent", None)
+        ):
+            errors.append(
+                Error(
+                    f"{model._meta.label}: admin_reads=False is only for an exposed SecuredRecord container.",
+                    hint="Set admin_reads=False only on an exposed SecuredRecord (a container); derived tables "
+                    "inherit the restriction from their anchor. See docs/access-control.md and docs/checks.md.",
+                    id="skeleton.E058",
                 )
             )
         if getattr(spec, "access_parent", None):
@@ -216,6 +227,16 @@ def record_contract_checks(app_configs=None, **kwargs):
             validate_presentation(manifest)
         except ValidationError as exc:
             errors.append(Error(f"{manifest.app_label}: {'; '.join(exc.messages)}", id="skeleton.E013"))
+        for message in navigation_configuration_warnings(manifest):
+            errors.append(
+                Warning(
+                    message,
+                    hint="Keep runtime.navigation for routine pages only; declare configuration screens in "
+                    "runtime.administration.screens and link from routine pages with an explicit 'Configurar ...' "
+                    "link (icon 'configuration'). See docs/extending.md and docs/checks.md.",
+                    id="skeleton.W059",
+                )
+            )
     tenant = "skeleton.tenancy.middleware.TenantContextMiddleware"
     auth = "django.contrib.auth.middleware.AuthenticationMiddleware"
     account = "allauth.account.middleware.AccountMiddleware"

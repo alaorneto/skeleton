@@ -84,6 +84,10 @@ class TableSpec:
     personal_fields: tuple = ()
     # Opt-in to the global search (#581): needs expose_api, search_fields and a title field (E044).
     global_search: GlobalSearchPolicy | None = None
+    # Container without administrative read shortcut (#1083): when False, ``organization_admin``
+    # does not bypass visibility/grants to read rows of this table or of tables derived from it.
+    # Access management (``manage_access`` / ``access.manage``) remains with the administrator.
+    admin_reads: bool = True
 
     def __post_init__(self):
         """Field lists are tuples of names: a bare string or a non-string item is refused at once (#310)."""
@@ -96,6 +100,8 @@ class TableSpec:
             raise TypeError("TableSpec.sequence_fields must be a tuple of (field, sequence key) pairs.")
         # Items are validated by the sequence check, which reports them with the model's label.
         object.__setattr__(self, "sequence_fields", tuple(self.sequence_fields))
+        if type(self.admin_reads) is not bool:
+            raise TypeError(f"TableSpec.admin_reads must be a bool (got {self.admin_reads!r}).")
 
 
 _registry = {}

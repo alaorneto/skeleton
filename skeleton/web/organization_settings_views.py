@@ -19,7 +19,7 @@ from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils.translation import gettext, gettext_lazy
 from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_http_methods, require_POST, require_safe
+from django.views.decorators.http import require_http_methods, require_safe
 
 from skeleton.common.exceptions import ConcurrentUpdate
 from skeleton.tenancy.branding import open_logo, remove_logo, replace_logo
@@ -394,8 +394,7 @@ def _page(
     request, organization_id, form, *, status=200, logo_errors=(), site_form=None, icon_errors=(), slug_form=None
 ):
     record = current_settings()
-    if slug_form is None:
-        slug_form = OrganizationSlugForm(organization=_organization(organization_id))
+    organization = _organization(organization_id)
     dashboard = reverse("web:dashboard", kwargs={"organization_id": organization_id})
     origin, site_refused = _site_address(organization_id)
     locked = _locked()
@@ -408,7 +407,7 @@ def _page(
         "skeleton/web/organization_settings.html",
         {
             "form": form,
-            "slug_form": slug_form,
+            "organization_slug": organization.slug,
             "site_form": site_form if origin else None,
             "site_origin": origin,
             "site_refused": site_refused,
@@ -426,6 +425,16 @@ def _page(
         },
         status=status,
     )
+
+
+def _subpage_breadcrumbs(organization_id, label):
+    dashboard = reverse("web:dashboard", kwargs={"organization_id": organization_id})
+    settings_url = reverse("web:organization-settings", kwargs={"organization_id": organization_id})
+    return settings_url, [
+        {"label": gettext("Início"), "url": dashboard},
+        {"label": gettext("Configurações"), "url": settings_url},
+        {"label": label},
+    ]
 
 
 def _initial(record):
@@ -497,12 +506,24 @@ def organization_settings(request, organization_id):
 
 @tenant_page(admin=True)
 @never_cache
-@require_POST
+@require_http_methods(["GET", "POST"])
 def organization_slug_update(request, organization_id):
-    """The administrator changes the organization's identifier (#765); the service checks it again."""
+    """The administrator changes the organization's identifier on its own page (#765, #1104)."""
     from skeleton.tenancy.slugs import change_own_slug
 
     organization = _organization(organization_id)
+    settings_url, breadcrumbs = _subpage_breadcrumbs(organization_id, gettext("Identificador"))
+    if request.method == "GET":
+        return render(
+            request,
+            "skeleton/web/organization_slug.html",
+            {
+                "organization_id": organization_id,
+                "slug_form": OrganizationSlugForm(organization=organization),
+                "settings_url": settings_url,
+                "breadcrumbs": breadcrumbs,
+            },
+        )
     slug_form = OrganizationSlugForm(request.POST, organization=organization)
     status = 400
     if slug_form.is_valid():
@@ -521,8 +542,17 @@ def organization_slug_update(request, organization_id):
         else:
             messages.success(request, gettext("Identificador atualizado."))
             return redirect(_settings_url(request, organization))
-    form = OrganizationSettingsForm(initial=_initial(current_settings()))
-    return _page(request, organization_id, form, status=status, slug_form=slug_form)
+    return render(
+        request,
+        "skeleton/web/organization_slug.html",
+        {
+            "organization_id": organization_id,
+            "slug_form": slug_form,
+            "settings_url": settings_url,
+            "breadcrumbs": breadcrumbs,
+        },
+        status=status,
+    )
 
 
 def _settings_url(request, organization):
@@ -584,17 +614,38 @@ def _describe_image_removal(kind):
     return describe
 
 
+def _render_logo_page(request, organization_id, *, status=200, logo_errors=()):
+    record = current_settings()
+    locked = _locked()
+    settings_url, breadcrumbs = _subpage_breadcrumbs(organization_id, gettext("Logo"))
+    return render(
+        request,
+        "skeleton/web/organization_logo.html",
+        {
+            "organization_id": organization_id,
+            "revision": revision_of(record),
+            "has_logo": bool(record is not None and record.logo_key),
+            "logo_locked": "logo" in locked,
+            "logo_errors": list(logo_errors),
+            "settings_url": settings_url,
+            "breadcrumbs": breadcrumbs,
+        },
+        status=status,
+    )
+
+
 @tenant_page(admin=True)
 @never_cache
 @confirmation_step(_describe_image_removal("logo"))
-@require_POST
+@require_http_methods(["GET", "POST"])
 def organization_logo_update(request, organization_id):
+    if request.method == "GET":
+        return _render_logo_page(request, organization_id)
     action = request.POST.get("action")
     try:
         revision = int(request.POST.get("revision", ""))
     except ValueError:
         revision = -1
-    form = OrganizationSettingsForm(initial={"revision": revision_of(current_settings())})
     try:
         with transaction.atomic():
             if action == "upload" and "logo" in request.FILES:
@@ -604,10 +655,9 @@ def organization_logo_update(request, organization_id):
             else:
                 raise ValidationError({"logo": gettext("Escolha um arquivo de imagem.")})
     except ConcurrentUpdate:
-        return _page(
+        return _render_logo_page(
             request,
             organization_id,
-            form,
             status=409,
             logo_errors=[gettext("As configurações mudaram. Atualize a página.")],
         )
@@ -615,7 +665,7 @@ def organization_logo_update(request, organization_id):
         from skeleton.web.forms import validation_messages
 
         errors = validation_messages(exc)
-        return _page(request, organization_id, form, status=400, logo_errors=errors)
+        return _render_logo_page(request, organization_id, status=400, logo_errors=errors)
     messages.success(request, gettext("Logo removido.") if action == "remove" else gettext("Logo atualizado."))
     return redirect("web:organization-settings", organization_id=organization_id)
 
@@ -754,19 +804,40 @@ def organization_icon(request, organization_id):
     return response
 
 
+def _render_icon_page(request, organization_id, *, status=200, icon_errors=()):
+    record = current_settings()
+    locked = _locked()
+    settings_url, breadcrumbs = _subpage_breadcrumbs(organization_id, gettext("Ícone"))
+    return render(
+        request,
+        "skeleton/web/organization_icon.html",
+        {
+            "organization_id": organization_id,
+            "revision": revision_of(record),
+            "has_icon": bool(record is not None and record.icon_key),
+            "icon_locked": "icon" in locked,
+            "icon_errors": list(icon_errors),
+            "settings_url": settings_url,
+            "breadcrumbs": breadcrumbs,
+        },
+        status=status,
+    )
+
+
 @tenant_page(admin=True)
 @never_cache
 @confirmation_step(_describe_image_removal("icon"))
-@require_POST
+@require_http_methods(["GET", "POST"])
 def organization_icon_update(request, organization_id):
     from skeleton.tenancy.branding import remove_icon, replace_icon
 
+    if request.method == "GET":
+        return _render_icon_page(request, organization_id)
     action = request.POST.get("action")
     try:
         revision = int(request.POST.get("revision", ""))
     except ValueError:
         revision = -1
-    form = OrganizationSettingsForm(initial={"revision": revision_of(current_settings())})
     try:
         with transaction.atomic():
             if action == "upload" and "icon" in request.FILES:
@@ -776,10 +847,9 @@ def organization_icon_update(request, organization_id):
             else:
                 raise ValidationError({"icon": gettext("Escolha um arquivo PNG.")})
     except ConcurrentUpdate:
-        return _page(
+        return _render_icon_page(
             request,
             organization_id,
-            form,
             status=409,
             icon_errors=[gettext("As configurações mudaram. Atualize a página.")],
         )
@@ -787,7 +857,7 @@ def organization_icon_update(request, organization_id):
         from skeleton.web.forms import validation_messages
 
         errors = validation_messages(exc)
-        return _page(request, organization_id, form, status=400, icon_errors=errors)
+        return _render_icon_page(request, organization_id, status=400, icon_errors=errors)
     messages.success(request, gettext("Ícone removido.") if action == "remove" else gettext("Ícone atualizado."))
     return redirect("web:organization-settings", organization_id=organization_id)
 

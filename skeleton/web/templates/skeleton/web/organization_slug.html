@@ -1,0 +1,19 @@
+{% extends 'skeleton/web/base.html' %}
+{% load i18n %}
+{% block title %}{% translate "Trocar identificador" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div>
+<div class="page-header">
+  <div class="min-w-0">
+    {% include 'skeleton/web/components/breadcrumbs.html' %}
+    <h1>{% translate "Trocar identificador" %}</h1>
+    <p class="page-description">{% translate "O identificador é único entre todas as organizações e forma o endereço próprio. Ao trocá-lo, o endereço antigo deixa de funcionar e pode ser escolhido por outra organização." %}</p>
+  </div>
+</div>
+<form method="post" class="record-form" action="{% url 'web:organization-slug' organization_id %}">
+{% csrf_token %}
+{% with form=slug_form hide_marks=True %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}{% endwith %}
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Trocar identificador" %}</button><a class="btn btn-secondary" href="{{ settings_url }}">{% translate "Cancelar" %}</a></div>
+</form>
+</div>
+{% endblock %}

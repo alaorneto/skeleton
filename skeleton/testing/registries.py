@@ -30,6 +30,7 @@ __all__ = [
     "isolated_event_types",
     "isolated_job_types",
     "isolated_notification_types",
+    "isolated_setup_steps",
     "isolated_slots",
     "isolated_token_scopes",
     "table_spec_override",
@@ -97,6 +98,15 @@ def isolated_token_scopes() -> Iterator[None]:
     from skeleton.integrations.tokens import scopes
 
     with _swapped([(scopes, "_named", dict(scopes._named))]):
+        yield
+
+
+@contextmanager
+def isolated_setup_steps() -> Iterator[None]:
+    """Organization setup wizard steps start empty (#1106)."""
+    from skeleton.system import setup_wizard
+
+    with _swapped([(setup_wizard, "_steps", {})]):
         yield
 
 

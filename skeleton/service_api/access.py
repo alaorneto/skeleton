@@ -13,12 +13,23 @@ from django.utils.translation import gettext
 
 from .base import ServiceAPI, service_method
 from .dto import as_uuid
-from .errors import Forbidden, InvalidInput, NotFound
+from .errors import Conflict, Forbidden, InvalidInput, NotFound
 from .identity import _user
 from .organizations import GroupSummary
 
 GRANT_ACTIONS = ("read", "update", "delete")
 MAX_RECORD_IDS = 500
+
+
+@dataclass(frozen=True, slots=True)
+class GroupMemberInfo:
+    """One active group membership in the current organization (#1106)."""
+
+    sysid: UUID
+    group_id: UUID
+    membership_id: UUID
+    user_id: UUID
+    revision: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,13 +57,30 @@ def _grant_info(grant: Any, table_key: str) -> RecordGrantInfo:
     )
 
 
+def _grant_record_visible(model: Any, actor: Any, identifier: UUID) -> bool:
+    """Whether ``actor`` reaches the target row to manage grants (read, or manage_access when admin_reads=False, #1083)."""
+    from skeleton.access.policies import authorized_queryset
+    from skeleton.system.registry import get_spec
+
+    try:
+        if authorized_queryset(model, user=actor, action="read").filter(pk=identifier).exists():
+            return True
+    except PermissionDenied:
+        pass
+    if not getattr(get_spec(model._meta.label_lower), "admin_reads", True):
+        try:
+            return authorized_queryset(model, user=actor, action="manage_access").filter(pk=identifier).exists()
+        except PermissionDenied:
+            return False
+    return False
+
+
 def _grant_target(
     actor: Any, table_key: str, record_id: Any, action: str, group_id: Any, role_id: Any, membership_user_id: Any
 ) -> tuple[Any, Any, dict[str, Any]]:
     """(model, table definition, subject) of a record grant, after the read and the capability checks."""
     from skeleton.access.capabilities import ACCESS_MANAGE, require_capability
     from skeleton.access.models import AccessGroup, Role
-    from skeleton.access.policies import authorized_queryset
     from skeleton.system.models import TableDefinition
     from skeleton.tenancy.models import Membership
 
@@ -63,11 +91,7 @@ def _grant_target(
     if model is None:
         raise InvalidInput({"table_key": [gettext("Tabela desconhecida ou não exposta.")]})
     identifier = as_uuid(record_id, field="record_id")
-    try:
-        readable = authorized_queryset(model, user=actor, action="read").filter(pk=identifier).exists()
-    except PermissionDenied:
-        readable = False
-    if not readable:
+    if not _grant_record_visible(model, actor, identifier):
         raise NotFound()
     try:
         require_capability(actor, ACCESS_MANAGE)
@@ -267,7 +291,6 @@ class AccessService(ServiceAPI):
         """
         from skeleton.access.capabilities import ACCESS_MANAGE, require_capability
         from skeleton.access.models import RecordGrant
-        from skeleton.access.policies import authorized_queryset
 
         _refuse_derived(table_key)
         model = _model(table_key)
@@ -275,11 +298,7 @@ class AccessService(ServiceAPI):
             raise InvalidInput({"table_key": [gettext("Tabela desconhecida ou não exposta.")]})
         identifier = as_uuid(record_id, field="record_id")
         user = _user(actor)
-        try:
-            readable = authorized_queryset(model, user=user, action="read").filter(pk=identifier).exists()
-        except PermissionDenied:
-            readable = False
-        if not readable:
+        if not _grant_record_visible(model, user, identifier):
             raise NotFound()
         try:
             require_capability(user, ACCESS_MANAGE)
@@ -437,3 +456,137 @@ class AccessService(ServiceAPI):
                 grant_table_permission(user=_user(actor), data={"role": role, "table": table, "action": action})
                 granted.append(action)
         return tuple(granted)
+
+    @service_method(read_only=True, since="0.18.0")
+    def group_members(self, *, actor: AbstractBaseUser, group_id: UUID) -> tuple[GroupMemberInfo, ...]:
+        """Return the live members of one access group in the current organization (#1106).
+
+        Autorização: ``access.manage`` (mesma capacidade das telas de grupos).
+        Erros: Forbidden sem ``access.manage``; NotFound para grupo inexistente ou de outra
+        organização; InvalidInput para identificador inválido.
+        Efeitos: nenhum.
+        """
+        from skeleton.access.capabilities import ACCESS_MANAGE, require_capability
+        from skeleton.access.models import AccessGroup, GroupMember
+
+        try:
+            require_capability(_user(actor), ACCESS_MANAGE)
+        except PermissionDenied:
+            raise Forbidden() from None
+        group = AccessGroup.objects.filter(pk=as_uuid(group_id, field="group_id")).first()
+        if group is None:
+            raise NotFound()
+        rows = (
+            GroupMember.objects.filter(group=group)
+            .select_related("membership")
+            .order_by("created_at", "sysid")[:MAX_RECORD_IDS]
+        )
+        return tuple(
+            GroupMemberInfo(
+                sysid=row.pk,
+                group_id=row.group_id,
+                membership_id=row.membership_id,
+                user_id=row.membership.user_id,
+                revision=row.revision,
+            )
+            for row in rows
+        )
+
+    @service_method(read_only=False, since="0.18.0")
+    def add_group_member(self, *, actor: AbstractBaseUser, group_id: UUID, user_id: UUID) -> GroupMemberInfo:
+        """Add an active organization member to an access group; repeating is idempotent (#1106).
+
+        Autorização: ``access.manage`` (mesma capacidade das telas de grupos), pelo serviço
+        ``skeleton.access.services.add_group_member`` (lock da organização e auditoria).
+        Erros: Forbidden sem ``access.manage``; NotFound para grupo inexistente ou de outra
+        organização; InvalidInput para pessoa sem vínculo ativo nesta organização ou conta de
+        serviço em grupo privilegiado.
+        Efeitos: grava ``GroupMember`` (auditado) na transação do chamador; se a pessoa já integra
+        o grupo, devolve o vínculo atual sem gravar novamente.
+        """
+        from django.core.exceptions import ValidationError
+
+        from skeleton.access.capabilities import ACCESS_MANAGE, require_capability
+        from skeleton.access.models import AccessGroup, GroupMember
+        from skeleton.access.services import add_group_member as _add_group_member
+        from skeleton.tenancy.models import Membership
+
+        user = _user(actor)
+        try:
+            require_capability(user, ACCESS_MANAGE)
+        except PermissionDenied:
+            raise Forbidden() from None
+        group = AccessGroup.objects.filter(pk=as_uuid(group_id, field="group_id")).first()
+        if group is None:
+            raise NotFound()
+        membership = Membership.objects.filter(
+            user_id=as_uuid(user_id, field="user_id"),
+            is_active=True,
+            user__is_active=True,
+            user__deleted_at__isnull=True,
+        ).first()
+        if membership is None:
+            raise InvalidInput({"user_id": [gettext("Pessoa indisponível nesta organização.")]})
+        existing = GroupMember.objects.filter(group=group, membership=membership).first()
+        if existing is not None:
+            return GroupMemberInfo(
+                sysid=existing.pk,
+                group_id=existing.group_id,
+                membership_id=existing.membership_id,
+                user_id=membership.user_id,
+                revision=existing.revision,
+            )
+        try:
+            link = _add_group_member(user=user, data={"group": group, "membership": membership})
+        except ValidationError as exc:
+            raise InvalidInput(
+                exc.message_dict if hasattr(exc, "message_dict") else {"group_id": exc.messages}
+            ) from None
+        return GroupMemberInfo(
+            sysid=link.pk,
+            group_id=link.group_id,
+            membership_id=link.membership_id,
+            user_id=membership.user_id,
+            revision=link.revision,
+        )
+
+    @service_method(read_only=False, since="0.18.0")
+    def remove_group_member(
+        self, *, actor: AbstractBaseUser, group_id: UUID, user_id: UUID, expected_revision: int
+    ) -> None:
+        """Remove a member from an access group with CAS and last-administrator protection (#1106).
+
+        Autorização: ``access.manage`` (mesma capacidade das telas de grupos), pelo serviço
+        ``skeleton.access.services.revoke_link`` (lock da organização, proteção do último
+        administrador e auditoria).
+        Erros: Forbidden sem ``access.manage``; NotFound para grupo ou associação inexistentes ou
+        de outra organização; Conflict("stale_revision") quando ``expected_revision`` diverge;
+        Conflict("last_administrator") se remover o último administrador; InvalidInput.
+        Efeitos: exclusão lógica de ``GroupMember`` (auditada) na transação do chamador.
+        """
+        from skeleton.access.capabilities import ACCESS_MANAGE, require_capability
+        from skeleton.access.models import AccessGroup, GroupMember
+        from skeleton.access.services import LastAdministrator, organization_lock, revoke_link
+
+        user = _user(actor)
+        try:
+            require_capability(user, ACCESS_MANAGE)
+        except PermissionDenied:
+            raise Forbidden() from None
+        if type(expected_revision) is not int or expected_revision < 1:
+            raise InvalidInput({"expected_revision": [gettext("Informe a revisão do vínculo no grupo.")]})
+        group_uuid = as_uuid(group_id, field="group_id")
+        user_uuid = as_uuid(user_id, field="user_id")
+        with organization_lock(user, capability=ACCESS_MANAGE):
+            group = AccessGroup.objects.filter(pk=group_uuid).first()
+            if group is None:
+                raise NotFound()
+            link = GroupMember.objects.select_for_update().filter(group=group, membership__user_id=user_uuid).first()
+            if link is None:
+                raise NotFound()
+            if link.revision != expected_revision:
+                raise Conflict("stale_revision")
+            try:
+                revoke_link(link, user=user)
+            except LastAdministrator:
+                raise Conflict("last_administrator") from None

@@ -239,3 +239,84 @@ def test_screen_with_require_is_listed_in_the_hub(org, required_screen, monkeypa
     monkeypatch.setattr(administration, "tenant_screen_url", tenant_screen_url)
     labels = [str(item["label"]) for item in apps_group(client.get(hub_url))["items"]]
     assert labels == ["Configuração de anotações", "Regras das anotações"]  # By the screens' order.
+
+
+def test_app_screen_and_subroute_stay_in_settings_area_with_custom_gate(org, monkeypatch, subtests):
+    """#1103: custom organization screen and its sub-route render inside settings_area with custom gate."""
+    from examples.notes.models import Note
+    from skeleton.access.models import Role, TablePermission
+    from skeleton.access.services import provision_membership
+    from skeleton.system.models import TableDefinition
+
+    organization, admin, member = org
+    original = app_registry.get_app("example_notes")
+    screen = AdminScreenSpec(
+        "notes_cfg",
+        "parameters",
+        "Parâmetros de anotações",
+        "organization",
+        "custom",
+        order=20,
+        url_name="example_notes:home",
+        routes=("example_notes:note",),
+        organization_admin_only=False,
+        permission="example_notes.note:update",
+    )
+    changed = replace(
+        original,
+        administration=replace(original.administration, screens=(*original.administration.screens, screen)),
+    )
+    monkeypatch.setitem(app_registry._manifests, original.app_label, changed)
+
+    with system_context(reason="test:settings-screen-gate", organization_id=organization.pk):
+        note = Note.objects.create(
+            organization=organization, owner=admin, visibility="organization", code="N-1", title="Nota"
+        )
+        editor_role = Role.objects.create(organization=organization, code="notes-editor", name="Editor de notas")
+        table = TableDefinition.objects.get(model_label="example_notes.note")
+        TablePermission.objects.create(organization=organization, role=editor_role, table=table, action="read")
+        TablePermission.objects.create(organization=organization, role=editor_role, table=table, action="update")
+        provision_membership(organization=organization, user=member, role=editor_role)
+
+    member_client = login(member, password=FIXTURE_PASSWORD)
+    screen_url = url("example_notes:home", organization)
+    subroute_url = url("example_notes:note", organization, note_id=note.pk)
+
+    with subtests.test("member with gate sees entry in hub without apps.manage"):
+        hub = member_client.get(url("web:organization-admin", organization))
+        assert hub.status_code == 200
+        group = apps_group(hub)
+        assert group is not None
+        assert [str(item["label"]) for item in group["items"]] == ["Parâmetros de anotações"]
+
+    with subtests.test("screen opens inside settings_area with entry marked"):
+        page = member_client.get(screen_url)
+        assert page.status_code == 200
+        assert page.context["settings_area"] is True
+        current = re.findall(
+            r'<a class="sidebar-link" href="([^"]+)" aria-current="page"', sidebar(page.content.decode())
+        )
+        assert current == [screen_url]
+
+    with subtests.test("declared sub-route keeps settings_area and marks the screen"):
+        sub = member_client.get(subroute_url)
+        assert sub.status_code == 200
+        assert sub.context["settings_area"] is True
+        current = re.findall(
+            r'<a class="sidebar-link" href="([^"]+)" aria-current="page"', sidebar(sub.content.decode())
+        )
+        assert current == [screen_url]
+
+    with subtests.test("route outside the screen does not enable settings_area"):
+        home = member_client.get(url("web:dashboard", organization))
+        assert home.status_code == 200
+        assert home.context["settings_area"] is False
+
+    with subtests.test("member without the gate does not see the entry"):
+        outsider = make_person(email="no-gate@app-settings.example.test")
+        add_member(organization=organization, user=outsider)
+        outsider_client = login(outsider, password=FIXTURE_PASSWORD)
+        hub = outsider_client.get(url("web:organization-admin", organization))
+        assert hub.status_code == 200
+        assert apps_group(hub) is None
+        assert outsider_client.get(screen_url).status_code == 403

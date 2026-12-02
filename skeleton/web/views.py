@@ -1208,6 +1208,13 @@ def record_edit(request, organization_id, table_key, sysid=None, operation="edit
                     update_record(item, spec, user=request.user, data=values)
                 if operation == "delete":
                     return redirect("web:records", organization_id=organization_id, table_key=table_key)
+                if operation == "access":
+                    try:
+                        require_record_action(item, user=request.user, action="read")
+                    except PermissionDenied:
+                        return redirect(
+                            "web:record-access", organization_id=organization_id, table_key=table_key, sysid=item.pk
+                        )
                 return redirect("web:record", organization_id=organization_id, table_key=table_key, sysid=item.pk)
             except (
                 ValidationError,
