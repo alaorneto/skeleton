@@ -113,6 +113,9 @@ Assim, partindo de `0.5.2` com `0.5.3`, `0.6.0`, `0.6.4` e `0.7.1` publicadas, o
 |---|---|---|
 | `missing_intermediate_release` | Falta publicar um release de uma linha intermediária. | Solicite ao publicador o release da linha ausente; não force o salto. |
 | `incompatible_runtime` | Nenhuma versão mais nova é compatível com o Python ou com o núcleo desta instalação. | Atualize primeiro o runtime (ou o núcleo, no caso de apps). |
+| `apps_incompatible` | Há um núcleo mais novo alcançável, mas falta, nas fontes, uma versão compatível de alguma app instalada (ou de uma app de que ela depende). | Peça ao publicador da app citada uma versão compatível; o passo aparece sozinho quando ela for publicada. |
+
+**As apps instaladas acompanham cada passo (#1090).** Um passo do núcleo só é oferecido quando existe, nos índices já verificados, uma versão compatível de **cada** app instalada para aquela versão do núcleo, seguindo toda a cadeia: uma app que depende de outra também precisa de uma versão que aceite a nova versão da dependência, e uma dependência nova entra no conjunto como instalação. O agente escolhe, de cima para baixo, a maior versão da linha para a qual esse conjunto existe; as apps avançam com o conjunto escolhido, e o passo seguinte parte delas. Uma versão escolhida em "Atualizar até a versão" só aparece quando todos os passos até ela têm conjunto. Cada passo traz duas listas: as apps **obrigatórias** (o mínimo para o núcleo funcionar) e, quando houver, as atualizações **opcionais** compatíveis. O Django do núcleo alvo não está no índice; ele é conferido na prévia, contra o lock do pacote baixado. Apps do código do projeto (`project-local`) nunca são trocadas: se não aceitam o núcleo alvo, o passo fica bloqueado com `project_local_incompatible`.
 
 A chave `allow_version_jumps: true` no arquivo do agente desativa essa proteção. Trata-se de um recurso de **emergência**, não de rotina, pois aplica migrations de várias linhas de uma só vez sem passar pelos pontos de parada testados pelo publicador. Utilize-o somente com backup verificado, para uma única operação, e desligue-o logo em seguida.
 
@@ -211,7 +214,7 @@ O protocolo detalhado, o efeito de cada falha e os procedimentos de recuperaçã
 
 Apps continuam distribuídas como pacotes de componente. Cada app publica seu índice em seu próprio repositório: `package build` gera o `.skapp`, e `package index --previous` acumula o índice anterior. Anexe ao release do GitHub o pacote e o asset `skeleton-index.json`, usando `artifact` no formato `<tag>/<arquivo>` (`--artifact-base <tag>`). Declare `migrations.from_versions` seguindo a mesma política do núcleo — a própria linha e a anterior ([extensão](extending.md#publicar-apps-e-releases-assinados)).
 
-Após um passo do núcleo, qualquer app que se torne incompatível aparece na checagem de dependências da prévia, já com sugestão de versão quando disponível nas fontes.
+Um passo do núcleo só é oferecido quando todas as apps instaladas têm versão compatível nas fontes ([passo a passo](#passo-a-passo-e-a-regra-de-linhas)); um pacote do núcleo enviado à mão que deixe uma app incompatível ainda é recusado na checagem de dependências da prévia, com sugestão de versão quando disponível nas fontes.
 
 Se uma app fornece temas da instância ([aparência](appearance.md#temas-trazidos-por-apps)), a prévia de desinstalação avisa quais temas sairão do catálogo e, caso um deles esteja ativo, informa que a instância retornará ao tema do núcleo (o aviso não altera o plano aprovado). Ao reinstalar a app, os temas retornam ao catálogo e, se nenhum outro tema tiver sido ativado nesse meio tempo, o tema dela volta a vigorar.
 

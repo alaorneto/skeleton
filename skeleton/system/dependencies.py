@@ -501,10 +501,10 @@ class _SetSolver:
                     "incompatible_dependency_version", app_id, dependency, spec, found, (app_id, dependency)
                 )
         for other_id, other in sorted(chosen.items()):
-            spec = other.dependencies.get(app_id)
-            if spec is not None and not _satisfies(option.text, spec):
+            wanted = other.dependencies.get(app_id)
+            if wanted is not None and not _satisfies(option.text, wanted):
                 return DependencyProblem(
-                    "incompatible_dependency_version", other_id, app_id, spec, option.text, (other_id, app_id)
+                    "incompatible_dependency_version", other_id, app_id, wanted, option.text, (other_id, app_id)
                 )
             # Conflicts count in both directions: either side may declare them.
             for owner, target, rules, found in (

@@ -248,6 +248,15 @@ PROBLEM_TEXT = {
     "agent_update_required": gettext_lazy(
         "{component} {found} não instala o núcleo {required}: atualize o agente antes do núcleo."
     ),
+    "no_compatible_release": gettext_lazy(
+        "Nenhuma versão publicada de {component} funciona com o núcleo {required} (instalada: {found})."
+    ),
+    "project_local_incompatible": gettext_lazy(
+        "{component} é uma app do código do projeto e não aceita o núcleo {required}: ajuste o projeto antes."
+    ),
+    "resolution_too_complex": gettext_lazy(
+        "Há combinações demais para escolher as versões das apps; atualize algumas apps antes do núcleo."
+    ),
 }
 
 
@@ -280,6 +289,9 @@ BLOCKED_TEXT = {
     ),
     "incompatible_runtime": gettext_lazy(
         "As versões mais novas não são compatíveis com o Python ou o núcleo desta instalação."
+    ),
+    "apps_incompatible": gettext_lazy(
+        "O núcleo {version} ainda não pode ser instalado: falta uma versão compatível de apps instaladas."
     ),
 }
 

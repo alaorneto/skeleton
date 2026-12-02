@@ -87,7 +87,7 @@ def test_the_page_offers_the_reachable_targets_and_the_steps_to_the_chosen_one(a
         assert core_card(client.get(url))["target"] is None
     with subtests.test("a nearer target"):
         response = client.get(url, {"target": "0.3.1"})
-        assert core_card(response)["steps"] == [step("0.3.1")]
+        assert [item["version"] for item in core_card(response)["steps"]] == ["0.3.1"]
     with subtests.test("a target that is not offered shows the refusal and no step"):
         response = client.get(url, {"target": "0.4.0"})
         body = response.content.decode()
@@ -192,3 +192,63 @@ def test_after_each_step_the_next_toward_the_target_until_it_is_reached(admin, m
     with subtests.test("afterwards the default path again"):
         body = client.get(url).content.decode()
         assert 'name="version" value="0.6.1"' in body
+
+
+def change(component_id, version, action, installed=None):
+    return {
+        "component_id": component_id,
+        "version": version,
+        "action": action,
+        "installed": installed,
+        "source_id": "apps",
+        "digest": "d" * 64,
+    }
+
+
+def test_the_core_step_lists_the_apps_that_go_with_it(admin, monkeypatch):
+    """#1090: the apps of the first step, the optional ones and malformed entries dropped."""
+    first = {
+        **step("0.4.2"),
+        "apps": [change("acme_a", "2.0.0", "update", "1.0.0"), change("acme_d", "1.0.0", "install"), {"bad": 1}],
+        "apps_all": [change("acme_a", "2.0.0", "update", "1.0.0"), change("acme_e", "1.5.0", "update", "1.0.0")],
+    }
+    path_agent(monkeypatch, status=status(steps=[first], targets=[]))
+    client = support.login(admin, password=PASSWORD, csrf=False)
+    response = client.get(reverse("platform:updates"))
+    body = response.content.decode()
+    [shown] = core_card(response)["steps"]
+    assert [(app["component_id"], app["action"]) for app in shown["apps"]] == [
+        ("acme_a", "update"),
+        ("acme_d", "install"),
+    ]
+    assert [app["component_id"] for app in shown["optional"]] == ["acme_e"]
+    assert "Junto com o núcleo, no mesmo plano:" in body
+    assert "1.0.0 → 2.0.0" in body and "1.0.0 (nova, instalada junto)" in body
+    assert "Também há versões novas compatíveis de:" in body and "acme_e 1.5.0" in body
+
+
+def test_a_core_blocked_by_apps_names_them_and_offers_no_step(admin, monkeypatch):
+    blocking = {
+        "version": "0.4.2",
+        "problems": [
+            {
+                "code": "no_compatible_release",
+                "component": "acme_c",
+                "dependency": "skeleton",
+                "required": "0.4.2",
+                "found": "1.0.0",
+            }
+        ],
+    }
+    path_agent(
+        monkeypatch,
+        status=status(steps=[], targets=[], latest="0.4.2", blocked="apps_incompatible", blocking=blocking),
+    )
+    client = support.login(admin, password=PASSWORD, csrf=False)
+    response = client.get(reverse("platform:updates"))
+    body = response.content.decode()
+    card = core_card(response)
+    assert card["steps"] == [] and card["blocking"]["version"] == "0.4.2"
+    assert "Preparar atualização para" not in body
+    assert "O núcleo 0.4.2 ainda não pode ser instalado" in body
+    assert "Nenhuma versão publicada de acme_c funciona com o núcleo 0.4.2 (instalada: 1.0.0)." in body

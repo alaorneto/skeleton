@@ -676,12 +676,62 @@ TARGET_UNREACHABLE = gettext_lazy(
 )
 
 
-def _steps(value):
-    return [
-        {"version": step["version"], "source_id": step["source_id"]}
-        for step in (value if isinstance(value, list) else [])
-        if isinstance(step, dict) and _text(step.get("version")) and _text(step.get("source_id"))
-    ]
+SET_ACTIONS = ("keep", "update", "install")
+MAX_SET_CHANGES = 64
+
+
+def set_changes(value, names=None):
+    """The app changes the agent proposes with a core step or a set (#1090); other shapes are dropped."""
+    names = names or {}
+    changes = []
+    for item in (value if isinstance(value, list) else [])[:MAX_SET_CHANGES]:
+        if not isinstance(item, dict) or item.get("action") not in SET_ACTIONS:
+            continue
+        component, version = _text(item.get("component_id"), 128), _text(item.get("version"), 64)
+        if not component or not version:
+            continue
+        changes.append(
+            {
+                "component_id": component,
+                "name": names.get(component) or component,
+                "version": version,
+                "installed": _text(item.get("installed"), 64),
+                "action": item["action"],
+            }
+        )
+    return changes
+
+
+def _steps(value, names=None):
+    steps = []
+    for step in value if isinstance(value, list) else []:
+        if not isinstance(step, dict) or not _text(step.get("version")) or not _text(step.get("source_id")):
+            continue
+        apps = set_changes(step.get("apps"), names)
+        every = set_changes(step.get("apps_all"), names) if isinstance(step.get("apps_all"), list) else None
+        required = {change["component_id"] for change in apps}
+        steps.append(
+            {
+                "version": step["version"],
+                "source_id": step["source_id"],
+                "apps": apps,
+                # None: the newest set does not resolve, only the required one may be prepared.
+                "apps_all": every,
+                "optional": [change for change in every or () if change["component_id"] not in required],
+            }
+        )
+    return steps
+
+
+def _blocking(path, names):
+    """Version and problems of an ``apps_incompatible`` core path (#1090), for the operator."""
+    blocking = path.get("blocking")
+    if path.get("blocked") != "apps_incompatible" or not isinstance(blocking, dict):
+        return None
+    problems = []
+    for problem in describe_problems(sanitize_details(blocking.get("problems"))):
+        problems.append(problem["text"])
+    return {"version": _text(blocking.get("version"), 64) or "—", "problems": problems}
 
 
 def update_paths(status, names=None):
@@ -691,15 +741,16 @@ def update_paths(status, names=None):
     for path in status.get("paths") or () if isinstance(status, dict) else ():
         if not isinstance(path, dict) or not _text(path.get("component_id")):
             continue
-        steps = _steps(path.get("steps"))
+        steps = _steps(path.get("steps"), names)
         targets = []
         if path["component_id"] == CORE_COMPONENT:
             for target in path.get("targets") if isinstance(path.get("targets"), list) else ():
-                target_steps = _steps(target.get("steps")) if isinstance(target, dict) else []
+                target_steps = _steps(target.get("steps"), names) if isinstance(target, dict) else []
                 if target_steps and _text(target.get("version")) == target_steps[-1]["version"]:
                     targets.append({"version": target["version"], "steps": target_steps})
         latest = _text(path.get("latest"))
         blocked = BLOCKED_TEXT.get(path.get("blocked"))
+        blocking = _blocking(path, names)
         component = path["component_id"]
         default = gettext("Núcleo") if component == CORE_COMPONENT else component
         cards.append(
@@ -709,7 +760,12 @@ def update_paths(status, names=None):
                 "installed": _text(path.get("installed")) or "—",
                 "latest": latest,
                 "steps": steps,
-                "blocked": str(blocked).format(latest=latest or "—") if blocked else None,
+                "blocked": (
+                    str(blocked).format(latest=latest or "—", version=blocking["version"] if blocking else "—")
+                    if blocked
+                    else None
+                ),
+                "blocking": blocking,
                 "targets": targets,
                 "target": None,
             }
@@ -739,11 +795,11 @@ def toward_target(cards, target):
         chosen = next((item for item in card["targets"] if item["version"] == target), None)
         card["target"] = target
         if _version_at_least(card["installed"], target):
-            card["steps"], card["blocked"], reached = [], None, True
+            card["steps"], card["blocked"], card["blocking"], reached = [], None, None, True
         elif chosen is not None:
-            card["steps"], card["blocked"] = chosen["steps"], None
+            card["steps"], card["blocked"], card["blocking"] = chosen["steps"], None, None
         else:
-            card["steps"], card["blocked"] = [], str(TARGET_UNREACHABLE).format(target=target)
+            card["steps"], card["blocked"], card["blocking"] = [], str(TARGET_UNREACHABLE).format(target=target), None
     return cards, reached
 
 
