@@ -34,6 +34,40 @@ class UploadForm(forms.Form):
 PACKAGE_ACTIONS = ("install", "update", "reinstall", "core_update")
 
 
+class SetPlanForm(forms.Form):
+    """A plan chosen from the catalogue (#1092): a kind and its identifiers, never a set or a digest.
+
+    The agent computes the set from its verified indexes; this form only keeps the shape closed.
+    """
+
+    FIELDS = {
+        "core_step": ("version", "source_id", "scope"),
+        "app_install": ("component_id", "version", "source_id"),
+        "apps_update_all": (),
+        "suite_install": ("suite_id", "version", "source_id"),
+    }
+
+    kind = forms.ChoiceField(choices=[(kind, kind) for kind in FIELDS])
+    version = forms.CharField(required=False, max_length=128)
+    source_id = forms.CharField(required=False, max_length=128)
+    scope = forms.ChoiceField(required=False, choices=(("", ""), ("required", "required"), ("all", "all")))
+    component_id = forms.CharField(required=False, max_length=128)
+    suite_id = forms.CharField(required=False, max_length=128)
+    target = forms.CharField(required=False, max_length=64)
+
+    def clean(self):
+        cleaned = super().clean()
+        kind = cleaned.get("kind")
+        if kind in self.FIELDS and any(not cleaned.get(name) for name in self.FIELDS[kind]):
+            raise forms.ValidationError(gettext("Escolha incompleta."))
+        return cleaned
+
+    def selection(self):
+        """``{kind, **identifiers}`` for ``request_set_preview``; only the fields of the kind."""
+        kind = self.cleaned_data["kind"]
+        return {"kind": kind, **{name: self.cleaned_data[name] for name in self.FIELDS[kind]}}
+
+
 class PlanForm(forms.Form):
     """The operation comes first; only the field it uses shows (packages, or the apps to take out)."""
 

@@ -283,6 +283,7 @@ urlpatterns = [
     path("updates/publishers/remove/", updates.remove_publisher, name="updates-publishers-remove"),
     path("updates/available/", updates.available, name="updates-available"),
     path("updates/fetch/", updates.fetch_release, name="updates-fetch"),
+    path("updates/set/", updates.set_preview, name="updates-set"),
     path("updates/upload/", updates.upload, name="updates-upload"),
     path("updates/agent/", updates.update_agent, name="updates-agent"),
     path("updates/agent/wait/", updates.agent_wait, name="updates-agent-wait"),

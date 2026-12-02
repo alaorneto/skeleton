@@ -49,6 +49,7 @@ from skeleton.system.releases import (
     remove_update_source,
     request_preview,
     request_recovery,
+    request_set_preview,
     require_release_operator,
     retry_submission,
     save_update_source,
@@ -68,6 +69,7 @@ from .updates_forms import (  # noqa: F401 - the facade of #929
     PublisherConfirmForm,
     PublisherForm,
     RecoveryForm,
+    SetPlanForm,
     SourceForm,
     UploadForm,
     _plan_values,
@@ -100,6 +102,7 @@ __all__ = [
     "publishers",
     "remove_publisher",
     "remove_source",
+    "set_preview",
     "sources",
     "status_link",
     "update_agent",
@@ -304,7 +307,7 @@ def _identifiers(values):
     return None
 
 
-def _start_agent_update(request, *, digest, required, action, identifiers=None, artifacts=None):
+def _start_agent_update(request, *, digest, required, action, identifiers=None, artifacts=None, scope=None):
     """Ask the agent to replace itself and remember where to go after it restarts (#773).
 
     Raises what the agent raises, before anything is kept in the session. Without a version to wait
@@ -323,6 +326,8 @@ def _start_agent_update(request, *, digest, required, action, identifiers=None, 
         "action": action,
         "identifiers": identifiers,
         "artifacts": artifacts if isinstance(artifacts, str) and DIGEST.fullmatch(artifacts) else None,
+        # A core step chosen with its apps (#1092): after the restart, the same set is asked for.
+        "scope": scope if scope in SET_SCOPES and identifiers is not None else None,
         "started_at": timezone.now().isoformat(),
     }
     return redirect("platform:updates-agent-wait")
@@ -339,6 +344,7 @@ def _continuation(request):
             and raw["action"] == "core_update"
             and (raw["identifiers"] is None or _identifiers(raw["identifiers"]) == raw["identifiers"])
             and (raw["artifacts"] is None or DIGEST.fullmatch(raw["artifacts"]))
+            and raw.get("scope") in (None, *SET_SCOPES)
             and started.tzinfo is not None
         )
     except (KeyError, TypeError, ValueError, AttributeError, InvalidVersion):
@@ -349,7 +355,7 @@ def _continuation(request):
     return {**raw, "started_at": started}
 
 
-def _agent_first(request, artifact, agent, *, identifiers=None, artifacts=None, automatic=True):
+def _agent_first(request, artifact, agent, *, identifiers=None, artifacts=None, automatic=True, scope=None):
     """A core step that needs a newer agent (#500, #773).
 
     With an agent that replaces itself, the step starts by updating it and goes on to the wait page;
@@ -365,6 +371,7 @@ def _agent_first(request, artifact, agent, *, identifiers=None, artifacts=None, 
                 action="core_update",
                 identifiers=identifiers,
                 artifacts=artifacts,
+                scope=scope,
             )
         except (ValueError, RuntimeError, OSError) as exc:
             _error(request, exc)
@@ -602,6 +609,18 @@ def install_candidates(status, inventory):
     return [best[component][1] for component in sorted(best)]
 
 
+def update_all_card(status, names=None):
+    """ "Atualizar todas as apps" (#1092): the agent's consistent set, or why there is none."""
+    raw = status.get("apps_update_all") if isinstance(status, dict) else None
+    if not isinstance(raw, dict):
+        return None
+    apps = set_changes(raw.get("apps"), names)
+    problems = [problem["text"] for problem in describe_problems(sanitize_details(raw.get("problems")))]
+    if not apps and not problems:
+        return None
+    return {"apps": apps, "problems": problems}
+
+
 @platform_page(capability="updates.operate", writes=True)
 @require_safe
 def apps_overview(request):
@@ -620,6 +639,7 @@ def apps_overview(request):
         if card["component_id"] != CORE_COMPONENT
     }
     rows = app_rows(inventory, cards)
+    names = _component_names(inventory)
     return render(
         request,
         "skeleton/web/platform/updates/apps-area.html",
@@ -631,6 +651,7 @@ def apps_overview(request):
             updates=[row for row in rows if row["update"]],
             apps=rows,
             candidates=install_candidates(status, inventory),
+            update_all=update_all_card(status, names),
             pending=open_previews(APPS),
             active=active_operations(),
         ),
@@ -1091,11 +1112,25 @@ def preview(request, plan_id):
             flow="review",
             plan_id=str(plan_id),
             plan_state=status["state"],
+            progress=plan_progress(status),
             plan=plan_data,
             summary=plan_summary(plan_data, _inventory()) if status["state"] == "ready" else None,
             theme_warnings=uninstall_theme_warnings(source),
         ),
     )
+
+
+def plan_progress(status):
+    """``{fetched, total}`` of a plan whose packages the agent downloads (#1092), or ``None``."""
+    progress = status.get("progress") if isinstance(status, dict) else None
+    if not isinstance(progress, dict):
+        return None
+    fetched, total = progress.get("fetched"), progress.get("total")
+    if not all(isinstance(value, int) and not isinstance(value, bool) for value in (fetched, total)):
+        return None
+    if not 0 <= fetched <= total or total == 0:
+        return None
+    return {"fetched": fetched, "total": total}
 
 
 def uninstall_theme_warnings(request_data):
@@ -1197,6 +1232,62 @@ def fetch_release(request):
     except (ValueError, RuntimeError, OSError) as exc:
         _error(request, exc)
         return redirect(back)
+
+
+SET_SCOPES = ("required", "all")
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_http_methods(["POST"])
+@recent_authentication_required
+def set_preview(request):
+    """A plan chosen from the catalogue with one click (#1092): the agent computes the set.
+
+    Only the kind and identifiers go to the agent, which downloads every package while it
+    prepares the plan. A core step first fetches the core alone, as "Preparar atualização" does,
+    so a step that needs a newer agent updates it first and comes back to the same set.
+    """
+    form = SetPlanForm(request.POST)
+    if not form.is_valid():
+        return HttpResponse(gettext("Escolha de atualização inválida."), status=400)
+    selection = form.selection()
+    back = AREAS[PLATFORM if selection["kind"] == "core_step" else APPS]["url_name"]
+    if selection["kind"] != "core_step":
+        return _set_plan(request, selection, back=back)
+    identifiers = {"component_id": CORE_COMPONENT, "version": selection["version"], "source_id": selection["source_id"]}
+    target = form.cleaned_data["target"]
+    try:
+        if target:
+            refusal = _target_refusal(identifiers, target)
+            if refusal is not None:
+                messages.error(request, refusal)
+                return redirect(back)
+            request.session[TARGET_SESSION_KEY] = target
+        else:
+            request.session.pop(TARGET_SESSION_KEY, None)
+        artifact = agent_client().fetch_release(**identifiers)
+    except (ValueError, RuntimeError, OSError) as exc:
+        _error(request, exc)
+        return redirect(back)
+    blocking = _agent_behind(artifact)
+    if blocking is not None:
+        digest, _action = plan_artifact(artifact)
+        return _agent_first(
+            request, artifact, blocking, identifiers=identifiers, artifacts=digest, scope=selection["scope"]
+        )
+    return _set_plan(request, selection, back=back)
+
+
+def _set_plan(request, selection, *, back):
+    """Ask the agent for the plan of ``selection``; its preview, or the problems on the area page."""
+    try:
+        plan_id = request_set_preview(user=request.user, **selection)
+    except (ValueError, RuntimeError, OSError) as exc:
+        _error(request, exc)
+        for problem in describe_problems(getattr(exc, "details", ()) or ()):
+            messages.error(request, problem["text"])
+        return redirect(back)
+    return redirect("platform:updates-preview", plan_id=plan_id)
 
 
 def _fetched_plan(request, identifiers, artifact, message=None, *, automatic=True):
@@ -1708,6 +1799,18 @@ def agent_wait(request):
     request.session.pop(AGENT_CONTINUATION_KEY, None)
     message = gettext("Agente atualizado para %(version)s. Confira o impacto antes de aprovar.") % {"version": required}
     identifiers = continuation["identifiers"]
+    if identifiers is not None and continuation.get("scope"):
+        messages.success(request, message)
+        return _set_plan(
+            request,
+            {
+                "kind": "core_step",
+                "version": identifiers["version"],
+                "source_id": identifiers["source_id"],
+                "scope": continuation["scope"],
+            },
+            back="platform:updates",
+        )
     if identifiers is None:
         messages.success(request, message)
         initial = {"artifacts": continuation["artifacts"] or "", "action": continuation["action"]}
