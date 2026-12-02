@@ -202,6 +202,10 @@ class ControlHandler(QuietHandler):
             raise AgentError("unknown_fields")
         return self.server.service.preview(body.get("action"), body.get("artifacts", []), body.get("app_ids", []))
 
+    def _plan_set(self, body: JSON) -> JSON:
+        """A plan chosen from the catalogue (#1091): only a kind and identifiers, checked closed."""
+        return self.server.service.preview_set(body)
+
     def _submit(self, body: JSON) -> JSON:
         required = {"plan_id", "plan_digest", "generation", "operation_id", "actor_id", "request_id"}
         if not required <= set(body) <= required | {"mode"}:
@@ -331,6 +335,7 @@ class ControlHandler(QuietHandler):
     POST_ROUTES: dict[str, Callable[["ControlHandler", JSON], JSON]] = {
         "/status-ticket": _status_ticket,
         "/preview": _preview,
+        "/plan-set": _plan_set,
         "/submit": _submit,
         "/catalog/check": _catalog_check,
         "/catalog/fetch": _catalog_fetch,

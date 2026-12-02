@@ -1144,7 +1144,9 @@ def add_dependency(request):
         return HttpResponse(gettext("Plano de origem inválido."), status=400)
     try:
         artifact = agent_client().fetch_release(**identifiers)
-        action = "update" if request.POST.get("upgrade") == "1" else form.cleaned_data["action"]
+        action = form.cleaned_data["action"]
+        if request.POST.get("upgrade") == "1" and action != "core_update":  # A core update stays one (#1091).
+            action = "update"
         artifacts = list(dict.fromkeys([*form.cleaned_data["artifacts"], plan_artifact(artifact)[0]]))
         form = PlanForm({"action": action, "artifacts": " ".join(artifacts)})
         form.is_valid()

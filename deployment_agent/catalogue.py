@@ -247,6 +247,111 @@ def _from_versions(release: JSON) -> str | None:
     return value if isinstance(value, str) else None
 
 
+class Evaluation:
+    """What the verified caches offer against the inventory (#493, #1090): pure, never online."""
+
+    def __init__(self, service: "DeploymentService", inventory: JSON):
+        self.inventory = inventory
+        installed = {
+            entry["manifest"]["app_id"]: entry["manifest"]["version"]
+            for entry in inventory["apps"]
+            if entry["state"] != "schema_retained"
+        }
+        self.core = core = inventory["core"]["version"]
+        installed[CORE_COMPONENT] = core
+        # Prefer the target runtime recorded by the active release over the agent's own.
+        runtime = inventory.get("runtime") or {}
+        python_version = runtime.get("python") or platform.python_version()
+        self.django = runtime.get("django") or service.config.get("django_version", "6.1.3")
+        self.releases: list[JSON] = []
+        self.candidates: dict[str, dict[str, JSON]] = {}
+        app_entries: list[JSON] = []
+        self.suite_entries: list[JSON] = []
+        for source in service.catalogue_sources():
+            self.suite_entries.extend({**suite, "source_id": source["id"]} for suite in cached_suites(service, source))
+            for release in cached_entries(service, source) or []:
+                if release.get("kind") == "app":
+                    app_entries.append({**release, "source_id": source["id"]})
+                compatible = _compatible(release, core, python_version, self.django)
+                current = installed.get(release["component_id"])
+                state = (
+                    "incompatible"
+                    if not compatible
+                    else "current"
+                    if current and Version(release["version"]) <= Version(current)
+                    else "available"
+                )
+                self.releases.append(
+                    {
+                        "source_id": source["id"],
+                        "component_id": release["component_id"],
+                        "version": release["version"],
+                        "state": state,
+                        "notes": release["notes"],
+                        "channel": release["channel"],
+                        "digest": release["digest"],
+                        "compatibility": release["compatibility"],
+                    }
+                )
+                from_versions = _from_versions(release)
+                if from_versions is not None:  # Same version from two sources: the first source wins.
+                    self.candidates.setdefault(release["component_id"], {}).setdefault(
+                        release["version"],
+                        {
+                            "version": release["version"],
+                            "source_id": source["id"],
+                            "from_versions": from_versions,
+                            "compatible": state != "incompatible",
+                        },
+                    )
+        self.apps = AppSets(
+            inventory, app_entries, python=python_version, provided=installed_bundled_app_ids(service.config)
+        )
+        self.enforce_lines = not service.config.get("allow_version_jumps", False)
+
+    def core_path(self) -> JSON:
+        return core_path_with_apps(
+            CORE_COMPONENT,
+            self.core,
+            list(self.candidates.get(CORE_COMPONENT, {}).values()),
+            enforce_lines=self.enforce_lines,
+            apps_state=self.apps.installed,
+            solve=self.apps.solve,
+        )
+
+    def update_all(self) -> SetResolution:
+        return self.apps.solve(self.core, self.apps.installed, "newest", django=self.django)[0]
+
+    def suites(self) -> list[JSON]:
+        return self.apps.suites(self.suite_entries, self.core, django=self.django)
+
+    def result(self) -> JSON:
+        paths = [self.core_path()]
+        for entry in self.inventory["apps"]:
+            if entry["state"] != "installed" or entry.get("origin") == "project-local":
+                continue
+            app_id = entry["manifest"]["app_id"]
+            paths.append(
+                component_path(
+                    app_id,
+                    "app",
+                    entry["manifest"]["version"],
+                    list(self.candidates.get(app_id, {}).values()),
+                    enforce_lines=False,
+                )
+            )
+        update_all = self.update_all()
+        return {
+            "releases": self.releases,
+            "paths": paths,
+            "suites": self.suites(),
+            "apps_update_all": {
+                "apps": [choice.as_dict() for choice in update_all.changes],
+                "problems": [problem.as_dict() for problem in update_all.problems[:MAX_SET_PROBLEMS]],
+            },
+        }
+
+
 def evaluate(service: "DeploymentService") -> JSON:
     """Releases and update paths from the verified caches, against what is installed; never online."""
     try:
@@ -255,92 +360,110 @@ def evaluate(service: "DeploymentService") -> JSON:
         if error.code == "deployment_not_initialized":
             return {"releases": [], "paths": [], "suites": [], "apps_update_all": {"apps": [], "problems": []}}
         raise
-    installed = {
-        entry["manifest"]["app_id"]: entry["manifest"]["version"]
-        for entry in inventory["apps"]
-        if entry["state"] != "schema_retained"
-    }
-    core = inventory["core"]["version"]
-    installed[CORE_COMPONENT] = core
-    # Prefer the target runtime recorded by the active release over the agent's own.
-    runtime = inventory.get("runtime") or {}
-    python_version = runtime.get("python") or platform.python_version()
-    django_version = runtime.get("django") or service.config.get("django_version", "6.1.3")
-    releases: list[JSON] = []
-    candidates: dict[str, dict[str, JSON]] = {}
-    app_entries: list[JSON] = []
-    suites: list[JSON] = []
-    for source in service.catalogue_sources():
-        suites.extend({**suite, "source_id": source["id"]} for suite in cached_suites(service, source))
-        for release in cached_entries(service, source) or []:
-            if release.get("kind") == "app":
-                app_entries.append({**release, "source_id": source["id"]})
-            compatible = _compatible(release, core, python_version, django_version)
-            current = installed.get(release["component_id"])
-            state = (
-                "incompatible"
-                if not compatible
-                else "current"
-                if current and Version(release["version"]) <= Version(current)
-                else "available"
+    return Evaluation(service, inventory).result()
+
+
+# A plan chosen from the catalogue (#1091): the web sends identifiers, the agent computes the set.
+
+SET_KINDS: dict[str, tuple[str, ...]] = {
+    "core_step": ("version", "source_id", "scope"),
+    "app_install": ("component_id", "version", "source_id"),
+    "apps_update_all": (),
+    "suite_install": ("suite_id", "version", "source_id"),
+}
+SET_SCOPES = ("required", "all")
+
+
+def set_request(body: object) -> JSON:
+    """The closed shape of a ``/plan-set`` body: a kind and its identifiers, never a set."""
+    if not isinstance(body, dict) or body.get("kind") not in SET_KINDS:
+        raise AgentError("invalid_set_request")
+    fields = SET_KINDS[body["kind"]]
+    if set(body) != {"kind", *fields}:
+        raise AgentError("unknown_fields")
+    if not all(isinstance(body[name], str) and 0 < len(body[name]) <= 128 for name in fields):
+        raise AgentError("invalid_set_request")
+    if "scope" in body and body["scope"] not in SET_SCOPES:
+        raise AgentError("invalid_set_request")
+    return dict(body)
+
+
+def _unsatisfiable(resolution: SetResolution) -> AgentError:
+    return AgentError(
+        "set_unsatisfiable", 409, details=[problem.as_dict() for problem in resolution.problems[:MAX_SET_PROBLEMS]]
+    )
+
+
+def _app_action(changes: Sequence[JSON]) -> str:
+    """``update`` when the set touches an installed app (and may bring new ones), else ``install``."""
+    return "update" if any(change["action"] == "update" for change in changes) else "install"
+
+
+def set_selection(service: "DeploymentService", request: JSON) -> JSON:
+    """The plan a ``/plan-set`` request means, computed from the verified caches only (#1091).
+
+    ``{action, fetch: [{component_id, version, source_id}], changes, core}``; ``core`` is the core
+    version of a ``core_step``, else ``None``. The web never sends the set: a request that no
+    longer matches the cache (another first step, a release gone) is refused.
+    """
+    evaluation = Evaluation(service, service.state()["inventory"])
+    kind = request["kind"]
+    core: str | None = None
+    if kind == "core_step":
+        path = evaluation.core_path()
+        steps = path["steps"]
+        if not steps or (steps[0]["version"], steps[0]["source_id"]) != (request["version"], request["source_id"]):
+            raise AgentError("set_step_not_first", 409)
+        changes = steps[0]["apps"] if request["scope"] == "required" else steps[0]["apps_all"]
+        if changes is None:
+            raise AgentError("set_unavailable", 409)
+        core = request["version"]
+        fetch = [{"component_id": CORE_COMPONENT, "version": core, "source_id": request["source_id"]}]
+        action = "core_update"
+    else:
+        if kind == "apps_update_all":
+            resolution = evaluation.update_all()
+        elif kind == "app_install":
+            if request["component_id"] in evaluation.apps.installed or request["component_id"] == CORE_COMPONENT:
+                raise AgentError("already_installed_or_wrong_action", 409)
+            entry = evaluation.apps.index.get((request["component_id"], request["version"]))
+            if entry is None or entry["source_id"] != request["source_id"]:
+                raise AgentError("invalid_catalogue_selection")
+            resolution, _ = evaluation.apps.solve(
+                evaluation.core,
+                evaluation.apps.installed,
+                "minimal",
+                django=evaluation.django,
+                required={request["component_id"]: request["version"]},
             )
-            releases.append(
-                {
-                    "source_id": source["id"],
-                    "component_id": release["component_id"],
-                    "version": release["version"],
-                    "state": state,
-                    "notes": release["notes"],
-                    "channel": release["channel"],
-                    "digest": release["digest"],
-                    "compatibility": release["compatibility"],
-                }
+        else:
+            suites = [
+                suite
+                for suite in evaluation.suite_entries
+                if (suite["suite_id"], suite["version"], suite["source_id"])
+                == (request["suite_id"], request["version"], request["source_id"])
+            ]
+            if len(suites) != 1:
+                raise AgentError("invalid_catalogue_selection")
+            resolution, _ = evaluation.apps.solve(
+                evaluation.core,
+                evaluation.apps.installed,
+                "minimal",
+                django=evaluation.django,
+                required=dict(suites[0]["members"]),
             )
-            from_versions = _from_versions(release)
-            if from_versions is not None:  # Same version from two sources: the first source wins.
-                candidates.setdefault(release["component_id"], {}).setdefault(
-                    release["version"],
-                    {
-                        "version": release["version"],
-                        "source_id": source["id"],
-                        "from_versions": from_versions,
-                        "compatible": state != "incompatible",
-                    },
-                )
-    apps = AppSets(inventory, app_entries, python=python_version, provided=installed_bundled_app_ids(service.config))
-    paths = [
-        core_path_with_apps(
-            CORE_COMPONENT,
-            core,
-            list(candidates.get(CORE_COMPONENT, {}).values()),
-            enforce_lines=not service.config.get("allow_version_jumps", False),
-            apps_state=apps.installed,
-            solve=apps.solve,
-        )
+        if not resolution.ok:
+            raise _unsatisfiable(resolution)
+        changes = [choice.as_dict() for choice in resolution.changes]
+        if not changes:
+            raise AgentError("nothing_to_update", 409)
+        fetch = []
+        action = _app_action(changes)
+    fetch += [
+        {"component_id": change["component_id"], "version": change["version"], "source_id": change["source_id"]}
+        for change in changes
     ]
-    for entry in inventory["apps"]:
-        if entry["state"] != "installed" or entry.get("origin") == "project-local":
-            continue
-        app_id = entry["manifest"]["app_id"]
-        paths.append(
-            component_path(
-                app_id,
-                "app",
-                entry["manifest"]["version"],
-                list(candidates.get(app_id, {}).values()),
-                enforce_lines=False,
-            )
-        )
-    update_all, _ = apps.solve(core, apps.installed, "newest", django=django_version)
-    return {
-        "releases": releases,
-        "paths": paths,
-        "suites": apps.suites(suites, core, django=django_version),
-        "apps_update_all": {
-            "apps": [choice.as_dict() for choice in update_all.changes],
-            "problems": [problem.as_dict() for problem in update_all.problems[:MAX_SET_PROBLEMS]],
-        },
-    }
+    return {"action": action, "fetch": fetch, "changes": changes, "core": core}
 
 
 MAX_SET_PROBLEMS = 64

@@ -101,7 +101,7 @@ $AGENT --config "$CONFIG" operation "$OPERATION_UUID"
 
 A escolha de alvo permanece apenas na sessão do operador e não é tratada como dado confiável: a cada passo, a tela revalida que o alvo segue alcançável e que o passo solicitado é o primeiro até ele, enquanto o agente revalida assinatura, linha minor e ordem de versões. Caso um alvo deixe de ser alcançável (por índice expirado, versão removida ou falta de linha intermediária), o pedido é recusado com aviso — nunca substituído silenciosamente por outra versão.
 
-Pelo shell, use os comandos `check-updates`, `update-status` (sem rede), `sources` e `fetch-release <component_id> <versão> <source_id>`.
+Pelo shell, use os comandos `check-updates`, `update-status` (sem rede), `sources` e `fetch-release <component_id> <versão> <source_id>`. Para preparar de uma vez um plano escolhido no catálogo (#1091), `preview-set` recebe só a escolha e o agente calcula o conjunto, baixa os pacotes e prepara o plano: `preview-set core_step --version 0.17.0 --source-id oficial --scope all` (núcleo e todas as apps compatíveis; `--scope required`, só as obrigatórias), `preview-set app_install --component-id acme_a --version 1.4.0 --source-id acme` (a app e as dependências), `preview-set apps_update_all` e `preview-set suite_install --suite-id acme-core --version 1.4.0 --source-id acme`.
 
 ## Passo a passo e a regra de linhas
 
@@ -251,6 +251,10 @@ Antes de adotar o primeiro pacote de release, mova as dependências específicas
 |---|---|---|
 | `version_jump_forbidden` | O pacote está mais de uma linha minor à frente do núcleo instalado. | Siga o caminho indicado em "Atualizações da plataforma", um passo por vez. |
 | `agent_update_required` | O agente está em uma linha anterior à do núcleo de destino. | Atualize o agente primeiro. |
+| `set_unsatisfiable` | Não existe, nas fontes verificadas, um conjunto de versões das apps que funcione junto; os detalhes dizem qual app impede. | Peça ao publicador a versão que falta ou verifique as fontes de novo. |
+| `set_step_not_first` | O passo pedido não é mais o primeiro do caminho (fontes atualizadas, versão retirada ou outra já aplicada). | Recarregue "Atualizações da plataforma" e use o passo indicado. |
+| `set_unavailable` | Não há conjunto com as versões mais novas das apps para este passo. | Use "Atualizar só o necessário". |
+| `nothing_to_update` | O conjunto pedido não muda nenhuma app. | Nada a fazer. |
 | `agent_self_update_unavailable` | `agent_root` não está configurado. | Monte o volume `agent_code` no serviço `agent` (`SKELETON_AGENT_CODE`) e recrie-o com a imagem nova. |
 | `release_without_agent` | O pacote de release não inclui o wheel do agente. | Utilize um pacote completo ou atualize o agente manualmente. |
 | `agent_publisher_not_allowed` | O publicador do pacote difere do publicador do núcleo instalado e não consta em `agent_publishers`. | Verifique a procedência e adicione o ID em `agent_publishers` apenas se confiar nele. |

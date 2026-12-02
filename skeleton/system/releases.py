@@ -346,6 +346,35 @@ def request_preview(*, user, action, artifacts=(), app_ids=()):
     return _plan_id(summary.get("id"))
 
 
+SET_KINDS = {
+    "core_step": ("version", "source_id", "scope"),
+    "app_install": ("component_id", "version", "source_id"),
+    "apps_update_all": (),
+    "suite_install": ("suite_id", "version", "source_id"),
+}
+SET_SCOPES = ("required", "all")
+
+
+def request_set_preview(*, user, kind, **fields):
+    """Ask the agent for a plan chosen from the catalogue (#1091); the plan id.
+
+    Only the kind and its identifiers go to the agent, which computes the set from its verified
+    indexes and downloads the packages while it prepares the plan.
+    """
+    require_release_operator(user)
+    names = SET_KINDS.get(kind)
+    if names is None or set(fields) != set(names):
+        raise ValidationError("Unsupported plan selection.")
+    if not all(isinstance(fields[name], str) and 0 < len(fields[name]) <= 128 for name in names):
+        raise ValidationError("Invalid plan selection.")
+    if "scope" in fields and fields["scope"] not in SET_SCOPES:
+        raise ValidationError("Invalid plan selection.")
+    summary = agent_client().preview_set(kind=kind, **fields)
+    if summary.get("state") not in PLAN_STATES:
+        raise DeploymentUnavailable("Invalid agent preview response.")
+    return _plan_id(summary.get("id"))
+
+
 def preview_status(*, user, plan_id):
     """``{id, state, ...}`` of a plan in the agent; read only."""
     require_release_operator(user)

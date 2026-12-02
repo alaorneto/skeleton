@@ -277,7 +277,8 @@ def describe_problems(details):
                 "text": text.format_map(values),
                 "suggestions": detail.get("suggestions", ()),
                 # An out-of-range installed dependency is replaced by an update, not installed.
-                "upgrade": detail["code"] == "incompatible_dependency_version",
+                # So is an installed app the target core no longer runs (#1091).
+                "upgrade": detail["code"] in ("incompatible_dependency_version", "incompatible_platform"),
             }
         )
     return problems
