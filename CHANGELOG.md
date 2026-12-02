@@ -2,6 +2,23 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.18.0](https://github.com/alaorneto/skeleton/compare/v0.17.0...v0.18.0) — 2026-12-02
+
+### Funcionalidades
+
+- Assistente de configuração da organização contribuído pelas apps ([#1106](https://github.com/alaorneto/skeleton/issues/1106)) — PR [#1109](https://github.com/alaorneto/skeleton/pull/1109)
+
+### Melhorias
+
+- Deixar a app declarar contêiner que o papel de administrador não lê sem concessão, também nas rotas genéricas ([#1083](https://github.com/alaorneto/skeleton/issues/1083)) — PR [#1109](https://github.com/alaorneto/skeleton/pull/1109)
+- Abrir as telas de configuração das apps dentro da área de configuração ([#1103](https://github.com/alaorneto/skeleton/issues/1103)) — PR [#1109](https://github.com/alaorneto/skeleton/pull/1109)
+- Uma página, um formulário: criar e editar em página própria ([#1104](https://github.com/alaorneto/skeleton/issues/1104)) — PR [#1109](https://github.com/alaorneto/skeleton/pull/1109)
+- Mostrar o pré-requisito ausente no lugar de um campo de escolha vazio ([#1107](https://github.com/alaorneto/skeleton/issues/1107)) — PR [#1109](https://github.com/alaorneto/skeleton/pull/1109)
+
+### Documentação
+
+- Separar rotina e configuração nas apps ([#1105](https://github.com/alaorneto/skeleton/issues/1105)) — PR [#1109](https://github.com/alaorneto/skeleton/pull/1109)
+
 ## [0.17.0](https://github.com/alaorneto/skeleton/compare/v0.16.0...v0.17.0) — 2026-12-02
 
 ### Funcionalidades
