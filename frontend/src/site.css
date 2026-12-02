@@ -330,19 +330,28 @@
     }
   }
 
-  /* Abas de navegação entre telas irmãs (links, não role=tab). */
+  /* Abas de navegação entre telas irmãs (links, não role=tab), em pílulas (#1096): sem linha
+   * de base; a aba atual recebe o fundo suave da marca. O respiro de 4px (compensado pela
+   * margem negativa) evita que a rolagem horizontal corte o contorno de foco. */
   .link-tabs {
-    @apply mb-6 flex gap-x-1 overflow-x-auto overflow-y-hidden border-b border-default [scrollbar-width:thin];
+    @apply -mx-1 -mt-1 mb-5 flex gap-1 overflow-x-auto overflow-y-hidden p-1 [scrollbar-width:thin];
+  }
+  .link-tabs a,
+  .link-tabs .link-tab-disabled {
+    @apply inline-flex shrink-0 items-center gap-2 rounded-full px-3 py-1.5 text-sm/5 font-medium whitespace-nowrap text-body no-underline transition-colors;
+    & svg {
+      @apply size-4 shrink-0;
+    }
   }
   .link-tabs a {
-    @apply -mb-px border-b-2 border-transparent px-3 py-2.5 text-sm/5 font-medium whitespace-nowrap text-body no-underline transition-colors hover:border-default-strong hover:text-heading;
+    @apply hover:bg-neutral-tertiary hover:text-heading;
   }
   .link-tabs a[aria-current] {
-    @apply border-brand text-fg-brand;
+    @apply bg-brand-softer text-fg-brand;
   }
   /* Aba de uma contribuição de encaixe que a app mostra desabilitada (#1052): texto, não link. */
   .link-tabs .link-tab-disabled {
-    @apply -mb-px cursor-not-allowed border-b-2 border-transparent px-3 py-2.5 text-sm/5 font-medium whitespace-nowrap text-body opacity-55;
+    @apply cursor-not-allowed opacity-55;
   }
 
   /* Indicadores (#476): <dl class="stat-grid"> com components/stat.html. */
@@ -1023,15 +1032,18 @@
     }
   }
 
-  /* Abas (Flowbite tabs, variante sublinhada) */
+  /* Abas de seções do registro (role=tab), no mesmo visual em pílulas de .link-tabs (#1096). */
   .record-tabs {
-    @apply my-6 flex flex-wrap gap-x-2 border-b border-default;
+    @apply my-6 flex flex-wrap gap-1;
   }
   .record-tabs button {
-    @apply -mb-px cursor-pointer rounded-none rounded-t-base border-0 border-b-2 border-transparent bg-transparent shadow-none px-3 py-2.5 text-sm/5 font-medium text-body transition-colors hover:border-default-strong hover:text-heading;
+    @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-full border-0 bg-transparent px-3 py-1.5 text-sm/5 font-medium text-body shadow-none transition-colors hover:bg-neutral-tertiary hover:text-heading;
+    & svg {
+      @apply size-4 shrink-0;
+    }
   }
   .record-tabs button[aria-selected="true"] {
-    @apply border-brand text-fg-brand;
+    @apply bg-brand-softer text-fg-brand;
   }
   [role="tabpanel"]:focus-visible {
     outline-offset: 4px;
