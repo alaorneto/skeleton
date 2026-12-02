@@ -10,6 +10,7 @@ the page works the same without JavaScript (docs/ui-design.md, "Formulários").
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
 from django import forms
@@ -20,11 +21,13 @@ from skeleton.common import money
 
 __all__ = [
     "ChoiceCards",
+    "MissingPrerequisite",
     "MoneyField",
     "MoneyInput",
     "SearchSelect",
     "SearchSelectMultiple",
     "SecretInput",
+    "require_prerequisite",
     "show_when",
 ]
 
@@ -126,6 +129,28 @@ def show_when(field: forms.Field, controller: str, *values: str) -> forms.Field:
     if not controller or not values:
         raise ValueError("show_when needs the controlling field and at least one value.")
     field.widget.attrs["data-show-when"] = controller + "=" + "|".join(values)
+    return field
+
+
+@dataclass(frozen=True, slots=True)
+class MissingPrerequisite:
+    """Notice shown in place of a required choice field with no available options (#1107).
+
+    Set ``action_url`` only after verifying server-side that the current actor may open the
+    destination; when ``action_url`` is empty, ``ask`` explains whom to contact instead.
+    """
+
+    missing: Any
+    action_url: str = ""
+    action_label: Any = ""
+    ask: Any = ""
+
+
+def require_prerequisite(field: forms.Field, prerequisite: MissingPrerequisite | None) -> forms.Field:
+    """Attach (or clear) a ``MissingPrerequisite`` notice on a form field (#1107)."""
+    if prerequisite is not None and not isinstance(prerequisite, MissingPrerequisite):
+        raise TypeError("prerequisite must be a MissingPrerequisite instance or None.")
+    field.missing_prerequisite = prerequisite  # type: ignore[attr-defined]
     return field
 
 

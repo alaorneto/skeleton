@@ -96,6 +96,9 @@ NAVIGATION_ICON_CORE_MINIMUM = "0.10.0"
 # ``require`` on organization custom screens (docs/application-admin-ui-plan.md, #1058): a condition
 # of the app that opens the screen read-only.
 ADMIN_REQUIREMENT_CORE_MINIMUM = "0.15.0"
+# ``routes``, ``capability`` and ``permission`` on organization custom screens (#1103): keep the
+# screen and its sub-routes inside the settings area with its own visibility gate.
+ADMIN_SCREEN_SETTINGS_CORE_MINIMUM = "0.18.0"
 # runtime.access_profiles and runtime.access_profile_contributions (docs/access-control.md, #1059):
 # the roles and groups an app offers, reconciled in each organization where it is effective.
 ACCESS_PROFILES_CORE_MINIMUM = "0.15.0"

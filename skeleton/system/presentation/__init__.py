@@ -9,7 +9,7 @@ callers patch ``skeleton.system.presentation._handlers`` and ``get_model_ui`` by
 from dataclasses import asdict
 
 from .model_validation import _widget_allowed as _widget_allowed
-from .model_validation import validate_presentation
+from .model_validation import navigation_configuration_warnings, validate_presentation
 from .routes import RESERVED_ROOTS
 from .routes import _validate_owned_routes as _validate_owned_routes
 from .routes import _validate_reserved_routes as _validate_reserved_routes
@@ -62,6 +62,7 @@ __all__ = [
     "get_admin_handler",
     "get_admin_requirement",
     "get_model_ui",
+    "navigation_configuration_warnings",
     "presentation_from_runtime",
     "register_admin_handler",
     "register_admin_requirement",

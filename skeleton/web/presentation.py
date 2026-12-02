@@ -6,18 +6,26 @@ from urllib.parse import urlencode
 
 from django import forms
 from django.apps import apps
+from django.core.exceptions import PermissionDenied
 from django.db import models
-from django.urls import reverse
+from django.urls import NoReverseMatch, reverse
 from django.utils import formats, timezone
 from django.utils.safestring import SafeString
 from django.utils.translation import gettext, gettext_lazy
 
+from skeleton.access.capabilities import APPS_MANAGE, has_capability
+from skeleton.access.policies import has_table_permission
 from skeleton.common.markdown import MarkdownTooLong, render_html, to_plain_text
+from skeleton.common.models import SecuredRecord
+from skeleton.records.references import target_queryset
 from skeleton.records.services import SYSTEM_FIELDS, records_data
 from skeleton.system.app_registry import get_app
 from skeleton.system.presentation import SYSTEM_READ_FIELDS, FieldUISpec, FormSectionSpec, get_model_ui
+from skeleton.system.registry import get_spec
+from skeleton.system.setup_wizard import all_setup_steps, setup_progress
 from skeleton.tenancy.context import current_context
 from skeleton.web.form_layout import natural_form_span, natural_model_span, pack_spans
+from skeleton.web.form_widgets import MissingPrerequisite
 from skeleton.web.forms import CHANGE_PREFIX
 
 UNAVAILABLE = gettext_lazy("Referência indisponível")
@@ -249,6 +257,72 @@ def _picker_url(spec, name, instance, operation):
     return url + "?" + urlencode(params)
 
 
+def _missing_prerequisite(field, *, spec, instance, user, operation):
+    """Detect a required ForeignKey with zero authorized target records (#1107).
+
+    Optional FKs are intentionally out of scope. Links are included only when the server
+    confirms the actor passes the destination gate (create on the target table or setup wizard).
+    """
+    if operation not in ("create", "edit"):
+        return None
+    if not field.is_relation or field.many_to_many or field.one_to_many:
+        return None
+    if field.null or field.blank:
+        return None
+    if instance is not None and getattr(instance, field.attname, None) is not None:
+        return None
+    organization_id = current_context().organization_id
+    if organization_id is None:
+        return None
+    try:
+        if target_queryset(field, user=user, source_model=spec.model).exists():
+            return None
+    except PermissionDenied:
+        return None
+
+    related = field.remote_field.model
+    target_label = str(related._meta.verbose_name)
+    missing = gettext("Nenhum cadastro de %(target)s disponível ainda.") % {"target": target_label}
+    action_url = ""
+    action_label = ""
+
+    if issubclass(related, SecuredRecord):
+        try:
+            target_spec = get_spec(related._meta.label_lower)
+        except KeyError:
+            target_spec = None
+        if (
+            target_spec is not None
+            and target_spec.expose_api
+            and target_spec.write_fields
+            and has_table_permission(related, user=user, action="create")
+        ):
+            try:
+                action_url = reverse(
+                    "web:record-create",
+                    kwargs={"organization_id": organization_id, "table_key": related._meta.label_lower},
+                )
+                action_label = gettext("Cadastrar %(target)s") % {"target": target_label}
+            except NoReverseMatch:
+                action_url = ""
+
+    if not action_url and all_setup_steps() and has_capability(user, APPS_MANAGE):
+        progress = setup_progress(user)
+        if progress.steps and not progress.ready:
+            try:
+                action_url = reverse("web:organization-setup", kwargs={"organization_id": organization_id})
+                action_label = gettext("Abrir assistente de configuração")
+            except NoReverseMatch:
+                action_url = ""
+
+    ask = (
+        ""
+        if action_url
+        else gettext("Peça a quem administra a organização para cadastrar %(target)s.") % {"target": target_label}
+    )
+    return MissingPrerequisite(missing=missing, action_url=action_url, action_label=action_label, ask=ask)
+
+
 def _accessible(bound):
     # With an error, the message takes the place of the help below the field (#944), so the
     # control points only at what is on the page.
@@ -389,9 +463,15 @@ def form_sections(form, spec, *, instance=None, user, operation="edit"):
                 entry["change_bound"] = form[control]
                 _accessible(entry["change_bound"])
             if field.is_relation:
-                entry["picker_url"] = _picker_url(spec, item.name, instance, operation)
-                entry["table_key"] = spec.model._meta.label_lower
-                entry["record_id"] = str(instance.pk) if instance else ""
+                prereq = _missing_prerequisite(field, spec=spec, instance=instance, user=user, operation=operation)
+                if prereq is not None:
+                    entry["missing_prerequisite"] = prereq
+                    entry["col_span"] = 12
+                    entry["_width"] = (12, 12, False)
+                else:
+                    entry["picker_url"] = _picker_url(spec, item.name, instance, operation)
+                    entry["table_key"] = spec.model._meta.label_lower
+                    entry["record_id"] = str(instance.pk) if instance else ""
             fields.append(entry)
             if bound.errors and active_tab is None and declared.tab_id:
                 active_tab = declared.tab_id

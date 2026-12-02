@@ -27,7 +27,12 @@ from uuid import UUID
 from .people import make_group
 from .service_api import ServiceScenario, acting_as
 
-__all__ = ["assert_derived_access_contract", "create_group", "grant_anchor"]
+__all__ = [
+    "assert_admin_read_restricted_contract",
+    "assert_derived_access_contract",
+    "create_group",
+    "grant_anchor",
+]
 
 
 def _side(scenario: ServiceScenario, organization_id: Any) -> tuple[Any, Any]:
@@ -171,4 +176,107 @@ def assert_derived_access_contract(
     if problems:
         raise AssertionError(
             f"{child_model._meta.label} violates the derived access contract:\n- " + "\n- ".join(problems)
+        )
+
+
+def assert_admin_read_restricted_contract(
+    *,
+    anchor_model: Any,
+    make_anchor: Callable[..., Any],
+    scenario: ServiceScenario,
+    child_model: Any | None = None,
+    make_child: Callable[[Any], Any] | None = None,
+) -> None:
+    """Prove ``TableSpec.admin_reads=False`` on ``anchor_model`` (and an optional derived child, #1083).
+
+    Collects every violation at once on the PostgreSQL runtime role:
+    - the spec declares ``admin_reads=False``;
+    - an administrator without a record grant does not read a private anchor owned by someone else,
+      nor a derived child under it, nor appears in ``users_who_can_read``;
+    - the administrator still manages access on the anchor (``manage_access`` and
+      ``AccessService.grant_record_access`` / ``record_grants`` / ``revoke_record_access``);
+    - after receiving a read grant, the administrator reads both the anchor and the child;
+    - after revoking the grant, reading is refused again.
+    """
+    from django.core.exceptions import PermissionDenied
+
+    from skeleton.access.policies import authorized_queryset, users_who_can_read
+    from skeleton.service_api.access import AccessService
+    from skeleton.system.registry import get_spec
+    from skeleton.tenancy.context import system_context
+
+    if (child_model is None) != (make_child is None):
+        raise TypeError("Pass both child_model and make_child, or neither.")
+    spec = get_spec(anchor_model._meta.label_lower)
+    if getattr(spec, "admin_reads", True) is not False:
+        raise AssertionError(f"{anchor_model._meta.label}: TableSpec must declare admin_reads=False.")
+
+    problems: list[str] = []
+    with system_context(reason="fixture:admin-read-restricted", organization_id=scenario.a.pk):
+        anchor = make_anchor(organization=scenario.a, owner=scenario.member)
+        if getattr(anchor, "visibility", None) != "private":
+            raise AssertionError("make_anchor must create an anchor with visibility='private'.")
+        child = make_child(anchor) if make_child is not None else None
+
+    def reads(model: Any, record: Any) -> bool:
+        with acting_as(scenario.admin_a, scenario.a):
+            try:
+                return authorized_queryset(model, user=scenario.admin_a, action="read").filter(pk=record.pk).exists()
+            except PermissionDenied:
+                return False
+
+    if reads(anchor_model, anchor):
+        problems.append("Administrator without a grant reads the private anchor.")
+    if child is not None and reads(child_model, child):
+        problems.append("Administrator without a grant reads a derived child of the private anchor.")
+    with acting_as(scenario.member, scenario.a):
+        if scenario.admin_a.pk in users_who_can_read(anchor, [scenario.admin_a.pk]):
+            problems.append("users_who_can_read includes the ungranted administrator for the anchor.")
+        if child is not None and scenario.admin_a.pk in users_who_can_read(child, [scenario.admin_a.pk]):
+            problems.append("users_who_can_read includes the ungranted administrator for the derived child.")
+
+    table_key = anchor_model._meta.label_lower
+    access_service = AccessService()
+    with acting_as(scenario.admin_a, scenario.a) as admin:
+        if not authorized_queryset(anchor_model, user=admin, action="manage_access").filter(pk=anchor.pk).exists():
+            problems.append("Administrator cannot manage_access on the restricted anchor.")
+        try:
+            access_service.grant_record_access(
+                actor=admin,
+                table_key=table_key,
+                record_id=anchor.pk,
+                action="read",
+                membership_user_id=admin.pk,
+            )
+            grants = access_service.record_grants(actor=admin, table_key=table_key, record_id=anchor.pk)
+            if not any(g.membership_user_id == admin.pk and g.action == "read" for g in grants):
+                problems.append("record_grants did not return the grant created by the administrator.")
+        except Exception as exc:  # noqa: BLE001 - collect every contract violation at once
+            problems.append(f"Administrator could not grant/list access on the anchor: {exc}.")
+
+    if not reads(anchor_model, anchor):
+        problems.append("Administrator with a read grant still cannot read the anchor.")
+    if child is not None and not reads(child_model, child):
+        problems.append("Administrator with a read grant still cannot read the derived child.")
+
+    with acting_as(scenario.admin_a, scenario.a) as admin:
+        try:
+            access_service.revoke_record_access(
+                actor=admin,
+                table_key=table_key,
+                record_id=anchor.pk,
+                action="read",
+                membership_user_id=admin.pk,
+            )
+        except Exception as exc:  # noqa: BLE001 - collect every contract violation at once
+            problems.append(f"Administrator could not revoke the grant on the anchor: {exc}.")
+
+    if reads(anchor_model, anchor):
+        problems.append("Administrator still reads the anchor after the read grant was revoked.")
+    if child is not None and reads(child_model, child):
+        problems.append("Administrator still reads the derived child after the read grant was revoked.")
+
+    if problems:
+        raise AssertionError(
+            f"{anchor_model._meta.label} violates the admin_reads=False contract:\n- " + "\n- ".join(problems)
         )

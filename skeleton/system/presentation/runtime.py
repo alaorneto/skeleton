@@ -5,7 +5,9 @@ import re
 from skeleton.common.markdown import FEATURES as MARKDOWN_FEATURES
 
 from .specs import (
+    _CAPABILITY,
     _IDENTIFIER,
+    _PERMISSION_ACTIONS,
     _REQUIREMENT,
     FIELD_DIMENSIONS_CORE_MINIMUM,
     MANIFEST_V2_CORE_MINIMUM,
@@ -39,6 +41,9 @@ SCREEN_FIELDS = (
     "organization_admin_only",
     "sensitive",
     "require",
+    "routes",
+    "capability",
+    "permission",
 )
 
 
@@ -89,19 +94,45 @@ class _Checks:
         return set(ids)
 
 
+def _validate_app_url_name(c, value, message):
+    if (
+        not isinstance(value, str)
+        or len(value) > MAX_LABEL_LENGTH
+        or not re.fullmatch(re.escape(c.app_label) + r"(?:\:[a-zA-Z_][a-zA-Z0-9_-]*)+", value)
+    ):
+        c.fail(message)
+
+
 def _validate_tenant_screen(c, screen):
     if screen.get("handler_id") is not None:
         c.fail("Tenant screens cannot declare platform handlers.")
     if screen["kind"] == "custom":
-        name = screen.get("url_name")
-        if (
-            not isinstance(name, str)
-            or len(name) > MAX_LABEL_LENGTH
-            or not re.fullmatch(re.escape(c.app_label) + r"(?:\:[a-zA-Z_][a-zA-Z0-9_]*)+", name)
+        _validate_app_url_name(c, screen.get("url_name"), "Custom tenant URL must use the application namespace.")
+        routes = screen.get("routes")
+        if routes is not None:
+            items = c.entries(routes, MAX_ADMIN_ENTRIES)
+            for route in items:
+                _validate_app_url_name(c, route, "Custom tenant sub-routes must use the application namespace.")
+            c.unique(items, "Duplicate administrative screen sub-route.")
+        capability = screen.get("capability")
+        if capability is not None and (
+            not isinstance(capability, str)
+            or len(capability) > MAX_LABEL_LENGTH
+            or not _CAPABILITY.fullmatch(capability)
         ):
-            c.fail("Custom tenant URL must use the application namespace.")
-        if not screen.get("organization_admin_only", False):
-            c.fail("Tenant custom parameter screens require organization-admin restriction.")
+            c.fail("A screen capability must be a dotted capability identifier.")
+        permission = screen.get("permission")
+        if permission is not None:
+            actions = "|".join(_PERMISSION_ACTIONS)
+            pattern = re.escape(c.app_label) + rf"\.[a-z][a-z0-9_]*:(?:{actions})\Z"
+            if (
+                not isinstance(permission, str)
+                or len(permission) > MAX_LABEL_LENGTH
+                or not re.fullmatch(pattern, permission)
+            ):
+                c.fail("A screen permission must name an owned table and action (<app_label>.<model>:<action>).")
+        if not screen.get("organization_admin_only", False) and capability is None and permission is None:
+            c.fail("Tenant custom parameter screens require organization-admin restriction or an explicit gate.")
         requirement = screen.get("require")
         if requirement is not None and (
             not isinstance(requirement, str)
@@ -115,6 +146,8 @@ def _validate_tenant_screen(c, screen):
             c.fail("Only custom tenant screens may declare a URL.")
         if screen.get("require") is not None:
             c.fail("Only custom tenant screens may declare a requirement.")
+        if any(screen.get(key) not in (None, (), []) for key in ("routes", "capability", "permission")):
+            c.fail("Only custom tenant screens may declare sub-routes or gates.")
 
 
 def _validate_screen(c, screen, section_ids):
@@ -137,6 +170,7 @@ def _validate_screen(c, screen, section_ids):
             or screen.get("url_name") is not None
             or screen.get("organization_admin_only", False)
             or screen.get("require") is not None
+            or any(screen.get(key) not in (None, (), []) for key in ("routes", "capability", "permission"))
         ):
             c.fail("Platform parameter screens require an owned handler, not tenant resources.")
         c.identifier(screen["handler_id"])
@@ -299,6 +333,13 @@ def _field_spec(field):
     return FieldUISpec(**values)
 
 
+def _screen_spec(item):
+    values = dict(item)
+    if "routes" in values and values["routes"] is not None:
+        values["routes"] = tuple(values["routes"])
+    return AdminScreenSpec(**values)
+
+
 def presentation_from_runtime(runtime):
     administration = runtime.get("administration", {})
     admin = AdministrationSpec(
@@ -306,7 +347,7 @@ def presentation_from_runtime(runtime):
             AdminSectionSpec(**item) for item in administration.get("configuration_sections", ())
         ),
         sections=tuple(AdminSectionSpec(**item) for item in administration.get("sections", ())),
-        screens=tuple(AdminScreenSpec(**item) for item in administration.get("screens", ())),
+        screens=tuple(_screen_spec(item) for item in administration.get("screens", ())),
     )
     ui = []
     for item in runtime.get("model_ui", ()):

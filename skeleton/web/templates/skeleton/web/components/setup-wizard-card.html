@@ -1,0 +1,11 @@
+{% load i18n skeleton_format %}
+<section class="card mb-6" aria-labelledby="setup-wizard-heading">
+  <div class="flex flex-wrap items-start justify-between gap-4">
+    <div class="min-w-0">
+      <p class="page-eyebrow">{% blocktranslate with current=setup_wizard_card.current_number total=setup_wizard_card.total %}Passo {{ current }} de {{ total }}{% endblocktranslate %}</p>
+      <h2 id="setup-wizard-heading" class="text-base">{{ setup_wizard_card.step_label }}</h2>
+      {% if setup_wizard_card.step_description %}<p class="mt-1 text-sm/6 text-body-subtle">{{ setup_wizard_card.step_description }}</p>{% endif %}
+    </div>
+    <a class="btn btn-primary" href="{{ setup_wizard_card.url }}">{% include "skeleton/web/components/icon.html" with name="configuration"|concept_icon %}{% translate "Continuar configuração" %}</a>
+  </div>
+</section>

@@ -587,9 +587,24 @@ def create_record_grant(*, user: User, data: Mapping[str, Any]) -> RecordGrant:
     ):
         raise ValidationError(gettext("A concessão precisa de exatamente um destinatário e de uma ação suportada."))
     # Resolve actual live record with authorized table/tenant visibility, never UUID-only trust.
+    # For containers with admin_reads=False (#1083), access management still targets live rows via manage_access.
     from .policies import authorized_queryset
 
-    if not authorized_queryset(spec.model, user=user).filter(pk=data["record_sysid"]).exists():
+    visible = False
+    try:
+        visible = authorized_queryset(spec.model, user=user).filter(pk=data["record_sysid"]).exists()
+    except PermissionDenied:
+        visible = False
+    if not visible and not getattr(spec, "admin_reads", True):
+        try:
+            visible = (
+                authorized_queryset(spec.model, user=user, action="manage_access")
+                .filter(pk=data["record_sysid"])
+                .exists()
+            )
+        except PermissionDenied:
+            visible = False
+    if not visible:
         raise ValidationError(gettext("Registro indisponível."))
     return _create(
         RecordGrant, user=user, data=data, fields=("table", "record_sysid", "membership", "group", "role", "action")

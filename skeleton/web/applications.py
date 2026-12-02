@@ -4,6 +4,8 @@ from dataclasses import asdict
 
 from django import forms
 from django.contrib import messages
+from django.core.exceptions import PermissionDenied
+from django.http import Http404
 from django.shortcuts import redirect, render
 from django.utils.translation import gettext
 from django.views.decorators.http import require_http_methods, require_safe
@@ -78,11 +80,17 @@ def application_admin(request, organization_id, app_label):
     )
 
 
-@tenant_page(capability=_apps_capability)
+@tenant_page()
 @require_safe
 def application_admin_screen(request, organization_id, app_label, screen_id):
-    ApplicationAdministrationService().application(actor=request.user, app_label=app_label)  # 404 if hidden.
-    manifest, screen = resolve_application_screen(app_label, screen_id, user=request.user, scope="organization")
+    """Redirect to the screen's canonical route inside the settings area (#1103)."""
+    try:
+        manifest, screen = resolve_application_screen(app_label, screen_id, user=request.user, scope="organization")
+    except PermissionDenied:
+        # Parameter panel routes stay invisible (404) to actors without the screen gate (#24).
+        raise Http404 from None
+    if screen.kind == "configuration" or screen.organization_admin_only:
+        ApplicationAdministrationService().application(actor=request.user, app_label=app_label)  # 404 if hidden.
     return redirect(tenant_screen_url(manifest, screen, organization_id))
 
 

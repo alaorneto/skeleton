@@ -23,6 +23,7 @@ __all__ = [
     "register_admin_requirement",
     "require_apps_manager",
     "resolve_application_screen",
+    "screen_gate_open",
     "screen_requirement_reason",
     "screen_sections",
     "tenant_screen_url",
@@ -72,6 +73,23 @@ def _app_label_or_code(app_label):
         return app_label
 
 
+def screen_gate_open(screen, *, capabilities: frozenset[str], table_permissions: frozenset[tuple[str, str]]) -> bool:
+    """Whether the person passes the visibility gate declared by an organization screen (#1103).
+
+    Only hides entries in the settings area; every target route still revalidates on the server.
+    """
+    if screen.kind == "configuration" or screen.organization_admin_only:
+        if APPS_MANAGE not in capabilities:
+            return False
+    if screen.capability and screen.capability not in capabilities:
+        return False
+    if screen.permission:
+        table_key, action = screen.permission.split(":", 1)
+        if (table_key, action) not in table_permissions:
+            return False
+    return True
+
+
 def resolve_application_screen(app_label, screen_id, *, user, scope):
     """Shared policy for discovery, dispatch, and app-owned direct URLs."""
     manifest = application_manifest(app_label)
@@ -83,8 +101,22 @@ def resolve_application_screen(app_label, screen_id, *, user, scope):
 
         require_platform_context(user)
     else:
-        # Tenant parameter screens (organization_admin_only in the manifest) need apps.manage (#24).
-        require_capability(user, APPS_MANAGE)
+        if screen.kind == "configuration" or screen.organization_admin_only:
+            # Tenant parameter screens (organization_admin_only in the manifest) need apps.manage (#24).
+            require_capability(user, APPS_MANAGE)
+        if screen.capability:
+            require_capability(user, screen.capability)
+        if screen.permission:
+            from skeleton.access.policies import has_table_permission
+            from skeleton.system.registry import get_spec
+
+            table_key, action = screen.permission.split(":", 1)
+            try:
+                spec = get_spec(table_key)
+            except KeyError:
+                raise PermissionDenied("Screen table permission unavailable.") from None
+            if not has_table_permission(spec.model, user=user, action=action):
+                raise PermissionDenied("Screen table permission required.")
         if screen.kind == "custom":
             from skeleton.common.exceptions import ApplicationUnavailable
 
@@ -94,10 +126,14 @@ def resolve_application_screen(app_label, screen_id, *, user, scope):
             # core configuration screen stays reachable so the organization can disable the app.
             if not app_available(app_label):
                 raise ApplicationUnavailable("Application is unavailable to this organization.")
+            if not screen.organization_admin_only:
+                require_application_enabled(app_label)
     return manifest, screen
 
 
 def screen_sections(manifest, *, user, scope):
+    from django.urls import NoReverseMatch
+
     entries = {}
     for screen in sorted(manifest.administration.screens, key=lambda item: (item.order, item.id)):
         if screen.scope != scope:
@@ -106,18 +142,22 @@ def screen_sections(manifest, *, user, scope):
             resolve_application_screen(manifest.app_label, screen.id, user=user, scope=scope)
         except PermissionDenied:
             continue
-        url = (
-            reverse("platform:app-screen", kwargs={"app_label": manifest.app_label, "screen_id": screen.id})
-            if scope == "platform"
-            else reverse(
-                "application-admin-screen",
-                kwargs={
-                    "organization_id": current_context().organization_id,
-                    "app_label": manifest.app_label,
-                    "screen_id": screen.id,
-                },
-            )
-        )
+        if scope == "platform":
+            url = reverse("platform:app-screen", kwargs={"app_label": manifest.app_label, "screen_id": screen.id})
+        else:
+            organization_id = current_context().organization_id
+            try:
+                # Link straight to the screen inside the settings area (#1103) without an extra redirect.
+                url = tenant_screen_url(manifest, screen, organization_id)
+            except (Http404, NoReverseMatch):
+                url = reverse(
+                    "application-admin-screen",
+                    kwargs={
+                        "organization_id": organization_id,
+                        "app_label": manifest.app_label,
+                        "screen_id": screen.id,
+                    },
+                )
         entries.setdefault(screen.section_id, []).append({"id": screen.id, "label": screen.label, "url": url})
     return [
         {"id": section.id, "label": section.label, "screens": entries[section.id]}
@@ -167,14 +207,20 @@ def guard_application_screen(request, view_name, *, app_label=None):
         except KeyError:
             return None
     for screen in manifest.administration.screens:
-        if screen.scope == "organization" and screen.kind == "custom" and screen.url_name == view_name:
+        if (
+            screen.scope == "organization"
+            and screen.kind == "custom"
+            and (screen.url_name == view_name or view_name in screen.routes)
+        ):
             resolve_application_screen(manifest.app_label, screen.id, user=request.user, scope="organization")
             if not screen.require:
                 return None
             reason = screen_requirement_reason(screen, request=request)
             if reason is not None and request.method not in SAFE_METHODS:
                 raise PermissionDenied(reason)
-            return {"read_only": reason is not None, "read_only_reason": reason or ""}
+            if screen.url_name == view_name:
+                return {"read_only": reason is not None, "read_only_reason": reason or ""}
+            return None
     require_application_enabled(manifest.app_label)
     return None
 

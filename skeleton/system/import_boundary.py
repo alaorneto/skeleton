@@ -60,6 +60,8 @@ PUBLIC_CORE_NAMES: dict[str, frozenset[str] | None] = {
     "skeleton.system.slots": frozenset(
         {"Highlight", "Notice", "Slot", "SlotContribution", "SlotItem", "contribute", "declare_slot"}
     ),
+    # Organization setup wizard steps (#1106): registration in AppConfig.ready().
+    "skeleton.system.setup_wizard": frozenset({"SetupStep", "register_setup_step"}),
     "skeleton.access.policies": frozenset(
         {"authorized_queryset", "require_record_action", "require_parent_action", "has_table_permission"}
     ),
@@ -70,9 +72,19 @@ PUBLIC_CORE_NAMES: dict[str, frozenset[str] | None] = {
     "skeleton.web.views": frozenset({"tenant_page"}),
     # The form widget of formatted text (#825), with the Markdown editor.
     "skeleton.web.markdown_widget": frozenset({"MarkdownTextarea"}),
-    # Form controls of the interface (#944): radio cards, secrets, long lists, conditional fields, money.
+    # Form controls of the interface (#944, #1107): radio cards, secrets, long lists, conditional fields, money, missing prerequisite.
     "skeleton.web.form_widgets": frozenset(
-        {"ChoiceCards", "MoneyField", "MoneyInput", "SearchSelect", "SearchSelectMultiple", "SecretInput", "show_when"}
+        {
+            "ChoiceCards",
+            "MissingPrerequisite",
+            "MoneyField",
+            "MoneyInput",
+            "SearchSelect",
+            "SearchSelectMultiple",
+            "SecretInput",
+            "require_prerequisite",
+            "show_when",
+        }
     ),
     # States and markers of an app in the visual vocabulary (#833): registration in AppConfig.ready().
     "skeleton.web.vocabulary": frozenset({"register_marker", "register_status"}),
@@ -80,6 +92,8 @@ PUBLIC_CORE_NAMES: dict[str, frozenset[str] | None] = {
     "skeleton.web.confirm": frozenset({"Confirmation", "confirmation_step"}),
     # Interface slots drawn on the app's own screens (#1052), for a view that needs them in Python.
     "skeleton.web.slots": frozenset({"render_slot_html", "resolve_slot"}),
+    # Organization setup wizard frame context helper for app step views (#1106).
+    "skeleton.web.setup_wizard": frozenset({"setup_step_context"}),
     # Metrics of an app in the management figures of the instance (#710).
     "skeleton.service_api.insights": frozenset({"register_instance_metric"}),
     "skeleton.api.views": frozenset({"TenantAPI", "request_fields"}),

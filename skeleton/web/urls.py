@@ -10,6 +10,7 @@ from skeleton.web import (
     portal_views,
     privacy_views,
     settings_views,
+    setup_wizard,
     signup_views,
     site_domain_views,
     views,
@@ -69,6 +70,7 @@ urlpatterns = [
     path(ORG, views.organization_home, name="dashboard"),
     # The settings area of the organization (#621): the hub; the entries keep their own routes.
     path(f"{ORG}admin/", settings_views.organization_admin, name="organization-admin"),
+    path(f"{ORG}setup/", setup_wizard.organization_setup, name="organization-setup"),
     path(f"{ORG}admin/me/", settings_views.membership, name="membership"),
     *editor_urls(f"{ORG}admin/pages/public/", "organization-page-public", settings_views.organization_public_page),
     *editor_urls(f"{ORG}admin/pages/home/", "organization-page-home", settings_views.organization_home_page),

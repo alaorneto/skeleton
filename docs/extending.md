@@ -205,6 +205,15 @@ Sempre que o código utiliza outra app, a dependência no manifesto é obrigató
 
 Declarar uma dependência no manifesto não libera o import livre dos módulos da outra app: o único ponto de consumo permitido é o `service_api` dela.
 
+### Rotina e configuração
+
+Toda app separa claramente duas camadas de interface para que quem usa não alterne sem querer entre o trabalho diário e a administração:
+
+- **Rotina (`runtime.navigation` e abas da app):** telas do trabalho cotidiano — por exemplo, agenda do dia, fila de atendimento, prontuários, pedidos em aberto, movimentação de caixa e relatórios operacionais.
+- **Configuração (`runtime.administration.screens`):** cadastros e parâmetros que mudam raramente — por exemplo, tipos de atendimento, consultórios, profissionais, grades de horário, tabelas de preços, categorias e regras da app. Essas telas vivem dentro da área de configuração da organização (`/o/<org>/admin/`, grupo **Apps**), com `settings_area` ativo também em suas sub-rotas (pelo prefixo da tela ou pela lista `routes` no manifesto) e visíveis a quem passa na porta declarada (`apps.manage`, `capability` ou `permission`).
+
+Quando uma tela de rotina precisar oferecer acesso rápido à configuração (por exemplo, um botão no cabeçalho ou no estado vazio), use um link explícito com rótulo claro (**"Configurar …"**) e o ícone do conceito `configuration`, mostrado somente a quem passa na porta da tela de destino. Nunca inclua rotas de configuração em `runtime.navigation` nem em abas da rotina: o check `skeleton.W059` emite aviso sempre que uma entrada de `navigation` aponta para o `url_name` ou sub-rota de uma tela declarada em `administration.screens`.
+
 ### API de serviços da app
 
 Toda app expõe suas operações consumíveis por outras apps em `service_api.py`, por meio de classes de serviço em processo. O contrato normativo completo está em [API de serviços entre apps](service-api.md), e o roteiro de implementação no skill `service-api`. Em resumo:
@@ -1136,6 +1145,64 @@ FRESHNESS = SlotContribution(
 ```
 
 A página da nota (`/o/<org>/apps/example_notes/notes/<sysid>/`, rota `example_notes:note`, aberta pelo título na página inicial da app) desenha o encaixe em `examples/notes/templates/example_notes/note.html` com `slot_items` e `render_slot`, e mostra "Atualizada há N dias" a quem pode ler a nota (em tom de atenção depois de 90 dias). Outra app poderia contribuir no mesmo encaixe só pelo nome `example_notes.note_highlights`. `tests/integration/test_notes_slot_example.py` aplica `assert_slot_contract` à contribuição e confere a página.
+
+## Assistente de configuração da organização
+
+Apps podem contribuir passos para o **assistente de configuração da organização** (desde 0.18.0, [#1106](https://github.com/alaorneto/skeleton/issues/1106)): uma sequência guiada que reúne os cadastros iniciais das apps efetivas na organização, sem misturar regras de domínio no núcleo.
+
+### Registrar um passo
+
+No `AppConfig.ready()` da app, chame `register_setup_step` (`skeleton.system.setup_wizard`, [superfície pública](service-api.md#superfícies-públicas-do-núcleo-para-apps)):
+
+```python
+from django.utils.translation import gettext_lazy as _
+
+from skeleton.system.setup_wizard import SetupStep, register_setup_step
+
+register_setup_step(
+    SetupStep(
+        code="clinic.rooms",
+        owner_app="clinic",
+        order=100,
+        label=_("Consultórios"),
+        description=_("Cadastre ao menos um consultório onde os atendimentos acontecem."),
+        url_name="clinic:setup-rooms",
+        is_done=has_any_room,
+    )
+)
+```
+
+- `code` tem a forma `<app_label>.<nome>` (único no processo); `owner_app` precisa coincidir com o prefixo de `code` e ser uma app instalada (`skeleton.E060`).
+- `order` é um inteiro que define a sequência global entre todas as apps efetivas (empate desempata por `code`). Passos de apps indisponíveis ou desativadas na organização não entram na trilha.
+- `url_name` é uma rota de organização (`organization_id`) no namespace `<owner_app>:` validada no startup por `skeleton.E060`.
+- `is_done(actor)` roda no contexto de tenant da requisição, isolado em savepoint e **nunca** em `system_context`; deve consultar os serviços da própria app com o `actor` recebido. Em caso de exceção, falha fechado (`False`) e registra `setup_wizard_step_check_failed` sem quebrar a tela.
+- Os passos desbloqueiam em sequência: ficam navegáveis os passos concluídos (`done=True`) e o primeiro pendente (`current=True`); passos posteriores permanecem bloqueados (`unlocked=False`).
+- Para consultar o progresso em código, use `SetupWizardService().progress(actor=actor)` ([catálogo do núcleo](service-api.md#setupwizardservice)).
+
+### View e moldura do passo
+
+A rota da app autoriza a requisição normalmente (por exemplo, `@tenant_page(capability="apps.manage")` e checagem da app ativa) e chama `setup_step_context(request, organization_id, "clinic.rooms")` (`skeleton.web.setup_wizard`):
+
+```python
+from django.http import HttpResponseRedirect
+from django.shortcuts import render
+
+from skeleton.web.setup_wizard import setup_step_context
+from skeleton.web.views import tenant_page
+
+
+@tenant_page(capability="apps.manage")
+def setup_rooms(request, organization_id):
+    frame = setup_step_context(request, organization_id, "clinic.rooms")
+    if isinstance(frame, HttpResponseRedirect):
+        return frame
+    return render(request, "clinic/setup_rooms.html", {**frame, "form": form})
+```
+
+- Se o passo ainda estiver bloqueado (há passo anterior pendente), `setup_step_context` devolve um `HttpResponseRedirect` redirecionando para o primeiro passo pendente.
+- O template do passo estende `skeleton/web/setup_wizard_step.html` e preenche o bloco `wizard_body` (e, opcionalmente, `wizard_footer`), herdando automaticamente a trilha `components/flow-steps.html`, cabeçalho, título e resumo do passo.
+- O núcleo expõe `/o/<org>/setup/` (`web:organization-setup`, exigindo `apps.manage`), que redireciona ao primeiro passo pendente (ou ao primeiro passo se tudo estiver pronto), exibe o cartão **"Passo N de M"** na página inicial enquanto `ready` for `False` (somente para quem pode configurar e com passos pendentes) e mostra **"Configuração inicial"** em **Configuração › Organização** enquanto houver ao menos um passo efetivo.
+- Em testes, isole o registro com `skeleton.testing.registries.isolated_setup_steps()`.
 
 ## Permissões e fluxo HTML
 

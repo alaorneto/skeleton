@@ -61,6 +61,11 @@ def render_home(
         from skeleton.service_api.organizations import OrganizationService
 
         organization = OrganizationService().current(actor=request.user)
+    wizard_card = None
+    if not extra.get("preview"):
+        from .setup_wizard import setup_wizard_home_card
+
+        wizard_card = setup_wizard_home_card(request.user, organization_id)
     return render(
         request,
         "skeleton/web/dashboard.html",
@@ -68,6 +73,7 @@ def render_home(
             "organization": organization,
             "organization_id": organization_id,
             "blocks": home_blocks(request, organization_id, list(document.get("blocks", []))),
+            "setup_wizard_card": wizard_card,
             **extra,
         },
     )

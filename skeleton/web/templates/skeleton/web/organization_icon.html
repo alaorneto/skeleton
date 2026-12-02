@@ -1,0 +1,32 @@
+{% extends 'skeleton/web/base.html' %}
+{% load i18n %}
+{% block title %}{% translate "Ícone da organização" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div>
+<div class="page-header">
+  <div class="min-w-0">
+    {% include 'skeleton/web/components/breadcrumbs.html' %}
+    <h1>{% translate "Ícone da organização" %}</h1>
+    <p class="page-description">{% translate "PNG quadrado de 512 × 512 pixels, até 256 KB. Aparece na aba do navegador e nos atalhos." %}</p>
+  </div>
+</div>
+{% include "skeleton/web/components/error-summary.html" with errors=icon_errors title=_("Verifique o ícone") %}
+{% if has_icon %}<p class="mb-4"><img class="size-12 rounded-base border border-default bg-neutral-primary p-1" src="{% url 'web:organization-icon' organization_id %}" alt="{% translate "Ícone atual da organização" %}"></p>{% endif %}
+{% if icon_locked %}
+<p class="text-sm/6 text-body-subtle">{% translate "Definido pela plataforma." %}</p>
+{% else %}
+<form method="post" class="record-form" enctype="multipart/form-data" action="{% url 'web:organization-icon-update' organization_id %}">
+{% csrf_token %}
+<input type="hidden" name="revision" value="{{ revision }}">
+<div class="field">
+  <label for="icon-file">{% translate "Enviar ícone" %}</label>
+  <input id="icon-file" type="file" name="icon" accept="image/png" required>
+</div>
+<div class="form-actions">
+  <button class="btn btn-primary" type="submit" name="action" value="upload">{% include "skeleton/web/components/icon.html" with name="arrow-up-tray" %}{% translate "Enviar ícone" %}</button>
+  <a class="btn btn-secondary" href="{{ settings_url }}">{% translate "Cancelar" %}</a>
+</div>
+</form>
+{% endif %}
+</div>
+{% endblock %}

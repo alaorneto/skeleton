@@ -205,12 +205,17 @@ def _grants(subject: _Subject, model: type[Model], action: str) -> QuerySet[Any,
     )
 
 
+def _admin_reads(model: type[Model]) -> bool:
+    """Whether ``organization_admin`` keeps its read shortcut on ``model`` (#1083)."""
+    return bool(getattr(get_spec(model._meta.label_lower), "admin_reads", True))
+
+
 def _authorized[RecordT: SecuredRecord](
     model: type[RecordT], subject: _Subject, action: str, include_deleted: bool
 ) -> QuerySet[RecordT]:
     """The visibility rule over an already permitted table (one place for the rule)."""
     queryset = model.objects.with_deleted() if include_deleted else model.objects.all()
-    if subject.is_admin():
+    if subject.is_admin() and (action != "read" or _admin_reads(model)):
         return queryset
     visibility = Q(owner_id=subject.user.pk)
     if action == "read":
@@ -380,6 +385,7 @@ def users_who_can_read(record: Any, user_ids: Iterable[UUID]) -> set[UUID]:
         )
     )
     admins = {pk for pk, code, is_builtin in role_rows if is_builtin and code == "organization_admin"}
+    admin_reads = _admin_reads(model)
     grants = list(
         RecordGrant.objects.filter(table=table, action="read", record_sysid=record.pk).values_list(
             "membership_id", "group_id", "role_id"
@@ -392,7 +398,7 @@ def users_who_can_read(record: Any, user_ids: Iterable[UUID]) -> set[UUID]:
             continue  # TablePermission is required before anything else.
         member_groups = groups[membership]
         if (
-            effective & admins
+            (admin_reads and (effective & admins))
             or record.owner_id == user_id
             or record.visibility == "organization"
             or (record.visibility == "group" and record.owning_group_id in member_groups)
@@ -425,7 +431,27 @@ def authorized_audit_queryset(user: User) -> QuerySet[AuditEvent]:
     subject = _Subject(user)
     events = AuditEvent.objects.filter(organization_id=organization_id)
     if subject.is_admin():
-        return events
+        # Containers with admin_reads=False (and their derived tables) still require read access (#1083).
+        restricted_anchors = {spec.model for spec in all_specs() if not getattr(spec, "admin_reads", True)}
+        if not restricted_anchors:
+            return events
+        excluded = Q()
+        for spec in all_specs():
+            model = spec.model
+            route = access_route(model)
+            if route is None or route.anchor not in restricted_anchors:
+                continue
+            anchors = _authorized(route.anchor, subject, "read", False).values("sysid")
+            if route.path:
+                visible = (
+                    model.objects.with_deleted()
+                    .filter(**{f"{route.path}__in": anchors})
+                    .values_list("sysid", flat=True)
+                )
+            else:
+                visible = anchors
+            excluded |= Q(model_label=model._meta.label_lower) & ~Q(record_sysid__in=visible)
+        return events.exclude(excluded) if excluded else events
     # The actor's audit/read/restore permissions in one query, decided in memory per table (#227).
     permitted = set(
         TablePermission.objects.filter(

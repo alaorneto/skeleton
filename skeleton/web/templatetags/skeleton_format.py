@@ -479,6 +479,12 @@ def field_control(bound_field):
 
 
 @register.filter
+def field_prerequisite(bound_field):
+    """Return the field's ``MissingPrerequisite`` notice if attached, else ``None`` (#1107)."""
+    return getattr(getattr(bound_field, "field", None), "missing_prerequisite", None)
+
+
+@register.filter
 def form_layout(form):
     """``{% for group in form|form_layout %}``: the groups and grid widths of a plain form (#951)."""
     from skeleton.web.form_layout import form_layout as layout

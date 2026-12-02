@@ -1,0 +1,13 @@
+{% load i18n %}{% comment %}Aviso de pré-requisito ausente no lugar de um campo de escolha vazio (#1107). Parâmetros: missing, action_url (somente quando o servidor validou a porta de destino), action_label, ask.{% endcomment %}<div class="message warning" role="status">
+  {% include "skeleton/web/components/icon.html" with name="warning" %}
+  <div class="min-w-0">
+    <p class="font-medium">{{ missing }}</p>
+    {% if action_url %}
+    <p class="mt-2"><a class="btn btn-secondary btn-sm" href="{{ action_url }}">{{ action_label|default:_("Configurar agora") }}</a></p>
+    {% elif ask %}
+    <p class="mt-1">{{ ask }}</p>
+    {% else %}
+    <p class="mt-1">{% translate "Peça a quem administra a organização para cadastrar este pré-requisito." %}</p>
+    {% endif %}
+  </div>
+</div>
