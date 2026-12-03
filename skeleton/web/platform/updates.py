@@ -1319,8 +1319,11 @@ def _set_plan(request, selection, *, back):
     try:
         plan_id = request_set_preview(user=request.user, **selection)
     except (ValueError, RuntimeError, OSError) as exc:
-        _error(request, exc)
-        for problem in describe_problems(getattr(exc, "details", ()) or ()):
+        problems = describe_problems(getattr(exc, "details", ()) or ())
+        # Each problem says what to do; the general text of the code would only repeat it (#1119).
+        if not problems:
+            _error(request, exc)
+        for problem in problems:
             messages.error(request, problem["text"])
         return redirect(back)
     return redirect("platform:updates-preview", plan_id=plan_id)
@@ -1651,7 +1654,7 @@ def publishers(request):
     if request.method != "POST":
         return _publishers_page(request, listing=listing)
     if listing.get("enabled") is not True:
-        _error(request, AgentError("platform_publishers_disabled", 409))
+        # The page already says the operator turned it off (#1119): no second message.
         return _publishers_page(request, listing=listing, status=400)
     if request.POST.get("step") != "confirm":
         form = PublisherForm(request.POST, reserved=_reserved_publishers(listing))

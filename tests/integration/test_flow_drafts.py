@@ -195,7 +195,7 @@ def test_publish_saves_the_edited_text_first_and_is_never_disabled(scenario):
     )
     assert refused.status_code == 302
     shown = admin.get(detail).content.decode()
-    assert "Rascunho salvo, mas não publicado" in shown and "Há problemas de validação" in shown
+    assert "Rascunho salvo; a versão não foi publicada." in shown and "Há problemas de validação" in shown
     with system_context(reason="test:editor", organization_id=scenario.a.pk):
         draft = FlowDraft.objects.get(key=DATA_KEY)
     assert (draft.label, draft.published_version) == ("Quebrado", 1)
