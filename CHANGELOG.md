@@ -2,6 +2,26 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.19.0](https://github.com/alaorneto/skeleton/compare/v0.18.0...v0.19.0) — 2026-12-03
+
+### ⚠ Mudanças incompatíveis
+
+- **contrib:** libraries leave the menu and keep only settings screens (PR [#1115](https://github.com/alaorneto/skeleton/pull/1115)) — `!` em 4fcf82b: libraries leave the menu and keep only settings screens; BREAKING CHANGE em 4fcf82b: the member routes of skeleton_calendar (home, calendars,; `!` em título do PR: libraries leave the menu and keep only settings screens; label `breaking-change`; As rotas de membro da agenda (skeleton_calendar) e as páginas de biblioteca saem do menu e deixam de existir; quem linkava para elas perde o acesso (quebra já marcada com ! e breaking-change).
+
+### Melhorias
+
+- Levar as operações das telas da agenda para a API de serviços e retirar as páginas de membro ([#1111](https://github.com/alaorneto/skeleton/issues/1111)) — PR [#1115](https://github.com/alaorneto/skeleton/pull/1115)
+- Retirar as páginas de membro do livro contábil e deixar só a configuração nas Configurações ([#1112](https://github.com/alaorneto/skeleton/issues/1112)) — PR [#1115](https://github.com/alaorneto/skeleton/pull/1115)
+- Tirar as bibliotecas do menu e restringir a interface delas a telas de configuração ([#1113](https://github.com/alaorneto/skeleton/issues/1113)) — PR [#1115](https://github.com/alaorneto/skeleton/pull/1115)
+- Entrar automaticamente ao confirmar o e-mail do cadastro no mesmo navegador ([#1117](https://github.com/alaorneto/skeleton/issues/1117)) — PR [#1122](https://github.com/alaorneto/skeleton/pull/1122)
+- Campo de código MFA em seis posições, centralizado e destacado ([#1118](https://github.com/alaorneto/skeleton/issues/1118)) — PR [#1122](https://github.com/alaorneto/skeleton/pull/1122)
+- Mensagens de resultado com botão de fechar e saída automática em 30 segundos ([#1120](https://github.com/alaorneto/skeleton/issues/1120)) — PR [#1122](https://github.com/alaorneto/skeleton/pull/1122)
+
+### Correções
+
+- Confirmar a identidade (MFA ou senha) não executa a ação na tela de confirmação ([#1116](https://github.com/alaorneto/skeleton/issues/1116)) — PR [#1122](https://github.com/alaorneto/skeleton/pull/1122)
+- Mensagens de erro de formulário aparecem duplicadas ([#1119](https://github.com/alaorneto/skeleton/issues/1119)) — PR [#1122](https://github.com/alaorneto/skeleton/pull/1122)
+
 ## [0.18.0](https://github.com/alaorneto/skeleton/compare/v0.17.0...v0.18.0) — 2026-12-02
 
 ### Funcionalidades
