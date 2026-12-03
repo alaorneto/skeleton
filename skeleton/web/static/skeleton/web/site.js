@@ -216,6 +216,54 @@ window.addEventListener("pageshow", () => {
   }
 });
 
+// An action confirmed by MFA or password (#1116): the confirmation page only confirms and comes
+// back here; this page sends the action, under its notice "Concluindo a ação…". The form carries
+// only a single-use token (the server keeps the fields). Without JavaScript, its "Continuar" button.
+for (const form of document.querySelectorAll("form[data-resume-action]")) {
+  if (typeof form.requestSubmit === "function") form.requestSubmit();
+  else form.submit();
+}
+
+// Result messages (#1120): each one closes on its "X" and leaves by itself after 30 seconds. The
+// count waits while the pointer or the focus is on the message, so it can be read to the end
+// (WCAG 2.2.1). Closing it on the button puts the focus on the content.
+const flashDelay = 30000;
+for (const message of document.querySelectorAll("[data-flash]")) {
+  let left = flashDelay;
+  let started = Date.now();
+  let timer = null;
+  const close = () => {
+    clearTimeout(timer);
+    const list = message.closest("[data-flash-messages]");
+    message.remove();
+    if (list && !list.querySelector("[data-flash]")) list.remove();
+  };
+  const run = () => {
+    if (timer || !message.isConnected || message.matches(":hover, :focus-within")) return;
+    started = Date.now();
+    timer = setTimeout(close, Math.max(left, 3000));
+  };
+  const wait = () => {
+    if (!timer) return;
+    clearTimeout(timer);
+    timer = null;
+    left -= Date.now() - started;
+  };
+  const button = message.querySelector("[data-flash-close]");
+  if (button) {
+    button.addEventListener("click", () => {
+      close();
+      const main = document.querySelector("main");
+      if (main) main.focus({preventScroll: true});
+    });
+  }
+  message.addEventListener("mouseenter", wait);
+  message.addEventListener("focusin", wait);
+  message.addEventListener("mouseleave", run);
+  message.addEventListener("focusout", () => setTimeout(run, 0));
+  run();
+}
+
 // Organization identifier availability while the person types (#765). Only guidance: the server
 // checks again when the form is saved, and without JavaScript the form works the same. One request
 // per pause in typing; a newer request aborts the previous one.
@@ -870,6 +918,55 @@ for (const form of document.querySelectorAll("form[data-warn-unsaved]")) {
     event.preventDefault();
     event.returnValue = "";
   });
+}
+
+// One-time code of MFA (#1118): input[data-otp] is drawn as its places, two groups of three
+// underlines, each digit shown as a large asterisk. The input stays the real control (read by
+// screen readers, sent with the form) and lies over the drawing, transparent; only digits go in.
+// A recovery code (8 digits) shows two groups of four. Without JavaScript, the tall field itself.
+for (const input of document.querySelectorAll("input[data-otp]")) {
+  const size = Number(input.dataset.otp) || 6;
+  const longest = Number(input.getAttribute("maxlength")) || size;
+  const box = document.createElement("div");
+  box.className = "otp";
+  const slots = document.createElement("div");
+  slots.className = "otp-slots";
+  slots.setAttribute("aria-hidden", "true");
+  input.before(box);
+  box.append(slots, input);
+  input.placeholder = "";
+  let drawn = 0;
+  const draw = () => {
+    const digits = input.value.replace(/\D/g, "").slice(0, longest);
+    if (digits !== input.value) input.value = digits;
+    const count = digits.length > size ? longest : size;
+    if (count !== drawn) {
+      drawn = count;
+      const half = Math.ceil(count / 2);
+      slots.replaceChildren(...[0, 1].map(group => {
+        const element = document.createElement("span");
+        element.className = "otp-group";
+        const length = group ? count - half : half;
+        for (let index = 0; index < length; index++) {
+          const slot = document.createElement("span");
+          slot.className = "otp-slot";
+          element.append(slot);
+        }
+        return element;
+      }));
+    }
+    const focused = document.activeElement === input;
+    slots.querySelectorAll(".otp-slot").forEach((slot, index) => {
+      slot.classList.toggle("is-filled", index < digits.length);
+      slot.classList.toggle("is-current", focused && index === Math.min(digits.length, count - 1));
+    });
+  };
+  for (const name of ["input", "focus", "blur"]) input.addEventListener(name, draw);
+  // The caret is not drawn: it always stays at the end, where the next digit goes.
+  const toEnd = () => input.setSelectionRange(input.value.length, input.value.length);
+  input.addEventListener("keyup", toEnd);
+  input.addEventListener("click", toEnd);
+  draw();
 }
 
 // Initial focus (#1098): a page opens with the focus where the person starts. In this order: the

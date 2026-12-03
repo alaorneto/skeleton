@@ -84,10 +84,35 @@ def test_public_signup_requires_email_confirmation_and_has_no_organization(skele
     assert client.get("/api/v1/me/").status_code == 403
     path = mail_path("/accounts/confirm-email/", user.email)
     assert client.get(path).status_code == 200
-    assert client.post(path).status_code == 302
+    # Opening the link confirms nothing and signs nobody in.
+    assert client.get("/api/v1/me/").status_code == 403
+    confirmed = client.post(path)
+    assert confirmed.status_code == 302
     address.refresh_from_db()
     assert address.verified
     assert not Membership.all_objects.filter(user=user).exists()
+    # Same browser as the signup: the pending login finishes, no second login (#1117).
+    assert not confirmed["Location"].startswith("/accounts/login/")
+    assert client.get("/api/v1/me/").status_code == 200
+
+
+def test_confirming_in_another_browser_verifies_but_does_not_sign_in(skeleton_db):
+    """#1117: only the session that signed up is signed in; the link alone never authenticates."""
+    from allauth.account.models import EmailAddress
+
+    from skeleton.accounts.models import User
+
+    with override_settings(SKELETON_PUBLIC_SIGNUP=True):
+        signup = Client().post(
+            "/accounts/signup/", {"email": "other-browser@example.test", "password1": PASSWORD, "password2": PASSWORD}
+        )
+    assert signup.status_code == 302
+    user = User.objects.get(email="other-browser@example.test")
+    other = Client()
+    path = mail_path("/accounts/confirm-email/", user.email)
+    assert other.post(path).status_code == 302
+    assert EmailAddress.objects.get(user=user).verified
+    assert other.get("/api/v1/me/").status_code == 403
 
 
 def reset_key_path(client, email):

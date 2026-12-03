@@ -1,0 +1,5 @@
+{% extends "account/base_manage.html" %}
+{% load i18n %}{% comment %}Página de onde uma ação confirmada por MFA ou senha é enviada de novo quando a página de origem não é conhecida (#1116). O aviso e o formulário vêm de components/messages.html.{% endcomment %}
+{% block head_title %}{% translate "Concluindo a ação" %}{% endblock %}
+{% block content %}<h1>{% translate "Concluindo a ação" %}</h1>
+<p class="mt-2 text-sm/6 text-body">{% translate "A identidade foi confirmada e a ação está sendo concluída." %}</p>{% endblock %}

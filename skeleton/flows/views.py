@@ -743,9 +743,7 @@ def draft_detail(request, organization_id, sysid):
                     published = definitions.publish_draft(request.user, draft_id=sysid, expected_revision=revision)
             except ValidationError:
                 # The text is saved (an error status would roll it back): the page lists what blocks it.
-                messages.error(
-                    request, gettext("Rascunho salvo, mas não publicado: corrija os problemas de validação.")
-                )
+                messages.error(request, gettext("Rascunho salvo; a versão não foi publicada."))
                 return redirect("flows:draft", organization_id=organization_id, sysid=sysid)
             messages.success(
                 request, gettext("Versão %(version)s publicada.") % {"version": published.published_version}

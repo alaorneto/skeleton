@@ -3,6 +3,10 @@
 allauth repeats the label of the code field as its placeholder and opens the letter keyboard on
 a phone. TOTP and recovery codes are digits only, so the field asks for the numeric keypad, keeps
 ``one-time-code`` (the phone offers the code it received) and shows an example.
+
+The field is drawn as the code it takes (#1118): tall and centred, six underlined places in two
+groups of three (``data-otp``, ``site.js``), each digit shown as a large asterisk. The input stays the
+real control; a recovery code (8 digits) still fits.
 """
 
 from allauth.mfa.base.forms import AuthenticateForm, ReauthenticateForm
@@ -12,7 +16,10 @@ from django.utils.translation import gettext_lazy
 CODE_ATTRS = {
     "inputmode": "numeric",
     "autocomplete": "one-time-code",
-    "placeholder": "123456",
+    "placeholder": "___ ___",
+    "maxlength": "8",
+    "class": "otp-input",
+    "data-otp": "6",
     "spellcheck": "false",
     "autocapitalize": "none",
 }

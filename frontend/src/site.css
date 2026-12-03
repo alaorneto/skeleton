@@ -508,6 +508,17 @@
       @apply mt-0.5 size-4 shrink-0;
     }
   }
+  /* Fechar uma mensagem de resultado (#1120): só com JavaScript (data-nojs-hide). */
+  .message-close {
+    @apply -my-1 -me-2 ms-auto inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-sm text-current opacity-70 transition-opacity hover:opacity-100 focus-visible:opacity-100;
+    &:focus-visible {
+      outline: 2px solid currentColor;
+      outline-offset: 1px;
+    }
+    & > svg {
+      @apply size-4;
+    }
+  }
   /* info é o tom padrão (#776); alert* continua só como alias do contrato de temas. */
   .message.info,
   .alert-info {
@@ -1614,6 +1625,61 @@
 }
 .message > .spinner {
   @apply mt-1;
+}
+
+/* Código de uso único do MFA (#1118): campo alto e centralizado. Sem JavaScript, o modelo
+   "___ ___" no próprio campo; com JavaScript (site.js), seis posições sublinhadas em dois grupos de
+   três sobre o campo real, que continua sendo o controle lido e enviado. Cada dígito vira um asterisco
+   grande; um código de recuperação (8 dígitos) mostra dois grupos de quatro. */
+@layer components {
+  .form-field:has(.otp-input) {
+    @apply text-center;
+    & .helptext,
+    & .errorlist {
+      @apply mx-auto max-w-sm;
+    }
+  }
+  input.otp-input {
+    @apply mx-auto h-16 max-w-72 text-center font-mono text-3xl tracking-[0.35em] sm:text-3xl;
+  }
+  .otp {
+    @apply relative mx-auto my-1 w-fit max-w-full rounded-base px-1 py-1 sm:px-3;
+    &:focus-within {
+      box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-brand) 22%, transparent);
+    }
+    & input.otp-input {
+      @apply absolute inset-0 m-0 h-full w-full max-w-none cursor-text border-0 bg-transparent p-0 shadow-none;
+      color: transparent;
+      caret-color: transparent;
+      letter-spacing: 0;
+      &:focus-visible {
+        box-shadow: none;
+      }
+      &::selection {
+        background: transparent;
+      }
+    }
+  }
+  .otp-slots {
+    @apply flex items-end gap-4 sm:gap-6;
+  }
+  .otp-group {
+    @apply flex gap-1.5 sm:gap-2;
+  }
+  .otp-slot {
+    @apply flex h-16 w-8 items-center justify-center border-b-2 border-default-strong text-[2.25rem] text-heading sm:w-10 sm:text-[2.75rem];
+    line-height: 1;
+    &.is-filled::before {
+      content: "*";
+      transform: translateY(0.2em);
+    }
+    &.is-current {
+      border-color: var(--color-brand);
+    }
+  }
+  .otp:has([aria-invalid="true"]) .otp-slot {
+    border-color: var(--color-danger);
+  }
 }
 
 /* Sem JavaScript, menus recolhíveis (Flowbite collapse/dropdown) ficam abertos. */

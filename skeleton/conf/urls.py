@@ -5,7 +5,15 @@ from django.urls import include, path
 from skeleton.accounts import oidc
 from skeleton.accounts.ldap import views as ldap_views
 from skeleton.accounts.views import email as account_email
-from skeleton.accounts.views import email_remove, external_invitation_view, invitation_view, logout
+from skeleton.accounts.views import (
+    email_remove,
+    external_invitation_view,
+    invitation_view,
+    logout,
+    mfa_reauthenticate,
+    reauthenticate,
+    reauthentication_continue,
+)
 from skeleton.web.app_routing import application_urlpatterns
 
 
@@ -23,6 +31,10 @@ def application_urls(project_urls=()):
         # allauth's email page with the removal behind a confirmation (#945).
         path("accounts/email/", account_email, name="account_email"),
         path("accounts/email/<int:pk>/remove/", email_remove, name="account_email_remove"),
+        # The confirmation of identity goes back to the page of the action, never runs it (#1116).
+        path("accounts/reauthenticate/", reauthenticate, name="account_reauthenticate"),
+        path("accounts/reauthenticate/continue/", reauthentication_continue, name="account_reauthenticate_continue"),
+        path("accounts/2fa/reauthenticate/", mfa_reauthenticate, name="mfa_reauthenticate"),
         path("accounts/", include("allauth.urls")),
         # OIDC provider for native clients and the connected devices page (#603).
         path("", include("skeleton.accounts.idp.urls")),

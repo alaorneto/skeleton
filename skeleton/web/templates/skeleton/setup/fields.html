@@ -1,7 +1,7 @@
-{% load i18n %}{% comment %}Os campos de uma etapa do setup (#956): cada grupo de `sections` é um fieldset com legenda e
+{% load i18n skeleton_format %}{% comment %}Os campos de uma etapa do setup (#956): cada grupo de `sections` é um fieldset com legenda e
 grade de 12 colunas; o grupo da URL completa fica em "Avançado" (aberto quando tem erro). Um grupo que só
 vale para uma escolha (show_when) some inteiro com a legenda; sem JavaScript ele fica à vista e o servidor
-decide o que vale. data-files-section mantém o CSS da escolha dos anexos (.setup-files, #729).{% endcomment %}{{ form.non_field_errors }}{% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}
+decide o que vale. data-files-section mantém o CSS da escolha dos anexos (.setup-files, #729). Os erros gerais saem aqui só quando o resumo da página não os listou (#1119).{% endcomment %}{% if not form|errors_summarized %}{{ form.non_field_errors }}{% endif %}{% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}
 {% for group in form.setup_groups %}{% if group.advanced %}<fieldset class="form-section{% if group.show_when %} form-field{% endif %}"{% if group.show_when %} data-show-when="{{ group.show_when }}"{% endif %}>
 <details class="rounded-base border border-default p-4"{% if group.open %} open{% endif %}>
 <summary class="cursor-pointer text-sm font-medium text-heading">{% translate "Avançado: informar a URL completa" %}</summary>
