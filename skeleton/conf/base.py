@@ -85,6 +85,8 @@ MIDDLEWARE = [
     "django.contrib.messages.middleware.MessageMiddleware",
     "skeleton.tenancy.middleware.TenantContextMiddleware",
     "allauth.account.middleware.AccountMiddleware",
+    # After CSRF and allauth: an action confirmed by MFA or password is sent again by its page (#1116).
+    "skeleton.accounts.reauthentication.ResumeAfterReauthenticationMiddleware",
     # After the tenant context: reads the organization defaults under RLS (#170).
     "skeleton.common.locale.LocaleMiddleware",
     # Light, dark or the system's: request.color_scheme and the mirror cookie (#665, #666).
@@ -108,6 +110,7 @@ TEMPLATES = [
                 "django.template.context_processors.csp",
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
+                "skeleton.accounts.reauthentication.reauthentication_resume",
                 "skeleton.system.applications.application_navigation",
                 "skeleton.web.navigation.organization_shell",
                 "skeleton.accounts.platform.platform_admin_context",

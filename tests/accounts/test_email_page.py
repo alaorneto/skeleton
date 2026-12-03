@@ -71,10 +71,16 @@ def test_removing_an_address_asks_first_and_the_confirmation_removes_it():
     html = page.content.decode()
     assert "old@example.test" in html and "btn-danger" in html and "Remover e-mail" in html
     assert addresses(user) == {"remove@example.test", "old@example.test"}  # GET removes nothing.
-    response = client.post(url)
+    form = {"data": "", "content_type": "application/x-www-form-urlencoded"}
+    response = client.post(url, **form)
     if response["Location"].startswith(reverse("account_reauthenticate")):
-        # allauth asks for the password again; the suspended removal resumes after it.
-        response = client.post(response["Location"], {"password": PASSWORD})
+        # allauth asks for the password again; the confirmation comes back and the page of the
+        # action sends it again with its single-use token (#1116).
+        from skeleton.accounts.reauthentication import PENDING_SESSION_KEY, RESUME_FIELD
+
+        assert client.post(response["Location"], {"password": PASSWORD}).status_code == 302
+        token = client.session[PENDING_SESSION_KEY]["token"]
+        response = client.post(url, data=f"{RESUME_FIELD}={token}", content_type=form["content_type"])
     assert response.status_code == 302
     assert addresses(user) == {"remove@example.test"}
 

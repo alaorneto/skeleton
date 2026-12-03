@@ -216,6 +216,14 @@ window.addEventListener("pageshow", () => {
   }
 });
 
+// An action confirmed by MFA or password (#1116): the confirmation page only confirms and comes
+// back here; this page sends the action, under its notice "Concluindo a ação…". The form carries
+// only a single-use token (the server keeps the fields). Without JavaScript, its "Continuar" button.
+for (const form of document.querySelectorAll("form[data-resume-action]")) {
+  if (typeof form.requestSubmit === "function") form.requestSubmit();
+  else form.submit();
+}
+
 // Organization identifier availability while the person types (#765). Only guidance: the server
 // checks again when the form is saved, and without JavaScript the form works the same. One request
 // per pause in typing; a newer request aborts the previous one.

@@ -1,5 +1,7 @@
 from allauth.account.internal.decorators import login_not_required
 from allauth.account.views import LogoutView
+from allauth.account.views import ReauthenticateView as AllauthReauthenticateView
+from allauth.mfa.base.views import ReauthenticateView as AllauthMFAReauthenticateView
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
@@ -224,3 +226,44 @@ def email_remove(request, pk):
         )
     manage_email.delete_email(request, address)
     return redirect("account_email")
+
+
+# --------------------------------------------------------------------------- reauthentication (#1116)
+
+
+class ReturnAfterReauthenticationMixin:
+    """The confirmation of identity never runs the action it was asked for (#1116).
+
+    allauth's ``form_valid`` records the confirmation and replays the suspended POST in this same
+    request. Here the suspended POST is taken out first, so allauth only records and redirects; it
+    becomes a pending action, and the person goes back to the page that asked for it.
+    """
+
+    def form_valid(self, form):
+        from skeleton.accounts.reauthentication import continue_after_reauthentication, take_suspended_request
+
+        suspended = take_suspended_request(self.request)
+        response = super().form_valid(form)
+        if suspended is None:
+            return response
+        return continue_after_reauthentication(self.request, suspended) or response
+
+
+class PasswordReauthenticateView(ReturnAfterReauthenticationMixin, AllauthReauthenticateView):
+    pass
+
+
+class MFAReauthenticateView(ReturnAfterReauthenticationMixin, AllauthMFAReauthenticateView):
+    pass
+
+
+reauthenticate = PasswordReauthenticateView.as_view()
+mfa_reauthenticate = MFAReauthenticateView.as_view()
+
+
+@login_required
+@never_cache
+@require_http_methods(["GET"])
+def reauthentication_continue(request):
+    """Where a confirmed action is sent again when its page is unknown (no same-site Referer)."""
+    return render(request, "account/reauthenticate_continue.html")
