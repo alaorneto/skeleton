@@ -224,6 +224,46 @@ for (const form of document.querySelectorAll("form[data-resume-action]")) {
   else form.submit();
 }
 
+// Result messages (#1120): each one closes on its "X" and leaves by itself after 30 seconds. The
+// count waits while the pointer or the focus is on the message, so it can be read to the end
+// (WCAG 2.2.1). Closing it on the button puts the focus on the content.
+const flashDelay = 30000;
+for (const message of document.querySelectorAll("[data-flash]")) {
+  let left = flashDelay;
+  let started = Date.now();
+  let timer = null;
+  const close = () => {
+    clearTimeout(timer);
+    const list = message.closest("[data-flash-messages]");
+    message.remove();
+    if (list && !list.querySelector("[data-flash]")) list.remove();
+  };
+  const run = () => {
+    if (timer || !message.isConnected || message.matches(":hover, :focus-within")) return;
+    started = Date.now();
+    timer = setTimeout(close, Math.max(left, 3000));
+  };
+  const wait = () => {
+    if (!timer) return;
+    clearTimeout(timer);
+    timer = null;
+    left -= Date.now() - started;
+  };
+  const button = message.querySelector("[data-flash-close]");
+  if (button) {
+    button.addEventListener("click", () => {
+      close();
+      const main = document.querySelector("main");
+      if (main) main.focus({preventScroll: true});
+    });
+  }
+  message.addEventListener("mouseenter", wait);
+  message.addEventListener("focusin", wait);
+  message.addEventListener("mouseleave", run);
+  message.addEventListener("focusout", () => setTimeout(run, 0));
+  run();
+}
+
 // Organization identifier availability while the person types (#765). Only guidance: the server
 // checks again when the form is saved, and without JavaScript the form works the same. One request
 // per pause in typing; a newer request aborts the previous one.

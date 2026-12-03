@@ -508,6 +508,17 @@
       @apply mt-0.5 size-4 shrink-0;
     }
   }
+  /* Fechar uma mensagem de resultado (#1120): só com JavaScript (data-nojs-hide). */
+  .message-close {
+    @apply -my-1 -me-2 ms-auto inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-sm text-current opacity-70 transition-opacity hover:opacity-100 focus-visible:opacity-100;
+    &:focus-visible {
+      outline: 2px solid currentColor;
+      outline-offset: 1px;
+    }
+    & > svg {
+      @apply size-4;
+    }
+  }
   /* info é o tom padrão (#776); alert* continua só como alias do contrato de temas. */
   .message.info,
   .alert-info {
