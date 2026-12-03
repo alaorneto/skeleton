@@ -477,7 +477,7 @@ def test_instance_step_suggests_the_host_and_fills_the_csrf_origin(setup_mode):
     assert response.status_code == 302
     assert setup_mode.settings()["csrf_trusted_origins"][0] == "https://app.example.test"
     after = client.get(response["Location"]).content.decode()
-    assert '<div role="status" class="message success">' in after and "Etapa “Instância” salva." in after
+    assert '<div role="status" class="message success" data-flash>' in after and "Etapa “Instância” salva." in after
 
 
 def test_overview_lists_what_to_have_and_leads_to_the_next_pending_step(setup_mode):
