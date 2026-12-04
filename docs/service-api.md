@@ -192,6 +192,8 @@ def open_followup_task(invoice, *, actor):
 
 O manifesto de `billing` declara `com.example.tasks` em `dependencies`. Não existem dependências opcionais: toda integração que exige o código de outra app precisa declará-la no manifesto e tratar a desativação por organização capturando `Unavailable`. Para apenas aparecer nas telas de outra app (um destaque, um aviso, uma aba), sem chamar o código dela, contribua num [encaixe de interface](extending.md#contribuir-para-uma-app-que-pode-não-estar-instalada) só pelo nome: não há import nem dependência, e a contribuição fica inerte onde a outra app não estiver instalada ou ativa.
 
+Apps da mesma [suíte](concepts.md#suíte-de-apps) seguem exatamente essas regras: estar no mesmo repositório não libera nenhum import além do `service_api`, e a dependência é declarada como qualquer outra. Como as apps da suíte sobem de versão juntas, a faixa costuma cobrir a linha *major* da suíte (`">=1.4.0,<2.0.0"`); uma quebra de contrato em qualquer app é *major* da suíte inteira, e `package suite-version` recusa uma versão que alguma dessas faixas deixaria de aceitar ([criar uma suíte](extending.md#criar-uma-suíte-de-apps)).
+
 Apps first-party, como a agenda, são declaradas da mesma maneira — pelo `app_id` com a faixa correspondente à versão do core: `"dependencies": {"org.skeleton.calendar": ">=0.19.0,<0.20.0"}`. Como a agenda e o livro contábil são bibliotecas first-party, a dependência é sempre satisfeita (a biblioteca é instalada junto com a app) e fica automaticamente efetiva nas organizações em que a app está ativa, sem exigir ativação própria — tanto em apps do projeto quanto em pacotes `.skapp` ([extensão](extending.md#apps-first-party-do-núcleo-skeletoncontrib)).
 
 ## Superfícies públicas do núcleo para apps

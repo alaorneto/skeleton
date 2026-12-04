@@ -246,6 +246,31 @@ Estados de um componente no inventário:
 
 Algumas apps genéricas são distribuídas **dentro do wheel do núcleo** (apps first-party em `skeleton/contrib`), sem pacote `.skapp`. Entre elas, a agenda e o livro contábil são **bibliotecas**: tabelas fundacionais, serviços, APIs e funções consumidos pelas apps construídas sobre elas. Uma biblioteca não entrega telas ao usuário: não aparece no menu e não tem páginas de membro; no máximo, tem telas de configuração da organização (em Configurações → Apps) ou da plataforma. O que o usuário vê — calendários, eventos, lançamentos, relatórios — fica nas telas das apps que a usam. Uma biblioteca entra automaticamente quando alguma app instalada depende dela, não possui disponibilidade nem ativação próprias e permanece efetiva na organização enquanto houver uma app efetiva que a utilize; retirá-la preserva os dados ([extensão](extending.md#apps-first-party-do-núcleo-skeletoncontrib)).
 
+### Suíte de apps
+
+Uma **suíte** é um conjunto de apps integradas que formam um produto e que são **desenvolvidas, versionadas, publicadas e instaladas juntas** — por exemplo, as apps de cadastro, agenda, atendimento e faturamento de um mesmo produto. O que faz delas uma suíte:
+
+- **Desenvolvidas juntas:** as apps vivem num mesmo repositório, um diretório por app, com um `suite.json` na raiz que lista as apps membros (`members`, pelo `app_id` de cada uma). O gerador `skeleton_startsuite` cria esse repositório ([criar uma suíte](extending.md#criar-uma-suíte-de-apps)).
+- **Versionadas em conjunto:** todas as apps membros têm sempre a mesma versão, que é a **versão da suíte**. Ela não fica escrita em outro lugar: é a versão comum dos manifestos, mudada de uma vez por `package suite-version` e conferida por `package suite-doctor`. Uma mudança em qualquer app gera uma nova versão de todas.
+- **Publicadas juntas:** cada app continua sendo o seu próprio pacote `.skapp` assinado; o índice assinado da publicação declara a suíte, com cada membro na versão da suíte, e o publicador do índice responde por ela ([publicar](extending.md#suítes-de-apps)).
+- **Instaladas juntas:** a plataforma instala ou completa a suíte num único plano, que resolve as dependências e confere a compatibilidade com o núcleo de todas as apps de uma vez ([instalar](updates.md#apps)).
+
+O que uma suíte **não** muda:
+
+- **Integração:** apps da mesma suíte só se comunicam pela [API de serviços](service-api.md), com a dependência declarada em `dependencies` (numa faixa que aceite a versão da suíte), exatamente como apps de publicadores diferentes. Estar no mesmo repositório não libera modelos, `services.py`, forms ou views de outra app.
+- **Cada app continua inteira:** cada uma tem `app_id`, label, migrations, tabelas, testes, documentação e `AGENTS.md` próprios, e nenhuma grava dados ou arquivos de outra.
+- **Disponibilidade e ativação:** são por app ([instalada ≠ disponível ≠ ativa](#versão-instalação-e-ativação)); instalar a suíte não libera nem ativa nada para as organizações.
+- **Depois de instalada,** cada app segue o caminho normal de atualização ("Atualizar todas as apps" ou junto com o núcleo); a suíte não é atualizada como unidade ([limites](updates.md#limites-desta-versão)).
+
+| Conceito | O que agrupa | Quem decide |
+|---|---|---|
+| Suíte | Apps de um produto, desenvolvidas e versionadas juntas e instaladas num plano | O publicador, no `suite.json` e no índice |
+| Dependência | Uma app que outra precisa para funcionar, numa faixa de versões | A app que depende, em `dependencies` |
+| Biblioteca do núcleo | Tabelas e serviços fundacionais no wheel do núcleo, sem telas, efetivos enquanto uma app depende deles | O núcleo |
+| Pacote comercial | Apps e franquias que uma organização contrata (pacote base e add-ons) | A plataforma, na cobrança |
+
+**Quando criar uma suíte.** Use uma suíte quando várias apps formam um produto, mudam juntas e não fazem sentido instaladas em versões desencontradas. Uma app que evolui sozinha, ou que é reaproveitada por produtos diferentes, fica melhor no próprio repositório ([app em repositório próprio](extending.md#desenvolver-uma-app-em-repositório-próprio)), com versão própria, e entra nos produtos como dependência.
+
 ### Livro, lançamento e título
 
 O **livro contábil** (`skeleton_ledger`) cuida da contabilidade de cada organização, independente da cobrança da plataforma:
@@ -274,7 +299,7 @@ Um **pacote de release** é um `.skapp` do tipo `kind: "release"` que empacota o
 
 Uma **fonte** é onde o agente busca releases (`path`, `url` ou repositório GitHub), lendo o **índice de releases** assinado publicado nela. A **linha** de versão corresponde ao par `major.minor`; o **caminho de atualização** calcula a sequência de versões um minor por vez, executando cada **passo** como uma operação completa do agente ([guia de atualização](updates.md)).
 
-Uma **suíte** é um conjunto nomeado de apps que o publicador declara no índice assinado (por exemplo, as quatro apps de um produto, cada uma numa versão exata). Ela não é um arquivo: os pacotes continuam sendo um `.skapp` por app, e a suíte só diz quais deles instalar juntos, num único plano. Não confunda com o pacote `.skapp` nem com o **pacote** comercial de uma organização (pacote base ou add-on) ([publicar uma suíte](extending.md#suítes-de-apps), [instalar](updates.md#apps)).
+Um índice pode declarar também **suítes de apps** ([suíte de apps](#suíte-de-apps)), que o agente instala num único plano.
 
 ### Release, preparação e troca
 
