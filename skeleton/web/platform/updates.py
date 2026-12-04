@@ -341,7 +341,7 @@ def _continuation(request):
         Version(raw["required"])
         valid = bool(
             DIGEST.fullmatch(raw["digest"])
-            and raw["action"] == "core_update"
+            and raw["action"] in ("core_update", "agent_only")
             and (raw["identifiers"] is None or _identifiers(raw["identifiers"]) == raw["identifiers"])
             and (raw["artifacts"] is None or DIGEST.fullmatch(raw["artifacts"]))
             and raw.get("scope") in (None, *SET_SCOPES)
@@ -544,6 +544,7 @@ def installed(request):
             core=running_core(),
             inventory=inventory,
             agent_guide=agent_guide(inventory_data.get("agent")),
+            agent_upgrade=agent_upgrade(status, inventory_data.get("agent")),
             cluster=cluster,
             check=_check_summary(status),
             core_card=core_card,
@@ -759,6 +760,23 @@ def set_changes(value, names=None):
     return changes
 
 
+def _skipped_versions(value):
+    """Bounded list of valid version strings skipped by a core step or plan (#1127)."""
+    if not isinstance(value, list):
+        return []
+    versions = []
+    for item in value[:32]:
+        text = _text(item, 64)
+        if not text:
+            continue
+        try:
+            Version(text)
+        except InvalidVersion:
+            continue
+        versions.append(text)
+    return versions
+
+
 def _steps(value, names=None):
     steps = []
     for step in value if isinstance(value, list) else []:
@@ -775,6 +793,7 @@ def _steps(value, names=None):
                 # None: the newest set does not resolve, only the required one may be prepared.
                 "apps_all": every,
                 "optional": [change for change in every or () if change["component_id"] not in required],
+                "skipped_versions": _skipped_versions(step.get("skipped_versions")),
             }
         )
     return steps
@@ -910,6 +929,31 @@ def mark_agent_first(cards, agent):
         if behind:
             card["agent_first"] = {"from": installed, "to": step, "self_update": bool(agent.get("self_update"))}
     return cards
+
+
+def agent_upgrade(status, agent):
+    """Newest compatible core release in the verified catalogue above the running agent (#1127)."""
+    current = _text(agent.get("version"), 64) if isinstance(agent, dict) else None
+    if current is None or not isinstance(status, dict):
+        return None
+    try:
+        installed = Version(current)
+    except InvalidVersion:
+        return None
+    best = None
+    for row in status.get("releases") or ():
+        if not isinstance(row, dict) or row.get("component_id") != CORE_COMPONENT or row.get("state") != "available":
+            continue
+        version, source_id = _text(row.get("version"), 64), _text(row.get("source_id"), 128)
+        if not (version and source_id):
+            continue
+        try:
+            parsed = Version(version)
+        except InvalidVersion:
+            continue
+        if parsed > installed and (best is None or parsed > best[0]):
+            best = (parsed, {"version": version, "source_id": source_id, "self_update": bool(agent.get("self_update"))})
+    return best[1] if best is not None else None
 
 
 @platform_page(capability="updates.operate", writes=True)
@@ -1101,6 +1145,7 @@ def plan_summary(plan, inventory):
         "migration_mode_reason": plan.get("migration_mode_reason"),
         "recovery": RECOVERY_TEXT.get(recovery, recovery) if isinstance(recovery, str) else None,
         "dropped": [name for name in plan.get("dropped_dependencies") or () if isinstance(name, str)],
+        "skipped_versions": _skipped_versions(plan.get("skipped_versions")),
         "counts": {
             "files": len(plan.get("files") or ()),
             "resources": len(plan.get("resources") or ()),
@@ -1734,15 +1779,70 @@ def remove_publisher(request):
     return redirect("platform:updates-publishers")
 
 
+def _catalog_agent_upgrade(request, version, source_id):
+    """Update the agent directly from a verified catalogue core release (#1127); never trusts POST."""
+    try:
+        parsed = Version(version)
+    except InvalidVersion:
+        return HttpResponse(gettext("Identificação de release inválida."), status=400)
+    try:
+        inventory = agent_client().inventory()
+        agent = inventory.get("agent") if isinstance(inventory, dict) else None
+        if not isinstance(agent, dict) or not agent.get("self_update"):
+            raise AgentError("agent_self_update_unavailable", 409)
+        current = _text(agent.get("version"), 64)
+        if current is not None:
+            current_v = Version(current)
+            if parsed == current_v:
+                raise AgentError("agent_already_current", 409)
+            if parsed < current_v:
+                raise AgentError("agent_downgrade_forbidden", 409)
+        status = agent_client().update_status()
+        allowed = any(
+            isinstance(row, dict)
+            and row.get("component_id") == CORE_COMPONENT
+            and row.get("state") == "available"
+            and row.get("version") == version
+            and row.get("source_id") == source_id
+            for row in (status.get("releases") if isinstance(status, dict) else None) or ()
+        )
+        if not allowed:
+            messages.error(
+                request,
+                gettext("A versão %(version)s não está disponível nas fontes verificadas.") % {"version": version},
+            )
+            return redirect("platform:updates")
+        artifact = agent_client().fetch_release(component_id=CORE_COMPONENT, version=version, source_id=source_id)
+        digest = artifact.get("digest") if isinstance(artifact, dict) else None
+        offer = artifact.get("agent") if isinstance(artifact, dict) and isinstance(artifact.get("agent"), dict) else {}
+        if artifact.get("kind") != "release" or not isinstance(digest, str) or not DIGEST.fullmatch(digest):
+            raise AgentError("release_without_agent", 409)
+        return _start_agent_update(
+            request,
+            digest=digest,
+            required=offer.get("version") or version,
+            action="agent_only",
+        )
+    except (ValueError, RuntimeError, OSError) as exc:
+        _error(request, exc)
+    return redirect("platform:updates")
+
+
 @platform_page(capability="updates.operate", writes=True)
 @require_http_methods(["POST"])
 @recent_authentication_required
 def update_agent(request):
-    """Replace the agent with the one of an uploaded release package (#497); the agent restarts.
+    """Replace the agent from an uploaded release digest (#497) or a verified catalogue release (#1127).
 
-    The wait page then goes on to the core plan (#773): the fetched step again when the form names
-    one, otherwise the plan of the core package the release carries.
+    The wait page then goes on to the core plan (#773) or returns to /platform/updates/ for a
+    standalone agent upgrade (#1127).
     """
+    if "release" not in request.POST and request.POST.get("version") and request.POST.get("source_id"):
+        version = _text(request.POST.get("version"), 64)
+        source_id = _text(request.POST.get("source_id"), 128)
+        if not (version and source_id):
+            return HttpResponse(gettext("Identificação de release inválida."), status=400)
+        return _catalog_agent_upgrade(request, version, source_id)
     digest = request.POST.get("release", "")
     if not DIGEST.fullmatch(digest):
         return HttpResponse(gettext("Digest de pacote inválido."), status=400)
@@ -1836,6 +1936,9 @@ def agent_wait(request):
             _context(PLATFORM, flow="choose", wait_state="waiting", required=required, progress=progress),
         )
     request.session.pop(AGENT_CONTINUATION_KEY, None)
+    if continuation["action"] == "agent_only":
+        messages.success(request, gettext("Agente atualizado para %(version)s.") % {"version": required})
+        return redirect("platform:updates")
     message = gettext("Agente atualizado para %(version)s. Confira o impacto antes de aprovar.") % {"version": required}
     identifiers = continuation["identifiers"]
     if identifiers is not None and continuation.get("scope"):

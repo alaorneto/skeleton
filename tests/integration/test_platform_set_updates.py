@@ -339,3 +339,149 @@ def test_installing_a_suite_posts_only_its_identity(admin, monkeypatch):
         {"kind": "suite_install", "suite_id": "forged", "version": "1.4.0", "source_id": "acme"},
     )
     assert response.status_code == 302 and response["Location"] == reverse("platform:updates-apps")
+
+
+def test_direct_jump_and_skipped_versions_shown_on_card_and_preview(admin, monkeypatch):
+    """#1127: core 0.16 + agent 0.17 jumping directly to 0.19 shows skipped versions and agent update."""
+    jumped = {
+        **step("0.19.0", APPS, APPS),
+        "skipped_versions": ["0.17.0", "0.18.0", "not-a-version", 123],
+    }
+    state = status([jumped])
+    state["paths"][0].update(
+        installed="0.16.0",
+        latest="0.19.0",
+        targets=[{"version": "0.19.0", "steps": [jumped]}],
+    )
+    ready_plan = {
+        "id": PLAN_ID,
+        "state": "ready",
+        "request": {"action": "core_update"},
+        "plan": {
+            "id": PLAN_ID,
+            "generation": 1,
+            "action": "core_update",
+            "digest": "e" * 64,
+            "components": [{"component_id": "django-skeleton", "version": "0.19.0"}],
+            "migrations": [],
+            "files": [],
+            "resources": [],
+            "presentation_changes": [],
+            "rollout_mode": "window",
+            "rollout_reason": "minor_change",
+            "backup_required": True,
+            "skipped_versions": ["0.17.0", "0.18.0", "bad!"],
+        },
+    }
+    set_agent(
+        monkeypatch,
+        status=state,
+        agent={"version": "0.17.0", "self_update": True},
+        plan=ready_plan,
+    )
+    client = support.login(admin, password=PASSWORD, csrf=False)
+    card_body = client.get(reverse("platform:updates")).content.decode()
+    assert "Pula as versões intermediárias 0.17.0, 0.18.0" in card_body
+    assert "not-a-version" not in card_body
+    assert "0.17.0 → 0.19.0" in card_body
+    preview_body = client.get(reverse("platform:updates-preview", args=[PLAN_ID])).content.decode()
+    assert "Este plano pula as versões intermediárias 0.17.0, 0.18.0" in preview_body
+    assert "bad!" not in preview_body
+
+
+def test_agent_can_be_updated_directly_from_catalogue_even_when_core_is_blocked(admin, monkeypatch, subtests):
+    """#1127: agent 0.17 on core 0.16 blocked by apps can still upgrade to 0.19 from the catalogue."""
+    blocked_status = {
+        **status([]),
+        "releases": [
+            {"component_id": "django-skeleton", "version": "0.17.0", "source_id": "official", "state": "available"},
+            {"component_id": "django-skeleton", "version": "0.19.0", "source_id": "official", "state": "available"},
+            {"component_id": "django-skeleton", "version": "0.20.0", "source_id": "official", "state": "incompatible"},
+        ],
+    }
+    blocked_status["paths"][0].update(
+        installed="0.16.0",
+        latest="0.19.0",
+        blocked="apps_incompatible",
+        blocking={"version": "0.19.0", "problems": []},
+    )
+    client = support.login(admin, password=PASSWORD, csrf=False)
+    with subtests.test("card offers button when self_update is active"):
+        double = set_agent(
+            monkeypatch,
+            status=blocked_status,
+            agent={"version": "0.17.0", "self_update": True},
+            fetched=release_fetch("0.19.0"),
+        )
+        body = client.get(reverse("platform:updates")).content.decode()
+        assert "Atualizar agente para 0.19.0" in body
+        assert "Atualizar agente para 0.20.0" not in body
+        response = client.post(
+            reverse("platform:updates-agent"),
+            {"version": "0.19.0", "source_id": "official"},
+        )
+        assert response.status_code == 302 and response["Location"] == reverse("platform:updates-agent-wait")
+        assert continuation(client)["action"] == "agent_only"
+        double.agent["version"] = "0.19.0"
+        done = client.get(reverse("platform:updates-agent-wait"))
+        assert done.status_code == 302 and done["Location"] == reverse("platform:updates")
+        assert continuation(client) is None
+    with subtests.test("manual instruction without self_update and POST refused"):
+        double = set_agent(
+            monkeypatch,
+            status=blocked_status,
+            agent={"version": "0.17.0", "self_update": False},
+            fetched=release_fetch("0.19.0"),
+        )
+        body = client.get(reverse("platform:updates")).content.decode()
+        assert "Há uma versão mais nova do agente publicada (0.19.0)" in body
+        assert "Atualizar agente para 0.19.0" not in body
+        response = client.post(
+            reverse("platform:updates-agent"),
+            {"version": "0.19.0", "source_id": "official"},
+            follow=True,
+        )
+        assert "não se atualiza sozinho" in response.content.decode()
+        assert not any(isinstance(call, tuple) and call[0] == "fetch_release" for call in double.calls)
+    with subtests.test("unlisted or malformed version is refused"):
+        double = set_agent(
+            monkeypatch,
+            status=blocked_status,
+            agent={"version": "0.17.0", "self_update": True},
+            fetched=release_fetch("0.19.0"),
+        )
+        assert (
+            client.post(reverse("platform:updates-agent"), {"version": "bad!", "source_id": "official"}).status_code
+            == 400
+        )
+        response = client.post(
+            reverse("platform:updates-agent"),
+            {"version": "0.20.0", "source_id": "official"},
+            follow=True,
+        )
+        assert "não está disponível nas fontes verificadas" in response.content.decode()
+        assert not any(isinstance(call, tuple) and call[0] == "fetch_release" for call in double.calls)
+
+
+def test_catalog_agent_upgrade_needs_csrf_recent_auth_and_capability(admin, monkeypatch):
+    set_agent(monkeypatch, status=status([]), agent={"version": "0.17.0", "self_update": True})
+    data = {"version": "0.19.0", "source_id": "official"}
+    strict = support.login(admin, password=PASSWORD)
+    assert strict.post(reverse("platform:updates-agent"), data).status_code == 403
+    session = strict.session
+    session["account_authentication_methods"][-1]["at"] = 0
+    session.save()
+    response = strict.post(
+        reverse("platform:updates-agent"),
+        {**data, "csrfmiddlewaretoken": strict.cookies["csrftoken"].value},
+    )
+    assert response.status_code == 302 and response["Location"].startswith(reverse("account_reauthenticate"))
+    with system_context(reason="test:agent-upgrade-auditor"):
+        auditor = create_identity(email="agent-auditor@example.test", password=PASSWORD)
+        from allauth.account.models import EmailAddress
+
+        EmailAddress.objects.create(user=auditor, email=auditor.email, verified=True, primary=True)
+    with request_context(actor=admin, request_id=uuid4(), source="test:agent-upgrade-auditor"):
+        grant_platform_role(actor=admin, user=auditor, role="auditor")
+    denied = support.login(auditor, password=PASSWORD, csrf=False)
+    assert denied.post(reverse("platform:updates-agent"), data).status_code == 403
