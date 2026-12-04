@@ -249,6 +249,33 @@ def test_the_thread_fetches_each_package_then_prepares(agent):
     assert planning.fetch_set(agent.service, summary["id"]) is True and len(agent.fetched) == 2
 
 
+def test_a_core_fetched_as_a_release_package_is_planned_through_its_core_package(agent):
+    """The catalogue's core entry is a release package (#1129): the plan names the core it carries."""
+    summary = agent.service.preview_set(
+        {"kind": "core_step", "version": "0.7.0", "source_id": "acme", "scope": "required"}
+    )
+    release_digest, core_digest, app_digest = "a" * 64, "b" * 64, "c" * 64
+
+    def fetch_release(component_id, version, source_id):
+        agent.fetched.append((component_id, version, source_id))
+        if component_id == "django-skeleton":
+            # The shape service.upload returns for a release package (_upload_release).
+            return {
+                "digest": release_digest,
+                "kind": "release",
+                "manifest": {"kind": "release", "version": version},
+                "core": {"digest": core_digest, "manifest": {"kind": "core", "version": version}},
+                "target": None,
+                "agent": None,
+            }
+        return {"digest": app_digest, "kind": "app", "manifest": {"app_id": component_id, "version": version}}
+
+    agent.service.fetch_release = fetch_release
+    assert planning.fetch_set(agent.service, summary["id"]) is True
+    assert agent.fetched == [("django-skeleton", "0.7.0", "acme"), ("acme_c", "1.1.0", "acme")]
+    assert record(agent, summary)["request"]["artifacts"] == [core_digest, app_digest]
+
+
 def test_a_failed_download_fails_the_plan(agent):
     summary = agent.service.preview_set({"kind": "apps_update_all"})
 
