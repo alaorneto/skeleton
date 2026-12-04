@@ -324,3 +324,46 @@ def test_plan_status_of_unknown_or_malformed_id(agent):
         agent.service.plan_status(str(uuid4()))
     with pytest.raises(AgentError, match="invalid_uuid"):
         agent.service.plan_status("../active")
+
+
+def test_prepared_core_jump_records_skipped_versions_in_plan_and_cluster_inputs(agent, monkeypatch):
+    """#1126: verified lineage jump records skipped_versions in plan digest and cluster release_inputs."""
+    from deployment_agent import assembly
+
+    state = agent.service.state()
+    state["inventory"] = {"generation": 0, "core": {"version": "0.16.0"}, "apps": []}
+    atomic_json(agent.service.store.root / "active.json", state)
+    core_digest = "c" * 64
+    monkeypatch.setattr(
+        planning,
+        "verified",
+        lambda store, config, value: SimpleNamespace(manifest={"kind": "core", "version": "0.19.0"}),
+    )
+    monkeypatch.setattr(planning, "_skipped_core_versions", lambda service, inv, arts: ["0.17.0", "0.18.0"])
+    seen_create = []
+    seen_inputs = []
+
+    def create_release(config, store, backend, inventory, artifacts, app_ids, release, *, skipped_versions=()):
+        seen_create.append(list(skipped_versions))
+        release.mkdir()
+        (release / "approved.txt").write_text("after")
+        return {
+            "generation": inventory["generation"] + 1,
+            "core": {"version": "0.19.0", "digest": core_digest, "publisher": "org.example"},
+            "apps": [],
+            "retained_schema_paths": [],
+        }
+
+    def record_inputs(service, release, *, artifacts, app_ids, base_generation, skipped_versions=()):
+        seen_inputs.append(list(skipped_versions))
+
+    monkeypatch.setattr(planning, "create_release", create_release)
+    monkeypatch.setattr(assembly, "record_inputs", record_inputs)
+    monkeypatch.setattr(planning.selfupdate, "agent_version", lambda: "0.19.0")
+    agent.service.preview("core_update", artifacts=[core_digest])
+    plan = run(agent.pending[-1])
+    assert plan is not None
+    assert seen_create == [["0.17.0", "0.18.0"]] and seen_inputs == [["0.17.0", "0.18.0"]]
+    assert plan["skipped_versions"] == ["0.17.0", "0.18.0"]
+    assert plan["rollout_mode"] == "window"
+    assert plan["digest"] == digest({key: value for key, value in plan.items() if key != "digest"})
