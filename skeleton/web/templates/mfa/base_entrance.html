@@ -1,1 +1,5 @@
 {% extends "account/base_entrance.html" %}
+{% comment %}Telas de MFA só com o fundo e o cartão, sem cabeçalho nem rodapé (#1136).{% endcomment %}
+{% block app_header %}{% endblock %}
+{% block app_footer %}{% endblock %}
+{% block entrance_height %}flex-1{% endblock %}

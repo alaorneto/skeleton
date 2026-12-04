@@ -16,7 +16,7 @@
 </head>
 <body {% block body_attributes %}{% endblock %}>
 <a href="#{% block skip_target %}conteudo{% endblock %}" class="sr-only z-50 rounded-base bg-brand px-4 py-2 text-sm font-medium text-white focus:not-sr-only focus:fixed focus:start-4 focus:top-3">{% translate "Ir para o conteúdo" %}</a>
-{% url 'web:home' as home_url %}
+{% block app_header %}{% url 'web:home' as home_url %}
 <header class="app-header">
   <div class="mx-auto flex h-16 max-w-7xl items-center gap-3 px-4 noscript:h-auto noscript:flex-wrap noscript:py-3 sm:px-6 lg:px-8">
     <a class="brand flex shrink-0 items-center gap-2.5 rounded-base text-heading no-underline" href="{% if request.mfa_enrollment_pending %}{% url 'mfa_index' %}{% else %}{{ home_url }}{% endif %}">
@@ -41,7 +41,7 @@
     </nav>
     {% endif %}
   </div>
-</header>
+</header>{% endblock %}
 {% block main %}
 <div class="mx-auto w-full max-w-7xl min-w-0 px-4 sm:px-6 lg:px-8 {% block shell_class %}{% if organization_id and not request.mfa_enrollment_pending %}with-sidebar{% endif %}{% endblock %}">
   {% block sidebar %}{% if organization_id and not request.mfa_enrollment_pending %}{% include "skeleton/web/components/org-sidebar.html" %}{% endif %}{% endblock %}
@@ -53,12 +53,12 @@
   </main>
 </div>
 {% endblock %}
-<footer class="app-footer mt-auto border-t border-default">
+{% block app_footer %}<footer class="app-footer mt-auto border-t border-default">
   <div class="mx-auto flex max-w-7xl flex-col gap-1 px-4 py-6 text-xs text-body-subtle sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
     {% if site_mode %}<p class="font-medium">{{ organization_site.name }}</p>{% elif instance_brand.name or instance_brand.footer_text %}{% if instance_brand.footer_text %}<p>{{ instance_brand.footer_text }}</p>{% endif %}
     <p class="font-medium">{{ site_name }}</p>{% else %}<p>{% translate "Identidade, organizações e registros protegidos." %}</p>
     <p class="font-medium">Skeleton</p>{% endif %}
   </div>
-</footer>
+</footer>{% endblock %}
 {% block extrabody %}{% endblock %}
 </body></html>
