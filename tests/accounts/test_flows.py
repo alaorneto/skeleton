@@ -314,6 +314,34 @@ def test_recovery_codes_page_finishes_only_after_the_saved_confirmation(local_us
         assert reverse("mfa_generate_recovery_codes") in second
 
 
+def test_mfa_screens_show_only_the_card_without_header_or_footer(local_user):
+    """#1136: MFA code screens keep the entrance background and card, without the shell bars."""
+    import time
+
+    from allauth.mfa import app_settings
+    from allauth.mfa.totp.internal.auth import TOTP, format_hotp_value, hotp_value
+    from cryptography.fernet import Fernet
+    from django.urls import reverse
+
+    def shell(response):
+        assert response.status_code == 200
+        html = response.content.decode()
+        assert '<main id="conteudo"' in html and 'class="card' in html
+        return 'class="app-header"' in html, 'class="app-footer' in html
+
+    secret = "JBSWY3DPEHPK3PXP"
+    with override_settings(MFA_ENCRYPTION_KEYS=[Fernet.generate_key()]):
+        with system_context(reason="test:mfa-enrollment"):
+            TOTP.activate(local_user, secret)
+        client = Client()
+        assert shell(client.get(reverse("account_login"))) == (True, True)
+        challenge = client.post(reverse("account_login"), {"login": local_user.email, "password": PASSWORD})["Location"]
+        assert shell(client.get(challenge)) == (False, False)
+        code = format_hotp_value(hotp_value(secret, int(time.time()) // app_settings.TOTP_PERIOD))
+        assert client.post(challenge, {"code": code}).status_code == 302
+        assert shell(client.get(reverse("mfa_reauthenticate"))) == (False, False)
+
+
 def test_platform_admin_lifecycle_conflicts_and_logical_delete(local_user):
     from django.urls import reverse
 

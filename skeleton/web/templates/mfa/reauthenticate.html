@@ -1,5 +1,8 @@
 {% extends "account/base_reauthenticate.html" %}
-{% load allauth i18n %}{% comment %}A página do allauth com o botão dizendo o que faz (#956).{% endcomment %}
+{% load allauth i18n %}{% comment %}A página do allauth com o botão dizendo o que faz (#956), só com o fundo e o cartão, sem cabeçalho nem rodapé (#1136).{% endcomment %}
+{% block app_header %}{% endblock %}
+{% block app_footer %}{% endblock %}
+{% block entrance_height %}flex-1{% endblock %}
 {% block reauthenticate_content %}
     {% element p %}{% translate "Digite um código do aplicativo autenticador." %}{% endelement %}
     {% url 'mfa_reauthenticate' as action_url %}
