@@ -168,13 +168,26 @@ def check_preview(
     return state, source, inventory
 
 
+def planned_digest(result: JSON) -> str:
+    """The digest a plan names for a fetch or upload result (#1129).
+
+    A release package is planned through the core package it carries (the agent kept both), as
+    ``skeleton.system.releases.plan_artifact`` does for the page: the plan checks packages, and a
+    release package is not one.
+    """
+    if result.get("kind") == "release":
+        return result["core"]["digest"]
+    return result["digest"]
+
+
 def fetch_set(service: "DeploymentService", plan_id: str) -> bool:
     """Download the packages of a plan chosen from the catalogue (#1091), outside the lock.
 
     Each package goes through ``fetch_release`` (the signed index, digest, signature and
     identity checks of any fetch; an uploaded package is not downloaded again) and its digest
-    joins ``request.artifacts``; ``progress`` counts them for the page. False when the plan
-    failed or is no longer ``preparing``.
+    (the carried core package's, for a release package) joins ``request.artifacts``;
+    ``progress`` counts them for the page. False when the plan failed or is no longer
+    ``preparing``.
     """
     try:
         record = service.store.get("plans", plan_id)
@@ -191,7 +204,7 @@ def fetch_set(service: "DeploymentService", plan_id: str) -> bool:
     try:
         for index, item in enumerate(fetch):
             result = service.fetch_release(item["component_id"], item["version"], item["source_id"])
-            artifacts.append(result["digest"])
+            artifacts.append(planned_digest(result))
             current = service.store.get("plans", plan_id)
             if current.get("state") != "preparing":
                 return False
