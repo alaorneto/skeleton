@@ -1,0 +1,17 @@
+# Instruções para agentes: suíte ${suite_name}
+
+O [AGENTS.md do núcleo](${core_agents}) vale integralmente neste repositório, e prevalece em caso de divergência. Ao subir a faixa `compatibility.skeleton` das apps, atualize este link para a tag da nova versão mínima. Este arquivo só acrescenta as regras próprias da suíte; cada app tem também o seu `AGENTS.md`, que aponta para este.
+
+## O que é esta suíte
+
+A suíte `${suite_id}` é um conjunto de apps integradas, desenvolvidas juntas e publicadas juntas. As apps membros são as listadas em `members` do `suite.json`, cada uma num diretório deste repositório com o seu `manifest.json`. Uma suíte não é um pacote: cada app continua sendo um `.skapp` assinado, e a suíte só declara no índice quais delas instalar juntas.
+
+## Regras da suíte
+
+- **Uma versão para todas.** Toda app membro tem a mesma `version` no `manifest.json`, que é a versão da suíte. Mude a versão só com `python -m skeleton.system.packages suite-version . <versão>`, que grava todas de uma vez; nunca edite a versão de uma app sozinha.
+- **Tag é versão.** A tag `v<versão>` publica todas as apps nessa versão e o índice com a suíte.
+- **Integração só pela API de serviços.** Uma app usa outra app da suíte declarando-a em `dependencies` com uma faixa que aceite a versão da suíte (por exemplo `>=1.4.0,<2.0.0`) e importando apenas o `service_api` dela. Estar no mesmo repositório não libera modelos, `services.py`, forms nem views de outra app.
+- **Cada app se sustenta.** Cada app tem as próprias migrations, testes, documentação em `docs/` e `AGENTS.md`; nenhuma app grava tabelas ou arquivos de outra.
+- **App nova entra pelo gerador.** Use `python manage.py skeleton_startapp <label> --suite <esta raiz> --app-id <id> --publisher ${publisher}`, que cria a app na versão da suíte e a inclui em `members`.
+- **Antes de commitar.** Rode os testes de todas as apps e `python -m skeleton.system.packages suite-doctor . --git-ref HEAD`.
+- **Chaves fora do repositório.** A chave privada do publicador nunca entra aqui.

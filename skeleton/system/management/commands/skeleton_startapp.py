@@ -4,6 +4,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from skeleton.system.app_scaffold import build_scaffold, create_application, next_steps
 from skeleton.system.packages import PackageError
+from skeleton.system.suite_scaffold import add_application_to_suite, suite_member_next_steps
 
 
 class Command(BaseCommand):
@@ -31,6 +32,11 @@ class Command(BaseCommand):
             action="store_true",
             help="Generate the root of the app's own git repository (.gitattributes, .gitignore, CI, README).",
         )
+        parser.add_argument(
+            "--suite",
+            help="Root of a suite repository (#1132): create the app there, at the suite version, and add it to "
+            "the members of suite.json.",
+        )
 
     def handle(self, *args, **options):
         try:
@@ -43,14 +49,24 @@ class Command(BaseCommand):
                 verbose_name=options["display_name"],
                 theme_slug=options.get("theme_slug"),
             )
-            target, files = create_application(scaffold, options["directory"], standalone=options["standalone"])
+            suite = options.get("suite")
+            if suite and (options["standalone"] or options["directory"] != "applications"):
+                raise PackageError(
+                    "--suite creates the app inside the suite: do not combine it with --standalone or --directory."
+                )
+            if suite:
+                target, files, version = add_application_to_suite(scaffold, suite)
+                steps = suite_member_next_steps(scaffold, suite, version)
+            else:
+                target, files = create_application(scaffold, options["directory"], standalone=options["standalone"])
+                steps = next_steps(scaffold, standalone=options["standalone"])
         except (PackageError, OSError) as exc:
             raise CommandError(str(exc)) from exc
         self.stdout.write(self.style.SUCCESS(f"Created {target}"))
         for name in files:
             self.stdout.write(f"  {name}")
         self.stdout.write("\nPróximos passos:")
-        for number, step in enumerate(next_steps(scaffold, standalone=options["standalone"]), start=1):
+        for number, step in enumerate(steps, start=1):
             self.stdout.write(f"  {number}. {step}")
         if scaffold.theme_slug:
             self.stdout.write(

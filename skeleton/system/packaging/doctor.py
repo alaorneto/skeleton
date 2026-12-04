@@ -52,8 +52,11 @@ def _doctor_dependencies(manifest, inventory, entries, report, provided=()):
         report(code, problem.summary, **detail)
 
 
-def _doctor_import_boundary(root, manifest, inventory, report):
-    """Same static boundary as check E019/W019, with providers taken from the target inventory."""
+def _doctor_import_boundary(root, manifest, inventory, report, siblings=()):
+    """Same static boundary as check E019/W019, with providers taken from the target inventory.
+
+    ``siblings`` are the manifests of the other members of the app's suite (#1132), providers too.
+    """
     from skeleton.system.import_boundary import providers_from_manifests, scan_application
 
     installed = {
@@ -63,6 +66,9 @@ def _doctor_import_boundary(root, manifest, inventory, report):
         and entry["manifest"].get("app_id")
         and entry["manifest"]["app_id"] != manifest["app_id"]
     }
+    for sibling in siblings:
+        if sibling["app_id"] != manifest["app_id"]:
+            installed.setdefault(sibling["app_id"], sibling)
     for violation in scan_application(
         root,
         package="applications." + manifest["package_name"],
@@ -181,11 +187,14 @@ def _doctor_releases(manifest, inventory, catalog, trust_store, bundled_apps, re
                 )
 
 
-def doctor(app_root, manifest_path=None, *, inventory=None, catalog=None, trust_store=None, bundled_apps=()):
+def doctor(
+    app_root, manifest_path=None, *, inventory=None, catalog=None, trust_store=None, bundled_apps=(), siblings=()
+):
     """Report every packaging, documentation, migration and dependency problem of an app source.
 
     inventory is a target deployment inventory dict; catalog a signed catalogue envelope
-    verified with trust_store; bundled_apps the SKELETON_BUNDLED_APPS names of the target (#254).
+    verified with trust_store; bundled_apps the SKELETON_BUNDLED_APPS names of the target (#254);
+    siblings the manifests of the other members of the app's suite (#1132), service API providers.
     Nothing is imported, built or written. The checks run, and report, in this order.
     """
     root = Path(app_root).resolve()
@@ -206,7 +215,7 @@ def doctor(app_root, manifest_path=None, *, inventory=None, catalog=None, trust_
     _doctor_source(root, manifest, manifest_file, report)
     _doctor_instance_themes(root, manifest, report)
     _doctor_documentation(root, manifest, report)
-    _doctor_import_boundary(root, manifest, inventory, report)
+    _doctor_import_boundary(root, manifest, inventory, report, siblings)
     _doctor_migrations(root, manifest, report)
     _doctor_releases(manifest, inventory, catalog, trust_store, bundled_apps, report)
     failures = [problem for problem in problems if problem.get("severity") != "warning"]

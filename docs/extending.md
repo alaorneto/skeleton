@@ -62,6 +62,8 @@ O comando aplica os mesmos validadores de `skeleton.system.packages` sobre label
 - `.github/workflows/ci.yml` (serviço PostgreSQL, checkout no diretório com nome do pacote, instalação do wheel do núcleo via `SKELETON_VERSION`, `provision`, `pytest` e `doctor --git-ref HEAD`; o job de publicação vem comentado para o operador escolher onde guardar a chave);
 - `README.md` com os passos locais, substituindo `PROJECT_APPS` por `SKELETON_DEV_APPS`.
 
+**Dentro de uma suíte (`--suite`).** Com `--suite <raiz da suíte>`, a app é criada dentro do repositório de uma [suíte de apps](#criar-uma-suíte-de-apps), na versão comum das apps membros, com o próprio `AGENTS.md`, e entra em `members` do `suite.json`.
+
 O código gerado é apenas um ponto de partida: revise allowlists e `sensitive_fields` a cada campo novo e implemente todos os testes de isolamento, autorização e concorrência exigidos pelo `AGENTS.md`.
 
 ### Manifest, ativação e superfícies próprias
@@ -467,7 +469,7 @@ Extração offline exige um diretório destino novo e vazio: `package extract AR
 
 #### Suítes de apps
 
-Um produto distribuído como várias apps pode declarar uma **suíte** no índice, para que o operador instale todas de uma vez ("Instalar a suíte completa" em [Atualizações de aplicativos](updates.md#apps)). A suíte fica num `suite.json` do repositório das apps, fora dos pacotes:
+Um produto distribuído como várias apps pode declarar uma [suíte](concepts.md#suíte-de-apps) no índice, para que o operador instale todas de uma vez ("Instalar a suíte completa" em [Atualizações de aplicativos](updates.md#apps)). A suíte fica num `suite.json` na raiz do repositório das apps, fora dos pacotes; `skeleton_startsuite` o gera e `package suite-doctor` o confere antes da publicação ([criar uma suíte](#criar-uma-suíte-de-apps)):
 
 ```json
 {"suite_id": "acme-core", "name": "Acme Core", "description": "Apps base da Acme.",
@@ -530,6 +532,97 @@ acme_clientes/            <- checkout; o nome do diretório é o nome do pacote
 **`AGENTS.md` da app.** Instruções específicas da app para agentes ficam em um `AGENTS.md` na raiz do repositório, referenciando o `AGENTS.md` do núcleo na versão de `compatibility.skeleton` sem repetir regras gerais ([contrato](../AGENTS.md#contrato-de-agentes-em-apps-e-projetos-derivados)). Como o gerador não cria esse arquivo, ao adicioná-lo inclua `AGENTS.md export-ignore` em `.gitattributes`.
 
 **Limites.** Nunca versione cópias do núcleo nem arquivos de `config/` no repositório da app; nunca defina `SKELETON_DEV_APPS` em produção (onde apps entram somente via pacote assinado instalado pelo agente); mantenha a chave privada de assinatura fora do repositório (o job de publicação em `ci.yml` vem comentado justamente para o operador definir o armazenamento da chave).
+
+## Criar uma suíte de apps
+
+Uma [suíte](concepts.md#suíte-de-apps) reúne as apps de um produto num repositório, todas na mesma versão, publicadas num índice que as declara juntas e instaladas pela plataforma num único plano. Crie uma suíte quando as apps mudam juntas e não fazem sentido em versões desencontradas; uma app que evolui sozinha ou que serve a mais de um produto fica melhor no [próprio repositório](#desenvolver-uma-app-em-repositório-próprio), como dependência.
+
+### Gerar a suíte
+
+```bash
+python manage.py skeleton_startsuite acme --suite-id com.example.acme --publisher example-publisher \
+  --app acme_clientes --app acme_agenda=com.example.agenda --display-name "Acme" \
+  --description "Apps base da Acme." --directory ..
+```
+
+| Opção | Uso |
+|---|---|
+| `acme` (posicional) | Diretório do repositório, criado dentro de `--directory` (padrão: o diretório atual). |
+| `--suite-id` | Identificador estável da suíte (`suite_id`), no formato dos IDs de componente; não pode ser o `app_id` de uma app do índice. |
+| `--publisher` | Publicador que assina todas as apps e o índice. |
+| `--app` | Uma app membro, repetível: o label, ou `label=app_id`. Sem `app_id`, ele é `<suite-id>.<label>` com `_` trocado por `-`. Ao menos uma e até 64 apps. |
+| `--display-name`, `--description` | Nome e descrição que o operador vê em "Atualizações de aplicativos" (o nome padrão é o diretório). |
+| `--suite-version` | Versão inicial de todas as apps (padrão `0.1.0`). |
+
+O gerador valida tudo antes de escrever (labels e IDs repetidos ou reservados, versão, nomes), recusa um diretório existente e nunca edita settings. Ele cria:
+
+```text
+acme/
+  suite.json          <- {suite_id, name, description, members: [app_id, ...]}; lido pelo index --suite
+  AGENTS.md           <- link para o AGENTS.md do núcleo + regras da suíte
+  README.md           <- desenvolvimento, testes, versão e publicação
+  .gitattributes      <- export-ignore dos arquivos do repositório e de todo AGENTS.md
+  .gitignore
+  pyproject.toml      <- pytest com o projeto hospedeiro, sem testpaths (acha os testes de cada app); ruff
+  .github/workflows/ci.yml
+  acme_clientes/      <- uma app, gerada pelos mesmos modelos do skeleton_startapp, mais o seu AGENTS.md
+  acme_agenda/
+```
+
+Cada app é igual à de [`skeleton_startapp`](#começar-uma-app-com-skeleton_startapp), com o manifesto já na versão da suíte, e ganha um `AGENTS.md` que aponta para o da raiz ([contrato de agentes](../AGENTS.md#contrato-de-agentes-em-apps-e-projetos-derivados)). O workflow descobre as apps pelos diretórios com `manifest.json`: carrega todas em `SKELETON_DEV_APPS`, roda `suite-doctor --git-ref HEAD` e os testes de todas; o job de publicação vem comentado, para o operador decidir onde guardar a chave.
+
+### Desenvolver e testar
+
+As apps de uma suíte são carregadas como as de um repositório próprio, com `SKELETON_DEV_APPS` listando o diretório de cada uma, separados por vírgula ([carregar uma app em desenvolvimento](#carregar-uma-app-em-desenvolvimento-skeleton_dev_apps)); cada diretório tem o nome do pacote da app. Os testes de todas rodam juntos a partir da raiz da suíte, com o [projeto hospedeiro](testing.md#projeto-hospedeiro-para-apps-em-repositório-próprio):
+
+```sh
+export DJANGO_SETTINGS_MODULE=skeleton.testing.host.settings
+export SKELETON_DEV_APPS="$(for m in $PWD/*/manifest.json; do printf '%s,' "$(dirname "$m")"; done)"
+python -m pytest
+```
+
+Para acrescentar uma app a uma suíte existente, use o gerador de apps com `--suite`: ele cria a app dentro da suíte, na versão comum, e a inclui no fim de `members` do `suite.json` (a única linha que ele reescreve). A suíte precisa estar consistente antes (todas as apps na mesma versão), e `--suite` não se combina com `--standalone` nem com `--directory`:
+
+```bash
+python manage.py skeleton_startapp acme_faturas --suite ../acme --app-id com.example.acme.faturas --publisher example-publisher
+```
+
+**Integração entre as apps.** Uma app da suíte usa outra declarando-a em `dependencies` e importando só o `service_api` dela ([API de serviços entre apps](service-api.md)). Como as apps sobem de versão juntas, declare a faixa da linha da suíte, como `">=1.4.0,<2.0.0"`: ela aceita as próximas versões sem mudança e só precisa ser revista numa versão *major*. Estar no mesmo repositório não muda nenhuma regra: modelos, `services.py`, forms e views de outra app continuam fora do contrato (`E019`).
+
+### Versionar a suíte
+
+A versão da suíte é a versão que todas as apps têm no manifesto; não existe outro lugar onde ela fique escrita. Mude-a sempre de uma vez:
+
+```sh
+python -m skeleton.system.packages suite-version ../acme 1.5.0
+```
+
+O comando grava a nova versão no `manifest.json` de cada app membro e devolve a versão anterior e a nova. Ele não grava nada quando as apps ainda não têm a mesma versão, quando a nova não é maior que a atual ou quando uma dependência entre apps da suíte deixaria de aceitá-la (ajuste essas faixas primeiro, numa versão *major*). Ele não muda `compatibility`, `migrations.from_versions` nem os temas: revise-os na mesma mudança.
+
+Escolha o nível pela mudança mais forte entre todas as apps: uma quebra de compatibilidade na API de serviços de qualquer app pede versão *major* da suíte (precedida de depreciação), uma funcionalidade nova pede *minor*, e uma correção pede *patch*. O custo de versionar junto é que uma app sem mudança também ganha a versão nova e passa pela atualização, com a janela de manutenção que o plano exigir; é por isso que apps que evoluem em ritmos diferentes ficam melhor fora da suíte. Siga para `migrations.from_versions` a mesma política do núcleo, a linha atual e a anterior ([publicar](#publicar-apps-e-releases-assinados)).
+
+### Diagnosticar a suíte
+
+```sh
+python -m skeleton.system.packages suite-doctor ../acme --git-ref HEAD
+```
+
+Também disponível como `manage.py package suite-doctor`. Com `--git-ref`, confere a árvore commitada (como `doctor --git-ref`), e `--bundled-app` informa as apps first-party do alvo. A saída é JSON com `ok`, `suite_id`, `version`, `problems` da suíte e, em `members`, o resultado do [`package doctor`](#diagnosticar-antes-de-empacotar) de cada app, rodado com as outras apps da suíte como provedoras da API de serviços: uma app que importa o `service_api` de outra sem declará-la em `dependencies` recebe `undeclared_dependency`. Como no `doctor`, `python -m skeleton.system.packages` termina com código 1 quando algo reprova.
+
+| Código | Gravidade | Significado |
+|---|---|---|
+| `suite_file_missing`, `suite_file_invalid` | erro | `suite.json` ausente ou fora do formato (campos, `suite_id`, membros repetidos, mais de 64 membros). |
+| `suite_member_missing` | erro | Um `app_id` de `members` não tem diretório com o manifesto na suíte. |
+| `suite_app_invalid`, `suite_app_duplicated` | erro | Um diretório com manifesto inválido, ou duas apps com o mesmo `app_id`. |
+| `suite_version_mismatch` | erro | As apps membros têm versões diferentes (`versions` lista cada uma). |
+| `suite_dependency_excludes_version` | erro | Uma app depende de outra da suíte numa faixa que não aceita a versão da suíte. |
+| `suite_app_not_member` | aviso | Uma app do repositório não está em `members`. |
+| `suite_publishers_differ` | aviso | As apps declaram publicadores diferentes; o índice assina a suíte com um só. |
+| `suite_compatibility_differs` | aviso | As apps declaram faixas diferentes de `compatibility.skeleton`; a suíte só instala num núcleo aceito por todas. |
+
+### Publicar e instalar
+
+Na tag `v<versão da suíte>`, gere um `.skapp` de cada app a partir da tag (`package build --app-root acme/<app> --git-ref v<versão>`) e um único índice com `package index ... --suite acme/suite.json`, como em [suítes de apps](#suítes-de-apps); o `index` exige que os membros tenham a mesma versão entre os artefatos. Publique o índice e os pacotes no release do repositório da suíte ([atualizações de apps](updates.md#apps)). Na instância, o operador cadastra a fonte e usa "Instalar a suíte completa" em "Atualizações de aplicativos"; depois de instalada, cada app segue o caminho normal de atualização.
 
 ## Exemplo completo existente: Note
 

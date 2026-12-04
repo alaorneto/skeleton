@@ -260,6 +260,8 @@ export SKELETON_DEV_APPS=$PWD
 python -m pytest tests
 ```
 
+Numa [suíte de apps](extending.md#criar-uma-suíte-de-apps), `SKELETON_DEV_APPS` lista o diretório de cada app, separados por vírgula, e `python -m pytest` na raiz da suíte roda os testes de todas: o `pyproject.toml` gerado por `skeleton_startsuite` não fixa `testpaths`, e o plugin importa os testes de cada app como `applications.<pacote>.tests.*`.
+
 O `pyproject.toml` gerado por `skeleton_startapp --standalone` ativa o plugin `skeleton.testing.host.pytest_plugin`. Sem ele, o pytest importaria `<checkout>/tests/test_x.py` como `<pacote>.tests.test_x` — criando uma segunda cópia da app ao lado de `applications.<pacote>` e registrando os modelos em duplicidade.
 
 **Provisionar o banco pelo wheel.** O wheel inclui uma cópia byte a byte de `deploy/postgres/bootstrap.sql` em `skeleton/testing/bootstrap.sql` (conferida por `tests/unit/test_testing_provision.py`) e o subcomando de provisionamento para servidores descartáveis ([Isolamento da suíte](#isolamento-da-suíte)):

@@ -17,6 +17,7 @@ from .manifest import load_manifest
 from .primitives import _json, _object, canonical_json
 from .release import build_release, inspect_release, package_kind, validate_release
 from .signing import initialize_keys, load_trust_store
+from .suite import read_suite_file, set_suite_version, suite_doctor
 from .template import default_service_class, manifest_template
 
 
@@ -108,6 +109,24 @@ def configure_parser(parser):
         default=[],
         help="First-party app installed in the target (name of SKELETON_BUNDLED_APPS); repeatable.",
     )
+    suite = commands.add_parser(
+        "suite-doctor",
+        help="Check a suite repository (#1132): suite.json, one shared version, dependencies between members "
+        "and the doctor of every member.",
+    )
+    suite.add_argument("suite_root")
+    suite.add_argument("--git-ref", help="Diagnose the committed tree at this git revision (git archive).")
+    suite.add_argument(
+        "--bundled-app",
+        action="append",
+        default=[],
+        help="First-party app installed in the target (name of SKELETON_BUNDLED_APPS); repeatable.",
+    )
+    suite_version = commands.add_parser(
+        "suite-version", help="Move every member of a suite to a new version at once (#1132); writes all or nothing."
+    )
+    suite_version.add_argument("suite_root")
+    suite_version.add_argument("version")
     versions = commands.add_parser("versions", help="Report core provenance and declared local app versions.")
     versions.add_argument("--manifest", action="append", default=[])
     return parser
@@ -258,26 +277,6 @@ def _previous_entries(path, store, *, publisher, generation):
     return body["entries"], body["suites"]
 
 
-SUITE_FILE_FIELDS = ("suite_id", "name", "description", "members")
-
-
-def _suite_file(path):
-    """The publisher's suite.json: ``{suite_id, name, description, members: [app_id, ...]}`` (#1088)."""
-    path = Path(path)
-    if path.stat().st_size > limits.MAX_METADATA_BYTES:
-        _fail("Suite file size limit exceeded.")
-    value = _object(_json(path.read_bytes()), SUITE_FILE_FIELDS, SUITE_FILE_FIELDS)
-    members = value["members"]
-    if (
-        not isinstance(members, list)
-        or not members
-        or len(members) != len(set(map(str, members)))
-        or not all(isinstance(member, str) for member in members)
-    ):
-        _fail("Suite members must be a non-empty list of distinct app ids.")
-    return value
-
-
 def _suite_entries(options, entries, fresh):
     """The suites of --suite, pinned to their members' versions; validated with the catalogue.
 
@@ -288,7 +287,7 @@ def _suite_entries(options, entries, fresh):
     suites = []
     available = {(entry["component_id"], entry["version"]) for entry in entries if entry["kind"] == "app"}
     for path in options.get("suite") or ():
-        declared = _suite_file(path)
+        declared = read_suite_file(path)
         version = options.get("suite_version")
         if not version:
             versions = {fresh.get(member) for member in declared["members"]}
@@ -398,6 +397,18 @@ def _run_doctor(options):
     return doctor(root, options.get("manifest"), **arguments)
 
 
+def _run_suite_doctor(options):
+    root, ref, bundled = options["suite_root"], options.get("git_ref"), options.get("bundled_app") or ()
+    if ref:
+        with exported_git_tree(root, ref) as (export, commit):
+            return {**suite_doctor(export, bundled_apps=bundled), "commit": commit}
+    return suite_doctor(root, bundled_apps=bundled)
+
+
+def _run_suite_version(options):
+    return set_suite_version(options["suite_root"], options["version"])
+
+
 def _run_versions(options):
     return {
         "core": core_version(),
@@ -424,6 +435,8 @@ OPERATIONS = {
     "index": _run_index,
     "validate-index": _run_validate_index,
     "doctor": _run_doctor,
+    "suite-doctor": _run_suite_doctor,
+    "suite-version": _run_suite_version,
     "versions": _run_versions,
 }
 

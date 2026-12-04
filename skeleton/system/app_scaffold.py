@@ -83,9 +83,13 @@ def build_scaffold(
     return ApplicationScaffold(app_label, package_name, app_id, publisher, model, verbose_name, theme_slug or "")
 
 
-def scaffold_manifest(scaffold):
-    """Canonical v2 manifest from ``manifest_template`` with the generated runtime and service API."""
+def scaffold_manifest(scaffold, *, version="0.1.0"):
+    """Canonical v2 manifest from ``manifest_template`` with the generated runtime and service API.
+
+    ``version`` is the suite version when the app joins a suite (#1132).
+    """
     manifest = manifest_template(
+        version=version,
         app_id=scaffold.app_id,
         app_label=scaffold.app_label,
         package_name=scaffold.package_name,
@@ -170,8 +174,8 @@ def core_docs_url(version):
     return f"{CORE_REPOSITORY_URL}/blob/{ref}/docs"
 
 
-def render_files(scaffold, *, standalone=False):
-    """Map each relative path of the new app to its rendered text."""
+def render_files(scaffold, *, standalone=False, version="0.1.0"):
+    """Map each relative path of the new app to its rendered text; ``version`` of its manifest."""
     from skeleton.versioning import core_version
 
     values = {
@@ -210,20 +214,16 @@ def render_files(scaffold, *, standalone=False):
         target: Template((TEMPLATE_ROOT / source).read_text(encoding="utf-8")).substitute(values)
         for target, source in layout.items()
     }
-    manifest = scaffold_manifest(scaffold)
+    manifest = scaffold_manifest(scaffold, version=version)
     files["manifest.json"] = json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
     if scaffold.theme_slug:
         files.update(scaffold_theme_files(scaffold, manifest))
     return files
 
 
-def create_application(scaffold, directory, *, standalone=False):
-    """Write the app under ``directory/<package_name>``; refuse an existing target.
-
-    ``standalone`` adds the files of a git repository whose root is the app (#520).
-    """
-    files = render_files(scaffold, standalone=standalone)
-    target = Path(directory) / scaffold.package_name
+def write_tree(target, files):
+    """Create ``target`` exclusively and write ``files`` in it; remove it all on any failure."""
+    target = Path(target)
     if target.exists() or target.is_symlink():
         raise PackageError(f"Target directory already exists: {target}")
     target.mkdir(parents=True)
@@ -237,6 +237,14 @@ def create_application(scaffold, directory, *, standalone=False):
         shutil.rmtree(target, ignore_errors=True)
         raise
     return target, sorted(files)
+
+
+def create_application(scaffold, directory, *, standalone=False):
+    """Write the app under ``directory/<package_name>``; refuse an existing target.
+
+    ``standalone`` adds the files of a git repository whose root is the app (#520).
+    """
+    return write_tree(Path(directory) / scaffold.package_name, render_files(scaffold, standalone=standalone))
 
 
 def standalone_next_steps(scaffold):

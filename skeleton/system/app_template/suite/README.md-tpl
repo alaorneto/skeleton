@@ -1,0 +1,91 @@
+# ${suite_name}
+
+Suíte `${suite_id}` de apps para o Skeleton: apps integradas, desenvolvidas neste repositório e
+versionadas juntas. Cada app é um diretório com o seu `manifest.json`; o `suite.json` lista as
+apps membros e é lido na publicação do índice. O núcleo nunca é copiado para cá. Conceito e
+orientações: [suítes de apps](${core_docs}/concepts.md#suíte-de-apps) e
+[criar uma suíte](${core_docs}/extending.md#criar-uma-suíte-de-apps).
+
+```text
+${directory}/
+  suite.json        <- suite_id, nome, descrição e members (app_id de cada app)
+  AGENTS.md         <- regras da suíte para agentes (e um AGENTS.md por app)
+  ${first_package}/  <- uma app: manifest.json, apps.py, models.py, service_api.py, docs/, tests/...
+```
+
+## Desenvolvimento local
+
+1. Clone este repositório e, num projeto do Skeleton (ou num ambiente com o wheel do núcleo),
+   aponte `SKELETON_DEV_APPS` para o diretório de cada app, separados por vírgula. Cada diretório
+   precisa ter o nome do pacote da app.
+
+   ```sh
+   export SKELETON_DEV_APPS="$$(for m in /caminho/${directory}/*/manifest.json; do printf '%s,' "$$(dirname "$$m")"; done)"
+   python manage.py makemigrations <label de cada app>
+   python manage.py record_infrastructure <label> --write
+   python manage.py migrate
+   python manage.py runserver
+   ```
+
+   `SKELETON_DEV_APPS` só é aceito nos perfis de desenvolvimento e teste.
+
+2. Para acrescentar uma app à suíte, use o gerador do núcleo: ele cria a app na versão da suíte e
+   a inclui em `members` do `suite.json`.
+
+   ```sh
+   python manage.py skeleton_startapp <label> --suite /caminho/${directory} \
+     --app-id ${suite_id}.<nome> --publisher ${publisher}
+   ```
+
+## Testes
+
+Os testes de todas as apps rodam juntos, a partir desta raiz, num PostgreSQL descartável
+provisionado pelo wheel (ou, num checkout do Skeleton, `python tools/dev_postgres.py start`):
+
+```sh
+python -m skeleton.testing.database provision --admin-url <url administrativa> --database local_skeleton_test
+export DJANGO_SETTINGS_MODULE=skeleton.testing.host.settings
+export SKELETON_DEV_APPS="$$(for m in $$PWD/*/manifest.json; do printf '%s,' "$$(dirname "$$m")"; done)"
+export SKELETON_TEST_ALLOW_SCHEMA_RESET=1
+export TEST_DATABASE_URL=postgres://skeleton_runtime:<senha>@127.0.0.1:5432/local_skeleton_test
+export TEST_MIGRATION_DATABASE_URL=postgres://skeleton_owner:<senha>@127.0.0.1:5432/local_skeleton_test
+python -m pytest
+```
+
+As senhas das roles descartáveis vêm de `SKELETON_TEST_OWNER_PASSWORD` e
+`SKELETON_TEST_RUNTIME_PASSWORD` no `provision`.
+
+## Versão da suíte
+
+Todas as apps têm a mesma versão, que é a versão da suíte. Para mudá-la, grave a nova versão em
+todas de uma vez; o comando recusa uma versão menor ou igual e uma dependência entre apps da suíte
+que deixaria de aceitá-la, sem gravar nada:
+
+```sh
+python -m skeleton.system.packages suite-version . 0.2.0
+```
+
+Antes de commitar e no CI, confira a suíte inteira (`suite.json`, versão única, dependências
+entre as apps e o `doctor` de cada app):
+
+```sh
+python -m skeleton.system.packages suite-doctor . --git-ref HEAD
+```
+
+## Publicação
+
+Só o que está commitado entra nos pacotes; o `.gitattributes` tira deles os arquivos do
+repositório. Na tag `v<versão>`, gere um pacote por app e um único índice que declara a suíte:
+
+```sh
+python -m skeleton.system.packages build --app-root ${first_package} --git-ref v${version} \
+  --output ../dist/${first_package}-${version}.skapp --private-key /caminho/da/chave/privada.pem
+# ... o mesmo build para cada app ...
+python -m skeleton.system.packages index ../dist/*.skapp --suite suite.json \
+  --artifact-base v${version} --output ../dist/skeleton-index.json \
+  --private-key /caminho/da/chave/privada.pem --trust-store /caminho/do/trust-store.json \
+  --publisher ${publisher} --generation 1 --expires-at <validade>
+```
+
+Nas publicações seguintes, passe `--previous` com o índice anterior e uma `--generation` maior.
+O job `publish` do `.github/workflows/ci.yml` vem comentado com esses passos.
