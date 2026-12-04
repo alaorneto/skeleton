@@ -1,0 +1,23 @@
+# Instruções para agentes: ${verbose_name}
+
+Valem integralmente o [AGENTS.md da suíte](../AGENTS.md) e, por meio dele, o [AGENTS.md do núcleo](${core_agents}). Este arquivo não repete as regras deles: documenta só o que é próprio da app `${app_label}` (`${app_id}`), membro da suíte ${suite_name}. Ele pode restringir, nunca afrouxar, essas regras.
+
+## Propósito e limites
+
+<O que a app faz, para quem, e o que fica fora dela.>
+
+## Tabelas e dados pessoais ou sensíveis
+
+<Cada tabela, sua base (`SecuredRecord`, `OrganizationRecord`...) e os campos em `personal_fields` e `sensitive_fields`.>
+
+## Serviços oferecidos e consumidos
+
+<Classes de `service_api.py` que outras apps usam, e as apps da suíte ou do núcleo de que esta depende, com a faixa declarada em `dependencies`.>
+
+## Invariantes de domínio
+
+<Regras que nunca podem ser quebradas.>
+
+## Testes e documentação
+
+Os testes ficam em `tests/` e rodam com os das outras apps, a partir da raiz da suíte (veja o `README.md` da suíte). A especificação fica em `docs/` (`documentation_root`).

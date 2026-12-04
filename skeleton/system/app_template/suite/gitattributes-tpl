@@ -1,0 +1,9 @@
+# Arquivos do repositório que não fazem parte de nenhum pacote: package build/doctor/suite-doctor
+# --git-ref exportam com git archive, que respeita export-ignore. O suite.json fica: o index o lê.
+.gitattributes export-ignore
+.gitignore export-ignore
+.github export-ignore
+pyproject.toml export-ignore
+README.md export-ignore
+# Sem barra: vale para o AGENTS.md da raiz e para o de cada app.
+AGENTS.md export-ignore

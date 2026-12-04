@@ -103,7 +103,7 @@ def main(argv=None):
     except (PackageError, OSError, ValueError) as exc:
         parser.error(str(exc))
     print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
-    if options["operation"] == "doctor" and not result["ok"]:
+    if options["operation"] in ("doctor", "suite-doctor") and not result["ok"]:
         raise SystemExit(1)
 
 
