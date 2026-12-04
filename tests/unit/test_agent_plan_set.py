@@ -297,3 +297,16 @@ def test_a_tampered_cache_offers_no_set(agent):
     with pytest.raises(AgentError) as raised:
         agent.service.preview_set({"kind": "core_step", "version": "0.7.0", "source_id": "acme", "scope": "required"})
     assert raised.value.code == "set_step_not_first"
+
+
+def test_core_step_accepts_first_step_of_an_alternative_reachable_target(agent, tmp_path):
+    """#1124: selecting an intermediate or same-line target whose first step differs from latest."""
+    entries = [
+        release("django-skeleton", "0.6.1", ">=0.6.0,<=0.6.1", kind="core", from_versions=">=0.6.0,<=0.6.1"),
+        *CATALOGUE,
+    ]
+    (tmp_path / "index" / "index.json").write_text(json.dumps({"body": {"generation": 2, "entries": entries}}))
+    agent.service.check_updates()
+    summary = agent.service.preview_set({"kind": "core_step", "version": "0.6.1", "source_id": "acme", "scope": "all"})
+    plan = record(agent, summary)
+    assert fetch_of(plan) == [("django-skeleton", "0.6.1"), ("acme_a", "1.0.5"), ("acme_e", "1.5.0")]

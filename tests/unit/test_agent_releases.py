@@ -287,6 +287,20 @@ def test_core_update_skipping_a_line_is_refused_unless_allowed():
     assert _core_from_package(core_manifest("0.5.9"), installed, "d" * 64)["version"] == "0.5.9"
 
 
+def test_core_update_on_verified_lineage_or_allow_jumps_bridges_narrow_from_versions():
+    """#1126: 0.16 -> 0.19 with 0.19 declaring from_versions >=0.18.0,<=0.19.0; downgrades stay forbidden."""
+    installed = {"version": "0.16.0"}
+    narrow = core_manifest("0.19.0", ">=0.18.0,<=0.19.0")
+    with pytest.raises(AgentError, match="unsupported_core_upgrade"):
+        _core_from_package(narrow, installed, "d" * 64)
+    assert _core_from_package(narrow, installed, "d" * 64, bridged=True)["version"] == "0.19.0"
+    assert _core_from_package(narrow, installed, "d" * 64, allow_jumps=True)["version"] == "0.19.0"
+    with pytest.raises(AgentError, match="downgrade_forbidden"):
+        _core_from_package(core_manifest("0.15.0", ">=0.14.0,<=0.15.0"), installed, "d" * 64, bridged=True)
+    with pytest.raises(AgentError, match="downgrade_forbidden"):
+        _core_from_package(core_manifest("0.15.0", ">=0.14.0,<=0.15.0"), installed, "d" * 64, allow_jumps=True)
+
+
 def test_version_jump_check_keeps_the_order_of_errors():
     with pytest.raises(AgentError, match="unsupported_core_upgrade"):
         _core_from_package(core_manifest("0.9.0", ">=0.8.0"), {"version": "0.5.2"}, "d" * 64)

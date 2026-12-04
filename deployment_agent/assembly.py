@@ -30,6 +30,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -106,7 +107,13 @@ def ensure_recorded(service: DeploymentService, value: str, path: Path) -> None:
 
 
 def record_inputs(
-    service: DeploymentService, release: Path, *, artifacts: list[str], app_ids: list[str], base_generation: int
+    service: DeploymentService,
+    release: Path,
+    *,
+    artifacts: list[str],
+    app_ids: list[str],
+    base_generation: int,
+    skipped_versions: Sequence[str] = (),
 ) -> None:
     """After the primary built ``release``: what another node needs to build the same one."""
     coordinator = getattr(service, "coordinator", None)
@@ -114,7 +121,7 @@ def record_inputs(
     if coordinator is None or bus is None or not coordinator.is_primary:
         return
     owned = (release / "owned-files.json").read_bytes()
-    inputs = {
+    inputs: JSON = {
         "artifacts": list(artifacts),
         "app_ids": list(app_ids),
         "base_generation": base_generation,
@@ -122,6 +129,8 @@ def record_inputs(
         "inventory_json": (release / "inventory.json").read_text(encoding="utf-8"),
         "owned_files_digest": bus.put_blob(owned, "release"),
     }
+    if skipped_versions:
+        inputs["skipped_versions"] = list(skipped_versions)
     coordinator.record_release_inputs(release.name, inputs)
 
 
@@ -235,6 +244,8 @@ def local_release(service: DeploymentService, name: str, release_digest: str) ->
     owned = json.loads(service.bus.read_blob(inputs["owned_files_digest"]))
     if digest(owned) != release_digest:
         raise AgentError("follower_release_mismatch", 409)
+    skipped = [value for value in inputs.get("skipped_versions") or () if isinstance(value, str)]
+    create_kwargs: dict[str, Any] = {"skipped_versions": skipped} if skipped else {}
     try:
         create_release(
             service.config,
@@ -244,6 +255,7 @@ def local_release(service: DeploymentService, name: str, release_digest: str) ->
             inputs["artifacts"],
             inputs["app_ids"],
             target,
+            **create_kwargs,
         )
         # Produced by the owner profile, which a follower never has: the primary's bytes.
         atomic_bytes(target / "infrastructure.json", inputs["infrastructure_json"].encode("utf-8"), 0o644)

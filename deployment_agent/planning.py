@@ -1,7 +1,7 @@
 """Preview of an operation: quick checks, then the release prepared in a thread (#298, #317)."""
 
 import shutil
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -217,6 +217,19 @@ def fetch_set(service: "DeploymentService", plan_id: str) -> bool:
     return True
 
 
+def _skipped_core_versions(service: "DeploymentService", inventory: JSON, artifacts: Sequence[str]) -> list[str]:
+    """Intermediate core versions skipped on a verified signed lineage, or [] (#1126)."""
+    if not (inventory.get("core") or {}).get("version"):
+        return []
+    for artifact in artifacts:
+        manifest = verified(service.store, service.config, artifact).manifest
+        if manifest["kind"] == "core":
+            from .catalogue import core_jump_skipped
+
+            return core_jump_skipped(service, inventory, manifest["version"]) or []
+    return []
+
+
 def prepare(service: "DeploymentService", plan_id: str) -> Plan | None:
     """Build the release and the plan of a ``preparing`` record; ``ready`` or ``failed`` at the end."""
     if not fetch_set(service, plan_id):
@@ -245,8 +258,10 @@ def prepare(service: "DeploymentService", plan_id: str) -> Plan | None:
             return None
         release = Path(service.config["releases_root"]) / f"{inventory['generation'] + 1}-{plan_id}"
         try:
+            skipped_versions = _skipped_core_versions(service, inventory, artifacts) if action == "core_update" else []
+            create_kwargs: dict[str, Any] = {"skipped_versions": skipped_versions} if skipped_versions else {}
             target = create_release(
-                service.config, service.store, service.backend, inventory, artifacts, app_ids, release
+                service.config, service.store, service.backend, inventory, artifacts, app_ids, release, **create_kwargs
             )
             graph = service.backend.probe(release)
             infrastructure = release / "infrastructure.json"
@@ -264,6 +279,7 @@ def prepare(service: "DeploymentService", plan_id: str) -> Plan | None:
                 artifacts=list(artifacts),
                 app_ids=list(app_ids),
                 base_generation=inventory["generation"],
+                skipped_versions=skipped_versions,
             )
             components = [
                 {
@@ -311,6 +327,8 @@ def prepare(service: "DeploymentService", plan_id: str) -> Plan | None:
             plan["preflight"] = service.backend.database_checks(source)
             plan["rehearsal"] = rehearsal(service, release, source, plan)  # A failure refuses the plan (#1010).
             plan["dropped_dependencies"] = dropped_dependencies(source, release)
+            if skipped_versions:
+                plan["skipped_versions"] = skipped_versions
             plan["resources"] = [
                 {
                     "resource": service.config["active_link"],

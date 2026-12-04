@@ -312,6 +312,8 @@ def create_release(
     artifacts: Sequence[str],
     removals: Sequence[str],
     release: Path,
+    *,
+    skipped_versions: Sequence[str] = (),
 ) -> JSON:
     source = backend.active()
     release.mkdir(parents=True, exist_ok=False)
@@ -323,7 +325,9 @@ def create_release(
     }
     copy_project(config, source, release, managed_packages=managed_packages)
     entries = {key: dict(entry) for key, entry in old_entries.items()}
-    core, changed = _apply_artifacts(config, store, artifacts, entries, dict(inventory.get("core", {})))
+    core, changed = _apply_artifacts(
+        config, store, artifacts, entries, dict(inventory.get("core", {})), bridged=bool(skipped_versions)
+    )
     _apply_removals(entries, removals, changed)
     if not core.get("digest") or not core.get("manifest"):
         raise AgentError("unidentified_core_base", 409)
@@ -337,7 +341,13 @@ def create_release(
 
 
 def _apply_artifacts(
-    config: "Config", store: "Store", artifacts: Sequence[str], entries: JSON, core: JSON
+    config: "Config",
+    store: "Store",
+    artifacts: Sequence[str],
+    entries: JSON,
+    core: JSON,
+    *,
+    bridged: bool = False,
 ) -> tuple[JSON, set[str]]:
     """The core and the apps of the plan's packages; ``(core, changed component ids)``."""
     changed = set()
@@ -346,7 +356,11 @@ def _apply_artifacts(
         manifest = package.manifest
         if manifest["kind"] == "core":
             core = _core_from_package(
-                manifest, core, artifact, allow_jumps=bool(config.get("allow_version_jumps", False))
+                manifest,
+                core,
+                artifact,
+                allow_jumps=bool(config.get("allow_version_jumps", False)),
+                bridged=bridged,
             )
             changed.add("django-skeleton")
             continue
@@ -356,14 +370,22 @@ def _apply_artifacts(
     return core, changed
 
 
-def _core_from_package(manifest: JSON, core: JSON, artifact: str, *, allow_jumps: bool = False) -> JSON:
-    if core.get("version") and not _supports_source(manifest, core["version"]):
-        raise AgentError("unsupported_core_upgrade", 409)
+def _core_from_package(
+    manifest: JSON,
+    core: JSON,
+    artifact: str,
+    *,
+    allow_jumps: bool = False,
+    bridged: bool = False,
+) -> JSON:
     if core.get("version") and Version(manifest["version"]) < Version(core["version"]):
         raise AgentError("downgrade_forbidden", 409)
-    # One minor line at a time, whatever range the publisher declared (#493); patches may be skipped.
-    if core.get("version") and not allow_jumps and not adjacent_release_line(core["version"], manifest["version"]):
-        raise AgentError("version_jump_forbidden", 409)
+    if core.get("version") and not (allow_jumps or bridged):
+        if not _supports_source(manifest, core["version"]):
+            raise AgentError("unsupported_core_upgrade", 409)
+        # One minor line at a time, unless a verified signed lineage bridges the jump (#493, #1126).
+        if not adjacent_release_line(core["version"], manifest["version"]):
+            raise AgentError("version_jump_forbidden", 409)
     return {
         "manifest": manifest,
         "version": manifest["version"],

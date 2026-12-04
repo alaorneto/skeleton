@@ -231,11 +231,11 @@ def test_unverifiable_catalogue_marks_source_unavailable_and_keeps_other_sources
     ]
 
 
-def core_entry(version, *, from_versions=None, django=">=6.1,<6.2", **values):
+def core_entry(version, *, from_versions=None, django=">=6.1,<6.2", compatibility=None, **values):
     return entry(
         component_id="django-skeleton",
         version=version,
-        compatibility={"skeleton": ">=0.1", "python": ">=3", "django": django},
+        compatibility=compatibility or {"skeleton": ">=0.1", "python": ">=3", "django": django},
         migrations={"leaves": [], "from_versions": from_versions or ">=0.5.0"},
         artifact=f"skeleton-release-{version}.skapp",
         **values,
@@ -259,12 +259,15 @@ def expiring(monkeypatch):
 NO_APP_SETS = {"suites": [], "apps_update_all": {"apps": [], "problems": []}}
 
 
-def step(version, source_id, apps=(), apps_all=()):
-    """A core step; without installed apps it brings no app (#1090)."""
-    return {"version": version, "source_id": source_id, "apps": list(apps), "apps_all": list(apps_all)}
+def step(version, source_id, apps=(), apps_all=(), skipped_versions=()):
+    """A core step; without installed apps it brings no app (#1090, #1125)."""
+    result = {"version": version, "source_id": source_id, "apps": list(apps), "apps_all": list(apps_all)}
+    if skipped_versions:
+        result["skipped_versions"] = list(skipped_versions)
+    return result
 
 
-def core_path(installed="0.6.0", latest=None, steps=(), blocked=None):
+def core_path(installed="0.6.0", latest=None, steps=(), blocked=None, targets=None):
     steps = list(steps)
     return {
         "component_id": "django-skeleton",
@@ -273,8 +276,11 @@ def core_path(installed="0.6.0", latest=None, steps=(), blocked=None):
         "latest": latest,
         "steps": steps,
         "blocked": blocked,
-        # One step per line here: every step is also a target the operator may choose (#653).
-        "targets": [{"version": step["version"], "steps": steps[: index + 1]} for index, step in enumerate(steps)],
+        "targets": (
+            list(targets)
+            if targets is not None
+            else [{"version": item["version"], "steps": steps[: index + 1]} for index, item in enumerate(steps)]
+        ),
     }
 
 
@@ -291,8 +297,12 @@ def test_refresh_then_evaluate_and_check_updates_adds_paths(service, tmp_path, e
         ("0.6.3", "available"),
         ("0.7.2", "available"),
     ]
-    steps = [step("0.6.3", "official"), step("0.7.2", "official")]
-    assert result["paths"] == [core_path(latest="0.7.2", steps=steps)]
+    direct = step("0.7.2", "official", skipped_versions=["0.6.3"])
+    targets = [
+        {"version": "0.6.3", "steps": [step("0.6.3", "official")]},
+        {"version": "0.7.2", "steps": [direct]},
+    ]
+    assert result["paths"] == [core_path(latest="0.7.2", steps=[direct], targets=targets)]
     assert catalogue_module.evaluate(service) == {
         "releases": result["releases"],
         "paths": result["paths"],
@@ -543,3 +553,49 @@ def test_a_core_step_without_compatible_apps_is_blocked(tmp_path, expiring):
     core = service.check_updates()["paths"][0]
     assert (core["steps"], core["blocked"], core["targets"]) == ([], "apps_incompatible", [])
     assert core["blocking"]["problems"][0]["component"] == "acme_c"
+
+
+def test_future_core_releases_with_line_scoped_skeleton_compatibility_are_available(tmp_path, expiring):
+    """#1124: core_manifest writes compatibility.skeleton == from_versions (previous line..version)."""
+    service = bare_service(tmp_path, inventory={"generation": 1, "core": {"version": "0.16.0"}, "apps": []})
+    releases = body(
+        core_entry(
+            "0.17.0",
+            compatibility={"skeleton": ">=0.16.0,<=0.17.0", "python": ">=3", "django": ">=6.1,<6.2"},
+            from_versions=">=0.16.0,<=0.17.0",
+        ),
+        core_entry(
+            "0.18.0",
+            compatibility={"skeleton": ">=0.17.0,<=0.18.0", "python": ">=3", "django": ">=6.1,<6.2"},
+            from_versions=">=0.17.0,<=0.18.0",
+        ),
+        core_entry(
+            "0.19.0",
+            compatibility={"skeleton": ">=0.18.0,<=0.19.0", "python": ">=3", "django": ">=6.1,<6.2"},
+            from_versions=">=0.18.0,<=0.19.0",
+        ),
+        core_entry(
+            "0.20.0",
+            compatibility={"skeleton": ">=0.19.0,<=0.20.0", "python": ">=99", "django": ">=6.1,<6.2"},
+            from_versions=">=0.19.0,<=0.20.0",
+        ),
+        core_entry(
+            "0.21.0",
+            compatibility={"skeleton": ">=0.20.0,<0.21.0", "python": ">=3", "django": ">=6.1,<6.2"},
+            from_versions=">=0.20.0,<=0.21.0",
+        ),
+    )
+    folder = write_catalogue(tmp_path, "cores", {"signed": True, "body": releases})
+    service.config["catalogue_sources"] = [{"id": "official", "path": str(folder / "index.json")}]
+    result = service.check_updates()
+    assert [(row["version"], row["state"]) for row in result["releases"]] == [
+        ("0.17.0", "available"),
+        ("0.18.0", "available"),
+        ("0.19.0", "available"),
+        ("0.20.0", "incompatible"),
+        ("0.21.0", "incompatible"),
+    ]
+    assert [target["version"] for target in result["paths"][0]["targets"]] == ["0.17.0", "0.18.0", "0.19.0"]
+    assert catalogue_module.core_jump_skipped(service, service.state()["inventory"], "0.19.0") == ["0.17.0", "0.18.0"]
+    assert catalogue_module.core_jump_skipped(service, service.state()["inventory"], "0.17.0") == []
+    assert catalogue_module.core_jump_skipped(service, service.state()["inventory"], "0.20.0") is None

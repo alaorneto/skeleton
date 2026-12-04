@@ -18,7 +18,7 @@ from skeleton.system.packages import PackageError, validate_catalog
 
 from .config import installed_bundled_app_ids
 from .github import INDEX_ASSET, MAX_INDEX_BYTES, GitHub, NoRedirect, artifact_reference, find_asset
-from .paths import component_path, core_path_with_apps
+from .paths import component_path, core_lineage_skipped, core_path_with_apps
 from .publishers import entry_allowed, service_trust
 from .source_tokens import registered_private, token_file_for
 from .sources import managed_sources
@@ -228,10 +228,12 @@ def cached_suites(service: "DeploymentService", source: JSON) -> list[JSON]:
 
 
 def _compatible(release: JSON, core: str, python_version: str, django_version: str) -> bool:
-    checks = [("skeleton", core), ("python", python_version)]
-    # A core release brings its own Django: the preview checks it against the target runtime.
-    if release["component_id"] != CORE_COMPONENT:
-        checks.append(("django", django_version))
+    # A core release replaces both the core and Django: its skeleton range checks the release
+    # itself (as resolve_dependencies does), while upgrade-from eligibility lives in from_versions (#1124).
+    if release["component_id"] == CORE_COMPONENT:
+        checks = [("skeleton", release["version"]), ("python", python_version)]
+    else:
+        checks = [("skeleton", core), ("python", python_version), ("django", django_version)]
     try:
         return all(Version(value) in SpecifierSet(release["compatibility"][key]) for key, value in checks)
     except (InvalidSpecifier, InvalidVersion, KeyError, TypeError):
@@ -363,6 +365,17 @@ def evaluate(service: "DeploymentService") -> JSON:
     return Evaluation(service, inventory).result()
 
 
+def core_jump_skipped(service: "DeploymentService", inventory: JSON, target_version: str) -> list[str] | None:
+    """Intermediate core versions skipped on a verified signed lineage to ``target_version``, or None (#1126)."""
+    evaluation = Evaluation(service, inventory)
+    return core_lineage_skipped(
+        evaluation.core,
+        target_version,
+        list(evaluation.candidates.get(CORE_COMPONENT, {}).values()),
+        enforce_lines=evaluation.enforce_lines,
+    )
+
+
 # A plan chosen from the catalogue (#1091): the web sends identifiers, the agent computes the set.
 
 SET_KINDS: dict[str, tuple[str, ...]] = {
@@ -399,6 +412,16 @@ def _app_action(changes: Sequence[JSON]) -> str:
     return "update" if any(change["action"] == "update" for change in changes) else "install"
 
 
+def _first_core_step(path: JSON, version: str, source_id: str) -> JSON | None:
+    """First step of ``path`` or of any reachable target matching ``(version, source_id)`` (#1124)."""
+    candidates: list[list[JSON]] = [path.get("steps") or []]
+    candidates.extend(target.get("steps") or [] for target in path.get("targets") or () if isinstance(target, dict))
+    for steps in candidates:
+        if steps and (steps[0]["version"], steps[0]["source_id"]) == (version, source_id):
+            return steps[0]
+    return None
+
+
 def set_selection(service: "DeploymentService", request: JSON) -> JSON:
     """The plan a ``/plan-set`` request means, computed from the verified caches only (#1091).
 
@@ -411,10 +434,10 @@ def set_selection(service: "DeploymentService", request: JSON) -> JSON:
     core: str | None = None
     if kind == "core_step":
         path = evaluation.core_path()
-        steps = path["steps"]
-        if not steps or (steps[0]["version"], steps[0]["source_id"]) != (request["version"], request["source_id"]):
+        step = _first_core_step(path, request["version"], request["source_id"])
+        if step is None:
             raise AgentError("set_step_not_first", 409)
-        changes = steps[0]["apps"] if request["scope"] == "required" else steps[0]["apps_all"]
+        changes = step["apps"] if request["scope"] == "required" else step["apps_all"]
         if changes is None:
             raise AgentError("set_unavailable", 409)
         core = request["version"]

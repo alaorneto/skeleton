@@ -239,20 +239,96 @@ def test_apps_all_adds_the_optional_updates_of_the_step():
     assert [(c["component_id"], c["version"]) for c in step["apps_all"]] == [("acme_e", "1.5.0")]
 
 
-def test_without_apps_the_path_is_the_plain_core_path():
-    plain = component_path("django-skeleton", "core", "0.3.0", PUBLISHED, enforce_lines=True, with_targets=True)
+def test_without_apps_the_path_jumps_directly_to_the_newest_lineage_version():
     with_apps = apps_path("0.3.0", PUBLISHED, {}, [])
-    bare = {
-        **with_apps,
-        "steps": [{"version": s["version"], "source_id": s["source_id"]} for s in with_apps["steps"]],
-        "targets": [
-            {
-                "version": t["version"],
-                "steps": [{"version": s["version"], "source_id": s["source_id"]} for s in t["steps"]],
-            }
-            for t in with_apps["targets"]
-        ],
-    }
-    assert bare == plain
+    assert [(s["version"], s.get("skipped_versions")) for s in with_apps["steps"]] == [("0.5.0", ["0.4.2"])]
+    assert [t["version"] for t in with_apps["targets"]] == ["0.3.1", "0.4.2", "0.5.0"]
+    assert [(t["version"], [s["version"] for s in t["steps"]]) for t in with_apps["targets"]] == [
+        ("0.3.1", ["0.3.1"]),
+        ("0.4.2", ["0.4.2"]),
+        ("0.5.0", ["0.5.0"]),
+    ]
     assert all(s["apps"] == [] and s["apps_all"] == [] for s in with_apps["steps"])
     assert apps_path("0.3.0", [entry("0.3.1"), entry("0.5.0")], {}, [])["blocked"] == "missing_intermediate_release"
+
+
+def test_direct_jump_bridges_intermediate_lines_without_compatible_apps():
+    """#1125: 0.16 -> 0.19 directly when 0.17 and 0.18 lack compatible apps."""
+    cores = [
+        entry("0.17.0", from_versions=">=0.16.0,<=0.17.0"),
+        entry("0.18.0", from_versions=">=0.17.0,<=0.18.0"),
+        entry("0.19.0", from_versions=">=0.18.0,<=0.19.0"),
+    ]
+    state = {"medvita.core": installed_app("0.5.1", ">=0.16,<0.17")}
+    candidates = [app("medvita.core", "0.8.0", ">=0.19,<0.20", from_versions=">=0.5.0")]
+    result = apps_path("0.16.0", cores, state, candidates)
+    assert result["blocked"] is None and "blocking" not in result
+    assert [(s["version"], s.get("skipped_versions")) for s in result["steps"]] == [("0.19.0", ["0.17.0", "0.18.0"])]
+    assert [(c["component_id"], c["installed"], c["version"]) for c in result["steps"][0]["apps"]] == [
+        ("medvita.core", "0.5.1", "0.8.0")
+    ]
+    assert [t["version"] for t in result["targets"]] == ["0.19.0"]
+
+
+def test_direct_jump_skips_intermediate_lines_even_when_they_have_compatible_apps():
+    """#1125: every compatible line is a direct 1-step target; default goes straight to the newest."""
+    cores = [
+        entry("0.17.0", from_versions=">=0.16.0,<=0.17.0"),
+        entry("0.18.0", from_versions=">=0.17.0,<=0.18.0"),
+        entry("0.19.0", from_versions=">=0.18.0,<=0.19.0"),
+    ]
+    state = {"medvita.core": installed_app("0.5.1", ">=0.16,<0.17")}
+    candidates = [
+        app("medvita.core", "0.6.0", ">=0.17,<0.18", from_versions=">=0.5.0"),
+        app("medvita.core", "0.7.0", ">=0.18,<0.19", from_versions=">=0.5.0"),
+        app("medvita.core", "0.8.0", ">=0.19,<0.20", from_versions=">=0.5.0"),
+    ]
+    result = apps_path("0.16.0", cores, state, candidates)
+    assert result["blocked"] is None
+    assert [(s["version"], s.get("skipped_versions")) for s in result["steps"]] == [("0.19.0", ["0.17.0", "0.18.0"])]
+    assert [
+        (t["version"], [(s["version"], s.get("skipped_versions")) for s in t["steps"]]) for t in result["targets"]
+    ] == [
+        ("0.17.0", [("0.17.0", None)]),
+        ("0.18.0", [("0.18.0", ["0.17.0"])]),
+        ("0.19.0", [("0.19.0", ["0.17.0", "0.18.0"])]),
+    ]
+
+
+def test_direct_jump_never_crosses_a_missing_core_release_and_blocks_newest_incompatible():
+    """#1125: missing intermediate core line stays blocked; newer incompatible line reports blocking."""
+    gap = [entry("0.18.0", from_versions=">=0.17.0,<=0.18.0"), entry("0.19.0", from_versions=">=0.18.0,<=0.19.0")]
+    state = {"medvita.core": installed_app("0.5.1", ">=0.16,<0.17")}
+    candidates = [app("medvita.core", "0.8.0", ">=0.19,<0.20", from_versions=">=0.5.0")]
+    blocked_gap = apps_path("0.16.0", gap, state, candidates)
+    assert (blocked_gap["steps"], blocked_gap["blocked"], blocked_gap["targets"]) == (
+        [],
+        "missing_intermediate_release",
+        [],
+    )
+    cores = [
+        entry("0.17.0", from_versions=">=0.16.0,<=0.17.0"),
+        entry("0.18.0", from_versions=">=0.17.0,<=0.18.0"),
+        entry("0.19.0", from_versions=">=0.18.0,<=0.19.0"),
+        entry("0.20.0", from_versions=">=0.19.0,<=0.20.0"),
+    ]
+    partial = apps_path("0.16.0", cores, state, candidates)
+    assert [(s["version"], s.get("skipped_versions")) for s in partial["steps"]] == [("0.19.0", ["0.17.0", "0.18.0"])]
+    assert (partial["blocked"], partial["blocking"]["version"]) == ("apps_incompatible", "0.20.0")
+    assert [t["version"] for t in partial["targets"]] == ["0.19.0"]
+
+
+def test_core_lineage_skipped_validates_verified_lineage_and_rejects_gaps():
+    from deployment_agent.paths import core_lineage_skipped
+
+    cores = [
+        entry("0.16.1", from_versions=">=0.16.0,<=0.16.1"),
+        entry("0.17.0", from_versions=">=0.16.0,<=0.17.0"),
+        entry("0.18.0", from_versions=">=0.17.0,<=0.18.0"),
+        entry("0.19.0", from_versions=">=0.18.0,<=0.19.0"),
+    ]
+    assert core_lineage_skipped("0.16.0", "0.16.1", cores, enforce_lines=True) == []
+    assert core_lineage_skipped("0.16.0", "0.17.0", cores, enforce_lines=True) == []
+    assert core_lineage_skipped("0.16.0", "0.19.0", cores, enforce_lines=True) == ["0.17.0", "0.18.0"]
+    assert core_lineage_skipped("0.16.0", "0.15.0", cores, enforce_lines=True) is None
+    assert core_lineage_skipped("0.16.0", "0.19.0", [cores[0], cores[2], cores[3]], enforce_lines=True) is None
