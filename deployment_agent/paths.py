@@ -155,53 +155,118 @@ def _changes(resolution: Any) -> list[JSON]:
     return [choice.as_dict() for choice in resolution.changes]
 
 
-def _walk_with_apps(
-    installed: Version,
-    newer: Sequence[JSON],
-    apps_state: Any,
-    solve: Solve,
+def _entry_line(entry: JSON) -> tuple[int, int]:
+    parsed = Version(entry["version"])
+    return parsed.major, parsed.minor
+
+
+def core_lineage(installed: str, entries: Sequence[JSON], *, enforce_lines: bool) -> list[list[JSON]]:
+    """Reachable core release lines from ``installed``, newest patch first within each line (#1125).
+
+    Every link obeys ``from_versions``, runtime compatibility and (when ``enforce_lines``)
+    adjacent release lines. A missing intermediate line stops the lineage so gaps are never skipped.
+    """
+    installed_v = Version(installed)
+    installed_line = (installed_v.major, installed_v.minor)
+    newer = _newer(installed_v, entries)
+    groups: list[list[JSON]] = []
+    same = sorted(
+        (
+            entry
+            for entry in newer
+            if _entry_line(entry) == installed_line and _eligible(entry, installed_v, enforce_lines=enforce_lines)
+        ),
+        key=lambda entry: Version(entry["version"]),
+        reverse=True,
+    )
+    if same:
+        groups.append(same)
+    current_line = installed_line
+    anchors: list[Version] = [installed_v, *(Version(entry["version"]) for entry in same)]
+    while len(groups) < MAX_STEPS:
+        by_line: dict[tuple[int, int], list[JSON]] = {}
+        for entry in newer:
+            line = _entry_line(entry)
+            if line <= current_line:
+                continue
+            if any(_eligible(entry, anchor, enforce_lines=enforce_lines) for anchor in anchors):
+                by_line.setdefault(line, []).append(entry)
+        if not by_line:
+            break
+        next_line = min(by_line)
+        ordered = sorted(by_line[next_line], key=lambda entry: Version(entry["version"]), reverse=True)
+        groups.append(ordered)
+        current_line = next_line
+        next_anchors = [Version(entry["version"]) for entry in ordered]
+        anchors = next_anchors if enforce_lines else [*anchors, *next_anchors]
+    return groups
+
+
+def _skipped_between(
+    source: Version,
+    source_group: int,
+    target_group: int,
+    target_entry: JSON,
+    groups: Sequence[Sequence[JSON]],
     *,
     enforce_lines: bool,
-    ceiling: Version | None = None,
-) -> tuple[list[JSON], Version, Any]:
-    """Like ``_walk``, but a version is a step only when the installed apps have a compatible set.
+) -> list[str]:
+    """Representative intermediate versions skipped between ``source`` and ``target_entry`` (#1125)."""
+    if _eligible(target_entry, source, enforce_lines=enforce_lines):
+        return []
+    source_line = (source.major, source.minor)
+    skipped: list[str] = []
+    for index in range(source_group + 1, target_group):
+        group = groups[index]
+        if _entry_line(group[0]) == source_line:
+            next_group = groups[index + 1]
+            if any(_eligible(candidate, source, enforce_lines=enforce_lines) for candidate in next_group):
+                continue
+        skipped.append(group[0]["version"])
+    return skipped
 
-    From the highest eligible version down, the first one whose minimal set resolves is taken;
-    the apps then advance to that set, so the next step starts from them.
+
+def core_lineage_skipped(
+    installed: str, target: str, entries: Sequence[JSON], *, enforce_lines: bool
+) -> list[str] | None:
+    """Versions skipped between ``installed`` and ``target`` on a verified lineage, or ``None`` (#1126).
+
+    Returns ``[]`` when ``target`` is directly eligible, a nonempty list when ``target`` is
+    reached through an unbroken verified lineage, and ``None`` when ``target`` is not reachable.
     """
-    current, state = installed, apps_state
-    steps: list[JSON] = []
-    while len(steps) < MAX_STEPS:
-        eligible = sorted(
-            (
-                entry
-                for entry in newer
-                if _eligible(entry, current, enforce_lines=enforce_lines)
-                and (ceiling is None or Version(entry["version"]) <= ceiling)
-            ),
-            key=lambda entry: Version(entry["version"]),
-            reverse=True,
-        )
-        chosen = None
-        for entry in eligible:
-            resolution, after = solve(entry["version"], state, "minimal")
-            if resolution.ok:
-                chosen = (entry, resolution, after)
-                break
-        if chosen is None:
-            break
-        entry, resolution, after = chosen
-        newest, _ = solve(entry["version"], state, "newest")
-        steps.append(
-            {
-                "version": entry["version"],
-                "source_id": entry["source_id"],
-                "apps": _changes(resolution),
-                "apps_all": _changes(newest) if newest.ok else None,
-            }
-        )
-        current, state = Version(entry["version"]), after
-    return steps, current, state
+    try:
+        installed_v, target_v = Version(installed), Version(target)
+    except (InvalidVersion, TypeError):
+        return None
+    if target_v <= installed_v:
+        return None
+    groups = core_lineage(installed, entries, enforce_lines=enforce_lines)
+    for index, group in enumerate(groups):
+        for entry in group:
+            if Version(entry["version"]) == target_v:
+                return _skipped_between(installed_v, -1, index, entry, groups, enforce_lines=enforce_lines)
+    return None
+
+
+def _step_payload(entry: JSON, minimal: Any, newest: Any, skipped: list[str]) -> JSON:
+    step: JSON = {
+        "version": entry["version"],
+        "source_id": entry["source_id"],
+        "apps": _changes(minimal),
+        "apps_all": _changes(newest) if newest.ok else None,
+    }
+    if skipped:
+        step["skipped_versions"] = skipped
+    return step
+
+
+def _choose_in_group(group: Sequence[JSON], state: Any, solve: Solve) -> tuple[JSON, Any, Any, Any] | None:
+    for entry in group:
+        resolution, after = solve(entry["version"], state, "minimal")
+        if resolution.ok:
+            newest, _ = solve(entry["version"], state, "newest")
+            return entry, resolution, newest, after
+    return None
 
 
 def core_path_with_apps(
@@ -214,25 +279,66 @@ def core_path_with_apps(
     solve: Solve,
     with_targets: bool = True,
 ) -> JSON:
-    """The core path of ``component_path``, where every step brings a compatible set of the apps.
+    """Core path jumping directly to the newest lineage version with compatible apps (#1090, #1125).
 
-    Each step adds ``apps`` (the minimal changes: updates and new dependencies) and ``apps_all``
-    (the newest compatible versions, ``None`` when that set does not resolve). When a newer core
-    is reachable by the line rule but the apps have no compatible set for it, ``blocked`` is
-    ``apps_incompatible`` and ``blocking`` names that version and the problems. A target is
-    offered only when every step up to it has a set.
+    Each reachable line of the unbroken core lineage is tried directly from the installed apps
+    first (1 step, recording ``skipped_versions`` when intermediate lines are crossed); only when
+    an app's own ``from_versions`` prevents a direct jump does a target fall back to stepping
+    through an earlier reachable target. Every line that resolves enters ``targets``, and the
+    default ``steps`` lead to the newest one. When newer lineage versions remain without a
+    compatible app set, ``blocked`` is ``apps_incompatible`` on the newest lineage version.
     """
+    installed_v = Version(installed)
     base = component_path(component_id, "core", installed, entries, enforce_lines=enforce_lines)
-    newer = _newer(Version(installed), entries)
-    steps, current, state = _walk_with_apps(Version(installed), newer, apps_state, solve, enforce_lines=enforce_lines)
+    newer = _newer(installed_v, entries)
+    groups = core_lineage(installed, entries, enforce_lines=enforce_lines)
+    reached: list[dict[str, Any]] = []
+    for group_index, group in enumerate(groups):
+        direct = _choose_in_group(group, apps_state, solve)
+        if direct is not None:
+            entry, minimal, newest, after = direct
+            skipped = _skipped_between(installed_v, -1, group_index, entry, groups, enforce_lines=enforce_lines)
+            reached.append(
+                {
+                    "group_index": group_index,
+                    "version": entry["version"],
+                    "steps": [_step_payload(entry, minimal, newest, skipped)],
+                    "state": after,
+                }
+            )
+            continue
+        for previous in sorted(reached, key=lambda item: (len(item["steps"]), -item["group_index"])):
+            chained = _choose_in_group(group, previous["state"], solve)
+            if chained is None:
+                continue
+            entry, minimal, newest, after = chained
+            skipped = _skipped_between(
+                Version(previous["version"]),
+                previous["group_index"],
+                group_index,
+                entry,
+                groups,
+                enforce_lines=enforce_lines,
+            )
+            reached.append(
+                {
+                    "group_index": group_index,
+                    "version": entry["version"],
+                    "steps": [*previous["steps"], _step_payload(entry, minimal, newest, skipped)],
+                    "state": after,
+                }
+            )
+            break
+    steps = reached[-1]["steps"] if reached else []
+    current = Version(reached[-1]["version"]) if reached else installed_v
+    state = reached[-1]["state"] if reached else apps_state
     path: JSON = {**base, "steps": steps}
-    waiting = [entry for entry in newer if _eligible(entry, current, enforce_lines=enforce_lines)]
-    if waiting:
-        first = max(waiting, key=lambda entry: Version(entry["version"]))
-        resolution, _ = solve(first["version"], state, "minimal")
+    lineage_top = groups[-1][0] if groups else None
+    if lineage_top is not None and current < Version(lineage_top["version"]):
+        resolution, _ = solve(lineage_top["version"], state, "minimal")
         path["blocked"] = "apps_incompatible"
         path["blocking"] = {
-            "version": first["version"],
+            "version": lineage_top["version"],
             "problems": [problem.as_dict() for problem in resolution.problems[:MAX_BLOCKING_PROBLEMS]],
         }
     elif base["latest"] is not None and current < Version(base["latest"]):
@@ -245,27 +351,5 @@ def core_path_with_apps(
     else:
         path["blocked"] = None
     if with_targets:
-        path["targets"] = _targets_with_apps(installed, newer, apps_state, solve, enforce_lines=enforce_lines)
+        path["targets"] = [{"version": item["version"], "steps": item["steps"]} for item in reached]
     return path
-
-
-def _targets_with_apps(
-    installed: str, newer: Sequence[JSON], apps_state: Any, solve: Solve, *, enforce_lines: bool
-) -> list[JSON]:
-    """One target per release line, its newest version reached with a compatible app set at every step."""
-    lines: dict[tuple[int, int], Version] = {}
-    for entry in newer:
-        if not entry.get("compatible"):
-            continue
-        version = Version(entry["version"])
-        line = (version.major, version.minor)
-        if line not in lines or version > lines[line]:
-            lines[line] = version
-    targets: list[JSON] = []
-    for line in sorted(lines):
-        steps, current, _ = _walk_with_apps(
-            Version(installed), newer, apps_state, solve, enforce_lines=enforce_lines, ceiling=lines[line]
-        )
-        if steps and (current.major, current.minor) == line and current not in [Version(t["version"]) for t in targets]:
-            targets.append({"version": str(steps[-1]["version"]), "steps": steps})
-    return targets
