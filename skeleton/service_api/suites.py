@@ -1,4 +1,4 @@
-"""SuiteService: the suites installed as one unit and the suite of an app (#1149)."""
+"""SuiteService: the suites installed as one unit, the suite of an app (#1149) and its configuration (#1141)."""
 
 from __future__ import annotations
 
@@ -8,9 +8,17 @@ from typing import Any
 from django.contrib.auth.base_user import AbstractBaseUser
 from django.utils.translation import gettext
 
-from .applications import ApplicationState, _enabled, _manifest_for, _require_administrator, _state_of
+from .applications import (
+    ApplicationState,
+    ConfigurationValue,
+    _enabled,
+    _manifest_for,
+    _require_administrator,
+    _state_of,
+    calling_app_label,
+)
 from .base import ServiceAPI, service_method
-from .errors import InvalidInput, NotFound
+from .errors import Forbidden, InvalidInput, NotFound, Unavailable
 from .identity import _user
 
 
@@ -72,6 +80,35 @@ def _suite_info(suite: Any) -> SuiteInfo:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class SuiteSettings:
+    """The organization's configuration of an installed suite, every declared field with a value (#1141).
+
+    ``revision`` is the ``expected_revision`` of ``SuiteAdministrationService.configure_settings``
+    (0 before the first write); ``locked_fields`` names the fields the platform locked.
+    """
+
+    suite_id: str
+    values: tuple[ConfigurationValue, ...]
+    revision: int = 0
+    locked_fields: tuple[str, ...] = ()
+
+    def get(self, name: str) -> str | int | bool:
+        for item in self.values:
+            if item.name == name:
+                return item.value
+        raise KeyError(name)
+
+
+def _settings(state: dict[str, Any]) -> SuiteSettings:
+    return SuiteSettings(
+        suite_id=state["suite_id"],
+        values=tuple(ConfigurationValue(name, value) for name, value in state["values"].items()),
+        revision=state["revision"],
+        locked_fields=tuple(state["locked"]),
+    )
+
+
 def _member(actor: Any) -> None:
     from skeleton.access.policies import active_membership
 
@@ -126,6 +163,33 @@ class SuiteService(ServiceAPI):
         manifest = _manifest_for(app_id)
         suite = suite_of(manifest.app_label) if manifest is not None else None
         return _suite_info(suite) if suite is not None else None
+
+    @service_method(read_only=True, since="0.20.0")
+    def configuration(self, *, actor: AbstractBaseUser, suite_id: str) -> SuiteSettings:
+        """The organization's configuration of the calling app's suite (#1141).
+
+        Autorização: vínculo ativo do ator e só um membro da própria suíte: o módulo que chama
+        precisa pertencer a uma app membro de ``suite_id``, ativa na organização.
+        Erros: InvalidInput para identificador vazio; NotFound para suíte não instalada;
+        Forbidden se a app chamadora não for membro da suíte; Unavailable se ela estiver desativada.
+        Efeitos: nenhum.
+        """
+        from skeleton.system.app_registry import get_suite, suite_member_labels
+        from skeleton.system.suites import suite_settings
+
+        _member(actor)
+        if not isinstance(suite_id, str) or not suite_id:
+            raise InvalidInput({"suite_id": [gettext("Informe o suite_id.")]})
+        try:
+            suite = get_suite(suite_id)
+        except KeyError:
+            raise NotFound() from None
+        caller = calling_app_label()
+        if caller is None or caller not in suite_member_labels(suite).values():
+            raise Forbidden(gettext("Só as apps da suíte leem a configuração dela."))
+        if not _enabled(caller):
+            raise Unavailable()
+        return _settings(suite_settings(suite_id))
 
 
 @dataclass(frozen=True, slots=True)
@@ -241,3 +305,57 @@ class SuiteAdministrationService(ServiceAPI):
                 raise Conflict("setting_locked") from None
             raise
         return self.suite(actor=actor, suite_id=suite_id)
+
+    @service_method(read_only=True, since="0.20.0")
+    def settings(self, *, actor: AbstractBaseUser, suite_id: str) -> SuiteSettings:
+        """The suite's configuration in the organization, with its revision and locked fields (#1141).
+
+        Autorização: capacidade ``apps.manage``.
+        Erros: NotFound para suíte não instalada ou oculta e para quem não tem ``apps.manage``.
+        Efeitos: nenhum.
+        """
+        from skeleton.system.suites import suite_settings
+
+        self.suite(actor=actor, suite_id=suite_id)
+        return _settings(suite_settings(suite_id))
+
+    @service_method(read_only=False, since="0.20.0")
+    def configure_settings(
+        self,
+        *,
+        actor: AbstractBaseUser,
+        suite_id: str,
+        configuration: tuple[tuple[str, str | int | bool], ...],
+        expected_revision: int,
+    ) -> SuiteSettings:
+        """Write the suite's configuration in the organization, with CAS on ``revision`` (#1141).
+
+        Os valores são mesclados sobre os gravados e validados pelos campos declarados da suíte.
+        Autorização: capacidade ``apps.manage``.
+        Erros: NotFound para suíte não instalada ou oculta; InvalidInput para campo desconhecido
+        ou valor inválido; Conflict("stale_revision"); Conflict("setting_locked") para campo
+        travado pela plataforma ou gerido por ela.
+        Efeitos: grava ``SuiteConfiguration`` (auditada, configuração redigida) na transação do
+        chamador.
+        """
+        from django.core.exceptions import ValidationError
+
+        from skeleton.system.suites import configure_suite_settings
+
+        from .errors import Conflict
+        from .organizations import is_setting_locked
+
+        self.suite(actor=actor, suite_id=suite_id)
+        if not isinstance(configuration, tuple) or not all(
+            isinstance(item, tuple) and len(item) == 2 and isinstance(item[0], str) for item in configuration
+        ):
+            raise InvalidInput({"configuration": [gettext("Use pares (campo, valor).")]})
+        try:
+            configure_suite_settings(
+                suite_id, user=actor, configuration=dict(configuration), revision=expected_revision
+            )
+        except ValidationError as exc:
+            if is_setting_locked(exc):
+                raise Conflict("setting_locked") from None
+            raise
+        return self.settings(actor=actor, suite_id=suite_id)

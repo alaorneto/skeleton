@@ -588,12 +588,31 @@ class SuiteManifest:
                 for field in configuration
             ),
             documentation_root=record.get("documentation_root", ""),
-            icon=record.get("icon") or None,
+            icon=_suite_icon(record.get("icon")),
             origin=record.get("origin", "installed"),
         )
 
 
 _suites = {}
+
+
+def _suite_icon(markup):
+    """The suite icon of the inventory rebuilt again by the core (#1141), safe to draw, or None.
+
+    The agent stores only rebuilt geometry; the core never trusts that text as HTML: it is parsed
+    and rebuilt by the same stroke-icon rules, and anything else is dropped (no icon).
+    """
+    from django.utils.safestring import mark_safe
+
+    from skeleton.common.stroke_icons import StrokeIconError, stroke_icon_markup
+
+    if not isinstance(markup, str) or not markup:
+        return None
+    document = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">{markup}</svg>'
+    try:
+        return mark_safe(stroke_icon_markup(document.encode("utf-8")))  # noqa: S308 - rebuilt geometry.
+    except StrokeIconError:
+        return None
 
 
 def register_suite(suite):

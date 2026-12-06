@@ -26,7 +26,7 @@ Links não concedem acesso: cada tela revalida a autorização no servidor.
       <li><a class="sidebar-link" href="{{ settings_hub_url }}"{% if request.resolver_match.view_name == "web:organization-admin" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="overview"|concept_icon %}{% translate "Visão geral" %}</a></li>
     </ul>
     {% for group in settings_navigation %}
-    <p class="sidebar-heading" id="sidebar-settings-{{ group.id }}">{{ group.label }}</p>
+    <p class="sidebar-heading{% if group.icon_svg %} flex items-center gap-2{% endif %}" id="sidebar-settings-{{ group.id }}">{% if group.icon_svg %}{% include "skeleton/web/components/icon.html" with name="apps"|concept_icon app_icon_markup=group.icon_svg class="size-4" %}{% endif %}{{ group.label }}</p>
     <ul class="sidebar-list" aria-labelledby="sidebar-settings-{{ group.id }}">
       {% for item in group.items %}<li><a class="sidebar-link" href="{{ item.url }}"{% if item.current %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name=item.icon|concept_icon app_icon_markup=item.icon_svg %}{{ item.label }}</a></li>{% endfor %}
     </ul>
@@ -37,9 +37,12 @@ Links não concedem acesso: cada tela revalida a autorização no servidor.
     </ul>
     <p class="sidebar-heading" id="sidebar-apps">{% translate "Aplicativos" %}</p>
     {% if application_navigation %}
-    <ul class="sidebar-list" aria-labelledby="sidebar-apps">
-      {% for entry in application_navigation %}<li><a class="sidebar-link" href="{{ entry.url }}"{% if entry.current %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name=entry.concept|concept_icon app_icon_markup=entry.icon_svg %}{{ entry.label }}</a></li>{% endfor %}
-    </ul>
+    {% for group in application_groups %}{% if group.suite %}
+    <p class="mt-3 flex items-center gap-2 px-3 text-xs font-medium text-body-subtle" id="sidebar-suite-{{ forloop.counter }}">{% include "skeleton/web/components/icon.html" with name="apps"|concept_icon app_icon_markup=group.suite.icon_svg class="size-4" %}{{ group.suite.name }}</p>
+    <ul class="sidebar-list" aria-labelledby="sidebar-suite-{{ forloop.counter }}">{% else %}
+    <ul class="sidebar-list" aria-labelledby="sidebar-apps">{% endif %}
+      {% for entry in group.entries %}<li><a class="sidebar-link" href="{{ entry.url }}"{% if entry.current %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name=entry.concept|concept_icon app_icon_markup=entry.icon_svg %}{{ entry.label }}</a></li>{% endfor %}
+    </ul>{% endfor %}
     {% else %}
     <p class="px-3 text-sm/6 text-body-subtle">{% if organization_without_apps and can_manage_applications %}{% translate "Nenhum aplicativo em uso." %} <a href="{{ dashboard_url }}#apps-getting-started">{% translate "Comece por aqui" %}</a>{% elif organization_without_apps %}{% translate "Peça a quem administra a organização para liberar os aplicativos." %}{% else %}{% translate "Nenhum aplicativo disponível." %}{% endif %}</p>
     {% endif %}

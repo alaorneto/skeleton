@@ -474,3 +474,184 @@ def configure_suite(suite_id, *, user, enabled, revision):
             forget_application_states(everywhere=True)
             reconcile_profiles()
         return targets
+
+
+# --- The suite's own configuration in the organization (#1141) ----------------------------------
+
+
+def _resolved(suite, stored):
+    """Every declared field with a value: the stored one when it still fits, else the default.
+
+    Reading never fails on a configuration stored by an older version of the suite; writing
+    validates the whole configuration again.
+    """
+    stored = stored if isinstance(stored, dict) else {}
+    values = {}
+    for field in suite.configuration_fields:
+        value = stored.get(field.name, field.default)
+        if type(value) is not field.value_type or (isinstance(value, str) and len(value) > field.max_length):
+            value = field.default
+        values[field.name] = value
+    return values
+
+
+def suite_settings(suite_id: str) -> dict:
+    """``{suite_id, values, revision, locked}`` of the suite in the current organization.
+
+    ``revision`` is the row's (0 before the first write); ``locked`` names the fields the
+    platform locked (``suite.<suite_id>.<field>``). Raises ``KeyError`` for a suite not installed.
+    """
+    from skeleton.tenancy.setting_locks import locked_fields
+
+    from .models import SuiteConfiguration
+
+    suite = get_suite(suite_id)
+    record = SuiteConfiguration.objects.filter(suite_id=suite_id).first()
+    return {
+        "suite_id": suite_id,
+        "values": _resolved(suite, record.configuration if record else {}),
+        "revision": record.revision if record else 0,
+        "locked": locked_fields(f"suite.{suite_id}"),
+    }
+
+
+def _write_settings(suite, record, values):
+    from .models import SuiteConfiguration
+
+    if record is None:
+        record = SuiteConfiguration(
+            organization_id=current_context().organization_id, suite_id=suite.suite_id, configuration=values
+        )
+        record.save()
+    elif record.configuration != values:
+        record.configuration = values
+        record.save(update_fields={"configuration"})
+    return record
+
+
+@transaction.atomic
+def configure_suite_settings(suite_id: str, *, user, configuration, revision):
+    """The app manager writes the suite's configuration in the current organization (#1141).
+
+    ``configuration`` is merged over the stored values and validated as a whole by the suite's
+    declared fields. Fields ``managed_by: "platform"`` keep their stored value (a different one
+    is refused with ``setting_locked``), as do the fields the platform locked. CAS on the row's
+    revision (0 before it exists). Raises ``KeyError`` for a suite not installed.
+    """
+    from skeleton.access.capabilities import APPS_MANAGE, require_capability
+    from skeleton.access.services import organization_lock
+    from skeleton.tenancy.setting_locks import locked_refusal, require_unlocked
+
+    from .models import SuiteConfiguration
+
+    require_capability(user, APPS_MANAGE)
+    suite = get_suite(suite_id)
+    if not isinstance(configuration, dict):
+        raise ValidationError({"configuration": gettext("Use um objeto com os campos declarados.")})
+    with organization_lock(user, capability=APPS_MANAGE):
+        record = SuiteConfiguration.objects.select_for_update().filter(suite_id=suite_id).first()
+        if type(revision) is not int or revision != (record.revision if record else 0):
+            raise ConcurrentUpdate("Suite configuration changed.")
+        stored = _resolved(suite, record.configuration if record else {})
+        for field in suite.configuration_fields:
+            if field.managed_by == "platform" and field.name in configuration:
+                if configuration[field.name] != stored[field.name]:
+                    raise locked_refusal("configuration")
+        values = validate_configuration(suite, {**stored, **configuration})
+        require_unlocked(
+            {f"suite.{suite_id}.{name}": value for name, value in values.items()},
+            field_of={f"suite.{suite_id}.{name}": "configuration" for name in values},
+        )
+        return _write_settings(suite, record, values)
+
+
+def merge_suite_settings_by_infrastructure(suite_id: str, values: dict):
+    """Merge ``values`` into the suite's configuration in the current organization, without an actor.
+
+    The path of the platform's locks (``suite.<suite_id>.<field>``): validated as a whole by
+    the suite's declared fields, under the organization lock.
+    """
+    from skeleton.access.services import organization_lock
+
+    from .models import SuiteConfiguration
+
+    suite = get_suite(suite_id)
+    with organization_lock():
+        record = SuiteConfiguration.objects.select_for_update().filter(suite_id=suite_id).first()
+        stored = _resolved(suite, record.configuration if record else {})
+        return _write_settings(suite, record, validate_configuration(suite, {**stored, **values}))
+
+
+def suite_settings_provider():
+    """Lockable settings of the installed suites: ``suite.<suite_id>.<field>`` (#1141)."""
+    from skeleton.tenancy.setting_locks import LockableSetting
+
+    from .app_registry import all_suites
+    from .setting_locks import _field_normalize, _kind
+
+    def read(suite_id, name):
+        return lambda: suite_settings(suite_id)["values"].get(name)
+
+    def apply(suite_id, name):
+        return lambda value: merge_suite_settings_by_infrastructure(suite_id, {name: value})
+
+    for suite in all_suites():
+        group = gettext("Suíte %(name)s") % {"name": suite.name}
+        for field in suite.configuration_fields:
+            yield LockableSetting(
+                f"suite.{suite.suite_id}.{field.name}",
+                field.label or field.name,
+                group,
+                _kind(field),
+                _field_normalize(suite, field),
+                read(suite.suite_id, field.name),
+                apply(suite.suite_id, field.name),
+            )
+
+
+def register_suite_setting_provider() -> None:
+    from skeleton.tenancy.setting_locks import register_setting_provider
+
+    register_setting_provider("suite", suite_settings_provider)
+
+
+# --- Navigation grouped by suite (#1141): presentation only ---------------------------------------
+
+
+def group_by_suite(entries, *, key="app_label"):
+    """Split navigation entries into suite groups and standalone entries, without any query.
+
+    Returns ``[{"suite": {suite_id, name, icon_svg} | None, "entries": [...]}]``: one group per
+    installed suite that has entries, its members in the manifest's order (entries of one member
+    keep their order), then one group with the standalone entries. Without suites: a single group
+    with every entry, in its order. Links are never added: only the entries given are placed.
+    """
+    from .app_registry import all_suites
+
+    standalone = []
+    by_suite: dict[str, list] = {}
+    for entry in entries:
+        if entry.get("suite_id"):  # The suite's own page (settings area): first in its group.
+            by_suite.setdefault(entry["suite_id"], []).append(entry)
+            continue
+        suite = suite_of(entry.get(key, ""))
+        if suite is None:
+            standalone.append(entry)
+        else:
+            by_suite.setdefault(suite.suite_id, []).append(entry)
+    groups = []
+    for suite in all_suites():
+        found = by_suite.get(suite.suite_id)
+        if not found:
+            continue
+        order = {label: index for index, label in enumerate(suite_member_labels(suite).values())}
+        found.sort(key=lambda entry: -1 if entry.get("suite_id") else order.get(entry.get(key, ""), len(order)))
+        groups.append(
+            {
+                "suite": {"suite_id": suite.suite_id, "name": suite.name, "icon_svg": suite.icon or ""},
+                "entries": found,
+            }
+        )
+    if standalone or not groups:
+        groups.append({"suite": None, "entries": standalone})
+    return groups

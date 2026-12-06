@@ -86,6 +86,25 @@ class AppInstallation(OrganizationRecord):
         self.configuration = validate_configuration(manifest, self.configuration)
 
 
+class SuiteConfiguration(OrganizationRecord):
+    """The configuration of an installed suite in one organization (#1141).
+
+    Separate from each member's ``AppInstallation``: fields declared in ``configuration`` of the
+    suite manifest, read by the members through ``SuiteService.configuration``. Without a row the
+    declared defaults apply. Written only by ``skeleton.system.suites.configure_suite_settings``
+    (``apps.manage``, CAS) and by the platform's locks ``suite.<suite_id>.<field>``.
+    """
+
+    suite_id = models.CharField(max_length=100)
+    configuration = models.JSONField(default=dict, blank=True)
+    immutable_fields = ("suite_id",)
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(fields=("organization", "suite_id"), name="sk_system_suiteconfiguration_unique"),
+        ]
+
+
 class ComponentInstallation(SystemRecord):
     """Global deployment state; unrelated to an organization's activation."""
 

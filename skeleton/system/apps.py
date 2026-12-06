@@ -36,6 +36,9 @@ class SystemConfig(AppConfig):
         from .setting_locks import register_app_setting_provider
 
         register_app_setting_provider()  # apps.<label>.* settings the platform may lock (#701).
+        from .suites import register_suite_setting_provider
+
+        register_suite_setting_provider()  # suite.<suite_id>.<field> (#1141).
         from .dashboard_widgets import DASHBOARD_SLOT
         from .slots import declare_slot
 

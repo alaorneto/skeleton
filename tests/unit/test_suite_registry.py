@@ -147,3 +147,40 @@ def test_checks_accept_a_coherent_suite_and_name_each_divergence(registry, subte
             problems = suite_checks()
             assert _codes(problems) == expected
             assert not any("/" in problem.msg.replace("docs/updates.md", "") for problem in problems)
+
+
+def test_the_suite_icon_is_rebuilt_by_the_core_and_anything_else_dropped(registry, subtests):
+    """#1141: the inventory text is never drawn as HTML as it is."""
+    cases = {
+        "geometry": ('<path d="M4 4h16"/>', '<path d="M4 4h16"/>'),
+        "script": ("<script>alert(1)</script>", None),
+        "attribute": ('<path d="M4 4h16" onload="x()"/>', None),
+        "broken": ("<path", None),
+        "empty": ("", None),
+    }
+    for name, (icon, expected) in cases.items():
+        with subtests.test(name):
+            suite = SuiteManifest.from_inventory(SUITE, {**RECORD, "icon": icon})
+            assert suite.icon == expected
+
+
+def test_navigation_groups_members_under_their_suite_in_manifest_order(registry):
+    """#1141: presentation only; the entries given are the only ones placed."""
+    from skeleton.system.suites import group_by_suite
+
+    load_suites(Inventory({SUITE: RECORD}))
+    for label in ("acme_a", "acme_b", "acme_c"):
+        registry._manifests[label] = app(label)
+    registry._manifests["loose"] = app("loose", suite=None)
+    entries = [
+        {"app_label": "loose", "label": "Loose"},
+        {"app_label": "acme_a", "label": "A1"},
+        {"app_label": "acme_a", "label": "A2"},
+        {"app_label": "acme_b", "label": "B"},
+    ]
+    [suite, standalone] = group_by_suite(entries)
+    assert suite["suite"]["suite_id"] == SUITE and suite["suite"]["name"] == "Acme"
+    assert [entry["label"] for entry in suite["entries"]] == ["B", "A1", "A2"]  # b before a, as in the manifest.
+    assert standalone == {"suite": None, "entries": [{"app_label": "loose", "label": "Loose"}]}
+    assert group_by_suite([entries[0]]) == [{"suite": None, "entries": [entries[0]]}]
+    assert group_by_suite([]) == [{"suite": None, "entries": []}]

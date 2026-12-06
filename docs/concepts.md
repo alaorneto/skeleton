@@ -268,6 +268,8 @@ A suíte instalada, no entanto, **decide pelos membros** (#1150):
 - **Disponibilidade da suíte:** a plataforma disponibiliza a suíte inteira, para todas as organizações ou para as selecionadas, e concede ou revoga cada organização em todos os membros de uma vez (`/platform/suites/<suite_id>/availability/` ou `set_app_availability --suite`). A disponibilidade de um membro não se edita sozinha: a tela do membro diz "Definida pela suíte". Ao instalar a suíte, os membros já instalados ficam com a disponibilidade mais restritiva entre eles.
 - **Ativação na organização:** quem tem `apps.manage` ativa a suíte, e todos os membros obrigatórios ficam ativos numa transação; desativar a suíte desativa todos os membros, com dados e configuração preservados. Um membro opcional é ligado e desligado sozinho, mas só com a suíte ativa. Ligar ou desligar um membro obrigatório sozinho é recusado.
 - **Limites e configuração de cada membro** continuam por app; a trava `apps.<app_label>.enabled` de um membro vale também quando a suíte é ligada ou desligada ([configurações geridas](managed-settings.md)).
+- **Configuração da suíte** (#1141): os campos de `configuration` do manifesto da suíte são uma configuração comum, por organização, que quem tem `apps.manage` edita em "Configurações da suíte" e que as apps membros leem por `SuiteService.configuration` ([API de serviços](service-api.md#suiteservice)). Ela não substitui a configuração de cada membro.
+- **Navegação:** no menu, no painel de apps e na área de configurações, os membros aparecem agrupados sob o nome e o ícone da suíte, na ordem do manifesto; as apps avulsas vêm depois.
 
 | Conceito | O que agrupa | Quem decide |
 |---|---|---|

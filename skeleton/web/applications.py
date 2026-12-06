@@ -67,7 +67,12 @@ def application_list(request, organization_id):
 
 
 def _template_suite(suite):
+    from skeleton.system.app_registry import get_suite
+
+    manifest = get_suite(suite.suite_id)
     return {
+        "icon_svg": manifest.icon or "",
+        "configurable": bool(manifest.configuration_fields),
         **{key: value for key, value in asdict(suite).items() if key != "members"},
         "members": [
             {**_template_state(member), "optional": member.app_label in suite.optional} for member in suite.members
@@ -388,6 +393,109 @@ def application_configuration(request, organization_id, app_label):
                 {"label": gettext("Configuração")},
             ],
             "configuration_dependencies": manifest.dependencies,
+        },
+        status=status,
+    )
+
+
+@tenant_page(capability=_apps_capability)
+@require_http_methods(["GET", "POST"])
+def suite_configuration(request, organization_id, suite_id):
+    """The suite's own configuration in the organization (#1141), with CAS and the platform's locks."""
+    from django.urls import reverse
+
+    from skeleton.system.app_registry import get_suite
+
+    service = SuiteAdministrationService()
+    suite = service.suite(actor=request.user, suite_id=suite_id)  # NotFound: 404.
+    declared = get_suite(suite_id).configuration_fields
+    if not declared:
+        raise Http404
+    current = service.settings(actor=request.user, suite_id=suite_id)
+    fields = {"revision": forms.IntegerField(min_value=0, widget=forms.HiddenInput)}
+    for field in declared:
+        options = {"label": field.label or field.name.replace("_", " ").capitalize(), "help_text": field.help_text}
+        if field.value_type is str:
+            fields[field.name] = forms.CharField(max_length=field.max_length, required=False, **options)
+        elif field.value_type is bool:
+            fields[field.name] = forms.BooleanField(required=False, **options)
+        else:
+            fields[field.name] = forms.IntegerField(**options)
+    form_type = type("SuiteConfigurationForm", (forms.Form,), fields)
+    data = request.POST.copy() if request.method == "POST" else None
+    from .organization_settings_views import lock_fields
+
+    platform = tuple(field.name for field in declared if field.managed_by == "platform")
+    form = lock_fields(
+        form_type(data, initial={"revision": current.revision, **{item.name: item.value for item in current.values}}),
+        tuple({*current.locked_fields, *platform}),
+        data,
+    )
+    status = 200
+    if request.method == "POST":
+        if set(request.POST) - (set(form.fields) | {"csrfmiddlewaretoken"}):
+            form.add_error(None, gettext("Campo não permitido."))
+            status = 400
+        elif form.is_valid():
+            values = dict(form.cleaned_data)
+            revision = values.pop("revision")
+            try:
+                service.configure_settings(
+                    actor=request.user,
+                    suite_id=suite_id,
+                    configuration=tuple(values.items()),
+                    expected_revision=revision,
+                )
+            except service_errors.Conflict as exc:
+                if exc.code == "setting_locked":
+                    form.add_error(None, gettext("Definido pela plataforma."))
+                elif exc.code == "stale_revision":
+                    form.add_error(None, gettext("A configuração mudou. Atualize a página."))
+                else:
+                    raise
+                status = 409
+            except service_errors.InvalidInput as exc:
+                for messages_ in exc.errors.values():
+                    for message in messages_:
+                        form.add_error(None, message)
+                if not exc.errors:
+                    form.add_error(None, gettext("Verifique os campos."))
+                status = 400
+            else:
+                messages.success(request, gettext("Configuração da suíte %(label)s salva.") % {"label": suite.name})
+                return redirect("application-suite-configuration", organization_id=organization_id, suite_id=suite_id)
+        else:
+            status = 400
+    section = {
+        "id": "suite-configuration",
+        "label": gettext("Configuração comum às apps da suíte"),
+        "columns": 1,
+        "tab_id": None,
+        "fields": [
+            {
+                "bound": form[field.name],
+                "label": form[field.name].label,
+                "help_text": form[field.name].help_text,
+                "read_only": False,
+                "col_span": 12,
+            }
+            for field in declared
+        ],
+    }
+    return render(
+        request,
+        "skeleton/web/form.html",
+        {
+            "title": gettext("%(label)s — Configurações da suíte") % {"label": suite.name},
+            "form": form,
+            "sections": [section],
+            "organization_id": organization_id,
+            "parameter_panel": True,
+            "breadcrumbs": [
+                {"label": "Apps", "url": reverse("application-list", kwargs={"organization_id": organization_id})},
+                {"label": suite.name},
+                {"label": gettext("Configurações da suíte")},
+            ],
         },
         status=status,
     )

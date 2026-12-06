@@ -9,6 +9,7 @@ from skeleton.web.applications import (
     application_admin_screen,
     application_configuration,
     application_list,
+    suite_configuration,
     suite_member_switch,
     suite_switch,
 )
@@ -23,6 +24,11 @@ urlpatterns = [
     ),
     path(f"{ORG}apps/<str:app_label>/activate/", application_activate, name="application-activate"),
     path(f"{ORG}apps/suites/<str:suite_id>/switch/", suite_switch, name="application-suite-switch"),
+    path(
+        f"{ORG}apps/suites/<str:suite_id>/configuration/",
+        suite_configuration,
+        name="application-suite-configuration",
+    ),
     path(
         f"{ORG}apps/suites/<str:suite_id>/members/<str:app_label>/switch/",
         suite_member_switch,

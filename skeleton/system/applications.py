@@ -765,8 +765,12 @@ def application_navigation(request):
     states = application_states()
     # The first steps of an empty organization (#1077): no app (a library follows an app) in use.
     without_apps = not any(state.get("effective") for label, state in states.items() if not is_library(label))
+    from .suites import group_by_suite
+
     return {
         "application_navigation": entries,
+        # The same entries under their suite (#1141): name and icon, members in manifest order.
+        "application_groups": group_by_suite(entries),
         "organization_without_apps": without_apps,
         # Only who already administers the platform gets the link to the apps it offers (#1077).
         "can_offer_applications": without_apps and is_admin and _platform_admin(request.user),
