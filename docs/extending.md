@@ -1028,6 +1028,33 @@ def test_items_follow_the_workspace(isolated_db):
 - Eventos de domínio, notificações, anexos, comentários, selo, `AccessService.can`/`require`, histórico de auditoria e origem de lançamento no livro contábil suportam filhos derivando a autorização da âncora.
 - Permanecem fechados para tabelas derivadas: gateway genérico de registros, API REST genérica e OpenAPI, seletor de referências, `RecordOperations`, concessão direta de `TablePermission`/`RecordGrant`, CSV, interface declarativa e sujeito de fluxo. A app apresenta e edita os filhos em suas próprias páginas.
 
+## Documentos para impressão
+
+Uma tabela emite documentos em PDF a partir dos seus registros ao declarar `DocumentPolicy` no `TableSpec` ([emissão de documentos](documents.md#emissão)). A política diz quais marcadores o corpo pode usar e como preenchê-los a partir do registro; o template (timbre, página e corpo-padrão) é escolhido na emissão entre os da organização.
+
+```python
+# examples/notes/apps.py, em ready()
+from skeleton.system.registry import DocumentPolicy, TableSpec, register
+
+
+def _note_values(note):
+    return {"codigo": note.code, "anotacao": note.title}
+
+
+register(
+    TableSpec(
+        model=Note,
+        # ...
+        documents=DocumentPolicy(fields=("codigo", "anotacao"), values=_note_values),
+    )
+)
+```
+
+- `values` roda no job de emissão e na tela, com o registro já autorizado; devolva só campos declarados em `fields` e nada que a pessoa não possa ler.
+- `issue_action` (padrão `update`) é a ação exigida no registro para emitir; ver e baixar exigem `read`.
+- `templates` restringe os códigos de template oferecidos; sem ele, valem todos os templates ativos da organização.
+- Uma app que precisa funcionar em núcleos anteriores ao 0.22.0 importa `DocumentPolicy` dentro de `try`/`except ImportError`, como `examples/notes`.
+
 ## Visibilidade da app no menu
 
 Uma entrada de menu da app (`runtime.navigation`) aparece para quem tem a permissão de tabela da entrada. Quando essa permissão não basta para dizer se a pessoa tem algo a usar na app (por exemplo, todos leem a tabela, mas só veem os registros concedidos a eles), a app registra um predicado em `ready()` (desde 0.16.0, [#1078](https://github.com/alaorneto/skeleton/issues/1078)):

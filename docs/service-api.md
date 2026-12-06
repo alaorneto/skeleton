@@ -213,7 +213,7 @@ Uma app só pode importar do núcleo os nomes listados abaixo. A coluna "Uso" re
 | `skeleton.records.sealing` | `seal_record`, `seal_payload` e `verify_seal`: selar e verificar os modelos da própria app em processo ([modelo de dados](data-model.md#registros-selados-526)) |
 | `skeleton.common.migration_operations` | `InstallRecordInfrastructure`, `InstallSearchIndex` e `UpgradeRecordGuards`, só em migrations |
 | `skeleton.system.app_registry` | `AppManifest`, `register_app` em `ready()` |
-| `skeleton.system.registry` | `TableSpec`, `register` em `ready()`, e as políticas `AttachmentPolicy`, `CommentPolicy`, `GlobalSearchPolicy` e `SealPolicy` |
+| `skeleton.system.registry` | `TableSpec`, `register` em `ready()`, e as políticas `AttachmentPolicy`, `CommentPolicy`, `DocumentPolicy`, `GlobalSearchPolicy` e `SealPolicy` |
 | `skeleton.system.record_operations` | `RecordOperations`, `register_record_operations` |
 | `skeleton.system.administration` | `register_admin_requirement` em `ready()`: a condição que uma tela `custom` de organização exige em `require`; com motivo, a tela abre só para leitura e recusa gravações ([telas de configuração](application-admin-ui-plan.md#condição-da-tela-require)) |
 | `skeleton.system.dashboard_widgets` | `DashboardWidget`, `register_dashboard_widget` ([quadros do painel da organização](extending.md#quadros-do-painel-da-organização)) |

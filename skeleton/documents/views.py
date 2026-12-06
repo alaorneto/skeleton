@@ -555,3 +555,71 @@ def preview_download(request, organization_id, preview_id):
     return DetachedFileResponse(
         storage_key=preview.file_key, filename=f"previa-{preview.template.code}.pdf", content_type="application/pdf"
     )
+
+
+# Issued documents (#1186): authorization derives from the target on every request.
+
+DOCUMENT_FAILURES = {
+    **FAILURES,
+    "forbidden": gettext_lazy("Você não tem mais acesso ao registro deste documento."),
+    "quota_exceeded": gettext_lazy("O espaço de armazenamento da organização acabou."),
+    "storage": gettext_lazy("Não foi possível guardar o PDF."),
+    "internal": gettext_lazy("Ocorreu um erro ao gerar o PDF."),
+}
+
+
+def document_failure(code: str) -> str:
+    return str(DOCUMENT_FAILURES.get(code) or gettext("Não foi possível gerar o PDF (%(code)s).") % {"code": code})
+
+
+def _document(request, document_id):
+    from .services import readable_document
+
+    return readable_document(document_id, user=request.user)
+
+
+@tenant_page()
+@require_safe
+def document_page(request, organization_id, document_id):
+    document = _document(request, document_id)
+    return render(
+        request,
+        "skeleton/documents/document.html",
+        {
+            "organization_id": organization_id,
+            "document": document,
+            "failure": document_failure(document.error_code) if document.state == document.State.FAILED else "",
+            "breadcrumbs": [{"label": gettext("Documentos"), "url": ""}, {"label": document.title, "url": ""}],
+        },
+    )
+
+
+@tenant_page()
+@require_safe
+def document_status(request, organization_id, document_id):
+    from skeleton.web.fragments import operation_status_response
+
+    document = _document(request, document_id)
+    page = reverse("documents:document", kwargs={"organization_id": organization_id, "document_id": document.pk})
+    if document.state == document.State.AVAILABLE:
+        return operation_status_response("done", gettext("Documento pronto."), page)
+    if document.state == document.State.FAILED:
+        return operation_status_response("failed", document_failure(document.error_code), page)
+    if document.state == document.State.RENDERING:
+        return operation_status_response("running", gettext("Gerando o PDF…"))
+    return operation_status_response("pending", gettext("Na fila para gerar o PDF…"))
+
+
+@tenant_page()
+@require_safe
+def document_download(request, organization_id, document_id):
+    from skeleton.files.responses import DetachedFileResponse
+
+    from .services import download_filename
+
+    document = _document(request, document_id)
+    if document.state != document.State.AVAILABLE or not document.storage_key:
+        raise Http404
+    return DetachedFileResponse(
+        storage_key=document.storage_key, filename=download_filename(document), content_type="application/pdf"
+    )

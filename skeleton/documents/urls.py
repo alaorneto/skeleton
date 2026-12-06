@@ -37,4 +37,8 @@ urlpatterns = [
         views.preview_download,
         name="preview-download",
     ),
+    # Issued documents (#1186): the page, its status for operation_status and the download.
+    path(f"{ORG}documents/<uuid:document_id>/", views.document_page, name="document"),
+    path(f"{ORG}documents/<uuid:document_id>/status/", views.document_status, name="document-status"),
+    path(f"{ORG}documents/<uuid:document_id>/download/", views.document_download, name="download"),
 ]

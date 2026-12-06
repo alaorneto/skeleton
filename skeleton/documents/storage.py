@@ -86,4 +86,14 @@ def referenced_keys() -> set[str]:
     for row in DocumentTemplate.objects.with_deleted().values_list("logo_key", "letterhead_key"):
         keys |= {key for key in row if key}
     keys |= {key for key in DocumentPreview.objects.values_list("file_key", flat=True) if key}
+    from .models import Document
+
+    # Issued PDFs never leave; a document still waiting keeps the images of its snapshot (#1186).
+    keys |= {key for key in Document.objects.with_deleted().values_list("storage_key", flat=True) if key}
+    waiting = Document.objects.filter(state__in=(Document.State.PENDING, Document.State.RENDERING))
+    for snapshot in waiting.values_list("template_snapshot", flat=True):
+        for key_field, _ in IMAGE_FIELDS.values():
+            key = (snapshot or {}).get(key_field)
+            if key:
+                keys.add(key)
     return keys

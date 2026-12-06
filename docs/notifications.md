@@ -18,7 +18,7 @@ Todo tipo de notificação declara sua origem ([#782](https://github.com/alaorne
 | Contexto | O que representa | Exemplos | Quem configura |
 |---|---|---|---|
 | `platform` | Comunicações da própria plataforma com seus administradores, com as organizações (comunicados) ou com membros sobre assuntos da plataforma (cobrança, limites do plano) | `billing.*`, `organization.member_limit_reached` | Apenas a plataforma: a organização não desliga nem altera o texto |
-| `organization` | Eventos internos da organização que não dependem de uma app | `comments.mention`, `flows.*`, `webhooks.endpoint_disabled`, `transfer.ready` | Plataforma e organização |
+| `organization` | Eventos internos da organização que não dependem de uma app | `comments.mention`, `documents.ready`, `flows.*`, `webhooks.endpoint_disabled`, `transfer.ready` | Plataforma e organização |
 | `app` | Avisos de uma app instalada; só existem nas organizações em que a app está ativa | `calendar.*` | Plataforma e organização, salvo quando `org_editable=False` |
 
 Um tipo do núcleo (`owner_app` com prefixo `sk_`) precisa declarar `context`. Um tipo de app que omite `context` assume `app` por padrão e não pode declarar `platform` nem `organization`. Independentemente do contexto, cada pessoa continua definindo nas [preferências](#preferências) como deseja receber cada aviso.

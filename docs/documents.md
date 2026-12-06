@@ -98,3 +98,55 @@ Trocar uma imagem grava um objeto novo e aponta o template para ele. O objeto an
 - Só quem pediu vê e baixa a prévia. O download sai como anexo, com `nosniff`, `sandbox` e `no-store`.
 - O job diário `documents.preview_retention` apaga as prévias com mais de um dia, junto com seus bytes.
 - Uma falha mostra o motivo em texto (por exemplo, o motor de PDF ausente, `renderer_unavailable`).
+
+## Emissão
+
+Um documento é emitido a partir de um registro e guardado como registro `Document`, auditado e selado quando o PDF fica pronto ([#1186](https://github.com/alaorneto/skeleton/issues/1186)). A renderização nunca roda na requisição: a emissão grava o documento como `pending` e o job `documents.render` gera o PDF.
+
+### Política da tabela (`DocumentPolicy`)
+
+Uma tabela só emite documentos se declarar `TableSpec(documents=DocumentPolicy(...))` ([como declarar](extending.md#documentos-para-impressão)). Vale para tabelas expostas e derivadas; a autorização sempre deriva do registro alvo.
+
+| Campo | O que faz |
+|---|---|
+| `fields` | Os marcadores do corpo que a tabela oferece (`{campo}`), além dos fixos. Nomes de minúsculas, números e `_`, sem repetir os fixos nem `pagina`/`paginas` |
+| `values` | `values(registro) -> {campo: valor}`, declarado em código, preenche os campos a partir do registro. Datas saem no formato da pessoa, `None` vazio e booleanos como "Sim"/"Não" |
+| `templates` | Os códigos de template permitidos (`None`: todos os ativos e os modelos da app da tabela) |
+| `issue_action` | A ação exigida no registro para emitir: `read`, `create` ou `update` (padrão) |
+
+### Quem emite e quem lê
+
+| Ação | Exige |
+|---|---|
+| Emitir | `read` e `issue_action` no registro alvo |
+| Ver, acompanhar e baixar | `read` no registro alvo, conferido de novo a cada pedido |
+
+Um registro inexistente, de outra organização, excluído, não legível ou de uma tabela sem política responde 404. A emissão valida o template (ativo e permitido pela política), o título (até 200 caracteres), o número (até 60), o corpo (marcadores conhecidos, até 100.000 caracteres) e os valores (só os campos da política, até 1.000 caracteres cada).
+
+Os marcadores fixos são preenchidos na emissão e gravados com o documento: `{organizacao}`, `{titulo}`, `{numero}` e `{data}` (a data da emissão).
+
+Uma `idempotency_key` repetida pela mesma pessoa devolve o documento já criado; a mesma chave em outro registro é recusada.
+
+### Estados
+
+| Estado | Quando |
+|---|---|
+| `pending` | Gravado pela emissão, junto com o job `documents.render` na mesma transação |
+| `rendering` | O job começou a gerar o PDF |
+| `available` | O PDF está no armazenamento privado; o documento está selado |
+| `failed` | A geração falhou; `error_code` diz o motivo |
+
+O job roda no contexto de quem emitiu e confere de novo o acesso ao registro (`forbidden` se o perdeu). Ele tenta uma vez só, porque a renderização é determinística, e captura toda exceção (`internal`), para que nenhum documento fique `pending` para sempre. Além dos códigos da renderização, a emissão pode falhar com `quota_exceeded` (o espaço da organização acabou) e `storage` (o PDF não pôde ser guardado). Em qualquer falha, os bytes já gravados são apagados.
+
+### Arquivo, cota e selo
+
+- O PDF fica em `org/<organização>/documents/<uuid>`, chave sensível (`storage_key`), e conta na cota de armazenamento da organização ([arquivos](files.md#cota-por-organização)).
+- O documento guarda o tamanho, o SHA-256 e o número de páginas, e um retrato do template (`template_snapshot`): página, timbre, cabeçalho e rodapé no momento da emissão.
+- Ao ficar `available`, o documento é selado: o conteúdo, o retrato, o arquivo e o hash ficam congelados no banco, e o documento selado não pode ser excluído. Para corrigir, emita outro documento.
+- `title`, `body_markdown` e `values` são dados pessoais: saem como `[REDACTED]` na auditoria.
+
+### Página, download e aviso
+
+A página do documento (`/o/<org>/documents/<id>/`) mostra o estado e acompanha a geração com `{% operation_status %}`. O download sai como anexo, com `nosniff`, `sandbox` e `no-store`, e só existe com o documento `available`.
+
+Quando a geração termina, o job `documents.notify` avisa quem emitiu com a notificação `documents.ready` (contexto `organization`), com o estado e o link para a página do documento.

@@ -8,6 +8,11 @@ sensitive and never leave the core.
 
 ``DocumentPreview`` is pipeline state (``OperationalRecord``): a sample PDF of a template the
 administrator asked to see, deleted with its bytes by ``documents.preview_retention``.
+
+``Document`` is a PDF issued from a record (#1186): an ``OrganizationRecord`` whose authorization
+always derives from its target, rendered by the job ``documents.render`` and sealed when its bytes
+are stored. After the seal nothing of it changes and it is never deleted: a wrong document is
+corrected by issuing another one.
 """
 
 from __future__ import annotations
@@ -19,7 +24,7 @@ from django.db import models
 from django.db.models import Q
 from django.utils.translation import gettext_lazy
 
-from skeleton.common.models import OperationalRecord, OrganizationRecord
+from skeleton.common.models import OperationalRecord, OrganizationRecord, SealableMixin
 
 from .rendering import DEFAULT_PAGE_NUMBER_FORMAT, PageSpec
 
@@ -153,3 +158,85 @@ class DocumentPreview(OperationalRecord):
 
     def __str__(self) -> str:
         return f"Preview {self.pk} {self.state}"
+
+
+class Document(SealableMixin, OrganizationRecord):
+    class State(models.TextChoices):
+        PENDING = "pending", gettext_lazy("Na fila")
+        RENDERING = "rendering", gettext_lazy("Gerando")
+        AVAILABLE = "available", gettext_lazy("Pronto")
+        FAILED = "failed", gettext_lazy("Falhou")
+
+    target_table = models.ForeignKey("sk_system.TableDefinition", on_delete=models.PROTECT, related_name="sk_documents")
+    target_sysid = models.UUIDField()
+    template = models.ForeignKey(
+        DocumentTemplate, on_delete=models.PROTECT, related_name="documents", null=True, blank=True
+    )
+    # The code chosen: a template of the organization or the model of an app (``<app_id>.<slug>``).
+    template_code = models.CharField(max_length=120)
+    # The page, the letterhead and the margins as they were at the issue (``DocumentTemplate.snapshot``).
+    template_snapshot = models.JSONField(default=dict)
+    title = models.CharField(max_length=200)
+    number = models.CharField(max_length=60, blank=True, default="")
+    body_markdown = models.TextField()
+    # The text of every placeholder, already formatted, fixed ones included.
+    values = models.JSONField(default=dict)
+    state = models.CharField(max_length=16, choices=State.choices, default=State.PENDING)
+    error_code = models.CharField(max_length=64, blank=True, default="")
+    storage_key = models.CharField(max_length=300, blank=True, default="")
+    size = models.PositiveBigIntegerField(default=0)
+    sha256 = models.CharField(max_length=64, blank=True, default="")
+    page_count = models.PositiveIntegerField(default=0)
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    rendered_at = models.DateTimeField(null=True, blank=True)
+    idempotency_key = models.CharField(max_length=100, blank=True, default="")
+
+    immutable_fields = (
+        "target_table_id",
+        "target_sysid",
+        "template_id",
+        "template_code",
+        "requested_by_id",
+        "idempotency_key",
+    )
+    seal_fields = (
+        "target_table",
+        "target_sysid",
+        "template_code",
+        "template_snapshot",
+        "title",
+        "number",
+        "body_markdown",
+        "values",
+        "state",
+        "storage_key",
+        "size",
+        "sha256",
+        "page_count",
+        "rendered_at",
+    )
+    seal_allows_delete = False
+    # Only a stored PDF is sealed.
+    seal_condition_sql = "NEW.state = 'available' AND NEW.storage_key <> '' AND NEW.sha256 <> ''"
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "requested_by", "idempotency_key"),
+                condition=~Q(idempotency_key=""),
+                name="sk_documents_document_idempotency",
+                violation_error_code="unique",
+            ),
+            models.CheckConstraint(
+                condition=Q(state__in=("pending", "rendering", "available", "failed")),
+                name="sk_documents_document_state",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=("organization", "target_table", "target_sysid", "created_at"), name="sk_documents_target"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"Document {self.pk} {self.state}"

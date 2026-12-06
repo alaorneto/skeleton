@@ -15,6 +15,9 @@ from typing import Any
 
 from django.utils import formats, timezone
 
+RENDER_JOB = "documents.render"
+NOTIFY_JOB = "documents.notify"
+READY_TYPE = "documents.ready"
 PREVIEW_JOB = "documents.preview"
 PREVIEW_RETENTION_JOB = "documents.preview_retention"
 PREVIEW_LIFETIME = timedelta(days=1)
@@ -150,6 +153,145 @@ def clean_previews(*, now: Any = None) -> int:
     return removed
 
 
+def run_render(*, actor: Any, document_id: Any) -> None:
+    """Job handler (tenant context of the person who issued): render, store, count, seal, notify.
+
+    The target is authorized again here: a person who lost ``read`` or the issue action since the
+    issue gets ``forbidden``. Every failure ends the document as ``failed`` with a code and leaves
+    no object behind; an unexpected error is logged and ends as ``internal``.
+    """
+    from django.db import transaction
+
+    from .models import Document
+
+    document = Document.objects.select_for_update().filter(pk=document_id, requested_by=actor).first()
+    if document is None or document.state != Document.State.PENDING:
+        return
+    stored: list[str] = []
+    try:
+        with transaction.atomic():
+            code = _render(actor, document, stored)
+    except Exception:  # noqa: BLE001 - the document must end, whatever broke
+        logger.exception("documents.render_failed")
+        code = "internal"
+    if code:
+        for key in stored:
+            _delete(key)
+        document = Document.objects.get(pk=document.pk)
+        _fail(document, code)
+    _enqueue_notice(document)
+
+
+def _render(actor: Any, document: Any, stored: list[str]) -> str:
+    """Render and seal ``document``; return a failure code, or an empty string when it is sealed."""
+    import hashlib
+
+    from django.core.exceptions import PermissionDenied
+    from django.http import Http404
+
+    from skeleton.files.quota import QuotaExceeded, reserve
+    from skeleton.files.storage import StorageError, put_stream
+    from skeleton.records.sealing import seal_record
+
+    from .rendering import PageSpec, RenderError, render_pdf
+    from .services import document_spec, issuable_target
+    from .storage import assets_of, object_key
+
+    try:
+        spec = document_spec(document.target_table.model_label)
+        issuable_target(spec, document.target_sysid, user=actor)
+    except (Http404, PermissionDenied):
+        return "forbidden"
+    document.state = document.State.RENDERING
+    document.save(update_fields={"state"})
+    snapshot = document.template_snapshot or {}
+    try:
+        result = render_pdf(
+            PageSpec.from_dict(snapshot),
+            title=document.title,
+            body_markdown=document.body_markdown,
+            header_markdown=snapshot.get("header_markdown", ""),
+            footer_markdown=snapshot.get("footer_markdown", ""),
+            values=document.values,
+            assets=assets_of(snapshot),
+        )
+    except RenderError as error:
+        return error.code
+    key = object_key(document.organization_id)
+    try:
+        size = put_stream(key, io.BytesIO(result.content), max_bytes=len(result.content))
+    except StorageError:
+        return "storage"
+    stored.append(key)
+    try:
+        reserve(document.organization_id, size)
+    except QuotaExceeded:
+        return "quota_exceeded"
+    document.state = document.State.AVAILABLE
+    document.storage_key = key
+    document.size = size
+    document.sha256 = hashlib.sha256(result.content).hexdigest()
+    document.page_count = result.page_count
+    document.rendered_at = timezone.now()
+    document.save(update_fields={"state", "storage_key", "size", "sha256", "page_count", "rendered_at"})
+    seal_record(document, user=actor, expected_revision=document.revision)
+    return ""
+
+
+def _delete(key: str) -> None:
+    from skeleton.files.storage import StorageError, delete
+
+    try:
+        delete(key)
+    except StorageError:
+        pass
+
+
+def _enqueue_notice(document: Any) -> None:
+    from skeleton.jobs.services import enqueue
+
+    enqueue(
+        NOTIFY_JOB,
+        organization_id=document.organization_id,
+        payload={"document_id": str(document.pk)},
+        idempotency_key=f"documents.notify:{document.pk}",
+    )
+
+
+def notify_ready(*, document_id: Any) -> None:
+    """Job handler (system context of the organization): tell the person who issued."""
+    from skeleton.notifications.services import Recipients, notify
+
+    from .models import Document
+
+    document = Document.objects.filter(pk=document_id, state__in=("available", "failed")).first()
+    if document is None:
+        return
+    notify(
+        READY_TYPE,
+        recipients=Recipients(users=(document.requested_by_id,)),
+        payload={"document": str(document.pk), "estado": str(document.get_state_display())},
+        dedupe_key=f"document:{document.pk}:{document.state}",
+    )
+
+
+def document_url(user: Any, row: Any) -> str | None:
+    """Where the notice leads: the document's page, only while the person still reads its target."""
+    from django.core.exceptions import PermissionDenied, ValidationError
+    from django.http import Http404
+    from django.urls import NoReverseMatch, reverse
+
+    from .services import readable_document
+
+    try:
+        document = readable_document(row.payload.get("document"), user=user)
+        return reverse(
+            "documents:document", kwargs={"organization_id": row.organization_id, "document_id": document.pk}
+        )
+    except (Http404, PermissionDenied, NoReverseMatch, ValueError, ValidationError):
+        return None
+
+
 def register_document_jobs() -> None:
     from datetime import time
 
@@ -172,3 +314,37 @@ def register_document_jobs() -> None:
         JobType(PREVIEW_RETENTION_JOB, clean_previews, {}, run_as="system", max_attempts=3, owner_app="sk_documents")
     )
     register_periodic(PREVIEW_RETENTION_JOB, PREVIEW_RETENTION_JOB, daily_at=time(3, 40))
+    # Runs as the person who issued: a revoked access fails closed in the job (#1186).
+    register_job_type(
+        JobType(
+            RENDER_JOB,
+            run_render,
+            {"document_id": "uuid"},
+            run_as="actor",
+            max_attempts=1,
+            timeout_s=300,
+            owner_app="sk_documents",
+        )
+    )
+    register_job_type(
+        JobType(
+            NOTIFY_JOB, notify_ready, {"document_id": "uuid"}, run_as="system", max_attempts=3, owner_app="sk_documents"
+        )
+    )
+    from django.utils.translation import gettext_lazy
+
+    from skeleton.notifications.registry import NotificationField, NotificationType, register_notification_type
+
+    register_notification_type(
+        NotificationType(
+            READY_TYPE,
+            gettext_lazy("Documento emitido"),
+            payload_fields=("document", "estado"),
+            open_url=document_url,
+            owner_app="sk_documents",
+            context="organization",
+            description=gettext_lazy("Quando um documento em PDF que você emitiu fica pronto ou falha"),
+            fields=(NotificationField("estado", gettext_lazy("Estado")),),
+            title=gettext_lazy("Seu documento terminou: {estado}"),
+        )
+    )

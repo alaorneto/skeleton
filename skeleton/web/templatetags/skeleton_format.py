@@ -66,6 +66,8 @@ STATUS = {
     "failed": (_("Falhou"), "danger"),
     "queued": (_("Na fila"), "brand"),
     "running": (_("Em andamento"), "brand"),
+    # A document being rendered into a PDF (#1186).
+    "rendering": (_("Gerando"), "brand"),
     "succeeded": (_("Concluído"), "success"),
     "completed": (_("Concluído"), "success"),
     "dead": (_("Esgotado"), "danger"),
@@ -260,6 +262,8 @@ MARKERS = {
     "via_group": (_("Via grupo"), "neutral"),
     "fixed": (_("Fixo"), "neutral"),
     "locked": (_("Travada"), "warning"),
+    # A record frozen by its seal (#1186): an issued document.
+    "sealed": (_("Selado"), "neutral"),
     # A package installed with a digest the index did not declare, accepted by an administrator (#1139).
     "digest_override": (_("Digest divergente aceito"), "warning"),
     # An agent patch that fixes a security problem (#1145): optional, but recommended.
