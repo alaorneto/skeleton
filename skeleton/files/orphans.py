@@ -2,7 +2,7 @@
 
 An upload writes the bytes before its row commits; a rollback (or a crash between the two)
 leaves an object nobody references. ``files.orphans`` runs per organization and deletes the
-objects under ``org/<organization>/`` (and its ``branding/`` and ``transfers/``) that are older than the grace
+objects under ``org/<organization>/`` (and its ``branding/``, ``transfers/`` and ``documents/``) that are older than the grace
 period (1 hour by default) and have no ``Attachment`` row at all nor are the current logo. Rows that are live **or** soft deleted keep
 their bytes: restore must keep working, and purging deleted attachments belongs to the LGPD
 retention, not to this job.
@@ -36,6 +36,7 @@ def orphan_keys(organization_id: Any, *, now: Any = None) -> list[str]:
         *list_prefix(f"org/{organization_id}/"),
         *list_prefix(f"org/{organization_id}/branding/"),
         *list_prefix(f"org/{organization_id}/transfers/"),
+        *list_prefix(f"org/{organization_id}/documents/"),
     ]
     if not keys:
         return []
@@ -56,6 +57,10 @@ def orphan_keys(organization_id: Any, *, now: Any = None) -> list[str]:
 
     for row in TransferJob.objects.values_list("file_key", "report_key"):
         referenced |= {key for key in row if key}
+    # Documents (#1185, #1186): the images of templates, live or deleted, and the PDFs of previews.
+    from skeleton.documents.storage import referenced_keys
+
+    referenced |= referenced_keys()
     orphans = []
     for key in keys:
         if key in referenced:

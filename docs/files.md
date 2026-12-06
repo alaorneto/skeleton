@@ -133,6 +133,8 @@ Como o upload grava os bytes antes do commit da linha no banco, um rollback ou q
 
 O mesmo job também inspeciona `org/<organização>/branding/`, onde fica o logo da organização ([#168](https://github.com/alaorneto/skeleton/issues/168)): o logo ativo (`OrganizationSettings.logo_key`) é preservado, enquanto arquivos substituídos ou deixados por rollback são removidos após a carência (a troca e a remoção pela tela já apagam o objeto anterior depois do commit). O logo não consome a cota de anexos.
 
+Também inspeciona `org/<organização>/documents/` ([documentos](documents.md#imagens)): preserva as imagens de todo template, vivo ou excluído logicamente, e os PDFs das prévias de template; uma imagem substituída sai depois da carência, quando nada mais a cita.
+
 ## Expurgo de anexos excluídos
 
 Um anexo excluído logicamente mantém seus bytes armazenados por `SKELETON_FILES_DELETED_RETENTION_DAYS` (padrão 90 dias) para permitir restauração ([#192](https://github.com/alaorneto/skeleton/issues/192)). Passado esse prazo, o job diário `files.purge`, executado por organização, remove o objeto do storage e marca o anexo como `purged`.

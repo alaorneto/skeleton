@@ -1,0 +1,23 @@
+{% extends 'skeleton/web/base.html' %}
+{% load i18n skeleton_format %}{% block title %}{% translate "Templates de documento" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div>
+<div class="page-header">
+  <div class="min-w-0">
+    {% include 'skeleton/web/components/breadcrumbs.html' %}
+    <h1>{% translate "Templates de documento" %}</h1>
+    <p class="page-description">{% translate "O timbre, a página e os textos-padrão dos documentos em PDF que a organização emite." %}</p>
+  </div>
+  {% if not locked %}<nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-primary" href="{% url 'documents:template-create' organization_id %}">{% include "skeleton/web/components/icon.html" with name="plus" %}{% translate "Novo template" %}</a></nav>{% endif %}
+</div>
+{% if locked %}<div class="message info mb-4" role="note">{% include "skeleton/web/components/icon.html" with name="info" %}<div class="min-w-0">{% translate "Os templates desta organização são definidos pela plataforma." %}</div></div>{% endif %}
+<div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Template" %}</th><th scope="col">{% translate "Código" %}</th><th scope="col">{% translate "Papel" %}</th><th scope="col">{% translate "Estado" %}</th></tr></thead><tbody>
+{% for row in rows %}<tr>
+  <td data-label="{% translate "Template" %}"><a class="cell-primary" href="{% url 'documents:template' organization_id row.pk %}">{{ row.name }}</a>{% if row.description %}<span class="cell-secondary">{{ row.description }}</span>{% endif %}</td>
+  <td data-label="{% translate "Código" %}"><code>{{ row.code }}</code></td>
+  <td data-label="{% translate "Papel" %}">{{ row.get_page_size_display }}, {{ row.get_orientation_display|lower }}</td>
+  <td data-label="{% translate "Estado" %}">{{ row.state|status_badge }}{% if row.is_default %} {{ "default"|marker }}{% endif %}</td>
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum template cadastrado.") icon="documents"|concept_icon %}{% endfor %}
+</tbody></table></div>
+</div>
+{% endblock %}

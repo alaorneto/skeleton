@@ -56,6 +56,8 @@ def application_urls(project_urls=()):
     routes.append(path("", include("skeleton.billing.urls")))
     routes.append(path("", include("skeleton.comments.urls")))
     routes.append(path("", include("skeleton.transfer.urls")))
+    # Printable documents (docs/documents.md).
+    routes.append(path("", include("skeleton.documents.urls")))
     # Before api/v1/: its generic o/<org>/<resource>/ would otherwise capture webhooks/.
     routes.append(path("", include("skeleton.integrations.urls")))
     # Process flows (docs/flows.md): also before api/v1/, for the same reason.

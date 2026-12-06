@@ -1,0 +1,35 @@
+{% extends 'skeleton/web/base.html' %}
+{% load i18n skeleton_format %}{% block title %}{% if template %}{{ template.name }}{% else %}{% translate "Novo template" %}{% endif %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div>
+<div class="page-header">
+  <div class="min-w-0">
+    {% include 'skeleton/web/components/breadcrumbs.html' %}
+    <h1>{% if template %}{{ template.name }}{% else %}{% translate "Novo template" %}{% endif %}</h1>
+    {% if template %}<p class="mt-2">{{ template.state|status_badge }}{% if template.is_default %} {{ "default"|marker }}{% endif %}</p>{% else %}<p class="page-description">{% translate "Defina a página, o timbre e os textos que se repetem nos documentos." %}</p>{% endif %}
+  </div>
+  {% if template and not locked %}<nav class="toolbar" aria-label="{% translate "Ações" %}">
+    <form method="post" action="{% url 'documents:template-preview' organization_id template.pk %}">{% csrf_token %}<button type="submit" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="eye" %}{% translate "Pré-visualizar" %}</button></form>
+    <a class="btn btn-secondary" href="{% url 'documents:template-duplicate' organization_id template.pk %}">{% include "skeleton/web/components/icon.html" with name="copy" %}{% translate "Duplicar" %}</a>
+    {% if template.state == "active" and not template.is_default %}<form method="post" action="{% url 'documents:template-action' organization_id template.pk 'default' %}">{% csrf_token %}<input type="hidden" name="revision" value="{{ template.revision }}"><button type="submit" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="check" %}{% translate "Definir como padrão" %}</button></form>{% endif %}
+    {% if template.state == "active" %}<form method="post" action="{% url 'documents:template-action' organization_id template.pk 'deactivate' %}" data-reversible>{% csrf_token %}<input type="hidden" name="revision" value="{{ template.revision }}"><button type="submit" class="btn btn-danger-outline">{% translate "Desativar" %}</button></form>{% else %}<form method="post" action="{% url 'documents:template-action' organization_id template.pk 'activate' %}">{% csrf_token %}<input type="hidden" name="revision" value="{{ template.revision }}"><button type="submit" class="btn btn-secondary">{% translate "Ativar" %}</button></form>{% endif %}
+  </nav>{% endif %}
+</div>
+{% if locked %}<div class="message info mb-4" role="note">{% include "skeleton/web/components/icon.html" with name="info" %}<div class="min-w-0">{% translate "Os templates desta organização são definidos pela plataforma." %}</div></div>{% endif %}
+{% if previews %}<section class="mb-6" aria-labelledby="previews-heading"><h2 id="previews-heading" class="section-heading">{% translate "Suas prévias" %}</h2><ul class="text-sm/6">{% for preview in previews %}<li><a href="{% url 'documents:preview' organization_id preview.pk %}">{{ preview.created_at|moment }}</a> {{ preview.state|status_badge }}</li>{% endfor %}</ul></section>{% endif %}
+<form method="post" class="record-form"{% if template %} data-warn-unsaved{% endif %} action="{% if template %}{% url 'documents:template' organization_id template.pk %}{% else %}{% url 'documents:template-create' organization_id %}{% endif %}">
+  {% csrf_token %}
+  {% include "skeleton/web/components/form-errors.html" %}
+  {% include "skeleton/web/components/form-fields.html" %}
+  {% if not locked %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% if template %}{% translate "Salvar template" %}{% else %}{% translate "Criar template" %}{% endif %}</button><a class="btn btn-secondary" href="{% url 'documents:templates' organization_id %}">{% translate "Cancelar" %}</a></div>{% endif %}
+</form>
+{% if template %}
+{% for image in images %}<section aria-labelledby="{{ image.name }}-heading" class="mt-8">
+  <h2 id="{{ image.name }}-heading" class="section-heading">{{ image.title }}</h2>
+  <p class="mb-3 text-sm/6 text-body-subtle">{% if image.present %}{% translate "Imagem enviada." %}{% else %}{% translate "Nenhuma imagem enviada." %}{% endif %} {{ image.help }}</p>
+  {% if not locked %}<p><a class="btn btn-secondary btn-sm" href="{% url 'documents:template-image' organization_id template.pk image.name %}">{% include "skeleton/web/components/icon.html" with name="arrow-up-tray" %}{% if image.present %}{% translate "Trocar ou remover" %}{% else %}{% translate "Enviar imagem" %}{% endif %}<span class="sr-only"> {{ image.title }}</span></a></p>{% endif %}
+</section>{% endfor %}
+{% if not locked %}{% url 'documents:template-action' organization_id template.pk 'delete' as delete_url %}{% include "skeleton/web/components/danger-zone.html" with heading_id="template-delete" title=_("Excluir template") text=_("O template deixa de aparecer para emitir documentos. Os documentos já emitidos não mudam.") url=delete_url label=_("Excluir template") %}{% endif %}
+{% endif %}
+</div>
+{% endblock %}

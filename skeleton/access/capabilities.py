@@ -41,6 +41,8 @@ BILLING_MANAGE = "billing.manage"
 EXTERNAL_MANAGE = "external.manage"
 # The organization's notifications (#785): turn types off for everyone and write their texts.
 NOTIFICATIONS_MANAGE = "notifications.manage"
+# The organization's document templates (#1185): letterhead, page and default texts of its PDFs.
+DOCUMENTS_MANAGE = "documents.manage"
 
 CAPABILITIES: frozenset[str] = frozenset(
     {
@@ -58,6 +60,7 @@ CAPABILITIES: frozenset[str] = frozenset(
         BILLING_MANAGE,
         EXTERNAL_MANAGE,
         NOTIFICATIONS_MANAGE,
+        DOCUMENTS_MANAGE,
     }
 )
 

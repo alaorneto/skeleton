@@ -1,0 +1,19 @@
+{% extends 'skeleton/web/base.html' %}
+{% load i18n %}{% block title %}{% translate "Duplicar template" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div>
+<div class="page-header">
+  <div class="min-w-0">
+    {% include 'skeleton/web/components/breadcrumbs.html' %}
+    <h1>{% blocktranslate with name=template.name %}Duplicar {{ name }}{% endblocktranslate %}</h1>
+    <p class="page-description">{% translate "A cópia leva a página, o timbre e os textos. Ela nunca nasce como padrão." %}</p>
+  </div>
+</div>
+<form method="post" class="card">
+  {% csrf_token %}
+  {% include "skeleton/web/components/form-errors.html" %}
+  {% include "skeleton/web/components/form-fields.html" %}
+  <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Criar cópia" %}</button><a class="btn btn-secondary" href="{% url 'documents:template' organization_id template.pk %}">{% translate "Cancelar" %}</a></div>
+</form>
+</div>
+{% endblock %}

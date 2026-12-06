@@ -1,0 +1,155 @@
+"""Tables of printable documents (#1185, #1186).
+
+``DocumentTemplate`` is the letterhead and the page of the organization's documents. It is an
+``OrganizationRecord`` (audited, revisioned, soft deleted), outside the generic gateway: only
+``skeleton.documents.templates`` writes it, with ``documents.manage`` and CAS. The images of the
+letterhead live in the private storage under ``org/<organization>/documents/``; their keys are
+sensitive and never leave the core.
+
+``DocumentPreview`` is pipeline state (``OperationalRecord``): a sample PDF of a template the
+administrator asked to see, deleted with its bytes by ``documents.preview_retention``.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from django.conf import settings
+from django.db import models
+from django.db.models import Q
+from django.utils.translation import gettext_lazy
+
+from skeleton.common.models import OperationalRecord, OrganizationRecord
+
+from .rendering import DEFAULT_PAGE_NUMBER_FORMAT, PageSpec
+
+PAGE_FIELDS = tuple(PageSpec.__dataclass_fields__)
+
+
+class DocumentTemplate(OrganizationRecord):
+    class State(models.TextChoices):
+        ACTIVE = "active", gettext_lazy("Ativo")
+        INACTIVE = "inactive", gettext_lazy("Inativo")
+
+    class PageSize(models.TextChoices):
+        A4 = "A4", "A4"
+        A5 = "A5", "A5"
+        LETTER = "letter", gettext_lazy("Carta")
+        LEGAL = "legal", gettext_lazy("Ofício")
+
+    class Orientation(models.TextChoices):
+        PORTRAIT = "portrait", gettext_lazy("Retrato")
+        LANDSCAPE = "landscape", gettext_lazy("Paisagem")
+
+    class FontFamily(models.TextChoices):
+        SERIF = "serif", gettext_lazy("Serifada")
+        SANS = "sans", gettext_lazy("Sem serifa")
+        MONO = "mono", gettext_lazy("Monoespaçada")
+
+    class PageNumbers(models.TextChoices):
+        NONE = "none", gettext_lazy("Sem numeração")
+        BOTTOM_CENTER = "bottom_center", gettext_lazy("No rodapé, ao centro")
+        BOTTOM_RIGHT = "bottom_right", gettext_lazy("No rodapé, à direita")
+
+    class LogoPosition(models.TextChoices):
+        LEFT = "left", gettext_lazy("À esquerda")
+        CENTER = "center", gettext_lazy("Ao centro")
+        RIGHT = "right", gettext_lazy("À direita")
+
+    class LetterheadPages(models.TextChoices):
+        ALL = "all", gettext_lazy("Em todas as páginas")
+        FIRST = "first", gettext_lazy("Só na primeira página")
+
+    code = models.SlugField(max_length=60)
+    name = models.CharField(max_length=120)
+    description = models.CharField(max_length=500, blank=True, default="")
+    state = models.CharField(max_length=16, choices=State.choices, default=State.ACTIVE)
+    is_default = models.BooleanField(default=False)
+    # The model of an app this template was copied from (``<app_id>.<slug>``, #1189); empty otherwise.
+    based_on = models.CharField(max_length=120, blank=True, default="")
+    page_size = models.CharField(max_length=8, choices=PageSize.choices, default=PageSize.A4)
+    orientation = models.CharField(max_length=10, choices=Orientation.choices, default=Orientation.PORTRAIT)
+    margin_top_mm = models.PositiveSmallIntegerField(default=25)
+    margin_right_mm = models.PositiveSmallIntegerField(default=20)
+    margin_bottom_mm = models.PositiveSmallIntegerField(default=25)
+    margin_left_mm = models.PositiveSmallIntegerField(default=20)
+    font_family = models.CharField(max_length=8, choices=FontFamily.choices, default=FontFamily.SERIF)
+    font_size_pt = models.PositiveSmallIntegerField(default=11)
+    line_height = models.PositiveSmallIntegerField(default=14)
+    page_numbers = models.CharField(max_length=16, choices=PageNumbers.choices, default=PageNumbers.BOTTOM_RIGHT)
+    page_number_format = models.CharField(max_length=60, default=DEFAULT_PAGE_NUMBER_FORMAT)
+    logo_position = models.CharField(max_length=8, choices=LogoPosition.choices, default=LogoPosition.LEFT)
+    logo_height_mm = models.PositiveSmallIntegerField(default=15)
+    letterhead_pages = models.CharField(max_length=8, choices=LetterheadPages.choices, default=LetterheadPages.ALL)
+    logo_key = models.CharField(max_length=300, blank=True, default="")
+    logo_type = models.CharField(max_length=32, blank=True, default="")
+    letterhead_key = models.CharField(max_length=300, blank=True, default="")
+    letterhead_type = models.CharField(max_length=32, blank=True, default="")
+    header_markdown = models.TextField(blank=True, default="")
+    footer_markdown = models.TextField(blank=True, default="")
+    body_markdown = models.TextField(blank=True, default="")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "code"),
+                condition=Q(deleted_at__isnull=True),
+                name="sk_documents_template_code",
+                violation_error_code="unique",
+            ),
+            models.UniqueConstraint(
+                fields=("organization",),
+                condition=Q(deleted_at__isnull=True, is_default=True),
+                name="sk_documents_template_default",
+                violation_error_code="unique",
+            ),
+            models.CheckConstraint(condition=Q(state__in=("active", "inactive")), name="sk_documents_template_state"),
+        ]
+        indexes = [models.Index(fields=("organization", "state", "name"), name="sk_documents_template_list")]
+
+    def __str__(self) -> str:
+        return self.name
+
+    def page_spec(self) -> PageSpec:
+        return PageSpec(**{name: getattr(self, name) for name in PAGE_FIELDS})
+
+    def snapshot(self) -> dict[str, Any]:
+        """The page, the letterhead and the texts as they are now, for an issued document (#1186)."""
+        return {
+            **self.page_spec().as_dict(),
+            "template_code": self.code,
+            "template_name": self.name,
+            "logo_key": self.logo_key,
+            "logo_type": self.logo_type,
+            "letterhead_key": self.letterhead_key,
+            "letterhead_type": self.letterhead_type,
+            "header_markdown": self.header_markdown,
+            "footer_markdown": self.footer_markdown,
+        }
+
+
+class DocumentPreview(OperationalRecord):
+    """A sample PDF of a template, asked by its administrator (#1185); gone after a day."""
+
+    class State(models.TextChoices):
+        PENDING = "pending", gettext_lazy("Na fila")
+        AVAILABLE = "available", gettext_lazy("Pronta")
+        FAILED = "failed", gettext_lazy("Falhou")
+
+    organization = models.ForeignKey(
+        "sk_tenancy.Organization", on_delete=models.PROTECT, related_name="sk_document_previews"
+    )
+    template = models.ForeignKey(DocumentTemplate, on_delete=models.PROTECT, related_name="previews")
+    requester = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    state = models.CharField(max_length=16, choices=State.choices, default=State.PENDING)
+    error_code = models.CharField(max_length=64, blank=True, default="")
+    file_key = models.CharField(max_length=300, blank=True, default="")
+    page_count = models.PositiveIntegerField(default=0)
+    expires_at = models.DateTimeField()
+    immutable_fields = ("template_id", "requester_id")
+
+    class Meta(OperationalRecord.Meta):
+        indexes = [models.Index(fields=("organization", "expires_at"), name="sk_documents_preview_expiry")]
+
+    def __str__(self) -> str:
+        return f"Preview {self.pk} {self.state}"

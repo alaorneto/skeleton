@@ -61,6 +61,7 @@ CONCEPT_ICONS: dict[str, str] = {
     "audit": "document-search",
     "files": "document",
     "transfers": "arrow-down-tray",
+    "documents": "printer",
     # Operation of the platform.
     "billing": "credit-card",
     "appearance": "paint-brush",

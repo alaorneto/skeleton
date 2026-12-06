@@ -1,0 +1,20 @@
+{% extends 'skeleton/web/base.html' %}
+{% load i18n %}{% block title %}{{ image.title }} · {{ template.name }} · {{ site_name }}{% endblock %}
+{% block content %}
+<div>
+<div class="page-header">
+  <div class="min-w-0">
+    {% include 'skeleton/web/components/breadcrumbs.html' %}
+    <h1>{{ image.title }}</h1>
+    <p class="page-description">{{ image.help }}</p>
+  </div>
+</div>
+<form method="post" enctype="multipart/form-data" class="card" action="{% url 'documents:template-image' organization_id template.pk image.name %}">
+  {% csrf_token %}<input type="hidden" name="revision" value="{{ template.revision }}">
+  {% include "skeleton/web/components/error-summary.html" with message=error title=_("Verifique os dados informados") %}
+  <div class="form-field"><label for="image-file"><span class="field-label">{% translate "Arquivo" %}</span></label><input id="image-file" type="file" name="file" accept="image/png,image/jpeg" required aria-describedby="image-file-help"><div class="helptext" id="image-file-help">{% translate "PNG ou JPEG de até 2 MB." %}</div></div>
+  <div class="form-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="arrow-up-tray" %}{% translate "Enviar imagem" %}</button><a class="btn btn-secondary" href="{% url 'documents:template' organization_id template.pk %}">{% translate "Cancelar" %}</a></div>
+</form>
+{% if image.present %}<form method="post" class="mt-5" action="{% url 'documents:template-image' organization_id template.pk image.name %}" data-reversible>{% csrf_token %}<input type="hidden" name="revision" value="{{ template.revision }}"><button type="submit" name="remove" value="1" class="btn btn-danger-outline btn-sm">{% include "skeleton/web/components/icon.html" with name="trash" %}{% translate "Remover imagem" %}</button></form>{% endif %}
+</div>
+{% endblock %}

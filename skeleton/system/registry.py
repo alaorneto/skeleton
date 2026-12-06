@@ -676,6 +676,18 @@ def register_core_specs():
             "organization",
             (),
         ),
+        "sk_documents.documenttemplate": (
+            gettext_lazy("Templates de documento"),
+            gettext_lazy("Timbre, página e textos-padrão dos documentos em PDF da organização (#1185)."),
+            "organization",
+            ("logo_key", "letterhead_key"),
+        ),
+        "sk_documents.documentpreview": (
+            gettext_lazy("Prévias de template"),
+            gettext_lazy("PDF de amostra de um template, guardado no storage privado por um dia (#1185)."),
+            "organization",
+            ("file_key",),
+        ),
         "sk_billing.product": (
             gettext_lazy("Produtos de cobrança"),
             gettext_lazy("O lado de cobrança de um pacote: pacote base ou add-on, um por pacote."),

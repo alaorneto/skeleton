@@ -59,3 +59,42 @@ O valor de um marcador entra **como texto**. Toda pontuação dele é escapada a
 | `too_large` | PDF maior que `SKELETON_DOCUMENTS_MAX_BYTES` (padrão 20 MB) |
 
 Os logs de progresso do motor (`weasyprint`, `fontTools`) ficam em `WARNING`.
+
+## Templates de documento
+
+O administrador cadastra os templates da organização em **Configuração › Organização › Templates de documento** (`/o/<org>/admin/documents/templates/`) ([#1185](https://github.com/alaorneto/skeleton/issues/1185)). Um template guarda a página (`PageSpec`), o timbre (logo e papel timbrado), o cabeçalho, o rodapé e o **corpo-padrão**, que já vem preenchido ao emitir um documento.
+
+### Quem altera
+
+- A tela e os serviços exigem a capacidade `documents.manage`, que só o papel administrador tem ([controle de acesso](access-control.md)). Sem ela, a tela responde como inexistente e o item some do menu.
+- `skeleton/documents/templates.py` é o único caminho de escrita: criar, editar, duplicar, ativar e desativar, definir como padrão, enviar e remover imagens, excluir e restaurar. Toda alteração compara a revisão (CAS): uma revisão vencida responde "o template mudou" (409), nunca sobrescreve.
+- A plataforma pode travar todos os templates de uma organização com a chave `documents.templates` ([configurações geridas](managed-settings.md#travas)). Com a trava, a tela fica só de leitura e toda escrita é recusada com `setting_locked`.
+- Membros sem a capacidade leem só os templates **ativos**, para emitir documentos ([#1186](https://github.com/alaorneto/skeleton/issues/1186)).
+
+### Regras
+
+| Campo | Regra |
+|---|---|
+| `code` | De 1 a 60 caracteres entre minúsculas, números, `-` e `_`; único entre os templates vivos da organização (restaurar confere de novo). É como as apps escolhem o template |
+| `name`, `description` | Até 120 e 500 caracteres, espaços normalizados |
+| Página e timbre | Os campos de `PageSpec`, com os mesmos limites da renderização |
+| `header_markdown`, `footer_markdown` | Até 2.000 caracteres, com os marcadores do cabeçalho e do rodapé |
+| `body_markdown` | Até 100.000 caracteres; aceita os marcadores fixos e os campos que alguma tabela declara na sua política de documentos |
+| `is_default` | No máximo um padrão por organização (índice único parcial); desativar ou excluir o padrão deixa a organização sem padrão |
+
+Um campo desconhecido é recusado, nunca ignorado: o template não guarda CSS, HTML nem caminho de arquivo, só valores enumerados, Markdown e as chaves das imagens.
+
+### Imagens
+
+O logo e o papel timbrado são PNG ou JPEG de até 2 MB, com o tipo provado pelo conteúdo (SVG, GIF e WebP são recusados). Ficam no armazenamento privado em `org/<organização>/documents/<uuid>`, e suas chaves (`logo_key`, `letterhead_key`) são sensíveis: saem como `[REDACTED]` na auditoria e nunca deixam o núcleo.
+
+Trocar uma imagem grava um objeto novo e aponta o template para ele. O objeto anterior não é apagado na hora, porque um documento à espera da renderização ainda pode usá-lo; o job `files.orphans` o remove depois da carência, quando nada mais o cita ([arquivos](files.md#objetos-órfãos)).
+
+### Prévia
+
+"Pré-visualizar" enfileira o job `documents.preview` e abre uma página que acompanha o estado com `{% operation_status %}`: a renderização nunca roda na requisição. A prévia usa o corpo-padrão com valores de exemplo (os marcadores do corpo aparecem entre colchetes, como `[campo]`) e é registrada em `DocumentPreview`, uma tabela operacional.
+
+- O job roda no contexto de quem pediu e confere de novo `documents.manage`. Ele tenta uma vez só, porque a renderização é determinística.
+- Só quem pediu vê e baixa a prévia. O download sai como anexo, com `nosniff`, `sandbox` e `no-store`.
+- O job diário `documents.preview_retention` apaga as prévias com mais de um dia, junto com seus bytes.
+- Uma falha mostra o motivo em texto (por exemplo, o motor de PDF ausente, `renderer_unavailable`).

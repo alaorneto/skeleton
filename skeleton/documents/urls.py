@@ -1,0 +1,40 @@
+from django.urls import path
+
+from skeleton.tenancy.routing import ORG
+
+from . import views
+
+app_name = "documents"
+urlpatterns = [
+    # Templates of documents, in the organization's settings area (#1185).
+    path(f"{ORG}admin/documents/templates/", views.template_list, name="templates"),
+    path(f"{ORG}admin/documents/templates/new/", views.template_create, name="template-create"),
+    path(f"{ORG}admin/documents/templates/<uuid:template_id>/", views.template_detail, name="template"),
+    path(
+        f"{ORG}admin/documents/templates/<uuid:template_id>/duplicate/",
+        views.template_duplicate,
+        name="template-duplicate",
+    ),
+    path(
+        f"{ORG}admin/documents/templates/<uuid:template_id>/images/<slug:image>/",
+        views.template_image,
+        name="template-image",
+    ),
+    path(
+        f"{ORG}admin/documents/templates/<uuid:template_id>/preview/",
+        views.template_preview,
+        name="template-preview",
+    ),
+    path(
+        f"{ORG}admin/documents/templates/<uuid:template_id>/<slug:action>/",
+        views.template_action,
+        name="template-action",
+    ),
+    path(f"{ORG}admin/documents/previews/<uuid:preview_id>/", views.preview_page, name="preview"),
+    path(f"{ORG}admin/documents/previews/<uuid:preview_id>/status/", views.preview_status, name="preview-status"),
+    path(
+        f"{ORG}admin/documents/previews/<uuid:preview_id>/download/",
+        views.preview_download,
+        name="preview-download",
+    ),
+]

@@ -415,7 +415,8 @@ def organization_has_files(organization_id: Any) -> bool:
         if StorageUsage.objects.filter(bytes_used__gt=0).exists():
             return True
     base = f"org/{organization_id}"
-    return any(list_prefix(prefix) for prefix in (base, f"{base}/branding", f"{base}/transfers"))
+    prefixes = (base, f"{base}/branding", f"{base}/transfers", f"{base}/documents")
+    return any(list_prefix(prefix) for prefix in prefixes)
 
 
 def assign_at_creation(organization: Any, location: Any = "default") -> None:
