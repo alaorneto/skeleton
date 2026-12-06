@@ -15,6 +15,7 @@ from deployment_agent import service as service_module  # noqa: E402
 from deployment_agent.releases import owned_snapshot  # noqa: E402
 from deployment_agent.service import DeploymentService  # noqa: E402
 from deployment_agent.storage import AgentError, Store, atomic_json, digest  # noqa: E402
+from tests.unit.agent_helpers import RELEASE_COMMANDS  # noqa: E402
 
 pytestmark = pytest.mark.posix
 
@@ -26,6 +27,7 @@ PLAN_KEYS = {
     "rollout_reason",
     "migration_mode",
     "migration_mode_reason",
+    "deployment",  # #1143
     "preflight",
     "rehearsal",
     "generation",
@@ -105,7 +107,7 @@ def approved_deployment(tmp_path, monkeypatch):
     }
     service.backend = SimpleNamespace(
         active=lambda: source,
-        probe=lambda path: {"migrations": [], "applied": [], "targets": []},
+        probe=lambda path: {"commands": RELEASE_COMMANDS, "migrations": [], "applied": [], "targets": []},
         drain=lambda *args: None,
         backup=lambda *args: str(tmp_path / "backup.json"),
         logging_to=lambda operation_id: nullcontext(),
@@ -152,7 +154,13 @@ def agent(approved_deployment, tmp_path, monkeypatch):
         Path(path).write_text("{}")
 
     service.backend.manage = lambda *args, **kwargs: calls.append(("manage", args[1]))
-    service.backend.probe = lambda release: {"migrations": [], "applied": [], "targets": [], "impact": {}}
+    service.backend.probe = lambda release: {
+        "commands": RELEASE_COMMANDS,
+        "migrations": [],
+        "applied": [],
+        "targets": [],
+        "impact": {},
+    }
     service.backend.export_infrastructure = export_infrastructure
 
     def create_release(config, store, backend, inventory, artifacts, app_ids, release):

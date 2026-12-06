@@ -44,6 +44,19 @@ ERROR_TEXT = {
         "Este agente não se atualiza sozinho (sem o volume agent_code): atualize a imagem do agente e recrie o serviço."
     ),
     "release_without_agent": gettext_lazy("O pacote de release não traz o agente de deployment."),
+    # The deployment document of the release (#1143), checked before any maintenance.
+    "deployment_document_invalid": gettext_lazy(
+        "O documento de implantação da release está fora do formato aceito; nada foi alterado."
+    ),
+    "deployment_protocol_unsupported": gettext_lazy(
+        "A release exige um protocolo de implantação que este agente não executa: atualize o agente primeiro."
+    ),
+    "deployment_command_missing": gettext_lazy(
+        "O documento de implantação cita um comando que a release não tem; nada foi alterado."
+    ),
+    "deployment_document_changed": gettext_lazy(
+        "As etapas de implantação da release mudaram depois da aprovação do plano: prepare o plano de novo."
+    ),
     "agent_publisher_not_allowed": gettext_lazy(
         "O publicador deste pacote não pode fornecer o agente: só o publicador do núcleo instalado ou um de agent_publishers."
     ),

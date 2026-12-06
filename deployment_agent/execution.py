@@ -9,10 +9,11 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urljoin
 from urllib.request import Request, build_opener
 
-from packaging.version import Version
-
-from . import rollout
+from . import recipe, rollout
 from .catalogue import NoRedirect
+
+# The versions the legacy recipe goes by live in recipe.py (#1143); these names stay importable.
+from .recipe import APP_ACTIVATION_UPGRADE_CORE, MIGRATE_ATOMIC_CORE, MIGRATION_LOCK_TIMEOUT_S  # noqa: F401
 from .releases import (
     check_drift,
     verified,
@@ -32,13 +33,6 @@ from .types import JSON, StrPath
 
 if TYPE_CHECKING:
     from .service import DeploymentService
-
-# First core release whose apps are closed by default and that ships ``upgrade_app_activation`` (#22):
-# the first published release (#569).
-APP_ACTIVATION_UPGRADE_CORE = Version("0.1.0")
-# First core release that ships ``migrate_atomic``: every pending migration in one transaction (#1000).
-MIGRATE_ATOMIC_CORE = Version("0.13.0")
-MIGRATION_LOCK_TIMEOUT_S = 60
 
 
 def graph_matches(graph: JSON, plan: JSON) -> bool:
@@ -96,6 +90,8 @@ def execute(service: "DeploymentService", operation_id: str) -> None:
                 graph = service.backend.probe(plan["release"])
                 if not graph_matches(graph, plan):
                     raise AgentError("migration_plan_changed", 409)
+                # The deployment steps the plan approved, still those of the release (#1143).
+                check_document(graph, plan, record)
                 # Configuration checked before any effect: no marker, no drain on a typo (#246).
                 service.backend.preflight(state["release"])
                 # Database, backup space and locks again, right before the maintenance (#1007).
@@ -146,31 +142,27 @@ def execute(service: "DeploymentService", operation_id: str) -> None:
                         service.settle(operation, state="failed")
 
 
+def check_document(graph: Mapping[str, Any], plan: Mapping[str, Any], record: JSON) -> None:
+    """The probed release still has the deployment steps the plan approved (#1143).
+
+    A plan prepared before #1143 has none: it runs the legacy recipe, as the agent that prepared it would.
+    """
+    approved = plan.get("deployment")
+    if approved is not None and recipe.resolve(graph, record["inventory"]["core"]["version"]) != approved:
+        raise AgentError("deployment_document_changed", 409)
+
+
 def finish(service: "DeploymentService", operation: JSON, record: JSON) -> None:
+    """The steps of the release's deployment document, then cutover, health and traffic.
+
+    The document (or the legacy recipe of a release made before it, #1143) says which commands run
+    in each phase; ``migrate`` runs in one transaction when the plan says ``atomic`` (#1000), and
+    a failure raises the step's code, which rolls back as before.
+    """
     release = Path(operation["release"])
     service.assert_primary()
-    if operation["plan"].get("migration_mode") == "atomic":
-        # One transaction: a failure leaves the database as it was, and the way back needs no restore.
-        arguments = ["migrate_atomic", "--noinput", "--lock-timeout", str(MIGRATION_LOCK_TIMEOUT_S)]
-    else:
-        arguments = ["migrate", "--noinput"]
-    service.backend.manage(release, arguments, "migration", code="migration_failed")
-    service.stage(operation, "migrated")
-    service.assert_primary()
-    service.backend.manage(release, ["sync_table_catalog"], "migration", code="catalogue_sync_failed")
-    if Version(record["inventory"]["core"]["version"]) >= APP_ACTIVATION_UPGRADE_CORE:
-        # Closed-by-default activation (#22): keep what organizations used before; idempotent per run.
-        service.backend.manage(release, ["upgrade_app_activation"], "runtime", code="app_activation_upgrade_failed")
-    service.backend.manage(release, ["check_skeleton_schema"], "runtime", code="runtime_schema_failed")
-    if Version(record["inventory"]["core"]["version"]) >= Version("0.2.0"):
-        service.backend.manage(
-            release, ["check_application_configuration"], "runtime", code="application_configuration_invalid"
-        )
-    service.backend.manage(
-        release, ["validate_provider_bindings", "--database", "default"], "runtime", code="provider_bindings_failed"
-    )
-    service.backend.manage(release, ["check", "--deploy"], "runtime", code="deployment_checks_failed")
-    service.stage(operation, "runtime_checked")
+    document = recipe.of_plan(operation["plan"], record["inventory"]["core"]["version"])
+    recipe.run(service, release, document, plan=operation["plan"], operation=operation)
     check_drift(release, record["owned_files"])
     service.assert_primary()
     service.stage(operation, "cutover_started")
@@ -208,20 +200,11 @@ def finish(service: "DeploymentService", operation: JSON, record: JSON) -> None:
 
 
 def runtime_checks(service: "DeploymentService", release: Path, record: JSON) -> None:
-    """The checks of a new release before it takes traffic (catalog, activation, schema, configuration)."""
+    """Every step of the release's document but ``migrate`` itself, before it takes traffic (#1143)."""
     service.assert_primary()
-    service.backend.manage(release, ["sync_table_catalog"], "migration", code="catalogue_sync_failed")
-    if Version(record["inventory"]["core"]["version"]) >= APP_ACTIVATION_UPGRADE_CORE:
-        service.backend.manage(release, ["upgrade_app_activation"], "runtime", code="app_activation_upgrade_failed")
-    service.backend.manage(release, ["check_skeleton_schema"], "runtime", code="runtime_schema_failed")
-    if Version(record["inventory"]["core"]["version"]) >= Version("0.2.0"):
-        service.backend.manage(
-            release, ["check_application_configuration"], "runtime", code="application_configuration_invalid"
-        )
-    service.backend.manage(
-        release, ["validate_provider_bindings", "--database", "default"], "runtime", code="provider_bindings_failed"
-    )
-    service.backend.manage(release, ["check", "--deploy"], "runtime", code="deployment_checks_failed")
+    plan = record["plan"]
+    document = recipe.of_plan(plan, record["inventory"]["core"]["version"])
+    recipe.run(service, release, document, plan=plan, with_migrations=False)
 
 
 def execute_rolling(service: "DeploymentService", operation: JSON, record: JSON, state: Mapping[str, Any]) -> None:
@@ -241,6 +224,7 @@ def execute_rolling(service: "DeploymentService", operation: JSON, record: JSON,
     graph = service.backend.probe(release)
     if not graph_matches(graph, record["plan"]) or graph["migrations"]:
         raise AgentError("rolling_not_eligible", 409)
+    check_document(graph, record["plan"], record)
     runtime_checks(service, release, record)
     service.stage(operation, "runtime_checked")
     check_drift(release, record["owned_files"])

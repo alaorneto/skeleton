@@ -126,6 +126,20 @@ def test_previous_index_of_another_publisher_is_refused(inputs, capsys):
     assert not any((inputs["tmp"] / "out-0.7.0").iterdir())
 
 
+def test_the_core_wheel_must_carry_a_valid_deployment_document(tmp_path):
+    with pytest.raises(release_artifacts.ToolError, match="no deployment document"):
+        release_artifacts._check_deployment(core_wheel(tmp_path / "without", deployment=False))
+    invalid = make_wheel(
+        tmp_path / "invalid",
+        "django-skeleton",
+        "0.6.0",
+        files={"skeleton/system/packaging/deployment.json": '{"protocol": "1.0"}'},
+    )
+    with pytest.raises(release_artifacts.ToolError, match="Invalid deployment document"):
+        release_artifacts._check_deployment(invalid)
+    assert release_artifacts._check_deployment(core_wheel(tmp_path / "valid"))["protocol"] == "1.0"
+
+
 def test_wheel_version_must_be_the_release_version(inputs, capsys):
     core, agent = wheels_for(inputs, "0.6.1")
     out = inputs["tmp"] / "mismatch"

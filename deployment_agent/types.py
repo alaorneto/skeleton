@@ -58,6 +58,7 @@ class Plan(TypedDict, total=False):
     rollout_reason: str | None
     migration_mode: str  # "atomic", "one_by_one" or "none" (#1000)
     migration_mode_reason: str | None
+    deployment: JSON  # the steps of the release (#1143): its document or the legacy recipe
     preflight: JSON  # database_checks (#1007)
     rehearsal: JSON  # the migrations over a copy of the data (#1010)
     digest: str

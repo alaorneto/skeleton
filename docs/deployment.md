@@ -1138,6 +1138,25 @@ curl --unix-socket /control/agent.sock \
   --data-binary @/agent/private/preview-request.json http://localhost/preview
 ```
 
+### Documento de implantação e protocolo (#1143)
+
+Cada release do núcleo diz ao agente o que executar num **documento de implantação**: `skeleton/system/packaging/deployment.json`, dentro do wheel do núcleo. A assinatura do pacote do núcleo cobre o documento pelo digest do wheel, e o manifesto do pacote de release não muda, o que mantém a [regra de compatibilidade de formato](#atualizar-o-agente). O documento tem três campos, num schema fechado (`skeleton/system/packaging/deployment.py`):
+
+- `protocol`: o protocolo de implantação exigido, `MAJOR.MINOR` (hoje `1.0`). O agente declara o protocolo que executa (`agent.protocol` em `GET /inventory`) e aceita qualquer release da mesma major com minor menor ou igual.
+- `migration_mode`: `atomic` quando a release tem `migrate_atomic` ([migrations numa transação](#migrations-numa-transação-1000)), ou `one_by_one`.
+- `phases`: as etapas de `pre_migrate`, `migrate`, `post_migrate` e `runtime_checks`, nessa ordem. Cada etapa é `{"command", "args", "stage", "failure_code", "role"}`: um comando de gestão da própria release com argumentos literais (sem shell, caminho, marcador, `--settings` nem `--pythonpath`), o estágio que o journal grava quando ela termina (só `migrated`, no `migrate`, e `runtime_checked`, na última verificação), o código da falha e a role do banco. A role `owner` só vale na fase `migrate`; `migrate` roda exatamente uma vez, nessa fase, como owner.
+
+O agente lê o documento pela sonda da release preparada (que também lista os comandos que a release tem), confere tudo na prévia e grava o resultado no plano (`deployment`, coberto pelo digest aprovado). Antes de qualquer manutenção, recusa com 409:
+
+- `deployment_document_invalid`: documento fora do schema;
+- `deployment_protocol_unsupported`: protocolo fora da faixa do agente; os `details` trazem `required_protocol` e `supported`;
+- `deployment_command_missing`: comando que a release não tem;
+- `deployment_document_changed`: a release mudou depois da aprovação.
+
+Na execução, roda as etapas fase a fase com o perfil da role (`migration` para `owner`, `runtime` para o resto), grava cada estágio e, na falha, encerra com o `failure_code` da etapa e faz o [rollback automático](#rollback-automático-999) como antes. O `migrate` vira `migrate_atomic` quando o plano usa a transação única. Ordem das fases, backup, journal, cutover, saúde e rollback continuam do agente. Num patch sem migrations em cluster (rolling), rodam todas as etapas menos o próprio `migrate`. Os seguidores não executam etapas: o primário as executa uma vez para o cluster.
+
+Uma release sem o documento (anterior a 0.20.0) segue a **receita legada** de `deployment_agent/recipe.py`, idêntica ao que o agente fazia antes: as condições por versão do núcleo (`upgrade_app_activation` desde 0.1.0, `check_application_configuration` desde 0.2.0, `migrate_atomic` desde 0.13.0) ficam só nela. Um plano preparado por um agente anterior, sem `deployment`, também roda a receita legada. A decisão e as alternativas estão no [ADR 0001](adr/0001-protocolo-de-implantacao.md).
+
 ### Atualizar o agente
 
 O agente informa a própria versão em `GET /inventory` (`agent.version`, `null` quando roda de um checkout de código, e `agent.self_update`, verdadeiro com `agent_root`), e o cartão "Agente de deployment" de "Atualizações da plataforma" a mostra. Como o agente valida e instala o core, a prévia de um `core_update` para uma linha acima da do agente é recusada com 409 `agent_update_required` (os `details` dizem a versão do agente e a linha exigida); diferença só de patch não bloqueia, e um agente de versão desconhecida não é travado.

@@ -16,7 +16,7 @@ from deployment_agent.storage import AgentError, atomic_json  # noqa: E402
 from deployment_agent.suites import apply_suites, directives, preview_suites  # noqa: E402
 from skeleton.system.packages import build_package, build_suite_package  # noqa: E402
 from skeleton.system.suite_scaffold import build_suite_scaffold, create_suite  # noqa: E402
-from tests.unit.agent_helpers import bare_service  # noqa: E402
+from tests.unit.agent_helpers import RELEASE_COMMANDS, bare_service  # noqa: E402
 from tests.unit.release_helpers import PUBLISHER  # noqa: E402
 from tests.unit.test_suite_package import PACKAGES, SUITE_ID, A, B, C, index, keys  # noqa: E402, F401
 
@@ -457,7 +457,13 @@ def test_prepare_builds_the_release_with_the_directives_and_shows_them_in_the_pl
     suite_agent.backend.active = lambda: suite_agent.source
     suite_agent.config["backend"] = "fake"
     suite_agent.config["active_link"] = str(suite_agent.source.parent / "active")
-    suite_agent.backend.probe = lambda release: {"migrations": [], "applied": [], "targets": [], "impact": {}}
+    suite_agent.backend.probe = lambda release: {
+        "commands": RELEASE_COMMANDS,
+        "migrations": [],
+        "applied": [],
+        "targets": [],
+        "impact": {},
+    }
     (suite_agent.store.root.parent / "releases").mkdir(exist_ok=True)
     plan_id = planning.request_set_preview(
         suite_agent, {"kind": "suite_install", "suite_id": SUITE_ID, "version": "1.4.0", "source_id": "local"}

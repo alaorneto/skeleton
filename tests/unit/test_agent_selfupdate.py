@@ -218,7 +218,7 @@ def test_core_update_needs_an_agent_on_the_target_line(monkeypatch):
 
 def test_inventory_and_upload_report_the_agent(agent):
     inventory = agent.service.inventory()
-    assert inventory["agent"] == {"version": "0.6.0", "self_update": True}
+    assert inventory["agent"] == {"version": "0.6.0", "self_update": True, "protocol": "1.0"}
     result = agent.service.upload(release(agent.tmp, name="offer").read_bytes())
     assert result["agent"] == {"version": "0.7.0", "update_required": True}
 

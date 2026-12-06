@@ -19,6 +19,19 @@ from deployment_agent.storage import Store, atomic_json, digest
 TOKEN = "control-token-for-agent-tests-0123456789"  # 40 ASCII characters.
 RUNTIME_DSN = "postgres://skeleton_runtime:x@127.0.0.1:5432/app"
 OWNER_DSN = "postgres://skeleton_owner:y@127.0.0.1:5432/app"
+# The management commands a probed release has (#1143): every command a deployment step runs.
+RELEASE_COMMANDS = sorted(
+    [
+        "check",
+        "check_application_configuration",
+        "check_skeleton_schema",
+        "migrate",
+        "migrate_atomic",
+        "sync_table_catalog",
+        "upgrade_app_activation",
+        "validate_provider_bindings",
+    ]
+)
 
 
 def write_private(path, text, mode=0o600):
@@ -122,7 +135,7 @@ def bare_service(tmp_path, *, inventory=None):
         start=Calls(),
         cutover=Calls(),
         manage=Calls(),
-        probe=lambda release: {"migrations": [], "applied": [], "targets": []},
+        probe=lambda release: {"commands": RELEASE_COMMANDS, "migrations": [], "applied": [], "targets": []},
         restore=Calls(),
     )
     service.source = source
@@ -153,7 +166,7 @@ def journal_operation(service, tmp_path, **fields):
             "owned_files": owned_snapshot(release),
             "previous_owned_files": owned_snapshot(source),
             "previous_inventory": service.state()["inventory"],
-            "inventory": {"generation": 1, "apps": []},
+            "inventory": {"generation": 1, "apps": [], "core": {"version": "0.20.0"}},
         },
     )
     operation = {

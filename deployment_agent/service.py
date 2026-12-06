@@ -30,6 +30,7 @@ from . import (
     execution,
     planning,
     publishers,
+    recipe,
     recovery,
     selfupdate,
     sources,
@@ -218,7 +219,11 @@ class DeploymentService:
         if error:
             result["error"] = error
         result["drift_checked_at"] = checked_at
-        result["agent"] = {"version": selfupdate.agent_version(), "self_update": bool(self.config.get("agent_root"))}
+        result["agent"] = {
+            "version": selfupdate.agent_version(),
+            "self_update": bool(self.config.get("agent_root")),
+            "protocol": recipe.AGENT_PROTOCOL,  # The deployment protocol this agent runs (#1143).
+        }
         fallback = selfupdate.entry_fallback(self.config)
         if fallback is not None:
             # The volume's version never served three times: this is the image's agent (#1002).

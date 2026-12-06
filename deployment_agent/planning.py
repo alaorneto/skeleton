@@ -330,6 +330,10 @@ def prepare(service: "DeploymentService", plan_id: str) -> Plan | None:
                 service.config, service.store, service.backend, inventory, artifacts, app_ids, release, **create_kwargs
             )
             graph = service.backend.probe(release)
+            from . import recipe
+
+            # The deployment steps of the release, checked before the plan exists (#1143).
+            deployment = recipe.resolve(graph, target["core"]["version"])
             infrastructure = release / "infrastructure.json"
             service.backend.export_infrastructure(release, infrastructure)
             target["frozen_infrastructure"] = {"path": str(infrastructure), "sha256": file_hash(infrastructure)}
@@ -389,7 +393,8 @@ def prepare(service: "DeploymentService", plan_id: str) -> Plan | None:
             }
             plan["presentation_changes"] = presentation_diff(inventory, target)
             plan["rollout_mode"], plan["rollout_reason"] = rollout_eligibility(plan, inventory, target)
-            plan["migration_mode"], plan["migration_mode_reason"] = migration_mode(graph, target)
+            plan["deployment"] = deployment  # Part of the approved digest: what the agent will run.
+            plan["migration_mode"], plan["migration_mode_reason"] = migration_mode(graph, target, deployment)
             # What would fail the backup or the restore, before any maintenance (#1007).
             plan["preflight"] = service.backend.database_checks(source)
             plan["rehearsal"] = rehearsal(service, release, source, plan)  # A failure refuses the plan (#1010).
@@ -467,23 +472,26 @@ def suite_changes(suite_plan: Sequence[JSON], before: JSON, after: JSON) -> list
 LOCKS_PER_OPERATION = 8
 
 
-def migration_mode(graph: Mapping[str, Any], target: JSON) -> tuple[str, str | None]:
+def migration_mode(
+    graph: Mapping[str, Any], target: JSON, document: Mapping[str, Any] | None = None
+) -> tuple[str, str | None]:
     """``("atomic", None)`` when every pending migration can run in one transaction (#1000).
 
-    Otherwise ``("one_by_one", reason)``, the way ``migrate`` always ran: the core of the release
-    has no ``migrate_atomic`` (``core_without_atomic_migrate``); a pending migration is not atomic,
+    Otherwise ``("one_by_one", reason)``, the way ``migrate`` always ran: the release's deployment
+    document (#1143), or the legacy recipe by the core version, does not run migrations in one
+    transaction (``core_without_atomic_migrate``); a pending migration is not atomic,
     such as ``AddIndexConcurrently`` (``non_atomic_migration``); or one transaction could exhaust
     the database's lock table (``lock_capacity``). With no migration, ``("none", None)``.
     """
-    from packaging.version import Version
-
-    from .execution import MIGRATE_ATOMIC_CORE
+    from . import recipe
 
     migrations = graph["migrations"]
     if not migrations:
         return "none", None
     version = (target.get("core") or {}).get("version")
-    if not version or Version(version) < MIGRATE_ATOMIC_CORE:
+    if document is None:
+        document = recipe.legacy_document(version) if version else {"migration_mode": "one_by_one"}
+    if document.get("migration_mode") != "atomic":
         return "one_by_one", "core_without_atomic_migrate"
     if any(not migration["atomic"] for migration in migrations):
         return "one_by_one", "non_atomic_migration"

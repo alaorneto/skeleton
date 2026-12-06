@@ -57,6 +57,11 @@ from skeleton.system.packages import (  # noqa: E402
     validate_package,
     validate_release,
 )
+from skeleton.system.packaging.deployment import (  # noqa: E402
+    DOCUMENT_PATH,
+    DeploymentDocumentError,
+    load_deployment_document,
+)
 from skeleton.versioning import normalize_version  # noqa: E402
 
 TAG = re.compile(r"v\d+\.\d+\.\d+([a-z0-9.+-]*)\Z")
@@ -152,6 +157,22 @@ def _check_versions(version: str, core_wheel: Path, agent_wheel: Path) -> None:
     name, agent_version, _, _ = parse_wheel_filename(agent_wheel.name)
     if canonicalize_name(name) != AGENT_DISTRIBUTION or agent_version != Version(version):
         _fail("The agent wheel version differs from --version.")
+
+
+def _check_deployment(core_wheel: Path) -> dict:
+    """The deployment document inside the core wheel (#1143): present and in the closed schema."""
+    import zipfile
+
+    try:
+        with zipfile.ZipFile(core_wheel) as wheel:
+            data = wheel.read(DOCUMENT_PATH)
+    except KeyError:
+        _fail("The core wheel has no deployment document.")
+    try:
+        return load_deployment_document(data)
+    except DeploymentDocumentError as error:
+        _fail(f"Invalid deployment document: {error}")
+    raise AssertionError  # _fail raised.
 
 
 def _download(target: dict, lock: Path, destination: Path) -> None:
@@ -310,6 +331,7 @@ def build(options: argparse.Namespace) -> dict:
         else:
             core_wheel, agent_wheel = _build_wheels(work)
         _check_versions(version, core_wheel, agent_wheel)
+        _check_deployment(core_wheel)
         targets = _targets(recipe, work, Path(options.wheels_dir) if options.wheels_dir else None)
         known = [e["version"] for e in (previous or {}).get("entries", []) if e["component_id"] == "django-skeleton"]
         manifest = core_manifest(
