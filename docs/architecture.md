@@ -77,7 +77,7 @@ Os cinco pacotes de domínio ainda se referenciam entre si. A lista `KNOWN_EXCEP
 
 Cada identificador tem um papel fixo: `sysid` identifica a linha, o código comercial atende o domínio e `table_key` identifica o modelo registrado na interface. Nenhum deles concede acesso nem serve como nome SQL livre vindo do cliente.
 
-Os labels estáveis do núcleo são `sk_accounts`, `sk_tenancy`, `sk_access`, `sk_system`, `sk_audit`, `sk_jobs`, `sk_events`, `sk_notifications`, `sk_files`, `sk_integrations`, `sk_sequences`, `sk_flows`, `sk_comments`, `sk_billing`, `sk_appearance`, `sk_transfer`, `sk_insights`, `sk_observability` (sem modelos) e `sk_instance` (apenas o comando `instance`, sem modelos); o exemplo usa `example_notes`. `AUTH_USER_MODEL='sk_accounts.User'` precisa existir antes da primeira migration. Renomear qualquer label depois que há histórico exige migração estrutural e de dados.
+Os labels estáveis do núcleo são `sk_accounts`, `sk_tenancy`, `sk_access`, `sk_system`, `sk_audit`, `sk_jobs`, `sk_events`, `sk_notifications`, `sk_files`, `sk_integrations`, `sk_sequences`, `sk_flows`, `sk_comments`, `sk_documents`, `sk_billing`, `sk_appearance`, `sk_transfer`, `sk_insights`, `sk_observability` (sem modelos) e `sk_instance` (apenas o comando `instance`, sem modelos); o exemplo usa `example_notes`. `AUTH_USER_MODEL='sk_accounts.User'` precisa existir antes da primeira migration. Renomear qualquer label depois que há histórico exige migração estrutural e de dados.
 
 ## Caminho de uma requisição
 

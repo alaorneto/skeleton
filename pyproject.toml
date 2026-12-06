@@ -152,6 +152,8 @@ files = [
     # #824/#825: the closed Markdown dialect and the widget of formatted text.
     "skeleton/common/markdown.py",
     "skeleton/web/markdown_widget.py",
+    # #1182: printable documents in PDF.
+    "skeleton/documents",
     # #833: states and markers of apps in the visual vocabulary.
     "skeleton/web/vocabulary.py",
     # #842: the icon of each app menu entry and the stroke icons apps ship.
@@ -266,6 +268,11 @@ disable_error_code = ["import-untyped"]
 [[tool.mypy.overrides]]
 module = ["skeleton.accounts.ldap.client"]
 disable_error_code = ["import-untyped"]
+
+# WeasyPrint ships no inline types; it is the optional extra pdf, loaded only by the engine (#1183).
+[[tool.mypy.overrides]]
+module = ["skeleton.documents.engine"]
+disable_error_code = ["import-untyped", "import-not-found"]
 
 # The protocol library (#1152) moved modules that were only ever imported in silence: they keep
 # that status until they gain annotations of their own; the modules listed in `files` stay checked.
