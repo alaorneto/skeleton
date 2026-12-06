@@ -36,6 +36,10 @@ VALUE_MAX = 1_000
 IDEMPOTENCY_MAX = 100
 
 
+class IdempotencyConflict(ValidationError):
+    """The ``idempotency_key`` already named a document of another record."""
+
+
 @dataclass(frozen=True)
 class Resolved:
     """The template chosen for an issue: the row (None for an app's model) and what is frozen of it."""
@@ -255,7 +259,7 @@ def issue(
         existing = Document.objects.filter(requested_by=actor, idempotency_key=key).first()
         if existing is not None:
             if existing.target_table.model_label != spec.model._meta.label_lower or existing.target_sysid != record.pk:
-                raise ValidationError(
+                raise IdempotencyConflict(
                     {"idempotency_key": gettext("Chave já usada em outro registro.")}, code="conflict"
                 )
             return existing
