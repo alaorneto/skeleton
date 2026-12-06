@@ -259,7 +259,8 @@ def expiring(monkeypatch):
     return state
 
 
-NO_APP_SETS = {"suites": [], "apps_update_all": {"apps": [], "problems": []}}
+AGENT_INDEX_URL = CATALOG_URL.rsplit("/", 1)[0] + "/skeleton-agent-index.json"  # Optional (#1153).
+NO_APP_SETS = {"suites": [], "apps_update_all": {"apps": [], "problems": []}, "agents": []}
 
 
 def step(version, source_id, apps=(), apps_all=(), skipped_versions=()):
@@ -295,7 +296,7 @@ def test_refresh_then_evaluate_and_check_updates_adds_paths(service, tmp_path, e
     assert set(refreshed) == {"checked_at", "sources"}
     assert refreshed["sources"] == [{"id": "official", "state": "available", "error_code": None}]
     result = service.check_updates()
-    assert set(result) == {"checked_at", "sources", "releases", "paths", "suites", "apps_update_all"}
+    assert set(result) == {"checked_at", "sources", "releases", "paths", "suites", "apps_update_all", "agents"}
     assert [(row["version"], row["state"]) for row in result["releases"]] == [
         ("0.6.3", "available"),
         ("0.7.2", "available"),
@@ -306,7 +307,7 @@ def test_refresh_then_evaluate_and_check_updates_adds_paths(service, tmp_path, e
         {"version": "0.7.2", "steps": [direct]},
     ]
     assert result["paths"] == [core_path(latest="0.7.2", steps=[direct], targets=targets)]
-    assert catalogue_module.evaluate(service) == {
+    assert {**catalogue_module.evaluate(service), "agents": []} == {
         "releases": result["releases"],
         "paths": result["paths"],
         **NO_APP_SETS,
@@ -325,7 +326,7 @@ def test_update_status_never_reaches_the_network_and_follows_the_inventory(servi
     network.responses[CATALOG_URL] = json.dumps({"signed": True, "body": body(core_entry("0.6.3"))}).encode()
     service.config["catalogue_sources"] = [{"id": "remote", "url": CATALOG_URL}]
     checked = service.check_updates()
-    assert len(network.requests) == 1
+    assert [url for url, _ in network.requests] == [CATALOG_URL, AGENT_INDEX_URL]
     status = service.update_status()
     assert status["checked_at"] == checked["checked_at"] and status["sources"] == checked["sources"]
     assert status["paths"][0]["steps"] == [step("0.6.3", "remote")]
@@ -333,7 +334,7 @@ def test_update_status_never_reaches_the_network_and_follows_the_inventory(servi
     state["inventory"]["core"]["version"] = "0.6.3"
     catalogue_module.atomic_json(service.store.root / "active.json", state)
     assert service.update_status()["paths"] == [core_path(installed="0.6.3")]
-    assert len(network.requests) == 1
+    assert len(network.requests) == 2
 
 
 def test_update_status_without_deployment_is_empty(tmp_path, expiring):

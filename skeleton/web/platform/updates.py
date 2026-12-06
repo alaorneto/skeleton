@@ -391,7 +391,29 @@ def _agent_first(request, artifact, agent, *, identifiers=None, artifacts=None, 
     otherwise (or when the agent refuses), "Atualize o agente primeiro" says what to do here.
     """
     offer = artifact.get("agent") or {}
-    if automatic and offer.get("update_required") and agent.get("self_update"):
+    protocol = offer.get("protocol") if isinstance(offer.get("protocol"), dict) else {}
+    package = None
+    if protocol.get("supported") is False and _text(protocol.get("required"), 16):
+        package = agent_package_for(protocol["required"])  # One agent per major (#1153).
+    if automatic and package is not None and agent.get("self_update"):
+        try:
+            fetched = agent_client().fetch_release(
+                component_id=AGENT_COMPONENT, version=package["version"], source_id=package["source_id"]
+            )
+            if fetched.get("kind") != "agent" or not DIGEST.fullmatch(str(fetched.get("digest"))):
+                raise AgentError("package_verification_failed", 409)
+            return _start_agent_update(
+                request,
+                digest=fetched["digest"],
+                required=package["version"],
+                action="core_update",
+                identifiers=identifiers,
+                artifacts=artifacts,
+                scope=scope,
+            )
+        except (ValueError, RuntimeError, OSError) as exc:
+            _error(request, exc)
+    elif automatic and offer.get("update_required") and agent.get("self_update"):
         try:
             return _start_agent_update(
                 request,
@@ -415,6 +437,8 @@ def _agent_first(request, artifact, agent, *, identifiers=None, artifacts=None, 
             identifiers=identifiers,
             plan_artifacts=artifacts,
             manual=manual_update(agent, artifact.get("digest")),
+            package=package,
+            protocol=protocol,
         ),
     )
 
@@ -1020,10 +1044,76 @@ def mark_agent_first(cards, agent):
     return cards
 
 
+AGENT_COMPONENT = "skeleton-deployment-agent"
+
+
+def agent_rows(status):
+    """The agent packages of the verified agent indexes (#1153), newest first, in a closed shape."""
+    rows = []
+    for row in (status.get("agents") if isinstance(status, dict) else None) or ():
+        if not isinstance(row, dict):
+            continue
+        version, source_id = _text(row.get("version"), 64), _text(row.get("source_id"), 128)
+        protocol = _text(row.get("protocol"), 16)
+        try:
+            parsed = Version(version or "")
+        except InvalidVersion:
+            continue
+        if source_id and protocol:
+            rows.append(
+                {
+                    "version": version,
+                    "source_id": source_id,
+                    "protocol": protocol,
+                    "patch": row.get("patch") is True,
+                    "security": row.get("security") is True,
+                    "parsed": parsed,
+                }
+            )
+    return sorted(rows, key=lambda row: row["parsed"], reverse=True)
+
+
+def agent_package_for(required):
+    """The newest agent package of the verified indexes that runs protocol ``required``, or None.
+
+    A new major of the agent is offered only so: when a core release needs its protocol (#1153).
+    """
+    from skeleton.system.packaging.deployment import DeploymentDocumentError, protocol_supported
+
+    try:
+        status = agent_client().update_status()
+    except (ValueError, RuntimeError, OSError):
+        return None
+    for row in agent_rows(status):
+        try:
+            if protocol_supported(required, row["protocol"]):
+                return row
+        except DeploymentDocumentError:
+            continue
+    return None
+
+
 def agent_upgrade(status, agent):
-    """Newest compatible core release in the verified catalogue above the running agent (#1127)."""
+    """The agent update the catalogue offers above the running agent (#1127, #1153).
+
+    An agent with its own packages (it reports its protocol) is offered the newest patch of its
+    major from the agent index; a newer major waits for a core release that needs it. An older
+    agent is offered, as before, the newest core release (whose package carries an agent).
+    """
     current = _text(agent.get("version"), 64) if isinstance(agent, dict) else None
     if current is None or not isinstance(status, dict):
+        return None
+    if isinstance(status.get("agents"), list) and _text(agent.get("protocol"), 16):
+        for row in agent_rows(status):
+            if row["patch"]:
+                return {
+                    "version": row["version"],
+                    "source_id": row["source_id"],
+                    "self_update": bool(agent.get("self_update")),
+                    "patch": True,
+                    "security": row["security"],
+                    "package": True,
+                }
         return None
     try:
         installed = Version(current)
@@ -1111,6 +1201,28 @@ def upload_action(artifact):
     return digest, "update" if manifest.get("app_id") in installed else "install"
 
 
+def _agent_package_page(request, artifact):
+    """An uploaded agent package (#1153): what it is and the button that installs it."""
+    manifest = artifact.get("manifest") if isinstance(artifact.get("manifest"), dict) else {}
+    offer = artifact.get("agent") if isinstance(artifact.get("agent"), dict) else {}
+    try:
+        agent = agent_client().inventory().get("agent") or {}
+    except (ValueError, RuntimeError, OSError):
+        agent = {}
+    package = {
+        "digest": artifact.get("digest") if DIGEST.fullmatch(str(artifact.get("digest"))) else None,
+        "version": _text(manifest.get("version"), 64),
+        "protocol": _text(manifest.get("protocol"), 16),
+        "security": manifest.get("security") is True,
+        "newer": offer.get("update_required") is True,
+    }
+    return render(
+        request,
+        "skeleton/web/platform/updates/agent-package.html",
+        _context(PLATFORM, "upload", package=package, agent=agent, manual=manual_update(agent, package["digest"])),
+    )
+
+
 def _upload_page(request, form, *, status=200):
     area = _area(request.POST.get("area") or request.GET.get("area"))
     return render(
@@ -1141,6 +1253,8 @@ def _upload(request):
                         stream.write(chunk)
                 source.chmod(0o600)
                 artifact = agent_client().upload(source)
+            if artifact.get("kind") == "agent":
+                return _agent_package_page(request, artifact)
             digest, action = upload_action(artifact)
             return _plan_page(
                 request,
@@ -2105,6 +2219,12 @@ def _catalog_agent_upgrade(request, version, source_id):
             if parsed < current_v:
                 raise AgentError("agent_downgrade_forbidden", 409)
         status = agent_client().update_status()
+        if any(row["version"] == version and row["source_id"] == source_id for row in agent_rows(status)):
+            artifact = agent_client().fetch_release(component_id=AGENT_COMPONENT, version=version, source_id=source_id)
+            digest = artifact.get("digest") if isinstance(artifact, dict) else None
+            if artifact.get("kind") != "agent" or not isinstance(digest, str) or not DIGEST.fullmatch(digest):
+                raise AgentError("package_verification_failed", 409)
+            return _start_agent_update(request, digest=digest, required=version, action="agent_only")
         allowed = any(
             isinstance(row, dict)
             and row.get("component_id") == CORE_COMPONENT
@@ -2153,12 +2273,13 @@ def update_agent(request):
     digest = request.POST.get("release", "")
     if not DIGEST.fullmatch(digest):
         return HttpResponse(gettext("Digest de pacote inválido."), status=400)
+    only = request.POST.get("only") == "agent"  # An uploaded agent package (#1153): no core plan after it.
     try:
         return _start_agent_update(
             request,
             digest=digest,
-            required=None,
-            action="core_update",
+            required=_text(request.POST.get("version"), 64) if only else None,
+            action="agent_only" if only else "core_update",
             identifiers=_identifiers(request.POST),
             artifacts=request.POST.get("artifacts", ""),
         )

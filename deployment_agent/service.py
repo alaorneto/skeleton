@@ -256,6 +256,8 @@ class DeploymentService:
                     return self._upload_release(temporary)
                 if kind == "suite":
                     return self._upload_suite(temporary)
+                if kind == "agent":
+                    return self._upload_agent(temporary)
                 package = validate_package(temporary, publishers.service_trust(self), contract=ENVELOPE)
             except PackageError:
                 raise AgentError("package_verification_failed") from None
@@ -282,6 +284,18 @@ class DeploymentService:
         publishers.require_kind(self.config, suite.manifest)
         self._store_upload(temporary, suite.digest)
         return {"digest": suite.digest, "kind": "suite", "manifest": suite.manifest}
+
+    def _upload_agent(self, temporary: Path) -> JSON:
+        """The agent's own package (#1153): kept by digest; the agent decides on ``POST /agent/update``."""
+        from skeleton_protocol.agent_package import validate_agent_package
+
+        verified = validate_agent_package(temporary, publishers.service_trust(self))
+        publishers.require_kind(self.config, verified.manifest)  # Agent packages: the agent file only.
+        self._store_upload(temporary, verified.digest)
+        manifest = verified.manifest
+        offer = self._agent_offer({"version": manifest["version"]})
+        offer.update(protocol=manifest["protocol"], security=manifest.get("security", False))
+        return {"digest": verified.digest, "kind": "agent", "manifest": manifest, "agent": offer}
 
     def _release_target(self, manifest: JSON) -> JSON | None:
         try:

@@ -1,4 +1,4 @@
-"""The agent's version and its self-update from a signed release package (#497).
+"""The agent's version and its self-update from a signed package (#497, #1153).
 
 A virtualenv cannot be moved and a process does not replace its running code, so an update builds
 a new virtualenv beside the current one, tests it (``selfcheck``), swaps the ``current`` symlink
@@ -10,9 +10,13 @@ atomically and exits with ``RESTART_EXIT_CODE`` for the supervisor to start the 
       versions/<version>-<12 hex of the release digest>/
         venv/  wheels/  requirements.lock  READY
 
-Only a release package signed by an approved publisher that also published the installed core
-(or one the operator lists in ``agent_publishers``) replaces the agent. Installation is offline
-and hash-locked; command output never leaves the agent.
+The agent comes from its own package (``kind: "agent"``, #1153): the agent wheel, which carries
+the protocol library, and the hash-locked dependencies of each target; the core is not part of
+the agent's environment. A release package that carries an agent wheel is still accepted, the
+path of the last update before the agent's own packages. Only a package signed by an approved
+publisher that also published the installed core (or one the operator lists in
+``agent_publishers``) replaces the agent. Installation is offline and hash-locked; command output
+never leaves the agent.
 """
 
 import importlib.metadata
@@ -31,10 +35,11 @@ from packaging.markers import default_environment
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
+from skeleton_protocol.agent_package import VerifiedAgent, read_agent_member, validate_agent_package
 from skeleton_protocol.archive import extract_package, validate_package
 from skeleton_protocol.contract import ENVELOPE
 from skeleton_protocol.errors import PackageError
-from skeleton_protocol.release import match_release_target, read_release_member, validate_release
+from skeleton_protocol.release import match_release_target, package_kind, read_release_member, validate_release
 
 from .storage import AgentError, artifact_id, atomic_bytes, atomic_json, deployment_lock, file_hash, load_json, now
 from .types import JSON, StrPath
@@ -71,11 +76,29 @@ def agent_root(config: "Config | Mapping[str, Any]", root: StrPath | None = None
     return path
 
 
-def check_release(
-    config: "Config | Mapping[str, Any]", verified: "VerifiedRelease", *, core_publisher: str | None
-) -> JSON:
-    """The target of this interpreter in a release package allowed to replace the agent."""
-    agent = verified.manifest.get("agent")
+def agent_of(verified: Any) -> JSON | None:
+    """``{version, wheel, sha256}`` of the agent a package brings: its own package or a release's."""
+    if isinstance(verified, VerifiedAgent):
+        return {"version": verified.manifest["version"], **verified.manifest["agent"]}
+    return verified.manifest.get("agent")
+
+
+def _agent_version_of(verified: Any) -> str:
+    agent = agent_of(verified)
+    if not agent:
+        raise AgentError("release_without_agent", 409)
+    return str(agent["version"])
+
+
+def _member(verified: Any, name: str) -> bytes:
+    if isinstance(verified, VerifiedAgent):
+        return read_agent_member(verified, name)
+    return read_release_member(verified, name)
+
+
+def check_release(config: "Config | Mapping[str, Any]", verified: Any, *, core_publisher: str | None) -> JSON:
+    """The target of this interpreter in a package (agent or release) allowed to replace the agent."""
+    agent = agent_of(verified)
     if not agent:
         raise AgentError("release_without_agent", 409)
     allowed = set(config.get("agent_publishers") or ())
@@ -145,15 +168,30 @@ def _core_wheel(config: "Config | Mapping[str, Any]", verified: "VerifiedRelease
     return wheels / names[0]
 
 
-def version_name(verified: "VerifiedRelease") -> str:
-    return f"{verified.manifest['agent']['version']}-{verified.digest[:12]}"
+def version_name(verified: Any) -> str:
+    agent = agent_of(verified) or {}
+    return f"{agent.get('version')}-{verified.digest[:12]}"
 
 
-def build_version(
-    config: "Config", verified: "VerifiedRelease", target: JSON, *, root: Path, run: Runner = subprocess.run
-) -> Path:
+def _lock(config: "Config", verified: Any, target: JSON, wheels: Path, agent: JSON) -> str:
+    """The hash lock of the new environment: the target's, the agent and, from a release, its core."""
+    lock = _member(verified, target["lock"]).decode("utf-8").rstrip("\n")
+    if not isinstance(verified, VerifiedAgent):
+        core = _core_wheel(config, verified, wheels)
+        core_version = next(
+            item["version"]
+            for item in verified.core_manifest["python_dependencies"]
+            if canonicalize_name(item["name"]) == "django-skeleton"
+        )
+        lock += f"\ndjango-skeleton=={core_version} --hash=sha256:{file_hash(core)}"
+    return lock + f"\n{DISTRIBUTION}=={agent['version']} --hash=sha256:{agent['sha256']}\n"
+
+
+def build_version(config: "Config", verified: Any, target: JSON, *, root: Path, run: Runner = subprocess.run) -> Path:
     """Build and test ``versions/<name>``; a partial directory is always removed."""
-    agent = verified.manifest["agent"]
+    agent = agent_of(verified)
+    if not agent:
+        raise AgentError("release_without_agent", 409)
     directory = root / "versions" / version_name(verified)
     if (directory / "READY").is_file():
         return directory
@@ -163,16 +201,8 @@ def build_version(
         wheels = directory / "wheels"
         wheels.mkdir(parents=True, mode=0o755)
         for member in [*target["wheels"], agent["wheel"]]:
-            atomic_bytes(wheels / Path(member).name, read_release_member(verified, member), 0o644)
-        core = _core_wheel(config, verified, wheels)
-        core_version = next(
-            item["version"]
-            for item in verified.core_manifest["python_dependencies"]
-            if canonicalize_name(item["name"]) == "django-skeleton"
-        )
-        lock = read_release_member(verified, target["lock"]).decode("utf-8").rstrip("\n")
-        lock += f"\ndjango-skeleton=={core_version} --hash=sha256:{file_hash(core)}"
-        lock += f"\n{DISTRIBUTION}=={agent['version']} --hash=sha256:{agent['sha256']}\n"
+            atomic_bytes(wheels / Path(member).name, _member(verified, member), 0o644)
+        lock = _lock(config, verified, target, wheels, agent)
         atomic_bytes(directory / "requirements.lock", lock.encode("utf-8"), 0o644)
         python = directory / "venv" / "bin" / "python"
         _run(run, config, [sys.executable, "-m", "venv", directory / "venv"])
@@ -239,8 +269,11 @@ def switch(root: Path, directory: Path, *, release: str, version: str) -> JSON:
     return state
 
 
-def _verified(config: "Config | Mapping[str, Any]", path: Path) -> "VerifiedRelease":
+def _verified(config: "Config | Mapping[str, Any]", path: Path) -> Any:
+    """An agent package (#1153) or a release package that carries the agent, verified."""
     try:
+        if package_kind(path) == "agent":
+            return validate_agent_package(path, config["approved_publishers"])
         return validate_release(path, config["approved_publishers"], contract=ENVELOPE)
     except PackageError:
         raise AgentError("package_verification_failed", 409) from None
@@ -275,7 +308,7 @@ def update(
         verified = _verified(service.config, service.store.path("uploads", artifact_id(release_digest)))
         target = check_release(service.config, verified, core_publisher=_core_publisher(service))
         directory = build_version(service.config, verified, target, root=root, run=run)
-        version = verified.manifest["agent"]["version"]
+        version = _agent_version_of(verified)
         previous = agent_version()
         switch(root, directory, release=verified.digest, version=version)
         journal = service.store.root / "agent-updates"
@@ -334,7 +367,7 @@ def update_cluster(
         path = service.store.path("uploads", artifact_id(release_digest))
         verified = _verified(service.config, path)
         target = check_release(service.config, verified, core_publisher=_core_publisher(service))
-        version = verified.manifest["agent"]["version"]
+        version = _agent_version_of(verified)
         from .assembly import ensure_recorded
 
         # Every node fetches this package from where it came from, never from this node (#936).
@@ -395,7 +428,7 @@ def follow_agent_target(service: "DeploymentService", *, run: Runner = subproces
     ensure_artifact(service, target["release"])
     path = service.store.path("uploads", artifact_id(target["release"]))
     verified = _verified(service.config, path)
-    if verified.digest != target["release"] or verified.manifest["agent"]["version"] != target["version"]:
+    if verified.digest != target["release"] or (agent_of(verified) or {}).get("version") != target["version"]:
         raise AgentError("package_verification_failed", 409)
     built = check_release(service.config, verified, core_publisher=_core_publisher(service))
     with deployment_lock(service.store.root, blocking=True):

@@ -671,7 +671,7 @@ def _finalize(
             core=core["version"],
             environment=environment,
             django=django,
-            provided=installed_bundled_app_ids(config),  # Same verdict as the plan check (#254).
+            provided=plan_check.provided_app_ids(config, backend, store),  # Same verdict as the plan check (#254).
             suites=suites,
         )
     else:
@@ -702,8 +702,15 @@ def _finalize(
 
 
 def retained_libraries(previous: JSON, entries: Sequence[JSON], opted_in: Sequence[str]) -> list[str]:
-    """First-party libraries kept retained after the last app using them left (#793)."""
-    from skeleton.conf.bundled import next_retained_libraries
+    """First-party libraries kept retained after the last app using them left (#793).
+
+    Read from the core beside the agent; an agent installed from its own package (#1153) has none
+    and keeps the libraries already retained (a release from 0.21.0 answers in its plan-check).
+    """
+    try:
+        from skeleton.conf.bundled import next_retained_libraries
+    except ModuleNotFoundError:
+        return list(previous.get("retained_libraries") or [])
 
     return next_retained_libraries(previous, entries, opted_in)
 

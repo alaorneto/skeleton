@@ -257,8 +257,10 @@ def check_release(
 def provided_app_ids(config: "Config", backend: "Backend", store: "Store") -> tuple[str, ...]:
     """The app IDs the core provides (#254) for a check made before the target release exists.
 
-    The core installed beside the agent answers, as before; without one, the active release's
-    plan-check does. The target release decides again when it is built (:func:`check_release`).
+    The core installed beside the agent answers, as before; without one (an agent installed from
+    its own package, #1153), the active release's plan-check does, or for a release older than it
+    a probe of its ``skeleton.conf.bundled``. The target release decides again when it is built
+    (:func:`check_release`).
     """
     from .config import installed_bundled_app_ids, opted_in_bundled_names
 
@@ -272,7 +274,35 @@ def provided_app_ids(config: "Config", backend: "Backend", store: "Store") -> tu
     except (OSError, ValueError, AttributeError):
         core = None
     if not supported(core):
-        raise AgentError("bundled_map_unavailable", 409)
+        return bundled_probe(backend, store, active, opted_in_bundled_names(config))
     response = run(backend, store, active, build_request(opted_in=opted_in_bundled_names(config)))
     require_valid(response)
     return tuple(response["bundled"]["app_ids"])
+
+
+def bundled_probe(backend: "Backend", store: "Store", release: Path, names: Sequence[str]) -> tuple[str, ...]:
+    """The first-party app IDs of a release older than plan-check, read by a probe run in it (#1153)."""
+    from . import bundled_probe as script
+
+    directory = store.root / "probe"
+    directory.mkdir(exist_ok=True, mode=0o700)
+    output = directory / f"bundled-{uuid4()}.json"
+    runner = "import runpy,sys; script=sys.argv.pop(1); runpy.run_path(script, run_name='__main__')"
+    try:
+        backend.python(
+            release,
+            ["-c", runner, Path(script.__file__), json.dumps(list(names)), output],
+            "build",
+            code="bundled_map_unavailable",
+        )
+        if not output.is_file() or output.stat().st_size > MAX_RESPONSE_BYTES:
+            raise AgentError("bundled_map_unavailable", 409)
+        return tuple(_texts(json.loads(output.read_bytes())))
+    except (OSError, ValueError):
+        raise AgentError("bundled_map_unavailable", 409) from None
+    except AgentError as error:
+        if error.code == "plan_check_invalid":
+            raise AgentError("bundled_map_unavailable", 409) from None
+        raise
+    finally:
+        output.unlink(missing_ok=True)

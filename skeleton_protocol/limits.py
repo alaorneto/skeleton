@@ -162,6 +162,14 @@ RELEASE_FORMATS = (1,)
 
 
 AGENT_DISTRIBUTION = "skeleton-deployment-agent"
+# The agent's own signed package (#1153): its version, the protocol it runs and per-target locks.
+AGENT_KIND = "agent"
+AGENT_FORMATS = (1,)
+# The publisher's agent index (#1153), a signed document of its own beside the core index: an
+# agent that predates it never reads it, so the core index keeps its formats.
+AGENT_INDEX_VERSIONS = (1,)
+AGENT_INDEX_ASSET = "skeleton-agent-index.json"
+AGENT_TAG_PREFIX = "agent-v"
 # The protocol library (#1152): a second wheel of the core package, bundled inside the agent wheel.
 PROTOCOL_DISTRIBUTION = "skeleton-protocol"
 

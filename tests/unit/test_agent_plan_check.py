@@ -260,3 +260,45 @@ def test_the_build_takes_the_release_s_verdict(tmp_path, monkeypatch):
     assert [entry["manifest"]["app_id"] for entry in result["apps"]] == ["org.test.base", "org.test.top"]
     assert result["retained_libraries"] == [] and result["generation"] == 4
     assert json.loads((release / "inventory.json").read_text())["generation"] == 4
+
+
+class Probe:
+    """A backend whose ``python`` runs the probe in this interpreter, as the release's would."""
+
+    def __init__(self, active, *, fail=False):
+        self.active_path, self.fail, self.calls = active, fail, []
+
+    def active(self):
+        return self.active_path
+
+    def python(self, release, arguments, profile, *, code):
+        import subprocess
+        import sys
+
+        self.calls.append((profile, code))
+        if self.fail:
+            raise AgentError(code, 409)
+        root = Path(__file__).resolve().parents[2]
+        subprocess.run([sys.executable, *map(str, arguments)], check=True, cwd=root, capture_output=True)
+
+
+def test_without_a_core_beside_the_agent_an_older_release_answers_through_a_probe(tmp_path, monkeypatch, subtests):
+    """An agent installed from its own package (#1153) has no core: the active release answers."""
+    from deployment_agent import config as agent_config
+    from skeleton.conf.bundled import library_app_ids
+
+    def missing(config):
+        raise ModuleNotFoundError("skeleton")
+
+    monkeypatch.setattr(agent_config, "installed_bundled_app_ids", missing)
+    active = tmp_path / "active"
+    active.mkdir()
+    (active / "inventory.json").write_text(json.dumps({"core": {"manifest": core("0.19.0")}}))
+    with subtests.test("probe"):
+        backend = Probe(active)
+        ids = plan_check.provided_app_ids({}, backend, Store(tmp_path))
+        assert ids == library_app_ids() and backend.calls == [("build", "bundled_map_unavailable")]
+        assert list((tmp_path / "probe").iterdir()) == []  # The answer file never stays.
+    with subtests.test("the release cannot answer"), pytest.raises(AgentError) as raised:
+        plan_check.provided_app_ids({}, Probe(active, fail=True), Store(tmp_path))
+    assert raised.value.code == "bundled_map_unavailable"

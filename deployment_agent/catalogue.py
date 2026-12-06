@@ -18,7 +18,9 @@ from skeleton_protocol.catalog import validate_catalog
 from skeleton_protocol.contract import ENVELOPE
 from skeleton_protocol.dependencies import DependencyProblem, SetResolution, catalog_candidates, solve_component_set
 from skeleton_protocol.errors import PackageError
+from skeleton_protocol.limits import AGENT_DISTRIBUTION
 
+from . import agent_index
 from .github import INDEX_ASSET, MAX_INDEX_BYTES, GitHub, NoRedirect, artifact_reference, find_asset
 from .paths import component_path, core_lineage_skipped, core_path_with_apps
 from .plan_check import provided_app_ids
@@ -187,6 +189,8 @@ def refresh_sources(service: "DeploymentService") -> JSON:
                     "checked_at": result["checked_at"],
                 },
             )
+            # The source's agent index (#1153): optional, and never what makes the source unavailable.
+            agent_index.refresh(service, source, result["checked_at"])
         except Exception as error:  # noqa: BLE001 - one unverifiable source never hides the others
             entry.update(
                 state="unavailable",
@@ -1054,16 +1058,30 @@ def scheduled_check(service: "DeploymentService") -> str:
     return "checked"
 
 
+def _agents(service: "DeploymentService") -> list[JSON]:
+    """The newer agents of the verified agent indexes (#1153); never what fails the status."""
+    try:
+        return agent_index.offers(service)
+    except Exception as error:  # noqa: BLE001 - the core and apps stay listed whatever happens here
+        log_internal_error(error)
+        return []
+
+
 def check_updates(service: "DeploymentService") -> JSON:
-    """Refresh every source, then evaluate: ``{checked_at, sources, releases, paths}``."""
-    return {**refresh_sources(service), **evaluate(service)}
+    """Refresh every source, then evaluate: ``{checked_at, sources, releases, paths, agents}``."""
+    return {**refresh_sources(service), **evaluate(service), "agents": _agents(service)}
 
 
 def update_status(service: "DeploymentService") -> JSON:
     """The last refresh and a fresh evaluation of the cached indexes (#493); never online."""
     path = service.store.root / "catalogue-status.json"
     status = load_json(path) if path.exists() else {"checked_at": None, "sources": []}
-    return {"checked_at": status.get("checked_at"), "sources": status.get("sources", []), **evaluate(service)}
+    return {
+        "checked_at": status.get("checked_at"),
+        "sources": status.get("sources", []),
+        **evaluate(service),
+        "agents": _agents(service),
+    }
 
 
 def _identity_conflict(manifest: JSON, component_id: str, version: str, entry: JSON) -> bool:
@@ -1238,6 +1256,10 @@ def fetch_release(
         raise AgentError("invalid_catalogue_selection")
     if not isinstance(component_id, str) or not isinstance(version, str):
         raise AgentError("invalid_catalogue_selection")
+    if component_id == AGENT_DISTRIBUTION:
+        if accept_digest is not None:
+            raise AgentError("invalid_catalogue_selection")  # The agent never accepts other bytes for itself.
+        return agent_index.fetch(service, version, source_id)
     source, body = _verified_source(service, source_id)
     entries = [
         entry for entry in body["entries"] if entry["component_id"] == component_id and entry["version"] == version

@@ -4,7 +4,7 @@
 <form method="post" enctype="multipart/form-data" action="{% url 'platform:updates-upload' %}" class="card">
   {% csrf_token %}<input type="hidden" name="area" value="{{ area }}">
   <h2>{% translate "Enviar pacote assinado" %}</h2>
-  <p class="mt-1 mb-5 text-sm/6 text-body">{% translate "Para um pacote recebido por fora das fontes: do núcleo, de um aplicativo ou um pacote de release. O agente confere a assinatura e o conteúdo; depois você confere o impacto e aprova. Nada é aplicado nesta etapa." %}</p>
+  <p class="mt-1 mb-5 text-sm/6 text-body">{% translate "Para um pacote recebido por fora das fontes: do núcleo, de um aplicativo, do agente de deployment ou um pacote de release. O agente confere a assinatura e o conteúdo; depois você confere o impacto e aprova. Nada é aplicado nesta etapa." %}</p>
   {% with form=upload_form %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}{% endwith %}
   <div class="form-actions"><button type="submit" class="btn btn-primary" data-busy-label="{% translate "Enviando e verificando…" %}">{% include "skeleton/web/components/icon.html" with name="check" %}{% translate "Enviar e verificar" %}</button></div>
 </form>
