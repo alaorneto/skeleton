@@ -138,11 +138,10 @@ def test_fetched_release_preselects_the_matching_action(monkeypatch, component, 
         "/platform/updates/fetch/", {"component_id": component, "version": "1.0.0", "source_id": "main"}
     )
     assert response.status_code == 200
-    # The operation is a radio card (#958): the matching one comes checked.
-    [checked] = re.findall(
-        r'<input type="radio" name="action" value="([^"]+)"[^>]*\bchecked\b', response.content.decode()
-    )
-    assert checked == expected
+    # The fetched release opens the plan summary (#1155) with the matching operation.
+    assert response.templates[0].name == "skeleton/web/platform/updates/plan.html"
+    [chosen] = re.findall(r'<input type="hidden" name="action" value="([^"]+)">', response.content.decode())
+    assert chosen == expected
 
 
 OTHER_DIGEST = "d" * 64
