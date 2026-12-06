@@ -29,6 +29,8 @@ PUBLIC_CORE_NAMES: dict[str, frozenset[str] | None] = {
     "skeleton.common.money": frozenset(
         {"CURRENCY_EXPONENTS", "exponent", "format_amount", "parse", "percent", "scale", "validate_currency"}
     ),
+    # The IANA time zones read once per process (#1167): never ``available_timezones()`` per request.
+    "skeleton.common.timezones": frozenset({"is_time_zone", "time_zone_choices", "time_zones"}),
     # Formatted text (#824): the closed Markdown dialect, rendered as escaped HTML by the server.
     "skeleton.common.markdown": frozenset(
         {

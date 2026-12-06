@@ -518,6 +518,9 @@ Todo `select` de uma página que carrega o `site.js` (o shell do núcleo, o setu
 - **Sem JavaScript**, o `select` aparece como é, e a página funciona igual.
 - **Textos.** Os textos do campo ("Nenhuma opção encontrada.", "Digite para buscar", a contagem e "Remover …") vêm traduzidos nos atributos `data-combobox-*` da tag `<script>` do `site.js` em `skeleton/web/base.html` e `skeleton/setup/base.html`.
 - **`SearchSelect` e `SearchSelectMultiple`** continuam aceitos, mas não são mais necessários para a busca: só marcam a lista como longa, e `form_layout` dá ao campo a sobra da linha. Os atributos `data-combobox-label` e `data-combobox-empty` deixaram de existir.
+- **Listas longas custam pouco** ([#1167](https://github.com/alaorneto/skeleton/issues/1167)). O Django desenha cada opção com um template; `SearchSelect` e `SearchSelectMultiple` desenham o `select` em Python, com o mesmo HTML, byte a byte, e o mesmo escape. As cerca de 600 opções de fuso horário levavam cerca de 11 ms com os templates e levam 1,6 ms em Python, medidas numa máquina de desenvolvimento. Use um deles em toda lista com centenas de opções. Uma subclasse que troca `template_name` ou `option_template_name` volta ao desenho do Django.
+- **Fusos horários.** A lista vem de `skeleton.common.timezones`: `time_zones()` lê o banco de fusos do Python uma vez por processo, `time_zone_choices()` dá os pares para um `ChoiceField`, e `is_time_zone()` valida um valor gravado. Não chame `zoneinfo.available_timezones()` numa requisição: ela percorre o disco a cada chamada.
+- **Busca no servidor não foi adotada.** Com o desenho em Python e a lista lida uma vez, a lista inteira continua na página e a busca roda no navegador. Uma lista que dependa do ator e chegue a milhares de opções usa o seletor de referências do gateway, que já busca no servidor.
 
 ## Páginas em blocos
 

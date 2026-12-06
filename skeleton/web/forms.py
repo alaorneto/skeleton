@@ -48,18 +48,17 @@ class ProfileForm(forms.Form):
     profile_revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
 
     def __init__(self, *args, **kwargs):
-        from zoneinfo import available_timezones
-
         from django.conf import settings
 
         from skeleton.accounts.models import ColorScheme
+        from skeleton.common.timezones import time_zone_choices
         from skeleton.web.form_widgets import ChoiceCards, SearchSelect
 
         super().__init__(*args, **kwargs)
         # Each choice always sends a value ("Padrão" included): none of them is "(opcional)".
         timezone = self.fields["timezone"]
         timezone.widget = SearchSelect()
-        timezone.choices = [("", gettext("Padrão"))] + [(zone, zone) for zone in sorted(available_timezones())]
+        timezone.choices = [("", gettext("Padrão")), *time_zone_choices()]  # Read once per process (#1167).
         timezone.marked_required = True
         language = self.fields["language"]
         language.choices = [("", gettext("Padrão")), *settings.LANGUAGES]
