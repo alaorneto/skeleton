@@ -43,7 +43,7 @@ def approved_deployment(tmp_path, monkeypatch):
     }
     plan["digest"] = digest(plan)
     previous_inventory = {"generation": 0}
-    target_inventory = {"generation": 1, "core": {"version": "0.20.0"}}
+    target_inventory = {"generation": 1, "core": {"version": "0.21.0"}}
     store.put(
         "plans",
         plan["id"],

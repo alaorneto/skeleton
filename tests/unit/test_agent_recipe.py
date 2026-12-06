@@ -24,7 +24,7 @@ def graph(**values):
 def test_the_document_and_the_legacy_recipe_run_the_same_steps_today():
     from skeleton.versioning import core_version
 
-    document = recipe.resolve(graph(), "0.20.0")
+    document = recipe.resolve(graph(), "0.21.0")
     legacy = recipe.resolve(graph(deployment=None), core_version()["version"])
     assert document["source"] == "document" and legacy["source"] == "legacy"
     assert {key: document[key] for key in ("protocol", "migration_mode", "phases")} == {
@@ -66,10 +66,10 @@ def test_a_release_is_refused_before_any_maintenance(subtests):
     }
     for name, (probe, code) in cases.items():
         with subtests.test(name), pytest.raises(AgentError) as refused:
-            recipe.resolve(probe, "0.20.0")
+            recipe.resolve(probe, "0.21.0")
         assert refused.value.code == code
     with pytest.raises(AgentError) as unsupported:
-        recipe.resolve(graph(deployment=json.dumps({**document, "protocol": "1.4"})), "0.20.0")
+        recipe.resolve(graph(deployment=json.dumps({**document, "protocol": "1.4"})), "0.21.0")
     assert unsupported.value.details == {"required_protocol": "1.4", "supported": recipe.AGENT_PROTOCOL}
 
 
@@ -92,7 +92,7 @@ def _service(backend):
 
 def test_the_steps_run_in_the_order_of_the_phases_with_their_roles_and_stages():
     backend = Recorder()
-    document = recipe.resolve(graph(), "0.20.0")
+    document = recipe.resolve(graph(), "0.21.0")
     recipe.run(_service(backend), Path("/r"), document, plan={"migration_mode": "atomic"}, operation={})
     assert [call[0][0] for call in backend.calls] == [
         "migrate_atomic",
@@ -116,7 +116,7 @@ def test_the_steps_run_in_the_order_of_the_phases_with_their_roles_and_stages():
 
 
 def test_a_failing_step_stops_with_its_code_and_a_rolling_patch_skips_migrate():
-    document = recipe.resolve(graph(), "0.20.0")
+    document = recipe.resolve(graph(), "0.21.0")
     failing = Recorder(fail="upgrade_app_activation")
     with pytest.raises(AgentError) as failed:
         recipe.run(_service(failing), Path("/r"), document, plan={}, operation={})
@@ -128,6 +128,6 @@ def test_a_failing_step_stops_with_its_code_and_a_rolling_patch_skips_migrate():
 
 
 def test_a_plan_made_before_the_document_runs_the_legacy_recipe():
-    plan = {"deployment": recipe.resolve(graph(), "0.20.0")}
-    assert recipe.of_plan(plan, "0.20.0") == plan["deployment"]
+    plan = {"deployment": recipe.resolve(graph(), "0.21.0")}
+    assert recipe.of_plan(plan, "0.21.0") == plan["deployment"]
     assert recipe.of_plan({}, "0.19.1")["source"] == "legacy"

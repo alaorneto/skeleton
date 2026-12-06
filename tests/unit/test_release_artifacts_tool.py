@@ -158,11 +158,11 @@ def test_no_release_of_a_major_needs_a_newer_agent_than_its_first(tmp_path, subt
     """One agent per major (#1145): the recipe fixes the protocol of each major's first release."""
     recipe = {"protocols": {"0": "1.0", "1": "2.0"}}
     with subtests.test("same protocol"):
-        release_artifacts._check_protocol(recipe, "0.21.0", {"protocol": "1.0"})
+        release_artifacts._check_protocol(recipe, "0.22.0", {"protocol": "1.0"})
     with subtests.test("an older minor of the protocol"):
-        release_artifacts._check_protocol({"protocols": {"0": "1.2"}}, "0.21.0", {"protocol": "1.1"})
+        release_artifacts._check_protocol({"protocols": {"0": "1.2"}}, "0.22.0", {"protocol": "1.1"})
     with subtests.test("a newer minor"), pytest.raises(release_artifacts.ToolError, match="above 1.0"):
-        release_artifacts._check_protocol(recipe, "0.21.0", {"protocol": "1.1"})
+        release_artifacts._check_protocol(recipe, "0.22.0", {"protocol": "1.1"})
     with subtests.test("another major"), pytest.raises(release_artifacts.ToolError, match="above 2.0"):
         release_artifacts._check_protocol(recipe, "1.3.0", {"protocol": "3.0"})
     with subtests.test("undeclared major"), pytest.raises(release_artifacts.ToolError, match="major 2"):

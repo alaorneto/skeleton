@@ -20,7 +20,7 @@ from skeleton_protocol.contract import ENVELOPE  # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 VECTORS = ROOT / "tests" / "protocol" / "vectors"
 ENVIRONMENT = {"python_full_version": "3.14.0", "python_version": "3.14", "sys_platform": "linux"}
-RESOLVE = {"core": "0.20.0", "python": "3.14.0", "django": "6.1.3", "target_environment": ENVIRONMENT, "suites": {}}
+RESOLVE = {"core": "0.21.0", "python": "3.14.0", "django": "6.1.3", "target_environment": ENVIRONMENT, "suites": {}}
 
 
 def app(name, version="0.1.0", **dependencies):
@@ -35,7 +35,7 @@ def app(name, version="0.1.0", **dependencies):
     return manifest
 
 
-def core(version="0.20.0"):
+def core(version="0.21.0"):
     manifest = app("core", version)
     for key in ("app_id", "app_label", "package_name", "app_config", "runtime"):
         manifest.pop(key)
@@ -99,7 +99,13 @@ def check(tmp_path, backend, manifests, **options):
 
 
 def test_only_a_core_from_the_minimum_answers(subtests):
-    for version, expected in {"0.19.1": False, "0.20.0": True, "1.0.0": True, "0.20.0rc1": False}.items():
+    for version, expected in {
+        "0.19.1": False,
+        "0.20.0": False,
+        "0.21.0": True,
+        "1.0.0": True,
+        "0.21.0rc1": False,
+    }.items():
         with subtests.test(version):
             assert plan_check.supported({"version": version}) is expected
     assert plan_check.supported(None) is False and plan_check.supported({"version": "x"}) is False
@@ -241,7 +247,7 @@ def test_the_build_takes_the_release_s_verdict(tmp_path, monkeypatch):
         backend,
         release,
         {"generation": 3, "apps": []},
-        {"version": "0.20.0", "manifest": core(), "digest": "c" * 64},
+        {"version": "0.21.0", "manifest": core(), "digest": "c" * 64},
         entries,
         [top, base],
         ENVIRONMENT,

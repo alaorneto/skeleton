@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 
 PLAN_CHECK_VERSION = 1
 # The first core whose releases answer plan-check; older ones are decided by the agent's own code.
-PLAN_CHECK_MINIMUM = "0.20.0"
+PLAN_CHECK_MINIMUM = "0.21.0"
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 MAX_TEXT = 512
 RESPONSE_FIELDS = frozenset({"plan_check", "packages", "manifests", "bundled", "resolution", "retained_libraries"})

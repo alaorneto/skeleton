@@ -92,7 +92,7 @@ def preview_request(action: object, artifacts: Any, app_ids: Any) -> tuple[list[
 
 # The first core whose wheel carries the deployment document (#1143): from it on, the agent is
 # asked to update only for a protocol it does not run (#1145); older releases keep the line rule.
-DOCUMENT_CORE = "0.20.0"
+DOCUMENT_CORE = "0.21.0"
 
 
 def documented(version: str) -> bool:

@@ -992,7 +992,7 @@ def _component_names(inventory):
 
 
 # The first core whose wheel carries the deployment document (#1143); deployment_agent.planning.DOCUMENT_CORE.
-DOCUMENT_CORE = "0.20.0"
+DOCUMENT_CORE = "0.21.0"
 
 
 def mark_agent_first(cards, agent):

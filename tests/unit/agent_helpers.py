@@ -166,7 +166,7 @@ def journal_operation(service, tmp_path, **fields):
             "owned_files": owned_snapshot(release),
             "previous_owned_files": owned_snapshot(source),
             "previous_inventory": service.state()["inventory"],
-            "inventory": {"generation": 1, "apps": [], "core": {"version": "0.20.0"}},
+            "inventory": {"generation": 1, "apps": [], "core": {"version": "0.21.0"}},
         },
     )
     operation = {

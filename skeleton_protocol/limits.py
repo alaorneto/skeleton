@@ -135,7 +135,7 @@ MAX_SUITE_MEMBERS = 64
 # ``suite``, and every suite, require a core that knows suites as entities.
 SUITE_KIND = "suite"
 SUITE_MANIFEST_VERSIONS = (1,)
-SUITES_CORE_MINIMUM = "0.20.0"
+SUITES_CORE_MINIMUM = "0.21.0"
 MAX_SUITE_CONFIGURATION_FIELDS = 64
 
 
