@@ -50,15 +50,34 @@ A versão do projeto é a versão do core (`django-skeleton`), determinada a par
 
 | Arquivo | O que muda |
 |---|---|
-| `pyproject.toml` | `version` do core e o pin `skeleton-protocol==X.Y.Z` da biblioteca de protocolo |
-| `deployment_agent/pyproject.toml` | `version` do agente, na mesma versão do core (o agente não depende do core: leva uma cópia da biblioteca de protocolo) |
-| `skeleton_protocol/pyproject.toml` | `version` da biblioteca de protocolo (#1152), na mesma versão do core |
+| `pyproject.toml` | `version` do core |
 | `skeleton/contrib/calendar/manifest.json`, `skeleton/contrib/ledger/manifest.json` | `version` (apps first-party precisam acompanhar exatamente a versão do core; o startup recusa divergências) e a faixa `compatibility.skeleton`, presa ao minor corrente |
 | `skeleton/contrib/calendar/docs/service-api.md`, `skeleton/contrib/ledger/docs/service-api.md` | Faixa recomendada para quem consome a agenda e o livro contábil |
 | `docs/deployment.md`, `docs/extending.md`, `docs/service-api.md` | Exemplos de dependência de apps first-party (`"org.skeleton.calendar": ">=X.Y.0,<X.Y+1.0"`), presos ao minor corrente |
 | `CHANGELOG.md` | Nova seção por versão, agrupada por tipo e com links para issues e PRs |
 
 Toda nova app first-party adicionada em `skeleton/contrib` deve incluir suas entradas em `[[versioning.files]]` de [.github/dev-workflow.toml](../.github/dev-workflow.toml) no mesmo PR.
+
+### Versão do agente (#1154)
+
+O agente de deployment e a biblioteca de protocolo têm **versão própria**, fora de `[[versioning.files]]` do núcleo: o agente muda só quando muda. O número é calculado e gravado apenas por [tools/agent_release.py](../tools/agent_release.py), a partir dos commits (Conventional Commits) que tocam `deployment_agent/` ou `skeleton_protocol/` desde a última tag `agent-v*`:
+
+- `fix` e `perf` geram patch, `feat` gera minor; os demais tipos não publicam;
+- a major do agente é a major do protocolo de implantação que ele executa (`AGENT_PROTOCOL` em `deployment_agent/recipe.py`): a primeira versão própria é `1.0.0` (protocolo 1), e um protocolo de major nova leva o agente à major nova;
+- uma mudança incompatível (`!` ou `BREAKING CHANGE:`) sem major nova do protocolo é recusada, porque o agente de uma major instala toda release dessa major do protocolo.
+
+| Arquivo | O que muda |
+|---|---|
+| `deployment_agent/pyproject.toml` | `version` do agente |
+| `skeleton_protocol/pyproject.toml` | `version` da biblioteca de protocolo, igual à do agente |
+| `pyproject.toml` | o pin `skeleton-protocol==X.Y.Z` do núcleo |
+| `deployment_agent/CHANGELOG.md` | nova seção por versão, agrupada por tipo |
+
+**Publicar.** Marque com o label `agent:release` o PR que deve publicar uma versão do agente (não `release:agent`: o prefixo `release:` é dos canais de pré-release do núcleo). Depois do merge na `main`, o workflow "Versão do agente" ([.github/workflows/agent-release.yml](../.github/workflows/agent-release.yml)) calcula a versão, grava os arquivos acima, faz o commit `chore(agent): agent-v<versão>`, cria a tag anotada `agent-v<versão>` e, no ambiente `release` (a mesma chave `RELEASE_SIGNING_KEY` do núcleo), constrói o pacote assinado do agente e o índice do agente acumulado (`tools/release_artifacts.py agent`) e cria a GitHub Release `agent-v<versão>` com eles e `SHA256SUMS`, **sem marcá-la como a mais recente**: o agente lê o índice do núcleo da release "latest", que continua sendo a do núcleo. O responsável também pode rodar o workflow à mão (Actions → "Versão do agente"): com `dry_run` só mostra a versão calculada; com `security`, a versão sai marcada como correção de segurança e a tela a recomenda. Localmente, `python tools/agent_release.py plan --dry-run` mostra o mesmo cálculo.
+
+**Conferência no CI.** O job "Versão do agente" do CI roda `tools/agent_release.py check` (o agente, a biblioteca e o pin do núcleo têm a mesma versão, a da última tag `agent-v*`, e o changelog começa por ela: qualquer outro número foi escrito à mão), mostra o plano e, num PR com o label `agent:release`, recusa o PR que não muda o agente nem a biblioteca (`check-pr`). O PR do núcleo não cita mais o agente na seção "Versão".
+
+**Primeira publicação.** Antes de existir uma tag `agent-v*`, só a coerência é conferida, e o plano propõe `1.0.0`. A primeira publicação, `agent-v1.0.0`, é acompanhada pelo responsável e vem antes da próxima release do núcleo, para que o pin da biblioteca no núcleo já tenha a versão própria. Enquanto o núcleo estiver na major 0, o pacote de release do núcleo leva um **agente de transição** (o agente do código-fonte com o número do núcleo, montado por `tools/release_artifacts.py build`), porque os agentes anteriores a `1.0.0` só se substituem a partir de um agente com a versão da release ([transição para o agente 1.0.0](deployment.md#atualizar-o-agente)).
 
 ### Versão do projeto e pisos de core
 
@@ -82,7 +101,7 @@ As superfícies públicas listadas em `[[versioning.public_surfaces]]` abrangem 
 Após publicar uma versão, o workflow "Versão e release" aciona `release-artifacts.yml` (`release.dispatch_workflow = "release-artifacts.yml"`, para o qual `release.yml` já conta com `actions: write`). O pipeline opera em duas etapas:
 
 - **Validação sem segredos (`validate`).** Antes de abrir o ambiente `release` ou fazer checkout, o job `validate` (apenas com `contents: read`) valida o formato `vX.Y.Z`, confirma a correspondência `v$VERSION == $TAG` e verifica a existência de `refs/tags/$TAG` via `git ls-remote --exit-code --tags`.
-- **Construção e publicação (`publish`).** Somente após a validação o job `publish` faz checkout de `refs/tags/<tag>`, acessa o segredo `RELEASE_SIGNING_KEY` do ambiente `release` e anexa à GitHub Release os artefatos assinados ([deployment.md](deployment.md#publicação-automática-nos-releases-do-github)): o pacote do core, o pacote de release, o wheel do núcleo (`django_skeleton-<versão>-py3-none-any.whl`) e o da biblioteca de protocolo (`skeleton_protocol-<versão>-py3-none-any.whl`), usados em versão fixa pelo CI de apps em repositórios próprios, com o SHA-256 acrescentado ao corpo da release, o wheel do agente, o índice `skeleton-index.json` e `SHA256SUMS`.
+- **Construção e publicação (`publish`).** Somente após a validação o job `publish` faz checkout de `refs/tags/<tag>`, acessa o segredo `RELEASE_SIGNING_KEY` do ambiente `release` e anexa à GitHub Release os artefatos assinados ([deployment.md](deployment.md#publicação-automática-nos-releases-do-github)): o pacote do core, o pacote de release, o wheel do núcleo (`django_skeleton-<versão>-py3-none-any.whl`) e o da biblioteca de protocolo que ele fixa (`skeleton_protocol-<versão do agente>-py3-none-any.whl`), usados em versão fixa pelo CI de apps em repositórios próprios, com o SHA-256 acrescentado ao corpo da release, o índice `skeleton-index.json` e `SHA256SUMS`. O agente não é mais anexado à release do núcleo: ele tem release própria (`agent-v*`, acima).
 
 No dia 1 de cada mês, o mesmo workflow renova a validade do índice da release mais recente. Em caso de falha, basta executá-lo novamente (Actions → "Artefatos de release" → Run workflow, informando versão e tag): o build é determinístico e o upload usa `--clobber`, substituindo os assets sem efeitos colaterais. Para desativar a publicação automática de artefatos, esvazie `release.dispatch_workflow`. O consumo desses assets pelas instalações está detalhado no [guia de atualização](updates.md).
 

@@ -25,7 +25,6 @@ ASSETS = {
     "skeleton-0.6.0.release.skapp",
     "django_skeleton-0.6.0-py3-none-any.whl",
     "skeleton_protocol-0.6.0-py3-none-any.whl",
-    "skeleton_deployment_agent-0.6.0-py3-none-any.whl",
     "skeleton-index.json",
     "SHA256SUMS",
 }
@@ -54,12 +53,14 @@ def inputs(tmp_path):
     return {"recipe": recipe, "wheels": wheels, "tmp": tmp_path}
 
 
-def wheels_for(inputs, version):
-    directory = inputs["tmp"] / f"project-{version}"
+def wheels_for(inputs, version, *, protocol=None):
+    """The core wheel pins the protocol library at the agent's own version (#1154): ``protocol``."""
+    directory = inputs["tmp"] / f"project-{version}-{protocol}"
+    protocol = protocol or version
     return (
-        core_wheel(directory, version),
+        core_wheel(directory, version, requires=("Django==6.1.3", f"skeleton-protocol=={protocol}")),
         make_wheel(directory, "skeleton-deployment-agent", version),
-        make_wheel(directory, "skeleton-protocol", version, files={"skeleton_protocol/__init__.py": ""}),
+        make_wheel(directory, "skeleton-protocol", protocol, files={"skeleton_protocol/__init__.py": ""}),
     )
 
 
@@ -314,7 +315,7 @@ def installable(inputs, *, agent_requires):
     recipe["targets"][0]["environment"] = environment
     inputs["recipe"].write_text(json.dumps(recipe))
     directory = inputs["tmp"] / "installable"
-    core = core_wheel(directory, "0.6.0")
+    core = core_wheel(directory, "0.6.0", requires=("Django==6.1.3", "skeleton-protocol==0.6.0"))
     agent = make_wheel(
         directory,
         "skeleton-deployment-agent",
@@ -347,3 +348,146 @@ def test_verify_install_installs_offline_and_refuses_a_diverging_agent_pin(input
     with pytest.raises(SystemExit) as raised:
         verify(inputs, core, agent, "diverging")
     assert raised.value.code == 1 and "command failed" in capsys.readouterr().err
+
+
+def test_a_core_release_attaches_no_agent_and_pins_the_agent_s_protocol_library(inputs, capsys, subtests):
+    """#1154: the protocol library has the agent's version, which the core wheel pins."""
+    core, agent, protocol = wheels_for(inputs, "0.6.0", protocol="1.0.0")
+    arguments = ["build", "--ephemeral-key", "--version", "0.6.0", "--tag", "v0.6.0", "--recipe", str(inputs["recipe"])]
+    arguments += ["--core-wheel", str(core), "--agent-wheel", str(agent), "--wheels-dir", str(inputs["wheels"])]
+    with subtests.test("the pinned library"):
+        out = inputs["tmp"] / "pinned"
+        assert release_artifacts.main([*arguments, "--protocol-wheel", str(protocol), "--out", str(out)]) == 0
+        names = {path.name for path in out.iterdir()}
+        assert "skeleton_protocol-1.0.0-py3-none-any.whl" in names
+        assert not any(name.startswith("skeleton_deployment_agent") for name in names)
+    with subtests.test("another library"), pytest.raises(SystemExit):
+        other = make_wheel(inputs["tmp"] / "other", "skeleton-protocol", "0.6.0")
+        release_artifacts.main([*arguments, "--protocol-wheel", str(other), "--out", str(inputs["tmp"] / "other-out")])
+    assert "the version the core wheel pins" in capsys.readouterr().err
+
+
+def test_a_core_release_of_major_0_carries_the_transition_agent_stamped_with_its_version(inputs, capsys):
+    """Agents before 1.0.0 replace themselves only from an agent of the release's version (#1154)."""
+    core, _, protocol = wheels_for(inputs, "0.6.0", protocol="1.0.0")
+    out = inputs["tmp"] / "transition"
+    arguments = ["build", "--ephemeral-key", "--version", "0.6.0", "--tag", "v0.6.0", "--out", str(out)]
+    arguments += ["--recipe", str(inputs["recipe"]), "--core-wheel", str(core), "--protocol-wheel", str(protocol)]
+    assert release_artifacts.main([*arguments, "--wheels-dir", str(inputs["wheels"])]) == 0
+    release = validate_release(out / "skeleton-0.6.0.release.skapp", load_trust_store(out / "trust.json"))
+    assert release.manifest["agent"]["version"] == "0.6.0"
+    assert read_release_member(release, release.manifest["agent"]["wheel"]).startswith(b"PK")
+    assert release_artifacts._embeds_agent("0.21.0") and not release_artifacts._embeds_agent("1.0.0")
+
+
+def test_the_agent_lock_keeps_only_the_agent_s_closure():
+    lock = (ROOT / "requirements.txt").read_text(encoding="utf-8")
+    names = json.loads((ROOT / "deploy" / "release" / "recipe.json").read_text())["agent_requirements"]
+    cut = release_artifacts._agent_lock(lock, names)
+    assert sorted(re.findall(r"(?m)^([a-z0-9-]+)==", cut)) == sorted(names)
+    assert "# via" not in cut and not cut.rstrip().endswith("\\") and cut.count("--hash=sha256:") >= len(names)
+    with pytest.raises(release_artifacts.ToolError):
+        release_artifacts._agent_lock(lock, ["not-locked"])
+
+
+def test_the_agent_runtime_dependencies_are_the_recipe_s_agent_requirements():
+    import tomllib
+
+    from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
+
+    agent = tomllib.loads((ROOT / "deployment_agent" / "pyproject.toml").read_text(encoding="utf-8"))
+    names = json.loads((ROOT / "deploy" / "release" / "recipe.json").read_text())["agent_requirements"]
+    direct = {canonicalize_name(Requirement(item).name) for item in agent["project"]["dependencies"]}
+    assert direct <= {canonicalize_name(name) for name in names}
+
+
+def agent_inputs(inputs, version="1.0.0", protocol="1.0"):
+    directory = inputs["tmp"] / f"agent-{version}"
+    wheel = make_wheel(
+        directory,
+        "skeleton-deployment-agent",
+        version,
+        files={"deployment_agent/__init__.py": "", "deployment_agent/recipe.py": f'AGENT_PROTOCOL = "{protocol}"\n'},
+    )
+    dependency = make_wheel(inputs["tmp"] / "agent-deps", "packaging", "26.4")
+    lock = lock_for(inputs["tmp"] / "agent-lock.txt", [dependency])
+    recipe = json.loads(inputs["recipe"].read_text())
+    recipe["targets"][0]["requirements"] = str(lock)
+    recipe["agent_requirements"] = ["packaging"]
+    inputs["recipe"].write_text(json.dumps(recipe))
+    return wheel, dependency.parent
+
+
+def agent_release(inputs, version="1.0.0", *, key, extra=(), protocol="1.0"):
+    wheel, wheels = agent_inputs(inputs, version, protocol)
+    arguments = ["agent", "--version", version, "--tag", f"agent-v{version}", "--recipe", str(inputs["recipe"])]
+    arguments += [
+        "--agent-wheel",
+        str(wheel),
+        "--wheels-dir",
+        str(wheels),
+        "--out",
+        str(inputs["tmp"] / f"a-{version}"),
+    ]
+    arguments += ["--private-key", str(key), "--publisher", "skeleton", *extra]
+    return release_artifacts.main(arguments)
+
+
+def test_an_agent_release_signs_its_package_and_accumulates_the_agent_index(inputs, capsys):
+    from skeleton_protocol.agent_package import validate_agent_index, validate_agent_package
+
+    key, _ = private_key(inputs["tmp"] / "release.key")
+    trust = {"skeleton": release_artifacts._public_pem(key)}
+    assert agent_release(inputs, "1.0.0", key=key) == 0
+    out = inputs["tmp"] / "a-1.0.0"
+    assert {path.name for path in out.iterdir()} == {
+        "skeleton-deployment-agent-1.0.0.agent.skapp",
+        "skeleton-agent-index.json",
+        "SHA256SUMS",
+    }
+    package = validate_agent_package(out / "skeleton-deployment-agent-1.0.0.agent.skapp", trust)
+    assert (package.manifest["protocol"], package.manifest["version"]) == ("1.0", "1.0.0")
+    (entry,) = validate_agent_index(out / "skeleton-agent-index.json", trust)["entries"]
+    assert entry["artifact"] == "agent-v1.0.0/skeleton-deployment-agent-1.0.0.agent.skapp"
+    capsys.readouterr()
+    previous = ("--previous-index", str(out / "skeleton-agent-index.json"), "--security")
+    assert agent_release(inputs, "1.0.1", key=key, extra=previous) == 0
+    body = validate_agent_index(inputs["tmp"] / "a-1.0.1" / "skeleton-agent-index.json", trust)
+    assert [(e["version"], e["security"]) for e in body["entries"]] == [("1.0.0", False), ("1.0.1", True)]
+    capsys.readouterr()
+    with pytest.raises(SystemExit):  # Immutable: the same version again.
+        agent_release(
+            inputs,
+            "1.0.0",
+            key=key,
+            extra=("--previous-index", str(out / "skeleton-agent-index.json"), "--out", str(inputs["tmp"] / "again")),
+        )
+    assert "immutable" in capsys.readouterr().err
+
+
+def test_an_agent_release_is_refused_off_its_tag_or_its_protocol_major(inputs, capsys, subtests):
+    key, _ = private_key(inputs["tmp"] / "release.key")
+    with subtests.test("core tag"), pytest.raises(SystemExit):
+        release_artifacts.main(["agent", "--ephemeral-key", "--version", "1.0.0", "--tag", "v1.0.0", "--out", "x"])
+    assert "Invalid agent tag" in capsys.readouterr().err
+    with subtests.test("major of another protocol"), pytest.raises(SystemExit):
+        agent_release(inputs, "1.0.0", key=key, protocol="2.0")
+    assert "major" in capsys.readouterr().err
+
+
+AGENT_WORKFLOW = ROOT / ".github" / "workflows" / "agent-release.yml"
+
+
+def test_the_agent_workflow_keeps_the_key_in_its_environment_and_never_becomes_latest():
+    """#1154: like the core's artifacts, and the core index stays on the latest release."""
+    text = AGENT_WORKFLOW.read_text(encoding="utf-8")
+    assert re.search(r"^permissions: \{\}$", text, re.M)
+    triggers = text.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+    assert "pull_request" not in triggers and "workflow_dispatch:" in triggers
+    assert not [block for block in run_blocks(text) if "${{" in block]
+    before, publish = text.split("\n  publish:\n", 1)
+    assert "environment: release" in publish and "environment:" not in before
+    assert "persist-credentials: false" in publish and 'rm -f "$RUNNER_TEMP/release.key"' in publish
+    assert "--latest=false" in publish and "release_artifacts.py agent" in publish
+    assert "agent_release.py apply" in text and "agent:release" in text

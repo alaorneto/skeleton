@@ -161,3 +161,14 @@ def test_the_kept_agent_index_is_verified_again_on_every_read(service, publisher
     saved["envelope"]["index"]["entries"][0]["security"] = True
     cache.write_text(json.dumps(saved))
     assert agent_index.cached(service, source(service)) is None and agent_index.offers(service) == []
+
+
+def test_a_transition_agent_is_offered_the_first_own_version_as_a_patch(service, publisher, monkeypatch):
+    """A 0.x agent that runs protocol 1 (#1154) is offered agent 1.x as an optional update."""
+    publisher.publish([publisher.package("1.0.0"), publisher.package("2.0.0")])
+    catalogue.refresh_sources(service)
+    monkeypatch.setattr(selfupdate, "agent_version", lambda: "0.21.0")
+    assert [(row["version"], row["patch"]) for row in agent_index.offers(service)] == [
+        ("2.0.0", False),
+        ("1.0.0", True),
+    ]

@@ -1,0 +1,189 @@
+# The deployment agent's own release (#1154): version, changelog, tag agent-v<version> and the
+# signed agent package with the accumulated agent index. The agent and the protocol library are
+# versioned apart from the core by tools/agent_release.py, from the Conventional Commits that touch
+# deployment_agent/ or skeleton_protocol/ since the last agent-v* tag.
+#
+# Runs after a merge to main of a pull request labelled agent:release, or by hand (Run workflow,
+# with dry_run to only see the plan). Never on pull_request, so code from a pull request never
+# reaches the signing key. The release is never marked "latest": the agents read the core index
+# from the repository's latest release, which stays the core's.
+name: Versão do agente
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Só mostrar a versão calculada"
+        type: boolean
+        default: true
+      security:
+        description: "A versão corrige um problema de segurança (a tela a recomenda)"
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: agent-release
+  cancel-in-progress: false
+
+env:
+  SYSTEM_PACKAGES: libxml2 libxmlsec1 libxmlsec1-openssl xmlsec1
+  APT_OPTIONS: >-
+    -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
+    -o DPkg::Lock::Timeout=120
+
+jobs:
+  version:
+    name: Calcular e gravar a versão do agente
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # commit de versão do agente e tag agent-v*
+      pull-requests: read # labels do PR que entrou
+    outputs:
+      version: ${{ steps.apply.outputs.version }}
+      tag: ${{ steps.apply.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+          fetch-tags: true
+          token: ${{ secrets.RELEASE_TOKEN || github.token }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.14"
+      - name: Instalar a ferramenta
+        run: python -m pip install --require-hashes -r requirements/ci-tools.txt
+      - name: Pedido de versão do agente
+        id: asked
+        # Entradas e dados do evento entram por variável de ambiente, nunca interpolados no script.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          SHA: ${{ github.sha }}
+        run: |
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            if [ "$DRY_RUN" = "true" ]; then echo "release=false" >> "$GITHUB_OUTPUT"; else echo "release=true" >> "$GITHUB_OUTPUT"; fi
+            exit 0
+          fi
+          labels=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" --jq '[.[].labels[].name] | join(",")')
+          if [[ ",$labels," == *",agent:release,"* ]]; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Plano
+        shell: bash
+        run: python tools/agent_release.py plan --dry-run | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Coerência das versões
+        run: python tools/agent_release.py check
+      - name: Gravar versão, changelog e tag
+        id: apply
+        if: steps.asked.outputs.release == 'true'
+        env:
+          RELEASE_BRANCH: ${{ github.ref_name }}
+        run: |
+          python tools/agent_release.py plan --require-changes > /dev/null
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          version=$(python tools/agent_release.py apply | python -c "import json, sys; print(json.load(sys.stdin)['version'])")
+          tag="agent-v$version"
+          python tools/agent_release.py notes --version "$version" > "$RUNNER_TEMP/notes.md"
+          git add deployment_agent/pyproject.toml skeleton_protocol/pyproject.toml pyproject.toml deployment_agent/CHANGELOG.md
+          git commit -m "chore(agent): $tag"
+          git tag -a "$tag" -F "$RUNNER_TEMP/notes.md"
+          git push origin "HEAD:$RELEASE_BRANCH" "refs/tags/$tag"
+          echo "Versão do agente $version gravada e marcada em $tag." >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    name: Publicar o pacote assinado do agente
+    needs: version
+    if: needs.version.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: write # criar a GitHub Release agent-v* e anexar os assets
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      TAG: ${{ needs.version.outputs.tag }}
+      SECURITY: ${{ inputs.security }}
+      RELEASE_PUBLISHER: ${{ vars.RELEASE_PUBLISHER }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Validar a tag antes do checkout
+        run: |
+          if [[ ! "$TAG" =~ ^agent-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || [ "agent-v$VERSION" != "$TAG" ]; then
+            echo "::error::Tag do agente inválida: '$TAG' (versão '$VERSION')."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: refs/tags/${{ needs.version.outputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.14"
+      - name: Conferir a configuração do publicador
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          if [ -z "$RELEASE_SIGNING_KEY" ] || [ -z "$RELEASE_PUBLISHER" ]; then
+            echo "::error::Configure no ambiente 'release' o segredo RELEASE_SIGNING_KEY e a variável RELEASE_PUBLISHER (docs/deployment.md, Publicação automática)."
+            exit 1
+          fi
+      - name: Instalar dependências do sistema
+        timeout-minutes: 10
+        run: |
+          apt_install() { sudo apt-get $APT_OPTIONS update && sudo apt-get $APT_OPTIONS install -y --no-install-recommends $SYSTEM_PACKAGES; }
+          apt_install || { echo "::warning::apt-get falhou; nova tentativa em 15 s"; sleep 15; apt_install; }
+      - name: Instalar as ferramentas de build
+        run: python -m pip install --require-hashes -r requirements-dev.txt
+      - name: Gravar a chave de assinatura
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          umask 077
+          printf '%s\n' "$RELEASE_SIGNING_KEY" > "$RUNNER_TEMP/release.key"
+      - name: Índice do agente anterior
+        id: previous
+        run: |
+          mkdir -p "$RUNNER_TEMP/previous"
+          for tag in $(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName --jq '.[].tagName'); do
+            if [[ "$tag" != agent-v* ]] || [ "$tag" = "$TAG" ]; then
+              continue
+            fi
+            if gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern skeleton-agent-index.json --dir "$RUNNER_TEMP/previous" 2>/dev/null; then
+              echo "index=$RUNNER_TEMP/previous/skeleton-agent-index.json" >> "$GITHUB_OUTPUT"
+              echo "Índice do agente anterior: $tag"
+              break
+            fi
+          done
+      - name: Construir, assinar e verificar
+        env:
+          PREVIOUS_INDEX: ${{ steps.previous.outputs.index }}
+        run: |
+          options=()
+          if [ -n "$PREVIOUS_INDEX" ]; then
+            options+=(--previous-index "$PREVIOUS_INDEX")
+          fi
+          if [ "$SECURITY" = "true" ]; then
+            options+=(--security)
+          fi
+          python tools/agent_release.py notes --version "$VERSION" > "$RUNNER_TEMP/notes.md"
+          python tools/release_artifacts.py agent --version "$VERSION" --tag "$TAG" \
+            --publisher "$RELEASE_PUBLISHER" --private-key "$RUNNER_TEMP/release.key" \
+            --notes "$RUNNER_TEMP/notes.md" --out "$RUNNER_TEMP/out" "${options[@]}"
+      - name: Criar a release do agente (nunca a mais recente)
+        run: |
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false \
+            --title "Agente de deployment $VERSION" --notes-file "$RUNNER_TEMP/notes.md" \
+            "$RUNNER_TEMP"/out/*.agent.skapp "$RUNNER_TEMP/out/skeleton-agent-index.json" "$RUNNER_TEMP/out/SHA256SUMS"
+      - name: Apagar a chave
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.key"

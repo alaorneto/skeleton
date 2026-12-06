@@ -6,9 +6,9 @@ or a path the ``skeleton-agent-index.json`` next to the index. The index is opti
 or when it cannot be read, the source keeps working and offers no agent. A verified copy is kept
 per source with its generation, which never goes back.
 
-The agent offers a newer agent of its own major as an optional patch (recommended when the
-package says it fixes a security problem). A newer major is listed too, marked, and the platform
-page offers it only when a core release needs its protocol.
+The agent offers a newer agent of the protocol major it runs as an optional patch (recommended
+when the package says it fixes a security problem). An agent of a newer protocol major is listed
+too, marked, and the platform page offers it only when a core release needs its protocol.
 """
 
 import hashlib
@@ -21,6 +21,7 @@ from zipfile import ZipFile
 from packaging.version import InvalidVersion, Version
 
 from skeleton_protocol.agent_package import validate_agent_index
+from skeleton_protocol.deployment import parse_protocol
 from skeleton_protocol.errors import PackageError
 from skeleton_protocol.limits import AGENT_INDEX_ASSET, AGENT_TAG_PREFIX
 
@@ -140,11 +141,14 @@ def cached(service: "DeploymentService", source: JSON) -> JSON | None:
 def offers(service: "DeploymentService") -> list[JSON]:
     """The agent versions newer than this agent in the verified agent indexes, newest first.
 
-    ``patch`` marks the same major (an optional update); ``security`` a package that says it fixes
-    a security problem. Without a known version (a source checkout) nothing is offered.
+    ``patch`` marks an agent of the protocol major this agent runs (an optional update; a 0.x
+    transition agent that runs protocol 1 is offered 1.x so); ``security`` a package that says it
+    fixes a security problem. Without a known version (a source checkout) nothing is offered.
     """
+    from .recipe import AGENT_PROTOCOL
     from .selfupdate import agent_version
 
+    running = parse_protocol(AGENT_PROTOCOL)[0]
     current = agent_version()
     try:
         installed = Version(current) if current else None
@@ -165,7 +169,7 @@ def offers(service: "DeploymentService") -> list[JSON]:
                 "version": entry["version"],
                 "protocol": entry["protocol"],
                 "security": entry["security"],
-                "patch": version.major == installed.major,
+                "patch": parse_protocol(entry["protocol"])[0] == running,
                 "source_id": source["id"],
                 "publisher": body["publisher"],
                 "notes": entry["notes"][:2000],

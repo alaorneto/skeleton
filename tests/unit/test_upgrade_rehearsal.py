@@ -116,5 +116,5 @@ def test_a_prepared_release_is_bumped_from_the_version_it_carries(tree, monkeypa
     rehearsal.bump(tree, "98.0.1", base=base)
     assert rehearsal.tree_version(tree) == "98.0.1"
     agent = (tree / "deployment_agent" / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'version = "98.0.1"' in agent
+    assert 'version = "98.0.1"' not in agent  # The agent has its own version (#1154).
     assert '"version": "98.0.1"' in (tree / "skeleton/contrib/ledger/manifest.json").read_text(encoding="utf-8")

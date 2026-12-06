@@ -134,18 +134,9 @@ require_analysis = false
 path = "pyproject.toml"
 search = 'version = "{current_pep440}"'
 
-[[versioning.files]]
-path = "deployment_agent/pyproject.toml"
-search = 'version = "{current_pep440}"'
-
-# A biblioteca de protocolo (#1152) acompanha o build do núcleo e do agente; o núcleo a fixa.
-[[versioning.files]]
-path = "skeleton_protocol/pyproject.toml"
-search = 'version = "{current_pep440}"'
-
-[[versioning.files]]
-path = "pyproject.toml"
-search = '"skeleton-protocol=={current_pep440}"'
+# O agente de deployment e a biblioteca de protocolo têm versão própria (#1154): o workflow
+# agent-release.yml (tools/agent_release.py) grava deployment_agent/pyproject.toml,
+# skeleton_protocol/pyproject.toml e o pin skeleton-protocol== do pyproject.toml do núcleo.
 
 # App first-party: mesma versão do core (o startup recusa manifesto com outro número) e faixa de
 # compatibilidade presa ao minor corrente.

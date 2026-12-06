@@ -1,5 +1,6 @@
-# Signed release assets (#496): the core package, the release package, the agent wheel and the
-# accumulated index of every GitHub release, plus a monthly renewal of the index validity.
+# Signed release assets (#496): the core package, the release package, the core and protocol
+# library wheels and the accumulated index of every GitHub release, plus a monthly renewal of the
+# index validity. The agent has its own release (agent-release.yml, #1154).
 # Dispatched by release.yml (release.dispatch_workflow) with the inputs version and tag; never by
 # pull_request, so code from a pull request never reaches the signing key.
 name: Artefatos de release
