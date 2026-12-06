@@ -244,7 +244,7 @@ def test_inventory_reads_the_suites_and_their_members(tmp_path, subtests):
     """#1140: a dependency on an installed suite resolves; each member names its suite and back."""
     member, consumer = manifest("acme_notes", "acme_notes"), manifest("acme_user", "acme_user")
     member["suite"] = "com.example.acme"
-    member["compatibility"]["skeleton"] = ">=0.20.0,<1.0.0"
+    member["compatibility"]["skeleton"] = ">=0.21.0,<1.0.0"
     consumer["dependencies"] = {"com.example.acme": ">=1.0.0"}
     record = {
         "version": "1.0.0",

@@ -21,7 +21,7 @@ from tests.unit.release_helpers import PUBLISHER  # noqa: E402
 from tests.unit.test_suite_package import PACKAGES, SUITE_ID, A, B, C, index, keys  # noqa: E402, F401
 
 pytestmark = pytest.mark.posix
-CORE = "0.20.0"
+CORE = "0.21.0"
 RUNTIME = {"python": "3.14.0", "django": "6.1.3"}
 
 
@@ -54,7 +54,7 @@ def publish_version(tmp_path, private, version, *, required=(A, B), optional=(C,
 
 @pytest.fixture
 def suite_agent(tmp_path, keys):  # noqa: F811
-    """An agent on core 0.20.0 whose local source serves suite 1.4.0 (A, B and optional C)."""
+    """An agent on core 0.21.0 whose local source serves suite 1.4.0 (A, B and optional C)."""
     source = tmp_path / "source-dir"
     source.mkdir()
     service = bare_service(
@@ -333,7 +333,7 @@ def test_directives_are_closed(subtests):
     assert directives(None) == []
 
 
-def view(version, members, skeleton=">=0.20.0,<0.21.0", optional=()):
+def view(version, members, skeleton=">=0.21.0,<0.22.0", optional=()):
     suite = {
         "suite_id": "acme",
         "kind": "suite",
@@ -353,7 +353,7 @@ def view(version, members, skeleton=">=0.20.0,<0.21.0", optional=()):
     return {**suite_view(suite), "source_id": "local"}
 
 
-def app_entry(app_id, version, skeleton=">=0.20.0,<1.0.0", dependencies=None):
+def app_entry(app_id, version, skeleton=">=0.21.0,<1.0.0", dependencies=None):
     return {
         "component_id": app_id,
         "kind": "app",
@@ -372,7 +372,7 @@ def installed_suite_inventory():
         manifest = {
             "app_id": app_id,
             "version": "1.0.0",
-            "compatibility": {"skeleton": ">=0.20.0,<1.0.0", "python": ">=3.12", "django": ">=6.0"},
+            "compatibility": {"skeleton": ">=0.21.0,<1.0.0", "python": ">=3.12", "django": ">=6.0"},
             "dependencies": {},
             "conflicts": {},
         }
@@ -380,10 +380,10 @@ def installed_suite_inventory():
 
     record = {
         "version": "1.0.0",
-        "compatibility": {"skeleton": ">=0.20.0,<0.21.0", "python": ">=3.12"},
+        "compatibility": {"skeleton": ">=0.21.0,<0.22.0", "python": ">=3.12"},
         "members": {"required": ["acme_a", "acme_b"], "optional": []},
     }
-    return {"core": {"version": "0.20.0"}, "apps": [entry("acme_a"), entry("acme_b")], "suites": {"acme": record}}
+    return {"core": {"version": "0.21.0"}, "apps": [entry("acme_a"), entry("acme_b")], "suites": {"acme": record}}
 
 
 def test_the_core_step_waits_for_a_compatible_suite_version():
@@ -393,13 +393,13 @@ def test_the_core_step_waits_for_a_compatible_suite_version():
         app_entry("acme_a", "1.1.0"),
         app_entry("acme_b", "1.1.0"),
     ]
-    core = [{"version": "0.21.0", "source_id": "local", "from_versions": ">=0.20.0", "compatible": True}]
+    core = [{"version": "0.22.0", "source_id": "local", "from_versions": ">=0.21.0", "compatible": True}]
 
     def path(suites):
         sets = AppSets(installed_suite_inventory(), entries, python="3.14.0", provided=(), suites=suites)
         return core_path_with_apps(
             "django-skeleton",
-            "0.20.0",
+            "0.21.0",
             core,
             enforce_lines=False,
             apps_state=sets.installed,
@@ -408,7 +408,7 @@ def test_the_core_step_waits_for_a_compatible_suite_version():
 
     blocked = path([view("1.0.0", ["acme_a", "acme_b"])])
     assert blocked["steps"] == [] and blocked["blocked"] == "apps_incompatible"
-    ready = path([view("1.0.0", ["acme_a", "acme_b"]), view("1.1.0", ["acme_a", "acme_b"], ">=0.20.0,<0.22.0")])
+    ready = path([view("1.0.0", ["acme_a", "acme_b"]), view("1.1.0", ["acme_a", "acme_b"], ">=0.21.0,<0.23.0")])
     [step] = ready["steps"]
     assert sorted((change["component_id"], change["version"]) for change in step["apps"]) == [
         ("acme", "1.1.0"),
@@ -423,9 +423,9 @@ def test_a_dependency_on_a_suite_brings_the_suite_and_its_members():
         app_entry("acme_b", "1.0.0"),
         app_entry("user", "1.0.0", dependencies={"acme": ">=1.0"}),
     ]
-    inventory = {"core": {"version": "0.20.0"}, "apps": []}
+    inventory = {"core": {"version": "0.21.0"}, "apps": []}
     sets = AppSets(inventory, entries, python="3.14.0", provided=(), suites=[view("1.0.0", ["acme_a", "acme_b"])])
-    resolution, _ = sets.solve("0.20.0", sets.installed, "minimal", django="6.1.3", required={"user": "1.0.0"})
+    resolution, _ = sets.solve("0.21.0", sets.installed, "minimal", django="6.1.3", required={"user": "1.0.0"})
     assert resolution.ok
     assert sorted((choice.component_id, choice.kind, choice.action) for choice in resolution.choices) == [
         ("acme", "suite", "install"),

@@ -29,7 +29,7 @@ RECORD = {
         {"name": "seats", "type": "int", "default": 3, "managed_by": "platform"},
     ],
     "icon": '<path d="M4 4h16"/>',
-    "compatibility": {"skeleton": ">=0.20.0", "python": ">=3.12"},
+    "compatibility": {"skeleton": ">=0.21.0", "python": ">=3.12"},
     "dependencies": {},
     "conflicts": {},
     "members": {"required": ["com.example.acme.b", "com.example.acme.a"], "optional": ["com.example.acme.c"]},

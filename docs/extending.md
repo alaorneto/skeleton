@@ -486,7 +486,7 @@ python -m skeleton.system.packages index dist/*.skapp dist/*.sksuite \
 - **A entrada da suíte no índice** fica em `suites`: `{"suite_id", "kind": "suite", "version", "channel", "name", "description", "notes", "compatibility": {"skeleton", "python"}, "artifact", "digest", "signature", "publisher", "dependencies", "conflicts", "members": {"<app_id>": {"version", "digest", "optional"}}}`. Todo membro precisa ser uma entrada `kind: "app"` do mesmo índice, no mesmo canal, na versão da suíte, com o mesmo publicador e o digest que a suíte fixa; ao menos um membro é obrigatório.
 - Limites: até 64 membros por suíte e 256 suítes por índice; `suite_id` segue o formato dos IDs de componente e não pode repetir um `component_id` do índice.
 - `--previous` preserva as suítes já publicadas; um `.sksuite` novo com a mesma identidade (`suite_id`, versão e canal) substitui a anterior.
-- **Formato 4 e piso do agente.** Um índice com `.sksuite` sai com `catalog_version: 4`; sem suíte, continua no formato 2. O formato 3 (suítes declaradas no índice sem pacote próprio, #1088) continua legível e é mantido por `--previous`, mas não é mais gerado nem misturado a uma suíte assinada (recompile-a com `build-suite`). Agentes que não conhecem o formato 4 recusam o índice e marcam a fonte como indisponível (`catalogue_verification_failed`): só passe a publicar suítes assinadas quando as instâncias que leem a fonte estiverem com o agente `0.20.0` ou mais novo.
+- **Formato 4 e piso do agente.** Um índice com `.sksuite` sai com `catalog_version: 4`; sem suíte, continua no formato 2. O formato 3 (suítes declaradas no índice sem pacote próprio, #1088) continua legível e é mantido por `--previous`, mas não é mais gerado nem misturado a uma suíte assinada (recompile-a com `build-suite`). Agentes que não conhecem o formato 4 recusam o índice e marcam a fonte como indisponível (`catalogue_verification_failed`): só passe a publicar suítes assinadas quando as instâncias que leem a fonte estiverem com o agente `0.21.0` ou mais novo.
 
 **Verificação no agente.** Ao preparar a instalação de uma suíte assinada, o agente baixa o `.sksuite` antes de qualquer membro e confere o digest do índice, a assinatura e o publicador (`suite_signature_invalid`, `publisher_not_approved`), e que os membros fixados são exatamente os do índice, com os mesmos digests (`suite_member_set_mismatch`, `suite_member_missing`, `suite_member_digest_mismatch`). Cada pacote de membro baixado depois precisa ter o digest fixado e declarar a suíte e a versão dela (`suite_member_digest_mismatch`, `suite_member_not_declared`, `suite_member_version_mismatch`; um pacote que não é membro, `suite_member_extra`). Um digest divergente do índice segue o [aceite do administrador](updates.md#digest-diferente-do-índice-1139), também para o `.sksuite`.
 
@@ -592,7 +592,7 @@ O `suite.json` é um formato fechado (campo desconhecido é recusado), com `kind
   "description": "Apps base da Acme.",
   "version": "1.4.0",
   "publisher": "example-publisher",
-  "compatibility": {"skeleton": ">=0.20.0,<1.0.0", "python": ">=3.12,<3.15"},
+  "compatibility": {"skeleton": ">=0.21.0,<1.0.0", "python": ">=3.12,<3.15"},
   "members": {
     "required": ["com.example.acme.acme-clientes", "com.example.agenda"],
     "optional": ["com.example.acme.acme-relatorios"]
@@ -613,7 +613,7 @@ O `suite.json` é um formato fechado (campo desconhecido é recusado), com `kind
 | `suite_id`, `name`, `description` | Identidade da suíte; `suite_id` não pode ser o `app_id` de um membro. |
 | `version` | A versão da suíte. Todo membro repete a mesma versão no próprio manifesto. |
 | `publisher` | O publicador da suíte; todo membro tem o mesmo. |
-| `compatibility` | Faixas `skeleton` e `python` da suíte (a mínima de `skeleton` é a primeira versão do núcleo que conhece suítes, `0.20.0`). A faixa de cada membro precisa cobrir a da suíte. |
+| `compatibility` | Faixas `skeleton` e `python` da suíte (a mínima de `skeleton` é a primeira versão do núcleo que conhece suítes, `0.21.0`). A faixa de cada membro precisa cobrir a da suíte. |
 | `members` | `required` (ao menos um) e `optional`, por `app_id`, sem repetição e sem um membro nas duas listas; até 64 no total. Um obrigatório nunca depende de um opcional. |
 | `dependencies`, `conflicts` | Outras suítes ou apps fora da suíte, por faixa de versão. O núcleo entra só em `compatibility.skeleton`. |
 | `documentation_root` | Diretório da documentação da suíte. |
@@ -621,7 +621,7 @@ O `suite.json` é um formato fechado (campo desconhecido é recusado), com `kind
 | `configuration` | Opcional: campos no formato de `configuration_fields` das apps (manifesto v2, sem `section_id`), sem nomes de segredo. |
 | `release_notes` | Opcional: notas da versão. |
 
-Cada app membro declara a suíte no próprio manifesto, no campo `suite` (o vínculo vale nos dois sentidos, para que uma app solta nunca seja tomada por membro). Só apps de terceiros (`kind: "app"`) podem ter `suite`, e o campo exige uma `compatibility.skeleton` a partir da `0.20.0`, porque um núcleo anterior recusa o campo.
+Cada app membro declara a suíte no próprio manifesto, no campo `suite` (o vínculo vale nos dois sentidos, para que uma app solta nunca seja tomada por membro). Só apps de terceiros (`kind: "app"`) podem ter `suite`, e o campo exige uma `compatibility.skeleton` a partir da `0.21.0`, porque um núcleo anterior recusa o campo.
 
 ### Desenvolver e testar
 
@@ -684,7 +684,7 @@ O primeiro `suite.json` (só `suite_id`, `name`, `description` e `members` em li
 python -m skeleton.system.packages suite-migrate ../acme
 ```
 
-O comando escreve o manifesto novo com todos os membros obrigatórios, acrescenta `suite` ao manifesto de cada um (subindo `compatibility.skeleton` para a faixa da suíte quando ela começa antes da `0.20.0`) e cria o diretório `docs` com um `README.md` quando ele não existe. Versão, publicador e faixa `python` vêm dos membros quando eles concordam; quando não, passe `--version`, `--publisher` ou `--python` (a faixa `skeleton` da suíte pode ser dada em `--skeleton`). Ele grava tudo ou nada, e recusa um `suite.json` que já está no formato novo.
+O comando escreve o manifesto novo com todos os membros obrigatórios, acrescenta `suite` ao manifesto de cada um (subindo `compatibility.skeleton` para a faixa da suíte quando ela começa antes da `0.21.0`) e cria o diretório `docs` com um `README.md` quando ele não existe. Versão, publicador e faixa `python` vêm dos membros quando eles concordam; quando não, passe `--version`, `--publisher` ou `--python` (a faixa `skeleton` da suíte pode ser dada em `--skeleton`). Ele grava tudo ou nada, e recusa um `suite.json` que já está no formato novo.
 
 ### Publicar e instalar
 

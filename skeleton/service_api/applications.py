@@ -183,7 +183,7 @@ class ApplicationState:
     contract_required: bool = False
     # ``enabled`` and configuration fields the platform locked (#701, since 0.6.0).
     locked_fields: tuple[str, ...] = ()
-    # The installed suite the app belongs to (#1150, since 0.20.0); empty for a standalone app.
+    # The installed suite the app belongs to (#1150, since 0.21.0); empty for a standalone app.
     suite_id: str = ""
 
 

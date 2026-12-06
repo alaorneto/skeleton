@@ -100,7 +100,7 @@ class PackageOffer:
     """A package (#1040): what it brings and its monthly price in the organization's currency.
 
     ``kind`` is ``base`` or ``addon``. ``apps`` are app labels, including the members its suites
-    bring; ``suites`` the ids of the installed suites it cites (#1142, since 0.20.0); ``included_members`` and
+    bring; ``suites`` the ids of the installed suites it cites (#1142, since 0.21.0); ``included_members`` and
     ``included_storage_bytes`` are the allowance (an add-on's adds to the base package's; ``None``:
     the base package does not limit members / uses the instance default for storage, an add-on
     adds nothing). Prices are minor units (``extra_storage_mb_micros``: millionths of the minor
