@@ -90,8 +90,13 @@ class ComponentInstallation(SystemRecord):
     """Global deployment state; unrelated to an organization's activation."""
 
     component_id = models.CharField(max_length=100, unique=True)
-    kind = models.CharField(max_length=8, choices=(("core", "Core"), ("app", "App"), ("bundled", "First-party")))
+    kind = models.CharField(
+        max_length=8,
+        choices=(("core", "Core"), ("app", "App"), ("bundled", "First-party"), ("suite", gettext_lazy("Suíte"))),
+    )
     app_label = models.CharField(max_length=100, blank=True)
+    # The installed suite an app belongs to (#1149): its suite_id, the stable id of the suite row.
+    suite_id = models.CharField(max_length=100, blank=True, default="")
     package_name = models.CharField(max_length=200, blank=True)
     version = models.CharField(max_length=64)
     digest = models.CharField(max_length=64, blank=True)
@@ -104,6 +109,8 @@ class ComponentInstallation(SystemRecord):
             ("project-local", gettext_lazy("Local")),
             ("bundled", "First-party"),
             ("schema_retained", gettext_lazy("Dados preservados")),
+            # A suite no longer in the inventory (#1149); its members follow their own state.
+            ("removed", gettext_lazy("Removida")),
         ),
     )
     inventory_reference = models.CharField(max_length=200, blank=True)

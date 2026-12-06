@@ -523,3 +523,125 @@ def registered_app_of_module(module):
 
     config = apps.get_containing_app_config(module)
     return config.label if config is not None and config.label in _manifests else None
+
+
+@dataclass(frozen=True)
+class SuiteManifest:
+    """A suite installed as one unit (#1149), read from the deployment inventory once per process.
+
+    Members are ``app_id`` values in the order of the suite manifest: ``required`` are always
+    installed with the suite, ``optional`` only those chosen at installation. ``icon`` is the
+    geometry the agent rebuilt from the signed package (never the original file) and
+    ``documentation_root`` the directory declared inside the package, never a path of this host.
+    """
+
+    suite_id: str
+    name: str
+    description: str
+    version: str
+    publisher: str
+    required: tuple[str, ...]
+    optional: tuple[str, ...] = ()
+    configuration_fields: tuple[ConfigField, ...] = ()
+    documentation_root: str = ""
+    icon: str | None = None
+    origin: str = "installed"
+
+    @property
+    def members(self):
+        return (*self.required, *self.optional)
+
+    @classmethod
+    def from_inventory(cls, suite_id, record):
+        """The suite of one record of the ``suites`` section, already checked by the startup."""
+        from skeleton.system.packaging.errors import PackageError
+        from skeleton.system.packaging.manifest import _validate_configuration_fields
+
+        configuration = list(record.get("configuration") or [])
+        try:
+            _validate_configuration_fields(
+                {"manifest_version": 2, "compatibility": record.get("compatibility") or {"skeleton": ">=0"}},
+                {"configuration_fields": configuration},
+            )
+        except (PackageError, KeyError, TypeError, ValueError) as exc:
+            raise ValidationError("Invalid suite configuration in the deployment inventory.") from exc
+        members = record["members"]
+        return cls(
+            suite_id=suite_id,
+            name=record.get("name") or suite_id,
+            description=record.get("description", ""),
+            version=record["version"],
+            publisher=record.get("publisher", ""),
+            required=tuple(members["required"]),
+            optional=tuple(members["optional"]),
+            configuration_fields=tuple(
+                ConfigField(
+                    field["name"],
+                    {"str": str, "int": int, "bool": bool}[field["type"]],
+                    field["default"],
+                    field.get("max_length", 200),
+                    field.get("label"),
+                    field.get("help_text", ""),
+                    None,
+                    field.get("managed_by", "organization"),
+                )
+                for field in configuration
+            ),
+            documentation_root=record.get("documentation_root", ""),
+            icon=record.get("icon") or None,
+            origin=record.get("origin", "installed"),
+        )
+
+
+_suites = {}
+
+
+def register_suite(suite):
+    """Register one installed suite; a different suite under the same id is refused."""
+    if not isinstance(suite, SuiteManifest) or not re.fullmatch(r"[a-z][a-z0-9._-]{1,99}", suite.suite_id):
+        raise ValidationError("Suite requires a stable suite id.")
+    if not suite.required or len(set(suite.members)) != len(suite.members):
+        raise ValidationError("Suite members must be unique, with at least one required member.")
+    if suite.suite_id in suite.members:
+        raise ValidationError("A suite id cannot be the app_id of one of its members.")
+    if suite.suite_id in _suites and _suites[suite.suite_id] != suite:
+        raise ValidationError("Duplicate suite manifest.")
+    owners = {member: other.suite_id for other in _suites.values() for member in other.members}
+    if any(owners.get(member, suite.suite_id) != suite.suite_id for member in suite.members):
+        raise ValidationError("An app belongs to one suite only.")
+    _suites[suite.suite_id] = suite
+    return suite
+
+
+def unregister_suite(suite_id):
+    """Remove registry metadata only; the members stay registered as apps."""
+    _suites.pop(suite_id, None)
+
+
+def load_suites(inventory):
+    """Register the suites of the deployment inventory (``DeploymentInventory.suites``)."""
+    for suite_id, record in sorted((getattr(inventory, "suites", None) or {}).items()):
+        register_suite(SuiteManifest.from_inventory(suite_id, record))
+
+
+def get_suite(suite_id):
+    return _suites[suite_id]
+
+
+def all_suites():
+    return tuple(_suites[key] for key in sorted(_suites))
+
+
+def suite_of(app_label):
+    """The installed suite of a registered app, or None for a standalone app (or one not registered)."""
+    manifest = _manifests.get(app_label)
+    if manifest is None:
+        return None
+    identity = manifest.app_id or manifest.app_label
+    return next((suite for suite in _suites.values() if identity in suite.members), None)
+
+
+def suite_member_labels(suite):
+    """``app_id -> app_label`` of the members of ``suite`` that are registered, in manifest order."""
+    labels = {item.app_id or item.app_label: item.app_label for item in _manifests.values()}
+    return {member: labels[member] for member in suite.members if member in labels}

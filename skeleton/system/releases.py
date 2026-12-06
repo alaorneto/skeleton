@@ -785,8 +785,27 @@ def synchronize_inventory(inventory, *, using="default"):
                 **{key: entry[key] for key in ("state", "digest", "activation_policy") if key in entry},
                 "component_id": manifest.get("app_id", manifest.get("component_id")),
                 "kind": "app",
+                "suite_id": entry.get("suite_id") or "",
             }
         )
+    # The suites installed as one unit (#1149): one row each, never an app of their own.
+    suites = inventory.get("suites") or {}
+    for suite_id, record in sorted(suites.items()):
+        components.append(
+            {
+                "component_id": suite_id,
+                "kind": "suite",
+                "version": record["version"],
+                "digest": record.get("digest", ""),
+                "publisher": record.get("publisher", ""),
+                "state": "installed",
+            }
+        )
+    for row in ComponentInstallation.objects.using(using).filter(kind="suite").exclude(state="removed"):
+        if row.component_id not in suites:
+            row.state = "removed"
+            row.generation = generation
+            row.save(using=using, update_fields={"state", "generation"})
     for data in components:
         identifier = data["component_id"]
         if not identifier:
@@ -800,6 +819,7 @@ def synchronize_inventory(inventory, *, using="default"):
             "digest": data.get("digest", ""),
             "publisher": data.get("publisher", ""),
             "generation": generation,
+            "suite_id": data.get("suite_id", ""),
             "state": data.get("state", "installed"),
             "inventory_reference": str(data.get("inventory_reference", data.get("digest", "")))[:200],
         }

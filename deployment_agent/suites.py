@@ -186,20 +186,43 @@ def _install(
             raise AgentError("suite_member_dropped", 409, details={"suite_id": suite_id, "component": app_id})
         entries[app_id].pop("suite_id")
     suite = manifest["suite"]
-    return {
+    record = {
         "version": manifest["version"],
         "digest": item["artifact"],
         "publisher": manifest["publisher"],
         "name": suite["name"],
+        # What the core shows and configures (#1149): never a path of the package.
+        "description": suite["description"],
+        "documentation_root": suite["documentation_root"],
+        "configuration": list(suite.get("configuration") or []),
         "compatibility": dict(suite["compatibility"]),
         "dependencies": dict(suite.get("dependencies") or {}),
         "conflicts": dict(suite.get("conflicts") or {}),
+        # In the order of the suite manifest, which the core keeps for menus and lists.
         "members": {
-            "required": sorted(app_id for app_id, member in members.items() if not member["optional"]),
-            "optional": sorted(optional),
+            "required": [app_id for app_id, member in members.items() if not member["optional"]],
+            "optional": [app_id for app_id, member in members.items() if member["optional"] and app_id in optional],
         },
         "origin": "installed",
     }
+    icon = _icon(package)
+    if icon:
+        record["icon"] = icon
+    return record
+
+
+def _icon(package: "VerifiedSuite") -> str | None:
+    """The rebuilt geometry of the suite icon (never its original bytes), checked at upload."""
+    from skeleton.common.stroke_icons import stroke_icon_markup
+    from skeleton.system.packages import read_suite_package_member
+
+    name = package.suite.get("icon")
+    if not name:
+        return None
+    try:
+        return stroke_icon_markup(read_suite_package_member(package, name))
+    except (PackageError, ValueError):
+        raise AgentError("suite_signature_invalid", 409) from None
 
 
 def _version(value: str) -> Version:

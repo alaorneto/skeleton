@@ -157,7 +157,16 @@ def test_suite_install_writes_the_suite_and_marks_each_member(suite_agent):
     assert (
         record["version"] == "1.4.0" and record["digest"] == directive["artifact"] and record["publisher"] == PUBLISHER
     )
-    assert record["members"] == {"required": sorted([A, B]), "optional": [C]} and record["origin"] == "installed"
+    assert record["members"] == {"required": [A, B], "optional": [C]} and record["origin"] == "installed"
+    # What the core shows and configures (#1149), from the signed suite manifest.
+    package = suite_agent.fetch_suite(SUITE_ID, "1.4.0", "local")["manifest"]["suite"]
+    assert (record["name"], record["description"], record["documentation_root"]) == (
+        package["name"],
+        package["description"],
+        package["documentation_root"],
+    )
+    assert record["configuration"] == package.get("configuration", [])
+    assert ("icon" in record) == ("icon" in package) and "<" in record.get("icon", "<")
     without = fetched_plan(
         suite_agent, {"kind": "suite_install", "suite_id": SUITE_ID, "version": "1.4.0", "source_id": "local"}
     )

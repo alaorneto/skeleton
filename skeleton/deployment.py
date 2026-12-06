@@ -120,6 +120,10 @@ _SUITE_FIELDS = frozenset(
         "digest_override",
         "publisher",
         "name",
+        "description",
+        "documentation_root",
+        "configuration",
+        "icon",
         "compatibility",
         "dependencies",
         "conflicts",
@@ -166,6 +170,14 @@ def _validate_suites(suites, normalized):
         for key in ("dependencies", "conflicts"):
             if not isinstance(record.get(key, {}), dict):
                 raise ValueError("suite relations")
+        # What the core shows (#1149): text of bounded size and the configuration field list.
+        for key, limit in (("name", 200), ("description", 4096), ("documentation_root", 255), ("icon", 65536)):
+            if key in record and (not isinstance(record[key], str) or len(record[key]) > limit):
+                raise ValueError("suite text")
+        if not isinstance(record.get("configuration", []), list) or not all(
+            isinstance(field, dict) for field in record.get("configuration", [])
+        ):
+            raise ValueError("suite configuration")
         named = {*members["required"], *members["optional"]}
         if named != {app_id for app_id, owner in marked.items() if owner == suite_id}:
             raise ValueError("suite members")

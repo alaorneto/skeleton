@@ -13,6 +13,12 @@ class SystemConfig(AppConfig):
         from .registry import register_core_specs
 
         register_core_specs()
+        from django.conf import settings
+
+        from .app_registry import load_suites
+
+        # The suites installed as one unit (#1149), read once from the deployment inventory.
+        load_suites(getattr(settings, "SKELETON_DEPLOYMENT_STATE", None))
         from . import checks  # noqa: F401 - registra os system checks
         from .jobs import register_package_jobs, register_system_jobs
 

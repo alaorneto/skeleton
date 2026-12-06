@@ -252,6 +252,12 @@ def test_inventory_reads_the_suites_and_their_members(tmp_path, subtests):
         "publisher": "fixture-publisher",
         "members": {"required": [member["app_id"]], "optional": []},
         "origin": "installed",
+        # What the core shows and configures (#1149).
+        "name": "Acme",
+        "description": "Gestão Acme.",
+        "documentation_root": "docs",
+        "configuration": [{"name": "region", "type": "str", "default": "sul"}],
+        "icon": '<path d="M4 4h16"/>',
     }
 
     def write(suites, *, marked=True):
@@ -270,6 +276,9 @@ def test_inventory_reads_the_suites_and_their_members(tmp_path, subtests):
         "suite out of range": ({"com.example.acme": {**record, "version": "0.9.0"}}, True),
         "unknown field": ({"com.example.acme": {**record, "extra": 1}}, True),
         "member list differs": ({"com.example.acme": {**record, "members": {"required": [], "optional": []}}}, True),
+        "description too long": ({"com.example.acme": {**record, "description": "x" * 4097}}, True),
+        "configuration not a list": ({"com.example.acme": {**record, "configuration": {"region": "sul"}}}, True),
+        "icon not text": ({"com.example.acme": {**record, "icon": 1}}, True),
     }
     for name, (suites, marked) in cases.items():
         with subtests.test(name), pytest.raises(ImproperlyConfigured):

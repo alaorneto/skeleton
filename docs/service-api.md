@@ -272,6 +272,7 @@ O núcleo expõe sua própria API de serviços em submódulos de `skeleton.servi
 | `ExternalAccessService` | `skeleton.service_api.external` | `invite`, `revoke_invitation`, `resend_invitation`, `accesses`, `invitations`, `access_for`, `revoke`, `me` | [#532](https://github.com/alaorneto/skeleton/issues/532) |
 | `AccessService` | `skeleton.service_api.access` | `can`, `require`, `capabilities`, `granted_record_ids`, `my_groups`, `profile_group`, `grant_member_table_access`, `group_members`, `add_group_member`, `remove_group_member`, `grant_record_access`, `revoke_record_access`, `record_grants` | [#104](https://github.com/alaorneto/skeleton/issues/104), [#1059](https://github.com/alaorneto/skeleton/issues/1059), [#1106](https://github.com/alaorneto/skeleton/issues/1106) |
 | `ApplicationService`, `ApplicationAdministrationService` | `skeleton.service_api.applications` | `is_enabled`, `require_enabled`, `my_configuration`; administração: `applications`, `application`, `configure` | [#105](https://github.com/alaorneto/skeleton/issues/105) |
+| `SuiteService` | `skeleton.service_api.suites` | `suites`, `suite`, `suite_of` | [#1149](https://github.com/alaorneto/skeleton/issues/1149) |
 | `SetupWizardService` | `skeleton.service_api.setup_wizard` | `progress` | [#1106](https://github.com/alaorneto/skeleton/issues/1106) |
 | `AuditService`, `AuditLogService` | `skeleton.service_api.audit` | `history`; log das superfícies do núcleo: `events`, `event`, `related_domain_events` | [#106](https://github.com/alaorneto/skeleton/issues/106), [#110](https://github.com/alaorneto/skeleton/issues/110) |
 | `NotificationService` | `skeleton.service_api.notifications` | `notify`, `settings`, `unread_count`, `inbox`, `mark_read`, `archive` | [#107](https://github.com/alaorneto/skeleton/issues/107) |
@@ -368,6 +369,18 @@ As configurações começam em branco com `revision=0` e passam a existir na pri
 | `my_configuration(*, actor, app_label) -> AppConfiguration` | Configuração da organização para a **própria** app, com todos os campos declarados resolvidos (`AppConfiguration.get(nome)`) | `Forbidden` se o módulo chamador não pertencer a `app_label`; `Unavailable` se a app estiver desativada ou indisponível |
 
 A app chamadora é identificada pelo primeiro frame da pilha fora da API de serviços, do kit de testes e do Django (`apps.get_containing_app_config`), impedindo que uma app leia a configuração de outra. Esse mecanismo assume código de apps confiável no mesmo processo e previne enganos acidentais, não ataques de falsificação de frames. Ativar e configurar apps permanece restrito ao administrador.
+
+### SuiteService
+
+Desde 0.20.0 ([#1149](https://github.com/alaorneto/skeleton/issues/1149)): as [suítes](concepts.md#suíte-de-apps) instaladas como unidade, lidas do registro do núcleo (`SuiteManifest`, carregado do inventário do agente uma vez por processo).
+
+| Método | Comportamento | Erros |
+|---|---|---|
+| `suites(*, actor) -> tuple[SuiteInfo, ...]` | Todas as suítes instaladas, por `suite_id` | `Forbidden` sem vínculo ativo; `ContextRequired` sem organização |
+| `suite(*, actor, suite_id) -> SuiteInfo` | Uma suíte instalada | `InvalidInput` (vazio); `NotFound` para suíte não instalada |
+| `suite_of(*, actor, app_id) -> SuiteInfo \| None` | A suíte de uma app (aceita `app_id` ou `app_label`); `None` para app avulsa ou desconhecida | `InvalidInput` (vazio) |
+
+`SuiteInfo` contém `suite_id`, `name`, `description`, `version`, `members` (na ordem do manifesto da suíte, obrigatórios primeiro) e `active`: verdadeiro quando todos os membros obrigatórios estão ativos na organização do contexto, com suas dependências. `SuiteMember` contém `app_id`, `app_label` (vazio para um membro que não está registrado), `name`, `version`, `optional` e `enabled` (o mesmo critério de `ApplicationService.is_enabled`). Os DTOs nunca trazem caminhos, digests nem o publicador.
 
 ### AuditService
 
