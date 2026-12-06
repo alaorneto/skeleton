@@ -12,14 +12,11 @@ from uuid import uuid4
 
 from packaging.version import Version
 
-from skeleton.system.packages import (
-    PackageError,
-    match_release_target,
-    package_kind,
-    read_release_member,
-    validate_package,
-    validate_release,
-)
+from skeleton_protocol.archive import validate_package
+from skeleton_protocol.contract import ENVELOPE
+from skeleton_protocol.errors import PackageError
+from skeleton_protocol.release import match_release_target, package_kind, read_release_member, validate_release
+from skeleton_protocol.suite_package import validate_suite_package
 
 from . import (
     adoption,
@@ -29,6 +26,7 @@ from . import (
     execution,
     planning,
     publishers,
+    recipe,
     recovery,
     selfupdate,
     sources,
@@ -70,7 +68,9 @@ class DeploymentService:
         self._drift_lock, self._drift_hashing = Lock(), Lock()
         self.drift_wake: threading.Event | None = None  # Set by the drift loop (#1164).
         # Cluster of agents (#678): None on a single node, which works exactly as before.
-        self.coordinator = coordination.coordinator_for(config, agent_version=selfupdate.agent_version() or "")
+        self.coordinator = coordination.coordinator_for(
+            config, agent_version=selfupdate.agent_version() or "", agent_protocol=recipe.AGENT_PROTOCOL
+        )
         self.bus: Any = None  # The bus between agents in PostgreSQL, started by serve (#933).
         self.rollout: Any = None  # The operation in flight across the cluster (#681).
         self.request_restart: Any = None  # Set by serve(): restart outside a request (#689).
@@ -270,7 +270,11 @@ class DeploymentService:
         if error:
             result["error"] = error
         result["drift_checked_at"] = checked_at
-        result["agent"] = {"version": selfupdate.agent_version(), "self_update": bool(self.config.get("agent_root"))}
+        result["agent"] = {
+            "version": selfupdate.agent_version(),
+            "self_update": bool(self.config.get("agent_root")),
+            "protocol": recipe.AGENT_PROTOCOL,  # The deployment protocol this agent runs (#1143).
+        }
         fallback = selfupdate.entry_fallback(self.config)
         if fallback is not None:
             # The volume's version never served three times: this is the image's agent (#1002).
@@ -303,7 +307,11 @@ class DeploymentService:
                 kind = package_kind(temporary)
                 if kind == "release":
                     return self._upload_release(temporary)
-                package = validate_package(temporary, publishers.service_trust(self))
+                if kind == "suite":
+                    return self._upload_suite(temporary)
+                if kind == "agent":
+                    return self._upload_agent(temporary)
+                package = validate_package(temporary, publishers.service_trust(self), contract=ENVELOPE)
             except PackageError:
                 raise AgentError("package_verification_failed") from None
             # A publisher registered on the page signs only apps, never the core (#1042).
@@ -323,6 +331,25 @@ class DeploymentService:
             os.replace(temporary, destination)
             os.chmod(destination, 0o400)
 
+    def _upload_suite(self, temporary: Path) -> JSON:
+        """A suite package (#1148): its signature and its manifest; the members come apart."""
+        suite = validate_suite_package(temporary, publishers.service_trust(self), contract=ENVELOPE)
+        publishers.require_kind(self.config, suite.manifest)
+        self._store_upload(temporary, suite.digest)
+        return {"digest": suite.digest, "kind": "suite", "manifest": suite.manifest}
+
+    def _upload_agent(self, temporary: Path) -> JSON:
+        """The agent's own package (#1153): kept by digest; the agent decides on ``POST /agent/update``."""
+        from skeleton_protocol.agent_package import validate_agent_package
+
+        verified = validate_agent_package(temporary, publishers.service_trust(self))
+        publishers.require_kind(self.config, verified.manifest)  # Agent packages: the agent file only.
+        self._store_upload(temporary, verified.digest)
+        manifest = verified.manifest
+        offer = self._agent_offer({"version": manifest["version"]})
+        offer.update(protocol=manifest["protocol"], security=manifest.get("security", False))
+        return {"digest": verified.digest, "kind": "agent", "manifest": manifest, "agent": offer}
+
     def _release_target(self, manifest: JSON) -> JSON | None:
         try:
             environment = self.backend.target_environment()
@@ -332,7 +359,7 @@ class DeploymentService:
 
     def _upload_release(self, temporary: Path) -> JSON:
         """A release package (#495): keep it and its core package, and record the target's environment."""
-        verified = validate_release(temporary, publishers.service_trust(self))
+        verified = validate_release(temporary, publishers.service_trust(self), contract=ENVELOPE)
         publishers.require_kind(self.config, verified.manifest)  # Release packages: the agent file only.
         target = self._release_target(verified.manifest)
         core = read_release_member(verified, verified.manifest["core"]["path"])
@@ -353,16 +380,47 @@ class DeploymentService:
             "manifest": verified.manifest,
             "core": {"digest": verified.core_digest, "manifest": verified.core_manifest},
             "target": target["id"] if target else None,
-            "agent": self._agent_offer(verified.manifest.get("agent")),
+            "agent": self._agent_offer(verified.manifest.get("agent"), self._protocol(verified.core_digest)),
+        }
+
+    def _protocol(self, core_digest: str) -> JSON | None:
+        """The deployment protocol the release's core requires and whether this agent runs it (#1145).
+
+        ``None`` for a core released before the deployment document (#1143), where the line rule
+        decides, and for an unreadable document, which the preview refuses.
+        """
+        from skeleton_protocol.archive import core_deployment_document
+        from skeleton_protocol.deployment import protocol_supported
+
+        from .planning import documented
+        from .releases import verified
+
+        package = verified(self.store, self.config, core_digest)
+        if not documented(package.manifest["version"]):
+            return None
+        try:
+            document = core_deployment_document(package)
+        except PackageError:
+            return None
+        if document is None:
+            return None
+        required = document["protocol"]
+        return {
+            "required": required,
+            "agent": recipe.AGENT_PROTOCOL,
+            "supported": protocol_supported(required, recipe.AGENT_PROTOCOL),
         }
 
     @staticmethod
-    def _agent_offer(agent: JSON | None) -> JSON:
-        """The agent a release package brings and whether it is newer than this one (#497)."""
+    def _agent_offer(agent: JSON | None, protocol: JSON | None = None) -> JSON:
+        """The agent a release package brings, whether it is newer (#497), and the protocol (#1145)."""
         version = (agent or {}).get("version")
         current = selfupdate.agent_version()
         newer = bool(version and current and Version(version) > Version(current))
-        return {"version": version, "update_required": newer}
+        offer: JSON = {"version": version, "update_required": newer}
+        if protocol is not None:
+            offer["protocol"] = protocol
+        return offer
 
     def update_agent(self, release: str, *, actor_id: str | None = None) -> JSON:
         return selfupdate.update(self, release, actor_id=actor_id)
@@ -630,5 +688,27 @@ class DeploymentService:
     def remove_publisher(self, publisher_id: str, actor_id: str | None = None) -> JSON:
         return publishers.remove_publisher(self, publisher_id, actor_id=actor_id)
 
-    def fetch_release(self, component_id: str, version: str, source_id: str) -> JSON:
-        return catalogue.fetch_release(self, component_id, version, source_id)
+    def fetch_release(
+        self,
+        component_id: str,
+        version: str,
+        source_id: str,
+        *,
+        accept_digest: str | None = None,
+        actor_id: str | None = None,
+    ) -> JSON:
+        return catalogue.fetch_release(
+            self, component_id, version, source_id, accept_digest=accept_digest, actor_id=actor_id
+        )
+
+    def fetch_suite(
+        self,
+        suite_id: str,
+        version: str,
+        source_id: str,
+        *,
+        accept_digest: str | None = None,
+        actor_id: str | None = None,
+    ) -> JSON:
+        """Download and verify the signed package of a suite and the digests it pins (#1148)."""
+        return catalogue.fetch_suite(self, suite_id, version, source_id, accept_digest=accept_digest, actor_id=actor_id)

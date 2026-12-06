@@ -1149,3 +1149,110 @@ def test_informative_banner_without_agent(admin, settings, notice_cache):
         grant_platform_role(actor=admin, user=auditor, role="auditor")
     other = support.login(auditor, password=PASSWORD, csrf=False)
     assert "versão nova do Skeleton" not in other.get(reverse("platform:audit")).content.decode()
+
+
+AGENT_DIGEST = "c" * 64
+
+
+def agent_package_double(monkeypatch, *, calls, status=None, protocol="1.0"):
+    """The agent of #1153: it reports its protocol, takes agent packages and lists the agent index."""
+
+    def update_agent(digest, *, actor_id):
+        calls.append(("update", digest, actor_id))
+        return {"state": "restarting", "version": "1.0.1"}
+
+    def fetch_release(**options):
+        calls.append(("fetch", options))
+        return {"digest": AGENT_DIGEST, "kind": "agent", "manifest": {"version": options["version"]}}
+
+    inventory = {
+        "generation": 1,
+        "apps": [],
+        "core": {"version": "0.21.0"},
+        "agent": {"version": "1.0.0", "protocol": protocol, "self_update": True},
+    }
+    package = {
+        "digest": AGENT_DIGEST,
+        "kind": "agent",
+        "manifest": {"kind": "agent", "version": "1.0.1", "protocol": "1.0", "security": True},
+        "agent": {"version": "1.0.1", "update_required": True, "protocol": "1.0", "security": True},
+    }
+    client = SimpleNamespace(
+        update_agent=update_agent,
+        fetch_release=fetch_release,
+        inventory=lambda: inventory,
+        upload=lambda path: package,
+        cluster=lambda: {"mode": "single"},
+        update_status=lambda: status or {},
+    )
+    from skeleton.system import releases
+
+    monkeypatch.setattr(releases, "agent_client", lambda: client)
+    monkeypatch.setattr(updates, "agent_client", lambda: client)
+
+
+def test_an_uploaded_agent_package_offers_only_the_agent_update(admin, monkeypatch):
+    calls = []
+    agent_package_double(monkeypatch, calls=calls)
+    client = support.login(admin, password=PASSWORD, csrf=False)
+    package = SimpleUploadedFile("agent.skapp", b"PK\x05\x06" + b"\0" * 18)
+    body = client.post(reverse("platform:updates-upload"), {"package": package}).content.decode()
+    assert "Pacote do agente" in body and "Atualizar agente para 1.0.1" in body and "Recomendada" in body
+    assert 'name="only" value="agent"' in body and AGENT_DIGEST in body
+    response = client.post(
+        reverse("platform:updates-agent"), {"release": AGENT_DIGEST, "only": "agent", "version": "1.0.1"}
+    )
+    assert response.status_code == 302 and response["Location"] == reverse("platform:updates-agent-wait")
+    assert calls == [("update", AGENT_DIGEST, admin.pk)]
+
+
+def test_the_catalogue_offers_an_agent_patch_and_installs_it_from_the_agent_index(admin, monkeypatch):
+    calls = []
+    row = {"version": "1.0.1", "protocol": "1.0", "patch": True, "security": False, "source_id": "official"}
+    status = {"checked_at": None, "sources": [], "releases": [], "paths": [], "agents": [row]}
+    agent_package_double(monkeypatch, calls=calls, status=status)
+    client = support.login(admin, password=PASSWORD, csrf=False)
+    body = support.with_regions(client, reverse("platform:updates"))
+    assert "Atualizar agente para 1.0.1" in body and "É opcional" in body
+    response = client.post(reverse("platform:updates-agent"), {"version": "1.0.1", "source_id": "official"})
+    assert response.status_code == 302 and response["Location"] == reverse("platform:updates-agent-wait")
+    assert calls == [
+        ("fetch", {"component_id": "skeleton-deployment-agent", "version": "1.0.1", "source_id": "official"}),
+        ("update", AGENT_DIGEST, admin.pk),
+    ]
+
+
+def test_a_new_major_of_the_agent_is_not_offered_without_a_core_that_needs_it(admin, monkeypatch):
+    calls = []
+    row = {"version": "2.0.0", "protocol": "2.0", "patch": False, "security": False, "source_id": "official"}
+    agent_package_double(monkeypatch, calls=calls, status={"releases": [], "paths": [], "agents": [row]})
+    client = support.login(admin, password=PASSWORD, csrf=False)
+    assert "Atualizar agente para 2.0.0" not in support.with_regions(client, reverse("platform:updates"))
+
+
+def test_a_release_needing_another_protocol_starts_with_the_agent_package_that_runs_it(admin, monkeypatch, subtests):
+    """One agent per major (#1153): the new major is fetched from the agent index only for this step."""
+    release = {**release_fetch("1.0.0"), "agent": {"protocol": {"required": "2.0", "agent": "1.0", "supported": False}}}
+    row = {"version": "2.0.1", "protocol": "2.0", "patch": False, "security": False, "source_id": "official"}
+    status = {**STATUS, "agents": [row]}
+    double = path_agent(monkeypatch, status=status, agent={"version": "1.0.3", "protocol": "1.0", "self_update": True})
+    agent = {"digest": AGENT_DIGEST, "kind": "agent", "manifest": {"version": "2.0.1"}}
+    double.fetch_release = lambda **identifiers: (
+        double.calls.append(("fetch_release", identifiers))
+        or (agent if identifiers["component_id"] == "skeleton-deployment-agent" else release)
+    )
+    client = support.login(admin, password=PASSWORD, csrf=False)
+    response = fetch(client, version="1.0.0")
+    with subtests.test("the agent package, then the wait"):
+        assert response.status_code == 302 and response["Location"] == reverse("platform:updates-agent-wait")
+        agent_fetch = {"component_id": "skeleton-deployment-agent", "version": "2.0.1", "source_id": "official"}
+        assert ("fetch_release", agent_fetch) in double.calls and ("update_agent", AGENT_DIGEST) in double.calls
+    with subtests.test("the continuation goes back to the core step"):
+        kept = continuation(client)
+        assert kept["digest"] == AGENT_DIGEST and kept["action"] == "core_update"
+        assert kept["identifiers"] == {"component_id": "django-skeleton", "version": "1.0.0", "source_id": "official"}
+    with subtests.test("without an agent package for the protocol: say what to do"):
+        double.status = STATUS
+        double.calls.clear()
+        body = fetch(client, version="1.0.0").content.decode()
+        assert "2.0" in body and not has_call(double, "update_agent")

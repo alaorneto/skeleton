@@ -358,6 +358,12 @@ def register_core_specs():
             "organization",
             ("configuration",),
         ),
+        "sk_system.suiteconfiguration": (
+            gettext_lazy("Configuração de suítes"),
+            gettext_lazy("Configuração comum de uma suíte instalada, por organização, lida pelos membros."),
+            "organization",
+            ("configuration",),
+        ),
         "sk_system.appavailability": (
             gettext_lazy("Disponibilidade de apps"),
             gettext_lazy("Portão da plataforma: app disponível para todas as organizações ou só para as selecionadas."),

@@ -45,7 +45,11 @@ class SetPlanForm(forms.Form):
         "app_install": ("component_id", "version", "source_id"),
         "apps_update_all": (),
         "suite_install": ("suite_id", "version", "source_id"),
+        "suite_update": ("suite_id", "version", "source_id"),
+        "suite_uninstall": ("suite_id",),
     }
+    # The optional members chosen and the dropped members kept alone (#1140): app ids, checked by the agent.
+    LISTS = {"suite_install": ("optional",), "suite_update": ("optional", "keep")}
 
     kind = forms.ChoiceField(choices=[(kind, kind) for kind in FIELDS])
     version = forms.CharField(required=False, max_length=128)
@@ -53,19 +57,36 @@ class SetPlanForm(forms.Form):
     scope = forms.ChoiceField(required=False, choices=(("", ""), ("required", "required"), ("all", "all")))
     component_id = forms.CharField(required=False, max_length=128)
     suite_id = forms.CharField(required=False, max_length=128)
+    optional = forms.MultipleChoiceField(required=False)
+    keep = forms.MultipleChoiceField(required=False)
+    # The page sends the optional list even when no box is ticked, so "none" differs from "as installed".
+    optional_sent = forms.BooleanField(required=False)
     target = forms.CharField(required=False, max_length=64)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for name in ("optional", "keep"):
+            values = self.data.getlist(name) if hasattr(self.data, "getlist") else self.data.get(name) or []
+            self.fields[name].choices = [(value, value) for value in values if isinstance(value, str)][:64]
 
     def clean(self):
         cleaned = super().clean()
         kind = cleaned.get("kind")
         if kind in self.FIELDS and any(not cleaned.get(name) for name in self.FIELDS[kind]):
             raise forms.ValidationError(gettext("Escolha incompleta."))
+        if any(len(value) > 128 for name in ("optional", "keep") for value in cleaned.get(name) or ()):
+            raise forms.ValidationError(gettext("Escolha incompleta."))
         return cleaned
 
     def selection(self):
         """``{kind, **identifiers}`` for ``request_set_preview``; only the fields of the kind."""
         kind = self.cleaned_data["kind"]
-        return {"kind": kind, **{name: self.cleaned_data[name] for name in self.FIELDS[kind]}}
+        selection = {"kind": kind, **{name: self.cleaned_data[name] for name in self.FIELDS[kind]}}
+        for name in self.LISTS.get(kind, ()):
+            values = self.cleaned_data.get(name) or []
+            if values or (name == "optional" and self.cleaned_data.get("optional_sent")):
+                selection[name] = sorted(values)
+        return selection
 
 
 class PlanForm(forms.Form):
@@ -219,6 +240,117 @@ def parse_suggestions(values):
             )
         chosen[item["component_id"]] = item
     return list(chosen.values())
+
+
+DIGEST_VALUE = re.compile(r"[0-9a-f]{64}")
+CONFIRM_PREFIX = 12
+# One divergent digest already accepted for a set (#1139): ``component|version|digest``.
+ACCEPTED_VALUE = re.compile(
+    r"(?P<component_id>[A-Za-z0-9][A-Za-z0-9._+-]{0,127})\|(?P<version>[A-Za-z0-9][A-Za-z0-9._+-]{0,63})\|(?P<digest>[0-9a-f]{64})"
+)
+
+
+class DigestAcceptForm(forms.Form):
+    """The administrator's acceptance of one divergent catalogue digest (#1139).
+
+    Everything but ``confirm`` comes back from the confirmation page and is untrusted: the agent
+    downloads again and goes on only when the bytes have exactly ``found_digest``. ``retry`` says
+    what continues after it: a fetch (optionally into a plan being assembled) or a catalogue set.
+    """
+
+    retry = forms.ChoiceField(choices=(("fetch", "fetch"), ("set", "set")))
+    component_id = forms.CharField(max_length=128)
+    version = forms.CharField(max_length=64)
+    source_id = forms.RegexField(regex=r"\A[a-z][a-z0-9-]{0,31}\Z")
+    publisher = forms.CharField(required=False, max_length=100)
+    expected_digest = forms.RegexField(regex=r"\A[0-9a-f]{64}\Z")
+    found_digest = forms.RegexField(regex=r"\A[0-9a-f]{64}\Z")
+    confirm = forms.CharField(
+        label=gettext_lazy("Primeiros 12 caracteres do digest encontrado"),
+        max_length=64,
+        widget=forms.TextInput(attrs={"autocomplete": "off", "spellcheck": "false", "class": "font-mono"}),
+    )
+    # A fetch into a plan being assembled (#1155) keeps the plan's action and digests.
+    action = forms.CharField(required=False, max_length=16)
+    artifacts = forms.CharField(required=False, max_length=32 * 65)
+    # A catalogue set (#1091): its kind and identifiers, and the digests accepted before.
+    set_kind = forms.ChoiceField(required=False, choices=[("", "")] + [(kind, kind) for kind in SetPlanForm.FIELDS])
+    set_version = forms.CharField(required=False, max_length=128)
+    set_source_id = forms.CharField(required=False, max_length=128)
+    set_scope = forms.CharField(required=False, max_length=16)
+    set_component_id = forms.CharField(required=False, max_length=128)
+    set_suite_id = forms.CharField(required=False, max_length=128)
+    # A suite plan's lists (#1140): app ids separated by spaces; set_optional_sent tells "none" from "as installed".
+    set_optional = forms.CharField(required=False, max_length=64 * 129)
+    set_keep = forms.CharField(required=False, max_length=64 * 129)
+    set_optional_sent = forms.BooleanField(required=False)
+    accepted = forms.CharField(required=False, max_length=32 * 260)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for name, field in self.fields.items():
+            if name != "confirm":
+                field.widget = forms.HiddenInput()
+
+    def clean_confirm(self):
+        return self.cleaned_data["confirm"].strip().lower()
+
+    def clean(self):
+        cleaned = super().clean()
+        found = cleaned.get("found_digest")
+        if found and cleaned.get("confirm") != found[:CONFIRM_PREFIX]:
+            self.add_error("confirm", gettext("Digite exatamente os 12 primeiros caracteres do digest encontrado."))
+        if found and found == cleaned.get("expected_digest"):
+            raise forms.ValidationError(gettext("Os dois digests são iguais: não há divergência a aceitar."))
+        if cleaned.get("retry") == "set":
+            kind = cleaned.get("set_kind")
+            if kind not in SetPlanForm.FIELDS or any(
+                not cleaned.get(f"set_{name}") for name in SetPlanForm.FIELDS[kind]
+            ):
+                raise forms.ValidationError(gettext("Escolha incompleta."))
+        values = (cleaned.get("accepted") or "").split()
+        if len(values) > 31 or any(not ACCEPTED_VALUE.fullmatch(value) for value in values):
+            raise forms.ValidationError(gettext("Digests aceitos inválidos."))
+        return cleaned
+
+    def selection(self):
+        """The set to ask again, as ``request_set_preview`` takes it."""
+        kind = self.cleaned_data["set_kind"]
+        selection = {"kind": kind, **{name: self.cleaned_data[f"set_{name}"] for name in SetPlanForm.FIELDS[kind]}}
+        for name in SetPlanForm.LISTS.get(kind, ()):
+            values = (self.cleaned_data.get(f"set_{name}") or "").split()
+            if values or (name == "optional" and self.cleaned_data.get("set_optional_sent")):
+                selection[name] = sorted(set(values))
+        return selection
+
+    def accepted_digests(self):
+        """The digests accepted before, with the one accepted now: ``[{component_id, version, digest}]``."""
+        accepted = {}
+        for value in (self.cleaned_data.get("accepted") or "").split():
+            match = ACCEPTED_VALUE.fullmatch(value)
+            accepted[match["component_id"]] = match.groupdict()
+        data = self.cleaned_data
+        accepted[data["component_id"]] = {
+            "component_id": data["component_id"],
+            "version": data["version"],
+            "digest": data["found_digest"],
+        }
+        return list(accepted.values())
+
+
+def digest_conflict(details):
+    """The overridable divergent-digest detail of an agent refusal (#1139), or ``None``."""
+    for detail in details or ():
+        if (
+            isinstance(detail, dict)
+            and detail.get("code") == "catalogue_artifact_hash_conflict"
+            and detail.get("overridable") is True
+            and all(isinstance(detail.get(key), str) for key in ("component", "version", "source_id"))
+            and DIGEST_VALUE.fullmatch(detail.get("expected_digest") or "")
+            and DIGEST_VALUE.fullmatch(detail.get("found_digest") or "")
+        ):
+            return detail
+    return None
 
 
 def plan_heading(values, artifact):

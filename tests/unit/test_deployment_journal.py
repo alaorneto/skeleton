@@ -19,6 +19,7 @@ from deployment_agent.service import DeploymentService
 from deployment_agent.storage import AgentError, Store, atomic_json, deployment_lock, digest
 from skeleton.system.deployment_client import AgentClient
 from skeleton.system.deployment_client import AgentError as ClientError
+from tests.unit.agent_helpers import RELEASE_COMMANDS
 
 
 @pytest.fixture
@@ -42,7 +43,7 @@ def approved_deployment(tmp_path, monkeypatch):
     }
     plan["digest"] = digest(plan)
     previous_inventory = {"generation": 0}
-    target_inventory = {"generation": 1}
+    target_inventory = {"generation": 1, "core": {"version": "0.21.0"}}
     store.put(
         "plans",
         plan["id"],
@@ -74,7 +75,7 @@ def approved_deployment(tmp_path, monkeypatch):
     }
     service.backend = SimpleNamespace(
         active=lambda: source,
-        probe=lambda path: {"migrations": [], "applied": [], "targets": []},
+        probe=lambda path: {"commands": RELEASE_COMMANDS, "migrations": [], "applied": [], "targets": []},
         drain=lambda *args: None,
         backup=lambda *args: str(tmp_path / "backup.json"),
         logging_to=lambda operation_id: nullcontext(),

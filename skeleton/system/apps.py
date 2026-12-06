@@ -13,6 +13,12 @@ class SystemConfig(AppConfig):
         from .registry import register_core_specs
 
         register_core_specs()
+        from django.conf import settings
+
+        from .app_registry import load_suites
+
+        # The suites installed as one unit (#1149), read once from the deployment inventory.
+        load_suites(getattr(settings, "SKELETON_DEPLOYMENT_STATE", None))
         from . import checks  # noqa: F401 - registra os system checks
         from .jobs import register_package_jobs, register_system_jobs
 
@@ -30,6 +36,9 @@ class SystemConfig(AppConfig):
         from .setting_locks import register_app_setting_provider
 
         register_app_setting_provider()  # apps.<label>.* settings the platform may lock (#701).
+        from .suites import register_suite_setting_provider
+
+        register_suite_setting_provider()  # suite.<suite_id>.<field> (#1141).
         from .dashboard_widgets import DASHBOARD_SLOT
         from .slots import declare_slot
 

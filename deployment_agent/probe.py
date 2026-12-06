@@ -31,11 +31,20 @@ def data_reversibility(operation: object) -> str | None:
     return None
 
 
+def deployment_document() -> str | None:
+    """The deployment document of this release's core (#1143), or None for a release made before it."""
+    from importlib.resources import files
+
+    document = files("skeleton.system.packaging").joinpath("deployment.json")
+    return document.read_text(encoding="utf-8") if document.is_file() else None
+
+
 def main() -> None:
     import django
 
     django.setup()
     from django.apps import apps
+    from django.core.management import get_commands
     from django.db import connection
     from django.db.migrations.executor import MigrationExecutor
     from django.db.migrations.recorder import MigrationRecorder
@@ -105,6 +114,9 @@ def main() -> None:
                 "targets": [list(target) for target in sorted(targets)],
                 "impact": impact,
                 "locks": {"capacity": capacity, "relations": relations},
+                # What the agent checks the deployment steps against, before any maintenance (#1143).
+                "deployment": deployment_document(),
+                "commands": sorted(get_commands()),
             },
             sort_keys=True,
         )

@@ -250,21 +250,30 @@ Algumas apps genéricas são distribuídas **dentro do wheel do núcleo** (apps 
 
 Uma **suíte** é um conjunto de apps integradas que formam um produto e que são **desenvolvidas, versionadas, publicadas e instaladas juntas** — por exemplo, as apps de cadastro, agenda, atendimento e faturamento de um mesmo produto. O que faz delas uma suíte:
 
-- **Desenvolvidas juntas:** as apps vivem num mesmo repositório, um diretório por app, com um `suite.json` na raiz que lista as apps membros (`members`, pelo `app_id` de cada uma). O gerador `skeleton_startsuite` cria esse repositório ([criar uma suíte](extending.md#criar-uma-suíte-de-apps)).
-- **Versionadas em conjunto:** todas as apps membros têm sempre a mesma versão, que é a **versão da suíte**. Ela não fica escrita em outro lugar: é a versão comum dos manifestos, mudada de uma vez por `package suite-version` e conferida por `package suite-doctor`. Uma mudança em qualquer app gera uma nova versão de todas.
-- **Publicadas juntas:** cada app continua sendo o seu próprio pacote `.skapp` assinado; o índice assinado da publicação declara a suíte, com cada membro na versão da suíte, e o publicador do índice responde por ela ([publicar](extending.md#suítes-de-apps)).
-- **Instaladas juntas:** a plataforma instala ou completa a suíte num único plano, que resolve as dependências e confere a compatibilidade com o núcleo de todas as apps de uma vez ([instalar](updates.md#apps)).
+- **Uma entidade com manifesto próprio:** a suíte tem o seu manifesto, o `suite.json` na raiz do repositório (`kind: "suite"`), com identidade, versão, publicador, compatibilidade com o núcleo e o Python, membros **obrigatórios** e **opcionais** (pelo `app_id` de cada app), dependências e conflitos com outras suítes ou apps, documentação, ícone e campos de configuração ([o manifesto da suíte](extending.md#o-manifesto-da-suíte)). Cada app membro declara a suíte no próprio manifesto, em `suite`: o vínculo vale nos dois sentidos, e uma app de suíte só é instalada pela suíte.
+- **Desenvolvidas juntas:** as apps vivem num mesmo repositório, um diretório por app. O gerador `skeleton_startsuite` cria esse repositório ([criar uma suíte](extending.md#criar-uma-suíte-de-apps)).
+- **Versionadas em conjunto:** a suíte e todas as apps membros têm sempre a mesma versão, que é a **versão da suíte**, escrita no `suite.json` e repetida em cada manifesto, mudada de uma vez por `package suite-version` e conferida por `package suite-doctor` (que também exige o mesmo publicador e uma faixa de compatibilidade de cada membro que cubra a da suíte). Uma mudança em qualquer app gera uma nova versão de todas.
+- **Opcionais:** um membro opcional pode ficar fora da instalação; nenhum membro obrigatório depende de um opcional.
+- **Publicadas juntas:** cada app continua sendo o seu próprio pacote `.skapp` assinado, e a suíte tem o seu pacote assinado, o `.sksuite`, que fixa o digest de cada membro; no índice a suíte é um componente com artefato, assinatura e publicador próprios ([publicar](extending.md#suítes-de-apps)).
+- **Instaladas juntas, como unidade:** a plataforma instala a suíte num único plano, que resolve as dependências e confere a compatibilidade com o núcleo de todas as apps de uma vez, e a registra com a sua versão e os seus membros. Depois disso a suíte é atualizada e removida inteira, com todos os membros na mesma versão; nenhuma app membro é instalada, atualizada ou retirada sozinha ([instalar, atualizar e remover](updates.md#apps)).
 
 O que uma suíte **não** muda:
 
 - **Integração:** apps da mesma suíte só se comunicam pela [API de serviços](service-api.md), com a dependência declarada em `dependencies` (numa faixa que aceite a versão da suíte), exatamente como apps de publicadores diferentes. Estar no mesmo repositório não libera modelos, `services.py`, forms ou views de outra app.
 - **Cada app continua inteira:** cada uma tem `app_id`, label, migrations, tabelas, testes, documentação e `AGENTS.md` próprios, e nenhuma grava dados ou arquivos de outra.
-- **Disponibilidade e ativação:** são por app ([instalada ≠ disponível ≠ ativa](#versão-instalação-e-ativação)); instalar a suíte não libera nem ativa nada para as organizações.
-- **Depois de instalada,** cada app segue o caminho normal de atualização ("Atualizar todas as apps" ou junto com o núcleo); a suíte não é atualizada como unidade ([limites](updates.md#limites-desta-versão)).
+- **Instalar não libera nem ativa:** instalar a suíte não disponibiliza nem ativa nada para as organizações ([instalada ≠ disponível ≠ ativa](#versão-instalação-e-ativação)).
+
+A suíte instalada, no entanto, **decide pelos membros** (#1150):
+
+- **Disponibilidade da suíte:** a plataforma disponibiliza a suíte inteira, para todas as organizações ou para as selecionadas, e concede ou revoga cada organização em todos os membros de uma vez (`/platform/suites/<suite_id>/availability/` ou `set_app_availability --suite`). A disponibilidade de um membro não se edita sozinha: a tela do membro diz "Definida pela suíte". Ao instalar a suíte, os membros já instalados ficam com a disponibilidade mais restritiva entre eles.
+- **Ativação na organização:** quem tem `apps.manage` ativa a suíte, e todos os membros obrigatórios ficam ativos numa transação; desativar a suíte desativa todos os membros, com dados e configuração preservados. Um membro opcional é ligado e desligado sozinho, mas só com a suíte ativa. Ligar ou desligar um membro obrigatório sozinho é recusado.
+- **Limites e configuração de cada membro** continuam por app; a trava `apps.<app_label>.enabled` de um membro vale também quando a suíte é ligada ou desligada ([configurações geridas](managed-settings.md)).
+- **Configuração da suíte** (#1141): os campos de `configuration` do manifesto da suíte são uma configuração comum, por organização, que quem tem `apps.manage` edita em "Configurações da suíte" e que as apps membros leem por `SuiteService.configuration` ([API de serviços](service-api.md#suiteservice)). Ela não substitui a configuração de cada membro.
+- **Navegação:** no menu, no painel de apps e na área de configurações, os membros aparecem agrupados sob o nome e o ícone da suíte, na ordem do manifesto; as apps avulsas vêm depois.
 
 | Conceito | O que agrupa | Quem decide |
 |---|---|---|
-| Suíte | Apps de um produto, desenvolvidas e versionadas juntas e instaladas num plano | O publicador, no `suite.json` e no índice |
+| Suíte | Apps de um produto, desenvolvidas e versionadas juntas e instaladas num plano | O publicador, no manifesto da suíte (`suite.json`) e no índice |
 | Dependência | Uma app que outra precisa para funcionar, numa faixa de versões | A app que depende, em `dependencies` |
 | Biblioteca do núcleo | Tabelas e serviços fundacionais no wheel do núcleo, sem telas, efetivos enquanto uma app depende deles | O núcleo |
 | Pacote comercial | Apps e franquias que uma organização contrata (pacote base e add-ons) | A plataforma, na cobrança |

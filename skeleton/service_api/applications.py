@@ -183,14 +183,23 @@ class ApplicationState:
     contract_required: bool = False
     # ``enabled`` and configuration fields the platform locked (#701, since 0.6.0).
     locked_fields: tuple[str, ...] = ()
+    # The installed suite the app belongs to (#1150, since 0.21.0); empty for a standalone app.
+    suite_id: str = ""
 
 
 def _state(app_label: str) -> ApplicationState:
-    from skeleton.system.app_registry import get_app
-    from skeleton.system.applications import application_state, platform_fields
+    from skeleton.system.applications import application_state
+
+    return _state_of(application_state(app_label))
+
+
+def _state_of(state: dict[str, Any]) -> ApplicationState:
+    from skeleton.system.app_registry import get_app, suite_of
+    from skeleton.system.applications import platform_fields
     from skeleton.tenancy.setting_locks import locked_fields
 
-    state = application_state(app_label)
+    app_label = state["app_label"]
+    suite = suite_of(app_label)
     return ApplicationState(
         app_label=state["app_label"],
         app_id=state["app_id"],
@@ -209,6 +218,7 @@ def _state(app_label: str) -> ApplicationState:
                 {*locked_fields(f"apps.{app_label}"), *(field.name for field in platform_fields(get_app(app_label)))}
             )
         ),
+        suite_id=suite.suite_id if suite is not None else "",
     )
 
 

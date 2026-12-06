@@ -19,6 +19,8 @@ dependencies = [
     "gunicorn>=27.0.0",
     "whitenoise==6.12.0",
     "packaging>=24.2,<27",
+    # The protocol library (#1152): a wheel of its own, at the core version; each release target carries it.
+    "skeleton-protocol==0.20.0",
     # Calendar recurrence (skeleton/contrib/calendar, #70).
     "python-dateutil>=4.0.0,<5",
     # Calendar export and feed (skeleton/contrib/calendar, #76).
@@ -52,7 +54,9 @@ skeleton-core = "skeleton.distribution:main"
 
 [tool.setuptools.packages.find]
 include = ["skeleton", "skeleton.*"]
-exclude = ["config*", "applications*", "examples*", "deployment_agent*", "tests*", "tools*"]
+# skeleton_protocol (#1152) is a wheel of its own, a dependency of the core: agents already
+# installed refuse a core wheel with another top-level package.
+exclude = ["config*", "applications*", "examples*", "deployment_agent*", "skeleton_protocol*", "tests*", "tools*"]
 
 [tool.setuptools.package-data]
 "*" = ["templates/**/*", "static/**/*", "*.json", "*.sql", "docs/**/*"]
@@ -116,7 +120,7 @@ ignore = [
 "deployment_agent/**" = ["S603", "S607", "S103"]  # argv fixo da configuração; modos de arquivo explícitos
 
 [tool.ruff.lint.isort]
-known-first-party = ["applications", "config", "deployment_agent", "examples", "skeleton", "tests", "tools"]
+known-first-party = ["applications", "config", "deployment_agent", "examples", "skeleton", "skeleton_protocol", "tests", "tools"]
 
 [tool.ruff.format]
 exclude = ["**/migrations/**"]
@@ -130,7 +134,6 @@ files = [
     "skeleton/common/context.py",
     "skeleton/access/policies.py",
     "skeleton/common/models.py",
-    "skeleton/system/dependencies.py",
     "skeleton/service_api",
     "skeleton/testing",
     "skeleton/system/import_boundary.py",
@@ -149,11 +152,11 @@ files = [
     "skeleton/web/vocabulary.py",
     # #842: the icon of each app menu entry and the stroke icons apps ship.
     "skeleton/common/icons.py",
-    "skeleton/common/stroke_icons.py",
     "skeleton/system/app_icons.py",
-    "skeleton/instance/schema.py",
-    "skeleton/instance/store.py",
-    "skeleton/instance/crypto.py",
+    # #1152: the modules checked before they moved to the protocol library.
+    "skeleton_protocol/dependencies.py",
+    "skeleton_protocol/stroke_icons.py",
+    "skeleton_protocol/instance",
     "skeleton/instance/resolve.py",
     "skeleton/observability/__init__.py",
     "skeleton/observability/checks.py",
@@ -259,6 +262,21 @@ disable_error_code = ["import-untyped"]
 [[tool.mypy.overrides]]
 module = ["skeleton.accounts.ldap.client"]
 disable_error_code = ["import-untyped"]
+
+# The protocol library (#1152) moved modules that were only ever imported in silence: they keep
+# that status until they gain annotations of their own; the modules listed in `files` stay checked.
+[[tool.mypy.overrides]]
+module = [
+    "skeleton_protocol.archive",
+    "skeleton_protocol.catalog",
+    "skeleton_protocol.client",
+    "skeleton_protocol.envelope",
+    "skeleton_protocol.release",
+    "skeleton_protocol.suite_package",
+    "skeleton_protocol.versioning",
+    "skeleton_protocol.wheels",
+]
+ignore_errors = true
 
 # django-allauth publishes no stubs: its objects are Any (#348).
 [[tool.mypy.overrides]]

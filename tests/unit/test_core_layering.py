@@ -81,3 +81,43 @@ def test_no_new_layering_violation():
 def test_known_exceptions_still_exist():
     # A fixed exception must be deleted from KNOWN_EXCEPTIONS in the same pull request.
     assert sorted(set(KNOWN_EXCEPTIONS) - _found()) == []
+
+
+def _module_imports(directory, package):
+    for path in sorted((ROOT / directory).rglob("*.py")):
+        relative = path.relative_to(ROOT / directory).with_suffix("")
+        module = ".".join([package, *relative.parts]).removesuffix(".__init__")
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for target in _imports(tree, module if path.name != "__init__.py" else module + ".__init__"):
+            yield path.relative_to(ROOT).as_posix(), target
+
+
+def test_the_protocol_library_imports_neither_django_nor_the_core():
+    """R6 (#1152): skeleton_protocol is installed without Django and without the core."""
+    found = [
+        (path, target)
+        for path, target in _module_imports("skeleton_protocol", "skeleton_protocol")
+        if target.split(".")[0] in {"django", "skeleton", "deployment_agent"}
+    ]
+    assert found == []
+
+
+def test_the_core_reaches_the_protocol_library_only_through_its_packaging_seams():
+    """Only the historical aliases and packaging import skeleton_protocol: the contract is always installed."""
+    allowed_prefixes = ("skeleton/system/packaging/", "skeleton/instance/", "skeleton/system/packages.py")
+    aliases = {
+        "skeleton/versioning.py",
+        "skeleton/system/dependencies.py",
+        "skeleton/common/stroke_icons.py",
+        "skeleton/system/deployment_client.py",
+    }
+    found = sorted(
+        {
+            path
+            for path, target in _module_imports("skeleton", "skeleton")
+            if target.split(".")[0] == "skeleton_protocol"
+            and not path.startswith(allowed_prefixes)
+            and path not in aliases
+        }
+    )
+    assert found == []

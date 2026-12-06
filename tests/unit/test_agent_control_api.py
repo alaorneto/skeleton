@@ -176,6 +176,11 @@ def test_non_object_json_is_refused(agent, body):
             {"component_id": "notes", "version": "1.0.0", "source_id": "main", "url": "https://x"},
             "invalid_catalogue_selection",
         ),
+        (
+            "/catalog/fetch",
+            {"component_id": "notes", "version": "1.0.0", "source_id": "main", "accept_digest": "a" * 64},
+            "invalid_catalogue_selection",
+        ),
     ],
 )
 def test_unknown_fields_are_refused(agent, path, body, code):

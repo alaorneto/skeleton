@@ -207,8 +207,11 @@ def test_local_artifact_with_wrong_hash_is_refused(service, tmp_path, catalogue)
     (folder / "notes-1.0.0.skapp").write_bytes(b"package")
     service.config["catalogue_sources"] = [{"id": "local", "path": str(folder / "index.json")}]
     service.upload = lambda content: pytest.fail("A package with the wrong hash was uploaded.")
-    with pytest.raises(AgentError, match="catalogue_artifact_hash_conflict"):
-        service.fetch_release("org.example.notes", "1.0.0", "local")
+    # Not a verifiable package: refused by its own code, never an acceptable divergence (#1139).
+    with pytest.raises(AgentError, match="package_verification_failed"):
+        service.fetch_release(
+            "org.example.notes", "1.0.0", "local", accept_digest=hashlib.sha256(b"package").hexdigest()
+        )
 
 
 def test_unverifiable_catalogue_marks_source_unavailable_and_keeps_other_sources(service, tmp_path, catalogue, network):
@@ -256,7 +259,8 @@ def expiring(monkeypatch):
     return state
 
 
-NO_APP_SETS = {"suites": [], "apps_update_all": {"apps": [], "problems": []}}
+AGENT_INDEX_URL = CATALOG_URL.rsplit("/", 1)[0] + "/skeleton-agent-index.json"  # Optional (#1153).
+NO_APP_SETS = {"suites": [], "apps_update_all": {"apps": [], "problems": []}, "agents": []}
 IDLE_CHECK = {"check": {"state": "idle", "started_at": None, "finished_at": None, "error_code": None}}
 
 
@@ -293,7 +297,7 @@ def test_refresh_then_evaluate_and_check_updates_adds_paths(service, tmp_path, e
     assert set(refreshed) == {"checked_at", "sources"}
     assert refreshed["sources"] == [{"id": "official", "state": "available", "error_code": None}]
     result = service.check_updates()
-    assert set(result) == {"checked_at", "sources", "releases", "paths", "suites", "apps_update_all"}
+    assert set(result) == {"checked_at", "sources", "releases", "paths", "suites", "apps_update_all", "agents"}
     assert [(row["version"], row["state"]) for row in result["releases"]] == [
         ("0.6.3", "available"),
         ("0.7.2", "available"),
@@ -304,7 +308,7 @@ def test_refresh_then_evaluate_and_check_updates_adds_paths(service, tmp_path, e
         {"version": "0.7.2", "steps": [direct]},
     ]
     assert result["paths"] == [core_path(latest="0.7.2", steps=[direct], targets=targets)]
-    assert catalogue_module.evaluate(service) == {
+    assert {**catalogue_module.evaluate(service), "agents": []} == {
         "releases": result["releases"],
         "paths": result["paths"],
         **NO_APP_SETS,
@@ -324,7 +328,7 @@ def test_update_status_never_reaches_the_network_and_follows_the_inventory(servi
     network.responses[CATALOG_URL] = json.dumps({"signed": True, "body": body(core_entry("0.6.3"))}).encode()
     service.config["catalogue_sources"] = [{"id": "remote", "url": CATALOG_URL}]
     checked = service.check_updates()
-    assert len(network.requests) == 1
+    assert [url for url, _ in network.requests] == [CATALOG_URL, AGENT_INDEX_URL]
     status = service.update_status()
     assert status["checked_at"] == checked["checked_at"] and status["sources"] == checked["sources"]
     assert status["paths"][0]["steps"] == [step("0.6.3", "remote")]
@@ -332,7 +336,7 @@ def test_update_status_never_reaches_the_network_and_follows_the_inventory(servi
     state["inventory"]["core"]["version"] = "0.6.3"
     catalogue_module.atomic_json(service.store.root / "active.json", state)
     assert service.update_status()["paths"] == [core_path(installed="0.6.3")]
-    assert len(network.requests) == 1
+    assert len(network.requests) == 2
 
 
 def test_update_status_without_deployment_is_empty(tmp_path, expiring):
@@ -531,6 +535,7 @@ def test_evaluate_brings_the_apps_of_each_core_step_the_suites_and_update_all(tm
                 "installed": "1.0.0",
                 "source_id": "apps",
                 "digest": "d" * 64,
+                "kind": "app",
             }
         ],
         "problems": [],

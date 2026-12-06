@@ -1,0 +1,26 @@
+{% extends "skeleton/web/platform/updates/base.html" %}
+{% load i18n skeleton_format %}{% comment %}Digest divergente (#1139): o pacote baixado tem outro SHA-256 que o índice assinado da fonte. A assinatura, o publicador e a identidade conferem; o administrador pode assumir o risco digitando o início do digest encontrado.{% endcomment %}{% block step_title %}{% translate "Digest diferente do índice" %}{% endblock %}
+{% block crumb %}{% translate "Digest diferente do índice" %}{% endblock %}
+{% block heading %}{% translate "O pacote baixado não tem o digest do índice" %}{% endblock %}
+{% block description %}{% translate "A assinatura do publicador, o publicador e a identidade do pacote conferem, mas os bytes são outros que os declarados no índice assinado da fonte. Nada foi instalado." %}{% endblock %}
+{% block step %}
+<section class="message warning mb-5" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0"><p>{% translate "Isso acontece, por exemplo, quando o pacote foi reconstruído e reenviado sem um índice novo. Também pode ser uma troca indevida. Só continue se você souber por que o pacote mudou; na dúvida, peça ao publicador um índice novo." %}</p></div></section>
+<section class="card mb-5" aria-labelledby="digest-package">
+  <h2 id="digest-package">{{ conflict.component }} {{ conflict.version }}</h2>
+  <dl class="meta-list mt-3">
+    {% if conflict.publisher %}<div><dt>{% translate "Publicador" %}</dt><dd>{{ conflict.publisher }}</dd></div>{% endif %}
+    <div><dt>{% translate "Fonte" %}</dt><dd>{{ conflict.source_id }}</dd></div>
+    {% if conflict.size %}<div><dt>{% translate "Tamanho baixado" %}</dt><dd>{{ conflict.size|filesizeformat }}</dd></div>{% endif %}
+    <div><dt>{% translate "Digest no índice assinado" %}</dt><dd><code class="uuid break-all">{{ conflict.expected_digest }}</code></dd></div>
+    <div><dt>{% translate "Digest encontrado" %}</dt><dd><code class="uuid break-all">{{ conflict.found_digest }}</code></dd></div>
+  </dl>
+</section>
+<form method="post" action="{% url 'platform:updates-accept-digest' %}" class="card" aria-labelledby="digest-accept">
+  {% csrf_token %}{% for field in digest_form.hidden_fields %}{{ field }}{% endfor %}
+  <h2 id="digest-accept">{% translate "Aceitar o risco e continuar" %}</h2>
+  <p class="mt-1 text-sm/6 text-body">{% blocktranslate with count=prefix_length %}O agente baixa o pacote de novo e só segue se os bytes tiverem exatamente o digest encontrado; o pacote ainda passa pela prévia e pela sua aprovação. O aceite vale só para este digest, fica registrado com o seu nome e avisa os operadores da plataforma. Para confirmar, digite os {{ count }} primeiros caracteres do digest encontrado.{% endblocktranslate %}</p>
+  <p class="mt-2 text-sm/6 text-body-subtle">{% translate "Assinatura inválida, publicador fora dos confiáveis, outra identidade, quebra de linhagem do núcleo e downgrade nunca podem ser aceitos. O agente também nunca se atualiza a partir de um pacote aceito assim." %}</p>
+  <div class="mt-4">{% with form=digest_form %}{% include "skeleton/web/components/form-errors.html" %}{% endwith %}{% include "skeleton/web/components/form-field.html" with field=digest_form.confirm %}</div>
+  <div class="form-actions"><button type="submit" class="btn btn-danger" data-busy-label="{% translate "Baixando de novo…" %}">{% translate "Aceitar este digest e continuar" %}</button><a class="btn btn-ghost" href="{{ area_meta.url }}">{% translate "Cancelar" %}</a></div>
+</form>
+{% endblock %}

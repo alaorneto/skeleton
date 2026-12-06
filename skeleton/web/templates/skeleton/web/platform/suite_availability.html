@@ -1,0 +1,54 @@
+{% extends "skeleton/web/platform/base.html" %}{% load i18n skeleton_format %}
+{% block page_title %}{% translate "Disponibilidade" %} · {{ suite.name }}{% endblock %}
+{% block content %}
+<div>
+<div class="page-header">
+  <div class="min-w-0">
+    <nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{% url 'platform:apps' %}">{% translate "Aplicativos instalados" %}</a></li><li><span aria-current="page">{% blocktranslate with name=suite.name %}Suíte {{ name }}{% endblocktranslate %}</span></li></ol></nav>
+    <h1>{% blocktranslate with name=suite.name %}Disponibilidade da suíte {{ name }}{% endblocktranslate %}</h1>
+    <p class="page-description">{% translate "A suíte é disponibilizada inteira: o modo e as concessões valem para todos os membros de uma vez. Cada organização decide se ativa a suíte e quais membros opcionais usa." %}</p>
+  </div>
+</div>
+<div class="grid gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
+  <section class="card" aria-labelledby="suite-mode">
+    <h2 id="suite-mode">{% translate "Modo" %}</h2>
+    <p class="mt-1 text-sm/6 text-body-subtle">
+      {% if availability.mode == "all" %}{% translate "Disponível para todas as organizações ativas." %}
+      {% elif availability.mode == "selected" %}{% translate "Disponível só para as organizações concedidas abaixo." %}
+      {% else %}{% translate "Ainda sem disponibilidade definida para a suíte inteira: fechada até você salvar um modo." %}{% endif %}
+    </p>
+    <form method="post" action="{% url 'platform:suite-availability' suite.suite_id %}" class="mt-5">
+      {% csrf_token %}
+      {% with form=mode_form %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}{% endwith %}
+      <p class="mt-2 text-sm/6 text-body-subtle">{% translate "A mudança vale para todos os membros, é auditada em cada um e exige autenticação recente." %}</p>
+      <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar disponibilidade" %}</button></div>
+    </form>
+  </section>
+  <section class="card" aria-labelledby="suite-members">
+    <h2 id="suite-members" class="mb-2">{% translate "Membros" %}</h2>
+    <ul>{% for app in members %}<li class="text-sm"><a href="{% url 'platform:app' app.app_label %}">{{ app.label }}</a></li>{% endfor %}</ul>
+    {% if requires %}<p class="mt-4 text-sm/6 text-body">{% translate "Para conceder, estas apps fora da suíte já precisam estar disponíveis para a organização:" %}</p>
+    <ul class="mt-2">{% for app in requires %}<li class="text-sm"><a href="{% url 'platform:app-availability' app.app_label %}">{{ app.label }}</a></li>{% endfor %}</ul>{% endif %}
+    {% if required_by %}<p class="mt-4 text-sm/6 text-body">{% translate "Revogar é recusado enquanto a organização tiver concedidas as apps que dependem de um membro:" %}</p>
+    <ul class="mt-2">{% for app in required_by %}<li class="text-sm"><a href="{% url 'platform:app-availability' app.app_label %}">{{ app.label }}</a></li>{% endfor %}</ul>{% endif %}
+  </section>
+  <section class="card lg:col-span-2" aria-labelledby="suite-grants">
+    <h2 id="suite-grants">{% translate "Organizações concedidas" %}</h2>
+    <p class="mt-1 text-sm/6 text-body-subtle">{% translate "Revogar só fecha o portão de todos os membros: a ativação e os parâmetros que a organização escolheu ficam preservados." %}</p>
+    {% if revoke_error %}<p class="errorlist nonfield mt-4" role="alert">{{ revoke_error }}</p>{% endif %}
+    <div class="table-scroll table-stack mt-4"><table><thead><tr><th scope="col">{% translate "Organização" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead><tbody>
+    {% for grant in availability.grants %}<tr>
+      <td data-label="{% translate "Organização" %}"><a class="cell-primary" href="{% url 'platform:organization' grant.organization_id %}">{{ grant.name }}</a><span class="cell-secondary"><code class="uuid">{{ grant.slug }}</code></span></td>
+      <td data-label="{% translate "Situação" %}">{% if grant.is_active %}{{ "active"|status_badge:"Ativa" }}{% else %}{{ "inactive"|status_badge:"Inativa" }}{% endif %}</td>
+      <td data-label="{% translate "Ações" %}" class="col-actions">{% if grant.blocked_by %}<span class="text-sm text-body-subtle">{% translate "Bloqueada por" %} {{ grant.blocked_by|join:", " }}</span>{% else %}
+        <form method="post" action="{% url 'platform:suite-revoke' suite.suite_id %}" class="row-actions" data-reversible>
+          {% csrf_token %}<input type="hidden" name="organization" value="{{ grant.organization_id }}"><input type="hidden" name="expected_revision" value="{{ grant.revision }}">
+          <button type="submit" class="btn btn-danger-outline btn-sm">{% translate "Revogar" %}<span class="sr-only"> {{ grant.name }}</span></button>
+        </form>{% endif %}</td>
+    </tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhuma organização concedida.") icon="organization"|concept_icon %}{% endfor %}
+    </tbody></table></div>
+    <p class="mt-5"><a class="btn btn-secondary" href="{% url 'platform:suite-grant' suite.suite_id %}">{% translate "Conceder acesso" %}</a></p>
+  </section>
+</div>
+</div>
+{% endblock %}

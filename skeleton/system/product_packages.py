@@ -6,7 +6,10 @@ with an allowance of members and storage. An organization has at most one base p
 organization uses follows the packages **in force**:
 
 - apps: the union of the apps of the base package and of every add-on; a change activates the
-  apps that enter and deactivates only the ones no package in force still brings;
+  apps that enter and deactivates only the ones no package in force still brings. A package may
+  cite installed suites (#1142): each brings its required members and the optional ones the
+  package lists, resolved against the suite installed now, so a new version of the suite that
+  adds or withdraws a member changes what the organizations get (``spread_suite_composition``);
 - members: the base package's ``included_members`` plus each add-on's (the limit source
   ``packages``); a base package without members does not limit;
 - storage: the base package's ``included_storage_bytes`` plus each add-on's (``quota_for``,
@@ -58,6 +61,7 @@ from .app_registry import all_apps, is_library, required_app_labels
 
 BUNDLE_REASON = "platform:apps"
 DUE_REASON = "packages:due"
+SUITE_REASON = "packages:suite-composition"
 BASE = "base"
 ADDON = "addon"
 MB = 1_048_576  # 1 MB = 1 MiB, like the GiB of the storage quota.
@@ -67,6 +71,7 @@ FIELDS = (
     "label",
     "description",
     "apps",
+    "suites",
     "position",
     "included_members",
     "included_storage_bytes",
@@ -132,6 +137,14 @@ def _clean(data: Mapping[str, Any], existing: Any) -> dict[str, Any]:
         # A library comes with the apps that use it (#792): a package lists apps only.
         message = gettext("Bibliotecas entram com as apps que dependem delas: %(apps)s.")
         raise ValidationError({"apps": ValidationError(message % {"apps": ", ".join(libraries)}, code="library")})
+    suites = _clean_suites(values["suites"] or [], existing)
+    members = {label for label in apps if _suite_of_member(label)} - set(getattr(existing, "apps", None) or ())
+    if members:
+        # A member comes only with its suite (#1150): the package cites the suite (#1142).
+        message = gettext("Apps de suíte entram pela suíte: %(apps)s.")
+        raise ValidationError(
+            {"apps": ValidationError(message % {"apps": ", ".join(sorted(members))}, code="suite_member")}
+        )
     position = values["position"] or 0
     if type(position) is not int or position < 0:
         raise ValidationError({"position": gettext("Use um inteiro positivo.")})
@@ -140,7 +153,7 @@ def _clean(data: Mapping[str, Any], existing: Any) -> dict[str, Any]:
     is_default = bool(values["is_default"])
     if kind == ADDON and is_default:
         raise ValidationError({"is_default": gettext("Um add-on não pode ser o pacote padrão.")})
-    if kind == ADDON and not apps and not members and not storage:
+    if kind == ADDON and not apps and not suites and not members and not storage:
         raise ValidationError({"apps": gettext("O add-on precisa trazer apps, usuários ou MB.")})
     return {
         "code": code,
@@ -148,6 +161,7 @@ def _clean(data: Mapping[str, Any], existing: Any) -> dict[str, Any]:
         "label": label,
         "description": description.strip(),
         "apps": sorted(apps),
+        "suites": suites,
         "position": position,
         "included_members": members,
         "included_storage_bytes": storage,
@@ -155,6 +169,69 @@ def _clean(data: Mapping[str, Any], existing: Any) -> dict[str, Any]:
         "signup_visible": bool(values["signup_visible"]),
         "is_active": values["is_active"] is not False,
     }
+
+
+def _suite_of_member(label: str) -> Any:
+    from .app_registry import suite_of
+
+    return suite_of(label)
+
+
+def _clean_suites(value: Any, existing: Any) -> list[dict[str, Any]]:
+    """``[{"suite_id", "optional"}]`` sorted, each an installed suite with optional members of its own.
+
+    An entry stored before its suite was uninstalled is kept unchanged (it brings no app and the
+    platform sees a notice); a new or changed entry must name an installed suite.
+    """
+    from .app_registry import get_suite
+
+    if not isinstance(value, list | tuple):
+        raise ValidationError({"suites": gettext("Informe a lista de suítes.")})
+    stored = {item["suite_id"]: item for item in (getattr(existing, "suites", None) or []) if isinstance(item, dict)}
+    result: dict[str, dict[str, Any]] = {}
+    for item in value:
+        if (
+            not isinstance(item, dict)
+            or set(item) - {"suite_id", "optional"}
+            or not isinstance(item.get("suite_id"), str)
+        ):
+            raise ValidationError({"suites": gettext("Cada suíte é {suite_id, optional}.")})
+        suite_id = item["suite_id"]
+        optional = item.get("optional") or []
+        if not isinstance(optional, list | tuple) or not all(isinstance(app_id, str) for app_id in optional):
+            raise ValidationError({"suites": gettext("Informe os opcionais pelo app_id.")})
+        if suite_id in result:
+            raise ValidationError({"suites": gettext("Uma suíte aparece mais de uma vez.")})
+        if len(set(optional)) != len(optional):
+            raise ValidationError({"suites": gettext("Um opcional aparece mais de uma vez.")})
+        entry = {"suite_id": suite_id, "optional": sorted(optional)}
+        try:
+            suite = get_suite(suite_id)
+        except KeyError:
+            if stored.get(suite_id) == entry:
+                result[suite_id] = entry  # Uninstalled after it was cited: kept as it was.
+                continue
+            message = gettext("Suíte não instalada: %(suite)s.") % {"suite": suite_id}
+            raise ValidationError({"suites": ValidationError(message, code="suite_not_installed")}) from None
+        foreign = sorted(set(optional) - set(suite.optional))
+        if foreign:
+            message = gettext("Não são opcionais da suíte %(suite)s: %(apps)s.")
+            raise ValidationError({"suites": message % {"suite": suite_id, "apps": ", ".join(foreign)}})
+        result[suite_id] = entry
+    return [result[key] for key in sorted(result)]
+
+
+def uninstalled_suites(bundle: Any) -> list[str]:
+    """The suites the package cites that are not installed now (they bring no app)."""
+    from .app_registry import get_suite
+
+    missing = []
+    for item in bundle.suites or []:
+        try:
+            get_suite(item["suite_id"])
+        except KeyError:
+            missing.append(item["suite_id"])
+    return missing
 
 
 @transaction.atomic
@@ -272,8 +349,25 @@ def bundle_of(organization_id: Any) -> Any:
 
 
 def bundle_apps(bundle: Any) -> list[str]:
-    """The apps of a package; a library label stored before #792 is ignored (it follows its dependents)."""
-    return [label for label in bundle.apps if not is_library(label)]
+    """The apps of a package, sorted: its ``apps`` and the members its suites bring (#1142).
+
+    A cited suite brings its required members and the optional ones the package lists, as the
+    suite installed now has them; an uninstalled suite brings nothing. A library label stored
+    before #792 is ignored (it follows its dependents).
+    """
+    from .app_registry import get_suite, suite_member_labels
+
+    labels = {label for label in bundle.apps if not is_library(label)}
+    for item in getattr(bundle, "suites", None) or []:
+        try:
+            suite = get_suite(item["suite_id"])
+        except KeyError:
+            continue
+        chosen = set(item.get("optional") or ())
+        for app_id, label in suite_member_labels(suite).items():
+            if app_id in suite.required or app_id in chosen:
+                labels.add(label)
+    return sorted(labels)
 
 
 def package_apps(packages: Packages) -> set[str]:
@@ -640,6 +734,50 @@ def apply_due(*, now: datetime | None = None) -> int:
         except Exception:  # noqa: BLE001 - one organization never stops the others; retried next hour
             logger.warning("packages.due_failed", extra={"event": "packages.due_failed"}, exc_info=True)
     return applied
+
+
+def spread_suite_composition(suite_id: str, entering: set[str], leaving: set[str]) -> int:
+    """A new version of a suite added or withdrew members (#1142): spread it to the organizations.
+
+    Every active organization with a package in force that cites ``suite_id`` gets the members
+    that entered and its packages bring (required ones, or optional ones the package lists) and
+    loses the ones that left and that no package in force still brings, by the paths of any
+    package change. Called by the job ``system.suite_composition`` outside any context: the
+    organizations are materialized first, then each one runs in its own system context and
+    transaction, and one failure never stops the others. Returns how many were visited.
+    """
+    from skeleton.tenancy.models import Organization
+
+    from .app_registry import all_apps
+    from .models import AppBundle, OrganizationAddon, OrganizationBundle
+
+    with system_context(reason=SUITE_REASON):
+        bundles = [
+            bundle.pk
+            for bundle in AppBundle.objects.all()
+            if any(isinstance(item, dict) and item.get("suite_id") == suite_id for item in bundle.suites or [])
+        ]
+        if not bundles:
+            return 0
+        organizations = set(
+            OrganizationBundle.objects.filter(bundle_id__in=bundles).values_list("bundled_organization_id", flat=True)
+        ) | set(OrganizationAddon.objects.filter(bundle_id__in=bundles).values_list("addon_organization_id", flat=True))
+        active = set(Organization.all_objects.filter(pk__in=organizations, is_active=True).values_list("pk", flat=True))
+    registered = {manifest.app_label for manifest in all_apps()}
+    visited = 0
+    for organization_id in sorted(active, key=str):
+        try:
+            with system_context(reason=SUITE_REASON, organization_id=organization_id):
+                organization = Organization.all_objects.get(pk=organization_id)
+                _lock(organization)
+                in_force = package_apps(organization_packages(organization_id))
+                _enter_apps(organization, entering & in_force)
+                # A member whose code left is closed by the retained-app path of the sync.
+                _leave_apps((leaving - in_force) & registered)
+            visited += 1
+        except Exception:  # noqa: BLE001 - one organization never stops the others; the job retries
+            logger.warning("packages.suite_composition_failed", extra={"event": "packages.suite_failed"}, exc_info=True)
+    return visited
 
 
 # --------------------------------------------------------------------------- the platform

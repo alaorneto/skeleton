@@ -97,6 +97,48 @@ def _coordinator(service: DeploymentService) -> Coordinator:
     return coordinator
 
 
+def check_node_agents(alive: list[JSON], plan: JSON) -> None:
+    """Every live node runs what the release needs, before any maintenance.
+
+    A release with a deployment document (#1143) needs its protocol on every node, whatever the
+    agent versions (#1145); a release without one keeps one agent version per operation (#689).
+    """
+    deployment = plan.get("deployment")
+    if isinstance(deployment, dict) and deployment.get("source") == "document":
+        required = deployment["protocol"]
+        refused = [
+            node for node in alive if not node.get("agent_protocol") or not _runs(node["agent_protocol"], required)
+        ]
+        if refused:
+            raise AgentError(
+                "agent_protocol_unsupported",
+                409,
+                [
+                    {
+                        "code": "agent_protocol_unsupported",
+                        "component": node["node_id"],
+                        "required_protocol": required,
+                        "supported": node.get("agent_protocol") or "",
+                    }
+                    for node in refused[:16]
+                ],
+            )
+        return
+    versions = sorted({node["agent_version"] for node in alive if node["agent_version"]})
+    if len(versions) > 1:
+        # One protocol per operation (#689): update the agents first.
+        raise AgentError("agent_versions_differ", 409, [{"code": "agent_version", "found": ", ".join(versions)}])
+
+
+def _runs(supported: str, required: str) -> bool:
+    from skeleton_protocol.deployment import DeploymentDocumentError, protocol_supported
+
+    try:
+        return bool(protocol_supported(required, supported))
+    except DeploymentDocumentError:
+        return False
+
+
 class Rollout:
     """The primary's side of one operation across the cluster."""
 
@@ -115,10 +157,7 @@ class Rollout:
             return None
         coordinator.assert_primary()
         alive = [node for node in coordinator.nodes() if node["alive"]]
-        versions = sorted({node["agent_version"] for node in alive if node["agent_version"]})
-        if len(versions) > 1:
-            # One protocol per operation (#689): update the agents first.
-            raise AgentError("agent_versions_differ", 409, [{"code": "agent_version", "found": ", ".join(versions)}])
+        check_node_agents(alive, record["plan"])
         nodes = sorted(node["node_id"] for node in alive if node["node_id"] != coordinator.settings.node_id)
         plan = record["plan"]
         applied = plan.get("applied_migrations")

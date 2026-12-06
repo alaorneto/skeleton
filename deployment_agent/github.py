@@ -158,7 +158,7 @@ class GitHub:
             raise AgentError("catalogue_download_too_large", 413)
         return content
 
-    def _release(self, path: str, *, private: bool) -> dict[str, Any]:
+    def _json(self, path: str, *, private: bool) -> Any:
         import json
 
         request = Request(self.api + path, headers=self._headers("application/vnd.github+json", private=private))  # noqa: S310 - HTTPS API host from the agent file
@@ -174,9 +174,12 @@ class GitHub:
         except Exception:  # noqa: BLE001 - any transport failure is catalogue_unavailable
             raise AgentError("catalogue_unavailable", 409) from None
         try:
-            body = json.loads(content)
+            return json.loads(content)
         except ValueError:
             raise AgentError("catalogue_unavailable", 409) from None
+
+    @staticmethod
+    def _parsed(body: Any) -> dict[str, Any]:
         if not isinstance(body, dict) or not valid_tag(body.get("tag_name")):
             raise AgentError("catalogue_unavailable", 409)
         assets = []
@@ -194,6 +197,27 @@ class GitHub:
             ):
                 assets.append({"name": name, "size": size, "url": url})  # browser_download_url is never used.
         return {"tag": body["tag_name"], "assets": assets}
+
+    def _release(self, path: str, *, private: bool) -> dict[str, Any]:
+        return self._parsed(self._json(path, private=private))
+
+    def latest_tagged(self, repository: str, prefix: str, *, private: bool = False) -> dict[str, Any]:
+        """The newest published release whose tag starts with ``prefix`` (the agent's, #1153).
+
+        The agent is published apart from the core, so its release is not the repository's
+        latest one; drafts and pre-releases never count. ``github_release_not_found`` without one.
+        """
+        body = self._json(f"/repos/{self._repository(repository)}/releases?per_page=10", private=private)
+        for item in body[:10] if isinstance(body, list) else []:
+            if (
+                isinstance(item, dict)
+                and item.get("draft") is False
+                and item.get("prerelease") is False
+                and isinstance(item.get("tag_name"), str)
+                and item["tag_name"].startswith(prefix)
+            ):
+                return self._parsed(item)
+        raise AgentError("github_release_not_found", 409)
 
     def latest_release(self, repository: str, *, private: bool = False) -> dict[str, Any]:
         return self._release(f"/repos/{self._repository(repository)}/releases/latest", private=private)

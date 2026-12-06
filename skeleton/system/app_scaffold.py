@@ -83,10 +83,11 @@ def build_scaffold(
     return ApplicationScaffold(app_label, package_name, app_id, publisher, model, verbose_name, theme_slug or "")
 
 
-def scaffold_manifest(scaffold, *, version="0.1.0"):
+def scaffold_manifest(scaffold, *, version="0.1.0", suite=None):
     """Canonical v2 manifest from ``manifest_template`` with the generated runtime and service API.
 
-    ``version`` is the suite version when the app joins a suite (#1132).
+    ``version`` is the suite version when the app joins a suite (#1132); ``suite`` is then the
+    suite manifest (#1147), whose id and core range the member declares.
     """
     manifest = manifest_template(
         version=version,
@@ -121,6 +122,10 @@ def scaffold_manifest(scaffold, *, version="0.1.0"):
         ]
         if not _core_floor_at_least(manifest["compatibility"]["skeleton"], INSTANCE_THEMES_CORE_MINIMUM):
             manifest["compatibility"]["skeleton"] = f">={INSTANCE_THEMES_CORE_MINIMUM},<1.0.0"
+    if suite is not None:
+        manifest["suite"] = suite["suite_id"]
+        manifest["compatibility"]["skeleton"] = suite["compatibility"]["skeleton"]
+        manifest["compatibility"]["python"] = suite["compatibility"]["python"]
     return validate_manifest(manifest)
 
 
@@ -174,8 +179,8 @@ def core_docs_url(version):
     return f"{CORE_REPOSITORY_URL}/blob/{ref}/docs"
 
 
-def render_files(scaffold, *, standalone=False, version="0.1.0"):
-    """Map each relative path of the new app to its rendered text; ``version`` of its manifest."""
+def render_files(scaffold, *, standalone=False, version="0.1.0", suite=None):
+    """Map each relative path of the new app to its rendered text; ``version`` (and ``suite``) of its manifest."""
     from skeleton.versioning import core_version
 
     values = {
@@ -215,7 +220,7 @@ def render_files(scaffold, *, standalone=False, version="0.1.0"):
         target: Template((TEMPLATE_ROOT / source).read_text(encoding="utf-8")).substitute(values)
         for target, source in layout.items()
     }
-    manifest = scaffold_manifest(scaffold, version=version)
+    manifest = scaffold_manifest(scaffold, version=version, suite=suite)
     files["manifest.json"] = json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
     if scaffold.theme_slug:
         files.update(scaffold_theme_files(scaffold, manifest))

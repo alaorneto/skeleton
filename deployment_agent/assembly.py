@@ -57,6 +57,12 @@ def referenced_artifacts(service: Any) -> set[str]:
         plan = record.get("plan") or {}
         allowed.update(item for item in plan.get("artifacts", []) if isinstance(item, str))
         allowed.update(item for item in record.get("artifacts", []) if isinstance(item, str))
+        # The .sksuite of each suite directive (#1140).
+        allowed.update(
+            item["artifact"]
+            for item in plan.get("suites") or ()
+            if isinstance(item, dict) and isinstance(item.get("artifact"), str)
+        )
     try:
         inventory = service.state()["inventory"]
     except AgentError:
@@ -65,7 +71,8 @@ def referenced_artifacts(service: Any) -> set[str]:
     target = coordinator.agent_target() if coordinator is not None else None
     if target is not None:
         allowed.add(target["release"])  # The agent version the cluster follows (#689).
-    for entry in (inventory.get("core") or {}, *(inventory.get("apps") or [])):
+    suites = inventory.get("suites") or {}
+    for entry in (inventory.get("core") or {}, *(inventory.get("apps") or []), *suites.values()):
         for key in ("digest", "release_package"):
             if isinstance(entry.get(key), str):
                 allowed.add(entry[key])
@@ -114,6 +121,7 @@ def record_inputs(
     app_ids: list[str],
     base_generation: int,
     skipped_versions: Sequence[str] = (),
+    suites: Sequence[JSON] = (),
 ) -> None:
     """After the primary built ``release``: what another node needs to build the same one."""
     coordinator = getattr(service, "coordinator", None)
@@ -131,6 +139,8 @@ def record_inputs(
     }
     if skipped_versions:
         inputs["skipped_versions"] = list(skipped_versions)
+    if suites:  # The suite directives and their .sksuite (#1140).
+        inputs["suites"] = [dict(item) for item in suites]
     coordinator.record_release_inputs(release.name, inputs)
 
 
@@ -239,13 +249,18 @@ def local_release(service: DeploymentService, name: str, release_digest: str) ->
     state = service.state()
     if state["inventory"].get("generation") != inputs["base_generation"]:
         raise AgentError("follower_base_mismatch", 409)  # Built only on top of the plan's base release.
-    for value in inputs["artifacts"]:
+    from .suites import directives
+
+    suites = directives(inputs.get("suites"))
+    for value in [*inputs["artifacts"], *(item["artifact"] for item in suites if "artifact" in item)]:
         ensure_artifact(service, value)
     owned = json.loads(service.bus.read_blob(inputs["owned_files_digest"]))
     if digest(owned) != release_digest:
         raise AgentError("follower_release_mismatch", 409)
     skipped = [value for value in inputs.get("skipped_versions") or () if isinstance(value, str)]
     create_kwargs: dict[str, Any] = {"skipped_versions": skipped} if skipped else {}
+    if suites:
+        create_kwargs["suites"] = suites
     try:
         create_release(
             service.config,

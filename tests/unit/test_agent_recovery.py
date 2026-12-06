@@ -10,7 +10,7 @@ pytest.importorskip("fcntl", reason="O agente de deployment exige fcntl (Linux o
 
 from deployment_agent.backends import Backend  # noqa: E402
 from deployment_agent.storage import AgentError, atomic_json, file_hash  # noqa: E402
-from tests.unit.agent_helpers import OWNER_DSN, Recording, bare_service, journal_operation  # noqa: E402
+from tests.unit.agent_helpers import OWNER_DSN, RELEASE_COMMANDS, Recording, bare_service, journal_operation  # noqa: E402
 
 pytestmark = pytest.mark.posix
 
@@ -136,10 +136,20 @@ def test_abort_with_acknowledgement_returns_to_previous_release(service, tmp_pat
 def test_complete_refuses_changed_migration_plan(service, tmp_path):
     migration = {"app_label": "notes", "name": "0002_extra", "atomic": True, "operations": []}
     operation = journal_operation(service, tmp_path)
-    service.backend.probe = lambda release: {"migrations": [migration], "applied": [], "targets": []}
+    service.backend.probe = lambda release: {
+        "commands": RELEASE_COMMANDS,
+        "migrations": [migration],
+        "applied": [],
+        "targets": [],
+    }
     assert recovery_refused(service, operation, "complete", "recovery_migration_plan_changed")
     assert_recovery_failed(service, operation, "recovery_migration_plan_changed")
-    service.backend.probe = lambda release: {"migrations": [], "applied": [], "targets": [["notes", "0002"]]}
+    service.backend.probe = lambda release: {
+        "commands": RELEASE_COMMANDS,
+        "migrations": [],
+        "applied": [],
+        "targets": [["notes", "0002"]],
+    }
     operation = journal_operation(service, tmp_path)
     assert recovery_refused(service, operation, "complete", "recovery_migration_plan_changed")
 

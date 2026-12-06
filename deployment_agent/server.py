@@ -283,9 +283,19 @@ class ControlHandler(QuietHandler):
         return self.server.service.remove_publisher(body["id"], actor_id=body.get("actor_id"))
 
     def _catalog_fetch(self, body: JSON) -> JSON:
-        if set(body) != {"component_id", "version", "source_id"}:
+        required = {"component_id", "version", "source_id"}
+        if not required <= set(body) <= {*required, "accept_digest", "actor_id"}:
             raise AgentError("invalid_catalogue_selection")
-        return self.server.service.fetch_release(**body)
+        if "accept_digest" in body and "actor_id" not in body:
+            raise AgentError("invalid_catalogue_selection")  # An accepted digest always names who accepted it.
+        actor = body.get("actor_id")
+        return self.server.service.fetch_release(
+            body["component_id"],
+            body["version"],
+            body["source_id"],
+            accept_digest=body.get("accept_digest"),
+            actor_id=identifier(actor) if actor is not None else None,
+        )
 
     def _release_archive(self, body: JSON) -> JSON:
         """A joining node's request over the bus only (#935): the tar of a frozen release, in a blob."""

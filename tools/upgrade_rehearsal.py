@@ -218,18 +218,23 @@ def build(tree: Path, version: str, key: Path, out: Path) -> Path:
         ".",
         cwd=tree,
     )
-    run(
-        sys.executable,
-        "-m",
-        "pip",
-        "wheel",
-        "--no-deps",
-        "--no-build-isolation",
-        "--wheel-dir",
-        wheels / "agent",
-        "./deployment_agent",
-        cwd=tree,
-    )
+    agent: list[str | Path] = []
+    # A tree before #1154 versions the agent with the core and its tool needs the agent wheel; a
+    # later tree's tool stamps the transition agent itself.
+    if tree_version(tree / "deployment_agent") == version:
+        run(
+            sys.executable,
+            "-m",
+            "pip",
+            "wheel",
+            "--no-deps",
+            "--no-build-isolation",
+            "--wheel-dir",
+            wheels / "agent",
+            "./deployment_agent",
+            cwd=tree,
+        )
+        agent = ["--agent-wheel", next((wheels / "agent").glob("*.whl"))]
     target = out / f"build-{tree.name}"
     shutil.rmtree(target, ignore_errors=True)
     run(
@@ -246,8 +251,7 @@ def build(tree: Path, version: str, key: Path, out: Path) -> Path:
         f"v{version}",
         "--core-wheel",
         next((wheels / "core").glob("*.whl")),
-        "--agent-wheel",
-        next((wheels / "agent").glob("*.whl")),
+        *agent,
         "--out",
         target,
         cwd=tree,

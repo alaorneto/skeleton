@@ -10,6 +10,11 @@
   </div>
 </div>
 <div class="grid gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
+  {% if suite %}<section class="card" aria-labelledby="availability-mode">
+    <h2 id="availability-mode">Modo</h2>
+    <p class="mt-1 text-sm/6 text-body">{% blocktranslate with name=suite.name %}Definida pela suíte {{ name }}: o modo e as concessões valem para todos os membros dela.{% endblocktranslate %}</p>
+    <p class="mt-4"><a class="btn btn-secondary btn-sm" href="{% url 'platform:suite-availability' suite.suite_id %}">{% translate "Disponibilidade da suíte" %}</a></p>
+  </section>{% else %}
   <section class="card" aria-labelledby="availability-mode">
     <h2 id="availability-mode">Modo</h2>
     <p class="mt-1 text-sm/6 text-body-subtle">
@@ -23,7 +28,7 @@
       <p class="mt-2 text-sm/6 text-body-subtle">A mudança é auditada e exige autenticação recente. As concessões ficam guardadas no modo "todas" e voltam a valer no modo "selecionadas".</p>
       <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar disponibilidade" %}</button></div>
     </form>
-  </section>
+  </section>{% endif %}
   <section class="card" aria-labelledby="availability-dependencies">
     <h2 id="availability-dependencies" class="mb-2">Dependências</h2>
     {% if requires %}
@@ -47,7 +52,7 @@
     </form>
     {% else %}<p class="mt-4 text-sm/6 text-body-subtle">Defina a disponibilidade da app antes.</p>{% endif %}
   </section>
-  <section class="card lg:col-span-2" aria-labelledby="availability-grants">
+  {% if not suite %}<section class="card lg:col-span-2" aria-labelledby="availability-grants">
     <h2 id="availability-grants">Organizações concedidas</h2>
     <p class="mt-1 text-sm/6 text-body-subtle">Revogar só fecha o portão: a ativação e os parâmetros que a organização escolheu ficam preservados e voltam se a concessão for refeita.</p>
     {% if revoke_error %}<p class="errorlist nonfield mt-4" role="alert">{{ revoke_error }}</p>{% endif %}
@@ -68,7 +73,7 @@
       <p class="mt-2 text-sm/6 text-body-subtle">Conceder não abre a app para as demais organizações; no modo "todas", a concessão só passa a valer quando o modo voltar a "selecionadas".</p>
       <div class="form-actions"><button type="submit" class="btn btn-secondary">{% translate "Conceder acesso" %}</button></div>
     </form>
-  </section>
+  </section>{% endif %}
 </div>
 </div>
 {% endblock %}

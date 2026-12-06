@@ -1,0 +1,20 @@
+{% extends "skeleton/web/platform/updates/base.html" %}
+{% load i18n skeleton_format %}{% block step_title %}{% translate "Pacote do agente" %}{% endblock %}
+{% block crumb %}{% translate "Pacote do agente" %}{% endblock %}
+{% block heading %}{% translate "Pacote do agente" %}{% endblock %}
+{% block description %}{% translate "O agente de deployment é publicado à parte do núcleo, com versão própria." %}{% endblock %}
+{% block step %}
+<section class="card" aria-labelledby="agent-package">
+  <h2 id="agent-package">{% translate "Agente de deployment" %}</h2>
+  <dl class="mt-3 grid gap-x-6 gap-y-2 text-sm/6 sm:grid-cols-[auto_1fr]">
+    <dt class="text-body-subtle">{% translate "Versão do pacote" %}</dt><dd class="text-heading">{{ package.version }}{% if package.security %} {{ "recommended"|marker }}{% endif %}</dd>
+    <dt class="text-body-subtle">{% translate "Protocolo de implantação" %}</dt><dd class="text-heading">{{ package.protocol }}</dd>
+    <dt class="text-body-subtle">{% translate "Agente instalado" %}</dt><dd class="text-heading">{{ agent.version|default:"—" }}{% if agent.protocol %} ({% blocktranslate with protocol=agent.protocol %}protocolo {{ protocol }}{% endblocktranslate %}){% endif %}</dd>
+  </dl>
+  {% if package.security %}<p class="mt-3 text-sm/6 text-body">{% translate "Esta versão corrige um problema de segurança." %}</p>{% endif %}
+  {% if not package.newer %}<p class="mt-4 text-sm/6 text-body">{% translate "O agente instalado já é desta versão ou mais novo: nada a fazer." %}</p>
+  {% elif agent.self_update and package.digest %}<form class="mt-4" method="post" action="{% url 'platform:updates-agent' %}">{% csrf_token %}<input type="hidden" name="release" value="{{ package.digest }}"><input type="hidden" name="only" value="agent"><input type="hidden" name="version" value="{{ package.version }}"><button type="submit" class="btn btn-primary" data-busy-label="{% translate "Pedindo ao agente…" %}">{% blocktranslate with version=package.version %}Atualizar agente para {{ version }}{% endblocktranslate %}</button></form>
+  <p class="mt-4 text-sm/6 text-body-subtle">{% translate "Só o agente reinicia; o site continua no ar." %}</p>
+  {% else %}{% include "skeleton/web/platform/updates/agent-manual.html" %}{% endif %}
+</section>
+{% endblock %}

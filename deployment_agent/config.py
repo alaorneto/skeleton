@@ -27,12 +27,17 @@ def effective_runtime_setting(runtime: Mapping[str, str], name: str) -> str | No
     database, key = runtime.get("SKELETON_INSTANCE_DB"), runtime.get("SKELETON_INSTANCE_KEY_FILE")
     if not database or not key:
         return None
-    from skeleton.instance.resolve import LayeredEnviron
-    from skeleton.instance.store import InstanceStore
+    from skeleton_protocol.instance import crypto
+    from skeleton_protocol.instance.schema import BY_ENV
+    from skeleton_protocol.instance.store import InstanceStore
 
     try:
         stored = InstanceStore(Path(database)).settings()
-        return LayeredEnviron({}, stored, Path(key)).get(name)
+        spec = BY_ENV.get(name)
+        if spec is None or spec.key not in stored:
+            return None  # A key a newer release wrote, or none: the web reads it the same way.
+        value, secret = stored[spec.key]
+        return crypto.decrypt(crypto.load_key(Path(key)), value) if secret else value
     except Exception as exc:  # noqa: BLE001 - unreadable store or key: refuse, never guess
         raise AgentError("instance_configuration_unreadable") from exc
 
@@ -53,11 +58,13 @@ def opted_in_bundled_names(config: "Config | Mapping[str, Any]") -> tuple[str, .
     if not path:
         return ()
     value = effective_runtime_setting(read_environment(path), "SKELETON_BUNDLED_APPS") or ""
-    from django.core.exceptions import ImproperlyConfigured
-
-    from skeleton.conf.bundled import bundled_app_ids
-
     names = tuple(name.strip() for name in value.split(",") if name.strip())
+    try:
+        from django.core.exceptions import ImproperlyConfigured
+
+        from skeleton.conf.bundled import bundled_app_ids
+    except ModuleNotFoundError:
+        return names  # Without the core beside the agent, the release's plan-check refuses them (#1144).
     try:
         bundled_app_ids(names)  # An unknown name is refused, as at startup.
     except ImproperlyConfigured:
@@ -69,7 +76,9 @@ def installed_bundled_app_ids(config: "Config | Mapping[str, Any]") -> tuple[str
     """App IDs the core wheel provides to the apps: the opted-in first-party apps and every library.
 
     A library (#793) is installed by the runtime as soon as an app depends on it, so it always
-    satisfies that dependency at the core's version.
+    satisfies that dependency at the core's version. Read from the core installed beside the agent
+    (``ModuleNotFoundError`` without one): ``plan_check.provided_app_ids`` asks the active release
+    instead, and the target release decides at build time (#1144).
     """
     from skeleton.conf.bundled import bundled_app_ids, library_app_ids
 

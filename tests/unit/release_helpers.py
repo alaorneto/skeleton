@@ -64,12 +64,18 @@ def make_wheel(directory, name, version, *, files=None, requires=(), python=None
     return path
 
 
-def core_wheel(directory, version="0.6.0", *, requires=("Django==6.1.3",), python=">=3.12,<3.15"):
+def core_wheel(directory, version="0.6.0", *, requires=("Django==6.1.3",), python=">=3.12,<3.15", deployment=True):
+    from importlib.resources import files
+
+    contents = {"skeleton/__init__.py": "", "skeleton/conf/base.py": "VALUE = 1\n"}
+    if deployment:  # The deployment document of the release (#1143).
+        document = files("skeleton.system.packaging").joinpath("deployment.json").read_text(encoding="utf-8")
+        contents["skeleton/system/packaging/deployment.json"] = document
     return make_wheel(
         directory,
         "django-skeleton",
         version,
-        files={"skeleton/__init__.py": "", "skeleton/conf/base.py": "VALUE = 1\n"},
+        files=contents,
         requires=requires,
         python=python,
     )

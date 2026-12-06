@@ -12,7 +12,7 @@ from typing import Any
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
 
-from skeleton.versioning import adjacent_release_line
+from skeleton_protocol.versioning import adjacent_release_line
 
 from .types import JSON
 

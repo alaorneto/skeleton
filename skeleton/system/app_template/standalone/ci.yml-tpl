@@ -1,5 +1,6 @@
 # CI de ${verbose_name}: testes no PostgreSQL com a role runtime e diagnóstico do pacote.
-# O núcleo vem do wheel publicado na release (SKELETON_VERSION); o repositório não contém cópia dele.
+# O núcleo vem dos wheels publicados na release (SKELETON_VERSION): o do núcleo e o da biblioteca de
+# protocolo, da qual ele depende; o repositório não contém cópia deles.
 # As senhas abaixo são de um container descartável do próprio job, não segredos.
 name: CI
 
@@ -48,7 +49,7 @@ jobs:
       - name: Instalar o núcleo da release
         run: |
           python -m pip install pytest pytest-django
-          python -m pip install "https://github.com/$${SKELETON_REPOSITORY}/releases/download/v$${SKELETON_VERSION}/django_skeleton-$${SKELETON_VERSION}-py3-none-any.whl"
+          python -m pip install "https://github.com/$${SKELETON_REPOSITORY}/releases/download/v$${SKELETON_VERSION}/django_skeleton-$${SKELETON_VERSION}-py3-none-any.whl" "https://github.com/$${SKELETON_REPOSITORY}/releases/download/v$${SKELETON_VERSION}/skeleton_protocol-$${SKELETON_VERSION}-py3-none-any.whl"
       - name: Provisionar o banco de teste
         run: python -m skeleton.testing.database provision --database ci_skeleton_test
       - name: Testes
@@ -71,7 +72,7 @@ jobs:
   #     - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
   #       with:
   #         python-version: "3.14"
-  #     - run: python -m pip install "https://github.com/$${SKELETON_REPOSITORY}/releases/download/v$${SKELETON_VERSION}/django_skeleton-$${SKELETON_VERSION}-py3-none-any.whl"
+  #     - run: python -m pip install "https://github.com/$${SKELETON_REPOSITORY}/releases/download/v$${SKELETON_VERSION}/django_skeleton-$${SKELETON_VERSION}-py3-none-any.whl" "https://github.com/$${SKELETON_REPOSITORY}/releases/download/v$${SKELETON_VERSION}/skeleton_protocol-$${SKELETON_VERSION}-py3-none-any.whl"
   #     - run: >-
   #         python -m skeleton.system.packages build --app-root ${package_name} --git-ref "$${GITHUB_REF_NAME}"
   #         --output "${package_name}-$${GITHUB_REF_NAME}.skapp" --private-key /caminho/da/chave/privada.pem
