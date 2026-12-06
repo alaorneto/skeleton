@@ -36,6 +36,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -816,6 +817,32 @@ class Coordinator:
                 problem_target,
             ) in rows
         ]
+
+    def refresh_snapshot(self) -> None:
+        """Keep the answer of ``GET /cluster`` (#1164): built by the loop, read without the database."""
+        status = self.status()
+        status["checked_at"] = datetime.now(UTC).isoformat()
+        self._snapshot = json.loads(json.dumps(status, default=str))  # One assignment: readers never see half.
+
+    def snapshot(self) -> JSON:
+        """The last status the loop built, never a query nor a wait for ``_lock``; ``checked_at`` says when.
+
+        Before the first tick only what this node knows by itself, with ``checked_at`` None.
+        """
+        cached = getattr(self, "_snapshot", None)
+        if cached is not None:
+            return json.loads(json.dumps(cached))
+        return {
+            "mode": "cluster",
+            "node_id": self.settings.node_id,
+            "role": self.settings.role,
+            "is_primary": False,
+            "primary": None,
+            "nodes": [],
+            "problem": self.problem,
+            "agent_target": None,
+            "checked_at": None,
+        }
 
     def status(self) -> JSON:
         with self._lock:

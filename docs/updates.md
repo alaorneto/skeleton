@@ -273,6 +273,7 @@ Antes de adotar o primeiro pacote de release, mova as dependências específicas
 | `nothing_to_update` | O conjunto pedido não muda nenhuma app. | Nada a fazer. |
 | `agent_self_update_unavailable` | `agent_root` não está configurado. | Monte o volume `agent_code` no serviço `agent` (`SKELETON_AGENT_CODE`) e recrie-o com a imagem nova. |
 | `release_without_agent` | O pacote de release não inclui o wheel do agente. | Utilize um pacote completo ou atualize o agente manualmente. |
+| `local_file_drift` | Arquivos do release ativo mudaram fora do agente. A tela usa a última conferência do agente, refeita em segundo plano a cada poucos minutos e logo depois de cada troca de release ([custo do `/inventory`](deployment.md#inventário-manutenção-e-confirmação)); a prévia e a execução conferem de novo na hora. | Desfaça a edição manual ou reinstale o release pelo fluxo de atualização. |
 | `agent_publisher_not_allowed` | O publicador do pacote difere do publicador do núcleo instalado e não consta em `agent_publishers`. | Verifique a procedência e adicione o ID em `agent_publishers` apenas se confiar nele. |
 | `agent_already_current`, `agent_downgrade_forbidden` | A versão do agente no pacote é igual ou anterior à instalada. | Nenhuma ação necessária; reversões só ocorrem via `agent-rollback`. |
 | `agent_target_unavailable` | O pacote não contempla a plataforma do interpretador do agente. | Solicite o alvo ao publicador ou instale o agente manualmente. |

@@ -19,7 +19,16 @@ from types import FrameType
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-from .storage import AgentError, artifact_id, atomic_bytes, canonical, identifier, log_internal_error, private_file
+from .storage import (
+    AgentError,
+    artifact_id,
+    atomic_bytes,
+    canonical,
+    identifier,
+    log_internal_error,
+    log_request,
+    private_file,
+)
 from .types import JSON
 
 if TYPE_CHECKING:
@@ -357,6 +366,7 @@ class ControlHandler(QuietHandler):
     restart_after_response = False
 
     def handle_request(self) -> None:
+        started = time.monotonic()
         try:
             self.send_json(self.dispatch())
         except AgentError as error:
@@ -370,6 +380,8 @@ class ControlHandler(QuietHandler):
             log_internal_error(error)
             self.send_json({"error": "agent_internal_error"}, 500)
         finally:
+            if getattr(self, "command", None) == "GET":
+                log_request("GET", urlsplit(self.path).path, (time.monotonic() - started) * 1000)
             self.close_connection = True
             restart = getattr(self.server, "request_restart", None)
             if self.restart_after_response and restart is not None:
@@ -457,6 +469,27 @@ def run_update_checks(
         delay = interval
 
 
+def run_drift_checks(service: "DeploymentService", stop: threading.Event) -> None:
+    """Keep the drift result of the active release fresh (#1164): inventory() only reads it.
+
+    Runs at once, then at 40% of ``drift_check_interval`` (renewing at 80%), and whenever the
+    active release changes or an inventory finds the result missing or old (``drift_wake``).
+    """
+    wake = threading.Event()
+    service.drift_wake = wake
+    delay = 0.0
+    while not stop.is_set():
+        wake.wait(delay)
+        wake.clear()
+        if stop.is_set():
+            return
+        try:
+            service.refresh_drift()
+        except Exception as error:  # noqa: BLE001 - the loop must survive anything
+            log_internal_error(error)
+        delay = max(1.0, float(service.config.get("drift_check_interval", 300) or 300) * 0.4)
+
+
 ROLLBACK_RETRY_S = 60.0
 
 
@@ -525,6 +558,10 @@ def run_coordination(service: "DeploymentService", stop: threading.Event, *, int
                 sync_mirror(service)  # The app publishers registered on the primary (#1042).
                 follower.tick()  # Answer the primary's phases, or join the cluster's release (#681).
         except Exception as error:  # noqa: BLE001 - one failed tick never stops the agent
+            log_internal_error(error)
+        try:
+            coordinator.refresh_snapshot()  # What GET /cluster answers until the next tick (#1164).
+        except Exception as error:  # noqa: BLE001 - a database outage keeps the last snapshot
             log_internal_error(error)
         if bus is not None:
             bus.wait(interval)  # Wakes at a notice of the bus (#933); the interval stays the ceiling.
@@ -658,6 +695,10 @@ def serve(service: "DeploymentService") -> int:
         status_server.tickets = tickets
         threading.Thread(target=status_server.serve_forever, daemon=True, name="deployment-status").start()
     stop_checks = threading.Event()
+    if callable(getattr(service, "refresh_drift", None)) and service.config.get("drift_check_interval", 300):
+        threading.Thread(
+            target=run_drift_checks, args=(service, stop_checks), daemon=True, name="deployment-drift"
+        ).start()
     interval = service.config.get("update_check_interval", 21600)
     if interval and interval > 0:
         threading.Thread(
@@ -688,6 +729,8 @@ def serve(service: "DeploymentService") -> int:
         server.serve_forever()
     finally:
         stop_checks.set()
+        if (wake := getattr(service, "drift_wake", None)) is not None:
+            wake.set()
         if rollback is not None:
             rollback.join()  # A rollback in progress reaches its final state before the agent exits.
         server.server_close()

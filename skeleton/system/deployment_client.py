@@ -64,6 +64,8 @@ def sanitize_cluster(raw):
         "nodes": clean_nodes,
         "problem": raw.get("problem") if _bounded_text(raw.get("problem"), 100) else None,
         "agent_target": _target(raw.get("agent_target")),
+        # When the agent's coordination loop built this answer (#1164); None before its first tick.
+        "checked_at": raw.get("checked_at") if _bounded_text(raw.get("checked_at"), 40) else None,
     }
 
 

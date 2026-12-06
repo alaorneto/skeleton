@@ -257,6 +257,7 @@ def expiring(monkeypatch):
 
 
 NO_APP_SETS = {"suites": [], "apps_update_all": {"apps": [], "problems": []}}
+IDLE_CHECK = {"check": {"state": "idle", "started_at": None, "finished_at": None, "error_code": None}}
 
 
 def step(version, source_id, apps=(), apps_all=(), skipped_versions=()):
@@ -318,6 +319,7 @@ def test_update_status_never_reaches_the_network_and_follows_the_inventory(servi
         "releases": [],
         "paths": [core_path()],
         **NO_APP_SETS,
+        **IDLE_CHECK,
     }
     network.responses[CATALOG_URL] = json.dumps({"signed": True, "body": body(core_entry("0.6.3"))}).encode()
     service.config["catalogue_sources"] = [{"id": "remote", "url": CATALOG_URL}]
@@ -336,7 +338,14 @@ def test_update_status_never_reaches_the_network_and_follows_the_inventory(servi
 def test_update_status_without_deployment_is_empty(tmp_path, expiring):
     service = bare_service(tmp_path)
     (service.store.root / "active.json").unlink()
-    assert service.update_status() == {"checked_at": None, "sources": [], "releases": [], "paths": [], **NO_APP_SETS}
+    assert service.update_status() == {
+        "checked_at": None,
+        "sources": [],
+        "releases": [],
+        "paths": [],
+        **NO_APP_SETS,
+        **IDLE_CHECK,
+    }
 
 
 def test_core_entry_ignores_the_installed_django_but_app_entry_does_not(service, tmp_path, expiring):
@@ -357,7 +366,9 @@ def test_core_entry_ignores_the_installed_django_but_app_entry_does_not(service,
 
 
 def test_expired_cache_offers_nothing_and_keeps_other_sources(service, tmp_path, expiring):
-    soon = write_catalogue(tmp_path, "soon", {"signed": True, "expires_soon": True, "body": body(core_entry("0.6.3"))})
+    # The real verification gives expires_at back; an index past it never stays in the evaluation (#1164).
+    expired = {**body(core_entry("0.6.3")), "expires_at": "2000-01-01T00:00:00+00:00"}
+    soon = write_catalogue(tmp_path, "soon", {"signed": True, "expires_soon": True, "body": expired})
     other = write_catalogue(tmp_path, "other", {"signed": True, "body": body(core_entry("0.6.5"))})
     service.config["catalogue_sources"] = [
         {"id": "soon", "path": str(soon / "index.json")},
@@ -599,3 +610,54 @@ def test_future_core_releases_with_line_scoped_skeleton_compatibility_are_availa
     assert catalogue_module.core_jump_skipped(service, service.state()["inventory"], "0.19.0") == ["0.17.0", "0.18.0"]
     assert catalogue_module.core_jump_skipped(service, service.state()["inventory"], "0.17.0") == []
     assert catalogue_module.core_jump_skipped(service, service.state()["inventory"], "0.20.0") is None
+
+
+def test_evaluation_is_kept_while_its_inputs_stay_the_same(service, tmp_path, expiring, monkeypatch, subtests):
+    """#1164: one evaluation for repeated reads; any change of an input evaluates again."""
+    folder = write_catalogue(tmp_path, "c", {"signed": True, "body": body(core_entry("0.6.3"))})
+    service.config["catalogue_sources"] = [{"id": "local", "path": str(folder / "index.json")}]
+    service.check_updates()
+    built, verified = [], []
+    real_evaluation, real_body = catalogue_module.Evaluation, catalogue_module._cached_body
+
+    def evaluation(*args, **kwargs):
+        built.append(1)
+        return real_evaluation(*args, **kwargs)
+
+    def cached_body(*args, **kwargs):
+        verified.append(1)
+        return real_body(*args, **kwargs)
+
+    monkeypatch.setattr(catalogue_module, "Evaluation", evaluation)
+    monkeypatch.setattr(catalogue_module, "_cached_body", cached_body)
+    service.__dict__.pop(catalogue_module.EVALUATION_CACHE, None)  # check_updates evaluated already.
+    with subtests.test("two reads, one evaluation, each index verified once"):
+        first, second = service.update_status(), service.update_status()
+        assert first["paths"] == second["paths"] and len(built) == 1 and len(verified) == 1
+    with subtests.test("an answer is a copy: changing it never reaches the next one"):
+        first["paths"].clear()
+        assert service.update_status()["paths"] == second["paths"] and len(built) == 1
+    with subtests.test("a new verified copy of the index evaluates again"):
+        envelope = {"signed": True, "body": {**body(core_entry("0.6.4")), "generation": 2}}
+        (folder / "index.json").write_text(json.dumps(envelope))
+        built.clear()
+        service.check_updates()  # Evaluates the new copy; the read after it reuses that evaluation.
+        assert service.update_status()["paths"][0]["steps"] == [step("0.6.4", "local")] and len(built) == 1
+    with subtests.test("another active release evaluates again"):
+        built.clear()
+        state = service.state()
+        state["inventory"]["core"]["version"] = "0.6.4"
+        catalogue_module.atomic_json(service.store.root / "active.json", state)
+        assert service.update_status()["paths"][0]["installed"] == "0.6.4" and len(built) == 1
+    with subtests.test("another source evaluates again"):
+        built.clear()
+        service.config["catalogue_sources"] = []
+        assert service.update_status()["releases"] == [] and len(built) == 1
+    with subtests.test("a tampered verified copy is refused, never answered from memory"):
+        service.config["catalogue_sources"] = [{"id": "local", "path": str(folder / "index.json")}]
+        assert service.update_status()["releases"]
+        cache = catalogue_module.catalogue_cache(service, "local")
+        saved = json.loads(cache.read_text())
+        saved["envelope"]["signed"] = False
+        cache.write_text(json.dumps(saved) + " ")
+        assert service.update_status()["releases"] == []
