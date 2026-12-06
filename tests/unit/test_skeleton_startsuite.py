@@ -13,7 +13,8 @@ from django.core.management.base import CommandError
 
 from skeleton.system.app_scaffold import core_docs_url
 from skeleton.system.packages import load_manifest, run_command
-from skeleton.versioning import core_version
+from skeleton.system.packaging.limits import SUITES_CORE_MINIMUM
+from skeleton.versioning import core_version, validate_specifier
 
 APP_FILES = {
     "__init__.py",
@@ -35,6 +36,8 @@ APP_FILES = {
 }
 ROOT_FILES = {
     "suite.json",
+    "icon.svg",
+    "docs/README.md",
     "README.md",
     "AGENTS.md",
     ".gitattributes",
@@ -73,15 +76,29 @@ def test_generates_the_repository_of_a_suite(tmp_path):
     root = tmp_path / "acme"
     assert generated(root) == ROOT_FILES | app_files("acme_sales") | app_files("acme_stock")
     assert json.loads((root / "suite.json").read_text(encoding="utf-8")) == {
+        "manifest_version": 1,
+        "kind": "suite",
         "suite_id": "com.example.acme",
         "name": "Acme",
         "description": "Apps base da Acme.",
-        "members": ["com.example.acme.acme-sales", "com.example.stock"],
+        "version": "1.4.0",
+        "publisher": "example-publisher",
+        "compatibility": {
+            "skeleton": validate_specifier(f">={SUITES_CORE_MINIMUM},<1.0.0"),
+            "python": validate_specifier(">=3.12,<3.15"),
+        },
+        "members": {"required": ["com.example.acme.acme-sales", "com.example.stock"], "optional": []},
+        "dependencies": {},
+        "conflicts": {},
+        "documentation_root": "docs",
+        "icon": "icon.svg",
+        "configuration": [],
     }
     manifests = [load_manifest(root / package / "manifest.json") for package in ("acme_sales", "acme_stock")]
     assert [m["app_id"] for m in manifests] == ["com.example.acme.acme-sales", "com.example.stock"]
     assert {m["version"] for m in manifests} == {"1.4.0"}
     assert {m["publisher"] for m in manifests} == {"example-publisher"}
+    assert {m["suite"] for m in manifests} == {"com.example.acme"}
     assert manifests[0]["compatibility"] == manifests[1]["compatibility"]
     report = run_command({"operation": "suite-doctor", "suite_root": str(root)})
     assert report["ok"] is True, report
@@ -212,10 +229,45 @@ def test_startapp_adds_an_app_to_a_suite_at_its_version(tmp_path):
     assert {f"acme_extra/{path}" for path in generated(root / "acme_extra")} == app_files("acme_extra")
     manifest = load_manifest(root / "acme_extra" / "manifest.json")
     assert manifest["version"] == "2.3.1"
+    assert manifest["suite"] == "com.example.acme"
     suite = json.loads((root / "suite.json").read_text(encoding="utf-8"))
-    assert suite["members"][-1] == "com.example.acme.extra" and len(suite["members"]) == 3
-    assert "2.3.1" in output and "SKELETON_DEV_APPS" in output
+    assert suite["members"]["required"][-1] == "com.example.acme.extra" and len(suite["members"]["required"]) == 3
+    assert suite["members"]["optional"] == []
+    assert "2.3.1" in output and "SKELETON_DEV_APPS" in output and "members.required" in output
     assert run_command({"operation": "suite-doctor", "suite_root": str(root)})["ok"] is True
+
+
+def test_startapp_adds_an_optional_member(tmp_path):
+    startsuite(tmp_path)
+    root = tmp_path / "acme"
+    output = startapp(root, optional=True)
+    suite = json.loads((root / "suite.json").read_text(encoding="utf-8"))
+    assert suite["members"]["optional"] == ["com.example.acme.extra"]
+    assert "com.example.acme.extra" not in suite["members"]["required"]
+    assert "members.optional" in output
+    report = run_command({"operation": "suite-doctor", "suite_root": str(root)})
+    assert report["ok"] is True and report["optional"] == ["com.example.acme.extra"]
+    with pytest.raises(CommandError, match="--suite"):
+        call_command("skeleton_startapp", "loose", app_id="com.example.loose", publisher="p1", optional=True)
+
+
+def test_startsuite_declares_optional_apps(tmp_path):
+    stdout = io.StringIO()
+    call_command(
+        "skeleton_startsuite",
+        "acme",
+        "--app=acme_sales",
+        "--optional-app=acme_reports",
+        directory=str(tmp_path),
+        stdout=stdout,
+        **SUITE,
+    )
+    suite = json.loads((tmp_path / "acme" / "suite.json").read_text(encoding="utf-8"))
+    assert suite["members"] == {
+        "required": ["com.example.acme.acme-sales"],
+        "optional": ["com.example.acme.acme-reports"],
+    }
+    assert run_command({"operation": "suite-doctor", "suite_root": str(tmp_path / "acme")})["ok"] is True
 
 
 def test_startapp_refuses_to_join_a_suite_without_writing(tmp_path, subtests):
@@ -228,6 +280,7 @@ def test_startapp_refuses_to_join_a_suite_without_writing(tmp_path, subtests):
         "label already": {"label": "acme_sales", "package_name": "acme_sales_two"},
         "existing directory": {"label": "acme_stock_x", "package_name": "acme_stock"},
         "suite id": {"app_id": "com.example.acme"},
+        "other publisher": {"publisher": "other-publisher"},
         "with standalone": {"standalone": True},
         "with directory": {"directory": str(tmp_path)},
     }
@@ -238,7 +291,7 @@ def test_startapp_refuses_to_join_a_suite_without_writing(tmp_path, subtests):
         assert generated(root) == before
     manifest = root / "acme_stock" / "manifest.json"
     manifest.write_text(manifest.read_text(encoding="utf-8").replace('"0.1.0"', '"0.2.0"', 1), encoding="utf-8")
-    with pytest.raises(CommandError, match="different versions"):
+    with pytest.raises(CommandError, match="other than the suite"):
         startapp(root)
     assert not (root / "acme_extra").exists()
     with pytest.raises(CommandError):

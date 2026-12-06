@@ -1,14 +1,17 @@
 # ${suite_name}
 
 Suíte `${suite_id}` de apps para o Skeleton: apps integradas, desenvolvidas neste repositório e
-versionadas juntas. Cada app é um diretório com o seu `manifest.json`; o `suite.json` lista as
-apps membros e é lido na publicação do índice. O núcleo nunca é copiado para cá. Conceito e
+versionadas juntas. O `suite.json` é o manifesto da suíte (versão, publicador, compatibilidade,
+membros obrigatórios e opcionais, dependências, documentação, ícone e configuração); cada app é um
+diretório com o seu `manifest.json`, que declara a suíte em `suite`. O núcleo nunca é copiado para cá. Conceito e
 orientações: [suítes de apps](${core_docs}/concepts.md#suíte-de-apps) e
 [criar uma suíte](${core_docs}/extending.md#criar-uma-suíte-de-apps).
 
 ```text
 ${directory}/
-  suite.json        <- suite_id, nome, descrição e members (app_id de cada app)
+  suite.json        <- manifesto da suíte: versão, members.required/optional, dependências...
+  icon.svg          <- ícone da suíte (SVG de traço, como os ícones de menu das apps)
+  docs/             <- documentação da suíte (documentation_root)
   AGENTS.md         <- regras da suíte para agentes (e um AGENTS.md por app)
   ${first_package}/  <- uma app: manifest.json, apps.py, models.py, service_api.py, docs/, tests/...
 ```
@@ -30,7 +33,7 @@ ${directory}/
    `SKELETON_DEV_APPS` só é aceito nos perfis de desenvolvimento e teste.
 
 2. Para acrescentar uma app à suíte, use o gerador do núcleo: ele cria a app na versão da suíte e
-   a inclui em `members` do `suite.json`.
+   a inclui em `members.required` do `suite.json` (com `--optional`, em `members.optional`).
 
    ```sh
    python manage.py skeleton_startapp <label> --suite /caminho/${directory} \
@@ -57,16 +60,16 @@ As senhas das roles descartáveis vêm de `SKELETON_TEST_OWNER_PASSWORD` e
 
 ## Versão da suíte
 
-Todas as apps têm a mesma versão, que é a versão da suíte. Para mudá-la, grave a nova versão em
-todas de uma vez; o comando recusa uma versão menor ou igual e uma dependência entre apps da suíte
+O `suite.json` e todas as apps têm a mesma versão, que é a versão da suíte. Para mudá-la, grave a
+nova versão na suíte e em todas as apps de uma vez; o comando recusa uma versão menor ou igual e uma dependência entre apps da suíte
 que deixaria de aceitá-la, sem gravar nada:
 
 ```sh
 python -m skeleton.system.packages suite-version . 0.2.0
 ```
 
-Antes de commitar e no CI, confira a suíte inteira (`suite.json`, versão única, dependências
-entre as apps e o `doctor` de cada app):
+Antes de commitar e no CI, confira a suíte inteira (`suite.json`, `suite` e versão de cada app,
+publicador, compatibilidade, dependências entre as apps e o `doctor` de cada app):
 
 ```sh
 python -m skeleton.system.packages suite-doctor . --git-ref HEAD

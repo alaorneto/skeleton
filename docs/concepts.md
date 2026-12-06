@@ -250,8 +250,10 @@ Algumas apps genéricas são distribuídas **dentro do wheel do núcleo** (apps 
 
 Uma **suíte** é um conjunto de apps integradas que formam um produto e que são **desenvolvidas, versionadas, publicadas e instaladas juntas** — por exemplo, as apps de cadastro, agenda, atendimento e faturamento de um mesmo produto. O que faz delas uma suíte:
 
-- **Desenvolvidas juntas:** as apps vivem num mesmo repositório, um diretório por app, com um `suite.json` na raiz que lista as apps membros (`members`, pelo `app_id` de cada uma). O gerador `skeleton_startsuite` cria esse repositório ([criar uma suíte](extending.md#criar-uma-suíte-de-apps)).
-- **Versionadas em conjunto:** todas as apps membros têm sempre a mesma versão, que é a **versão da suíte**. Ela não fica escrita em outro lugar: é a versão comum dos manifestos, mudada de uma vez por `package suite-version` e conferida por `package suite-doctor`. Uma mudança em qualquer app gera uma nova versão de todas.
+- **Uma entidade com manifesto próprio:** a suíte tem o seu manifesto, o `suite.json` na raiz do repositório (`kind: "suite"`), com identidade, versão, publicador, compatibilidade com o núcleo e o Python, membros **obrigatórios** e **opcionais** (pelo `app_id` de cada app), dependências e conflitos com outras suítes ou apps, documentação, ícone e campos de configuração ([o manifesto da suíte](extending.md#o-manifesto-da-suíte)). Cada app membro declara a suíte no próprio manifesto, em `suite`: o vínculo vale nos dois sentidos, e uma app de suíte só é instalada pela suíte.
+- **Desenvolvidas juntas:** as apps vivem num mesmo repositório, um diretório por app. O gerador `skeleton_startsuite` cria esse repositório ([criar uma suíte](extending.md#criar-uma-suíte-de-apps)).
+- **Versionadas em conjunto:** a suíte e todas as apps membros têm sempre a mesma versão, que é a **versão da suíte**, escrita no `suite.json` e repetida em cada manifesto, mudada de uma vez por `package suite-version` e conferida por `package suite-doctor` (que também exige o mesmo publicador e uma faixa de compatibilidade de cada membro que cubra a da suíte). Uma mudança em qualquer app gera uma nova versão de todas.
+- **Opcionais:** um membro opcional pode ficar fora da instalação; nenhum membro obrigatório depende de um opcional.
 - **Publicadas juntas:** cada app continua sendo o seu próprio pacote `.skapp` assinado; o índice assinado da publicação declara a suíte, com cada membro na versão da suíte, e o publicador do índice responde por ela ([publicar](extending.md#suítes-de-apps)).
 - **Instaladas juntas:** a plataforma instala ou completa a suíte num único plano, que resolve as dependências e confere a compatibilidade com o núcleo de todas as apps de uma vez ([instalar](updates.md#apps)).
 
@@ -264,7 +266,7 @@ O que uma suíte **não** muda:
 
 | Conceito | O que agrupa | Quem decide |
 |---|---|---|
-| Suíte | Apps de um produto, desenvolvidas e versionadas juntas e instaladas num plano | O publicador, no `suite.json` e no índice |
+| Suíte | Apps de um produto, desenvolvidas e versionadas juntas e instaladas num plano | O publicador, no manifesto da suíte (`suite.json`) e no índice |
 | Dependência | Uma app que outra precisa para funcionar, numa faixa de versões | A app que depende, em `dependencies` |
 | Biblioteca do núcleo | Tabelas e serviços fundacionais no wheel do núcleo, sem telas, efetivos enquanto uma app depende deles | O núcleo |
 | Pacote comercial | Apps e franquias que uma organização contrata (pacote base e add-ons) | A plataforma, na cobrança |

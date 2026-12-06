@@ -190,7 +190,20 @@ def run_index(keys, tmp_path, *artifacts, output, generation, previous=None, sui
 
 
 def suite_file(tmp_path, members=("acme_a", "acme_b"), name="suite.json", **changes):
-    value = {"suite_id": "acme-core", "name": "Acme Core", "description": "Apps base.", "members": list(members)}
+    """A suite manifest (#1147) whose members are all required."""
+    value = {
+        "manifest_version": 1,
+        "kind": "suite",
+        "suite_id": "acme-core",
+        "name": "Acme Core",
+        "description": "Apps base.",
+        "version": "1.4.0",
+        "publisher": PUBLISHER,
+        "compatibility": {"skeleton": ">=0.20.0,<1.0.0", "python": ">=3.12"},
+        "members": {"required": list(members), "optional": []},
+        "dependencies": {},
+        "documentation_root": "docs",
+    }
     path = tmp_path / name
     path.write_text(json.dumps({**value, **changes}))
     return path
@@ -239,11 +252,18 @@ def test_index_refuses_bad_suite_files_and_missing_members(keys, tmp_path, subte
     cases = {
         "member without artifact nor entry": (suite_file(tmp_path, ("acme_a", "acme_x"), name="x.json"), "1.4.0"),
         "member at another version": (suite_file(tmp_path, ("acme_a", "acme_c"), name="c.json"), "1.4.0"),
-        "no version and no artifacts": (suite_file(tmp_path, name="n.json"), None),
+        "suite version without members": (suite_file(tmp_path, name="n.json", version="9.9.9"), None),
+        "first format": (
+            tmp_path / "legacy.json",
+            "1.4.0",
+        ),
         "empty members": (suite_file(tmp_path, (), name="e.json"), "1.4.0"),
         "repeated members": (suite_file(tmp_path, ("acme_a", "acme_a"), name="r.json"), "1.4.0"),
         "unknown field": (suite_file(tmp_path, name="u.json", extra=True), "1.4.0"),
     }
+    (tmp_path / "legacy.json").write_text(
+        json.dumps({"suite_id": "acme-core", "name": "Acme", "description": "", "members": ["acme_a"]})
+    )
     for number, (name, (path, version)) in enumerate(cases.items()):
         with subtests.test(name), pytest.raises(SystemExit):
             run_index(

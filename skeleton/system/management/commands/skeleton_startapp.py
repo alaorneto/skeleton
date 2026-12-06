@@ -35,7 +35,12 @@ class Command(BaseCommand):
         parser.add_argument(
             "--suite",
             help="Root of a suite repository (#1132): create the app there, at the suite version, and add it to "
-            "the members of suite.json.",
+            "the required members of suite.json.",
+        )
+        parser.add_argument(
+            "--optional",
+            action="store_true",
+            help="With --suite: add the app to the optional members (members.optional) instead.",
         )
 
     def handle(self, *args, **options):
@@ -54,9 +59,11 @@ class Command(BaseCommand):
                 raise PackageError(
                     "--suite creates the app inside the suite: do not combine it with --standalone or --directory."
                 )
+            if options["optional"] and not suite:
+                raise PackageError("--optional only applies to an app created inside a suite (--suite).")
             if suite:
-                target, files, version = add_application_to_suite(scaffold, suite)
-                steps = suite_member_next_steps(scaffold, suite, version)
+                target, files, version = add_application_to_suite(scaffold, suite, optional=options["optional"])
+                steps = suite_member_next_steps(scaffold, suite, version, optional=options["optional"])
             else:
                 target, files = create_application(scaffold, options["directory"], standalone=options["standalone"])
                 steps = next_steps(scaffold, standalone=options["standalone"])

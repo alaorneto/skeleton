@@ -128,6 +128,12 @@ CATALOG_VERSIONS = (1, 2, 3)
 SUITES_CATALOG_VERSION = 3
 MAX_SUITES = 256
 MAX_SUITE_MEMBERS = 64
+# The suite manifest (#1147): its own format counter and kind. An app manifest that declares
+# ``suite``, and every suite, require a core that knows suites as entities.
+SUITE_KIND = "suite"
+SUITE_MANIFEST_VERSIONS = (1,)
+SUITES_CORE_MINIMUM = "0.20.0"
+MAX_SUITE_CONFIGURATION_FIELDS = 64
 
 
 BUILD_EXCLUDED_DIRECTORIES = frozenset(

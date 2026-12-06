@@ -17,7 +17,7 @@ from .manifest import load_manifest
 from .primitives import _json, _object, canonical_json
 from .release import build_release, inspect_release, package_kind, validate_release
 from .signing import initialize_keys, load_trust_store
-from .suite import read_suite_file, set_suite_version, suite_doctor
+from .suite import all_members, migrate_suite, read_suite_file, set_suite_version, suite_doctor
 from .template import default_service_class, manifest_template
 
 
@@ -87,7 +87,7 @@ def configure_parser(parser):
     )
     index.add_argument(
         "--suite-version",
-        help="Version of every --suite; by default the version its members share in this call's artifacts.",
+        help="Version of every --suite; by default the version of its suite manifest.",
     )
     validate_index = commands.add_parser("validate-index")
     validate_index.add_argument("path")
@@ -127,6 +127,16 @@ def configure_parser(parser):
     )
     suite_version.add_argument("suite_root")
     suite_version.add_argument("version")
+    suite_migrate = commands.add_parser(
+        "suite-migrate",
+        help="Rewrite the first suite.json format (#1132) as the suite manifest (#1147) and add suite to each "
+        "member; writes all or nothing.",
+    )
+    suite_migrate.add_argument("suite_root")
+    suite_migrate.add_argument("--version", help="Suite version (default: the version the members share).")
+    suite_migrate.add_argument("--publisher", help="Suite publisher (default: the publisher the members share).")
+    suite_migrate.add_argument("--skeleton", help="Core range of the suite (default: from the first suite-aware core).")
+    suite_migrate.add_argument("--python", help="Python range of the suite (default: the range the members share).")
     versions = commands.add_parser("versions", help="Report core provenance and declared local app versions.")
     versions.add_argument("--manifest", action="append", default=[])
     return parser
@@ -277,26 +287,19 @@ def _previous_entries(path, store, *, publisher, generation):
     return body["entries"], body["suites"]
 
 
-def _suite_entries(options, entries, fresh):
-    """The suites of --suite, pinned to their members' versions; validated with the catalogue.
+def _suite_entries(options, entries):
+    """The suites of --suite, pinned to the suite version; validated with the catalogue.
 
-    ``fresh`` maps app_id -> version of the app artifacts of this call. Without --suite-version
-    the members must share one version among them; with it, a member may also be an entry the
-    previous index already has.
+    The version is the one of the suite manifest (#1147), or --suite-version. Every member at
+    that version must be an artifact of this call or an entry of the previous index.
     """
     suites = []
     available = {(entry["component_id"], entry["version"]) for entry in entries if entry["kind"] == "app"}
     for path in options.get("suite") or ():
-        declared = read_suite_file(path)
-        version = options.get("suite_version")
-        if not version:
-            versions = {fresh.get(member) for member in declared["members"]}
-            if None in versions:
-                _fail("Every suite member needs an artifact in this call, or pass --suite-version.")
-            if len(versions) != 1:
-                _fail("Suite members have different versions; pass --suite-version.")
-            version = versions.pop()
-        for member in declared["members"]:
+        declared = read_suite_file(path, files=False)
+        members = all_members(declared)
+        version = options.get("suite_version") or declared["version"]
+        for member in members:
             if (member, version) not in available:
                 _fail(f"Suite member {member} {version} is neither an artifact nor in the previous index.")
         suites.append(
@@ -307,7 +310,7 @@ def _suite_entries(options, entries, fresh):
                 "name": declared["name"],
                 "description": declared["description"],
                 "notes": "",
-                "members": {member: version for member in declared["members"]},
+                "members": {member: version for member in members},
             }
         )
     return suites
@@ -323,7 +326,6 @@ def _run_index(options):
         entries, suites = _previous_entries(
             previous, store, publisher=options["publisher"], generation=options["generation"]
         )
-    fresh = {}
     for artifact in options["artifacts"]:
         base = options["artifact_base"]
         reference = urljoin(base.rstrip("/") + "/", Path(artifact).name) if base else Path(artifact).name
@@ -335,8 +337,6 @@ def _run_index(options):
             entry = catalog_entry(
                 artifacts.validate_package(artifact, store), artifact=reference, channel=options["channel"]
             )
-        if entry["kind"] == "app":
-            fresh[entry["component_id"]] = entry["version"]
         identity = (entry["component_id"], entry["version"], entry["channel"])
         positions = [
             i for i, old in enumerate(entries) if (old["component_id"], old["version"], old["channel"]) == identity
@@ -345,7 +345,7 @@ def _run_index(options):
             entries[positions[0]] = entry  # The new artifact replaces the entry of the same identity.
         else:
             entries.append(entry)
-    for suite in _suite_entries(options, entries, fresh):
+    for suite in _suite_entries(options, entries):
         identity = (suite["suite_id"], suite["version"], suite["channel"])
         suites = [old for old in suites if (old["suite_id"], old["version"], old["channel"]) != identity]
         suites.append(suite)  # A new declaration replaces the suite of the same identity.
@@ -409,6 +409,16 @@ def _run_suite_version(options):
     return set_suite_version(options["suite_root"], options["version"])
 
 
+def _run_suite_migrate(options):
+    return migrate_suite(
+        options["suite_root"],
+        version=options.get("version"),
+        publisher=options.get("publisher"),
+        skeleton=options.get("skeleton"),
+        python=options.get("python"),
+    )
+
+
 def _run_versions(options):
     return {
         "core": core_version(),
@@ -437,6 +447,7 @@ OPERATIONS = {
     "doctor": _run_doctor,
     "suite-doctor": _run_suite_doctor,
     "suite-version": _run_suite_version,
+    "suite-migrate": _run_suite_migrate,
     "versions": _run_versions,
 }
 
