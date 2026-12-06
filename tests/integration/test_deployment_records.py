@@ -775,7 +775,7 @@ def test_preview_page_shows_failure_details(monkeypatch):
     response = client.get(f"/platform/updates/plan/{PLAN_ID}/")
     assert response.status_code == 409
     page = response.content.decode()
-    assert "org.test.consumer exige org.test.base &gt;=1.0" in page and "Adicionar ao plano" in page
+    assert "org.test.consumer exige org.test.base &gt;=1.0" in page and "Incluir selecionados no plano" in page
     assert f'name="artifacts" value="{"c" * 64}"' in page
     assert not DeploymentOperation.objects.exists()
 

@@ -21,7 +21,7 @@ publicador ── workflow "Artefatos de release" ──► release do GitHub
 
 ## Plataforma e aplicativos
 
-A interface divide o ponto de entrada entre plataforma e aplicativos, mas o motor de execução é único: o agente prepara o plano, o operador confere o impacto e aprova, e a execução é acompanhada na mesma tela — tanto para o núcleo quanto para uma app. Um plano do núcleo também leva as apps compatíveis com ele: com um clique pelo catálogo ("Atualizar tudo para X") ou, num pacote enviado, por "Adicionar ao plano".
+A interface divide o ponto de entrada entre plataforma e aplicativos, mas o motor de execução é único: o agente prepara o plano, o operador confere o impacto e aprova, e a execução é acompanhada na mesma tela — tanto para o núcleo quanto para uma app. Um plano do núcleo também leva as apps compatíveis com ele: com um clique pelo catálogo ("Atualizar tudo para X") ou, num pacote enviado, marcando as sugestões da prévia e usando "Incluir selecionados no plano".
 
 | Área | No menu | O que faz |
 |---|---|---|
@@ -30,7 +30,7 @@ A interface divide o ponto de entrada entre plataforma e aplicativos, mas o moto
 
 Ambas as áreas ficam visíveis para quem tem `updates.operate`, mesmo sem ser administrador completo. As abas não são numeradas por não formarem uma sequência fixa. A sequência existe dentro de cada plano, estruturada em quatro etapas:
 
-1. **Escolher:** seleciona o passo, o pacote enviado ou a ação da app. A tela descreve a ação ("Atualizar Notas para 1.4.0") e exibe o botão "Conferir o impacto". Para combinar múltiplos pacotes em um único plano, use o formulário "Plano manual (avançado)" com operação, digests e IDs.
+1. **Escolher:** seleciona o passo, o pacote enviado ou a ação da app. A tela descreve a ação ("Atualizar Notas para 1.4.0") e exibe o botão "Conferir o impacto". Para combinar múltiplos pacotes em um único plano, use o link "Plano manual (avançado)": ele abre, numa página própria, o formulário com operação, digests e IDs, já preenchido com o plano da tela.
 2. **Conferir o impacto:** o agente monta a prévia enquanto a página se atualiza automaticamente. O resultado abre com "O que muda": versões anteriores e novas dos componentes, indicação se o site sai do ar (conforme o modo do plano: janela de manutenção ou troca nó a nó), backup, mudanças no banco e comportamento em caso de falha. Detalhes de componentes, migrations, arquivos, recursos compartilhados e apresentação ficam recolhidos com suas contagens. "Continuar para a aprovação" grava o plano.
 3. **Aprovar:** apresenta o mesmo resumo, o botão "Abra o acompanhamento" (o link privado só é pedido ao agente no clique) e "Aprovar e iniciar", que exige autenticação recente. "Descartar plano" encerra o plano sem alterar a instalação. Se o envio ao agente falhar após a aprovação — inclusive quando o operador forçou janela de manutenção (`mode="window"`) —, a retentativa reenvia a aprovação original preservando o mesmo `mode` e o mesmo UUID idempotente.
 4. **Acompanhar:** mostra estado, etapa atual em texto, resultado final e, quando concluído, o próximo passo rumo ao alvo escolhido.
@@ -219,6 +219,15 @@ Apps continuam distribuídas como pacotes de componente. Cada app publica seu í
 **Suítes (#1093).** Um publicador que distribui as apps de um produto, desenvolvidas e versionadas juntas, pode declará-las no mesmo índice como uma [suíte](concepts.md#suíte-de-apps) ([criar](extending.md#criar-uma-suíte-de-apps), [publicar](extending.md#suítes-de-apps)). Em "Atualizações de aplicativos", a seção "Suítes" mostra cada suíte das fontes na versão mais nova que funciona com o núcleo instalado, com o que o plano faz com cada app (instalar, atualizar ou manter) e as dependências que vão junto. "Instalar a suíte completa" prepara um plano só com todas elas; numa suíte já em parte instalada, o botão é "Completar a suíte"; uma suíte sem conjunto compatível mostra o motivo e não tem botão. A tela envia só a identificação da suíte: o agente busca os membros no índice assinado já verificado. Depois de instalada, cada app da suíte segue o caminho normal ("Atualizar todas as apps" ou junto com o núcleo).
 
 Um passo do núcleo só é oferecido quando todas as apps instaladas têm versão compatível nas fontes ([passo a passo](#passo-a-passo-e-a-regra-de-linhas)); um pacote do núcleo enviado à mão que deixe uma app incompatível ainda é recusado na checagem de dependências da prévia, com sugestão de versão quando disponível nas fontes.
+
+### Incluir várias sugestões de uma vez
+
+Quando a prévia de um plano falha porque apps instaladas, membros de uma suíte ou dependências precisam subir ou entrar junto (`incompatible_platform`, `incompatible_dependency_version`, `missing_dependency`), a tela lista cada problema com as releases sugeridas pelos catálogos já verificados, cada uma com uma caixa de seleção. A primeira sugestão de cada problema já vem marcada (uma por componente); confira, desmarque o que não quer e use **Incluir selecionados no plano**. O agente busca e verifica cada pacote marcado e, ao fim do lote, uma única prévia nova é pedida com todos eles. A página funciona sem JavaScript.
+
+- Um plano do núcleo continua `core_update`; um plano de app passa a `update` quando algum item marcado é uma atualização.
+- O servidor recusa, sem falar com o agente, um envio sem nenhuma sugestão marcada, com duas versões ou fontes do mesmo componente, com identificação fora do formato ou com mais de 20 itens, e um plano de origem de desinstalação ou reinstalação.
+- Se a busca de um pacote falhar, a tela diz qual foi; os pacotes já buscados ficam no plano, e nada é aplicado sem prévia e aprovação. Peça a prévia de novo para ver o que ainda falta.
+- Os pacotes do lote são buscados em sequência dentro da requisição; para muitas apps de uma vez, o caminho do catálogo ("Atualizar tudo para X") baixa no agente com progresso na prévia.
 
 Se uma app fornece temas da instância ([aparência](appearance.md#temas-trazidos-por-apps)), a prévia de desinstalação avisa quais temas sairão do catálogo e, caso um deles esteja ativo, informa que a instância retornará ao tema do núcleo (o aviso não altera o plano aprovado). Ao reinstalar a app, os temas retornam ao catálogo e, se nenhum outro tema tiver sido ativado nesse meio tempo, o tema dela volta a vigorar.
 
