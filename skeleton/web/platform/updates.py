@@ -18,7 +18,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import urlencode
-from django.utils.translation import gettext, gettext_lazy
+from django.utils.translation import gettext, gettext_lazy, ngettext
 from django.views.decorators.csrf import csrf_exempt, csrf_protect
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods, require_safe
@@ -59,6 +59,7 @@ from skeleton.system.releases import (
 )
 from skeleton.system.releases import update_agent as request_agent_update
 from skeleton.web.confirm import PLATFORM_TEMPLATE, Confirmation, confirmation_step
+from skeleton.web.fragments import operation_status_response
 
 from .guards import platform_page
 from .updates_forms import (  # noqa: F401 - the facade of #929
@@ -191,22 +192,20 @@ def _context(area, tab=None, *, flow=None, **values):
     }
 
 
-def _error(request, exc):
+def error_text(exc):
+    """The sentence for an agent failure, never the bare code; and whether it only informs."""
     if isinstance(exc, DeploymentUnavailable):
-        messages.error(
-            request, gettext("O agente de deployment não está disponível ou não foi configurado nesta instalação.")
-        )
-        return
+        return gettext("O agente de deployment não está disponível ou não foi configurado nesta instalação."), False
     code = getattr(exc, "code", type(exc).__name__)
     if code in ERROR_TEXT:
         # Not every code is a failure (#1047): "still working" and "already current" inform.
-        notify = messages.info if code in NOTICE_CODES else messages.error
-        notify(request, ERROR_TEXT[code])
-        return
-    messages.error(
-        request,
-        gettext("Não foi possível concluir a operação. Código para o suporte: %(value1)s.") % {"value1": code},
-    )
+        return str(ERROR_TEXT[code]), code in NOTICE_CODES
+    return gettext("Não foi possível concluir a operação. Código para o suporte: %(value1)s.") % {"value1": code}, False
+
+
+def _error(request, exc):
+    text, notice = error_text(exc)
+    (messages.info if notice else messages.error)(request, text)
 
 
 def _installed_components():
@@ -464,8 +463,14 @@ def _update_status(request, *, report=True):
 
 
 def _check_summary(status):
-    """When the sources were last consulted and how each one answered."""
-    return {"loaded": bool(status), "checked_at": _text(status.get("checked_at")), "sources": _source_rows(status)}
+    """When the sources were last consulted, how each one answered and whether a consultation runs (#1163)."""
+    check = status.get("check") if isinstance(status.get("check"), dict) else {}
+    return {
+        "loaded": bool(status),
+        "checked_at": _text(status.get("checked_at")),
+        "sources": _source_rows(status),
+        "running": check.get("state") == "running",
+    }
 
 
 def describe_plan(plan):
@@ -965,15 +970,54 @@ def available(request):
     chosen core version when the link carries one.
     """
     if request.method == "POST":
+        area = _area(request.POST.get("area"))
         try:
-            agent_client().check_updates()
+            start_update_check()
         except (ValueError, RuntimeError, OSError) as exc:
             _error(request, exc)
-        invalidate_update_notice()
-        return redirect(AREAS[_area(request.POST.get("area"))]["url_name"])
+            invalidate_update_notice()
+        return redirect(AREAS[area]["url_name"])
     target = _text(request.GET.get("target"), 64)
     url = reverse("platform:updates")
     return redirect(f"{url}?{urlencode({'target': target})}" if target else url)
+
+
+def start_update_check():
+    """Start the consultation of the sources in the agent (#1163); the area page follows it.
+
+    An agent from before #1163 refuses the background field: it consults while the request waits,
+    as it always did.
+    """
+    try:
+        agent_client().start_update_check()
+    except AgentError as exc:
+        if exc.code != "unknown_fields":
+            raise
+        agent_client().check_updates()
+        invalidate_update_notice()
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_safe
+def check_state(request, area):
+    """Where the consultation of the sources stands (#1163), for the box of the area page; only reads."""
+    if area not in AREAS:
+        raise Http404
+    page = reverse(AREAS[area]["url_name"])
+    try:
+        status = agent_client().update_status()
+    except (ValueError, RuntimeError, OSError) as exc:
+        return operation_status_response("failed", error_text(exc)[0], page)
+    check = status.get("check") if isinstance(status.get("check"), dict) else {}
+    if check.get("state") == "running":
+        return operation_status_response("running", gettext("Consultando as fontes de releases…"))
+    invalidate_update_notice()
+    code = check.get("error_code")
+    if isinstance(code, str) and code:
+        text = error_text(AgentError(code))[0]
+        messages.error(request, text)
+        return operation_status_response("failed", text, page)
+    return operation_status_response("done", gettext("Consulta às fontes concluída."), page)
 
 
 @csrf_exempt
@@ -1193,12 +1237,44 @@ def preview(request, plan_id):
             flow="review",
             plan_id=str(plan_id),
             plan_state=status["state"],
-            progress=plan_progress(status),
+            preparing_message=preview_message(plan_progress(status)),
             plan=plan_data,
             summary=plan_summary(plan_data, _inventory()) if status["state"] == "ready" else None,
             theme_warnings=uninstall_theme_warnings(source),
         ),
     )
+
+
+def preview_message(progress):
+    """What the preview box says while the agent prepares a plan (#1163)."""
+    if progress and progress["fetched"] < progress["total"]:
+        return " ".join(
+            (
+                gettext("Baixando os pacotes (%(fetched)s de %(total)s)…") % progress,
+                gettext("Depois, o agente copia o projeto, instala os pacotes e roda os checks."),
+            )
+        )
+    return " ".join(
+        (gettext("Preparando a prévia…"), gettext("O agente copia o projeto, instala os pacotes e roda os checks."))
+    )
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_safe
+@recent_authentication_required(allow_get=True)
+def preview_state(request, plan_id):
+    """Where the preparation of a plan stands (#1163), for the box of the preview page; only reads."""
+    page = reverse("platform:updates-preview", kwargs={"plan_id": plan_id})
+    try:
+        status = preview_status(user=request.user, plan_id=plan_id)
+    except (ValueError, RuntimeError, OSError) as exc:
+        return operation_status_response("failed", error_text(exc)[0], page)
+    if status["state"] == "failed":
+        # The page shows why, with the details and the way out: the box only opens it.
+        return operation_status_response("failed", gettext("Não foi possível preparar a prévia."), page)
+    if status["state"] == "ready":
+        return operation_status_response("done", gettext("Prévia pronta."), page)
+    return operation_status_response("running", preview_message(plan_progress(status)))
 
 
 def plan_progress(status):
@@ -1905,6 +1981,54 @@ def _agent_progress(required):
     }
 
 
+def agent_wait_message(progress, required):
+    """What the wait box says while the agent updates itself (#1163): versions and nodes."""
+    parts = [gettext("O agente de deployment monta a versão nova, testa e reinicia. O site continua no ar.")]
+    if progress["reachable"]:
+        parts.append(
+            gettext("Agente agora: %(current)s; versão esperada: %(required)s.")
+            % {"current": progress["current"] or gettext("versão desconhecida"), "required": required}
+        )
+    else:
+        parts.append(gettext("O agente está reiniciando; versão esperada: %(required)s.") % {"required": required})
+    if progress["cluster"]:
+        nodes = progress["cluster"]
+        parts.append(
+            ngettext(
+                "%(done)s de %(total)s nó vivo na versão nova.",
+                "%(done)s de %(total)s nós vivos na versão nova.",
+                nodes["total"],
+            )
+            % {"done": nodes["done"], "total": nodes["total"]}
+        )
+    if progress["problem"]:
+        parts.append(str(progress["problem"]))
+    return " ".join(parts)
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_safe
+@recent_authentication_required(allow_get=True)
+def agent_wait_state(request):
+    """Where the agent update stands (#1163), for the box of the wait page; only reads.
+
+    The page itself takes the next step (the plan, or the failure) when the box opens it.
+    """
+    page = reverse("platform:updates-agent-wait")
+    continuation = _continuation(request)
+    if continuation is None:
+        return operation_status_response("done", "", reverse("platform:updates"))
+    required = continuation["required"]
+    if timezone.now() - continuation["started_at"] > AGENT_WAIT_LIMIT:
+        return operation_status_response("failed", gettext("A atualização do agente não terminou."), page)
+    progress = _agent_progress(required)
+    if progress["failed"]:
+        return operation_status_response("failed", gettext("A atualização do agente não terminou."), page)
+    if progress["ready"]:
+        return operation_status_response("done", gettext("Agente atualizado."), page)
+    return operation_status_response("running", agent_wait_message(progress, required))
+
+
 @platform_page(capability="updates.operate", writes=True)
 @require_safe
 @recent_authentication_required(allow_get=True)
@@ -1933,7 +2057,14 @@ def agent_wait(request):
         return render(
             request,
             "skeleton/web/platform/updates/agent-wait.html",
-            _context(PLATFORM, flow="choose", wait_state="waiting", required=required, progress=progress),
+            _context(
+                PLATFORM,
+                flow="choose",
+                wait_state="waiting",
+                required=required,
+                progress=progress,
+                wait_message=agent_wait_message(progress, required),
+            ),
         )
     request.session.pop(AGENT_CONTINUATION_KEY, None)
     if continuation["action"] == "agent_only":

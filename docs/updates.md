@@ -94,7 +94,7 @@ $AGENT --config "$CONFIG" operation "$OPERATION_UUID"
 ## Atualizar pelo GitHub
 
 1. Na aba "Fontes", cadastre o repositório (`dono/nome`) e escolha um dos publicadores aprovados ([publicadores confiáveis](#publicadores-confiáveis)). Quando ainda não há fonte GitHub cadastrada, o formulário sugere o repositório oficial (`alaorneto/skeleton`).
-2. Clique em "Verificar agora" para consultar as fontes. "Atualizações da plataforma" exibe a última verificação, a versão instalada do núcleo, a mais nova e os passos intermediários. "Atualizações de aplicativos" mostra as informações equivalentes para cada app, além das apps publicadas ainda não instaladas.
+2. Clique em "Verificar agora" para consultar as fontes. O clique só dispara a consulta e a tela volta na hora, acompanhando-a até o resultado ([acompanhar sem recarregar](#acompanhar-sem-recarregar)). "Atualizações da plataforma" exibe a última verificação, a versão instalada do núcleo, a mais nova e os passos intermediários. "Atualizações de aplicativos" mostra as informações equivalentes para cada app, além das apps publicadas ainda não instaladas.
 3. No núcleo, o seletor "Atualizar até a versão" permite escolher qualquer versão alcançável na linhagem contínua que possua apps compatíveis — listando a versão mais recente compatível de cada linha (lida dos índices verificados, sem acesso à rede) e marcando a mais nova por padrão. A atualização vai diretamente até o alvo escolhido em um passo (pulando linhas intermediárias sobre a linhagem verificada, mesmo que intermediárias também tenham ou não apps compatíveis), salvo quando a faixa `from_versions` de alguma app instalada exigir passar antes por um núcleo intermediário. Sem seleção explícita, o alvo é a mais recente alcançável com apps compatíveis. Apps avançam sempre até a versão mais nova.
 4. No primeiro passo, clique em "Atualizar tudo para X" (o núcleo e a versão mais nova compatível de cada app, num plano só) ou em "Atualizar só o necessário" (o núcleo e só as apps sem as quais ele não funciona); quando nenhuma app muda, o botão é "Preparar atualização para X". A tela envia apenas a escolha: o agente recalcula o conjunto a partir dos índices verificados, baixa os pacotes enquanto prepara o plano (a prévia mostra "Baixando os pacotes (2 de 4)") e abre o plano. Confirme como no fluxo por arquivo — cada passo requer prévia e aprovação próprias, com autenticação recente e `updates.operate`; nada é aplicado automaticamente.
 5. Ao término de cada passo, a tela oferece o próximo rumo ao alvo escolhido. Ao atingir o alvo, nenhum novo passo do núcleo é sugerido e a seleção é limpa.
@@ -169,6 +169,18 @@ O campo é só de escrita: o token passa pela página uma vez, nunca é preenchi
 
 **Cluster.** O token não trafega em texto claro pelo barramento: quando o pedido chega a um seguidor, ele cifra o token com a chave pública do primário (publicada no barramento) antes de repassá-lo, e só o primário o abre. Os pacotes de uma fonte privada cadastrada na plataforma chegam aos outros nós pelo barramento, baixados pelo primário com o token da fonte; cada nó confere o SHA-256 e a assinatura antes de usar, e nenhum seguidor precisa do token ([detalhes](deployment.md#upload-plano-aprovado-e-execução)).
 
+### Acompanhar sem recarregar
+
+Nenhuma tela de atualizações espera o agente terminar uma operação demorada ([operações demoradas](ui-design.md#operações-demoradas), #1163): o pedido volta na hora e uma caixa "em andamento" acompanha o estado sem recarregar a página.
+
+| Operação | Rota de status | Ao terminar |
+|---|---|---|
+| "Verificar agora" | `/platform/updates/check/<área>/status/` | Volta à área com o resultado de cada fonte; uma falha da consulta aparece como aviso |
+| Prévia de um plano | `/platform/updates/plan/<id>/status/` | Abre a prévia pronta ou o motivo da falha com "Adicionar ao plano" quando há sugestão |
+| Espera do agente | `/platform/updates/agent/wait/status/` | Abre a espera, que segue para o plano do núcleo ou mostra as orientações de recuperação |
+
+As rotas de status só leem, exigem `updates.operate` (a da prévia e a da espera também a autenticação recente) e respondem `{state, message, next_url}` com o texto já traduzido. O agente consulta as fontes em segundo plano (`POST /catalog/check` com `{"background": true}`) e informa o andamento em `check` de `GET /updates/status`; um agente anterior a 0.20.0 recusa o campo e a tela consulta enquanto espera, como antes. Sem JavaScript, as telas de prévia e de espera continuam se recarregando sozinhas.
+
 ## Atualizar o agente
 
 O agente informa sua versão no cartão "Agente de deployment" em "Atualizações da plataforma". Como cabe a ele validar e instalar o núcleo, tentar gerar prévia de um núcleo de linha superior à do agente falha com `agent_update_required`.
@@ -177,7 +189,7 @@ Quando `agent_root` está configurado, o agente se auto-atualiza a partir do pac
 
 **O passo do núcleo começa pelo agente.** Em "Atualizações da plataforma", o cartão do núcleo avisa quando o próximo passo requer um agente de linha mais nova ("Este passo começa atualizando o agente de deployment (A → B)"). Com a auto-atualização ativa:
 
-1. clicar em "Preparar atualização para X" baixa o pacote, solicita a atualização do agente (o clique registra o consentimento e apenas o digest segue para o agente) e abre uma tela de espera recarregada a cada 5 segundos;
+1. clicar em "Preparar atualização para X" baixa o pacote, solicita a atualização do agente (o clique registra o consentimento e apenas o digest segue para o agente) e abre uma tela de espera que acompanha o agente sem recarregar ([acompanhar sem recarregar](#acompanhar-sem-recarregar));
 2. apenas o agente reinicia — o site permanece no ar normalmente;
 3. assim que o novo agente entra em operação (em todos os nós vivos, no caso de cluster), a página refaz a busca do passo pelo agente atualizado, que reaproveita e revalida o pacote já salvo, apresentando o plano do núcleo pronto para "Conferir o impacto" (preservando eventual escolha feita em "Atualizar até a versão").
 

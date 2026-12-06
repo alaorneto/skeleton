@@ -1070,6 +1070,78 @@ enhancer(root => { for (const region of within(root, ".deferred-region[data-defe
   loadRegion(region);
 } });
 
+// Long operations (#1163): {% operation_status %} draws the "em andamento" box and this script asks
+// its status route for {state, message, next_url} at growing intervals (1 s up to 5 s), skipping
+// while the page is hidden. Each message goes in as text, never as HTML. When the operation ends,
+// the page opens next_url (a local path only) or reloads; a failure without next_url shows the
+// message with "Tentar novamente". Status routes that cannot be read five times in a row stop the
+// polling with the same block; a redirect (session, recent authentication) reloads the page.
+const operationPath = value => typeof value === "string" && value.startsWith("/") && !value.startsWith("//") && !value.includes("\\") ? value : null;
+const followOperation = box => {
+  const failure = box.querySelector(":scope > template[data-operation-failure]");
+  const progress = box.querySelector(":scope > .message");
+  const text = progress && progress.querySelector("[data-operation-message]");
+  if (!failure || !text) return;
+  let delay = 1000;
+  let misses = 0;
+  const fail = message => {
+    const block = failure.content.cloneNode(true);
+    const slot = block.querySelector("[data-operation-message]");
+    if (slot) slot.textContent = message || box.dataset.operationLost || "";
+    for (const button of block.querySelectorAll("[data-operation-retry]")) {
+      button.addEventListener("click", () => location.reload());
+    }
+    box.replaceChildren(progress, block);
+    progress.hidden = true;
+  };
+  const ask = async () => {
+    if (!box.isConnected) return;
+    if (document.hidden) return later();
+    try {
+      const url = new URL(box.dataset.operationUrl, location.origin);
+      if (url.origin !== location.origin) throw new Error("origin");
+      const response = await fetch(url, {
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: {"X-Skeleton-Fragment": "1", Accept: "application/json"},
+      });
+      if (response.redirected) {
+        location.reload();
+        return;
+      }
+      if (!response.ok) throw new Error(String(response.status));
+      const status = await response.json();
+      if (typeof status.message === "string" && status.message) text.textContent = status.message;
+      misses = 0;
+      if (status.state === "done" || status.state === "failed") {
+        const next = operationPath(status.next_url);
+        if (next) {
+          const target = new URL(next, location.origin);
+          if (target.pathname + target.search === location.pathname + location.search) location.reload();
+          else location.assign(target);
+        } else if (status.state === "failed") fail(status.message);
+        else location.reload();
+        return;
+      }
+    } catch (error) {
+      misses += 1;
+      if (misses >= 5) return fail("");
+    }
+    later();
+  };
+  const later = () => {
+    setTimeout(ask, delay);
+    delay = Math.min(5000, Math.round(delay * 1.5));
+  };
+  later();
+};
+const operations = new WeakSet();
+enhancer(root => { for (const box of within(root, ".operation-status[data-operation-url]")) {
+  if (operations.has(box)) continue;
+  operations.add(box);
+  followOperation(box);
+} });
+
 enhance(document);
 
 // Initial focus (#1098): a page opens with the focus where the person starts. In this order: the

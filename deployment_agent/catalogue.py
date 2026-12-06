@@ -3,6 +3,7 @@
 import hashlib
 import json
 import platform
+import threading
 from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -645,11 +646,70 @@ def check_updates(service: "DeploymentService") -> JSON:
     return {**refresh_sources(service), **evaluate(service)}
 
 
+CHECK_TRACKER = "_catalogue_check"
+
+
+def _check_tracker(service: "DeploymentService") -> JSON:
+    # dict.setdefault is atomic: two requests never get two trackers.
+    return service.__dict__.setdefault(
+        CHECK_TRACKER,
+        {"lock": threading.Lock(), "running": False, "started_at": None, "finished_at": None, "error_code": None},
+    )
+
+
+def check_state(service: "DeploymentService") -> JSON:
+    """The consultation the operator asked for (#1163): ``{state, started_at, finished_at, error_code}``."""
+    tracker = _check_tracker(service)
+    with tracker["lock"]:
+        return {
+            "state": "running" if tracker["running"] else "idle",
+            "started_at": tracker["started_at"],
+            "finished_at": tracker["finished_at"],
+            "error_code": tracker["error_code"],
+        }
+
+
+def start_check(service: "DeploymentService") -> JSON:
+    """Consult every source in the background (#1163) and answer at once: ``{"check": check_state}``.
+
+    A consultation already running is followed, never doubled. The result lands where a
+    synchronous check puts it (``catalogue-status.json`` and the verified copies), read by
+    ``update_status``.
+    """
+    tracker = _check_tracker(service)
+    with tracker["lock"]:
+        if not tracker["running"]:
+            tracker.update(running=True, started_at=now(), finished_at=None, error_code=None)
+            threading.Thread(
+                target=_run_check, args=(service, tracker), daemon=True, name="deployment-catalogue-check"
+            ).start()
+    return {"check": check_state(service)}
+
+
+def _run_check(service: "DeploymentService", tracker: JSON) -> None:
+    code = None
+    try:
+        refresh_sources(service)
+    except AgentError as error:
+        code = error.code
+    except Exception as error:  # noqa: BLE001 - the thread reports the failure in the status
+        log_internal_error(error)
+        code = "catalogue_check_failed"
+    finally:
+        with tracker["lock"]:
+            tracker.update(running=False, finished_at=now(), error_code=code)
+
+
 def update_status(service: "DeploymentService") -> JSON:
     """The last refresh and a fresh evaluation of the cached indexes (#493); never online."""
     path = service.store.root / "catalogue-status.json"
     status = load_json(path) if path.exists() else {"checked_at": None, "sources": []}
-    return {"checked_at": status.get("checked_at"), "sources": status.get("sources", []), **evaluate(service)}
+    return {
+        "checked_at": status.get("checked_at"),
+        "sources": status.get("sources", []),
+        "check": check_state(service),
+        **evaluate(service),
+    }
 
 
 def fetch_release(service: "DeploymentService", component_id: str, version: str, source_id: str) -> JSON:

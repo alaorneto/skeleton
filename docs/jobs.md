@@ -79,6 +79,16 @@ A função interna do núcleo é `skeleton.jobs.services.enqueue(code, *, organi
 
 O recibo (`JobReceipt`) contém `id`, `job_type`, `state`, `run_after` e `created`, mas nunca o payload.
 
+## Acompanhar um job na tela
+
+Uma operação que a pessoa dispara e que roda num job (exportar, gerar um relatório, importar) responde na hora e a tela acompanha o resultado com `{% operation_status %}` ([operações demoradas](ui-design.md#operações-demoradas), #1163):
+
+1. o `POST` grava o registro da própria app que representa o pedido (estado `pending`), enfileira o job na mesma transação com apenas o identificador desse registro e redireciona para a página do pedido;
+2. o job atualiza o estado do registro (`running`, `done`, `failed`) e a mensagem para a pessoa;
+3. a página desenha `{% operation_status "<app>:request-status" request_id=… %}`, e a rota de status lê **o registro da app**, com a mesma autorização da página, e responde com `operation_status_response(state, message, next_url)`.
+
+A rota de status nunca lê a fila (`sk_jobs.Job` é operacional e não sai do núcleo) nem devolve o payload: o estado visível é o do registro da app, como o `TransferJob` da [exportação e importação](data-transfer.md).
+
 ## Executar: `run_worker`
 
 O comando `run_worker` consome a fila em segundo plano:

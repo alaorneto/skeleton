@@ -266,6 +266,21 @@ Uma página abre o mais rápido possível e mostra depois o que pode demorar ([#
 - Erro, tempo esgotado ou resposta que não é um fragmento mostram o aviso de erro com **"Tentar novamente"**; um redirecionamento para outro lugar (sessão encerrada, MFA) recarrega a página, que decide pela própria guarda. Quando todas as regiões carregam, um `role="status"` anuncia "Conteúdo carregado.".
 - O conteúdo inserido recebe os mesmos comportamentos da página (abas, listas de escolha, envio duplo, campos condicionais, Flowbite): cada um é registrado no `site.js` com `enhancer(root => …)` e roda de novo sobre o que chega. Scripts dentro do fragmento nunca executam.
 
+### Operações demoradas
+
+Uma operação que a pessoa inicia e que pode passar do orçamento da página (consultar fontes, preparar a prévia de um plano, esperar o agente, exportar) nunca segura a requisição ([#1163](https://github.com/alaorneto/skeleton/issues/1163)): o `POST` só a dispara e volta na hora, e a página seguinte acompanha o andamento sem recarregar.
+
+```django
+{% load skeleton_deferred %}
+{% operation_status "platform:updates-preview-status" plan_id message=preparing_message %}
+```
+
+- A tag desenha a caixa "em andamento" (`message info`, `role="status"`, `aria-live="polite"`) com `message` (padrão "Em andamento…"). O `site.js` consulta a **rota de status** em intervalos crescentes, de 1 s até 5 s, pulando enquanto a aba está oculta, e escreve cada mensagem nova no lugar, sempre como texto.
+- A rota de status é uma view com as **mesmas guardas da operação** que ela relata (capacidade, reautenticação recente) e responde com `skeleton.web.fragments.operation_status_response(state, message, next_url)`: o JSON fechado `{state, message, next_url}`, com `state` em `pending`, `running`, `done` ou `failed`, `message` em texto simples já traduzido (nunca um código cru) e `next_url` apenas um caminho local (`/…`; outro host ou `//` é recusado no servidor e no script). A resposta é `private, no-store`.
+- Ao terminar, a página abre `next_url` (que mostra o resultado ou o motivo da falha com a saída) ou, sem ele, recarrega. Uma falha sem `next_url` mostra a mensagem com **"Tentar novamente"**; cinco consultas seguidas sem resposta param a caixa com "Não foi possível saber o estado da operação.". Um redirecionamento (sessão encerrada, reautenticação) recarrega a página, que decide pela própria guarda.
+- Sem JavaScript, a página mantém a recarga periódica dentro de `<noscript>` no `extrahead` (`<noscript><meta http-equiv="refresh" content="5"></noscript>`) e a caixa traz o link "Atualizar agora".
+- Exemplos: a prévia de um plano e a espera do agente em [Atualizações](updates.md#acompanhar-sem-recarregar), e "Verificar agora", que dispara a consulta às fontes e volta na hora. Para acompanhar um job da própria web, veja [jobs](jobs.md#acompanhar-um-job-na-tela).
+
 ### Foco inicial
 
 Toda tela abre com o foco do teclado no lugar em que a pessoa começa ([#1098](https://github.com/alaorneto/skeleton/issues/1098)): quem usa teclado ou leitor de tela não atravessa cabeçalho e menu para chegar ao que veio fazer. O `site.js` aplica a regra ao carregar cada página do shell, do setup e das apps que estendem `skeleton/web/base.html`, olhando só o conteúdo (`<main>`), na primeira ordem que se aplica:

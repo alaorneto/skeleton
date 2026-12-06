@@ -548,6 +548,9 @@ class DeploymentService:
     def check_updates(self) -> JSON:
         return catalogue.check_updates(self)
 
+    def start_catalogue_check(self) -> JSON:
+        return catalogue.start_check(self)
+
     def update_status(self) -> JSON:
         return catalogue.update_status(self)
 

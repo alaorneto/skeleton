@@ -218,6 +218,8 @@ class ControlHandler(QuietHandler):
         return result
 
     def _catalog_check(self, body: JSON) -> JSON:
+        if body == {"background": True}:
+            return self.server.service.start_catalogue_check()  # Answers at once (#1163).
         if body:
             raise AgentError("unknown_fields")
         return self.server.service.check_updates()

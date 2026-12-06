@@ -262,6 +262,10 @@ class AgentClient:
     def check_updates(self):
         return self._request("POST", "/catalog/check", timeout=WEB_TIMEOUT)
 
+    def start_update_check(self):
+        """Start the consultation of the sources in the agent and return at once (#1163): ``{"check"}``."""
+        return self._request("POST", "/catalog/check", {"background": True}, timeout=STATUS_TIMEOUT)
+
     def update_agent(self, digest, *, actor_id):
         """Ask the agent to replace itself with the agent of an uploaded release package (#497)."""
         return self._request(
