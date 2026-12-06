@@ -77,6 +77,44 @@ def update_agent(*, user, digest):
     return result
 
 
+DIGEST_PATTERN = re.compile(r"[0-9a-f]{64}\Z")
+
+
+def accept_catalogue_digest(*, user, component_id, version, source_id, found_digest):
+    """Fetch a catalogue release whose bytes differ from the index, accepting ``found_digest`` (#1139).
+
+    The agent verifies signature, publisher and identity again and goes on only if the bytes it
+    downloads now have exactly this digest. The acceptance is recorded in the security log and in
+    the agent (actor, digests) and announced to the update operators.
+    """
+    require_release_operator(user)
+    identifiers = (component_id, version, source_id)
+    if not all(isinstance(value, str) and 0 < len(value) <= 128 for value in identifiers):
+        raise ValidationError("Invalid release selection.")
+    if not isinstance(found_digest, str) or not DIGEST_PATTERN.fullmatch(found_digest):
+        raise ValidationError("Invalid digest.")
+    result = agent_client().fetch_release(
+        component_id, version, source_id, accept_digest=found_digest, actor_id=user.pk
+    )
+    announce_digest_acceptance(component_id=component_id, version=version, digest=found_digest)
+    return result
+
+
+def announce_digest_acceptance(*, component_id, version, digest):
+    """The security log entry and the platform alert of an accepted divergent digest (#1139)."""
+    from skeleton.common.logging import security_event
+    from skeleton.notifications.platform_alerts import update_digest_accepted
+
+    security_event(
+        "deployment.digest_override_accepted",
+        request_id=current_context().request_id,
+        source="deployment:digest-override",
+        reason_code=component_id,
+        outcome=digest,
+    )
+    update_digest_accepted(component=component_id, version=version, digest=digest)
+
+
 UPSTREAM_REPOSITORY = "alaorneto/skeleton"
 # Must stay equal to REPOSITORY in deployment_agent/github.py: the core never imports the agent.
 GITHUB_REPOSITORY = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9._-]{1,100}\Z")
@@ -355,13 +393,27 @@ SET_KINDS = {
 SET_SCOPES = ("required", "all")
 
 
-def request_set_preview(*, user, kind, **fields):
+def request_set_preview(*, user, kind, accept_digests=None, **fields):
     """Ask the agent for a plan chosen from the catalogue (#1091); the plan id.
 
     Only the kind and its identifiers go to the agent, which computes the set from its verified
-    indexes and downloads the packages while it prepares the plan.
+    indexes and downloads the packages while it prepares the plan. ``accept_digests`` (#1139)
+    names the divergent digests the administrator accepted: ``[{component_id, version, digest}]``.
     """
     require_release_operator(user)
+    extra = {}
+    if accept_digests:
+        if not isinstance(accept_digests, list | tuple) or len(accept_digests) > 32:
+            raise ValidationError("Invalid accepted digests.")
+        for value in accept_digests:
+            if (
+                not isinstance(value, dict)
+                or set(value) != {"component_id", "version", "digest"}
+                or not all(isinstance(value[key], str) and 0 < len(value[key]) <= 128 for key in value)
+                or not DIGEST_PATTERN.fullmatch(value["digest"])
+            ):
+                raise ValidationError("Invalid accepted digests.")
+        extra = {"accept_digests": [dict(value) for value in accept_digests], "actor_id": str(user.pk)}
     names = SET_KINDS.get(kind)
     if names is None or set(fields) != set(names):
         raise ValidationError("Unsupported plan selection.")
@@ -369,10 +421,13 @@ def request_set_preview(*, user, kind, **fields):
         raise ValidationError("Invalid plan selection.")
     if "scope" in fields and fields["scope"] not in SET_SCOPES:
         raise ValidationError("Invalid plan selection.")
-    summary = agent_client().preview_set(kind=kind, **fields)
+    summary = agent_client().preview_set(kind=kind, **fields, **extra)
     if summary.get("state") not in PLAN_STATES:
         raise DeploymentUnavailable("Invalid agent preview response.")
-    return _plan_id(summary.get("id"))
+    plan_id = _plan_id(summary.get("id"))
+    for value in extra.get("accept_digests", ()):
+        announce_digest_acceptance(component_id=value["component_id"], version=value["version"], digest=value["digest"])
+    return plan_id
 
 
 def preview_status(*, user, plan_id):

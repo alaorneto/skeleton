@@ -574,5 +574,15 @@ class DeploymentService:
     def remove_publisher(self, publisher_id: str, actor_id: str | None = None) -> JSON:
         return publishers.remove_publisher(self, publisher_id, actor_id=actor_id)
 
-    def fetch_release(self, component_id: str, version: str, source_id: str) -> JSON:
-        return catalogue.fetch_release(self, component_id, version, source_id)
+    def fetch_release(
+        self,
+        component_id: str,
+        version: str,
+        source_id: str,
+        *,
+        accept_digest: str | None = None,
+        actor_id: str | None = None,
+    ) -> JSON:
+        return catalogue.fetch_release(
+            self, component_id, version, source_id, accept_digest=accept_digest, actor_id=actor_id
+        )

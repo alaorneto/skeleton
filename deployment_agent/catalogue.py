@@ -3,6 +3,7 @@
 import hashlib
 import json
 import platform
+import re
 from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -26,6 +27,7 @@ from .storage import (
     AgentError,
     atomic_json,
     digest,
+    identifier,
     load_json,
     log_internal_error,
     now,
@@ -34,6 +36,8 @@ from .types import JSON
 
 if TYPE_CHECKING:
     from .service import DeploymentService
+
+DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
 def catalogue_cache(service: "DeploymentService", source_id: str) -> Path:
@@ -387,8 +391,37 @@ SET_KINDS: dict[str, tuple[str, ...]] = {
 SET_SCOPES = ("required", "all")
 
 
+MAX_ACCEPTED_DIGESTS = 32
+
+
+def accepted_digests(body: object) -> tuple[list[JSON], str | None]:
+    """The divergent digests accepted for a ``/plan-set`` (#1139): ``([{component_id, version, digest}], actor)``.
+
+    Optional; each names one release and one digest, and an acceptance always names its actor.
+    """
+    if not isinstance(body, dict) or "accept_digests" not in body:
+        return [], None
+    values = body["accept_digests"]
+    actor = body.get("actor_id")
+    if not isinstance(values, list) or not 0 < len(values) <= MAX_ACCEPTED_DIGESTS or actor is None:
+        raise AgentError("invalid_set_request")
+    accepted = []
+    for value in values:
+        if (
+            not isinstance(value, dict)
+            or set(value) != {"component_id", "version", "digest"}
+            or not all(isinstance(value[key], str) and 0 < len(value[key]) <= 128 for key in value)
+            or not DIGEST.fullmatch(value["digest"])
+        ):
+            raise AgentError("invalid_set_request")
+        accepted.append(dict(value))
+    return accepted, identifier(actor)
+
+
 def set_request(body: object) -> JSON:
     """The closed shape of a ``/plan-set`` body: a kind and its identifiers, never a set."""
+    if isinstance(body, dict):
+        body = {key: value for key, value in body.items() if key not in ("accept_digests", "actor_id")}
     if not isinstance(body, dict) or body.get("kind") not in SET_KINDS:
         raise AgentError("invalid_set_request")
     fields = SET_KINDS[body["kind"]]
@@ -652,7 +685,98 @@ def update_status(service: "DeploymentService") -> JSON:
     return {"checked_at": status.get("checked_at"), "sources": status.get("sources", []), **evaluate(service)}
 
 
-def fetch_release(service: "DeploymentService", component_id: str, version: str, source_id: str) -> JSON:
+def _identity_conflict(manifest: JSON, component_id: str, version: str, entry: JSON) -> bool:
+    return (
+        manifest.get("app_id", manifest.get("component_id")) != component_id
+        or manifest.get("version") != version
+        or manifest.get("publisher") != entry["publisher"]
+    )
+
+
+def _verified_manifest(service: "DeploymentService", content: bytes) -> JSON:
+    """The manifest of a package checked like any upload (#1139), without keeping it.
+
+    Signature against the trust store, content, and the kinds a publisher may sign; a release
+    package is checked as a release. Anything that fails is ``package_verification_failed``.
+    """
+    from uuid import uuid4
+
+    from skeleton.system.packages import package_kind, validate_package, validate_release
+
+    from .publishers import require_kind
+    from .storage import atomic_bytes
+
+    maximum = service.config.get("max_upload_bytes", 128 * 1024 * 1024)
+    if not content or len(content) > maximum:
+        raise AgentError("invalid_upload_size", 413)
+    temporary = service.store.root / "uploads" / f".{uuid4()}.check"
+    atomic_bytes(temporary, content)
+    try:
+        trust = service_trust(service)
+        try:
+            if package_kind(temporary) == "release":
+                manifest = validate_release(temporary, trust).manifest
+            else:
+                manifest = validate_package(temporary, trust).manifest
+        except PackageError:
+            raise AgentError("package_verification_failed", 409) from None
+        require_kind(service.config, manifest)
+        return manifest
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _digest_conflict(
+    service: "DeploymentService", content: bytes, found: str, entry: JSON, source: JSON, accept_digest: str | None
+) -> bool:
+    """Whether a divergent digest goes on, accepted (#1139); otherwise the refusal to show.
+
+    The package is verified in full first: a bad signature, an unknown publisher or another
+    identity is refused by its own code, which no acceptance overrides. A verified package is
+    refused with ``catalogue_artifact_hash_conflict`` and the two digests, ``overridable``; it
+    goes on only when ``accept_digest`` names exactly the digest of these bytes.
+    """
+    manifest = _verified_manifest(service, content)
+    if _identity_conflict(manifest, entry["component_id"], entry["version"], entry):
+        raise AgentError("catalogue_artifact_identity_conflict", 409)
+    if accept_digest == found:
+        return True
+    raise AgentError(
+        "catalogue_artifact_hash_conflict",
+        409,
+        details=[
+            {
+                "code": "catalogue_artifact_hash_conflict",
+                "component": entry["component_id"],
+                "version": entry["version"],
+                "publisher": entry["publisher"],
+                "expected_digest": entry["digest"],
+                "found_digest": found,
+                "size": len(content),
+                "source_id": source["id"],
+                "overridable": True,
+            }
+        ],
+    )
+
+
+def fetch_release(
+    service: "DeploymentService",
+    component_id: str,
+    version: str,
+    source_id: str,
+    *,
+    accept_digest: str | None = None,
+    actor_id: object = None,
+) -> JSON:
+    """Download, verify and keep one release of a catalogue (#317).
+
+    ``accept_digest`` (#1139) is the digest the administrator accepted for a package whose bytes
+    differ from the index: honoured only for a fully verified package and only when it equals the
+    digest of the bytes downloaded now. The agent's own update never passes it.
+    """
+    if accept_digest is not None and (not isinstance(accept_digest, str) or not DIGEST.fullmatch(accept_digest)):
+        raise AgentError("invalid_catalogue_selection")
     sources = [source for source in service.catalogue_sources() if source["id"] == source_id]
     if len(sources) != 1 or not isinstance(component_id, str) or not isinstance(version, str):
         raise AgentError("invalid_catalogue_selection")
@@ -722,16 +846,33 @@ def fetch_release(service: "DeploymentService", component_id: str, version: str,
         ):
             raise AgentError("catalogue_artifact_path_rejected")
         content = target.read_bytes()
-    if hashlib.sha256(content).hexdigest() != entry["digest"]:
-        raise AgentError("catalogue_artifact_hash_conflict", 409)
+    found = hashlib.sha256(content).hexdigest()
+    accepted = found != entry["digest"] and _digest_conflict(service, content, found, entry, source, accept_digest)
     result = service.upload(content, origin=origin)
     manifest = result["manifest"]
-    if (
-        manifest.get("app_id", manifest.get("component_id")) != component_id
-        or manifest["version"] != version
-        or manifest["publisher"] != entry["publisher"]
-    ):
+    if _identity_conflict(manifest, component_id, version, entry):
         raise AgentError("catalogue_artifact_identity_conflict", 409)
+    if accepted:
+        from . import digest_overrides
+
+        kept = [result["digest"]]
+        if isinstance(result.get("core"), dict) and isinstance(result["core"].get("digest"), str):
+            kept.append(result["core"]["digest"])  # The core package a release package carries.
+        result = {
+            **result,
+            "digest_override": digest_overrides.record(
+                service,
+                digests=kept,
+                expected=entry["digest"],
+                accepted=found,
+                component_id=component_id,
+                version=version,
+                source_id=source["id"],
+                publisher=entry["publisher"],
+                actor_id=actor_id,
+            ),
+        }
+        return result  # Other bytes may carry another signature than the index's: verified above.
     with ZipFile(service.store.path("uploads", result["digest"])) as archive:
         if archive.read("manifest.sig").decode("ascii") != entry["signature"]:
             raise AgentError("catalogue_artifact_signature_conflict", 409)

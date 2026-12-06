@@ -46,7 +46,7 @@ def plan_status(service: "DeploymentService", plan_id: str) -> JSON:
     result = {"id": plan_id, "state": state, "created_at": record.get("created_at")}
     if isinstance(record.get("request"), dict):
         # fetch and set: a plan chosen from the catalogue (#1091); absent on the older path.
-        keys = ("action", "artifacts", "app_ids", "fetch", "set")
+        keys = ("action", "artifacts", "app_ids", "fetch", "set", "accept_digests")
         result["request"] = {key: record["request"][key] for key in keys if key in record["request"]}
     if isinstance(record.get("progress"), dict):
         result["progress"] = record["progress"]
@@ -203,7 +203,16 @@ def fetch_set(service: "DeploymentService", plan_id: str) -> bool:
     artifacts: list[str] = []
     try:
         for index, item in enumerate(fetch):
-            result = service.fetch_release(item["component_id"], item["version"], item["source_id"])
+            accept = next(
+                (
+                    value["digest"]
+                    for value in request.get("accept_digests") or ()
+                    if (value["component_id"], value["version"]) == (item["component_id"], item["version"])
+                ),
+                None,
+            )
+            options = {"accept_digest": accept, "actor_id": request.get("actor_id")} if accept else {}
+            result = service.fetch_release(item["component_id"], item["version"], item["source_id"], **options)
             artifacts.append(planned_digest(result))
             current = service.store.get("plans", plan_id)
             if current.get("state") != "preparing":
@@ -507,9 +516,10 @@ def request_set_preview(service: "DeploymentService", body: object) -> str:
     The set comes from the verified caches, never from the body. A core above the agent's line
     is refused before any download; the packages are fetched by the preparation thread.
     """
-    from .catalogue import set_request, set_selection
+    from .catalogue import accepted_digests, set_request, set_selection
 
     request = set_request(body)
+    accepted, actor = accepted_digests(body)
     with deployment_lock(service.store.root):
         service.ensure_available()
         state = service.state()
@@ -528,6 +538,7 @@ def request_set_preview(service: "DeploymentService", body: object) -> str:
                     "app_ids": [],
                     "fetch": selection["fetch"],
                     "set": {**request, "changes": selection["changes"]},
+                    **({"accept_digests": accepted, "actor_id": actor} if accepted else {}),
                 },
                 "generation": state["inventory"]["generation"],
                 "created_at": now(),

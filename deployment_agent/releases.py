@@ -349,11 +349,18 @@ def _apply_artifacts(
     *,
     bridged: bool = False,
 ) -> tuple[JSON, set[str]]:
-    """The core and the apps of the plan's packages; ``(core, changed component ids)``."""
+    """The core and the apps of the plan's packages; ``(core, changed component ids)``.
+
+    A package installed with a divergent digest the administrator accepted carries
+    ``digest_override`` in its inventory entry (#1139); a new package of the component drops it.
+    """
+    from .digest_overrides import lookup
+
     changed = set()
     for artifact in artifacts:
         package = verified(store, config, artifact)
         manifest = package.manifest
+        override = lookup(store, artifact)
         if manifest["kind"] == "core":
             core = _core_from_package(
                 manifest,
@@ -362,10 +369,14 @@ def _apply_artifacts(
                 allow_jumps=bool(config.get("allow_version_jumps", False)),
                 bridged=bridged,
             )
+            if override is not None:
+                core["digest_override"] = override
             changed.add("django-skeleton")
             continue
         app_id = manifest["app_id"]
         entries[app_id] = _app_from_package(manifest, entries.get(app_id), artifact)
+        if override is not None:
+            entries[app_id]["digest_override"] = override
         changed.add(app_id)
     return core, changed
 

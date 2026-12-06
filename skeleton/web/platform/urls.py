@@ -289,6 +289,7 @@ urlpatterns = [
     path("updates/agent/wait/", updates.agent_wait, name="updates-agent-wait"),
     path("updates/plan/", updates.plan, name="updates-plan"),
     path("updates/plan/add-dependency/", updates.add_dependency, name="updates-add-dependency"),
+    path("updates/accept-digest/", updates.accept_digest, name="updates-accept-digest"),
     path("updates/plan/<uuid:plan_id>/", updates.preview, name="updates-preview"),
     path("updates/operations/", updates.operations, name="updates-operations"),
     path("updates/cluster/restart/", updates.cluster_restart, name="updates-cluster-restart"),
