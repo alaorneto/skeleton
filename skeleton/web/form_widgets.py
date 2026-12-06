@@ -15,6 +15,8 @@ from typing import Any
 
 from django import forms
 from django.core.exceptions import ValidationError
+from django.utils.html import conditional_escape
+from django.utils.safestring import SafeString, mark_safe
 from django.utils.translation import gettext_lazy as _
 
 from skeleton.common import money
@@ -101,18 +103,69 @@ def _searchable(attrs: dict[str, Any] | None) -> dict[str, Any]:
     return {"data-combobox": "", **(attrs or {})}
 
 
-class SearchSelect(forms.Select):
-    """A ``select`` marked as a long list (#953).
+def _plain(value: Any) -> str:
+    """``stringformat:'s'``: a plain ``str``, so a ``SafeString`` value is escaped like any other."""
+    return "%s" % value  # noqa: UP031 - str() and format() would keep a SafeString unescaped.
+
+
+def _attrs(attrs: Mapping[str, Any]) -> str:
+    """``django/forms/widgets/attrs.html`` in Python: ``False`` left out, ``True`` bare, the rest ``="…"``."""
+    parts = []
+    for name, value in attrs.items():
+        if value is False:
+            continue
+        parts.append(" " + conditional_escape(name))
+        if value is not True:
+            parts.append('="' + conditional_escape(_plain(value)) + '"')
+    return "".join(parts)
+
+
+class _OptionsInPython:
+    """Draw a ``select`` and its options in Python (#1167), byte for byte what Django's templates draw.
+
+    Django renders one template per option: the 600 time zones took about 11 ms against 1.6 ms here,
+    measured on a development machine, and the gap grows with the load of the server.
+    Here every name, value, label and group is escaped as the templates do (``conditional_escape``;
+    a value goes through ``%s`` first, like ``stringformat:'s'``). A subclass with other templates
+    keeps Django's rendering.
+    """
+
+    template_name: str
+    option_template_name: str
+
+    def render(self, name: str, value: Any, attrs: dict[str, Any] | None = None, renderer: Any = None) -> SafeString:
+        if (
+            self.template_name != forms.Select.template_name
+            or self.option_template_name != forms.Select.option_template_name
+        ):
+            return super().render(name, value, attrs, renderer)  # type: ignore[misc]
+        widget = self.get_context(name, value, attrs)["widget"]  # type: ignore[attr-defined]
+        parts = ['<select name="', conditional_escape(widget["name"]), '"', _attrs(widget["attrs"]), ">"]
+        for group_name, group_choices, _index in widget["optgroups"]:
+            if group_name:
+                parts.append('\n  <optgroup label="' + conditional_escape(group_name) + '">')
+            for option in group_choices:
+                parts.append('\n  <option value="' + conditional_escape(_plain(option["value"])) + '"')
+                parts.append(_attrs(option["attrs"]) + ">" + conditional_escape(option["label"]) + "</option>\n")
+            if group_name:
+                parts.append("\n  </optgroup>")
+        parts.append("\n</select>")
+        return mark_safe("".join(parts))  # noqa: S308 - every part above is escaped
+
+
+class SearchSelect(_OptionsInPython, forms.Select):
+    """A ``select`` marked as a long list (#953), its options drawn in Python (#1167).
 
     Every ``select`` is searchable in the field itself (#996), so this widget only marks the list as
-    long: ``form_layout`` gives the field the room left on its row. Any ``forms.Select`` is enough.
+    long: ``form_layout`` gives the field the room left on its row. Use it for any list long enough
+    to cost: the HTML is the one ``forms.Select`` draws, without one template per option.
     """
 
     def __init__(self, attrs: dict[str, Any] | None = None, choices: Iterable[Any] = ()) -> None:
         super().__init__(_searchable(attrs), choices)
 
 
-class SearchSelectMultiple(forms.SelectMultiple):
+class SearchSelectMultiple(_OptionsInPython, forms.SelectMultiple):
     """The multiple choice of ``SearchSelect``."""
 
     def __init__(self, attrs: dict[str, Any] | None = None, choices: Iterable[Any] = ()) -> None:

@@ -1,0 +1,8 @@
+{% extends fragment_base %}
+{% load i18n %}{% comment %}A deferred region opened without JavaScript (#1162): the same HTML that site.js inserts, inside the shell of its page.{% endcomment %}
+{% block title %}{{ fragment_title }} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><h1>{{ fragment_title }}</h1></div></div>
+{% include fragment_template %}
+{% if fragment_back %}<div class="form-actions"><a class="btn btn-secondary" href="{{ fragment_back }}">{% translate "Voltar" %}</a></div>{% endif %}
+{% endblock %}

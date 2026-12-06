@@ -127,12 +127,12 @@ def test_checks_accept_a_coherent_suite_and_name_each_divergence(registry, subte
     registry._manifests.update(members)
     assert suite_checks() == []
     cases = {
-        "required member missing": ({"acme_b": None}, [("skeleton.E061", SUITE)]),
-        "member at another version": ({"acme_a": app("acme_a", "1.3.0")}, [("skeleton.E061", SUITE)]),
-        "member that does not declare the suite": ({"acme_c": app("acme_c", suite=None)}, [("skeleton.E061", SUITE)]),
+        "required member missing": ({"acme_b": None}, [("skeleton.E063", SUITE)]),
+        "member at another version": ({"acme_a": app("acme_a", "1.3.0")}, [("skeleton.E063", SUITE)]),
+        "member that does not declare the suite": ({"acme_c": app("acme_c", suite=None)}, [("skeleton.E063", SUITE)]),
         "standalone app of a suite not installed": (
             {"acme_d": app("acme_d", suite="com.example.later")},
-            [("skeleton.W061", "acme_d")],
+            [("skeleton.W063", "acme_d")],
         ),
     }
     for name, (changes, expected) in cases.items():

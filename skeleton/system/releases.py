@@ -234,7 +234,8 @@ def remove_update_publisher(*, user, publisher_id):
 
 
 NOTICE_CACHE_KEY = "skeleton:update-notice:agent"
-NOTICE_TTL = 300  # seconds: at most one agent call every 5 minutes per installation.
+NOTICE_INTERVAL = timedelta(minutes=5)  # The system.update_notice job (#1165).
+NOTICE_TTL = 900  # seconds: three runs of the job, so one missed run never drops the notice.
 NOTICE_FAILURE_TTL = 60
 
 
@@ -311,28 +312,49 @@ def _agent_sees_running(status):
 
 
 def update_notice():
-    """Summary of pending updates for the platform banner, or None (#501). Never raises."""
+    """Summary of pending updates for the platform banner, or None (#501). Never raises.
+
+    Only reads the cache (#1165): no page waits for the agent to draw its menu. The notice is
+    written outside the request by the ``system.update_notice`` job and by the update panels,
+    which read the agent anyway (:func:`remember_update_notice`).
+    """
     from django.core.cache import cache
 
     if not getattr(settings, "SKELETON_AGENT_SOCKET", None):
         return _informative_notice(cache)
-    key = _notice_key()
     try:
-        cached = cache.get(key)
+        cached = cache.get(_notice_key())
     except Exception:  # noqa: BLE001 - a cache outage means no notice, never a broken page
         return None
     if isinstance(cached, dict):
         return cached if cached.get("mode") else None
+    return None
+
+
+def remember_update_notice(status):
+    """Keep the notice of an update status already read from the agent (#1165); never raises."""
+    from django.core.cache import cache
+
     try:
-        status = agent_client().update_status(timeout=2)
         notice, ttl = _notice_from_status(status), NOTICE_TTL
         if not _agent_sees_running(status):
             notice, ttl = {"mode": None}, NOTICE_FAILURE_TTL  # The release is still settling.
-    except Exception:  # noqa: BLE001 - agent down, slow or answering out of shape: no notice
+    except Exception:  # noqa: BLE001 - an answer out of shape: no notice
         notice, ttl = {"mode": None}, NOTICE_FAILURE_TTL
     with contextlib.suppress(Exception):  # A cache outage only drops the hint.
-        cache.set(key, notice, ttl)
+        cache.set(_notice_key(), notice, ttl)
     return notice if notice.get("mode") else None
+
+
+def refresh_update_notice():
+    """Ask the agent and keep the notice (#1165): the ``system.update_notice`` job, never a page."""
+    if not getattr(settings, "SKELETON_AGENT_SOCKET", None):
+        return None
+    try:
+        status = agent_client().update_status()
+    except Exception:  # noqa: BLE001 - agent down, slow or answering out of shape: no notice
+        status = None
+    return remember_update_notice(status)
 
 
 def _informative_notice(cache):

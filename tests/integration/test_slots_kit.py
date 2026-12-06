@@ -16,6 +16,7 @@ from skeleton.tenancy.context import current_context
 from skeleton.testing.applications import activate_app, open_app
 from skeleton.testing.service_api import build_service_scenario
 from skeleton.testing.slots import (
+    DEFERRED_PANEL_STEPS,
     SLOT_CONTRACT_STEPS,
     SlotContractError,
     assert_slot_contract,
@@ -74,6 +75,10 @@ CORRECT = {
     f"{CRM}.overdue": SlotContribution(NOTICES, f"{CRM}.overdue", CRM, "Cobrança", context=overdue),
     f"{CRM}.summary": SlotContribution(
         PANELS, f"{CRM}.summary", CRM, "Resumo", context=summary, template=RECENT_TEMPLATE
+    ),
+    # A deferred panel (#1166): the page draws its region, its route runs the context.
+    f"{CRM}.later": SlotContribution(
+        PANELS, f"{CRM}.later", CRM, "Depois", context=summary, template=RECENT_TEMPLATE, deferred=True
     ),
     f"{CRM}.open": SlotContribution(
         ACTIONS, f"{CRM}.open", CRM, "Abrir no CRM", context=open_action, url_name=f"{CRM}:loyalty"
@@ -184,9 +189,10 @@ def contract(name, scenario, **changes):
 
 
 def test_correct_contributions_of_every_kind_pass(scenario, leaky_template, subtests):
-    for name in CORRECT:
+    for name, item in CORRECT.items():
         with subtests.test(name):
-            assert contract(name, scenario) == tuple(SLOT_CONTRACT_STEPS)
+            expected = (*SLOT_CONTRACT_STEPS, *(DEFERRED_PANEL_STEPS if item.deferred else ()))
+            assert contract(name, scenario) == expected
 
 
 def test_each_typical_defect_fails_at_its_step(scenario, leaky_template, subtests):
@@ -284,3 +290,76 @@ def test_an_external_slot_runs_in_the_portal(portal):
         denied_actor=portal.dual,
     )
     assert steps == tuple(SLOT_CONTRACT_STEPS)
+
+
+def nothing(*, request, actor, customer_id):
+    note(actor, customer_id)
+    return None
+
+
+def panel_route(organization, customer_id, name=f"{CRM}.later", slot=PANELS):
+    from django.urls import reverse
+
+    url = reverse("web:slot-panel", kwargs={"organization_id": organization.pk, "slot": slot, "name": name})
+    return f"{url}?customer_id={customer_id}"
+
+
+def test_a_deferred_panel_loads_after_the_page_through_a_guarded_route(scenario, subtests):
+    """#1166: the page never runs the context of a deferred panel; its route checks everything again."""
+    from django.test import Client
+    from django.urls import reverse
+
+    from skeleton.system.slots import uncontribute
+    from skeleton.testing.service_api import FIXTURE_PASSWORD
+    from tests.support import login, with_regions
+
+    for name in [key for key in CORRECT if key != f"{CRM}.later"] + list(DEFECTIVE):
+        uncontribute(name)  # Only the deferred panel on the customer screen.
+    customer = scenario.create(scenario.a, title="Cliente adiado", code="C-later").pk
+    page = reverse(f"{ORDERS}:customer", kwargs={"organization_id": scenario.a.pk, "customer_id": customer})
+    member = login(scenario.member, password=FIXTURE_PASSWORD, csrf=False)
+    fragment = {"X-Skeleton-Fragment": "1"}
+    with subtests.test("the page draws the frame and the region, never the panel's data"):
+        body = member.get(page).content.decode()
+        assert "Depois" in body and "data-deferred-frame" in body and "Cliente adiado" not in body
+        assert f'data-deferred-url="{panel_route(scenario.a, customer).replace("&", "&amp;")}"' in body
+    with subtests.test("the region brings the data"):
+        assert "Cliente adiado" in with_regions(member, page)
+        response = member.get(panel_route(scenario.a, customer), headers=fragment)
+        assert response.status_code == 200 and "no-store" in response["Cache-Control"]
+    route = panel_route(scenario.a, customer)
+    refused = {
+        "unknown contribution": panel_route(scenario.a, customer, name=f"{CRM}.absent"),
+        "a contribution that is not deferred": panel_route(scenario.a, customer, name=f"{CRM}.summary"),
+        "another slot": panel_route(scenario.a, customer, slot=HIGHLIGHTS),
+        "a parameter outside the subject": route + "&next=%2F",
+        "the subject twice": route + f"&customer_id={customer}",
+        "no subject": route.split("?")[0],
+        "a subject that is not a sysid": route.split("?")[0] + "?customer_id=x",
+    }
+    contribute(CORRECT[f"{CRM}.summary"])
+    for name, url in refused.items():
+        with subtests.test(name):
+            assert member.get(url, headers=fragment).status_code == 404
+    with subtests.test("default deny answers like an unknown name"):
+        denied = login(scenario.denied, password=FIXTURE_PASSWORD, csrf=False)
+        assert denied.get(route, headers=fragment).status_code == 404
+    with subtests.test("anonymous goes to the login"):
+        response = Client().get(route, headers=fragment)
+        assert response.status_code == 302 and "/accounts/login/" in response["Location"]
+    with subtests.test("a subject of A in organization B shows nothing of A"):
+        response = member.get(panel_route(scenario.b, customer), headers=fragment)
+        assert response.status_code in (200, 404) and "Cliente adiado" not in response.content.decode()
+    with subtests.test("the contributing app disabled"):
+        from skeleton.testing.slots import _app_disabled
+
+        with _app_disabled(scenario, CRM):
+            assert member.get(route, headers=fragment).status_code == 404
+    with subtests.test("nothing to show now: an empty answer, and the frame goes away in the page"):
+        from dataclasses import replace
+
+        from skeleton.system import slots
+
+        slots._contributions[f"{CRM}.later"] = replace(CORRECT[f"{CRM}.later"], context=nothing)
+        response = member.get(route, headers=fragment)
+        assert response.status_code == 200 and not response.content.decode().strip()

@@ -1,8 +1,8 @@
-"""E061/W061 (#1149): the installed suites and their members agree.
+"""E063/W063 (#1149): the installed suites and their members agree.
 
-``E061``: a suite of the inventory misses a member it requires (or a chosen optional one), a
+``E063``: a suite of the inventory misses a member it requires (or a chosen optional one), a
 member is at another version than the suite, or a member's manifest names another suite.
-``W061``: an app declares a suite in its manifest but that suite is not installed: a legacy
+``W063``: an app declares a suite in its manifest but that suite is not installed: a legacy
 standalone install (format 3 index or manual upload) that the next suite installation adopts.
 The messages name suites and apps only, never a path of the server.
 """
@@ -27,7 +27,7 @@ def suite_checks(app_configs=None, **kwargs):
                         f"A suíte {suite.suite_id} {suite.version} exige a app {app_id}, que não está instalada.",
                         hint="Reinstale a suíte pela área de atualizações; veja docs/updates.md.",
                         obj=suite.suite_id,
-                        id="skeleton.E061",
+                        id="skeleton.E063",
                     )
                 )
                 continue
@@ -38,7 +38,7 @@ def suite_checks(app_configs=None, **kwargs):
                         f"A app {app_id} está na suíte {suite.suite_id}, mas o manifesto dela não a declara.",
                         hint="Instale a versão da app publicada com a suíte; veja docs/updates.md.",
                         obj=suite.suite_id,
-                        id="skeleton.E061",
+                        id="skeleton.E063",
                     )
                 )
             if manifest.version != suite.version:
@@ -47,7 +47,7 @@ def suite_checks(app_configs=None, **kwargs):
                         f"A app {app_id} {manifest.version} diverge da suíte {suite.suite_id} {suite.version}.",
                         hint="Atualize a suíte inteira pela área de atualizações; os membros têm a versão da suíte.",
                         obj=suite.suite_id,
-                        id="skeleton.E061",
+                        id="skeleton.E063",
                     )
                 )
     for app_id, manifest in sorted(apps.items()):
@@ -58,7 +58,7 @@ def suite_checks(app_configs=None, **kwargs):
                     f"A app {app_id} pertence à suíte {declared}, que não está instalada: a app está avulsa.",
                     hint="Instale a suíte assinada pela área de atualizações para que ela adote a app.",
                     obj=manifest.app_label,
-                    id="skeleton.W061",
+                    id="skeleton.W063",
                 )
             )
     return problems

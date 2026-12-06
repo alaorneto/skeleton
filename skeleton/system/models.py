@@ -7,6 +7,7 @@ from skeleton.common.models import OrganizationRecord, SystemRecord
 
 
 class TableDefinition(SystemRecord):
+    invalidates_access_memo = True  # Decides access: a write stops the request's access memo (#1168).
     database_alias = models.CharField(max_length=64)
     schema_name = models.CharField(max_length=64)
     db_table = models.CharField(max_length=128)

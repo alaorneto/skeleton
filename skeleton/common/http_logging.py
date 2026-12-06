@@ -4,6 +4,7 @@ from contextvars import ContextVar
 from uuid import uuid4
 
 from .logging import security_event
+from .request_budget import budget_ms, over_budget
 from .request_timing import timed_request
 from .routes import route_label
 
@@ -69,4 +70,18 @@ class RequestCompletionMiddleware:
             db_queries=timing.db_queries,
             db_ms=round(stages["db"]),
         )
+        if over_budget(request, response, stages["total"]):
+            # A page over the budget (#1170): one line, with the same structured fields only.
+            security_event(
+                "http.slow_request",
+                status=response.status_code,
+                request_id=str(request.request_id),
+                source="http",
+                context_snapshot=getattr(request, "_skeleton_log_context", None),
+                route=route_label(request),
+                duration_ms=round(stages["total"]),
+                budget_ms=budget_ms(),
+                db_queries=timing.db_queries,
+                db_ms=round(stages["db"]),
+            )
         return response

@@ -3,7 +3,7 @@ from django.db.models import F
 from django.db.models.lookups import IsNull
 from django.utils import timezone
 
-from .context import current_context, is_tenant_model
+from .context import access_changed, current_context, is_tenant_model
 from .exceptions import MissingTenantContext, RecordSealed, UnsafeBulkMutation
 
 
@@ -42,6 +42,8 @@ class RecordQuerySet(models.QuerySet):
             raise UnsafeBulkMutation("Append-only records cannot be updated.")
         if not kwargs:
             return 0
+        if getattr(self.model, "invalidates_access_memo", False):
+            access_changed()
         with transaction.atomic(using=self.db):
             records = list(self.select_for_update())
             if not records:
@@ -104,6 +106,8 @@ class RecordQuerySet(models.QuerySet):
         objs = list(objs)
         if getattr(self.model, "append_only", False):
             raise UnsafeBulkMutation("Audit records are written only by database triggers.")
+        if getattr(self.model, "invalidates_access_memo", False):
+            access_changed()
         with transaction.atomic(using=self.db):
             for obj in objs:
                 if not obj._state.adding:

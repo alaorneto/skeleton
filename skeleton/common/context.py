@@ -29,10 +29,26 @@ class Context:
 
 
 _context: ContextVar[Context | None] = ContextVar("skeleton_context", default=None)
+# Per-request memo (#24): created by ``skeleton.tenancy.context.request_context``, gone when the
+# request ends. Never an authorization cache across requests: a revocation applies on the next one.
+_request_cache: ContextVar[dict[Any, Any] | None] = ContextVar("skeleton_request_cache", default=None)
+# Set by a write to a table that decides access (#1168): from then on, nothing of the access memo
+# is reused in this unit of work, even if a savepoint later rolls the write back.
+ACCESS_CHANGED = "skeleton.access.changed"
 
 
 def current_context() -> Context:
     return _context.get() or Context()
+
+
+def access_changed() -> None:
+    """A table that decides access was written: stop reusing access decisions until the request ends (#1168).
+
+    Called by the record writes of models with ``invalidates_access_memo``; a no-op outside a request.
+    """
+    cache = _request_cache.get()
+    if cache is not None:
+        cache[ACCESS_CHANGED] = True
 
 
 def in_context() -> bool:

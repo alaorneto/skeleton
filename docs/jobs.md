@@ -79,6 +79,16 @@ A função interna do núcleo é `skeleton.jobs.services.enqueue(code, *, organi
 
 O recibo (`JobReceipt`) contém `id`, `job_type`, `state`, `run_after` e `created`, mas nunca o payload.
 
+## Acompanhar um job na tela
+
+Uma operação que a pessoa dispara e que roda num job (exportar, gerar um relatório, importar) responde na hora e a tela acompanha o resultado com `{% operation_status %}` ([operações demoradas](ui-design.md#operações-demoradas), #1163):
+
+1. o `POST` grava o registro da própria app que representa o pedido (estado `pending`), enfileira o job na mesma transação com apenas o identificador desse registro e redireciona para a página do pedido;
+2. o job atualiza o estado do registro (`running`, `done`, `failed`) e a mensagem para a pessoa;
+3. a página desenha `{% operation_status "<app>:request-status" request_id=… %}`, e a rota de status lê **o registro da app**, com a mesma autorização da página, e responde com `operation_status_response(state, message, next_url)`.
+
+A rota de status nunca lê a fila (`sk_jobs.Job` é operacional e não sai do núcleo) nem devolve o payload: o estado visível é o do registro da app, como o `TransferJob` da [exportação e importação](data-transfer.md).
+
 ## Executar: `run_worker`
 
 O comando `run_worker` consome a fila em segundo plano:
@@ -135,11 +145,12 @@ O comando `python manage.py run_scheduler [--once] [--interval 30]` verifica per
 - Alterar a cadência de um agendamento passa a valer a partir da próxima janela calculada.
 - Jobs periódicos rodam como sistema, e o tipo precisa declarar `scope` coerente com `per_organization` (verificado por `skeleton.E021`).
 
-Além dos jobs de retenção de cada subsistema, o núcleo declara quatro jobs periódicos globais:
+Além dos jobs de retenção de cada subsistema, o núcleo declara cinco jobs periódicos globais:
 
 - **`appearance.orphans`** ([#596](https://github.com/alaorneto/skeleton/issues/596), [aparência](appearance.md#imagens)): global (`scope="global"`, `per_organization=False`, `owner_app="sk_appearance"`), a cada 6 horas, com três tentativas. Lista apenas `platform/branding/` no armazenamento privado e remove objetos que não correspondem às três chaves atuais da marca da instância (logo, logo escuro e ícone) e que excedem a carência de `files.orphans` (`SKELETON_FILES_ORPHAN_GRACE_SECONDS`). Nunca toca em `org/…`, assim como `files.orphans` nunca toca em `platform/branding/`.
 - **`system.update_check`**: global (`scope="global"`, `per_organization=False`), uma tentativa por janela a cada `SKELETON_UPDATE_CHECK_HOURS` horas. Só é agendado quando `SKELETON_UPDATE_REPOSITORY` está definido e não há agente de deployment ([aviso sem agente](deployment.md#sandbox-no-coolify-369)). Tem payload vazio, não lê nem grava tabelas e guarda o resultado no cache.
 - **`system.suite_composition`** ([#1142](https://github.com/alaorneto/skeleton/issues/1142), [pacotes com suítes](product-instances.md#4-pacotes-de-apps-e-com-cobrança-seus-preços)): global, sob demanda, com três tentativas. A sincronização do inventário o enfileira na própria transação quando uma suíte instalada ganha ou perde membros (payload: `suite_id` e os rótulos das apps que entram e saem; chave idempotente por suíte e geração). Não é transacional: materializa as organizações ativas com pacote vigente que cita a suíte e aplica cada uma no seu `system_context(reason="packages:suite-composition")`, numa transação própria; a falha de uma organização vai para o log (`packages.suite_composition_failed`).
+- **`system.update_notice`** ([#1165](https://github.com/alaorneto/skeleton/issues/1165), [aviso de atualização](updates.md#páginas-que-não-esperam-o-agente)): global, a cada 5 minutos, uma tentativa, não transacional. Só é agendado com `SKELETON_AGENT_SOCKET`. Lê `GET /updates/status` do agente e guarda no cache, por 15 minutos, o aviso de atualização do menu da plataforma; nenhuma página chama o agente para desenhar esse aviso. Tem payload vazio e não lê nem grava tabelas.
 - **`system.packages_due`** ([#1032](https://github.com/alaorneto/skeleton/issues/1032), [pacotes](product-instances.md#4-pacotes-de-apps-e-com-cobrança-seus-preços)): global e de hora em hora, sempre agendado, com três tentativas. Não é transacional: materializa as organizações com troca de pacote base ou saída de add-on vencida e aplica cada uma no seu `system_context(reason="packages:due")`, numa transação própria, sem consultar a política de pacotes de novo; a falha de uma organização vai para o log (`packages.due_failed`) e não interrompe as demais. Sem nada agendado, só lê.
 - **`accounts.clear_sessions`**: global e diário (03:30 UTC). Remove de `django_session` as sessões com `expire_date` no passado, em lotes de 1 000 chaves e no máximo 100 000 por execução (o restante fica para o dia seguinte), evitando que a tabela de sessões no banco cresça indefinidamente.
 

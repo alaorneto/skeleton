@@ -389,7 +389,10 @@ Disponível a partir da 0.15.0. `skeleton.testing.slots.assert_slot_contract(con
 4. com a app dona desativada em A, o encaixe fica vazio;
 5. a mesma pessoa na organização B vê a contribuição com um sujeito de B (controle) e não vê nada com um sujeito de A;
 6. com o `context` forçado a lançar, uma página de teste com `{% render_slot %}` responde 200, a contribuição some (um `panel` mostra a caixa neutra) e a falha é registrada como `slots.contribution_failed`;
-7. os links gerados levam só a organização e os `sysid` do sujeito, e nenhum link desenhado (inclusive no template de um `panel`) leva query string ou aponta para outra organização.
+7. os links gerados levam só a organização e os `sysid` do sujeito, e nenhum link desenhado (inclusive no template de um `panel`) leva query string ou aponta para outra organização;
+8. só num [painel adiado](extending.md#painéis-adiados) (desde 0.21.0, passo de `DEFERRED_PANEL_STEPS`, devolvido depois dos de `SLOT_CONTRACT_STEPS`): a rota do painel responde a `allowed_actor`, responde 404 a `denied_actor` e a um parâmetro fora do sujeito, e na organização B não mostra nada de um sujeito de A.
+
+Num painel adiado, os passos 1 a 5 olham o painel já carregado (`load_deferred=True`), e o passo 6 confere que a página desenha só a região, sem rodar o `context`, e que a rota do painel, com o `context` forçado a lançar, responde 200 com a caixa neutra e registra `slots.contribution_failed`.
 
 `scenario` traz as organizações `a` e `b` e `admin_a` (`build_service_scenario` ou, para encaixes `external`, `external_scenario` com acesso externo também em B), com as duas apps abertas e ativas em A e B. `subject_factory(organization)` cria o sujeito na organização e devolve seus `sysid` pelos nomes de `Slot.subject`. As apps são desligadas e religadas pelo administrador de A via `configure_application`, e as demais contribuições do encaixe ficam de lado durante a execução. Os passos 3 e 4 são omitidos para o dono `skeleton` (sempre efetivo). Uma `action` ou `tab` sem `context` nem `visible` aparece onde o portão permitir; no passo 5 o kit exige apenas que o link seja o da organização B, porque a rota de destino reautoriza. O kit é chamado fora de qualquer contexto aberto e devolve os passos executados.
 

@@ -80,4 +80,4 @@ RUN mkdir -p /files /releases /control /control-state && chown skeleton:skeleton
 COPY deployment_agent/__init__.py deployment_agent/control.py deployment_agent/launcher.py /opt/launcher/deployment_agent/
 USER skeleton
 EXPOSE 8000
-CMD ["gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--timeout", "120", "--no-control-socket"]
+CMD ["gunicorn", "-c", "python:skeleton.conf.gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--timeout", "120", "--no-control-socket"]

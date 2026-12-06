@@ -142,7 +142,7 @@ services:
     # Waits for the agent's first release, then runs it; the agent stops and restarts it through
     # the control files around each update. Unconfigured instance: setup mode, token in the log.
     stop_grace_period: 45s  # Above the launcher's --grace 30 (#1003).
-    command: ["python", "-m", "deployment_agent.launcher", "--service", "web", "--control", "/control/services", "--state", "/control-state", "--releases-root", "/releases", "--active", "/releases/current", "--maintenance-bind", "0.0.0.0:8000", "--grace", "30", "--", "{venv}/bin/gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--timeout", "120", "--no-control-socket"]
+    command: ["python", "-m", "deployment_agent.launcher", "--service", "web", "--control", "/control/services", "--state", "/control-state", "--releases-root", "/releases", "--active", "/releases/current", "--maintenance-bind", "0.0.0.0:8000", "--grace", "30", "--", "{venv}/bin/gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "${SKELETON_WEB_WORKERS:-3}", "--threads", "${SKELETON_WEB_THREADS:-4}", "--timeout", "120", "--no-control-socket"]
     environment:
       <<: *app-environment
       # The setup exits the process when it completes; the restart policy brings it back.

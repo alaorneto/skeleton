@@ -23,6 +23,12 @@ screen may call ``slot_items`` and ``render_slot`` without running ``context`` t
 screen that draws its own frame around each panel: the organization dashboard runs its widgets
 this way (``skeleton.web.widgets``, #1055), with its own neutral box and log event
 (``PanelOptions``).
+
+A deferred panel (``SlotContribution.deferred``, #1166) does not run with the page: its frame
+holds a deferred region whose route (``web:slot-panel``, ``slot_panel_url``) carries only the
+organization, the slot, the contribution and the subject's ``sysid`` values. That route checks
+everything again and runs ``context`` with ``panel_html``; ``load_deferred=True`` runs it in place
+(the contract kit of ``skeleton.testing.slots``).
 """
 
 from __future__ import annotations
@@ -38,7 +44,9 @@ from django.http import Http404
 from django.middleware.csrf import get_token
 from django.template.loader import render_to_string
 from django.urls import reverse
+from django.utils.http import urlencode
 from django.utils.safestring import SafeString
+from django.utils.translation import gettext
 
 from skeleton.common.exceptions import ServiceRefusal
 from skeleton.common.logging import log_internal_error
@@ -65,6 +73,7 @@ __all__ = [
     "panel_html",
     "render_slot_html",
     "resolve_slot",
+    "slot_panel_url",
 ]
 
 KIND_TEMPLATES = {kind: f"skeleton/web/slots/{kind}.html" for kind in ("highlight", "notice", "panel", "action", "tab")}
@@ -80,11 +89,13 @@ class PanelOptions:
     """How ``panel_html`` shows a panel that cannot be drawn and where it logs the failure.
 
     ``refusal_shows_box``: a refusal of the app's service API shows the neutral box (not logged)
-    instead of hiding the panel, as the dashboard always did for its widgets.
+    instead of hiding the panel, as the dashboard always did for its widgets. ``refusal_is_404``:
+    the route of a deferred panel (#1166) answers a refusal like an unknown name (``Http404``).
     """
 
     unavailable_template: str = UNAVAILABLE_TEMPLATE
     refusal_shows_box: bool = False
+    refusal_is_404: bool = False
     failed_event: str = FAILED_EVENT
     source: str = "web:slots"
 
@@ -104,28 +115,30 @@ class _Entry:
     item: SlotItem | None
 
 
-def resolve_slot(request: Any, slot_name: str, **subject: UUID) -> tuple[SlotItem, ...]:
+def resolve_slot(request: Any, slot_name: str, *, load_deferred: bool = False, **subject: UUID) -> tuple[SlotItem, ...]:
     """The contributions to ``slot_name`` that the person of ``request`` sees, with their data and links.
 
     ``subject`` is what the owner screen passes, exactly the names of ``Slot.subject``, every value
     a ``UUID`` (``ValueError`` otherwise: a programming error of the owner screen). Empty for a slot
     nobody declared. Requires the tenant (or portal) context of the request; ``request.user`` must
-    be its actor. A contribution that is refused or fails is simply not in the result.
+    be its actor. A contribution that is refused or fails is simply not in the result. A deferred
+    panel (#1166) comes with ``data=None`` and its ``deferred_url``, unless ``load_deferred``.
     """
-    return tuple(entry.item for entry in _entries(request, slot_name, subject) if entry.item is not None)
+    entries = _entries(request, slot_name, subject, load_deferred=load_deferred)
+    return tuple(entry.item for entry in entries if entry.item is not None)
 
 
-def render_slot_html(request: Any, slot_name: str, **subject: UUID) -> SafeString:
+def render_slot_html(request: Any, slot_name: str, *, load_deferred: bool = False, **subject: UUID) -> SafeString:
     """The HTML of the slot with the core's component of its kind; ``""`` when nothing is visible."""
     slot = get_slot(slot_name)
     if slot is None:
         return SafeString("")
-    entries = _entries(request, slot_name, subject)
+    entries = _entries(request, slot_name, subject, load_deferred=load_deferred)
     if not entries:
         return SafeString("")
     values: dict[str, Any] = {"slot": slot, "organization_id": current_context().organization_id}
     if slot.kind == "panel":
-        values["panels"] = [panel for entry in entries if (panel := _panel(slot, entry)) is not None]
+        values["panels"] = [panel for entry in entries if (panel := _panel(request, slot, entry)) is not None]
         if not values["panels"]:
             return SafeString("")
     elif slot.kind == "highlight":
@@ -177,6 +190,8 @@ def panel_html(
             context = {**dict(data), "organization_id": organization_id, "slot": slot, "contribution": contribution}
             html = render_to_string(contribution.template, {**context, **extra})
     except REFUSALS:
+        if options.refusal_is_404:
+            raise Http404 from None
         if not options.refusal_shows_box:
             return None
     except Exception as error:  # noqa: BLE001 - a contribution never takes the owner screen down
@@ -186,7 +201,26 @@ def panel_html(
     return SafeString(html)
 
 
-def _entries(request: Any, slot_name: str, subject: Mapping[str, UUID]) -> tuple[_Entry, ...]:
+def slot_panel_url(slot: Slot, contribution: SlotContribution, subject: Mapping[str, UUID]) -> str:
+    """The route that loads a deferred panel (#1166): the organization, names and ``sysid`` values only."""
+    from skeleton.system.dashboard_widgets import DASHBOARD_SLOT
+
+    values = subject_values(slot, subject)
+    organization_id = current_context().organization_id
+    if slot.name == DASHBOARD_SLOT.name:  # A widget loads through the dashboard's own route.
+        return reverse("web:dashboard-widget", kwargs={"organization_id": organization_id, "name": contribution.name})
+    kwargs = {"organization_id": organization_id, "slot": slot.name, "name": contribution.name}
+    query = urlencode([(name, str(values[name])) for name in slot.subject])
+    return f"{reverse('web:slot-panel', kwargs=kwargs)}?{query}"
+
+
+def _deferred(slot: Slot, contribution: SlotContribution) -> bool:
+    return contribution.deferred is True and slot.kind == "panel" and slot.audience == "member"
+
+
+def _entries(
+    request: Any, slot_name: str, subject: Mapping[str, UUID], *, load_deferred: bool = False
+) -> tuple[_Entry, ...]:
     slot = get_slot(slot_name)
     if slot is None:
         return ()
@@ -198,6 +232,7 @@ def _entries(request: Any, slot_name: str, subject: Mapping[str, UUID]) -> tuple
         context.external,
         getattr(request.user, "pk", None),
         tuple(sorted((name, str(value)) for name, value in values.items())),
+        load_deferred,
     )
     memo = getattr(request, _MEMO, None)
     if memo is None:
@@ -206,6 +241,11 @@ def _entries(request: Any, slot_name: str, subject: Mapping[str, UUID]) -> tuple
     if key not in memo:
         found = []
         for contribution in visible_contributions(slot_name, user=request.user, subject=values):
+            if _deferred(slot, contribution) and not load_deferred:
+                # Its context runs in the region's own request, after the page (#1166).
+                url = slot_panel_url(slot, contribution, values)
+                found.append(_Entry(contribution, SlotItem(contribution, None, (), deferred_url=url)))
+                continue
             entry = _run(request, slot, contribution, values)
             if entry is not None:
                 found.append(entry)
@@ -288,9 +328,17 @@ def _reverse(name: str, args: tuple[str, ...], subject: dict[str, UUID]) -> str:
     return reverse(name, kwargs=kwargs)
 
 
-def _panel(slot: Slot, entry: _Entry) -> dict[str, Any] | None:
+def _panel(request: Any, slot: Slot, entry: _Entry) -> dict[str, Any] | None:
     """The panel's frame: its title, a stable id and the app's HTML, the neutral box, or ``None`` when refused."""
+    from .fragments import deferred_region_html
+
     contribution = entry.contribution
+    frame_id = "slot-" + contribution.name.replace(".", "-").replace("_", "-")
+    if entry.item is not None and entry.item.deferred_url:
+        region = deferred_region_html(
+            entry.item.deferred_url, request=request, label=gettext("Carregando…"), title=contribution.label
+        )
+        return {"id": frame_id, "label": contribution.label, "html": region, "deferred": True}
     html = None
     if entry.item is not None:
         values = {
@@ -309,8 +357,4 @@ def _panel(slot: Slot, entry: _Entry) -> dict[str, Any] | None:
             html = None
     if html is None:
         html = render_to_string(UNAVAILABLE_TEMPLATE, {"contribution": contribution})
-    return {
-        "id": "slot-" + contribution.name.replace(".", "-").replace("_", "-"),
-        "label": contribution.label,
-        "html": SafeString(html),
-    }
+    return {"id": frame_id, "label": contribution.label, "html": SafeString(html)}

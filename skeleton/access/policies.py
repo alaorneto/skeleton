@@ -37,36 +37,95 @@ def refuse_external() -> None:
 
 
 def active_membership(user: User) -> Membership:
-    from skeleton.tenancy.models import Membership
+    return _subject(user).membership
 
+
+def _check_actor(user: User) -> None:
+    """What every decision checks again, on every call and before any memo: no query."""
     refuse_external()  # Before any membership lookup.
-    context = current_context()
-    if context.organization_id is None:
+    if current_context().organization_id is None:
         raise MissingTenantContext("Authorization requires a tenant context.")
     if not getattr(user, "is_authenticated", False) or not user.is_active or user.deleted_at is not None:
         raise PermissionDenied("Active membership required.")
-    membership = Membership.objects.filter(
-        user=user, is_active=True, organization__is_active=True, organization__deleted_at__isnull=True
-    ).first()
+
+
+def _load_membership(user: User) -> Membership:
+    from skeleton.tenancy.context import validated_membership
+    from skeleton.tenancy.models import Membership
+
+    membership = validated_membership(user.pk)  # Fetched by tenant_context at the start (#1168).
+    if membership is None:
+        membership = Membership.objects.filter(
+            user=user, is_active=True, organization__is_active=True, organization__deleted_at__isnull=True
+        ).first()
     if membership is None:
         raise PermissionDenied("Active membership required.")
     return membership
 
 
-class _Subject:
-    """The actor's membership, resolved once for ONE policy decision (#227).
+_SUBJECTS = "skeleton.access.subject"
+_DENIED = object()
 
-    Never store an instance beyond the call that created it (no ContextVar, request
-    attribute, module cache): authorization is recomputed on every decision.
+
+def _subject(user: User) -> _Subject:
+    """The actor's ``_Subject``, built once per request for the context and the person (#1168).
+
+    Access is decided at the start of the request and holds until it ends: the memo lives in
+    ``request_cache`` (gone with the request, or with the job's unit of work), keyed by the
+    database, the organization, the context's flags and the person, so nothing crosses
+    requests, organizations or contexts. A write to a table that decides access stops the reuse
+    for the rest of the request (``ACCESS_CHANGED``); the checks without a query run on every call.
+    """
+    from skeleton.common.context import ACCESS_CHANGED
+    from skeleton.tenancy.context import request_cache
+
+    _check_actor(user)
+    cache = request_cache()
+    if cache is None or cache.get(ACCESS_CHANGED):
+        return _Subject(user)
+    context = current_context()
+    key = (
+        _SUBJECTS,
+        context.using,
+        context.organization_id,
+        context.actor,
+        context.system,
+        context.platform_auditor,
+        context.credential_scopes,
+        user.pk,
+    )
+    subject = cache.get(key)
+    if subject is _DENIED:
+        raise PermissionDenied("Active membership required.")
+    if subject is None:
+        try:
+            subject = _Subject(user)
+        except PermissionDenied:
+            cache[key] = _DENIED
+            raise
+        cache[key] = subject
+    return cast("_Subject", subject)
+
+
+class _Subject:
+    """The actor's membership and what follows from it, resolved once per request (#227, #1168).
+
+    Built by ``_subject``, which keeps it only in the request's memo (``request_cache``) under
+    the context and the person; never in a module, a process cache or anything that outlives
+    the request. ``roles()`` and ``group_ids()`` stay subqueries; the role rows, the table
+    definitions and the table permissions are read once and reused for the rest of the request.
     """
 
-    __slots__ = ("user", "membership", "_admin", "_tables")
+    __slots__ = ("user", "membership", "_admin", "_tables", "_role_rows", "_permits", "_pairs")
 
     def __init__(self, user: User) -> None:
         self.user = user
-        self.membership = active_membership(user)  # The only Membership query of the decision.
+        self.membership = _load_membership(user)  # The only Membership query of the request.
         self._admin: bool | None = None
         self._tables: dict[str, TableDefinition | None] = {}
+        self._role_rows: tuple[tuple[UUID, str, bool], ...] | None = None
+        self._permits: dict[tuple[str, str], bool] = {}
+        self._pairs: frozenset[tuple[str, str]] | None = None
 
     def group_ids(self) -> QuerySet[Any, UUID]:
         from .models import GroupMember
@@ -86,10 +145,31 @@ class _Subject:
         )
         return Role.objects.filter(Q(sysid__in=direct) | Q(sysid__in=grouped))
 
+    def role_rows(self) -> tuple[tuple[UUID, str, bool], ...]:
+        """``(sysid, code, is_builtin)`` of every effective role, in one query per request."""
+        if self._role_rows is None:
+            self._role_rows = tuple(self.roles().order_by("sysid").values_list("sysid", "code", "is_builtin"))
+        return self._role_rows
+
+    def builtin_codes(self) -> frozenset[str]:
+        return frozenset(code for _sysid, code, builtin in self.role_rows() if builtin)
+
     def is_admin(self) -> bool:
         if self._admin is None:
-            self._admin = self.roles().filter(code="organization_admin", is_builtin=True).exists()
+            self._admin = "organization_admin" in self.builtin_codes()
         return self._admin
+
+    def table_pairs(self) -> frozenset[tuple[str, str]]:
+        """``(model_label, action)`` the roles hold on available tables, before token scopes."""
+        from .models import TablePermission
+
+        if self._pairs is None:
+            self._pairs = frozenset(
+                TablePermission.objects.filter(
+                    role__in=self.roles(), table__available=True, action__in=ACTIONS
+                ).values_list("table__model_label", "action")
+            )
+        return self._pairs
 
     def table(self, model: type[Model]) -> TableDefinition | None:
         label = model._meta.label_lower
@@ -103,7 +183,7 @@ def group_ids(user: User) -> QuerySet[Any, UUID]:
         from .models import GroupMember
 
         return GroupMember.objects.none().values_list("group_id", flat=True)
-    return _Subject(user).group_ids()
+    return _subject(user).group_ids()
 
 
 def effective_roles(user: User) -> QuerySet[Role]:
@@ -111,14 +191,24 @@ def effective_roles(user: User) -> QuerySet[Role]:
         from .models import Role
 
         return Role.objects.none()
-    return _Subject(user).roles()
+    return _subject(user).roles()
+
+
+def builtin_role_codes(user: User) -> frozenset[str]:
+    """Codes of the actor's builtin roles in the tenant, from the request's memo; empty without membership."""
+    if external():
+        return frozenset()
+    try:
+        return _subject(user).builtin_codes()
+    except PermissionDenied:
+        return frozenset()
 
 
 def is_organization_admin(user: User) -> bool:
     if external():
         return False
     try:
-        return _Subject(user).is_admin()
+        return _subject(user).is_admin()
     except PermissionDenied:
         return False
 
@@ -149,7 +239,7 @@ def has_table_permission(model: type[Model], *, user: User, action: str) -> bool
 
     if action not in ACTIONS or not _scope_allows(model, action):
         return False
-    return _permits(_Subject(user), model, action)
+    return _permits(_subject(user), model, action)
 
 
 def _scope_allows(model: type[Model], action: str) -> bool:
@@ -161,11 +251,14 @@ def _scope_allows(model: type[Model], action: str) -> bool:
 def _permits(subject: _Subject, model: type[Model], action: str) -> bool:
     from .models import TablePermission
 
-    table = subject.table(model)
-    return (
-        table is not None
-        and TablePermission.objects.filter(table=table, role__in=subject.roles(), action=action).exists()
-    )
+    key = (model._meta.label_lower, action)
+    if key not in subject._permits:
+        table = subject.table(model)
+        subject._permits[key] = (
+            table is not None
+            and TablePermission.objects.filter(table=table, role__in=subject.roles(), action=action).exists()
+        )
+    return subject._permits[key]
 
 
 def table_permissions(user: User) -> frozenset[tuple[str, str]]:
@@ -174,15 +267,10 @@ def table_permissions(user: User) -> frozenset[tuple[str, str]]:
     The batch form of ``has_table_permission`` for menus: the same roles, catalog
     availability and token scopes. Without an active membership the set is empty.
     """
-    from .models import TablePermission
-
     if external():
         return frozenset()
     try:
-        rows = TablePermission.objects.filter(
-            role__in=effective_roles(user), table__available=True, action__in=ACTIONS
-        ).values_list("table__model_label", "action")
-        pairs = frozenset(rows)
+        pairs = _subject(user).table_pairs()
     except PermissionDenied:
         return frozenset()
     scopes = credential_scopes()
@@ -192,7 +280,7 @@ def table_permissions(user: User) -> frozenset[tuple[str, str]]:
 
 
 def _grant_ids(model: type[Model], user: User, action: str) -> QuerySet[Any, UUID]:
-    return _grants(_Subject(user), model, action)
+    return _grants(_subject(user), model, action)
 
 
 def _grants(subject: _Subject, model: type[Model], action: str) -> QuerySet[Any, UUID]:
@@ -243,7 +331,7 @@ def authorized_queryset[RecordT: SecuredRecord](
         return _derived(route, user=user, action=action, include_deleted=include_deleted)
     if action not in ACTIONS or not _scope_allows(model, action):
         raise PermissionDenied("Table permission required.")
-    subject = _Subject(user)
+    subject = _subject(user)
     if not _permits(subject, model, action):
         raise PermissionDenied("Table permission required.")
     return _authorized(model, subject, action, include_deleted)
@@ -428,7 +516,7 @@ def authorized_audit_queryset(user: User) -> QuerySet[AuditEvent]:
 
     from .models import TablePermission
 
-    subject = _Subject(user)
+    subject = _subject(user)
     events = AuditEvent.objects.filter(organization_id=organization_id)
     if subject.is_admin():
         # Containers with admin_reads=False (and their derived tables) still require read access (#1083).

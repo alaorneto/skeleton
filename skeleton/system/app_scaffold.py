@@ -205,6 +205,7 @@ def render_files(scaffold, *, standalone=False, version="0.1.0", suite=None):
         "urls.py": "urls.py-tpl",
         "api_urls.py": "api_urls.py-tpl",
         f"templates/{scaffold.app_label}/home.html": "home.html-tpl",
+        f"templates/{scaffold.app_label}/summary.html": "summary.html-tpl",
         "docs/spec.md": "spec.md-tpl",
         "docs/adr.md": "adr.md-tpl",
         "docs/service-api.md": "service-api.md-tpl",

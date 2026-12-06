@@ -23,6 +23,7 @@ EXPECTED_FILES = {
     "urls.py",
     "api_urls.py",
     "templates/project_tasks/home.html",
+    "templates/project_tasks/summary.html",
     "docs/spec.md",
     "docs/adr.md",
     "docs/service-api.md",
@@ -98,7 +99,12 @@ def test_generates_complete_application(tmp_path):
     assert "assert_service_contract(TaskItemService)" in (root / "tests/test_service_api.py").read_text(
         encoding="utf-8"
     )
-    assert "'project_tasks.taskitem'" in (root / "templates/project_tasks/home.html").read_text(encoding="utf-8")
+    assert "'project_tasks.taskitem'" in (root / "templates/project_tasks/summary.html").read_text(encoding="utf-8")
+    # The page answers within the budget: the count loads in a deferred region (#1170).
+    assert '{% deferred_region "project_tasks:summary"' in (root / "templates/project_tasks/home.html").read_text(
+        encoding="utf-8"
+    )
+    assert "render_fragment(" in views_source and "SKELETON_REQUEST_BUDGET_MS" in views_source
     assert "$" not in "".join(path.read_text(encoding="utf-8") for path in root.rglob("*") if path.is_file())
 
     for step in (

@@ -89,6 +89,8 @@ def sanitize_cluster(raw):
         "nodes": clean_nodes,
         "problem": raw.get("problem") if _bounded_text(raw.get("problem"), 100) else None,
         "agent_target": _target(raw.get("agent_target")),
+        # When the agent's coordination loop built this answer (#1164); None before its first tick.
+        "checked_at": raw.get("checked_at") if _bounded_text(raw.get("checked_at"), 40) else None,
     }
 
 
@@ -293,6 +295,10 @@ class AgentClient:
 
     def check_updates(self):
         return self._request("POST", "/catalog/check", timeout=WEB_TIMEOUT)
+
+    def start_update_check(self):
+        """Start the consultation of the sources in the agent and return at once (#1163): ``{"check"}``."""
+        return self._request("POST", "/catalog/check", {"background": True}, timeout=STATUS_TIMEOUT)
 
     def update_agent(self, digest, *, actor_id):
         """Ask the agent to replace itself with the agent of an uploaded release package (#497)."""

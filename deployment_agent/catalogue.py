@@ -1,10 +1,13 @@
 """Signed release catalogues: suggestions, verified downloads and fetches (#317)."""
 
+import copy
 import hashlib
 import json
 import platform
 import re
+import threading
 from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urljoin, urlsplit
@@ -221,9 +224,7 @@ def _cached_body(service: "DeploymentService", source: JSON) -> JSON | None:
     return body
 
 
-def cached_entries(service: "DeploymentService", source: JSON) -> list[JSON] | None:
-    """Entries of a source's cached index, verified again; None when absent or no longer valid."""
-    body = _cached_body(service, source)
+def _entries_of(service: "DeploymentService", body: JSON | None) -> list[JSON] | None:
     entries = body["entries"] if body is not None else None
     if not isinstance(entries, list):
         return None
@@ -250,13 +251,21 @@ def suite_view(suite: JSON) -> JSON:
     }
 
 
-def cached_suites(service: "DeploymentService", source: JSON) -> list[JSON]:
-    """Suites of a source's cached index (#1088, #1148), verified again; [] for v1 and v2 indexes."""
-    body = _cached_body(service, source)
+def _suites_of(service: "DeploymentService", body: JSON | None) -> list[JSON]:
     suites = body.get("suites", []) if body is not None else []
     if not isinstance(suites, list):
         return []
     return [suite_view(suite) for suite in suites if entry_allowed(service.config, {**suite, "kind": "suite"})]
+
+
+def cached_entries(service: "DeploymentService", source: JSON) -> list[JSON] | None:
+    """Entries of a source's cached index, verified again; None when absent or no longer valid."""
+    return _entries_of(service, _cached_body(service, source))
+
+
+def cached_suites(service: "DeploymentService", source: JSON) -> list[JSON]:
+    """Suites of a source's cached index (#1088, #1148), verified again; [] for v1 and v2 indexes."""
+    return _suites_of(service, _cached_body(service, source))
 
 
 def _compatible(release: JSON, core: str, python_version: str, django_version: str) -> bool:
@@ -301,9 +310,14 @@ class Evaluation:
         self.candidates: dict[str, dict[str, JSON]] = {}
         app_entries: list[JSON] = []
         self.suite_entries: list[JSON] = []
+        self.expires_at: str | None = None  # The first expiry among the verified indexes (#1164).
         for source in service.catalogue_sources():
-            self.suite_entries.extend({**suite, "source_id": source["id"]} for suite in cached_suites(service, source))
-            for release in cached_entries(service, source) or []:
+            body = _cached_body(service, source)  # Verified once per evaluation (#1164).
+            if body is not None and isinstance(body.get("expires_at"), str):
+                expiry = body["expires_at"]
+                self.expires_at = expiry if self.expires_at is None else min(self.expires_at, expiry, key=_instant)
+            self.suite_entries.extend({**suite, "source_id": source["id"]} for suite in _suites_of(service, body))
+            for release in _entries_of(service, body) or []:
                 if release.get("kind") == "app":
                     app_entries.append({**release, "source_id": source["id"]})
                 compatible = _compatible(release, core, python_version, self.django)
@@ -390,15 +404,62 @@ class Evaluation:
         }
 
 
+def _instant(value: str) -> datetime:
+    try:
+        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return datetime.min.replace(tzinfo=UTC)  # Unreadable: the cache expires at once.
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
+EVALUATION_CACHE = "_catalogue_evaluation"
+
+
+def _evaluation_key(service: "DeploymentService", inventory: JSON) -> str:
+    """What an evaluation depends on (#1164): the installed state, each source and its verified copy,
+    the trusted publishers and the agent configuration. Any change gives another key."""
+    sources = []
+    for source in service.catalogue_sources():
+        try:
+            info = source_cache(service, source).stat()
+            stamp: list[int] | None = [info.st_mtime_ns, info.st_size, info.st_ino]
+        except OSError:
+            stamp = None
+        sources.append([source, stamp])
+    material = {
+        "inventory": inventory,
+        "sources": sources,
+        "trust": service_trust(service),
+        # The agent runs with a Config (its values); tests may give the plain mapping.
+        "config": getattr(service.config, "values", service.config),
+    }
+    return hashlib.sha256(json.dumps(material, sort_keys=True, default=str).encode()).hexdigest()
+
+
 def evaluate(service: "DeploymentService") -> JSON:
-    """Releases and update paths from the verified caches, against what is installed; never online."""
+    """Releases and update paths from the verified caches, against what is installed; never online.
+
+    Kept in memory by the key of its inputs (#1164): two calls with nothing changed evaluate once,
+    and any change of the installed state, a source, its verified copy, the publishers or the
+    configuration evaluates again. Never past the first expiry of an index it used.
+    """
     try:
         inventory = service.state()["inventory"]
     except AgentError as error:
         if error.code == "deployment_not_initialized":
             return {"releases": [], "paths": [], "suites": [], "apps_update_all": {"apps": [], "problems": []}}
         raise
-    return Evaluation(service, inventory).result()
+    key = _evaluation_key(service, inventory)
+    holder = service.__dict__.setdefault(EVALUATION_CACHE, {"lock": threading.Lock(), "entry": None})
+    with holder["lock"]:
+        entry = holder["entry"]
+        if entry is not None and entry[0] == key and (entry[1] is None or datetime.now(UTC) < entry[1]):
+            return copy.deepcopy(entry[2])
+        evaluation = Evaluation(service, inventory)
+        result = evaluation.result()
+        until = _instant(evaluation.expires_at) if evaluation.expires_at else None
+        holder["entry"] = (key, until, result)
+        return copy.deepcopy(result)
 
 
 def core_jump_skipped(service: "DeploymentService", inventory: JSON, target_version: str) -> list[str] | None:
@@ -1072,6 +1133,60 @@ def check_updates(service: "DeploymentService") -> JSON:
     return {**refresh_sources(service), **evaluate(service), "agents": _agents(service)}
 
 
+CHECK_TRACKER = "_catalogue_check"
+
+
+def _check_tracker(service: "DeploymentService") -> JSON:
+    # dict.setdefault is atomic: two requests never get two trackers.
+    return service.__dict__.setdefault(
+        CHECK_TRACKER,
+        {"lock": threading.Lock(), "running": False, "started_at": None, "finished_at": None, "error_code": None},
+    )
+
+
+def check_state(service: "DeploymentService") -> JSON:
+    """The consultation the operator asked for (#1163): ``{state, started_at, finished_at, error_code}``."""
+    tracker = _check_tracker(service)
+    with tracker["lock"]:
+        return {
+            "state": "running" if tracker["running"] else "idle",
+            "started_at": tracker["started_at"],
+            "finished_at": tracker["finished_at"],
+            "error_code": tracker["error_code"],
+        }
+
+
+def start_check(service: "DeploymentService") -> JSON:
+    """Consult every source in the background (#1163) and answer at once: ``{"check": check_state}``.
+
+    A consultation already running is followed, never doubled. The result lands where a
+    synchronous check puts it (``catalogue-status.json`` and the verified copies), read by
+    ``update_status``.
+    """
+    tracker = _check_tracker(service)
+    with tracker["lock"]:
+        if not tracker["running"]:
+            tracker.update(running=True, started_at=now(), finished_at=None, error_code=None)
+            threading.Thread(
+                target=_run_check, args=(service, tracker), daemon=True, name="deployment-catalogue-check"
+            ).start()
+    return {"check": check_state(service)}
+
+
+def _run_check(service: "DeploymentService", tracker: JSON) -> None:
+    code = None
+    try:
+        refresh_sources(service)
+    except AgentError as error:
+        code = error.code
+    except Exception as error:  # noqa: BLE001 - the thread reports the failure in the status
+        log_internal_error(error)
+        code = "catalogue_check_failed"
+    finally:
+        with tracker["lock"]:
+            tracker.update(running=False, finished_at=now(), error_code=code)
+
+
 def update_status(service: "DeploymentService") -> JSON:
     """The last refresh and a fresh evaluation of the cached indexes (#493); never online."""
     path = service.store.root / "catalogue-status.json"
@@ -1079,6 +1194,7 @@ def update_status(service: "DeploymentService") -> JSON:
     return {
         "checked_at": status.get("checked_at"),
         "sources": status.get("sources", []),
+        "check": check_state(service),
         **evaluate(service),
         "agents": _agents(service),
     }

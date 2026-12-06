@@ -21,6 +21,13 @@ def _open(user: Any, organization_ids: list[Any]) -> Any:
     return own_rows(FlowTask, user).filter(status="open", organization_id__in=organization_ids)
 
 
+def open_task_queryset(user: Any, *, organization_ids: list[Any]) -> Any:
+    """The person's open tasks in ``organization_ids``, to count with others (#1168); ``None``: nothing."""
+    if not getattr(user, "is_authenticated", False) or not organization_ids:
+        return None
+    return _open(user, list(organization_ids))
+
+
 def open_task_count(user: Any, *, organization_ids: list[Any] | None = None) -> int:
     if not getattr(user, "is_authenticated", False):
         return 0

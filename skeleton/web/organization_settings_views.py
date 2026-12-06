@@ -7,7 +7,6 @@ middleware answers 404 to anyone else), with private caching and ``nosniff``.
 from __future__ import annotations
 
 import re
-from zoneinfo import available_timezones
 
 from django import forms
 from django.conf import settings
@@ -218,7 +217,9 @@ class HolidaysWidget(forms.Widget):
 
 
 def _timezone_choices() -> list[tuple[str, str]]:
-    return [("", gettext("Padrão da instância"))] + [(zone, zone) for zone in sorted(available_timezones())]
+    from skeleton.common.timezones import time_zone_choices
+
+    return [("", gettext("Padrão da instância")), *time_zone_choices()]
 
 
 class OrganizationSettingsForm(forms.Form):

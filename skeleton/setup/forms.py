@@ -130,15 +130,14 @@ class InstanceForm(SetupSections, forms.Form):
     )
 
     def __init__(self, *args, strict: bool | None = None, **kwargs):
-        import zoneinfo
-
+        from skeleton.common.timezones import time_zones
         from skeleton.instance.schema import CATALOG
 
         super().__init__(*args, **kwargs)
         self.strict = production_target() if strict is None else strict
         if "public_url" not in CATALOG:  # The key arrives with the notifications epic (#54).
             del self.fields["public_url"]
-        zones = sorted(zoneinfo.available_timezones())
+        zones = time_zones()
         if zones:  # Without the tz database the catalog validation still refuses an unknown zone.
             field = self.fields["default_timezone"]
             self.fields["default_timezone"] = forms.ChoiceField(

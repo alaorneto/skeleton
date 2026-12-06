@@ -65,7 +65,8 @@ class DeploymentService:
         self.backend = backend_for(config, self.store)
         self.worker: threading.Thread | None = None
         self._drift: tuple[str, float, str, str | None] | None = None
-        self._drift_lock = Lock()
+        self._drift_lock, self._drift_hashing = Lock(), Lock()
+        self.drift_wake: threading.Event | None = None  # Set by the drift loop (#1164).
         # Cluster of agents (#678): None on a single node, which works exactly as before.
         self.coordinator = coordination.coordinator_for(
             config, agent_version=selfupdate.agent_version() or "", agent_protocol=recipe.AGENT_PROTOCOL
@@ -84,7 +85,7 @@ class DeploymentService:
         coordinator = getattr(self, "coordinator", None)
         if coordinator is None:
             return {"mode": "single"}
-        return coordinator.status()
+        return coordinator.snapshot()  # Built by the coordination loop (#1164): no query here.
 
     def publish_cluster_release(self) -> None:
         """The primary records the release the cluster runs, for the nodes that join (#681)."""
@@ -183,29 +184,81 @@ class DeploymentService:
             {"release": str(release), "inventory": inventory, "owned_files": owned_files},
         )
         self._drift = None
+        self.wake_drift_check()  # The loop hashes the new release now, not the next inventory (#1164).
+
+    def _drift_init(self) -> None:
+        if not hasattr(self, "_drift_hashing"):  # Services built without __init__ (tests).
+            self._drift, self._drift_lock, self._drift_hashing = getattr(self, "_drift", None), Lock(), Lock()
 
     def drift_status(self, state: ActiveState, *, max_age: float) -> tuple[str | None, str]:
-        """``(error code or None, checked_at)`` for inventory(); informative only (#281).
+        """``(error code or None, checked_at)``, hashing the release when the last result is older than ``max_age``.
 
-        A recent result for the same release is reused, so opening the updates page does not hash
-        the whole release each time. preview, execute, finish, recover and reconcile_interrupted
-        keep calling check_drift themselves, never this cache.
+        Only the drift loop and an inventory with ``drift_check_interval`` 0 call it (#281, #1164).
+        One hash at a time; readers of the last result never wait for it. preview, execute,
+        finish, recover and reconcile_interrupted keep calling check_drift themselves.
         """
         if str(self.backend.active()) != state["release"]:
             return "active_pointer_conflict", now()
-        if not hasattr(self, "_drift_lock"):  # Services built without __init__ (tests).
-            self._drift, self._drift_lock = None, Lock()
-        with self._drift_lock:
+        self._drift_init()
+
+        def recent() -> tuple[str | None, str] | None:
             cached = self._drift
             if max_age and cached and cached[0] == state["release"] and time.monotonic() - cached[1] < max_age:
                 return cached[3], cached[2]
+            return None
+
+        if (hit := recent()) is not None:
+            return hit
+        with self._drift_hashing:
+            if (hit := recent()) is not None:  # Hashed by another thread while this one waited.
+                return hit
             try:
                 check_drift(state["release"], state["owned_files"])
                 error = None
             except AgentError as exc:
                 error = exc.code
-            self._drift = (state["release"], time.monotonic(), now(), error)
-            return error, self._drift[2]
+            result = (state["release"], time.monotonic(), now(), error)
+            with self._drift_lock:
+                self._drift = result
+            return error, result[2]
+
+    def drift_snapshot(self, state: ActiveState) -> tuple[str | None, str | None]:
+        """The last drift result of the active release for inventory(), never hashing it (#1164).
+
+        The drift loop renews it before ``drift_check_interval`` runs out; a missing or old result
+        wakes the loop and is answered as it is (``checked_at`` None when there is none yet). With
+        the interval at 0 the operator turned the snapshot off: the request hashes, as before.
+        """
+        if str(self.backend.active()) != state["release"]:
+            return "active_pointer_conflict", now()
+        interval = self.config.get("drift_check_interval", 300)
+        if not interval:
+            return self.drift_status(state, max_age=0)
+        self._drift_init()
+        with self._drift_lock:
+            cached = self._drift
+        if cached and cached[0] == state["release"]:
+            if time.monotonic() - cached[1] >= interval:
+                self.wake_drift_check()
+            return cached[3], cached[2]
+        self.wake_drift_check()
+        return None, None
+
+    def wake_drift_check(self) -> None:
+        wake = getattr(self, "drift_wake", None)
+        if wake is not None:
+            wake.set()
+
+    def refresh_drift(self) -> None:
+        """One pass of the drift loop (#1164): hash the active release when its result is about to expire."""
+        interval = self.config.get("drift_check_interval", 300)
+        if not interval:
+            return
+        try:
+            state = self.state()
+        except AgentError:
+            return  # deployment_not_initialized: nothing to check yet.
+        self.drift_status(state, max_age=interval * 0.8)
 
     def inventory(self) -> JSON:
         state = self.state()
@@ -213,7 +266,7 @@ class DeploymentService:
         rows = self.store.operations(limit=50)
         result["operations"] = [self.public_operation(row, include_plan=False) for row in rows]
         result["maintenance"] = Path(self.config["maintenance_marker"]).exists()
-        error, checked_at = self.drift_status(state, max_age=self.config.get("drift_check_interval", 300))
+        error, checked_at = self.drift_snapshot(state)
         if error:
             result["error"] = error
         result["drift_checked_at"] = checked_at
@@ -605,6 +658,9 @@ class DeploymentService:
 
     def check_updates(self) -> JSON:
         return catalogue.check_updates(self)
+
+    def start_catalogue_check(self) -> JSON:
+        return catalogue.start_check(self)
 
     def update_status(self) -> JSON:
         return catalogue.update_status(self)

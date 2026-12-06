@@ -13,7 +13,7 @@ from skeleton.system import dashboard_widgets, slots
 from skeleton.system.dashboard_widgets import DASHBOARD_SLOT, DashboardWidget, register_dashboard_widget
 from skeleton.testing.applications import activate_app, open_app
 from skeleton.testing.service_api import FIXTURE_PASSWORD, acting_as, build_service_scenario
-from tests.support import login
+from tests.support import login, with_regions
 
 pytestmark = [pytest.mark.usefixtures("skeleton_db"), pytest.mark.needs_example_app]
 OTHER = "dash_other"
@@ -63,10 +63,11 @@ def scenario(monkeypatch):
 
 
 def page(scenario):
+    """The dashboard once its deferred widgets loaded (#1166), as the person sees it."""
     client = login(scenario.member, password=FIXTURE_PASSWORD, csrf=False)
-    response = client.get(reverse("web:dashboard", kwargs={"organization_id": scenario.a.pk}))
-    assert response.status_code == 200
-    return response.content.decode()
+    url = reverse("web:dashboard", kwargs={"organization_id": scenario.a.pk})
+    assert client.get(url).status_code == 200
+    return with_regions(client, url)
 
 
 def test_widgets_of_two_apps_follow_their_own_app(scenario, subtests):

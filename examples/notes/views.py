@@ -10,6 +10,7 @@ from skeleton.api.openapi import INTEGER, UUID, Operation, nullable, obj, string
 from skeleton.api.views import TenantAPI, request_fields
 from skeleton.service_api import Conflict
 from skeleton.service_api.applications import ApplicationService
+from skeleton.web.fragments import render_fragment
 from skeleton.web.views import tenant_page
 
 from .service_api import NoteService
@@ -19,13 +20,25 @@ from .slots import slots_available
 @tenant_page()
 def home(request, organization_id):
     service = NoteService()
-    count = service.note_count(actor=request.user)
     configuration = ApplicationService().my_configuration(actor=request.user, app_label="example_notes")
     notes = service.list_notes(actor=request.user, page_size=10).items
     return render(
         request,
         "example_notes/home.html",
-        {"heading": configuration.get("heading"), "count": count, "organization_id": organization_id, "notes": notes},
+        {"heading": configuration.get("heading"), "organization_id": organization_id, "notes": notes},
+    )
+
+
+@tenant_page()
+def summary(request, organization_id):
+    """The count card of the home page, as a deferred region (#1162): the page does not wait for it."""
+    count = NoteService().note_count(actor=request.user)
+    return render_fragment(
+        request,
+        "example_notes/summary.html",
+        {"count": count, "organization_id": organization_id},
+        title=gettext("Resumo das anotações"),
+        back_url=reverse("example_notes:home", kwargs={"organization_id": organization_id}),
     )
 
 

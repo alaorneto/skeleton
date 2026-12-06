@@ -93,7 +93,7 @@ $AGENT --config "$CONFIG" operation "$OPERATION_UUID"
 ## Atualizar pelo GitHub
 
 1. Na aba "Fontes", cadastre o repositório (`dono/nome`) e escolha um dos publicadores aprovados ([publicadores confiáveis](#publicadores-confiáveis)). Quando ainda não há fonte GitHub cadastrada, o formulário sugere o repositório oficial (`alaorneto/skeleton`).
-2. Clique em "Verificar agora" para consultar as fontes. "Atualizações da plataforma" exibe a última verificação, a versão instalada do núcleo, a mais nova e os passos intermediários. "Atualizações de aplicativos" mostra as informações equivalentes para cada app, além das apps publicadas ainda não instaladas.
+2. Clique em "Verificar agora" para consultar as fontes. O clique só dispara a consulta e a tela volta na hora, acompanhando-a até o resultado ([acompanhar sem recarregar](#acompanhar-sem-recarregar)). "Atualizações da plataforma" exibe a última verificação, a versão instalada do núcleo, a mais nova e os passos intermediários. "Atualizações de aplicativos" mostra as informações equivalentes para cada app, além das apps publicadas ainda não instaladas.
 3. No núcleo, o seletor "Atualizar até a versão" permite escolher qualquer versão alcançável na linhagem contínua que possua apps compatíveis — listando a versão mais recente compatível de cada linha (lida dos índices verificados, sem acesso à rede) e marcando a mais nova por padrão. A atualização vai diretamente até o alvo escolhido em um passo (pulando linhas intermediárias sobre a linhagem verificada, mesmo que intermediárias também tenham ou não apps compatíveis), salvo quando a faixa `from_versions` de alguma app instalada exigir passar antes por um núcleo intermediário. Sem seleção explícita, o alvo é a mais recente alcançável com apps compatíveis. Apps avançam sempre até a versão mais nova.
 4. No primeiro passo, clique em "Atualizar tudo para X" (o núcleo e a versão mais nova compatível de cada app, num plano só) ou em "Atualizar só o necessário" (o núcleo e só as apps sem as quais ele não funciona); quando nenhuma app muda, o botão é "Preparar atualização para X". A tela envia apenas a escolha: o agente recalcula o conjunto a partir dos índices verificados, baixa os pacotes enquanto prepara o plano (a prévia mostra "Baixando os pacotes (2 de 4)") e abre o plano. Confirme como no fluxo por arquivo — cada passo requer prévia e aprovação próprias, com autenticação recente e `updates.operate`; nada é aplicado automaticamente.
 5. Ao término de cada passo, a tela oferece o próximo rumo ao alvo escolhido. Ao atingir o alvo, nenhum novo passo do núcleo é sugerido e a seleção é limpa.
@@ -168,6 +168,35 @@ O campo é só de escrita: o token passa pela página uma vez, nunca é preenchi
 
 **Cluster.** O token não trafega em texto claro pelo barramento: quando o pedido chega a um seguidor, ele cifra o token com a chave pública do primário (publicada no barramento) antes de repassá-lo, e só o primário o abre. Os pacotes de uma fonte privada cadastrada na plataforma chegam aos outros nós pelo barramento, baixados pelo primário com o token da fonte; cada nó confere o SHA-256 e a assinatura antes de usar, e nenhum seguidor precisa do token ([detalhes](deployment.md#upload-plano-aprovado-e-execução)).
 
+### Acompanhar sem recarregar
+
+Nenhuma tela de atualizações espera o agente terminar uma operação demorada ([operações demoradas](ui-design.md#operações-demoradas), #1163): o pedido volta na hora e uma caixa "em andamento" acompanha o estado sem recarregar a página.
+
+| Operação | Rota de status | Ao terminar |
+|---|---|---|
+| "Verificar agora" | `/platform/updates/check/<área>/status/` | Volta à área com o resultado de cada fonte; uma falha da consulta aparece como aviso |
+| Prévia de um plano | `/platform/updates/plan/<id>/status/` | Abre a prévia pronta ou o motivo da falha com "Adicionar ao plano" quando há sugestão |
+| Espera do agente | `/platform/updates/agent/wait/status/` | Abre a espera, que segue para o plano do núcleo ou mostra as orientações de recuperação |
+
+As rotas de status só leem, exigem `updates.operate` (a da prévia e a da espera também a autenticação recente) e respondem `{state, message, next_url}` com o texto já traduzido. O agente consulta as fontes em segundo plano (`POST /catalog/check` com `{"background": true}`) e informa o andamento em `check` de `GET /updates/status`; um agente anterior a 0.21.0 recusa o campo e a tela consulta enquanto espera, como antes. Sem JavaScript, as telas de prévia e de espera continuam se recarregando sozinhas.
+
+### Páginas que não esperam o agente
+
+As páginas de atualizações e de nós (`/platform/updates/`, `/platform/updates/apps/` e `/platform/nodes/`) respondem só com o que está no banco: o que aguarda aprovação, o núcleo em execução e os componentes confirmados (#1165). O que vem do agente chega logo depois, em painéis carregados pela própria página ([regiões adiadas](ui-design.md#regiões-adiadas)), cada um com o texto "Consultando o agente de deployment…" enquanto espera:
+
+| Painel | Rota | O que mostra |
+|---|---|---|
+| Núcleo e agente | `/platform/updates/panel/platform/` (ou `…/<versão>/` com um alvo escolhido) | Cartões do núcleo e do agente, a consulta às fontes e os detalhes técnicos do agente |
+| Nós do cluster | `/platform/updates/panel/cluster/` | A linha dos nós, atualizada a cada 15 segundos; vazia em um nó só |
+| Aplicativos | `/platform/updates/panel/apps/` | Atualizações, instalações, suítes e apps instaladas |
+| Nós | `/platform/nodes/panel/` | A tabela de nós, atualizada a cada 15 segundos, com a hora do estado lido |
+
+Cada painel exige a mesma capacidade da sua página, só lê e responde `Cache-Control: private, no-store`. Com o agente fora do ar, só o painel diz que ele não respondeu, com o botão "Tentar novamente"; o restante da página continua utilizável. Sem JavaScript, o link do painel abre a mesma informação numa página inteira.
+
+As telas de fontes e de publicadores continuam lendo o agente na própria requisição: os formulários delas dependem da listagem, que o agente responde sem consultar a rede.
+
+**Aviso do menu.** A faixa "Há atualizações disponíveis" e o ponto de atenção no menu vêm só do cache. O job `system.update_notice` ([jobs periódicos](jobs.md#jobs-periódicos)) lê o agente a cada 5 minutos e guarda o aviso por 15 minutos; os painéis acima e a rota de status de "Verificar agora" também o renovam, porque já leram o agente. Logo depois de subir, até a primeira execução do job, nenhuma faixa aparece. O cache precisa ser compartilhado entre o worker e o web (o Redis de produção).
+
 ## Atualizar o agente
 
 O agente informa sua versão e o protocolo de implantação que executa no cartão "Agente de deployment" em "Atualizações da plataforma".
@@ -182,7 +211,7 @@ Quando `agent_root` está configurado, o agente se auto-atualiza a partir do pac
 
 **O passo do núcleo começa pelo agente.** Em "Atualizações da plataforma", o cartão do núcleo avisa quando o próximo passo requer um agente de linha mais nova ("Este passo começa atualizando o agente de deployment (A → B)"). Com a auto-atualização ativa:
 
-1. clicar em "Preparar atualização para X" baixa o pacote, solicita a atualização do agente (o clique registra o consentimento e apenas o digest segue para o agente) e abre uma tela de espera recarregada a cada 5 segundos;
+1. clicar em "Preparar atualização para X" baixa o pacote, solicita a atualização do agente (o clique registra o consentimento e apenas o digest segue para o agente) e abre uma tela de espera que acompanha o agente sem recarregar ([acompanhar sem recarregar](#acompanhar-sem-recarregar));
 2. apenas o agente reinicia — o site permanece no ar normalmente;
 3. assim que o novo agente entra em operação (em todos os nós vivos, no caso de cluster), a página refaz a busca do passo pelo agente atualizado, que reaproveita e revalida o pacote já salvo, apresentando o plano do núcleo pronto para "Conferir o impacto" (preservando eventual escolha feita em "Atualizar até a versão").
 
@@ -249,7 +278,7 @@ Se uma app fornece temas da instância ([aparência](appearance.md#temas-trazido
 
 ## Avisos
 
-O agente consulta as fontes automaticamente a cada `update_check_interval` segundos (padrão de 6 horas; `0` desativa; primeira verificação 2 minutos após subir). Quem possui `updates.operate` vê nas páginas de `/platform/` uma faixa com o link correspondente à novidade ("Ver a atualização da plataforma" ou "Ver os aplicativos"), com atraso máximo igual ao intervalo do agente mais 5 minutos de cache. Nada é baixado nem aplicado sem intervenção. Esse mesmo perfil recebe na caixa da plataforma alertas de nova versão e de operações interrompidas ([alertas da plataforma](notifications.md#alertas-da-plataforma)).
+O agente consulta as fontes automaticamente a cada `update_check_interval` segundos (padrão de 6 horas; `0` desativa; primeira verificação 2 minutos após subir). Quem possui `updates.operate` vê nas páginas de `/platform/` uma faixa com o link correspondente à novidade ("Ver a atualização da plataforma" ou "Ver os aplicativos"), com atraso máximo igual ao intervalo do agente mais os 5 minutos do job `system.update_notice` ([aviso do menu](#páginas-que-não-esperam-o-agente)). Nada é baixado nem aplicado sem intervenção. Esse mesmo perfil recebe na caixa da plataforma alertas de nova versão e de operações interrompidas ([alertas da plataforma](notifications.md#alertas-da-plataforma)).
 
 Todo deployment suportado executa o agente e acompanha versões nas duas áreas de atualização. Fora dele (exclusivamente em desenvolvimento local), ativando `SKELETON_UPDATE_REPOSITORY`, o job `system.update_check` consulta o release mais recente e exibe um aviso **meramente informativo** com link para a página da release ([aviso sem agente](deployment.md#sandbox-no-coolify-369)).
 
@@ -299,6 +328,7 @@ O aceite vale para um único digest numa única busca; não vira regra da fonte.
 | `nothing_to_update` | O conjunto pedido não muda nenhuma app. | Nada a fazer. |
 | `agent_self_update_unavailable` | `agent_root` não está configurado. | Monte o volume `agent_code` no serviço `agent` (`SKELETON_AGENT_CODE`) e recrie-o com a imagem nova. |
 | `release_without_agent` | O pacote de release não inclui o wheel do agente. | Utilize um pacote completo ou atualize o agente manualmente. |
+| `local_file_drift` | Arquivos do release ativo mudaram fora do agente. A tela usa a última conferência do agente, refeita em segundo plano a cada poucos minutos e logo depois de cada troca de release ([custo do `/inventory`](deployment.md#inventário-manutenção-e-confirmação)); a prévia e a execução conferem de novo na hora. | Desfaça a edição manual ou reinstale o release pelo fluxo de atualização. |
 | `agent_publisher_not_allowed` | O publicador do pacote difere do publicador do núcleo instalado e não consta em `agent_publishers`. | Verifique a procedência e adicione o ID em `agent_publishers` apenas se confiar nele. |
 | `agent_already_current`, `agent_downgrade_forbidden` | A versão do agente no pacote é igual ou anterior à instalada. | Nenhuma ação necessária; reversões só ocorrem via `agent-rollback`. |
 | `agent_target_unavailable` | O pacote não contempla a plataforma do interpretador do agente. | Solicite o alvo ao publicador ou instale o agente manualmente. |

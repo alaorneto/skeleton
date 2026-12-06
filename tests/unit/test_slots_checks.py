@@ -267,3 +267,36 @@ def test_service_api_inspection_lists_the_slots_of_each_app():
         "sk_flows": AppSlots(slots=(declared,), contributions=(theirs,)),
         "sk_jobs": AppSlots(contributions=(mine,)),
     }
+
+
+def test_deferred_is_only_for_a_member_panel_and_needs_its_core_floor(monkeypatch, subtests):
+    """#1166: a deferred panel runs in a route of its own, which only member panel slots have."""
+    from types import SimpleNamespace
+
+    from skeleton.system import app_registry
+
+    declare_every_kind()
+    declare_slot(slot("portal_panels", "panel", audience="external"))
+    panel = {"template": TEMPLATE, "deferred": True}
+    cases = {
+        "deferred in a highlight slot": contribution(deferred=True),
+        "deferred in an external panel slot": contribution("pp", "sk_flows.portal_panels", **panel),
+    }
+    for name, item in cases.items():
+        with subtests.test(name):
+            slots._contributions.clear()
+            contribute(item)
+            errors = slot_checks()
+            assert [error.id for error in errors] == ["skeleton.E056"] and "deferred" in errors[0].msg
+    with subtests.test("a member panel takes it"):
+        slots._contributions.clear()
+        contribute(contribution("p", "sk_flows.customer_panels", **panel))
+        assert slot_checks() == []
+    for floor, expected in ((">=0.20.0,<1.0.0", ["skeleton.E056"]), (">=0.21.0,<1.0.0", [])):
+        with subtests.test(f"an app declaring {floor}"):
+            manifest = SimpleNamespace(canonical={"compatibility": {"skeleton": floor}})
+            monkeypatch.setattr(app_registry, "get_app", lambda label, manifest=manifest: manifest)
+            errors = slot_checks()
+            assert [error.id for error in errors] == expected
+            if expected:
+                assert "compatibility.skeleton" in errors[0].msg and "0.21.0" in errors[0].hint

@@ -29,6 +29,8 @@ PUBLIC_CORE_NAMES: dict[str, frozenset[str] | None] = {
     "skeleton.common.money": frozenset(
         {"CURRENCY_EXPONENTS", "exponent", "format_amount", "parse", "percent", "scale", "validate_currency"}
     ),
+    # The IANA time zones read once per process (#1167): never ``available_timezones()`` per request.
+    "skeleton.common.timezones": frozenset({"is_time_zone", "time_zone_choices", "time_zones"}),
     # Formatted text (#824): the closed Markdown dialect, rendered as escaped HTML by the server.
     "skeleton.common.markdown": frozenset(
         {
@@ -92,6 +94,10 @@ PUBLIC_CORE_NAMES: dict[str, frozenset[str] | None] = {
     "skeleton.web.confirm": frozenset({"Confirmation", "confirmation_step"}),
     # Interface slots drawn on the app's own screens (#1052), for a view that needs them in Python.
     "skeleton.web.slots": frozenset({"render_slot_html", "resolve_slot"}),
+    # Deferred regions (#1162): the answer of a region's route, alone or inside the shell.
+    "skeleton.web.fragments": frozenset(
+        {"render_fragment", "is_fragment_request", "operation_status_response", "deferred_region_html"}
+    ),
     # Organization setup wizard frame context helper for app step views (#1106).
     "skeleton.web.setup_wizard": frozenset({"setup_step_context"}),
     # Metrics of an app in the management figures of the instance (#710).

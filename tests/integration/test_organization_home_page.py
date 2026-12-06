@@ -12,14 +12,16 @@ from skeleton.common.exceptions import ConcurrentUpdate
 from skeleton.system import dashboard_widgets
 from skeleton.system.dashboard_widgets import DashboardWidget
 from skeleton.testing.service_api import FIXTURE_PASSWORD, acting_as, build_service_scenario
-from tests.support import login
+from tests.support import login, with_regions
 
 pytestmark = [pytest.mark.usefixtures("skeleton_db"), pytest.mark.needs_example_app]
 UNAVAILABLE = "Este quadro não está disponível agora."
 # Queries of the internal home with the default document for a member, recorded on 2026-11-21:
 # the shell, the home page row, the person's tasks and unread notifications of this organization.
 # 31 since #740: the organization settings row is read once per request (the MFA gate reuses it).
-DEFAULT_HOME_QUERIES = 31
+# 23 since #1168: the access decision of the request is taken once and reused until it ends, and the
+# shell's counters go out in one statement.
+DEFAULT_HOME_QUERIES = 23
 
 
 @pytest.fixture
@@ -137,7 +139,7 @@ def test_widgets_of_apps_disappear_or_degrade_without_breaking_the_page(scenario
         },
     )
     with subtests.test("active"):
-        html = login(scenario.member, password=FIXTURE_PASSWORD, csrf=False).get(home(scenario.a)).content.decode()
+        html = with_regions(login(scenario.member, password=FIXTURE_PASSWORD, csrf=False), home(scenario.a))
         assert headings(html)[:3] == ["Anotações recentes", "Quadro com erro", "Depois"]
         assert "Nota do quadro" in html and UNAVAILABLE in html and "secret detail" not in html
     with subtests.test("gate not passed"):
@@ -197,3 +199,67 @@ def test_the_default_home_has_a_fixed_query_budget(scenario):
     with CaptureQueriesContext(connection) as more:
         client.get(home(scenario.a))
     assert len(captured) == len(more) == DEFAULT_HOME_QUERIES
+
+
+def widget_route(organization, name):
+    return reverse("web:dashboard-widget", kwargs={"organization_id": organization.pk, "name": name})
+
+
+def test_deferred_widgets_load_after_the_page_through_a_guarded_route(scenario, monkeypatch, subtests):
+    """#1166: the dashboard never runs a deferred widget's context; its route checks everything again."""
+    from dataclasses import replace
+
+    from django.test import Client
+
+    registry = dict(dashboard_widgets._registry)
+    monkeypatch.setattr(dashboard_widgets, "_registry", registry)
+    calls = []
+    recent = registry["example_notes.recent"]
+
+    def counted(**kwargs):
+        calls.append("recent")
+        return recent.context(**kwargs)
+
+    def broken(**kwargs):
+        raise RuntimeError("secret detail")
+
+    registry[recent.name] = replace(recent, context=counted)
+    registry["example_notes.now"] = replace(recent, name="example_notes.now", label="Agora", deferred=False)
+    registry["example_notes.broken"] = replace(recent, name="example_notes.broken", label="Quebrado", context=broken)
+    scenario.create(scenario.a, code="w-2", title="Nota adiada")
+    blocks = [{"type": "widget", "name": name} for name in ("example_notes.recent", "example_notes.now")]
+    save(scenario, {"version": 1, "blocks": blocks})
+    member = login(scenario.member, password=FIXTURE_PASSWORD, csrf=False)
+    fragment = {"X-Skeleton-Fragment": "1"}
+    route = widget_route(scenario.a, "example_notes.recent")
+    with subtests.test("the page draws the deferred box without running it; deferred=False runs with the page"):
+        body = member.get(home(scenario.a)).content.decode()
+        assert calls == [] and f'data-deferred-url="{route}"' in body
+        assert headings(body)[:2] == ["Anotações recentes", "Agora"] and "Nota adiada" in body  # From "Agora".
+    with subtests.test("the route runs it once, private to the person"):
+        response = member.get(route, headers=fragment)
+        assert response.status_code == 200 and "Nota adiada" in response.content.decode()
+        assert calls == ["recent"] and "no-store" in response["Cache-Control"]
+    with subtests.test("a failing widget: the neutral box in its own region"):
+        response = member.get(widget_route(scenario.a, "example_notes.broken"), headers=fragment)
+        body = response.content.decode()
+        assert response.status_code == 200 and UNAVAILABLE in body and "secret detail" not in body
+    refused = {
+        "unknown name": widget_route(scenario.a, "example_notes.absent"),
+        "a widget that is not deferred": widget_route(scenario.a, "example_notes.now"),
+        "a parameter": route + "?next=%2F",
+    }
+    for name, url in refused.items():
+        with subtests.test(name):
+            assert member.get(url, headers=fragment).status_code == 404
+    with subtests.test("gate not passed answers like an unknown name"):
+        denied = login(scenario.denied, password=FIXTURE_PASSWORD, csrf=False)
+        assert denied.get(route, headers=fragment).status_code == 404
+    with subtests.test("app disabled"), scenario.application_disabled():
+        assert member.get(route, headers=fragment).status_code == 404
+    with subtests.test("anonymous goes to the login"):
+        response = Client().get(route, headers=fragment)
+        assert response.status_code == 302 and "/accounts/login/" in response["Location"]
+    with subtests.test("another organization's route shows nothing of A"):
+        response = member.get(widget_route(scenario.b, "example_notes.recent"), headers=fragment)
+        assert "Nota adiada" not in response.content.decode()

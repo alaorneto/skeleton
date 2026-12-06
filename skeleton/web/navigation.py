@@ -688,12 +688,19 @@ def _organization_shell(request: HttpRequest) -> dict[str, Any]:
 def _signed_in_shell(request: HttpRequest, user: Any, site: Any) -> dict[str, Any]:
     # On an organization host the memberships (and so the counters) are only that organization's (#483).
     memberships = memberships_for_user(user)
-    from skeleton.flows.inbox import open_task_count
-    from skeleton.notifications.inbox import counter_label, unread_count
+    from skeleton.common.db import count_together
+    from skeleton.flows.inbox import open_task_queryset
+    from skeleton.notifications import platform as platform_inbox
+    from skeleton.notifications.inbox import counter_label, unread_queryset
 
     organization_ids = [item["organization_id"] for item in memberships]
-    unread = unread_count(user, organization_ids=organization_ids)
-    tasks = open_task_count(user, organization_ids=organization_ids)  # Own tasks of every organization (#409).
+    # The header's counters in one statement (#1168); own tasks of every organization (#409).
+    unread, tasks, platform_unread = count_together(
+        unread_queryset(user, organization_ids=organization_ids),
+        open_task_queryset(user, organization_ids=organization_ids),
+        platform_inbox.unread_queryset(user),
+    )
+    request._skeleton_platform_unread = platform_unread  # Read by the platform_notifications processor.
     values: dict[str, Any] = {
         "organization_memberships": memberships,
         "notifications_unread": unread,

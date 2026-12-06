@@ -4,6 +4,44 @@ Registro do que rodou em cada rodada, com os comandos da época. As rodadas ante
 
 As rodadas anteriores à primeira release publicada (`v0.1.0`, #569) citam números de versão do desenvolvimento ("core/agente 0.3.0", "0.4.0", "0.5.0"), que nunca foram publicados e não correspondem às releases de mesmo número: são marcos internos daquela época, conservados como foram registrados. As versões publicadas e o que cada uma trouxe estão no [CHANGELOG](../CHANGELOG.md).
 
+## Páginas rápidas: orçamento de 300 ms (epic #1171: #1162–#1170)
+
+Rodada de 2026-12-06. Windows 11, PostgreSQL local de `tools/dev_postgres.py` com a role runtime, `SKELETON_ENABLE_EXAMPLE_APP=true`.
+
+| Comando | Resultado |
+|---|---|
+| `pytest tests/unit tests/integration -n 8` | 5200 passaram, 238 skipped; 3 falhas e 5 erros, todos também presentes antes do epic neste ambiente (abaixo) |
+| `pytest tests/integration/test_request_access_memo.py tests/integration/test_request_cost.py` (#1168) | 9 passaram |
+| `pytest tests/unit/test_gunicorn_settings.py tests/unit/test_deployment_gunicorn_timeout.py tests/integration/test_threaded_requests.py` (#1169) | passaram, inclusive duas organizações em threads simultâneas |
+| `pytest tests/unit/test_page_slow_calls.py tests/unit/test_request_budget.py tests/integration/test_request_budget_db.py` (#1170) | passaram |
+| `pytest tests/unit/test_skeleton_startapp.py tests/unit/test_skeleton_startsuite.py tests/integration/test_scaffold_end_to_end.py` | 44 passaram; a app gerada migra e passa no `check` e no `doctor` |
+| `pytest tests/unit/test_select_rendering.py` (#1167) | 31 passaram |
+| `manage.py check --fail-level WARNING` | sem problemas; com `SKELETON_REQUEST_BUDGET_MS=fast`, `skeleton.E062` |
+| `ruff check`, `ruff format` (0.17.4) | limpos |
+| `mypy` | sem erros nos arquivos do epic. Ele apontou dois erros, ambos corrigidos: o kit de encaixes (#1166) e a chave de avaliação do agente, que usava `dict(Config)`, falhava com `KeyError` fora dos testes e agora tem teste (#1164). Os erros restantes, em `skeleton/contrib`, são anteriores ao epic e aparecem neste ambiente (mypy 1.19.1). |
+
+Medições (`tools/page_cost.py`, mesmo banco):
+
+| Página | Antes | Depois |
+|---|---|---|
+| Painel da organização | 31 instruções SQL, mediana 25,8 ms | 21 instruções, mediana 16,3 ms |
+| Perfil | 15 instruções | 10 instruções |
+| Campos do `ProfileForm` (lista de fusos) | 16,4 ms | 3,8 ms |
+
+Fila com 10 requisições simultâneas a uma página de ~150 ms (#1169). Num processo com um pool fixo de threads, cada uma com sua conexão, e 130 ms de espera simulada antes do Django:
+
+- com 3 threads: mediana 350 ms e máximo 670 ms;
+- com 12 threads (3 × 4): mediana 281 ms e máximo 283 ms.
+
+Não é o Gunicorn de verdade, que não roda no Windows.
+
+Não verificado aqui:
+
+- a conferência no navegador das regiões adiadas (estado de carregamento e troca pelo conteúdo): o servidor local sem configuração de instância abriu o setup. A tag `deferred_region` e as rotas de fragmento têm testes, mas o `site.js` não rodou num navegador;
+- os testes do agente que exigem `fcntl`, incluindo o novo teste da chave de avaliação com `Config`, rodam só no CI Linux;
+- o diagnóstico de tempo no servidor de produção (Django × proxy × navegador) e o smoke de carga no container (#1169) dependem do ambiente do responsável;
+- as falhas de `test_agent_bus`, `test_agent_rollout` e `test_oidc_provider::test_authorization_code_is_rejected_after_auth_version_change` também ocorrem no commit anterior ao epic neste ambiente.
+
 ## Digest divergente aceito pelo administrador (#1139)
 
 Rodada de 2026-12-06. Windows 11 com PostgreSQL de `tools/dev_postgres.py` (role runtime) para a web; testes POSIX do agente numa cópia do checkout no WSL (Debian, Python 3.14).

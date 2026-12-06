@@ -1,5 +1,5 @@
 {% extends "skeleton/web/platform/base.html" %}
-{% load i18n skeleton_format %}{% block page_title %}{% translate "Nós" %}{% endblock %}
+{% load i18n skeleton_format skeleton_deferred %}{% block page_title %}{% translate "Nós" %}{% endblock %}
 {% comment %}Os nós da instância (#939): só leitura, com os dados do socket do agente local. As ações sobre nós (esquecer, transferir o primário) ficam na CLI do agente; o reinício em rolagem fica em Atualizações.{% endcomment %}
 {% block content %}
 <div>
@@ -8,30 +8,6 @@
   <h1>{% translate "Nós da instância" %}</h1>
   <p class="page-description">{% translate "Os servidores de aplicação da instância, o agente de cada um e o estado dos serviços. Cada nó dá sinal a cada 10 segundos; sem sinal por 60 segundos, ele aparece como sem sinal." %}</p>
 </div></div>
-{% if not reachable %}<div class="message warning" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% translate "O agente de deployment deste nó não respondeu: não é possível mostrar os nós agora. O site continua no ar." %}</div></div>
-{% else %}
-<dl class="meta-list mb-5">
-  <div><dt>{% translate "Nós vivos" %}</dt><dd>{% blocktranslate trimmed with alive=alive total=total %}{{ alive }} de {{ total }}{% endblocktranslate %}</dd></div>
-  {% if mode == "cluster" %}<div><dt>{% translate "Agente primário" %}</dt><dd>{% if cluster.primary %}{% blocktranslate trimmed with node=cluster.primary.node_id epoch=cluster.primary.epoch %}<strong>{{ node }}</strong> (época {{ epoch }}){% endblocktranslate %}{% else %}—{% endif %}</dd></div>
-  {% else %}<div><dt>{% translate "Modo" %}</dt><dd>{% translate "Instalação de um nó só" %}</dd></div>{% endif %}
-</dl>
-{% if mode == "cluster" %}
-  {% if not cluster.primary %}<div class="message warning mb-3" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% translate "Nenhum agente primário ativo: atualizações e instalação de apps ficam suspensas até um candidato assumir. O site continua no ar." %}</div></div>{% endif %}
-  {% if cluster.agent_versions_differ %}<div class="message warning mb-3" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% translate "Os agentes dos nós estão em versões diferentes. Uma release que traz o documento de implantação começa quando todos executam o protocolo dela; uma release anterior a ele exige a mesma versão do agente em todos os nós." %}</div></div>{% endif %}
-  {% if cluster.problem %}<div class="message warning mb-3" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{{ cluster.problem }}</div></div>{% endif %}
-{% endif %}
-<div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Nó" %}</th><th scope="col">{% translate "Papel" %}</th><th scope="col">{% translate "Agente" %}</th><th scope="col">{% translate "Núcleo" %}</th><th scope="col">{% translate "Fase" %}</th><th scope="col">{% translate "Serviços" %}</th><th scope="col">{% translate "Último sinal" %}</th><th scope="col">{% translate "Problema" %}</th></tr></thead><tbody>
-{% for row in rows %}<tr>
-  <td data-label="{% translate "Nó" %}" class="font-medium text-heading">{% if row.node_id %}{{ row.node_id }}{% else %}{% translate "Este nó" %}{% endif %}{% if row.primary %} {{ "primary"|marker }}{% endif %}</td>
-  <td data-label="{% translate "Papel" %}">{% if row.role == "candidate" %}{% translate "candidato" %}{% elif row.role == "follower" %}{% translate "seguidor" %}{% else %}—{% endif %}</td>
-  <td data-label="{% translate "Agente" %}">{{ row.agent_version|default:"—" }}{% if row.agent_protocol %} <span class="text-body-subtle">· {% blocktranslate with protocol=row.agent_protocol %}protocolo {{ protocol }}{% endblocktranslate %}</span>{% endif %}</td>
-  <td data-label="{% translate "Núcleo" %}">{% if row.core_version %}{{ row.core_version }}{% elif row.release %}<code>{{ row.release }}</code>{% else %}—{% endif %}{% if row.generation is not None %} <span class="text-body-subtle">· {% blocktranslate trimmed with generation=row.generation %}geração {{ generation }}{% endblocktranslate %}</span>{% endif %}</td>
-  <td data-label="{% translate "Fase" %}">{{ row.phase|default:"—" }}</td>
-  <td data-label="{% translate "Serviços" %}">{% if row.services %}<span class="flex flex-wrap items-center gap-x-2 gap-y-1">{% for service in row.services %}<span class="flex items-center gap-1"><span class="text-sm text-body">{{ service.name }}</span>{{ service.state|status_badge:"services" }}</span>{% endfor %}</span>{% else %}—{% endif %}</td>
-  <td data-label="{% translate "Último sinal" %}">{% if row.alive %}{{ "alive"|status_badge }}{% else %}{{ "no_signal"|status_badge }}{% endif %}{% if row.signal %} <span class="text-sm text-body-subtle">{{ row.signal }}</span>{% endif %}</td>
-  <td data-label="{% translate "Problema" %}">{{ row.problem|default:"—" }}</td>
-</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=8 message=_("Nenhum nó registrado.") icon="nodes"|concept_icon %}{% endfor %}
-</tbody></table></div>
-{% endif %}
+{% deferred_region "platform:nodes-panel" refresh=15 label=_("Consultando o agente de deployment…") title=_("Ver os nós") %}
 </div>
 {% endblock %}

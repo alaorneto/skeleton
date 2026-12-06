@@ -77,7 +77,7 @@ class SuiteMembers:
 def suite_members(suite_id: str, *, complete: bool = True) -> SuiteMembers:
     """The registered members of an installed suite; KeyError for an unknown suite.
 
-    With ``complete`` a suite missing a required member (check ``E061``) is refused: writing
+    With ``complete`` a suite missing a required member (check ``E063``) is refused: writing
     part of it would leave the state the suite exists to prevent.
     """
     suite = get_suite(suite_id)

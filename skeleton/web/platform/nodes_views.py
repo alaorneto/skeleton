@@ -8,10 +8,12 @@ node, ``GET /inventory``) of the agent of this node, through the closed shapes o
 from __future__ import annotations
 
 from django.shortcuts import render
+from django.urls import reverse
 from django.utils.translation import gettext
 from django.views.decorators.http import require_safe
 
 from skeleton.system.deployment_client import SERVICE_NAMES, sanitize_services
+from skeleton.web.fragments import render_fragment
 
 from . import updates
 from .guards import platform_page
@@ -20,7 +22,22 @@ from .guards import platform_page
 @platform_page(capability="inventory.read")
 @require_safe
 def nodes(request):
-    return render(request, "skeleton/web/platform/nodes.html", {"platform_section": "nodes", **node_overview()})
+    """The page only (#1165): the nodes arrive in a deferred region, so it never waits for the agent."""
+    return render(request, "skeleton/web/platform/nodes.html", {"platform_section": "nodes"})
+
+
+@platform_page(capability="inventory.read")
+@require_safe
+def nodes_panel(request):
+    """The nodes as the local agent last saw them (#1165), for the region of the page."""
+    return render_fragment(
+        request,
+        "skeleton/web/platform/nodes-panel.html",
+        {"platform_section": "nodes", **node_overview()},
+        title=gettext("Nós da instância"),
+        base_template="skeleton/web/platform/base.html",
+        back_url=reverse("platform:nodes"),
+    )
 
 
 def node_overview():
@@ -37,6 +54,7 @@ def node_overview():
         "reachable": True,
         "mode": "cluster",
         "cluster": updates.cluster_problem_text(cluster),
+        "checked_at": cluster.get("checked_at"),
         "rows": rows,
         "alive": sum(1 for row in rows if row["alive"]),
         "total": len(rows),

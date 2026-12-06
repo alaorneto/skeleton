@@ -109,6 +109,14 @@ A sequência completa nesse host é: `SecurityMiddleware` → … → `XFrameOpt
 
 Depois do middleware de contexto vêm o `AccountMiddleware` (allauth), o `skeleton.accounts.reauthentication.ResumeAfterReauthenticationMiddleware` (que devolve à ação confirmada por MFA ou senha os campos guardados na sessão, quando a página de origem a envia com o token de uso único — [confirmação recente](authentication-sso.md)), o `skeleton.common.locale.LocaleMiddleware` (que ativa idioma e fuso dentro do contexto de tenant para ler as preferências da organização sob RLS), o `ColorSchemeMiddleware` e o `skeleton.accounts.mfa_middleware.MFAEnrollmentMiddleware` (que redireciona para o cadastro de MFA sempre que uma regra exigir 2FA ainda pendente — [quem cadastra o MFA](authentication-sso.md#mfa-cifrado-e-obrigatório)).
 
+**Custo fixo de uma página autenticada** ([#1168](https://github.com/alaorneto/skeleton/issues/1168)). Toda página paga sessão, usuário, `BEGIN`, as GUCs do contexto, o vínculo, o perfil e o cabeçalho antes do próprio conteúdo. Para isso caber com folga no orçamento de ~300 ms:
+
+- O acesso é decidido uma vez por requisição: vínculo, papéis, capacidades e permissões de tabela, reutilizados até o fim dela e nunca entre requisições ([decisão por requisição](access-control.md#decisão-por-requisição)).
+- Contextos aninhados com os mesmos valores não regravam as GUCs.
+- Os três contadores do cabeçalho (notificações, tarefas e alertas da plataforma) saem numa instrução só (`skeleton.common.db.count_together`).
+
+O painel da organização caiu de 31 para 21 instruções SQL e o perfil de 15 para 10. `tools/page_cost.py` mede tempo, instruções e perfil de qualquer página, e `tests/integration/test_request_cost.py` impede que esses números voltem a subir.
+
 `ATOMIC_REQUESTS` permanece `False` porque o contexto controla a transação explicitamente. Páginas HTML e endpoints REST chamam os mesmos serviços (incluindo gestão de acesso por `skeleton.access.resources`); esconder menus ou campos é apenas conveniência visual, nunca controle de segurança.
 
 Evite respostas em streaming que executem consultas depois que o contexto se encerra. O runtime padrão é WSGI/Gunicorn síncrono; o entrypoint ASGI não garante segurança transacional do ORM em views assíncronas. Jobs abrem seu próprio contexto por organização, e callbacks `on_commit` recebem dados prontos ou abrem um novo contexto.

@@ -9,6 +9,7 @@ from django.urls import reverse
 from skeleton.accounts.services import bootstrap_identity
 from skeleton.system.deployment_client import AgentError, sanitize_cluster
 from skeleton.web.platform import updates
+from tests import support
 
 pytestmark = pytest.mark.usefixtures("skeleton_db")
 PASSWORD = "Cluster-updates-Password-2026!"
@@ -63,7 +64,7 @@ def agent(monkeypatch, cluster=CLUSTER, restart=None):
 
 def test_the_cluster_panel_shows_the_primary_and_the_nodes_without_internal_fields(admin, monkeypatch):
     agent(monkeypatch)
-    html = admin.get(reverse("platform:updates")).content.decode()
+    html = support.with_regions(admin, reverse("platform:updates"))
     assert "Nós do cluster" in html and "node-a" in html and "época 4" in html
     # One line here, node-b has no recent heartbeat; the table is on /platform/nodes/ (#939).
     assert "1 de 2 nós vivos" in html and reverse("platform:nodes") in html
@@ -72,12 +73,12 @@ def test_the_cluster_panel_shows_the_primary_and_the_nodes_without_internal_fiel
 
 def test_a_single_node_shows_no_panel(admin, monkeypatch):
     agent(monkeypatch, cluster={"mode": "single"})
-    assert "Nós do cluster" not in admin.get(reverse("platform:updates")).content.decode()
+    assert "Nós do cluster" not in support.with_regions(admin, reverse("platform:updates"))
 
 
 def test_without_a_primary_the_page_says_so_and_disables_the_restart(admin, monkeypatch):
     agent(monkeypatch, cluster={**CLUSTER, "primary": None})
-    html = admin.get(reverse("platform:updates")).content.decode()
+    html = support.with_regions(admin, reverse("platform:updates"))
     assert "Nenhum agente primário ativo" in html and "disabled" in html
 
 
@@ -108,20 +109,20 @@ def test_the_panel_shows_each_agent_version_and_warns_when_alive_nodes_differ(ad
     a, b = ({**node, "alive": True} for node in CLUSTER["nodes"])
     same = {**CLUSTER, "nodes": [{**a, "agent_version": "0.7.0"}, {**b, "agent_version": "0.7.0"}]}
     agent(monkeypatch, cluster=same)
-    html = admin.get(reverse("platform:updates")).content.decode()
+    html = support.with_regions(admin, reverse("platform:updates"))
     assert "agentes na mesma versão" in html and "versões diferentes" not in html
     # A node without a heartbeat does not count: it is not part of the next operation.
     gone = {**same, "nodes": [same["nodes"][0], {**b, "agent_version": "0.6.0", "alive": False}]}
     assert sanitize_cluster(gone)["agent_versions_differ"] is False
     agent(monkeypatch, cluster={**same, "nodes": [same["nodes"][0], {**b, "agent_version": "0.6.0"}]})
-    html = admin.get(reverse("platform:updates")).content.decode()
+    html = support.with_regions(admin, reverse("platform:updates"))
     assert "Os agentes dos nós estão em versões diferentes" in html and "agentes em versões diferentes" in html
 
 
 def test_a_problem_of_the_node_reads_as_a_sentence_never_as_the_bare_code(admin, monkeypatch):
     agent(monkeypatch, cluster={**CLUSTER, "problem": "agent_update_manual"})
-    html = admin.get(reverse("platform:updates")).content.decode()
+    html = support.with_regions(admin, reverse("platform:updates"))
     assert "atualize a imagem dele" in html and "agent_update_manual" not in html
     agent(monkeypatch, cluster={**CLUSTER, "problem": "something_new"})
-    html = admin.get(reverse("platform:updates")).content.decode()
+    html = support.with_regions(admin, reverse("platform:updates"))
     assert "informou um problema (something_new)" in html

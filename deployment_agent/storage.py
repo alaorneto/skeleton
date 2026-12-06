@@ -200,6 +200,28 @@ def private_file(path: StrPath) -> Path:
     return path
 
 
+_ID_SEGMENT = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}|[0-9a-fA-F]{32,}")
+
+
+def log_request(method: str, path: str, duration_ms: float, stream: TextIO | None = None) -> None:
+    """One JSON line per read of the control socket (#1164): the route and how long it took.
+
+    Identifiers in the path become ``{id}``: never a query, body, token or the answer.
+    """
+    route = "/".join("{id}" if _ID_SEGMENT.fullmatch(part) else part for part in path.split("?", 1)[0].split("/"))
+    record = {
+        "timestamp": datetime.now(UTC).isoformat(),
+        "level": "INFO",
+        "event": "agent.request",
+        "method": method,
+        "route": route[:200],
+        "duration_ms": round(duration_ms, 1),
+    }
+    stream = stream or sys.stderr
+    stream.write(json.dumps(record, sort_keys=True) + "\n")
+    stream.flush()
+
+
 def log_internal_error(error: BaseException, stream: TextIO | None = None) -> None:
     """Emit one JSON line locating the failure; never the message, request, token or subprocess output."""
     frames = traceback.extract_tb(error.__traceback__)[-25:]
