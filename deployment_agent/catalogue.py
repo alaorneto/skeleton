@@ -394,7 +394,8 @@ def _evaluation_key(service: "DeploymentService", inventory: JSON) -> str:
         "inventory": inventory,
         "sources": sources,
         "trust": service_trust(service),
-        "config": dict(service.config),
+        # The agent runs with a Config (its values); tests may give the plain mapping.
+        "config": getattr(service.config, "values", service.config),
     }
     return hashlib.sha256(json.dumps(material, sort_keys=True, default=str).encode()).hexdigest()
 

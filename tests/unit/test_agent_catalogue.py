@@ -612,6 +612,19 @@ def test_future_core_releases_with_line_scoped_skeleton_compatibility_are_availa
     assert catalogue_module.core_jump_skipped(service, service.state()["inventory"], "0.20.0") is None
 
 
+def test_evaluation_key_reads_the_agent_configuration_object(service, tmp_path):
+    """The agent's configuration is a Config, not a dict: the key reads its values (#1164)."""
+    from deployment_agent.config import Config
+
+    folder = write_catalogue(tmp_path, "c", {"signed": True, "body": body(core_entry("0.6.3"))})
+    service.config["catalogue_sources"] = [{"id": "local", "path": str(folder / "index.json")}]
+    service.check_updates()
+    plain = service.update_status()
+    service.config = Config(values=dict(service.config))
+    service.__dict__.pop(catalogue_module.EVALUATION_CACHE, None)
+    assert service.update_status()["paths"] == plain["paths"]
+
+
 def test_evaluation_is_kept_while_its_inputs_stay_the_same(service, tmp_path, expiring, monkeypatch, subtests):
     """#1164: one evaluation for repeated reads; any change of an input evaluates again."""
     folder = write_catalogue(tmp_path, "c", {"signed": True, "body": body(core_entry("0.6.3"))})
