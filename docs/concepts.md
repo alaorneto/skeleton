@@ -255,7 +255,7 @@ Uma **suíte** é um conjunto de apps integradas que formam um produto e que sã
 - **Versionadas em conjunto:** a suíte e todas as apps membros têm sempre a mesma versão, que é a **versão da suíte**, escrita no `suite.json` e repetida em cada manifesto, mudada de uma vez por `package suite-version` e conferida por `package suite-doctor` (que também exige o mesmo publicador e uma faixa de compatibilidade de cada membro que cubra a da suíte). Uma mudança em qualquer app gera uma nova versão de todas.
 - **Opcionais:** um membro opcional pode ficar fora da instalação; nenhum membro obrigatório depende de um opcional.
 - **Publicadas juntas:** cada app continua sendo o seu próprio pacote `.skapp` assinado, e a suíte tem o seu pacote assinado, o `.sksuite`, que fixa o digest de cada membro; no índice a suíte é um componente com artefato, assinatura e publicador próprios ([publicar](extending.md#suítes-de-apps)).
-- **Instaladas juntas:** a plataforma instala ou completa a suíte num único plano, que resolve as dependências e confere a compatibilidade com o núcleo de todas as apps de uma vez ([instalar](updates.md#apps)).
+- **Instaladas juntas, como unidade:** a plataforma instala a suíte num único plano, que resolve as dependências e confere a compatibilidade com o núcleo de todas as apps de uma vez, e a registra com a sua versão e os seus membros. Depois disso a suíte é atualizada e removida inteira, com todos os membros na mesma versão; nenhuma app membro é instalada, atualizada ou retirada sozinha ([instalar, atualizar e remover](updates.md#apps)).
 
 O que uma suíte **não** muda:
 

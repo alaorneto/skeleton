@@ -3,7 +3,7 @@
 import json
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from django.apps import AppConfig
@@ -24,6 +24,9 @@ class DeploymentInventory:
     # after the last app that used them was removed (names of skeleton.conf.bundled).
     required_libraries: tuple = ()
     retained_libraries: tuple = ()
+    # Suites installed as one unit (#1140): suite_id -> {version, digest, publisher, name,
+    # compatibility, dependencies, conflicts, members: {required, optional}, origin}.
+    suites: dict = field(default_factory=dict)
 
     @property
     def installed_apps(self):
@@ -42,15 +45,20 @@ _STRUCTURAL_PROBLEMS = frozenset(
 )
 
 
-def _dependency_ordered(entries, core_version, provided=()):
+def _dependency_ordered(entries, core_version, provided=(), suites=None):
     """Fail closed on a broken graph and list apps dependency-first for INSTALLED_APPS.
 
-    Platform compatibility stays with system check E011, which reports it with context.
+    Platform compatibility stays with system check E011, which reports it with context. An
+    installed suite satisfies a dependency on its suite id (#1140).
     """
     from skeleton.system.dependencies import resolve_dependencies
 
     active = [entry["manifest"] for entry in entries if entry["state"] != "schema_retained"]
-    resolution = resolve_dependencies(active, core=core_version, provided=provided)
+    relations = {
+        suite_id: {key: record.get(key) or {} for key in ("dependencies", "conflicts")} | {"version": record["version"]}
+        for suite_id, record in (suites or {}).items()
+    }
+    resolution = resolve_dependencies(active, core=core_version, provided=provided, suites=relations)
     if any(problem.code in _STRUCTURAL_PROBLEMS for problem in resolution.problems):
         raise ValueError("dependencies")
     rank = {app_id: index for index, app_id in enumerate(resolution.order)}
@@ -103,6 +111,65 @@ def _validate_apps(apps, base):
                 raise ValueError("digest")
         normalized.append({**item, "manifest": manifest, "path": _private_path(item["path"], base)})
     return normalized
+
+
+_SUITE_FIELDS = frozenset(
+    {
+        "version",
+        "digest",
+        "digest_override",
+        "publisher",
+        "name",
+        "compatibility",
+        "dependencies",
+        "conflicts",
+        "members",
+        "origin",
+    }
+)
+
+
+def _validate_suites(suites, normalized):
+    """The ``suites`` section (#1140): each member entry names its suite, and each suite its members."""
+    if not isinstance(suites, dict) or len(suites) > 256:
+        raise ValueError("suites")
+    from packaging.version import Version
+
+    from skeleton.system.packaging.limits import STABLE_ID
+
+    marked = {}
+    for entry in normalized:
+        suite_id = entry.get("suite_id")
+        if suite_id is not None:
+            if suite_id not in suites or entry["manifest"].get("suite") != suite_id:
+                raise ValueError("suite member")
+            marked[entry["manifest"]["app_id"]] = suite_id
+    for suite_id, record in suites.items():
+        if not isinstance(suite_id, str) or not STABLE_ID.fullmatch(suite_id):
+            raise ValueError("suite id")
+        if (
+            not isinstance(record, dict)
+            or not set(record) <= _SUITE_FIELDS
+            or not isinstance(record.get("version"), str)
+        ):
+            raise ValueError("suite record")
+        Version(record["version"])  # InvalidVersion is a ValueError.
+        if not isinstance(record.get("digest"), str) or not re.fullmatch(r"[a-f0-9]{64}", record["digest"]):
+            raise ValueError("suite digest")
+        members = record.get("members")
+        if (
+            not isinstance(members, dict)
+            or set(members) != {"required", "optional"}
+            or not all(isinstance(value, list) for value in members.values())
+        ):
+            raise ValueError("suite members")
+        for key in ("dependencies", "conflicts"):
+            if not isinstance(record.get(key, {}), dict):
+                raise ValueError("suite relations")
+        named = {*members["required"], *members["optional"]}
+        if named != {app_id for app_id, owner in marked.items() if owner == suite_id}:
+            raise ValueError("suite members")
+    return {suite_id: dict(record) for suite_id, record in suites.items()}
 
 
 def _validate_archives(archives, normalized, base):
@@ -170,7 +237,9 @@ def load_deployment_inventory(path, *, bundled_apps=()):
             raise ValueError("generation")
         core = data["core"]
         _validate_core(core)
-        normalized = _dependency_ordered(_validate_apps(data["apps"], source.parent), core.get("version"), provided)
+        apps = _validate_apps(data["apps"], source.parent)
+        suites = _validate_suites(data.get("suites", {}), apps)
+        normalized = _dependency_ordered(apps, core.get("version"), provided, suites)
         retained = data.get("retained_schema_paths", [])
         archives = data.get("migration_archives", [])
         if not isinstance(retained, list) or not isinstance(archives, list):
@@ -198,6 +267,7 @@ def load_deployment_inventory(path, *, bundled_apps=()):
             frozen,
             required_libraries=required,
             retained_libraries=tuple(kept),
+            suites=suites,
         )
     except (OSError, ValueError, TypeError, KeyError) as exc:
         raise ImproperlyConfigured("Invalid private deployment inventory.") from exc

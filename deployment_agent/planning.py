@@ -46,7 +46,7 @@ def plan_status(service: "DeploymentService", plan_id: str) -> JSON:
     result = {"id": plan_id, "state": state, "created_at": record.get("created_at")}
     if isinstance(record.get("request"), dict):
         # fetch and set: a plan chosen from the catalogue (#1091); absent on the older path.
-        keys = ("action", "artifacts", "app_ids", "fetch", "set", "accept_digests")
+        keys = ("action", "artifacts", "app_ids", "fetch", "set", "accept_digests", "suite_plan")
         result["request"] = {key: record["request"][key] for key in keys if key in record["request"]}
     if isinstance(record.get("progress"), dict):
         result["progress"] = record["progress"]
@@ -115,11 +115,16 @@ def check_preview(
     app_ids: list[str],
     *,
     ignore_plan: str | None = None,
+    suites: Sequence[JSON] = (),
 ) -> tuple[Any, Path, JSON]:
     """Checks that need the journal and the active release; the caller holds deployment_lock.
 
-    Dependency problems leave here with their details, synchronously in preview (#298).
+    Dependency problems leave here with their details, synchronously in preview (#298). ``suites``
+    are the plan's suite directives (#1140): a member moves only with its suite (``suite_member``).
     """
+    from .suites import directives, member_refusal, preview_suites
+
+    suite_plan = directives(list(suites))
     service.ensure_available(ignore_plan=ignore_plan)
     state = service.state()
     source = service.backend.active()
@@ -131,6 +136,12 @@ def check_preview(
     old_apps = {entry["manifest"]["app_id"]: entry for entry in inventory["apps"]}
     kinds = []
     manifests = []
+    covered = {item["suite_id"] for item in suite_plan}
+    installed_suites = inventory.get("suites") or {}
+    for app_id in app_ids:  # A member leaves only with its suite (#1140).
+        suite_id = (old_apps.get(app_id) or {}).get("suite_id")
+        if suite_id and suite_id not in covered:
+            raise member_refusal(suite_id, app_id, installed_suites)
     for value in artifacts:
         manifest = verified(service.store, service.config, value).manifest
         manifests.append(manifest)
@@ -138,6 +149,10 @@ def check_preview(
         component = manifest.get("app_id", "django-skeleton")
         kinds.append(component)
         existing = old_apps.get(component)
+        if manifest.get("suite"):
+            if manifest["suite"] not in covered:  # Never installed, updated or reinstalled alone (#1140).
+                raise member_refusal(manifest["suite"], component, installed_suites)
+            continue  # A member returns, joins or moves with its suite, whatever its state.
         if action == "install" and kind == "app" and existing:
             raise AgentError("already_installed_or_wrong_action", 409)
         if action == "reinstall" and (not existing or existing["state"] != "schema_retained"):
@@ -148,8 +163,11 @@ def check_preview(
         raise AgentError("duplicate_component_or_missing_core")
     check_agent_line(manifests)
     # An update may bring new dependencies along, but must update something installed.
-    if action == "update" and not any(component in old_apps for component in kinds):
+    if action == "update" and not suite_plan and not any(component in old_apps for component in kinds):
         raise AgentError("not_installed_use_install", 409)
+    target_suites = preview_suites(
+        service.store, service.config, inventory, list(zip(artifacts, manifests, strict=True)), app_ids, suite_plan
+    )
     # Resolve the resulting component set before any copy, extraction or lock work.
     core_digest = next(
         (value for value, manifest in zip(artifacts, manifests, strict=True) if manifest["kind"] == "core"),
@@ -164,6 +182,7 @@ def check_preview(
         suggest=service.catalogue_suggestions,
         store=service.store,
         core_digest=core_digest,
+        suites=target_suites,
     )
     return state, source, inventory
 
@@ -195,9 +214,10 @@ def fetch_set(service: "DeploymentService", plan_id: str) -> bool:
         return False
     request = record.get("request") or {}
     fetch = request.get("fetch") or []
+    wanted_suites = request.get("suites") or []
     if record.get("state") != "preparing":
         return False
-    if not fetch or len(request.get("artifacts") or []) == len(fetch):
+    if not wanted_suites and (not fetch or len(request.get("artifacts") or []) == len(fetch)):
         return True
     request_record = {key: record.get(key) for key in ("request", "generation", "created_at")}
     artifacts: list[str] = []
@@ -215,21 +235,23 @@ def fetch_set(service: "DeploymentService", plan_id: str) -> bool:
 
     from .catalogue import check_suite_member
 
-    suite: JSON | None = None
+    fetched: list[tuple[JSON, JSON]] = []
     try:
-        if request.get("suite"):  # The signed suite pins its members: verified before any member (#1148).
-            wanted = request["suite"]
+        # Each signed suite pins its members: verified before any member (#1148), then a directive (#1140).
+        for wanted in wanted_suites:
             suite = service.fetch_suite(
                 wanted["suite_id"],
                 wanted["version"],
                 wanted["source_id"],
                 **accepted(wanted["suite_id"], wanted["version"]),
             )
+            fetched.append((wanted, suite))
         for index, item in enumerate(fetch):
             options = accepted(item["component_id"], item["version"])
             result = service.fetch_release(item["component_id"], item["version"], item["source_id"], **options)
-            if suite is not None and item["component_id"] in suite["members"]:
-                check_suite_member(suite, result)
+            for _wanted, suite in fetched:
+                if item["component_id"] in suite["members"]:
+                    check_suite_member(suite, result)
             artifacts.append(planned_digest(result))
             current = service.store.get("plans", plan_id)
             if current.get("state") != "preparing":
@@ -239,9 +261,19 @@ def fetch_set(service: "DeploymentService", plan_id: str) -> bool:
         preparation_failed(service, plan_id, request_record, error)
         return False
     current = service.store.get("plans", plan_id)
-    done = {**current["request"], "artifacts": artifacts}
-    if suite is not None:
-        done["suite"] = {**done["suite"], "digest": suite["digest"]}
+    done = {**current["request"], "artifacts": artifacts, "suites": []}
+    done["suite_plan"] = [
+        *(done.get("suite_plan") or []),
+        *(
+            {
+                "suite_id": wanted["suite_id"],
+                "artifact": suite["digest"],
+                "optional": list(wanted.get("optional") or ()),
+                "keep": list(wanted.get("keep") or ()),
+            }
+            for wanted, suite in fetched
+        ),
+    ]
     service.store.put("plans", plan_id, {**current, "request": done})
     return True
 
@@ -273,9 +305,12 @@ def prepare(service: "DeploymentService", plan_id: str) -> Plan | None:
         request_record = {key: request_record.get(key) for key in ("request", "generation", "created_at", "progress")}
         action = request_record["request"]["action"]
         artifacts, app_ids = request_record["request"]["artifacts"], request_record["request"]["app_ids"]
+        suite_plan = list(request_record["request"].get("suite_plan") or ())
         try:
             # The lock was released between preview() and here: everything is checked again.
-            state, source, inventory = check_preview(service, action, artifacts, app_ids, ignore_plan=plan_id)
+            state, source, inventory = check_preview(
+                service, action, artifacts, app_ids, ignore_plan=plan_id, suites=suite_plan
+            )
             if inventory["generation"] != request_record["generation"]:
                 raise AgentError("generation_changed", 409)
             service.backend.manage(source, ["check_skeleton_schema"], "runtime", code="current_schema_invalid")
@@ -289,6 +324,8 @@ def prepare(service: "DeploymentService", plan_id: str) -> Plan | None:
         try:
             skipped_versions = _skipped_core_versions(service, inventory, artifacts) if action == "core_update" else []
             create_kwargs: dict[str, Any] = {"skipped_versions": skipped_versions} if skipped_versions else {}
+            if suite_plan:
+                create_kwargs["suites"] = suite_plan
             target = create_release(
                 service.config, service.store, service.backend, inventory, artifacts, app_ids, release, **create_kwargs
             )
@@ -309,6 +346,7 @@ def prepare(service: "DeploymentService", plan_id: str) -> Plan | None:
                 app_ids=list(app_ids),
                 base_generation=inventory["generation"],
                 skipped_versions=skipped_versions,
+                **({"suites": suite_plan} if suite_plan else {}),
             )
             components = [
                 {
@@ -358,6 +396,8 @@ def prepare(service: "DeploymentService", plan_id: str) -> Plan | None:
             plan["dropped_dependencies"] = dropped_dependencies(source, release)
             if skipped_versions:
                 plan["skipped_versions"] = skipped_versions
+            if suite_plan:  # What the plan does with each suite (#1140): part of the approved digest.
+                plan["suites"] = suite_changes(suite_plan, inventory, target)
             plan["resources"] = [
                 {
                     "resource": service.config["active_link"],
@@ -399,6 +439,27 @@ def prepare(service: "DeploymentService", plan_id: str) -> Plan | None:
                 remove_release(release)
             preparation_failed(service, plan_id, request_record, error)
             return None
+
+
+def suite_changes(suite_plan: Sequence[JSON], before: JSON, after: JSON) -> list[JSON]:
+    """Each suite directive with the versions it moves between and its members (#1140)."""
+    old, new = before.get("suites") or {}, after.get("suites") or {}
+    changes = []
+    for item in suite_plan:
+        suite_id = item["suite_id"]
+        record = new.get(suite_id) or {}
+        previous = old.get(suite_id) or {}
+        changes.append(
+            {
+                **item,
+                "operation": "uninstall" if item.get("remove") else "update" if previous else "install",
+                "installed": previous.get("version"),
+                "version": record.get("version"),
+                "name": record.get("name") or previous.get("name") or suite_id,
+                "members": record.get("members") or previous.get("members") or {"required": [], "optional": []},
+            }
+        )
+    return changes
 
 
 # Locks one operation may take (its table, indexes, sequence, TOAST, triggers' targets); with the
@@ -513,14 +574,20 @@ def request_preview(service: "DeploymentService", action: str, artifacts: Any, a
     """The quick checks of a preview and its ``preparing`` record, under the lock; the plan id."""
     artifacts, app_ids = preview_request(action, artifacts, app_ids)
     with deployment_lock(service.store.root):
-        state, _, _ = check_preview(service, action, artifacts, app_ids)
+        action, artifacts, app_ids, suite_plan = uploaded_suite(service, action, artifacts, app_ids)
+        state, _, _ = check_preview(service, action, artifacts, app_ids, suites=suite_plan)
         plan_id = str(uuid4())
         service.store.put(
             "plans",
             plan_id,
             {
                 "state": "preparing",
-                "request": {"action": action, "artifacts": artifacts, "app_ids": app_ids},
+                "request": {
+                    "action": action,
+                    "artifacts": artifacts,
+                    "app_ids": app_ids,
+                    **({"suite_plan": suite_plan} if suite_plan else {}),
+                },
                 "generation": state["inventory"]["generation"],
                 "created_at": now(),
                 "error": None,
@@ -528,6 +595,45 @@ def request_preview(service: "DeploymentService", action: str, artifacts: Any, a
             },
         )
     return plan_id
+
+
+def uploaded_suite(
+    service: "DeploymentService", action: str, artifacts: list[str], app_ids: list[str]
+) -> tuple[str, list[str], list[str], list[JSON]]:
+    """An uploaded ``.sksuite`` among the packages (#1140): ``(action, artifacts, removals, directives)``.
+
+    The suite's members come as the other packages of the request, or are already installed at
+    the version and digest it pins. The optional members are those sent (and, on an update,
+    those installed that the new version still has); a member the new version no longer has
+    is removed with the update.
+    """
+    from .suites import suite_package
+
+    found = [(value, suite_package(service.store, service.config, value)) for value in artifacts]
+    suites = [(value, package) for value, package in found if package is not None]
+    if not suites:
+        return action, artifacts, app_ids, []
+    if len(suites) != 1 or action not in ("install", "update"):
+        raise AgentError("invalid_action_targets")
+    artifact, package = suites[0]
+    suite_id = package.manifest["suite_id"]
+    rest = [value for value in artifacts if value != artifact]
+    sent = {verified(service.store, service.config, value).manifest.get("app_id") for value in rest}
+    inventory = service.state()["inventory"]
+    record = (inventory.get("suites") or {}).get(suite_id)
+    optional_members = {app_id for app_id, member in package.members.items() if member["optional"]}
+    chosen = optional_members & (sent | set((record or {}).get("members", {}).get("optional", ())))
+    wanted = {app_id for app_id, member in package.members.items() if not member["optional"]} | chosen
+    leaving = sorted(
+        entry["manifest"]["app_id"]
+        for entry in inventory["apps"]
+        if entry.get("suite_id") == suite_id and entry["manifest"]["app_id"] not in wanted
+    )
+    has_update = record is not None or any(
+        entry["manifest"]["app_id"] in sent and entry["state"] == "installed" for entry in inventory["apps"]
+    )
+    directive = {"suite_id": suite_id, "artifact": artifact, "optional": sorted(chosen), "keep": []}
+    return ("update" if has_update else "install"), rest, leaving, [directive]
 
 
 def request_set_preview(service: "DeploymentService", body: object) -> str:
@@ -555,10 +661,11 @@ def request_set_preview(service: "DeploymentService", body: object) -> str:
                 "request": {
                     "action": selection["action"],
                     "artifacts": [],
-                    "app_ids": [],
+                    "app_ids": selection["removals"],
                     "fetch": selection["fetch"],
                     "set": {**request, "changes": selection["changes"]},
-                    **({"suite": selection["suite"]} if selection.get("suite") else {}),
+                    "suites": selection["suites"],
+                    "suite_plan": selection["suite_plan"],
                     **({"accept_digests": accepted, "actor_id": actor} if accepted else {}),
                 },
                 "generation": state["inventory"]["generation"],

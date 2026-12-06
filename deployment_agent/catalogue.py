@@ -4,7 +4,7 @@ import hashlib
 import json
 import platform
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urljoin, urlsplit
@@ -32,6 +32,7 @@ from .storage import (
     log_internal_error,
     now,
 )
+from .suites import member_refusal
 from .types import JSON
 
 if TYPE_CHECKING:
@@ -332,7 +333,11 @@ class Evaluation:
                         },
                     )
         self.apps = AppSets(
-            inventory, app_entries, python=python_version, provided=installed_bundled_app_ids(service.config)
+            inventory,
+            app_entries,
+            python=python_version,
+            provided=installed_bundled_app_ids(service.config),
+            suites=self.suite_entries,
         )
         self.enforce_lines = not service.config.get("allow_version_jumps", False)
 
@@ -408,8 +413,13 @@ SET_KINDS: dict[str, tuple[str, ...]] = {
     "app_install": ("component_id", "version", "source_id"),
     "apps_update_all": (),
     "suite_install": ("suite_id", "version", "source_id"),
+    "suite_update": ("suite_id", "version", "source_id"),
+    "suite_uninstall": ("suite_id",),
 }
+# Optional lists of app ids (#1140): the optional members chosen, the dropped members kept alone.
+SET_LISTS: dict[str, tuple[str, ...]] = {"suite_install": ("optional",), "suite_update": ("optional", "keep")}
 SET_SCOPES = ("required", "all")
+MAX_SET_LIST = 64
 
 
 MAX_ACCEPTED_DIGESTS = 32
@@ -446,13 +456,22 @@ def set_request(body: object) -> JSON:
     if not isinstance(body, dict) or body.get("kind") not in SET_KINDS:
         raise AgentError("invalid_set_request")
     fields = SET_KINDS[body["kind"]]
-    if set(body) != {"kind", *fields}:
+    lists = SET_LISTS.get(body["kind"], ())
+    if not {"kind", *fields} <= set(body) <= {"kind", *fields, *lists}:
         raise AgentError("unknown_fields")
     if not all(isinstance(body[name], str) and 0 < len(body[name]) <= 128 for name in fields):
         raise AgentError("invalid_set_request")
     if "scope" in body and body["scope"] not in SET_SCOPES:
         raise AgentError("invalid_set_request")
-    return dict(body)
+    for name in lists:
+        if name in body and (
+            not isinstance(body[name], list)
+            or len(body[name]) > MAX_SET_LIST
+            or len(set(body[name])) != len(body[name])
+            or not all(isinstance(value, str) and 0 < len(value) <= 128 for value in body[name])
+        ):
+            raise AgentError("invalid_set_request")
+    return {key: sorted(value) if isinstance(value, list) else value for key, value in body.items()}
 
 
 def _unsatisfiable(resolution: SetResolution) -> AgentError:
@@ -479,15 +498,20 @@ def _first_core_step(path: JSON, version: str, source_id: str) -> JSON | None:
 def set_selection(service: "DeploymentService", request: JSON) -> JSON:
     """The plan a ``/plan-set`` request means, computed from the verified caches only (#1091).
 
-    ``{action, fetch: [{component_id, version, source_id}], changes, core, suite}``; ``core`` is the
-    core version of a ``core_step``, else ``None``; ``suite`` names the signed suite whose package
-    pins the members (#1148), else ``None``. The web never sends the set: a request that no
-    longer matches the cache (another first step, a release gone) is refused.
+    ``{action, fetch: [{component_id, version, source_id}], changes, core, suites, suite_plan,
+    removals}``; ``core`` is the core version of a ``core_step``, else ``None``. ``suites`` lists
+    the signed suites whose ``.sksuite`` is fetched first (#1148) and becomes a directive of the
+    plan with the optional members chosen and the dropped members kept (#1140); ``suite_plan``
+    holds the directives that need no package (a suite taken out) and ``removals`` the members
+    the plan takes out. A suite moves as one unit: the solver pins every member to the suite's
+    version. The web never sends the set: a request that no longer matches the cache is refused.
     """
     evaluation = Evaluation(service, service.state()["inventory"])
     kind = request["kind"]
+    if kind == "suite_uninstall":
+        return _suite_uninstall(evaluation, request["suite_id"])
     core: str | None = None
-    suite: JSON | None = None
+    wanted: dict[str, JSON] = {}  # suite_id -> the explicit choice of a suite_install or suite_update
     if kind == "core_step":
         path = evaluation.core_path()
         step = _first_core_step(path, request["version"], request["source_id"])
@@ -498,14 +522,17 @@ def set_selection(service: "DeploymentService", request: JSON) -> JSON:
             raise AgentError("set_unavailable", 409)
         core = request["version"]
         fetch = [{"component_id": CORE_COMPONENT, "version": core, "source_id": request["source_id"]}]
-        action = "core_update"
     else:
         if kind == "apps_update_all":
             resolution = evaluation.update_all()
         elif kind == "app_install":
-            if request["component_id"] in evaluation.apps.installed or request["component_id"] == CORE_COMPONENT:
+            component = request["component_id"]
+            if component in evaluation.apps.installed or component == CORE_COMPONENT:
                 raise AgentError("already_installed_or_wrong_action", 409)
-            entry = evaluation.apps.index.get((request["component_id"], request["version"]))
+            owner = evaluation.apps.member_suite(component)
+            if owner is not None:  # A member is installed with its suite, never alone (#1140).
+                raise member_refusal(owner["suite_id"], component, {owner["suite_id"]: owner})
+            entry = evaluation.apps.index.get((component, request["version"]))
             if entry is None or entry["source_id"] != request["source_id"]:
                 raise AgentError("invalid_catalogue_selection")
             resolution, _ = evaluation.apps.solve(
@@ -513,38 +540,197 @@ def set_selection(service: "DeploymentService", request: JSON) -> JSON:
                 evaluation.apps.installed,
                 "minimal",
                 django=evaluation.django,
-                required={request["component_id"]: request["version"]},
+                required={component: request["version"]},
             )
         else:
-            suites = [
-                suite
-                for suite in evaluation.suite_entries
-                if (suite["suite_id"], suite["version"], suite["source_id"])
-                == (request["suite_id"], request["version"], request["source_id"])
-            ]
-            if len(suites) != 1:
-                raise AgentError("invalid_catalogue_selection")
-            if suites[0]["signed"]:  # A v4 suite: its .sksuite is fetched and verified first (#1148).
-                suite = {key: request[key] for key in ("suite_id", "version", "source_id")}
-            resolution, _ = evaluation.apps.solve(
-                evaluation.core,
-                evaluation.apps.installed,
-                "minimal",
-                django=evaluation.django,
-                required=dict(suites[0]["members"]),
-            )
+            resolution, wanted = _suite_resolution(evaluation, request)
         if not resolution.ok:
             raise _unsatisfiable(resolution)
         changes = [choice.as_dict() for choice in resolution.changes]
-        if not changes:
+        if not changes and not wanted:
             raise AgentError("nothing_to_update", 409)
         fetch = []
-        action = _app_action(changes)
+    apps = [change for change in changes if change.get("kind", "app") == "app"]
+    moved = {change["component_id"]: change for change in changes if change.get("kind") == "suite"}
+    suites, removals = _suite_directives(evaluation, moved, wanted)
+    _check_dependents(evaluation, removals, [], moving={item["suite_id"] for item in suites})
     fetch += [
         {"component_id": change["component_id"], "version": change["version"], "source_id": change["source_id"]}
-        for change in changes
+        for change in apps
     ]
-    return {"action": action, "fetch": fetch, "changes": changes, "core": core, "suite": suite}
+    if kind == "core_step":
+        action = "core_update"
+    elif apps:
+        action = _app_action(apps)
+    else:
+        action = "update" if any(item["installed"] for item in suites) else "install"
+    return {
+        "action": action,
+        "fetch": fetch,
+        "changes": changes,
+        "core": core,
+        "suites": [{key: item[key] for key in SUITE_FETCH} for item in suites],
+        "suite_plan": [],
+        "removals": removals,
+    }
+
+
+SUITE_FETCH = ("suite_id", "version", "source_id", "optional", "keep")
+
+
+def _suite_resolution(evaluation: Evaluation, request: JSON) -> tuple[SetResolution, dict[str, JSON]]:
+    """The set of a ``suite_install`` or ``suite_update`` and the explicit choice it names (#1140).
+
+    A v3 suite (no package) still installs its members as apps of their own (#1088).
+    """
+    kind, suite_id = request["kind"], request["suite_id"]
+    found = [
+        suite
+        for suite in evaluation.suite_entries
+        if (suite["suite_id"], suite["version"], suite["source_id"])
+        == (suite_id, request["version"], request["source_id"])
+    ]
+    if len(found) != 1:
+        raise AgentError("invalid_catalogue_selection")
+    suite = found[0]
+    record = evaluation.apps.installed_suites.get(suite_id)
+    if kind == "suite_install" and record is not None:
+        raise AgentError("already_installed_or_wrong_action", 409)
+    if kind == "suite_update" and (record is None or not suite["signed"]):
+        raise AgentError("suite_not_installed", 409, details={"suite_id": suite_id})
+    if not suite["signed"]:
+        if request.get("optional"):
+            raise AgentError("invalid_catalogue_selection")
+        resolution, _ = evaluation.apps.solve(
+            evaluation.core,
+            evaluation.apps.installed,
+            "minimal",
+            django=evaluation.django,
+            required=dict(suite["members"]),
+        )
+        return resolution, {}
+    if record is not None and Version(suite["version"]) < Version(record["version"]):
+        raise AgentError("downgrade_forbidden", 409)
+    if "optional" in request:
+        chosen = frozenset(request["optional"])
+    else:
+        chosen = frozenset(record["members"]["optional"] if record else ()) & frozenset(suite["optional"])
+    if not chosen <= set(suite["optional"]):
+        raise AgentError("invalid_catalogue_selection")
+    keep = set(request.get("keep") or ())
+    members = set(suite["members"]) | chosen
+    leaving = set(_record_members(record)) - members
+    if not keep <= leaving:
+        raise AgentError("invalid_catalogue_selection")
+    if (
+        record is not None
+        and suite["version"] == record["version"]
+        and not leaving
+        and chosen == set(record["members"]["optional"])
+    ):
+        raise AgentError("nothing_to_update", 409)
+    resolution, _ = evaluation.apps.solve(
+        evaluation.core,
+        evaluation.apps.installed,
+        "minimal",
+        django=evaluation.django,
+        required={suite_id: suite["version"], **{app_id: suite["optional"][app_id] for app_id in sorted(chosen)}},
+        optional={suite_id: chosen},
+    )
+    return resolution, {
+        suite_id: {
+            "suite_id": suite_id,
+            "version": suite["version"],
+            "source_id": suite["source_id"],
+            "optional": sorted(chosen),
+            "keep": sorted(keep),
+        }
+    }
+
+
+def _record_members(record: JSON | None) -> list[str]:
+    if not record:
+        return []
+    return [*record["members"]["required"], *record["members"]["optional"]]
+
+
+def _suite_directives(
+    evaluation: Evaluation, moved: Mapping[str, JSON], wanted: Mapping[str, JSON]
+) -> tuple[list[JSON], list[str]]:
+    """The suites the plan fetches, each with its choice, and the members it takes out (#1140).
+
+    A suite the solver moves keeps the optional members it has (those the new version still
+    has); a member the new version no longer has, or an optional one left out, is removed with
+    it unless the operator keeps it alone (``keep``).
+    """
+    result: list[JSON] = []
+    removals: set[str] = set()
+    for suite_id in sorted({*moved, *wanted}):
+        record = evaluation.apps.installed_suites.get(suite_id)
+        change = moved.get(suite_id)
+        choice = wanted.get(suite_id)
+        if choice is None:
+            if change is None or change["source_id"] is None:
+                continue
+            entry = evaluation.apps.suite_entry(suite_id, change["version"], change["source_id"])
+            optional = sorted(set(_record_members(record)) & set(entry["optional"]))
+            choice = {
+                "suite_id": suite_id,
+                "version": change["version"],
+                "source_id": change["source_id"],
+                "optional": optional,
+                "keep": [],
+            }
+        entry = evaluation.apps.suite_entry(suite_id, choice["version"], choice["source_id"])
+        members = set(entry["members"]) | set(choice["optional"])
+        removals |= set(_record_members(record)) - members - set(choice["keep"])
+        result.append({**choice, "installed": record["version"] if record else None})
+    installed = {
+        entry for entry in evaluation.apps.installed if evaluation.apps.installed[entry].get("kind") != "suite"
+    }
+    return result, sorted(removals & installed)
+
+
+def _suite_uninstall(evaluation: Evaluation, suite_id: str) -> JSON:
+    """Every member out with the suite (#1140); refused while an app or suite outside depends on them."""
+    record = evaluation.apps.installed_suites.get(suite_id)
+    if record is None:
+        raise AgentError("suite_not_installed", 409, details={"suite_id": suite_id})
+    removals = sorted(
+        app_id for app_id in _record_members(record) if (evaluation.apps.installed.get(app_id) or {}).get("version")
+    )
+    _check_dependents(evaluation, removals, [suite_id])
+    return {
+        "action": "uninstall",
+        "fetch": [],
+        "changes": [],
+        "core": None,
+        "suites": [],
+        "suite_plan": [{"suite_id": suite_id, "remove": True}],
+        "removals": removals,
+    }
+
+
+def _check_dependents(
+    evaluation: Evaluation, removals: Sequence[str], suites: Sequence[str], *, moving: set[str] | None = None
+) -> None:
+    """``installed_dependents`` when an app or suite that stays depends on what the plan takes out.
+
+    A suite the plan moves (``moving``) no longer pins the members its new version leaves out.
+    """
+    gone = {*removals, *suites}
+    skipped = gone | (moving or set())
+    if not gone:
+        return
+    blocked = [
+        {"code": "installed_dependents", "component": component, "dependency": dependency}
+        for component, record in sorted(evaluation.apps.installed.items())
+        if component not in skipped
+        for dependency in sorted(record.get("dependencies") or {})
+        if dependency in gone
+    ]
+    if blocked:
+        raise AgentError("installed_dependents", 409, details=blocked[:MAX_SET_PROBLEMS])
 
 
 MAX_SET_PROBLEMS = 64
@@ -558,10 +744,21 @@ class AppSets:
     the suites ask the same question many times.
     """
 
-    def __init__(self, inventory: JSON, entries: list[JSON], *, python: str, provided: tuple[str, ...]):
+    def __init__(
+        self,
+        inventory: JSON,
+        entries: list[JSON],
+        *,
+        python: str,
+        provided: tuple[str, ...],
+        suites: Sequence[JSON] = (),
+    ):
         self.entries = entries
         self.python = python
         self.provided = provided
+        # Signed suites are components of the set whose dependencies pin each member (#1140).
+        self.suite_entries = [suite for suite in suites if suite.get("signed")]
+        self.installed_suites: dict[str, JSON] = dict(inventory.get("suites") or {})
         self.index: dict[tuple[str, str], JSON] = {}
         for entry in entries:  # Same version from two sources: the first source wins.
             self.index.setdefault((entry["component_id"], entry["version"]), entry)
@@ -577,7 +774,63 @@ class AppSets:
                 "compatibility": manifest.get("compatibility", {}),
                 "local": entry.get("origin") == "project-local" or entry["state"] == "project-local",
             }
+        for suite_id, record in self.installed_suites.items():
+            members = [app_id for app_id in _record_members(record) if app_id in self.installed]
+            self.installed[suite_id] = {
+                "version": record["version"],
+                "dependencies": {
+                    **(record.get("dependencies") or {}),
+                    **{app_id: f"=={record['version']}" for app_id in members},
+                },
+                "conflicts": record.get("conflicts") or {},
+                "compatibility": _suite_compatibility(record.get("compatibility")),
+                "local": False,
+                "kind": "suite",
+            }
+        self.optional_installed = {
+            suite_id: frozenset(record["members"]["optional"]) for suite_id, record in self.installed_suites.items()
+        }
         self._memo: dict[tuple[object, ...], tuple[SetResolution, dict[str, JSON]]] = {}
+
+    def member_suite(self, app_id: str) -> JSON | None:
+        """The installed or indexed suite ``app_id`` is a member of, if any (#1140)."""
+        for suite_id, record in sorted(self.installed_suites.items()):
+            if app_id in _record_members(record):
+                return {"suite_id": suite_id, "name": record.get("name") or suite_id}
+        for suite in self.suite_entries:
+            if app_id in suite["members"] or app_id in suite["optional"]:
+                return {"suite_id": suite["suite_id"], "name": suite.get("name") or suite["suite_id"]}
+        return None
+
+    def suite_entry(self, suite_id: str, version: str, source_id: str) -> JSON:
+        for suite in self.suite_entries:
+            if (suite["suite_id"], suite["version"], suite["source_id"]) == (suite_id, version, source_id):
+                return suite
+        raise AgentError("invalid_catalogue_selection")
+
+    def _suite_candidates(self, optional: Mapping[str, frozenset[str]]) -> list[JSON]:
+        """Each signed suite as a set component: it depends on every member at its exact version."""
+        result = []
+        for suite in self.suite_entries:
+            chosen = optional.get(suite["suite_id"], frozenset()) & set(suite["optional"])
+            pins = {**suite["members"], **{app_id: suite["optional"][app_id] for app_id in chosen}}
+            result.append(
+                {
+                    "kind": "suite",
+                    "component_id": suite["suite_id"],
+                    "version": suite["version"],
+                    "source_id": suite["source_id"],
+                    "digest": suite.get("digest"),
+                    "dependencies": {
+                        **(suite.get("dependencies") or {}),
+                        **{app_id: f"=={version}" for app_id, version in pins.items()},
+                    },
+                    "conflicts": suite.get("conflicts") or {},
+                    "compatibility": _suite_compatibility(suite.get("compatibility")),
+                    "migrations": {"from_versions": ">=0"},  # A suite moves from any older version.
+                }
+            )
+        return result
 
     def solve(
         self,
@@ -587,35 +840,45 @@ class AppSets:
         *,
         django: str | None = None,
         required: dict[str, str | None] | None = None,
+        optional: Mapping[str, frozenset[str]] | None = None,
     ) -> tuple[SetResolution, dict[str, JSON]]:
-        """The set for ``core`` from ``state``, and the state of the apps once it is applied."""
+        """The set for ``core`` from ``state``, and the state of the apps once it is applied.
+
+        ``optional`` names, per suite, the optional members its new version pins (by default the
+        ones installed).
+        """
+        selection = {**self.optional_installed, **(optional or {})}
         key = (
             core,
             prefer,
             django,
             tuple(sorted((app_id, record["version"]) for app_id, record in state.items())),
             tuple(sorted((required or {}).items())),
+            tuple(sorted((suite_id, tuple(sorted(members))) for suite_id, members in selection.items())),
         )
         if key not in self._memo:
+            suites = self._suite_candidates(selection)
             resolution = solve_component_set(
                 core=core,
                 python=self.python,
                 django=django,
                 installed=state,
-                candidates=self.entries,
+                candidates=[*self.entries, *suites],
                 provided=self.provided,
                 required=required,
                 prefer=prefer,
             )
+            index = {**self.index, **{(entry["component_id"], entry["version"]): entry for entry in suites}}
             after = dict(state)
             for choice in resolution.changes:
-                entry = self.index[(choice.component_id, choice.version)]
+                entry = index[(choice.component_id, choice.version)]
                 after[choice.component_id] = {
                     "version": entry["version"],
                     "dependencies": entry.get("dependencies", {}),
                     "conflicts": entry.get("conflicts", {}),
                     "compatibility": entry["compatibility"],
                     "local": False,
+                    "kind": entry.get("kind", "app"),
                 }
             self._memo[key] = (resolution, after)
         return self._memo[key]
@@ -623,8 +886,10 @@ class AppSets:
     def suites(self, suites: list[JSON], core: str, *, django: str | None) -> list[JSON]:
         """Per source and suite id, the newest version whose members install on ``core`` (#1093).
 
-        ``state`` is ``installed`` (every member at the suite's version or newer), ``partial``,
-        ``available`` or ``incompatible`` (no version resolves; the newest one's problems).
+        ``state`` is ``installed`` (the suite, or every member of an unsigned one, at that version
+        or newer), ``update`` (an installed suite with a newer version that resolves, #1140),
+        ``partial``, ``available`` or ``incompatible`` (no version resolves; the newest one's
+        problems). An installed suite whose source offers nothing newer stays ``installed``.
         """
         groups: dict[tuple[str, str], list[JSON]] = {}
         for suite in suites:
@@ -632,17 +897,29 @@ class AppSets:
         result: list[JSON] = []
         for _key, versions in sorted(groups.items()):
             versions.sort(key=lambda suite: Version(suite["version"]), reverse=True)
+            newest = versions[0]
+            record = self.installed_suites.get(newest["suite_id"]) if newest["signed"] else None
+            if record is not None:
+                versions = [suite for suite in versions if Version(suite["version"]) >= Version(record["version"])]
+                if not versions or versions[0]["version"] == record["version"]:
+                    result.append(self._installed_card(versions[0] if versions else None, record, newest))
+                    continue
             chosen, resolution = versions[0], None
             for suite in versions:
-                attempt, _ = self.solve(core, self.installed, "minimal", django=django, required=dict(suite["members"]))
+                attempt, _ = self.solve(core, self.installed, "minimal", django=django, required=self._pins(suite))
                 if attempt.ok:
                     chosen, resolution = suite, attempt
                     break
             if resolution is None:
-                failed, _ = self.solve(core, self.installed, "minimal", django=django, required=dict(chosen["members"]))
+                failed, _ = self.solve(core, self.installed, "minimal", django=django, required=self._pins(chosen))
+                if record is not None:  # Installed, with a newer version that does not resolve here.
+                    card = self._installed_card(None, record, newest)
+                    result.append({**card, "blocked_version": newest["version"], "problems": _problems(failed)})
+                    continue
                 result.append(_suite_card(chosen, "incompatible", [], [], failed.problems))
                 continue
             choices = {choice.component_id: choice for choice in resolution.choices}
+            wanted = self._wanted(chosen)
             members = [
                 {
                     "component_id": app_id,
@@ -650,14 +927,91 @@ class AppSets:
                     "installed": (self.installed.get(app_id) or {}).get("version"),
                     "action": choices[app_id].action if app_id in choices else "keep",
                 }
-                for app_id, version in sorted(chosen["members"].items())
+                for app_id, version in sorted(wanted.items())
             ]
-            extra = [choice.as_dict() for choice in resolution.changes if choice.component_id not in chosen["members"]]
-            kept = sum(member["action"] == "keep" for member in members)
-            present = sum(member["installed"] is not None for member in members)
-            state = "installed" if kept == len(members) else "partial" if present else "available"
-            result.append(_suite_card(chosen, state, members, extra, ()))
+            extra = [
+                choice.as_dict()
+                for choice in resolution.changes
+                if choice.component_id not in wanted and choice.component_id != chosen["suite_id"]
+            ]
+            if record is not None:
+                state = "update"
+            else:
+                kept = sum(member["action"] == "keep" for member in members)
+                present = sum(member["installed"] is not None for member in members)
+                state = (
+                    "installed"
+                    if kept == len(members) and not chosen["signed"]
+                    else "partial"
+                    if present
+                    else "available"
+                )
+            card = _suite_card(chosen, state, members, extra, ())
+            result.append(self._with_installed(card, chosen, record))
         return result
+
+    def _pins(self, suite: JSON) -> dict[str, str | None]:
+        if not suite["signed"]:
+            return dict(suite["members"])
+        return {suite["suite_id"]: suite["version"]}
+
+    def _wanted(self, suite: JSON) -> dict[str, str]:
+        """The members a version brings: required, and the optional ones installed now."""
+        installed = self.optional_installed.get(suite["suite_id"], frozenset())
+        return {
+            **suite["members"],
+            **{app_id: version for app_id, version in suite["optional"].items() if app_id in installed},
+        }
+
+    def _with_installed(self, card: JSON, suite: JSON | None, record: JSON | None) -> JSON:
+        """The installed version, the optional members and those a new version drops (#1140)."""
+        installed = set(_record_members(record))
+        offered = set(suite["members"]) | set(suite["optional"]) if suite is not None else installed
+        return {
+            **card,
+            "signed": bool(suite["signed"]) if suite is not None else True,
+            "installed": record["version"] if record else None,
+            "optional": [
+                {"component_id": app_id, "version": version, "installed": app_id in installed}
+                for app_id, version in sorted((suite or {}).get("optional", {}).items())
+            ],
+            "dropped": sorted(installed - offered),
+        }
+
+    def _installed_card(self, suite: JSON | None, record: JSON, origin: JSON) -> JSON:
+        """An installed suite with nothing newer to apply; ``origin`` is its newest index entry."""
+        members = [
+            {
+                "component_id": app_id,
+                "version": record["version"],
+                "installed": (self.installed.get(app_id) or {}).get("version"),
+                "action": "keep",
+            }
+            for app_id in sorted(_record_members(record))
+        ]
+        card = {
+            "suite_id": origin["suite_id"],
+            "version": record["version"],
+            "source_id": origin["source_id"],
+            "name": record.get("name") or origin.get("name"),
+            "description": origin.get("description", ""),
+            "notes": origin.get("notes", ""),
+            "state": "installed",
+            "members": members,
+            "extra": [],
+            "problems": [],
+        }
+        return self._with_installed(card, suite, record)
+
+
+def _problems(resolution: SetResolution) -> list[JSON]:
+    return [problem.as_dict() for problem in resolution.problems[:MAX_SET_PROBLEMS]]
+
+
+def _suite_compatibility(compatibility: object) -> JSON:
+    """A suite's ranges in the shape the set solver checks; Django is checked by each member."""
+    ranges = compatibility if isinstance(compatibility, dict) else {}
+    return {"skeleton": ranges.get("skeleton") or ">=0", "python": ranges.get("python") or ">=0", "django": ">=0"}
 
 
 def _suite_card(

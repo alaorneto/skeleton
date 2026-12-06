@@ -53,6 +53,7 @@ class Plan(TypedDict, total=False):
     resources: list[JSON]
     dropped_dependencies: list[str]
     skipped_versions: list[str]  # intermediate core versions bridged on a verified lineage (#1126)
+    suites: list[JSON]  # what the plan does with each suite (#1140)
     rollout_mode: str  # "rolling" or "window" (#682)
     rollout_reason: str | None
     migration_mode: str  # "atomic", "one_by_one" or "none" (#1000)

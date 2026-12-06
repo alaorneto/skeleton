@@ -389,7 +389,11 @@ SET_KINDS = {
     "app_install": ("component_id", "version", "source_id"),
     "apps_update_all": (),
     "suite_install": ("suite_id", "version", "source_id"),
+    "suite_update": ("suite_id", "version", "source_id"),
+    "suite_uninstall": ("suite_id",),
 }
+# Lists of app ids a suite plan may carry (#1140): optional members chosen, dropped members kept.
+SET_LISTS = {"suite_install": ("optional",), "suite_update": ("optional", "keep")}
 SET_SCOPES = ("required", "all")
 
 
@@ -415,10 +419,21 @@ def request_set_preview(*, user, kind, accept_digests=None, **fields):
                 raise ValidationError("Invalid accepted digests.")
         extra = {"accept_digests": [dict(value) for value in accept_digests], "actor_id": str(user.pk)}
     names = SET_KINDS.get(kind)
-    if names is None or set(fields) != set(names):
+    lists = SET_LISTS.get(kind, ())
+    if names is None or not set(names) <= set(fields) <= {*names, *lists}:
         raise ValidationError("Unsupported plan selection.")
     if not all(isinstance(fields[name], str) and 0 < len(fields[name]) <= 128 for name in names):
         raise ValidationError("Invalid plan selection.")
+    for name in lists:
+        values = fields.get(name)
+        if values is not None and (
+            not isinstance(values, list | tuple)
+            or len(values) > 64
+            or not all(isinstance(value, str) and 0 < len(value) <= 128 for value in values)
+        ):
+            raise ValidationError("Invalid plan selection.")
+        if values is not None:
+            fields[name] = sorted(set(values))
     if "scope" in fields and fields["scope"] not in SET_SCOPES:
         raise ValidationError("Invalid plan selection.")
     summary = agent_client().preview_set(kind=kind, **fields, **extra)

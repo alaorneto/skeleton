@@ -485,3 +485,118 @@ def test_catalog_agent_upgrade_needs_csrf_recent_auth_and_capability(admin, monk
         grant_platform_role(actor=admin, user=auditor, role="auditor")
     denied = support.login(auditor, password=PASSWORD, csrf=False)
     assert denied.post(reverse("platform:updates-agent"), data).status_code == 403
+
+
+# The suite installed as one unit (#1140).
+
+
+def installed_suite(state="installed", **fields):
+    card = suite(state, [member("acme_a", "keep" if state == "installed" else "update", "1.3.0")])
+    return {
+        **card,
+        "signed": True,
+        "installed": "1.3.0" if state == "update" else "1.4.0",
+        "optional": [{"component_id": "acme_c", "version": "1.4.0", "installed": True}],
+        "dropped": [],
+        **fields,
+    }
+
+
+def test_an_installed_suite_is_updated_or_removed_as_a_unit(admin, monkeypatch, subtests):
+    client = support.login(admin, password=PASSWORD, csrf=False)
+    url = reverse("platform:updates-apps")
+    with subtests.test("update: the versions, the optional members and the members it drops"):
+        card = installed_suite("update", dropped=["acme_b"])
+        set_agent(monkeypatch, status=status([], suites=[card]))
+        body = client.get(url).content.decode()
+        assert "Acme Core 1.3.0 → 1.4.0" in body and "Atualizar a suíte" in body
+        assert 'name="kind" value="suite_update"' in body and 'name="optional_sent" value="1"' in body
+        assert 'name="optional" value="acme_c" checked' in body and 'name="keep" value="acme_b"' in body
+        assert "Remover a suíte" in body and 'name="kind" value="suite_uninstall"' in body
+    with subtests.test("installed: only removal"):
+        set_agent(monkeypatch, status=status([], suites=[installed_suite()]))
+        body = client.get(url).content.decode()
+        assert "Remover a suíte" in body and "Atualizar a suíte" not in body
+    with subtests.test("installed with a newer version that does not resolve"):
+        problems = [{"code": "no_compatible_release", "component": "acme_a", "dependency": "skeleton", "required": "x"}]
+        set_agent(monkeypatch, status=status([], suites=[installed_suite(blocked_version="1.5.0", problems=problems)]))
+        body = client.get(url).content.decode()
+        assert "A versão 1.5.0 da suíte não pode ser instalada" in body and "Remover a suíte" in body
+
+
+def test_suite_choices_reach_the_agent_and_nothing_else(admin, monkeypatch, subtests):
+    double = set_agent(monkeypatch, status=status([]))
+    client = support.login(admin, password=PASSWORD, csrf=False)
+    identity = {"suite_id": "acme-core", "version": "1.4.0", "source_id": "acme"}
+    with subtests.test("update with optional and kept members"):
+        client.post(
+            reverse("platform:updates-set"),
+            {"kind": "suite_update", **identity, "optional": ["acme_c"], "keep": ["acme_b"], "optional_sent": "1"},
+        )
+        assert sets(double)[-1] == {"kind": "suite_update", **identity, "optional": ["acme_c"], "keep": ["acme_b"]}
+    with subtests.test("no optional box ticked means none"):
+        client.post(reverse("platform:updates-set"), {"kind": "suite_install", **identity, "optional_sent": "1"})
+        assert sets(double)[-1] == {"kind": "suite_install", **identity, "optional": []}
+    with subtests.test("uninstall sends only the suite"):
+        client.post(
+            reverse("platform:updates-set"), {"kind": "suite_uninstall", "suite_id": "acme-core", "version": "x"}
+        )
+        assert sets(double)[-1] == {"kind": "suite_uninstall", "suite_id": "acme-core"}
+    with subtests.test("the service refuses lists on other kinds"), pytest.raises(ValidationError):
+        with request_context(actor=admin, request_id=uuid4(), source="test:set"):
+            request_set_preview(user=admin, kind="apps_update_all", optional=["acme_c"])
+
+
+def test_members_have_no_actions_of_their_own(admin, monkeypatch):
+    double = set_agent(monkeypatch, status=status([], suites=[installed_suite()]))
+    suites = {
+        "acme-core": {"version": "1.4.0", "name": "Acme Core", "members": {"required": ["acme_a"], "optional": []}}
+    }
+
+    def inventory():
+        return {
+            "generation": 1,
+            "apps": [
+                {"state": "installed", "suite_id": "acme-core", "manifest": {"app_id": "acme_a", "name": "Acme A"}},
+                {"state": "installed", "manifest": {"app_id": "org.example.notes", "name": "Notas"}},
+            ],
+            "suites": suites,
+            "agent": double.agent,
+        }
+
+    double.inventory = inventory
+    client = support.login(admin, password=PASSWORD, csrf=False)
+    body = client.get(reverse("platform:updates-apps")).content.decode()
+    assert "Parte da suíte Acme Core: atualizada e retirada com ela" in body
+    assert body.count('name="app_ids" value="acme_a"') == 0 and 'name="app_ids" value="org.example.notes"' in body
+
+
+def test_the_plan_summary_says_what_happens_to_each_suite(admin, monkeypatch):
+    plan = {
+        "id": PLAN_ID,
+        "state": "ready",
+        "request": {"action": "update"},
+        "plan": {
+            "action": "update",
+            "components": [],
+            "suites": [
+                {
+                    "suite_id": "acme-core",
+                    "operation": "update",
+                    "installed": "1.3.0",
+                    "version": "1.4.0",
+                    "name": "Acme Core",
+                    "members": {"required": ["acme_a"], "optional": ["acme_c"]},
+                    "keep": ["acme_b"],
+                },
+                {"suite_id": "other", "operation": "uninstall", "name": "Outra", "members": {}},
+                {"suite_id": "bad", "operation": "explode"},
+            ],
+        },
+    }
+    set_agent(monkeypatch, status=status([]), plan=plan)
+    client = support.login(admin, password=PASSWORD, csrf=False)
+    body = client.get(reverse("platform:updates-preview", args=[PLAN_ID])).content.decode()
+    assert "Suíte Acme Core" in body and "todos os membros passam de 1.3.0 para 1.4.0" in body
+    assert "opcionais: acme_c" in body and "Continuam instalados fora da suíte: acme_b" in body
+    assert "Suíte Outra" in body and "retirada com todos os membros" in body and "explode" not in body

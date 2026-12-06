@@ -226,8 +226,16 @@ def dependency_error(resolution: "Resolution", suggest: Callable[..., Any] | Non
 
 
 def resolve_target(
-    manifests: Sequence[JSON], *, core: str, environment: Mapping[str, Any], django: str, provided: Iterable[str] = ()
+    manifests: Sequence[JSON],
+    *,
+    core: str,
+    environment: Mapping[str, Any],
+    django: str,
+    provided: Iterable[str] = (),
+    suites: Mapping[str, Any] | None = None,
 ) -> "Resolution":
+    from .suites import suite_relations
+
     try:
         return resolve_dependencies(
             manifests,
@@ -236,6 +244,7 @@ def resolve_target(
             django=django,
             target_environment=environment,
             provided=provided,
+            suites=suite_relations(suites or {}),
         )
     except PackageError:
         raise AgentError("target_runtime_incompatible", 409) from None
@@ -251,11 +260,13 @@ def check_plan_dependencies(
     *,
     store: "Store | None" = None,
     core_digest: str | None = None,
+    suites: Mapping[str, Any] | None = None,
 ) -> "Resolution | None":
     """Resolve the resulting component set before any copy, extraction or lock work.
 
     suggest(dependency, required, target) returns catalogue releases for a missing or
-    out-of-range dependency; the operator decides whether to add them to the plan.
+    out-of-range dependency; the operator decides whether to add them to the plan. ``suites``
+    is the target ``suites`` section (#1140): a suite the plan removes keeps its dependents.
     """
     core = (inventory.get("core") or {}).get("manifest")
     apps = {
@@ -269,10 +280,12 @@ def check_plan_dependencies(
         else:
             apps[manifest["app_id"]] = manifest
     removed = set(removals)
+    target_suites = dict(inventory.get("suites") or {}) if suites is None else dict(suites)
+    gone = sorted(set(inventory.get("suites") or {}) - set(target_suites))
     blocked = [
         {"code": "installed_dependents", "component": dependent, "dependency": app_id}
-        for app_id in sorted(removed & set(apps))
-        for dependent in dependents_of(apps.values(), [app_id])
+        for app_id in [*sorted(removed & set(apps)), *gone]
+        for dependent in dependents_of([*apps.values(), *_suite_manifests(target_suites)], [app_id])
         if dependent not in removed
     ]
     if blocked:
@@ -285,7 +298,12 @@ def check_plan_dependencies(
     # First-party apps the runtime installs satisfy dependencies at the core's version (#254).
     provided = installed_bundled_app_ids(config)
     resolution = resolve_target(
-        [core, *remaining], core=core["version"], environment=environment, django=django, provided=provided
+        [core, *remaining],
+        core=core["version"],
+        environment=environment,
+        django=django,
+        provided=provided,
+        suites=target_suites,
     )
     if not resolution.ok:
         target = {"skeleton": core["version"], "python": environment["python_full_version"], "django": django}
@@ -293,6 +311,14 @@ def check_plan_dependencies(
             resolution, suggest and (lambda dependency, required: suggest(dependency, required, target))
         )
     return resolution
+
+
+def _suite_manifests(suites: Mapping[str, Any]) -> list[JSON]:
+    """Each suite as ``{component_id, dependencies}``, for ``dependents_of`` (#1140)."""
+    return [
+        {"component_id": suite_id, "dependencies": record.get("dependencies") or {}}
+        for suite_id, record in suites.items()
+    ]
 
 
 def ordered_entries(entries: JSON, order: Sequence[str]) -> list[JSON]:
@@ -314,7 +340,15 @@ def create_release(
     release: Path,
     *,
     skipped_versions: Sequence[str] = (),
+    suites: Sequence[JSON] = (),
 ) -> JSON:
+    """Compose ``release`` from the active one, the plan's packages and removals.
+
+    ``suites`` are the plan's suite directives (#1140, ``deployment_agent.suites``): they write
+    the ``suites`` section of the inventory and mark each member with ``suite_id``.
+    """
+    from .suites import apply_suites, directives
+
     source = backend.active()
     release.mkdir(parents=True, exist_ok=False)
     old_entries = {entry["manifest"]["app_id"]: entry for entry in inventory.get("apps", [])}
@@ -329,6 +363,7 @@ def create_release(
         config, store, artifacts, entries, dict(inventory.get("core", {})), bridged=bool(skipped_versions)
     )
     _apply_removals(entries, removals, changed)
+    target_suites = apply_suites(store, config, inventory, entries, directives(list(suites)), removals, changed)
     if not core.get("digest") or not core.get("manifest"):
         raise AgentError("unidentified_core_base", 409)
     manifests = [entry["manifest"] for entry in entries.values() if entry["state"] != "schema_retained"]
@@ -336,7 +371,18 @@ def create_release(
     _install_core_wheels(config, store, release, inventory, core, changed)
     retained, archives = _materialize_apps(config, store, backend, release, source, entries, old_entries, removals)
     return _finalize(
-        config, store, backend, release, inventory, core, entries, manifests, environment, retained, archives
+        config,
+        store,
+        backend,
+        release,
+        inventory,
+        core,
+        entries,
+        manifests,
+        environment,
+        retained,
+        archives,
+        target_suites,
     )
 
 
@@ -578,6 +624,7 @@ def _finalize(
     environment: Mapping[str, Any],
     retained: list[JSON],
     archives: list[JSON],
+    suites: JSON,
 ) -> JSON:
     """Lock, resolve, write the inventory and run the build checks of the prepared release."""
     lock = build_lock(
@@ -589,6 +636,7 @@ def _finalize(
         environment=environment,
         django=lock["django"]["version"],
         provided=installed_bundled_app_ids(config),  # Same verdict as the plan check (#254).
+        suites=suites,
     )
     if not resolution.ok:
         raise dependency_error(resolution)
@@ -603,6 +651,8 @@ def _finalize(
         "environment": environment,
         "runtime": {"python": environment["python_full_version"], "django": lock["django"]["version"]},
     }
+    if suites:  # Installed as one unit (#1140); absent while no suite is.
+        result["suites"] = suites
     atomic_json(release / "inventory.json", result, 0o644)
     backend.prepare(release)
     backend.manage(release, ["check"], "build", code="static_checks_failed")
