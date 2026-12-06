@@ -134,12 +134,15 @@ services:
     # Waits for the agent, which starts it once this node runs the cluster's release; the agent stops
     # and restarts it through the control files around each update.
     stop_grace_period: 45s  # Above the launcher's --grace 30 (#1003).
-    command: ["python", "-m", "deployment_agent.launcher", "--service", "web", "--control", "/control/services", "--state", "/control-state", "--releases-root", "/releases", "--active", "/releases/current", "--maintenance-bind", "0.0.0.0:8000", "--grace", "30", "--wait-for-agent", "--", "{venv}/bin/gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "${SKELETON_WEB_WORKERS:-3}", "--threads", "${SKELETON_WEB_THREADS:-1}", "--timeout", "120", "--no-control-socket"]
+    command: ["python", "-m", "deployment_agent.launcher", "--service", "web", "--control", "/control/services", "--state", "/control-state", "--releases-root", "/releases", "--active", "/releases/current", "--maintenance-bind", "0.0.0.0:8000", "--grace", "30", "--wait-for-agent", "--", "{venv}/bin/gunicorn", "-c", "python:skeleton.conf.gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--timeout", "120", "--no-control-socket"]
     restart: unless-stopped
     env_file: *instance-env-file
     environment:
       <<: *app-environment
       SKELETON_REQUIRE_ADMIN_MFA: "true"
+      # Read by skeleton.conf.gunicorn in the container (#1169); each thread is a database connection.
+      SKELETON_WEB_WORKERS: ${SKELETON_WEB_WORKERS:-3}
+      SKELETON_WEB_THREADS: ${SKELETON_WEB_THREADS:-4}
     volumes: *app-volumes
     extra_hosts: ["host.docker.internal:host-gateway"]
     depends_on:

@@ -16,7 +16,7 @@ def compose_commands():
         line
         for path in COMPOSE
         for line in path.read_text(encoding="utf-8").splitlines()
-        if '"{venv}/bin/gunicorn", "config.wsgi:application"' in line
+        if '"{venv}/bin/gunicorn", "-c", "python:skeleton.conf.gunicorn", "config.wsgi:application"' in line
     ]
     assert len(commands) == len(COMPOSE), commands
     return commands
@@ -35,7 +35,7 @@ def documented_commands():
         line
         for path in DOCUMENTED
         for line in path.read_text(encoding="utf-8").splitlines()
-        if re.search(r"\bgunicorn config\.wsgi:application\b", line)
+        if re.search(r"\bgunicorn -c python:skeleton\.conf\.gunicorn config\.wsgi:application\b", line)
     ]
     return commands
 
