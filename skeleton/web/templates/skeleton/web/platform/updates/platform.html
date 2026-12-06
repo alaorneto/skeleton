@@ -43,7 +43,7 @@
     {% if inventory %}<div><dt>{% translate "Núcleo ativo no agente" %}</dt><dd>{{ inventory.core.version }} <span class="text-body-subtle">· {{ inventory.core.origin }}, {% translate "publicador" %} {{ inventory.core.publisher }}</span></dd></div>
     <div><dt>{% translate "Geração ativa" %}</dt><dd>{{ inventory.generation }}</dd></div>
     <div><dt>{% translate "Digest do núcleo" %}</dt><dd><code class="uuid">{{ inventory.core.digest }}</code>{% if inventory.core.digest_override %} {{ "digest_override"|marker }}{% endif %}</dd></div>
-    {% if inventory.core.digest_override %}<div><dt>{% translate "Digest no índice da fonte" %}</dt><dd><code class="uuid">{{ inventory.core.digest_override.expected }}</code> <span class="text-body-subtle">· {% translate "aceito em" %} {{ inventory.core.digest_override.at }}</span></dd></div>{% endif %}{% endif %}
+    {% if inventory.core.digest_override %}<div><dt>{% translate "Digest no índice da fonte" %}</dt><dd><code class="uuid">{{ inventory.core.digest_override.expected }}</code> <span class="text-body-subtle">· {% translate "aceito em" %} {{ inventory.core.digest_override.at|moment }}</span></dd></div>{% endif %}{% endif %}
   </dl>
   <h3 class="mt-6 mb-2 text-sm">{% translate "Componentes confirmados no banco" %}</h3>
   <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Componente" %}</th><th scope="col">{% translate "Versão" %}</th><th scope="col">{% translate "Estado" %}</th><th scope="col">{% translate "Geração" %}</th></tr></thead><tbody>
