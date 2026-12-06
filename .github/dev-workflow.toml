@@ -138,11 +138,6 @@ search = 'version = "{current_pep440}"'
 path = "deployment_agent/pyproject.toml"
 search = 'version = "{current_pep440}"'
 
-# O agente fixa o core da mesma release.
-[[versioning.files]]
-path = "deployment_agent/pyproject.toml"
-search = '"django-skeleton=={current_pep440}"'
-
 # App first-party: mesma versão do core (o startup recusa manifesto com outro número) e faixa de
 # compatibilidade presa ao minor corrente.
 [[versioning.files]]

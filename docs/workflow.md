@@ -51,7 +51,7 @@ A versão do projeto é a versão do core (`django-skeleton`), determinada a par
 | Arquivo | O que muda |
 |---|---|
 | `pyproject.toml` | `version` do core |
-| `deployment_agent/pyproject.toml` | `version` do agente e o pin `django-skeleton==X.Y.Z`, mantendo o agente na mesma versão do core |
+| `deployment_agent/pyproject.toml` | `version` do agente, mantendo o agente na mesma versão do core (o pin `django-skeleton==` sai com a biblioteca de protocolo, #1177) |
 | `skeleton/contrib/calendar/manifest.json`, `skeleton/contrib/ledger/manifest.json` | `version` (apps first-party precisam acompanhar exatamente a versão do core; o startup recusa divergências) e a faixa `compatibility.skeleton`, presa ao minor corrente |
 | `skeleton/contrib/calendar/docs/service-api.md`, `skeleton/contrib/ledger/docs/service-api.md` | Faixa recomendada para quem consome a agenda e o livro contábil |
 | `docs/deployment.md`, `docs/extending.md`, `docs/service-api.md` | Exemplos de dependência de apps first-party (`"org.skeleton.calendar": ">=X.Y.0,<X.Y+1.0"`), presos ao minor corrente |
