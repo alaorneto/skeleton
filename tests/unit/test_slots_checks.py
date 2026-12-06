@@ -292,11 +292,11 @@ def test_deferred_is_only_for_a_member_panel_and_needs_its_core_floor(monkeypatc
         slots._contributions.clear()
         contribute(contribution("p", "sk_flows.customer_panels", **panel))
         assert slot_checks() == []
-    for floor, expected in ((">=0.19.0,<1.0.0", ["skeleton.E056"]), (">=0.20.0,<1.0.0", [])):
+    for floor, expected in ((">=0.20.0,<1.0.0", ["skeleton.E056"]), (">=0.21.0,<1.0.0", [])):
         with subtests.test(f"an app declaring {floor}"):
             manifest = SimpleNamespace(canonical={"compatibility": {"skeleton": floor}})
             monkeypatch.setattr(app_registry, "get_app", lambda label, manifest=manifest: manifest)
             errors = slot_checks()
             assert [error.id for error in errors] == expected
             if expected:
-                assert "compatibility.skeleton" in errors[0].msg and "0.20.0" in errors[0].hint
+                assert "compatibility.skeleton" in errors[0].msg and "0.21.0" in errors[0].hint

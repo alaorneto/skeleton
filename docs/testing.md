@@ -389,7 +389,7 @@ Disponível a partir da 0.15.0. `skeleton.testing.slots.assert_slot_contract(con
 5. a mesma pessoa na organização B vê a contribuição com um sujeito de B (controle) e não vê nada com um sujeito de A;
 6. com o `context` forçado a lançar, uma página de teste com `{% render_slot %}` responde 200, a contribuição some (um `panel` mostra a caixa neutra) e a falha é registrada como `slots.contribution_failed`;
 7. os links gerados levam só a organização e os `sysid` do sujeito, e nenhum link desenhado (inclusive no template de um `panel`) leva query string ou aponta para outra organização;
-8. só num [painel adiado](extending.md#painéis-adiados) (desde 0.20.0, passo de `DEFERRED_PANEL_STEPS`, devolvido depois dos de `SLOT_CONTRACT_STEPS`): a rota do painel responde a `allowed_actor`, responde 404 a `denied_actor` e a um parâmetro fora do sujeito, e na organização B não mostra nada de um sujeito de A.
+8. só num [painel adiado](extending.md#painéis-adiados) (desde 0.21.0, passo de `DEFERRED_PANEL_STEPS`, devolvido depois dos de `SLOT_CONTRACT_STEPS`): a rota do painel responde a `allowed_actor`, responde 404 a `denied_actor` e a um parâmetro fora do sujeito, e na organização B não mostra nada de um sujeito de A.
 
 Num painel adiado, os passos 1 a 5 olham o painel já carregado (`load_deferred=True`), e o passo 6 confere que a página desenha só a região, sem rodar o `context`, e que a rota do painel, com o `context` forçado a lançar, responde 200 com a caixa neutra e registra `slots.contribution_failed`.
 

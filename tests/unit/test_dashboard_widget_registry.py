@@ -127,7 +127,7 @@ def test_widgets_are_deferred_by_default_and_an_explicit_false_needs_its_floor(r
         register_dashboard_widget(DashboardWidget("sk_flows.bad", "sk_flows", "x", template, context, deferred="no"))
     registry.clear()
     register_dashboard_widget(DashboardWidget("sk_flows.now", "sk_flows", "x", template, context, deferred=False))
-    for floor, expected in ((">=0.19.0", ["skeleton.E045"]), (">=0.20.0", [])):
+    for floor, expected in ((">=0.20.0", ["skeleton.E045"]), (">=0.21.0", [])):
         with subtests.test(f"deferred=False in an app declaring {floor}"):
             manifest = SimpleNamespace(canonical={"compatibility": {"skeleton": floor}})
             monkeypatch.setattr(app_registry, "get_app", lambda label, manifest=manifest: manifest)

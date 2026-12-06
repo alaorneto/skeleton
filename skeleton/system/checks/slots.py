@@ -10,7 +10,7 @@ isolation of the rendering. These checks report it before a release:
   owner app not installed, a part that does not fit the slot's kind, a template that does not
   exist, a ``url_name`` that does not resolve with the organization and the subject, an unknown
   table or table action;
-- ``E056`` also asks for ``compatibility.skeleton`` from 0.20.0 on in an app that declares a
+- ``E056`` also asks for ``compatibility.skeleton`` from 0.21.0 on in an app that declares a
   deferred panel (#1166): an older core refuses the field when the app starts;
 - ``W056``: only with ``SKELETON_SLOTS_STRICT = True``, a contribution to a slot no installed app
   declares. Off by default: contributing to the slot of an app that is not installed is legitimate

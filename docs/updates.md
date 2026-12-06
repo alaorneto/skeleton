@@ -179,7 +179,7 @@ Nenhuma tela de atualizações espera o agente terminar uma operação demorada 
 | Prévia de um plano | `/platform/updates/plan/<id>/status/` | Abre a prévia pronta ou o motivo da falha com "Adicionar ao plano" quando há sugestão |
 | Espera do agente | `/platform/updates/agent/wait/status/` | Abre a espera, que segue para o plano do núcleo ou mostra as orientações de recuperação |
 
-As rotas de status só leem, exigem `updates.operate` (a da prévia e a da espera também a autenticação recente) e respondem `{state, message, next_url}` com o texto já traduzido. O agente consulta as fontes em segundo plano (`POST /catalog/check` com `{"background": true}`) e informa o andamento em `check` de `GET /updates/status`; um agente anterior a 0.20.0 recusa o campo e a tela consulta enquanto espera, como antes. Sem JavaScript, as telas de prévia e de espera continuam se recarregando sozinhas.
+As rotas de status só leem, exigem `updates.operate` (a da prévia e a da espera também a autenticação recente) e respondem `{state, message, next_url}` com o texto já traduzido. O agente consulta as fontes em segundo plano (`POST /catalog/check` com `{"background": true}`) e informa o andamento em `check` de `GET /updates/status`; um agente anterior a 0.21.0 recusa o campo e a tela consulta enquanto espera, como antes. Sem JavaScript, as telas de prévia e de espera continuam se recarregando sozinhas.
 
 ### Páginas que não esperam o agente
 
