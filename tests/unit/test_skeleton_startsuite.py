@@ -59,7 +59,9 @@ def generated(root):
 
 
 def app_files(package):
-    return {f"{package}/{name}" for name in APP_FILES} | {f"{package}/templates/{package}/home.html"}
+    return {f"{package}/{name}" for name in APP_FILES} | {
+        f"{package}/templates/{package}/{page}.html" for page in ("home", "summary")
+    }
 
 
 def test_generates_the_repository_of_a_suite(tmp_path):

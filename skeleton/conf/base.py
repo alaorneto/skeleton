@@ -409,6 +409,10 @@ SKELETON_SENTRY_DSN = env("SKELETON_SENTRY_DSN", default="")
 # Server-Timing header with the time of each request stage (#1014): off, platform_admins or
 # everyone (only with DEBUG). It exposes timing to the client, so it is off by default.
 SKELETON_SERVER_TIMING = env("SKELETON_SERVER_TIMING", default="off")
+# Time budget of a page on the server (#1170), in milliseconds: a page over it leaves an
+# http.slow_request log line and counts in skeleton_http_slow_requests_total. Read as text so that
+# an invalid value reaches skeleton.E062 instead of stopping the settings.
+SKELETON_REQUEST_BUDGET_MS = env("SKELETON_REQUEST_BUDGET_MS", default="300")
 
 # Notification retention (#57): read/archived rows, unread rows and finished deliveries.
 SKELETON_NOTIFICATION_READ_RETENTION_DAYS = env.int("SKELETON_NOTIFICATION_READ_RETENTION_DAYS", default=90)

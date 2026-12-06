@@ -447,6 +447,17 @@ O cabeçalho mostra tempo que o cliente não veria de outra forma: a duração e
 
 Uma resposta dada por um middleware antes do handler (manutenção, host de organização recusado, sondas, redirecionamento de MFA) traz só `db` e `total`. O corpo de uma resposta em streaming (`FileResponse`, exportações) é enviado depois que a medição termina. O cabeçalho só sai para quem já foi autenticado durante a requisição: a decisão nunca carrega sessão nem pessoa depois que o contexto do tenant fechou.
 
+### Orçamento de tempo das páginas (#1170)
+
+`SKELETON_REQUEST_BUDGET_MS` é o tempo que uma página pode levar no servidor, em milissegundos: padrão `300`, de `50` a `60000`. É uma setting do catálogo da instância, no grupo Observabilidade, e vale na partida. Um valor inválido é reprovado por `skeleton.E062`, e enquanto isso vale o padrão.
+
+Uma página acima do orçamento deixa duas marcas. *Página* é um `GET` ou `HEAD` respondido com HTML que não é uma região adiada; regiões, rotas de status, API, arquivos e `POST` ficam de fora ([orçamento de tempo das páginas](ui-design.md#orçamento-de-tempo-das-páginas)).
+
+- **Log:** uma linha `http.slow_request`, logo depois do `http.request` da mesma requisição, com `route`, `status`, `duration_ms`, `budget_ms`, `db_queries` e `db_ms`. Só usa os campos estruturados permitidos; a pessoa e a organização aparecem apenas como nos outros eventos.
+- **Métrica:** com as [métricas](#métricas-prometheus-175) ligadas, `skeleton_http_slow_requests_total{route}` conta as páginas lentas por padrão de rota, sem rótulo de pessoa ou organização. No modo multiprocess, a soma vem dos arquivos de `PROMETHEUS_MULTIPROC_DIR`, como o histograma.
+
+As páginas lentas de uma rota indicam onde aplicar uma [região adiada](ui-design.md#regiões-adiadas). Para achar o tempo, use o roteiro abaixo e o de [workers e threads](#workers-e-threads-do-web-1169).
+
 Roteiro para uma página lenta: na aba Network do DevTools, veja em **Timing** se o tempo está em "Waiting for server response" (TTFB). Se estiver, a divisão de `Server-Timing` diz se é banco (`db` alto, ou `desc` com muitas consultas: N+1), código e template (`view` alto com `db` baixo) ou middlewares (`pre`). Para o detalhe de cada consulta, use o [tracing](#tracing-opentelemetry-176); para a tendência por rota, as [métricas](#métricas-prometheus-175) ou os campos `route` e `duration_ms` dos logs. Se o TTFB for baixo, a demora está na rede, no proxy ou nos assets, fora do Django.
 
 ### Tracing OpenTelemetry (#176)

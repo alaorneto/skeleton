@@ -1,6 +1,8 @@
 """skeleton.W030 / skeleton.E030: an observability setting without its extra, or a weak metrics token.
 
 skeleton.E053: an unknown ``SKELETON_SERVER_TIMING``, or ``everyone`` outside ``DEBUG`` (#1014).
+
+skeleton.E062: ``SKELETON_REQUEST_BUDGET_MS`` is not a whole number of milliseconds in range (#1170).
 """
 
 from typing import Any
@@ -119,9 +121,31 @@ def server_timing_problems() -> list[CheckMessage]:
     return []
 
 
+def request_budget_problems() -> list[CheckMessage]:
+    from skeleton.common.request_budget import DEFAULT_MS, MAXIMUM_MS, MINIMUM_MS, SETTING, configured_budget
+
+    if configured_budget() is not None:
+        return []
+    value = getattr(settings, SETTING, None)
+    return [
+        Error(
+            f"{SETTING} must be a whole number of milliseconds from {MINIMUM_MS} to {MAXIMUM_MS}, got {value!r}; "
+            f"the default budget of {DEFAULT_MS} ms applies meanwhile.",
+            hint=f"Set {SETTING} to the time a page may take on the server, such as {DEFAULT_MS}.",
+            id="skeleton.E062",
+        )
+    ]
+
+
 @register(Tags.security)
 def observability_checks(app_configs: Any = None, **kwargs: Any) -> list[CheckMessage]:
-    return [*metrics_problems(), *tracing_problems(), *sentry_problems(), *server_timing_problems()]
+    return [
+        *metrics_problems(),
+        *tracing_problems(),
+        *sentry_problems(),
+        *server_timing_problems(),
+        *request_budget_problems(),
+    ]
 
 
 @register(Tags.security, deploy=True)

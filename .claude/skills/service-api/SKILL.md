@@ -40,6 +40,7 @@ Exponha apenas o mínimo necessário: todo método público passa a integrar o c
 6. Não abra `system_context`, não troque de organização, não faça commit e não execute I/O externo (email ou HTTP) dentro do método; delegue para jobs, eventos ou `on_commit` com dados já materializados.
 7. Faça views, endpoints REST e jobs da própria app chamarem `service_api` para manter um único caminho autorizado.
 8. Quadros do painel (`DashboardWidget`) carregam depois da página por padrão; um `panel` de encaixe que agrega ou lê muito declara `deferred=True` (núcleo 0.20.0 em diante, `compatibility.skeleton` com esse piso). O `context` roda então numa rota própria do núcleo, no mesmo contexto de tenant, e continua autorizando pela API de serviços da app: uma recusa vira 404, `None` esconde a moldura ([painéis adiados](../../../docs/extending.md#painéis-adiados)). Deixe síncrono só o que lê pouco e precisa aparecer com a página.
+9. Toda página da app responde dentro do orçamento (`SKELETON_REQUEST_BUDGET_MS`, 300 ms). O que pode demorar não roda na view da página: uma leitura lenta vai para uma região adiada com rota própria (`render_fragment`, como o `summary/` que o `skeleton_startapp` gera), e o que a pessoa inicia vai para um `POST` que dispara um job e é acompanhado por uma rota de status (`operation_status_response`). Uma view de página nunca chama o agente nem `outbound_http`; `skeleton.W062` aponta isso ([orçamento de tempo das páginas](../../../docs/ui-design.md#orçamento-de-tempo-das-páginas)).
 
 ## 3. Declarar
 
@@ -84,6 +85,7 @@ Registre na issue e em `docs/testing.md` apenas o que foi realmente executado; s
 - [ ] App desativada lança `Unavailable`; nenhum método abre `system_context` ou muda de organização.
 - [ ] Alterações usam `expected_revision`; criações repetíveis aceitam `idempotency_key`.
 - [ ] Sem efeito externo síncrono no método; rollback do chamador não deixa rastros.
+- [ ] Nenhuma página da app espera o que pode passar do orçamento: leitura lenta em região adiada, operação iniciada por `POST` com job e rota de status; `manage.py check` sem `skeleton.W062`.
 - [ ] Consumidores importam apenas `service_api` e declaram a dependência no manifesto.
 - [ ] Testes de isolamento A/B, default deny, app desativada, ator divergente, CAS e idempotência executados em PostgreSQL com a role runtime.
 - [ ] `docs/service-api.md` da app atualizado com o histórico de versões.

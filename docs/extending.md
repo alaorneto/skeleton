@@ -1360,6 +1360,8 @@ def summary(request, organization_id):
 
 A rota passa pela mesma guarda das rotas da app (login, organização, app ativa, MFA administrativo) e autoriza pela API de serviços como a página; o template da região é só o pedaço que entra no lugar do espaço reservado.
 
+A regra é a do [orçamento de tempo das páginas](ui-design.md#orçamento-de-tempo-das-páginas) (`SKELETON_REQUEST_BUDGET_MS`, 300 ms; [#1170](https://github.com/alaorneto/skeleton/issues/1170)). `skeleton_startapp` já gera a página inicial assim: o contador sai numa região adiada (`summary/`), com um comentário da regra em `views.py`. `skeleton.W062` aponta a view da app que chama o agente ou `outbound_http` enquanto desenha uma página, mesmo por uma função auxiliar ou por um módulo da própria app. Uma operação que a pessoa inicia vira um `POST` que dispara um job e uma [operação demorada](ui-design.md#operações-demoradas); o que ninguém espera vira um [job](jobs.md). Em produção, as páginas da app acima do orçamento aparecem no log `http.slow_request` e na métrica `skeleton_http_slow_requests_total`.
+
 ## Fluxo API de ponta a ponta
 
 Use os cookies e o token CSRF de uma sessão real do allauth, como explicado em [api](api.md). Mantenha `BASE`, `ORG`, `SESSION` e `CSRF` exclusivamente em variáveis locais privadas:

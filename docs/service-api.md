@@ -155,6 +155,7 @@ A classificação de exceções internas (revisão, vínculos, último administr
 - Todo comando (`read_only=False`) roda dentro de um savepoint da transação do chamador: se levantar erro público, todas as alterações do comando são revertidas e a transação do chamador permanece utilizável.
 - O serviço participa da transação do chamador e nunca executa `commit`. Pode usar `transaction.atomic()` para isolar etapas internas em savepoints.
 - Efeitos externos (e-mail, HTTP, push) nunca ocorrem dentro do método: são delegados a jobs ou eventos ([#77](https://github.com/alaorneto/skeleton/issues/77), [#78](https://github.com/alaorneto/skeleton/issues/78)) ou agendados em `on_commit` com dados já materializados, garantindo que nenhum efeito saia em caso de rollback.
+- Um método chamado por uma página responde dentro do [orçamento de tempo das páginas](ui-design.md#orçamento-de-tempo-das-páginas) (`SKELETON_REQUEST_BUDGET_MS`, 300 ms; [#1170](https://github.com/alaorneto/skeleton/issues/1170)). Uma leitura que pode demorar (uma agregação grande, uma consulta a outra app lenta) é chamada pela rota de uma região adiada, não pela página. Documente na docstring do método, em **Efeitos**, quando ele pode passar do orçamento.
 - Reações a mudanças em outra app devem usar eventos de domínio, nunca chamadas de serviço acionadas por signals.
 - Uma `idempotency_key` repetida devolve o resultado original sem duplicar registros.
 

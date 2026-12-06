@@ -252,6 +252,21 @@ Avisos, erros e estados vazios seguem componentes padronizados em todas as telas
 - **Lista vazia:** tabelas usam `components/empty-row.html`; cartões e listas usam `{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum aplicativo instalado.") icon="apps"|concept_icon %}` (com `hint`, `action_url` e `action_label` opcionais), sempre com o ícone do conceito listado.
 - `tests/unit/test_ui_vocabulary.py` bloqueia `alert`, `error-summary` e `empty-state` escritos manualmente fora dos componentes (única exceção: o estado vazio da página inicial, com seus links).
 
+### Orçamento de tempo das páginas
+
+Toda página abre o mais rápido possível: no servidor, dentro de `SKELETON_REQUEST_BUDGET_MS` (padrão 300 ms, [#1170](https://github.com/alaorneto/skeleton/issues/1170)). Uma operação que pode passar disso nunca roda na requisição que desenha a página. A página abre com o que o banco já sabe, e o componente mostra que está processando até a resposta chegar. A regra vale para o núcleo e para todas as apps.
+
+| O que pode demorar | Onde roda |
+|---|---|
+| Ler o agente, uma agregação grande, outra app lenta, um serviço externo, para **mostrar** | [Região adiada](#regiões-adiadas), com rota própria (`render_fragment`) |
+| Uma operação que a pessoa **inicia** (consultar, preparar, exportar) | `POST` que dispara e volta na hora, mais uma [operação demorada](#operações-demoradas) com rota de status |
+| Trabalho sem ninguém esperando (enviar, sincronizar, recalcular) | [Job](jobs.md) |
+
+Para a regra, *página* é um `GET` ou `HEAD` respondido com HTML que não é uma região pedida pelo `site.js`. Regiões, rotas de status, a API, arquivos e ações `POST` ficam de fora.
+
+- **Medido em produção:** uma página acima do orçamento gera uma linha `http.slow_request` no log (rota, `duration_ms`, `budget_ms`, `db_queries`, `db_ms`) e conta em `skeleton_http_slow_requests_total{route}` quando as métricas estão ligadas ([deployment](deployment.md#orçamento-de-tempo-das-páginas-1170)).
+- **Conferido antes:** chamar `agent_client()` ou `skeleton.common.outbound_http.request` no caminho de uma página é recusado. A análise segue as funções do módulo e os nomes importados de outros módulos. Ela aceita a chamada em views só `POST` (`require_POST`, `require_http_methods` sem `GET`), no ramo `if request.method == "POST":` e em views que respondem por `render_fragment` ou `operation_status_response`. As páginas do núcleo são conferidas por `tests/unit/test_page_slow_calls.py`, com uma lista de exceções justificadas que só diminui. As páginas das apps são conferidas por [`skeleton.W062`](checks.md). Uma consulta lenta ao banco não aparece nessa análise: ela aparece no log e na métrica.
+
 ### Regiões adiadas
 
 Uma página abre o mais rápido possível e mostra depois o que pode demorar ([#1162](https://github.com/alaorneto/skeleton/issues/1162)): chamadas ao agente de deployment, agregações pesadas, quadros de apps. A página desenha um espaço reservado que diz "Carregando…" e o `site.js` busca o conteúdo numa rota própria, sem recarregar a página:

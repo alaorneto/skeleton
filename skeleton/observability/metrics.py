@@ -27,6 +27,7 @@ from django.core.exceptions import MiddlewareNotUsed
 from django.http import HttpResponse, HttpResponseNotAllowed
 
 from skeleton.common.logging import security_event
+from skeleton.common.request_budget import over_budget
 
 # The route label moved to skeleton.common.routes (#1014), shared with the http.request log;
 # these names stay importable from here.
@@ -47,6 +48,7 @@ OTHER_JOB_TYPE = "other"
 BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0)
 
 _requests: Any = None
+_slow_requests: Any = None
 
 
 def metrics_token() -> str:
@@ -75,6 +77,21 @@ def request_histogram() -> Any:
             registry=None,
         )
     return _requests
+
+
+def slow_request_counter() -> Any:
+    """Pages over ``SKELETON_REQUEST_BUDGET_MS`` by route pattern (#1170); created once per process."""
+    global _slow_requests
+    if _slow_requests is None:
+        from prometheus_client import Counter
+
+        _slow_requests = Counter(
+            "skeleton_http_slow_requests",
+            "Pages answered after the request budget (SKELETON_REQUEST_BUDGET_MS), by resolved route pattern.",
+            ("route",),
+            registry=None,
+        )
+    return _slow_requests
 
 
 def bearer_matches(header: str, token: str) -> bool:
@@ -205,6 +222,7 @@ class _Scrape:
             yield from registry.collect()
         else:
             yield from request_histogram().collect()
+            yield from slow_request_counter().collect()
         yield from QueueCollector().collect()
         from .flow_metrics import FlowCollector
 
@@ -241,14 +259,17 @@ class MetricsMiddleware:
             raise MiddlewareNotUsed
         self.get_response = get_response
         self.requests = request_histogram()
+        self.slow_requests = slow_request_counter()
 
     def __call__(self, request: Any) -> Any:
         if request.path_info == PATH:
             return metrics_response(request)
         started = time.perf_counter()
         response = self.get_response(request)
+        elapsed = time.perf_counter() - started
         method = request.method if request.method in METHODS else "other"
-        self.requests.labels(method, route_label(request), str(response.status_code)).observe(
-            time.perf_counter() - started
-        )
+        route = route_label(request)
+        self.requests.labels(method, route, str(response.status_code)).observe(elapsed)
+        if over_budget(request, response, elapsed * 1000):
+            self.slow_requests.labels(route).inc()
         return response
