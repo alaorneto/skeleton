@@ -1,4 +1,4 @@
-"""Environment checks: PostgreSQL only (E025), a shared cache in production (W029) and its prefix (W049/E049)."""
+"""Environment checks: PostgreSQL only (E025), shared cache (W029), its prefix (W049/E049), connections (W061)."""
 
 from django.core.checks import Error, Tags, Warning, register
 
@@ -159,4 +159,51 @@ def cluster_isolation_checks(app_configs=None, databases=None, **kwargs):
                     id="skeleton.W051",
                 )
             )
+    return problems
+
+
+# Besides the web threads, each node runs the job worker and the scheduler (one connection each), and
+# the deployment agent holds one more for its lock (#1169).
+OTHER_CONNECTIONS_PER_NODE = 2
+AGENT_CONNECTIONS = 1
+
+
+def connection_budget_problems(alias, cursor, environ=None) -> list:
+    """skeleton.W061: each web thread is a database connection; ``max_connections`` must fit them (#1169)."""
+    try:
+        # Imported here: the module reads the environment on import, as Gunicorn's configuration.
+        from skeleton.conf.gunicorn import web_concurrency
+
+        workers, threads = web_concurrency(environ)
+    except ValueError as error:
+        return [Warning(str(error), hint="Fix the variable before starting Gunicorn.", id="skeleton.W061")]
+    cursor.execute(
+        "SELECT current_setting('max_connections')::int - current_setting('superuser_reserved_connections')::int"
+    )
+    available = cursor.fetchone()[0]
+    needed = workers * threads + OTHER_CONNECTIONS_PER_NODE + AGENT_CONNECTIONS
+    if needed <= available:
+        return []
+    return [
+        Warning(
+            f"DATABASES[{alias!r}]: {workers} web workers x {threads} threads need {needed} connections on this "
+            f"node, more than the {available} PostgreSQL accepts.",
+            hint="Lower SKELETON_WEB_WORKERS or SKELETON_WEB_THREADS, or raise max_connections to at least "
+            "nodes x (workers x threads + 2) + 1 (docs/deployment.md).",
+            id="skeleton.W061",
+        )
+    ]
+
+
+@register("database")
+def connection_budget_checks(app_configs=None, databases=None, **kwargs):
+    from django.conf import settings
+    from django.db import connections
+
+    problems = []
+    for alias in databases or ():
+        if settings.DATABASES.get(alias, {}).get("ENGINE") != POSTGRESQL_ENGINE:
+            continue
+        with connections[alias].cursor() as cursor:
+            problems.extend(connection_budget_problems(alias, cursor))
     return problems

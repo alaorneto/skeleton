@@ -766,11 +766,15 @@ jobs:
           INTEGRATION_ENCRYPTION_KEYS=$(fernet)
           BILLING_ENCRYPTION_KEYS=$(fernet)
           EOF
+          # The first start builds the published release with the project files of this tree's images:
+          # the example app follows this tree's core and may use what the published one lacks, and the
+          # rehearsal seeds no notes, so it runs without it.
           cat > "$RUNNER_TEMP/node.env" <<EOF
           SKELETON_INSTANCE_ENV_FILE=$RUNNER_TEMP/instance.env
           SKELETON_RUNTIME_DATABASE_URL=postgres://skeleton_runtime:$SKELETON_RUNTIME_DB_PASSWORD@$db
           SKELETON_FILES_SOURCE=$RUNNER_TEMP/files
           SKELETON_AGENT_RELEASE_FILE=/rehearsal/base.release.skapp
+          SKELETON_ENABLE_EXAMPLE_APP=false
           SKELETON_AGENT_PUBLISHER=rehearsal
           SKELETON_AGENT_PUBLISHER_KEY=/rehearsal/publisher.pub.pem
           SKELETON_AGENT_SOURCE=none

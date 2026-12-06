@@ -73,7 +73,10 @@ class TenantContextMiddleware:
                     raise PermissionDenied
                 if organization_id and user.is_authenticated:
                     with tenant_context(
-                        organization_id=organization_id, actor=user if user.is_authenticated else None, source=source
+                        organization_id=organization_id,
+                        actor=user if user.is_authenticated else None,
+                        source=source,
+                        _last=True,  # The request context ends right after: no GUC restore (#1168).
                     ):
                         # The membership is validated: a non-member still gets the 404 below.
                         response = limited_access_response(request, organization_id, user) or self._handle(request)

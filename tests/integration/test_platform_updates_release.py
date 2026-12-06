@@ -142,7 +142,7 @@ def offer():
 def test_installed_versions_show_the_agent(admin, monkeypatch):
     agent_double(monkeypatch, self_update=False)
     client = support.login(admin, password=PASSWORD, csrf=False)
-    body = client.get(reverse("platform:updates")).content.decode()
+    body = support.with_regions(client, reverse("platform:updates"))
     assert "Agente de deployment" in body and "Atualização do agente" in body and "Manual" in body
     assert "docs/deployment.md#atualizar-o-agente" in body and "veja o guia" in body
 
@@ -387,10 +387,11 @@ STATUS = {
 
 
 class PathAgent:
-    def __init__(self, status=STATUS, *, agent=None, fetched=None, cluster=None, refuse=None):
+    def __init__(self, status=STATUS, *, agent=None, fetched=None, cluster=None, refuse=None, old_agent=False):
         self.calls, self.status, self.fetched = [], status, fetched
         self.agent = agent or {"version": "0.7.0", "self_update": True}
         self.cluster_status, self.refuse, self.down = cluster or {"mode": "single"}, refuse, False
+        self.old_agent, self.check = old_agent, None
 
     def update_agent(self, digest, *, actor_id):
         self.calls.append(("update_agent", digest))
@@ -404,11 +405,20 @@ class PathAgent:
         self.calls.append("update_status")
         if isinstance(self.status, Exception):
             raise self.status
-        return self.status
+        return {**self.status, "check": self.check} if self.check else self.status
 
     def check_updates(self):
         self.calls.append("check_updates")
         return {}
+
+    def start_update_check(self):
+        self.calls.append("start_update_check")
+        if self.old_agent:
+            from skeleton.system.deployment_client import AgentError
+
+            raise AgentError("unknown_fields", 400)  # An agent from before #1163.
+        self.check = {"state": "running", "started_at": "2026-12-06T12:00:00+00:00", "error_code": None}
+        return {"check": self.check}
 
     def inventory(self):
         self.calls.append("inventory")
@@ -451,7 +461,10 @@ def path_agent(monkeypatch, **options):
 def test_platform_overview_shows_the_last_check_and_one_step_at_a_time(admin, monkeypatch, subtests):
     double = path_agent(monkeypatch)
     client = support.login(admin, password=PASSWORD, csrf=False)
-    response = client.get(reverse("platform:updates"))
+    page = client.get(reverse("platform:updates")).content.decode()
+    with subtests.test("the page itself never asks the agent (#1165)"):
+        assert double.calls == [] and reverse("platform:updates-panel-platform") in page
+    response = client.get(reverse("platform:updates-panel-platform"), headers={"X-Skeleton-Fragment": "1"})
     body = response.content.decode()
     with subtests.test("no new check"):
         assert "check_updates" not in double.calls and "update_status" in double.calls
@@ -468,7 +481,7 @@ def test_platform_overview_shows_the_last_check_and_one_step_at_a_time(admin, mo
         assert "O GitHub limitou as consultas" in body and "Versões do núcleo publicadas nas fontes" in body
         assert "2026-11-15T12:00:00" in body
     with subtests.test("tabs without numbers"):
-        assert "1. " not in body.split('class="link-tabs"')[1].split("</nav>")[0]
+        assert "1. " not in page.split('class="link-tabs"')[1].split("</nav>")[0]
 
 
 def test_apps_overview_lists_updates_installs_and_installed(admin, monkeypatch, subtests):
@@ -483,7 +496,8 @@ def test_apps_overview_lists_updates_installs_and_installed(admin, monkeypatch, 
     }
     double = path_agent(monkeypatch, status=status)
     client = support.login(admin, password=PASSWORD, csrf=False)
-    response = client.get(reverse("platform:updates-apps"))
+    assert client.get(reverse("platform:updates-apps")).status_code == 200 and double.calls == []
+    response = client.get(reverse("platform:updates-panel-apps"), headers={"X-Skeleton-Fragment": "1"})
     body = response.content.decode()
     with subtests.test("blocked texts of the installed apps"):
         assert response.status_code == 200 and "check_updates" not in double.calls
@@ -500,14 +514,87 @@ def test_apps_overview_lists_updates_installs_and_installed(admin, monkeypatch, 
         assert "Preparar atualização para 0.6.4" not in body
 
 
-def test_check_now_redirects_to_the_status(admin, monkeypatch):
+def test_check_now_starts_the_consultation_and_the_area_follows_it(admin, monkeypatch, subtests):
+    """#1163: the POST only starts the consultation; the area page follows it through its status route."""
     double = path_agent(monkeypatch)
     client = support.login(admin, password=PASSWORD, csrf=False)
+    overview, status_url = reverse("platform:updates"), reverse("platform:updates-check-status", args=["platform"])
+    with subtests.test("the POST starts it and goes back to the area at once"):
+        response = client.post(reverse("platform:updates-available"))
+        assert response.status_code == 302 and response["Location"] == overview
+        assert double.calls == ["start_update_check"]
+    with subtests.test("the area shows the box that follows it"):
+        body = support.with_regions(client, overview)
+        assert f'data-operation-url="{status_url}"' in body and "Consultando as fontes de releases" in body
+    with subtests.test("running"):
+        response = client.get(status_url)
+        assert response.status_code == 200 and "no-store" in response["Cache-Control"]
+        assert response.json() == {
+            "state": "running",
+            "message": "Consultando as fontes de releases…",
+            "next_url": None,
+        }
+    with subtests.test("done: back to the area, which no longer follows anything"):
+        double.check = {"state": "idle", "error_code": None}
+        assert client.get(status_url).json()["state"] == "done"
+        assert client.get(status_url).json()["next_url"] == overview
+        assert "data-operation-url" not in support.with_regions(client, overview)
+    with subtests.test("failed: a sentence for the person, never the bare code"):
+        double.check = {"state": "idle", "error_code": "github_rate_limited"}
+        answer = client.get(status_url).json()
+        assert answer["state"] == "failed" and answer["next_url"] == overview
+        assert answer["message"] and answer["message"] != "github_rate_limited"
+    with subtests.test("the apps area goes back to itself"):
+        response = client.post(reverse("platform:updates-available"), {"area": "apps"})
+        assert response["Location"] == reverse("platform:updates-apps")
+        double.check = {"state": "idle", "error_code": None}
+        apps_status = reverse("platform:updates-check-status", args=["apps"])
+        assert client.get(apps_status).json()["next_url"] == reverse("platform:updates-apps")
+    with subtests.test("an unknown area is not a route"):
+        assert client.get(reverse("platform:updates-check-status", args=["other"])).status_code == 404
+
+
+def test_check_now_with_an_agent_before_1163_consults_while_waiting(admin, monkeypatch):
+    double = path_agent(monkeypatch, old_agent=True)
+    client = support.login(admin, password=PASSWORD, csrf=False)
     response = client.post(reverse("platform:updates-available"))
-    assert response.status_code == 302 and response["Location"] == reverse("platform:updates")
-    assert double.calls == ["check_updates"]
-    response = client.post(reverse("platform:updates-available"), {"area": "apps"})
-    assert response["Location"] == reverse("platform:updates-apps")
+    assert response.status_code == 302 and double.calls == ["start_update_check", "check_updates"]
+
+
+def test_status_routes_answer_only_who_may_operate_updates(admin, monkeypatch, subtests):
+    """#1163: the status routes keep the guard of the operation they report."""
+    from uuid import uuid4
+
+    from django.test import Client
+
+    from skeleton.accounts.platform import grant_platform_role
+    from skeleton.accounts.services import create_identity
+    from skeleton.tenancy.context import request_context, system_context
+
+    double = path_agent(monkeypatch)
+    with system_context(reason="test:status-routes-auditor"):
+        auditor = create_identity(email="status-auditor@example.test", password=PASSWORD)
+        from allauth.account.models import EmailAddress
+
+        EmailAddress.objects.create(user=auditor, email=auditor.email, verified=True, primary=True)
+    with request_context(actor=admin, request_id=uuid4(), source="test:status-routes"):
+        grant_platform_role(actor=admin, user=auditor, role="auditor")
+    routes = [
+        reverse("platform:updates-check-status", args=["platform"]),
+        reverse("platform:updates-preview-status", args=[uuid4()]),
+        reverse("platform:updates-agent-wait-status"),
+    ]
+    for url in routes:
+        with subtests.test(f"anonymous: {url}"):
+            response = Client().get(url)
+            assert response.status_code == 302 and response["Location"].startswith(reverse("account_login"))
+        with subtests.test(f"auditor: {url}"):
+            client = support.login(auditor, password=PASSWORD, csrf=False)
+            assert client.get(url).status_code == 403
+    assert not any(call in double.calls for call in ("update_status", "inventory"))
+    with subtests.test("a malformed plan id is not a route"):
+        client = support.login(admin, password=PASSWORD, csrf=False)
+        assert client.get("/platform/updates/plan/not-a-uuid/status/").status_code == 404
 
 
 def test_the_old_new_versions_page_goes_to_the_platform_overview(admin, monkeypatch):
@@ -532,8 +619,12 @@ def test_unavailable_agent_on_available_shows_the_notice(admin, monkeypatch):
 
     path_agent(monkeypatch, status=DeploymentUnavailable("x"))
     client = support.login(admin, password=PASSWORD, csrf=False)
-    response = client.get(reverse("platform:updates"))
-    assert response.status_code == 200 and "não está disponível" in response.content.decode()
+    page = client.get(reverse("platform:updates"))
+    assert page.status_code == 200 and "não está disponível" not in page.content.decode()
+    response = client.get(reverse("platform:updates-panel-platform"), headers={"X-Skeleton-Fragment": "1"})
+    body = response.content.decode()
+    assert response.status_code == 200 and "não está disponível" in body
+    assert "data-deferred-retry" in body  # The person can ask again without reloading (#1165).
 
 
 def release_fetch(core_version="0.7.1"):
@@ -582,16 +673,28 @@ def test_preparing_the_step_updates_the_agent_and_the_wait_ends_in_the_plan(admi
         assert kept["digest"] == RELEASE_DIGEST and kept["required"] == "0.7.1" and kept["action"] == "core_update"
         assert kept["identifiers"] == {"component_id": "django-skeleton", "version": "0.7.1", "source_id": "official"}
     wait = reverse("platform:updates-agent-wait")
-    with subtests.test("agent down: wait with refresh"):
+    state = reverse("platform:updates-agent-wait-status")
+    with subtests.test("agent down: wait with the box, and the refresh only without JavaScript"):
         double.down = True
         response = client.get(wait)
         body = response.content.decode()
-        assert response.status_code == 200 and '<meta http-equiv="refresh" content="5">' in body
+        assert response.status_code == 200 and '<noscript><meta http-equiv="refresh" content="5"></noscript>' in body
+        assert f'data-operation-url="{state}"' in body
         assert "reiniciando" in body and continuation(client)
+        answer = client.get(state).json()
+        assert answer["state"] == "running" and "reiniciando" in answer["message"] and answer["next_url"] is None
     with subtests.test("old agent: still waiting"):
         double.down = False
         body = client.get(wait).content.decode()
         assert '<meta http-equiv="refresh" content="5">' in body and "0.6.4" in body and "0.7.1" in body
+        answer = client.get(state).json()
+        assert answer["state"] == "running" and "0.6.4" in answer["message"] and "0.7.1" in answer["message"]
+    with subtests.test("new agent: the box opens the wait page, which takes the step"):
+        double.agent["version"] = "0.7.1"
+        double.calls.clear()
+        assert client.get(state).json() == {"state": "done", "message": "Agente atualizado.", "next_url": wait}
+        assert continuation(client) is not None and not has_call(double, "fetch_release")
+        double.agent["version"] = "0.6.4"
     with subtests.test("new agent: the plan of the step, fetched again"):
         double.agent["version"] = "0.7.1"
         double.calls.clear()
@@ -683,6 +786,9 @@ def test_a_wait_past_thirty_minutes_says_what_to_do(admin, monkeypatch):
         "started_at": "2026-01-01T00:00:00+00:00",
     }
     session.save()
+    answer = client.get(reverse("platform:updates-agent-wait-status")).json()
+    assert answer["state"] == "failed" and answer["next_url"] == reverse("platform:updates-agent-wait")
+    assert continuation(client) is not None  # Only the page ends the wait.
     response = client.get(reverse("platform:updates-agent-wait"))
     body = response.content.decode()
     assert response.status_code == 200 and "A atualização do agente não terminou" in body
@@ -772,15 +878,15 @@ def test_available_warns_when_the_step_starts_with_the_agent(admin, monkeypatch,
     client = support.login(admin, password=PASSWORD, csrf=False)
     with subtests.test("self update"):
         path_agent(monkeypatch, agent={"version": "0.5.2", "self_update": True})
-        body = client.get(reverse("platform:updates")).content.decode()
+        body = support.with_regions(client, reverse("platform:updates"))
         assert "Este passo começa atualizando o agente de deployment (0.5.2 → 0.6.4)" in body
     with subtests.test("manual"):
         path_agent(monkeypatch, agent={"version": "0.5.2", "self_update": False})
-        body = client.get(reverse("platform:updates")).content.decode()
+        body = support.with_regions(client, reverse("platform:updates"))
         assert "que neste servidor é atualizado à mão" in body
     with subtests.test("agent on the line"):
         path_agent(monkeypatch, agent={"version": "0.6.0", "self_update": True})
-        body = client.get(reverse("platform:updates")).content.decode()
+        body = support.with_regions(client, reverse("platform:updates"))
         assert "começa atualizando o agente" not in body
 
 
@@ -814,7 +920,7 @@ def test_installed_links_the_guide_of_the_layout(admin, monkeypatch):
     agent_double(monkeypatch, self_update=False)
     updates.agent_client().inventory()["agent"]["manual_update"] = {"layout": "container"}
     client = support.login(admin, password=PASSWORD, csrf=False)
-    body = client.get(reverse("platform:updates")).content.decode()
+    body = support.with_regions(client, reverse("platform:updates"))
     assert "docs/deployment.md#atualizar-o-agente-nos-containers-772" in body
 
 
@@ -917,8 +1023,14 @@ def notice_agent(monkeypatch, status=STATUS):
 
 
 def test_platform_banner_for_release_operators(admin, monkeypatch, notice_cache, subtests):
+    from skeleton.system.releases import refresh_update_notice
+
     double = notice_agent(monkeypatch)
     client = support.login(admin, password=PASSWORD, csrf=False)
+    with subtests.test("before the job, a page neither waits for the agent nor shows a notice (#1165)"):
+        body = client.get(reverse("platform:overview")).content.decode()
+        assert double.calls == [] and "Há uma versão nova do núcleo" not in body
+    refresh_update_notice()  # What the system.update_notice job does.
     with subtests.test("banner on platform pages"):
         body = client.get(reverse("platform:overview")).content.decode()
         assert "Há uma versão nova do núcleo: 0.7.1." in body
@@ -934,13 +1046,24 @@ def test_platform_banner_for_release_operators(admin, monkeypatch, notice_cache,
     with subtests.test("not on the update pages"):
         body = client.get(reverse("platform:updates-operations")).content.decode()
         assert "Há atualizações disponíveis" not in body
-    with subtests.test("check now recomputes"):
+    with subtests.test("check now renews the notice once the consultation ends (#1163, #1165)"):
         client.post(reverse("platform:updates-available"))
         client.get(reverse("platform:overview"))
-        assert double.calls.count("update_status") == 2
+        assert double.calls.count("update_status") == 1  # Still running: the notice stays.
+        double.check = {"state": "idle", "error_code": None}
+        client.get(reverse("platform:updates-check-status", args=["platform"]))
+        assert double.calls.count("update_status") == 2  # The status route read it and kept it.
+        body = client.get(reverse("platform:overview")).content.decode()
+        assert double.calls.count("update_status") == 2 and "Há uma versão nova do núcleo: 0.7.1." in body
+    with subtests.test("an update panel renews the notice it read anyway"):
+        notice_cache.clear()
+        client.get(reverse("platform:updates-panel-platform"), headers={"X-Skeleton-Fragment": "1"})
+        assert "Há uma versão nova do núcleo" in client.get(reverse("platform:overview")).content.decode()
 
 
 def test_banner_counts_apps_with_plural(admin, monkeypatch, notice_cache):
+    from skeleton.system.releases import refresh_update_notice
+
     two = {
         "paths": [
             {
@@ -952,15 +1075,14 @@ def test_banner_counts_apps_with_plural(admin, monkeypatch, notice_cache):
         ]
     }
     notice_agent(monkeypatch, {**two, "paths": [*two["paths"], STATUS["paths"][0]]})
+    refresh_update_notice()
     client = support.login(admin, password=PASSWORD, csrf=False)
     assert (
         "Há atualizações disponíveis: núcleo 0.7.1 e 2 apps."
         in client.get(reverse("platform:overview")).content.decode()
     )
-    from django.core.cache import cache
-
-    cache.clear()
     notice_agent(monkeypatch, {"paths": two["paths"][:1]})
+    refresh_update_notice()
     assert "Há atualizações para 1 app." in client.get(reverse("platform:overview")).content.decode()
 
 

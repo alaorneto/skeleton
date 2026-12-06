@@ -1,12 +1,12 @@
 {% extends "skeleton/web/platform/updates/base.html" %}
-{% load i18n %}{% block extrahead %}{% if plan_state == 'preparing' %}<meta http-equiv="refresh" content="3">{% endif %}{% endblock %}
+{% load i18n skeleton_deferred %}{% block extrahead %}{% if plan_state == 'preparing' %}<noscript><meta http-equiv="refresh" content="3"></noscript>{% endif %}{% endblock %}
 {% block step_title %}{% translate "Conferir o impacto" %}{% endblock %}
 {% block crumb %}{% translate "Conferir o impacto" %}{% endblock %}
 {% block heading %}{% translate "Conferir o impacto" %}{% endblock %}
 {% block description %}{% translate "Veja o que muda e o risco antes de seguir para a aprovação. Nada foi aplicado." %}{% endblock %}
 {% block step %}
 {% if plan_state == 'preparing' %}
-<div class="message info" role="status" aria-live="polite"><span class="spinner" aria-hidden="true"></span><div class="min-w-0">{% if progress and progress.fetched < progress.total %}{% blocktranslate trimmed with fetched=progress.fetched total=progress.total %}Baixando os pacotes ({{ fetched }} de {{ total }})…{% endblocktranslate %} {% translate "Depois, o agente copia o projeto, instala os pacotes e roda os checks; esta página se atualiza sozinha." %}{% else %}{% translate "Preparando a prévia…" %} {% translate "O agente copia o projeto, instala os pacotes e roda os checks; esta página se atualiza sozinha." %}{% endif %} <a href="{% url 'platform:updates-preview' plan_id %}">{% translate "Atualizar agora" %}</a></div></div>
+{% operation_status "platform:updates-preview-status" plan_id message=preparing_message %}
 {% else %}
 {% for warning in theme_warnings %}{% if warning.active %}<div class="message warning mb-4" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% blocktranslate trimmed with name=warning.active %}O tema ativo da instância ({{ name }}) vem desta app. Depois da desinstalação, a instância volta ao tema do núcleo, a menos que você ative outro tema antes em{% endblocktranslate %} {% if platform_admin %}<a href="{% url 'platform:appearance' %}">{% translate "Aparência" %}</a>{% else %}{% translate "Aparência" %}{% endif %}.</div></div>{% endif %}<div class="message info mb-4" role="status">{% include "skeleton/web/components/icon.html" with name="info" %}<div class="min-w-0">{% blocktranslate trimmed with app=warning.app names=warning.names %}A app {{ app }} traz temas da instância ({{ names }}). Eles saem do catálogo com a desinstalação.{% endblocktranslate %}</div></div>{% endfor %}
 <div class="grid gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">

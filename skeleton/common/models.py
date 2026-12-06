@@ -9,7 +9,7 @@ from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext, gettext_lazy
 
-from .context import is_app_global_table, is_tenant_model
+from .context import access_changed, is_app_global_table, is_tenant_model
 from .exceptions import (
     ConcurrentUpdate,
     ImmutableRecord,
@@ -51,6 +51,9 @@ class SystemRecord(models.Model):
     seal_parent: ClassVar[str | None] = None
     soft_delete_reference_policy: ClassVar[str] = "protect"
     append_only: ClassVar[bool] = False
+    # A table that decides access (memberships, roles, groups, permissions, #1168): any write stops
+    # the reuse of access decisions for the rest of the request (``skeleton.common.context``).
+    invalidates_access_memo: ClassVar[bool] = False
     _loaded_values: dict[str, Any]
 
     class Meta:
@@ -306,6 +309,8 @@ class SystemRecord(models.Model):
             }
             if update_fields - valid_fields:
                 raise ValueError("update_fields must contain existing non-primary-key concrete fields.")
+        if self.invalidates_access_memo:
+            access_changed()
         with transaction.atomic(using=using):
             if self._state.adding:
                 if force_update:

@@ -315,7 +315,7 @@ def test_the_apps_area_acts_without_typing_a_digest_or_an_id(admin, monkeypatch,
     monkeypatch.setattr(releases, "agent_client", lambda: double)
     monkeypatch.setattr(updates, "agent_client", lambda: double)
     client = support.login(admin, password=PASSWORD, csrf=False)
-    body = client.get(reverse("platform:updates-apps")).content.decode()
+    body = support.with_regions(client, reverse("platform:updates-apps"))
     with subtests.test("installed: take the code out; retained: reinstall; project code: nothing"):
         assert 'name="app_ids" value="org.example.notes"' in body
         assert f'name="action" value="reinstall"><input type="hidden" name="artifacts" value="{OTHER}"' in body

@@ -5,7 +5,8 @@ Only presentation. The core blocks read with the same authorized queries as thei
 notifications), always in the request's tenant context and limited to five rows. A ``widget``
 block shows only a widget that ``visible_widgets`` returns to this person; a widget of an app
 turned off, or whose gate the person does not pass, simply disappears, and a widget that fails
-becomes the neutral box (``skeleton.web.widgets``).
+becomes the neutral box (``skeleton.web.widgets``). A deferred widget (the default, #1166) is only
+its frame and a deferred region here: its ``context`` runs in ``web:dashboard-widget``.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from typing import Any
 
 from django.shortcuts import render
 from django.urls import reverse
+from django.utils.translation import gettext
 
 __all__ = ["HOME_ROWS", "home_blocks", "render_home"]
 
@@ -47,7 +49,14 @@ def home_blocks(request: Any, organization_id: Any, blocks: list[dict[str, Any]]
             widget = widgets.get(block.get("name", ""))
             if widget is None:
                 continue  # App off or gate not passed: the box disappears, the page stays valid.
-            result.append({**block, "label": widget.label, "html": render_widget(request, widget)})
+            if widget.deferred:
+                from .fragments import deferred_region_html
+
+                url = reverse("web:dashboard-widget", kwargs={**kwargs, "name": widget.name})
+                html = deferred_region_html(url, request=request, label=gettext("Carregando…"), title=widget.label)
+            else:
+                html = render_widget(request, widget)
+            result.append({**block, "label": widget.label, "html": html})
         else:
             result.append(block)
     return result

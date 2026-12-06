@@ -252,6 +252,50 @@ Avisos, erros e estados vazios seguem componentes padronizados em todas as telas
 - **Lista vazia:** tabelas usam `components/empty-row.html`; cartões e listas usam `{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum aplicativo instalado.") icon="apps"|concept_icon %}` (com `hint`, `action_url` e `action_label` opcionais), sempre com o ícone do conceito listado.
 - `tests/unit/test_ui_vocabulary.py` bloqueia `alert`, `error-summary` e `empty-state` escritos manualmente fora dos componentes (única exceção: o estado vazio da página inicial, com seus links).
 
+### Orçamento de tempo das páginas
+
+Toda página abre o mais rápido possível: no servidor, dentro de `SKELETON_REQUEST_BUDGET_MS` (padrão 300 ms, [#1170](https://github.com/alaorneto/skeleton/issues/1170)). Uma operação que pode passar disso nunca roda na requisição que desenha a página. A página abre com o que o banco já sabe, e o componente mostra que está processando até a resposta chegar. A regra vale para o núcleo e para todas as apps.
+
+| O que pode demorar | Onde roda |
+|---|---|
+| Ler o agente, uma agregação grande, outra app lenta, um serviço externo, para **mostrar** | [Região adiada](#regiões-adiadas), com rota própria (`render_fragment`) |
+| Uma operação que a pessoa **inicia** (consultar, preparar, exportar) | `POST` que dispara e volta na hora, mais uma [operação demorada](#operações-demoradas) com rota de status |
+| Trabalho sem ninguém esperando (enviar, sincronizar, recalcular) | [Job](jobs.md) |
+
+Para a regra, *página* é um `GET` ou `HEAD` respondido com HTML que não é uma região pedida pelo `site.js`. Regiões, rotas de status, a API, arquivos e ações `POST` ficam de fora.
+
+- **Medido em produção:** uma página acima do orçamento gera uma linha `http.slow_request` no log (rota, `duration_ms`, `budget_ms`, `db_queries`, `db_ms`) e conta em `skeleton_http_slow_requests_total{route}` quando as métricas estão ligadas ([deployment](deployment.md#orçamento-de-tempo-das-páginas-1170)).
+- **Conferido antes:** chamar `agent_client()` ou `skeleton.common.outbound_http.request` no caminho de uma página é recusado. A análise segue as funções do módulo e os nomes importados de outros módulos. Ela aceita a chamada em views só `POST` (`require_POST`, `require_http_methods` sem `GET`), no ramo `if request.method == "POST":` e em views que respondem por `render_fragment` ou `operation_status_response`. As páginas do núcleo são conferidas por `tests/unit/test_page_slow_calls.py`, com uma lista de exceções justificadas que só diminui. As páginas das apps são conferidas por [`skeleton.W062`](checks.md). Uma consulta lenta ao banco não aparece nessa análise: ela aparece no log e na métrica.
+
+### Regiões adiadas
+
+Uma página abre o mais rápido possível e mostra depois o que pode demorar ([#1162](https://github.com/alaorneto/skeleton/issues/1162)): chamadas ao agente de deployment, agregações pesadas, quadros de apps. A página desenha um espaço reservado que diz "Carregando…" e o `site.js` busca o conteúdo numa rota própria, sem recarregar a página:
+
+```django
+{% load skeleton_deferred %}
+{% deferred_region "example_notes:summary" organization_id=organization_id label=_("Contando as anotações…") title=_("Ver o resumo") %}
+```
+
+- O primeiro argumento é o **nome da rota**, invertido no servidor com os demais argumentos nomeados; URL escrita no template é recusada. Opções: `label` (texto enquanto carrega), `title` (o link sem JavaScript), `timeout` (segundos até desistir, padrão 15, até 120) e `refresh` (segundos entre atualizações de uma região já mostrada, a partir de 5; só com a aba visível e sem o foco dentro dela).
+- A rota é uma view comum, com as **mesmas guardas da página** (`tenant_page`, `platform_page`, capacidade, reautenticação): o fragmento não herda nada de quem o pediu. Ela responde com `skeleton.web.fragments.render_fragment(request, template, context, title=..., base_template=..., back_url=...)`: pedido pelo `site.js` (cabeçalho `X-Skeleton-Fragment: 1`), só o HTML da região, marcado com o mesmo cabeçalho e `Cache-Control: private, no-store`; aberto como link (sem JavaScript), a mesma região dentro do shell de `base_template`, com `title` e o botão "Voltar" para `back_url`.
+- Erro, tempo esgotado ou resposta que não é um fragmento mostram o aviso de erro com **"Tentar novamente"**; um redirecionamento para outro lugar (sessão encerrada, MFA) recarrega a página, que decide pela própria guarda. Quando todas as regiões carregam, um `role="status"` anuncia "Conteúdo carregado.".
+- O conteúdo inserido recebe os mesmos comportamentos da página (abas, listas de escolha, envio duplo, campos condicionais, Flowbite): cada um é registrado no `site.js` com `enhancer(root => …)` e roda de novo sobre o que chega. Scripts dentro do fragmento nunca executam.
+
+### Operações demoradas
+
+Uma operação que a pessoa inicia e que pode passar do orçamento da página (consultar fontes, preparar a prévia de um plano, esperar o agente, exportar) nunca segura a requisição ([#1163](https://github.com/alaorneto/skeleton/issues/1163)): o `POST` só a dispara e volta na hora, e a página seguinte acompanha o andamento sem recarregar.
+
+```django
+{% load skeleton_deferred %}
+{% operation_status "platform:updates-preview-status" plan_id message=preparing_message %}
+```
+
+- A tag desenha a caixa "em andamento" (`message info`, `role="status"`, `aria-live="polite"`) com `message` (padrão "Em andamento…"). O `site.js` consulta a **rota de status** em intervalos crescentes, de 1 s até 5 s, pulando enquanto a aba está oculta, e escreve cada mensagem nova no lugar, sempre como texto.
+- A rota de status é uma view com as **mesmas guardas da operação** que ela relata (capacidade, reautenticação recente) e responde com `skeleton.web.fragments.operation_status_response(state, message, next_url)`: o JSON fechado `{state, message, next_url}`, com `state` em `pending`, `running`, `done` ou `failed`, `message` em texto simples já traduzido (nunca um código cru) e `next_url` apenas um caminho local (`/…`; outro host ou `//` é recusado no servidor e no script). A resposta é `private, no-store`.
+- Ao terminar, a página abre `next_url` (que mostra o resultado ou o motivo da falha com a saída) ou, sem ele, recarrega. Uma falha sem `next_url` mostra a mensagem com **"Tentar novamente"**; cinco consultas seguidas sem resposta param a caixa com "Não foi possível saber o estado da operação.". Um redirecionamento (sessão encerrada, reautenticação) recarrega a página, que decide pela própria guarda.
+- Sem JavaScript, a página mantém a recarga periódica dentro de `<noscript>` no `extrahead` (`<noscript><meta http-equiv="refresh" content="5"></noscript>`) e a caixa traz o link "Atualizar agora".
+- Exemplos: a prévia de um plano e a espera do agente em [Atualizações](updates.md#acompanhar-sem-recarregar), e "Verificar agora", que dispara a consulta às fontes e volta na hora. Para acompanhar um job da própria web, veja [jobs](jobs.md#acompanhar-um-job-na-tela).
+
 ### Foco inicial
 
 Toda tela abre com o foco do teclado no lugar em que a pessoa começa ([#1098](https://github.com/alaorneto/skeleton/issues/1098)): quem usa teclado ou leitor de tela não atravessa cabeçalho e menu para chegar ao que veio fazer. O `site.js` aplica a regra ao carregar cada página do shell, do setup e das apps que estendem `skeleton/web/base.html`, olhando só o conteúdo (`<main>`), na primeira ordem que se aplica:
@@ -489,6 +533,9 @@ Todo `select` de uma página que carrega o `site.js` (o shell do núcleo, o setu
 - **Sem JavaScript**, o `select` aparece como é, e a página funciona igual.
 - **Textos.** Os textos do campo ("Nenhuma opção encontrada.", "Digite para buscar", a contagem e "Remover …") vêm traduzidos nos atributos `data-combobox-*` da tag `<script>` do `site.js` em `skeleton/web/base.html` e `skeleton/setup/base.html`.
 - **`SearchSelect` e `SearchSelectMultiple`** continuam aceitos, mas não são mais necessários para a busca: só marcam a lista como longa, e `form_layout` dá ao campo a sobra da linha. Os atributos `data-combobox-label` e `data-combobox-empty` deixaram de existir.
+- **Listas longas custam pouco** ([#1167](https://github.com/alaorneto/skeleton/issues/1167)). O Django desenha cada opção com um template; `SearchSelect` e `SearchSelectMultiple` desenham o `select` em Python, com o mesmo HTML, byte a byte, e o mesmo escape. As cerca de 600 opções de fuso horário levavam cerca de 11 ms com os templates e levam 1,6 ms em Python, medidas numa máquina de desenvolvimento. Use um deles em toda lista com centenas de opções. Uma subclasse que troca `template_name` ou `option_template_name` volta ao desenho do Django.
+- **Fusos horários.** A lista vem de `skeleton.common.timezones`: `time_zones()` lê o banco de fusos do Python uma vez por processo, `time_zone_choices()` dá os pares para um `ChoiceField`, e `is_time_zone()` valida um valor gravado. Não chame `zoneinfo.available_timezones()` numa requisição: ela percorre o disco a cada chamada.
+- **Busca no servidor não foi adotada.** Com o desenho em Python e a lista lida uma vez, a lista inteira continua na página e a busca roda no navegador. Uma lista que dependa do ator e chegue a milhares de opções usa o seletor de referências do gateway, que já busca no servidor.
 
 ## Páginas em blocos
 

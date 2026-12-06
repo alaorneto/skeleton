@@ -35,7 +35,7 @@ def documented_commands():
         line
         for path in DOCUMENTED
         for line in path.read_text(encoding="utf-8").splitlines()
-        if re.search(r"\bgunicorn config\.wsgi:application\b", line)
+        if re.search(r"\bgunicorn -c python:skeleton\.conf\.gunicorn config\.wsgi:application\b", line)
     ]
     return commands
 

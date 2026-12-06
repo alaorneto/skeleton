@@ -110,22 +110,18 @@ def role_capabilities(code: str, *, is_builtin: bool) -> frozenset[str]:
 
 
 def capabilities_for(user: User) -> frozenset[str]:
-    """Effective capabilities in the current tenant, recomputed on every call (no cache).
+    """Effective capabilities in the current tenant, from the roles read once per request (#1168).
 
-    A request authenticated by an API token has none (#46): tokens never administer.
+    Never cached beyond the request: a revoked role is gone on the next one. A request
+    authenticated by an API token has none (#46): tokens never administer.
     """
-    from .policies import credential_scopes, effective_roles, external
+    from .policies import builtin_role_codes, credential_scopes, external
 
     if credential_scopes() is not None or external():
         return frozenset()  # Tokens never administer; nor does an external person (#531).
 
-    try:
-        rows = effective_roles(user).filter(is_builtin=True).values_list("code", flat=True)
-        codes = set(rows)
-    except PermissionDenied:
-        return frozenset()
     result: set[str] = set()
-    for code in codes:
+    for code in builtin_role_codes(user):
         result |= role_capabilities(code, is_builtin=True)
     return frozenset(result)
 

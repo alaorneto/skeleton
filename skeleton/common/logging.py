@@ -78,6 +78,8 @@ class SecurityJSONFormatter(logging.Formatter):
             "duration_ms",
             "db_queries",
             "db_ms",
+            # http.slow_request (#1170): the page budget the request went over.
+            "budget_ms",
         }
     )
 

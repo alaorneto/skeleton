@@ -68,3 +68,19 @@ class ReadBasedStorage:
                 return [], [key[len(prefix) :] for key in self.objects if key.startswith(prefix)]
 
         return _Storage()
+
+
+def with_regions(client, url, **kwargs):
+    """A page and each deferred region in it (#1162, #1165), put together as site.js would.
+
+    The regions are asked with the fragment header, each as a request of its own: what a test
+    reads here is what the person sees once the page has loaded.
+    """
+    import html
+    import re
+
+    body = client.get(url, **kwargs).content.decode()
+    parts = [body]
+    for found in re.findall(r'data-deferred-url="([^"]+)"', body):
+        parts.append(client.get(html.unescape(found), headers={"X-Skeleton-Fragment": "1"}).content.decode())
+    return "\n".join(parts)

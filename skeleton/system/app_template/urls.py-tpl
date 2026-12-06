@@ -1,6 +1,6 @@
 from django.urls import path
 
-from .views import home
+from .views import home, summary
 
 app_name = "${app_label}"
-urlpatterns = [path("", home, name="home")]
+urlpatterns = [path("", home, name="home"), path("summary/", summary, name="summary")]

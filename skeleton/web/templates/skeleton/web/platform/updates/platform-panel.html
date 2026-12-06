@@ -1,0 +1,36 @@
+{% load i18n skeleton_format skeleton_deferred %}{% comment %}The agent's part of Atualizações da plataforma (#1165): a deferred region, so the page never waits for the agent. With the agent down, only this panel says so.{% endcomment %}{% if agent_error %}<div class="mb-5">{% include "skeleton/web/components/deferred-error.html" with message=agent_error %}</div>{% endif %}
+{% if inventory.error %}<div class="message error mb-5" role="alert">{% include "skeleton/web/components/icon.html" with name="error" %}<div class="min-w-0"><strong>{% translate "Divergência operacional:" %}</strong> {{ inventory.error }}. {% translate "O inventário não comprova um deployment coerente." %}</div></div>{% endif %}
+<div class="grid gap-5 lg:grid-cols-3">
+  <div class="min-w-0 lg:col-span-2">
+    {% if core_card %}{% include "skeleton/web/platform/updates/path.html" with card=core_card choose_target=True %}
+    {% else %}<section class="card" aria-labelledby="core-card">
+      <h2 id="core-card">{% translate "Núcleo" %}</h2>
+      <p class="mt-1 text-sm/6 text-body">{% translate "Instalado:" %} <span class="font-medium text-heading">{{ core.version|default:"—" }}</span> <span class="text-body-subtle">· {{ core.origin_label|default:"—" }}</span></p>
+      {% if inventory %}<p class="mt-3 text-sm/6 text-body-subtle">{% translate "Ainda não há resultado de consulta às fontes. Use Verificar agora para procurar versões novas." %}</p>{% else %}<p class="mt-3 text-sm/6 text-body-subtle">{% translate "O agente de deployment não respondeu: não é possível procurar nem aplicar atualizações agora." %}</p>{% endif %}
+    </section>{% endif %}
+    {% include "skeleton/web/platform/updates/check-status.html" %}
+  </div>
+  <section class="card" aria-labelledby="agent-card">
+    <h2 id="agent-card">{% translate "Agente de deployment" %}</h2>
+    <p class="mt-1 text-sm/6 text-body">{% translate "É ele que verifica, instala e reverte as atualizações no servidor." %}</p>
+    <dl class="meta-list mt-4 sm:grid-cols-1!">
+      <div><dt>{% translate "Versão" %}</dt><dd>{{ inventory.agent.version|default:_("desconhecida") }}</dd></div>
+      <div><dt>{% translate "Atualização do agente" %}</dt><dd>{% if not inventory.agent %}—{% elif inventory.agent.self_update %}{% translate "Automática, quando o núcleo pede" %}{% else %}{% translate "Manual" %} · <a href="{{ agent_guide }}" rel="noopener noreferrer">{% translate "veja o guia" %}</a>{% endif %}</dd></div>
+    </dl>
+    {% if inventory.agent.fallback %}<div class="message warning mt-4" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% blocktranslate trimmed with candidate=inventory.agent.fallback %}A versão do agente instalada no volume ({{ candidate }}) não conseguiu iniciar três vezes seguidas, e este servidor voltou a usar o agente que vem na imagem, que pode ser mais antigo. Veja o log do agente no servidor; uma nova atualização do agente ou o agent-rollback devolve o servidor a uma versão do volume.{% endblocktranslate %} <a href="{{ agent_guide }}" rel="noopener noreferrer">{% translate "veja o guia" %}</a></div></div>{% endif %}
+    {% if agent_upgrade %}<div class="mt-4 border-t border-default pt-4 text-sm/6 text-body"><p>{% blocktranslate trimmed with version=agent_upgrade.version %}Há uma versão mais nova do agente publicada ({{ version }}).{% endblocktranslate %}</p>{% if agent_upgrade.self_update %}<form method="post" action="{% url 'platform:updates-agent' %}" class="mt-2">{% csrf_token %}<input type="hidden" name="version" value="{{ agent_upgrade.version }}"><input type="hidden" name="source_id" value="{{ agent_upgrade.source_id }}"><button type="submit" class="btn btn-secondary btn-sm" data-busy-label="{% translate "Atualizando agente…" %}">{% blocktranslate with version=agent_upgrade.version %}Atualizar agente para {{ version }}{% endblocktranslate %}</button></form>{% else %}<p class="mt-1 text-body-subtle">{% translate "Neste servidor o agente é atualizado pela imagem do container." %} <a href="{{ agent_guide }}" rel="noopener noreferrer">{% translate "Veja o guia" %}</a></p>{% endif %}</div>{% endif %}
+    {% if app_updates %}<p class="mt-5 border-t border-default pt-4 text-sm/6 text-body">{% blocktranslate trimmed count counter=app_updates %}{{ counter }} aplicativo tem atualização.{% plural %}{{ counter }} aplicativos têm atualização.{% endblocktranslate %} <a href="{% url 'platform:updates-apps' %}">{% translate "Ver em Atualizações de aplicativos" %}</a></p>{% endif %}
+  </section>
+</div>
+{% if inventory or releases %}<details class="mt-5">
+  <summary class="text-sm font-medium text-heading">{% translate "Detalhes técnicos do agente" %}</summary>
+  {% if inventory %}<dl class="meta-list mt-3">
+    <div><dt>{% translate "Núcleo ativo no agente" %}</dt><dd>{{ inventory.core.version }} <span class="text-body-subtle">· {{ inventory.core.origin }}, {% translate "publicador" %} {{ inventory.core.publisher }}</span></dd></div>
+    <div><dt>{% translate "Geração ativa" %}</dt><dd>{{ inventory.generation }}</dd></div>
+    <div><dt>{% translate "Digest do núcleo" %}</dt><dd><code class="uuid">{{ inventory.core.digest }}</code></dd></div>
+  </dl>{% endif %}
+  {% if releases %}<h3 class="mt-4 mb-2 text-sm">{% translate "Versões do núcleo publicadas nas fontes" %}</h3>
+  <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Versão" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col">{% translate "Fonte" %}</th><th scope="col">{% translate "Notas" %}</th></tr></thead><tbody>
+  {% for release in releases %}<tr><td data-label="{% translate "Versão" %}">{{ release.version }}</td><td data-label="{% translate "Situação" %}">{{ release.state|status_badge:"releases" }}</td><td data-label="{% translate "Fonte" %}">{{ release.source_id }}</td><td data-label="{% translate "Notas" %}">{{ release.notes }}</td></tr>{% endfor %}
+  </tbody></table></div>{% endif %}
+</details>{% endif %}

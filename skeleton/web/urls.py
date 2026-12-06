@@ -5,6 +5,7 @@ from skeleton.tenancy.routing import ORG
 from skeleton.web import (
     admission_views,
     brand_views,
+    deferred_views,
     external_views,
     identity_views,
     portal_views,
@@ -68,6 +69,9 @@ urlpatterns = [
     path("join/<uuid:organization_id>/<str:token>/", admission_views.join_link, name="join-link"),
     # The public page on the organization's own address for anonymous visitors (#623), else the home.
     path(ORG, views.organization_home, name="dashboard"),
+    # Deferred widgets of the dashboard and deferred slot panels (#1166): they load after the page.
+    path(f"{ORG}dashboard/widgets/<str:name>/", deferred_views.dashboard_widget, name="dashboard-widget"),
+    path(f"{ORG}slots/<str:slot>/<str:name>/", deferred_views.slot_panel, name="slot-panel"),
     # The settings area of the organization (#621): the hub; the entries keep their own routes.
     path(f"{ORG}admin/", settings_views.organization_admin, name="organization-admin"),
     path(f"{ORG}setup/", setup_wizard.organization_setup, name="organization-setup"),

@@ -19,6 +19,7 @@ from . import (
     setup_wizard,  # noqa: F401 - registers its checks
     shell,  # noqa: F401 - registers its checks
     slots,  # noqa: F401 - registers its checks
+    slow_calls,  # noqa: F401 - registers its checks
     sqltext,  # noqa: F401 - registers its checks
     widgets,  # noqa: F401 - registers its checks
 )

@@ -102,6 +102,9 @@ ADMIN_SCREEN_SETTINGS_CORE_MINIMUM = "0.18.0"
 # runtime.access_profiles and runtime.access_profile_contributions (docs/access-control.md, #1059):
 # the roles and groups an app offers, reconciled in each organization where it is effective.
 ACCESS_PROFILES_CORE_MINIMUM = "0.15.0"
+# ``deferred`` on dashboard widgets and slot contributions (docs/extending.md, #1166): registered in
+# code, so checks E045 and E056 ask for this floor in compatibility.skeleton when an app sets it.
+DEFERRED_PANELS_CORE_MINIMUM = "0.21.0"
 MAX_ACCESS_PROFILES = 32
 MAX_PROFILE_PERMISSIONS = 64
 # ``<app_label>.<name>``; at most 64 characters, the length of a role or group code.

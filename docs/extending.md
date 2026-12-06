@@ -1024,6 +1024,7 @@ def register():
 - **Visibilidade:** `visible_widgets(user)` retorna apenas quadros de apps efetivas na organização atual (instalada, disponível, ativa e com dependências; somente apps com manifesto) cuja porta o ator satisfaz (`(table_key, action)` ou `capability`). As permissões são consultadas em uma única query. A porta apenas oculta o quadro — nunca concede acesso, pois o `context` deve autorizar via API de serviços da própria app.
 - **Renderização segura:** `skeleton.web.widgets.render_widget(request, widget)` executa `context` no contexto de tenant da requisição (nunca em `system_context`) dentro de um savepoint e renderiza o template da app com o dicionário retornado somado a `organization_id` e `widget`, sem processadores de contexto. Qualquer exceção degrada para o quadro neutro "Este quadro não está disponível agora." (erros inesperados são registrados por `log_internal_error` com classe e pilha sanitizada, sem a mensagem; recusas da API de serviços como `NotFound`, `Forbidden` e `Unavailable` não contam como erro interno), garantindo que nenhum quadro cause erro 500 na página.
 - **Encaixe do núcleo** (desde 0.15.0, [#1055](https://github.com/alaorneto/skeleton/issues/1055)): o painel é o [encaixe](#encaixes-de-interface) `skeleton.dashboard` do núcleo (`kind="panel"`, `subject=("organization_id",)`, valor sempre tirado do contexto de tenant) e cada quadro registrado é também a contribuição equivalente, com o mesmo nome, app, rótulo, template e porta. `visible_widgets` e `render_widget` filtram e executam o quadro pelas regras dos encaixes, sem mudar o que a pessoa vê nem o número de consultas; o painel mostra no máximo 50 quadros por pessoa (`MAX_SLOT_LIMIT`). `python manage.py skeleton_slots` lista os quadros como contribuições de `skeleton.dashboard`. O nome do quadro ocupa o mesmo espaço dos nomes de contribuição: uma contribuição já registrada com esse nome recusa o quadro. Registre quadros sempre por `register_dashboard_widget`: uma contribuição feita com `contribute` a `skeleton.dashboard` não aparece no editor e é apontada por `skeleton.E056`.
+- **Carregado depois da página** (desde 0.21.0, [#1166](https://github.com/alaorneto/skeleton/issues/1166)): `DashboardWidget.deferred` é `True` por padrão. O painel aplica o portão e desenha só o cartão com "Carregando…" ([regiões adiadas](ui-design.md#regiões-adiadas)); o `context` roda numa requisição própria, em `/o/<org>/dashboard/widgets/<nome>/` (`web:dashboard-widget`), que repete tudo: o nome existe, o quadro é adiado, a app está efetiva e a pessoa passa no portão (`visible_widgets`). Nome inexistente e quadro que a pessoa não vê respondem o mesmo 404, e a rota não aceita parâmetro algum. O `context` continua rodando no contexto de tenant da requisição, num savepoint, nunca em `system_context`, e continua autorizando pela API de serviços da app; uma falha ou o tempo esgotado aparecem só no próprio cartão. Use `deferred=False` apenas para um quadro que lê pouco e precisa aparecer junto com a página; o campo explícito exige `compatibility.skeleton` a partir de `DEFERRED_PANELS_CORE_MINIMUM` (0.21.0), conferido por `skeleton.E045`. Apps anteriores, que não declaram nada, passam a ter os quadros adiados sem mudança.
 - **Uso no painel:** o administrador adiciona o quadro ao [início interno](ui-design.md#início-da-organização) em `/o/<org>/admin/pages/home/` (bloco `widget`). No painel, ele é exibido como cartão com `label` como título apenas para quem passa na porta. Desativar a app oculta o quadro sem invalidar a página, e religá-la o restaura.
 
 ## Encaixes de interface
@@ -1166,6 +1167,15 @@ Uma app que estende vários produtos contribui nos encaixes de todos eles sem de
 - **Falha isolada.** `PermissionDenied`, `NotFound`, `Forbidden` e `Unavailable` escondem a contribuição sem log; outra exceção, retorno fora do tipo ou link que não resolve escondem a contribuição (no `panel`, a caixa neutra "Este conteúdo não está disponível agora.") e registram `slots.contribution_failed` com classe e pilha sanitizada, sem a mensagem. Uma exceção em `visible` registra `slots.visible_failed`. Nenhuma contribuição derruba a tela dona com erro 500.
 - **Custo fixo.** Permissões, capacidades e estados das apps são lidos uma vez por requisição, qualquer que seja o número de encaixes na tela; cada `context` roda uma vez por encaixe, pessoa e sujeito.
 
+### Painéis adiados
+
+Um `panel` que pode demorar (uma agregação, uma leitura grande) declara `SlotContribution(..., deferred=True)` (desde 0.21.0, [#1166](https://github.com/alaorneto/skeleton/issues/1166)). Contribuições são síncronas por padrão; só painéis de encaixes de membros (`audience="member"`) podem ser adiados, e `skeleton.E056` recusa `deferred` em outro tipo, em encaixe do portal ou numa app cujo `compatibility.skeleton` admite núcleo anterior a `DEFERRED_PANELS_CORE_MINIMUM` (0.21.0).
+
+- **Na página:** o encaixe aplica o filtro de sempre (apps efetivas, portão, `visible`) e desenha a moldura com o rótulo e uma [região adiada](ui-design.md#regiões-adiadas) com "Carregando…"; o `context` não roda.
+- **Na rota:** `/o/<org>/slots/<encaixe>/<contribuição>/?<sujeito>` (`web:slot-panel`, montada por `skeleton.web.slots.slot_panel_url`) recebe só a organização, os dois nomes e os `sysid` do sujeito, exatamente pelos nomes de `Slot.subject`; qualquer outro parâmetro, valor repetido ou que não é UUID responde 404. A rota repete o filtro e roda o `context` como `panel_html`, no contexto de tenant da requisição e num savepoint. Uma recusa da API de serviços da app responde o mesmo 404 de um nome inexistente; `None` responde vazio e a moldura some; outra exceção mostra a caixa neutra só nessa moldura.
+- **Em telas com layout próprio:** `{% slot_items %}` devolve o item adiado com `data=None` e `deferred_url`; desenhe a região com `{% slot_panel_region item %}`.
+- **Em testes:** `resolve_slot(..., load_deferred=True)` e `render_slot_html(..., load_deferred=True)` rodam o painel adiado no lugar, como o kit faz nos passos 1 a 5.
+
 ### Diagnosticar encaixes e contribuições
 
 - **Checks:** `python manage.py check` aponta encaixes incoerentes (`skeleton.E055`: app dona, tipo, `audience`, `subject`, `limit`) e contribuições que não cabem num encaixe declarado nesta instalação (`skeleton.E056`: parte incompatível com o tipo, template inexistente, `url_name` que não resolve com `organization_id` e o `subject`, tabela e ação da porta, contribuição direta a `skeleton.dashboard`); `skeleton.W056` só com `SKELETON_SLOTS_STRICT = True` ([referência dos checks](checks.md)).
@@ -1203,7 +1213,7 @@ def test_loyalty_highlight(skeleton_db):
         allowed_actor=scenario.member,
         denied_actor=scenario.denied,
     )
-    assert steps == tuple(SLOT_CONTRACT_STEPS)
+    assert steps == tuple(SLOT_CONTRACT_STEPS)  # num painel adiado: (*SLOT_CONTRACT_STEPS, *DEFERRED_PANEL_STEPS)
 ```
 
 Para testar a contribuição a uma app que não é dependência, rode o teste num projeto (ou no [projeto hospedeiro](testing.md#projeto-hospedeiro-para-apps-em-repositório-próprio)) que instale as duas, ou registre no próprio teste uma app de fixture como dona e declare nela um `Slot` com o mesmo nome dentro de `isolated_slots()`, como faz `tests/integration/test_slots_kit.py`. `resolve_slot_for` e `render_slot_for` resolvem ou desenham o encaixe como uma pessoa, para conferir o HTML.
@@ -1326,6 +1336,31 @@ Fluxo ponta a ponta na interface HTML:
 As páginas de erro do Django (`400.html`, `403.html`, `403_csrf.html`, `404.html` e `500.html`) vêm do núcleo (`skeleton/web/templates/`) e estendem `skeleton/web/error_base.html` ([interface](ui-design.md#páginas-de-erro)). Um projeto derivado pode sobrescrevê-las colocando arquivos de mesmo nome em `templates/` na raiz do projeto (lembrando que `500.html` não pode usar `{% url %}` nem variáveis de contexto). Erros operacionais em views devem usar `skeleton.web.errors.error_response`, nunca `render` direto com `error.html`. Fora as páginas de erro, nunca sobrescreva os templates do shell do núcleo (`skeleton/web/base.html`, `error_base.html`, `platform/base.html`, `skeleton/portal/base.html`, `skeleton/email/base.html`, `account/base_entrance.html`, `account/base_manage.html`): `manage.py check` alerta com `skeleton.W046` porque cópias locais deixam de receber evoluções do núcleo. A marca é configurada em [aparência da instância](appearance.md), e temas seguem [criar e publicar um tema](themes.md).
 
 A interface exibe apenas os botões autorizados, mas o servidor revalida todas as ações. Um membro comum que ganha leitura via visibilidade `organization` continua sem permissão de escrita. Novos relacionamentos de negócio exigem `PROTECT`, guarda de mesma organização e seletor autorizado de FK.
+
+### Partes lentas de uma tela da app
+
+O que pode atrasar uma tela da app (uma agregação grande, um cálculo, uma consulta a outra app que pode demorar) não roda na requisição da página: vira uma [região adiada](ui-design.md#regiões-adiadas) com rota própria ([#1162](https://github.com/alaorneto/skeleton/issues/1162)). Em `examples/notes`, a página inicial desenha `{% deferred_region "example_notes:summary" organization_id=organization_id %}` e a rota `summary/` conta as anotações:
+
+```python
+from skeleton.web.fragments import render_fragment
+from skeleton.web.views import tenant_page
+
+
+@tenant_page()
+def summary(request, organization_id):
+    count = NoteService().note_count(actor=request.user)
+    return render_fragment(
+        request,
+        "example_notes/summary.html",
+        {"count": count, "organization_id": organization_id},
+        title=gettext("Resumo das anotações"),
+        back_url=reverse("example_notes:home", kwargs={"organization_id": organization_id}),
+    )
+```
+
+A rota passa pela mesma guarda das rotas da app (login, organização, app ativa, MFA administrativo) e autoriza pela API de serviços como a página; o template da região é só o pedaço que entra no lugar do espaço reservado.
+
+A regra é a do [orçamento de tempo das páginas](ui-design.md#orçamento-de-tempo-das-páginas) (`SKELETON_REQUEST_BUDGET_MS`, 300 ms; [#1170](https://github.com/alaorneto/skeleton/issues/1170)). `skeleton_startapp` já gera a página inicial assim: o contador sai numa região adiada (`summary/`), com um comentário da regra em `views.py`. `skeleton.W062` aponta a view da app que chama o agente ou `outbound_http` enquanto desenha uma página, mesmo por uma função auxiliar ou por um módulo da própria app. Uma operação que a pessoa inicia vira um `POST` que dispara um job e uma [operação demorada](ui-design.md#operações-demoradas); o que ninguém espera vira um [job](jobs.md). Em produção, as páginas da app acima do orçamento aparecem no log `http.slow_request` e na métrica `skeleton_http_slow_requests_total`.
 
 ## Fluxo API de ponta a ponta
 
