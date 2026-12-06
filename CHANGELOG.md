@@ -2,6 +2,23 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.20.0](https://github.com/alaorneto/skeleton/compare/v0.19.1...v0.20.0) — 2026-12-04
+
+### Funcionalidades
+
+- Permitir salto direto do núcleo até qualquer versão alvo compatível no cálculo de caminho e alvos ([#1125](https://github.com/alaorneto/skeleton/issues/1125)) — PR [#1133](https://github.com/alaorneto/skeleton/pull/1133)
+- Validar e executar salto direto do núcleo sobre linhagem verificada em nó único e cluster ([#1126](https://github.com/alaorneto/skeleton/issues/1126)) — PR [#1133](https://github.com/alaorneto/skeleton/pull/1133)
+- Gerar uma suíte de apps e documentar o conceito de suíte ([#1132](https://github.com/alaorneto/skeleton/issues/1132)) — PR [#1135](https://github.com/alaorneto/skeleton/pull/1135)
+
+### Melhorias
+
+- Permitir atualizar o agente pelo catálogo com núcleo bloqueado e exibir saltos diretos na interface ([#1127](https://github.com/alaorneto/skeleton/issues/1127)) — PR [#1133](https://github.com/alaorneto/skeleton/pull/1133)
+- Remover cabeçalho e rodapé das telas de MFA ([#1136](https://github.com/alaorneto/skeleton/issues/1136)) — PR [#1146](https://github.com/alaorneto/skeleton/pull/1146)
+
+### Correções
+
+- Corrigir avaliação de compatibilidade de versões futuras do núcleo no catálogo e seleção de alvo em set_selection ([#1124](https://github.com/alaorneto/skeleton/issues/1124)) — PR [#1133](https://github.com/alaorneto/skeleton/pull/1133)
+
 ## [0.19.1](https://github.com/alaorneto/skeleton/compare/v0.19.0...v0.19.1) — 2026-12-04
 
 ### Correções
