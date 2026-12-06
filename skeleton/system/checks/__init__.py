@@ -20,6 +20,7 @@ from . import (
     shell,  # noqa: F401 - registers its checks
     slots,  # noqa: F401 - registers its checks
     sqltext,  # noqa: F401 - registers its checks
+    suites,  # noqa: F401 - registers its checks
     widgets,  # noqa: F401 - registers its checks
 )
 from .contract import infrastructure_identifier_checks, record_contract_checks

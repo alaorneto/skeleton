@@ -238,3 +238,48 @@ def test_worker_confirmation_checks_actual_loaded_core_bytes(monkeypatch, tmp_pa
     files["skeleton/deployment.py"]["sha256"] = hashlib.sha256(payload).hexdigest()
     monkeypatch.setattr("skeleton.versioning.core_version", lambda: {"version": "0.1.0", "origin": "source"})
     assert confirm_core(state, root=tmp_path)[1] is False
+
+
+def test_inventory_reads_the_suites_and_their_members(tmp_path, subtests):
+    """#1140: a dependency on an installed suite resolves; each member names its suite and back."""
+    member, consumer = manifest("acme_notes", "acme_notes"), manifest("acme_user", "acme_user")
+    member["suite"] = "com.example.acme"
+    member["compatibility"]["skeleton"] = ">=0.21.0,<1.0.0"
+    consumer["dependencies"] = {"com.example.acme": ">=1.0.0"}
+    record = {
+        "version": "1.0.0",
+        "digest": "b" * 64,
+        "publisher": "fixture-publisher",
+        "members": {"required": [member["app_id"]], "optional": []},
+        "origin": "installed",
+        # What the core shows and configures (#1149).
+        "name": "Acme",
+        "description": "Gestão Acme.",
+        "documentation_root": "docs",
+        "configuration": [{"name": "region", "type": "str", "default": "sul"}],
+        "icon": '<path d="M4 4h16"/>',
+    }
+
+    def write(suites, *, marked=True):
+        path = _inventory_with(
+            tmp_path, [{**_entry(member), **({"suite_id": "com.example.acme"} if marked else {})}, _entry(consumer)]
+        )
+        data = json.loads(path.read_text())
+        path.write_text(json.dumps({**data, "suites": suites}))
+        return path
+
+    state = load_deployment_inventory(write({"com.example.acme": record}))
+    assert state.suites["com.example.acme"]["version"] == "1.0.0"
+    cases = {
+        "no suite for the dependency": ({}, False),
+        "member without its mark": ({"com.example.acme": record}, False),
+        "suite out of range": ({"com.example.acme": {**record, "version": "0.9.0"}}, True),
+        "unknown field": ({"com.example.acme": {**record, "extra": 1}}, True),
+        "member list differs": ({"com.example.acme": {**record, "members": {"required": [], "optional": []}}}, True),
+        "description too long": ({"com.example.acme": {**record, "description": "x" * 4097}}, True),
+        "configuration not a list": ({"com.example.acme": {**record, "configuration": {"region": "sul"}}}, True),
+        "icon not text": ({"com.example.acme": {**record, "icon": 1}}, True),
+    }
+    for name, (suites, marked) in cases.items():
+        with subtests.test(name), pytest.raises(ImproperlyConfigured):
+            load_deployment_inventory(write(suites, marked=marked))

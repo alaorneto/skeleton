@@ -336,6 +336,7 @@ def test_set_keeps_everything_compatible_in_minimal_and_takes_newest_reachable_i
             "installed": "1.0.0",
             "source_id": "main",
             "digest": "acme_a-1.1.0",
+            "kind": "app",
         }
     ]
     assert newest.choices[1] == SetChoice("acme_b", "2.0.0", "keep", "2.0.0", None)
@@ -539,3 +540,64 @@ def test_set_budget_exhausted_is_resolution_too_complex():
         {"code": "resolution_too_complex", "component": "*"}
     ]
     assert solve({"acme_0": installed["acme_0"]}, candidates, budget=1).ok
+
+
+# Suites as one unit (#1140): a dependency on a suite, and a suite in the set.
+
+
+def test_a_dependency_on_a_suite_is_satisfied_by_the_suite_of_the_target(subtests):
+    member, user = app("member", "1.2.0"), app("user", **{})
+    user["dependencies"] = {"org.test.suite": ">=1.0"}
+    suite = {"version": "1.2.0", "dependencies": {"org.test.base": ">=0.1"}, "conflicts": {}}
+    with subtests.test("satisfied"):
+        assert resolve_dependencies([member, user, app("base")], suites={"org.test.suite": suite}, **TARGET).ok
+    with subtests.test("missing suite"):
+        assert codes(resolve_dependencies([member, user], **TARGET)) == ["missing_dependency"]
+    with subtests.test("suite out of range"):
+        old = {**suite, "version": "0.9.0"}
+        resolution = resolve_dependencies([member, user, app("base")], suites={"org.test.suite": old}, **TARGET)
+        assert codes(resolution) == ["incompatible_dependency_version"]
+    with subtests.test("the suite's own dependency is missing"):
+        resolution = resolve_dependencies([member, user], suites={"org.test.suite": suite}, **TARGET)
+        assert [(problem.code, problem.component) for problem in resolution.problems] == [
+            ("missing_dependency", "org.test.suite")
+        ]
+
+
+def suite_release(version, members, compatibility=CURRENT, **fields):
+    return release(
+        "acme",
+        version,
+        compatibility,
+        kind="suite",
+        dependencies={member: f"=={version}" for member in members},
+        **fields,
+    )
+
+
+def test_a_suite_pins_its_members_and_moves_them_together():
+    installed = {
+        "acme_a": installed_app("1.0.0"),
+        "acme_b": installed_app("1.0.0"),
+        "acme": {**installed_app("1.0.0", dependencies={"acme_a": "==1.0.0", "acme_b": "==1.0.0"}), "kind": "suite"},
+    }
+    candidates = [
+        release("acme_a", "1.1.0"),
+        release("acme_b", "1.1.0"),
+        release("acme_a", "1.2.0"),  # Published without its suite: never taken alone.
+        suite_release("1.1.0", ["acme_a", "acme_b"]),
+    ]
+    newest = solve(installed, candidates, prefer="newest")
+    assert picked(newest) == {"acme": ("update", "1.1.0"), "acme_a": ("update", "1.1.0"), "acme_b": ("update", "1.1.0")}
+    assert {choice.component_id: choice.kind for choice in newest.choices} == {
+        "acme": "suite",
+        "acme_a": "app",
+        "acme_b": "app",
+    }
+    assert solve(installed, candidates).changes == ()
+    required = solve({}, candidates, required={"acme": "1.1.0"})
+    assert picked(required) == {
+        "acme": ("install", "1.1.0"),
+        "acme_a": ("install", "1.1.0"),
+        "acme_b": ("install", "1.1.0"),
+    }

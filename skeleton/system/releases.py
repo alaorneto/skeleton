@@ -389,7 +389,11 @@ SET_KINDS = {
     "app_install": ("component_id", "version", "source_id"),
     "apps_update_all": (),
     "suite_install": ("suite_id", "version", "source_id"),
+    "suite_update": ("suite_id", "version", "source_id"),
+    "suite_uninstall": ("suite_id",),
 }
+# Lists of app ids a suite plan may carry (#1140): optional members chosen, dropped members kept.
+SET_LISTS = {"suite_install": ("optional",), "suite_update": ("optional", "keep")}
 SET_SCOPES = ("required", "all")
 
 
@@ -415,10 +419,21 @@ def request_set_preview(*, user, kind, accept_digests=None, **fields):
                 raise ValidationError("Invalid accepted digests.")
         extra = {"accept_digests": [dict(value) for value in accept_digests], "actor_id": str(user.pk)}
     names = SET_KINDS.get(kind)
-    if names is None or set(fields) != set(names):
+    lists = SET_LISTS.get(kind, ())
+    if names is None or not set(names) <= set(fields) <= {*names, *lists}:
         raise ValidationError("Unsupported plan selection.")
     if not all(isinstance(fields[name], str) and 0 < len(fields[name]) <= 128 for name in names):
         raise ValidationError("Invalid plan selection.")
+    for name in lists:
+        values = fields.get(name)
+        if values is not None and (
+            not isinstance(values, list | tuple)
+            or len(values) > 64
+            or not all(isinstance(value, str) and 0 < len(value) <= 128 for value in values)
+        ):
+            raise ValidationError("Invalid plan selection.")
+        if values is not None:
+            fields[name] = sorted(set(values))
     if "scope" in fields and fields["scope"] not in SET_SCOPES:
         raise ValidationError("Invalid plan selection.")
     summary = agent_client().preview_set(kind=kind, **fields, **extra)
@@ -754,6 +769,8 @@ def _close_new_app(app_label, *, using="default"):
         AppAvailability(
             app_label=app_label, mode=AppAvailability.Mode.SELECTED, upgrade_state=AppAvailability.UPGRADE_DONE
         ).save(using=using)
+        return True
+    return False
 
 
 def synchronize_inventory(inventory, *, using="default"):
@@ -770,8 +787,32 @@ def synchronize_inventory(inventory, *, using="default"):
                 **{key: entry[key] for key in ("state", "digest", "activation_policy") if key in entry},
                 "component_id": manifest.get("app_id", manifest.get("component_id")),
                 "kind": "app",
+                "suite_id": entry.get("suite_id") or "",
             }
         )
+    # The suites installed as one unit (#1149): one row each, never an app of their own.
+    suites = inventory.get("suites") or {}
+    for suite_id, record in sorted(suites.items()):
+        components.append(
+            {
+                "component_id": suite_id,
+                "kind": "suite",
+                "version": record["version"],
+                "digest": record.get("digest", ""),
+                "publisher": record.get("publisher", ""),
+                "state": "installed",
+            }
+        )
+    for row in ComponentInstallation.objects.using(using).filter(kind="suite").exclude(state="removed"):
+        if row.component_id not in suites:
+            row.state = "removed"
+            row.generation = generation
+            row.save(using=using, update_fields={"state", "generation"})
+    # The members each suite had before this inventory (#1142), to spread a change of composition.
+    previous: dict[str, set[str]] = {}
+    for row in ComponentInstallation.objects.using(using).filter(kind="app", state="installed").exclude(suite_id=""):
+        previous.setdefault(row.suite_id, set()).add(row.app_label)
+    fresh = set()
     for data in components:
         identifier = data["component_id"]
         if not identifier:
@@ -785,17 +826,72 @@ def synchronize_inventory(inventory, *, using="default"):
             "digest": data.get("digest", ""),
             "publisher": data.get("publisher", ""),
             "generation": generation,
+            "suite_id": data.get("suite_id", ""),
             "state": data.get("state", "installed"),
             "inventory_reference": str(data.get("inventory_reference", data.get("digest", "")))[:200],
         }
         if row is None:
             ComponentInstallation(component_id=identifier, **values).save(using=using)
             if data["kind"] == "app" and values["app_label"] and values["state"] == "installed":
-                _close_new_app(values["app_label"], using=using)
+                if _close_new_app(values["app_label"], using=using):
+                    fresh.add(values["app_label"])
         else:
             changes = {name for name, value in values.items() if getattr(row, name) != value}
             for name in changes:
                 setattr(row, name, values[name])
             if changes:
                 row.save(using=using, update_fields=changes)
+    _consolidate_suites(components, fresh, using=using)
+    _composition_changes(components, previous, generation)
     return components
+
+
+def _composition_changes(components, previous, generation):
+    """Enqueue ``system.suite_composition`` for each suite whose members changed (#1142).
+
+    In the sync's own transaction: the job carries only the suite id and app labels, and spreads
+    the change to the organizations whose packages cite the suite, one transaction each.
+    """
+    from skeleton.jobs.services import enqueue
+
+    from .jobs import SUITE_COMPOSITION_JOB
+
+    current: dict[str, set[str]] = {}
+    for data in components:
+        if (
+            data["kind"] == "app"
+            and data.get("suite_id")
+            and data.get("app_label")
+            and data.get("state") == "installed"
+        ):
+            current.setdefault(data["suite_id"], set()).add(data["app_label"])
+    for suite_id in sorted(set(previous) | set(current)):
+        entering = current.get(suite_id, set()) - previous.get(suite_id, set())
+        leaving = previous.get(suite_id, set()) - current.get(suite_id, set())
+        if entering or leaving:
+            enqueue(
+                SUITE_COMPOSITION_JOB,
+                payload={
+                    "suite_id": suite_id,
+                    "entering": " ".join(sorted(entering)),
+                    "leaving": " ".join(sorted(leaving)),
+                },
+                idempotency_key=f"suite-composition:{suite_id}:{generation}"[:200],
+            )
+
+
+def _consolidate_suites(components, fresh, *, using):
+    """The members of each installed suite share one availability, the most restrictive (#1150)."""
+    from .suites import consolidate_availability
+
+    members = {}
+    for data in components:
+        if (
+            data["kind"] == "app"
+            and data.get("suite_id")
+            and data.get("app_label")
+            and data.get("state") == "installed"
+        ):
+            members.setdefault(data["suite_id"], []).append(data["app_label"])
+    for suite_id in sorted(members):
+        consolidate_availability(sorted(members[suite_id]), fresh=fresh, using=using)

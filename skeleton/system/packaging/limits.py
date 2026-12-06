@@ -124,10 +124,19 @@ SERVICE_API_HEADINGS = ("## Serviços", "## DTOs", "## Histórico de versões")
 # v1 entries lack dependency ranges; the verified artifact manifest stays authoritative. v3 adds
 # the publisher's suites (#1088): an index is v3 only when it declares one, so agents that read
 # only v1 and v2 keep reading every index without suites.
-CATALOG_VERSIONS = (1, 2, 3)
+# v4 (#1148): a suite is a component of its own, with the artifact, digest and signature of its
+# .sksuite and the digest of each member pinned; v3 suites (no artifact) stay readable.
+CATALOG_VERSIONS = (1, 2, 3, 4)
 SUITES_CATALOG_VERSION = 3
+SUITE_COMPONENTS_CATALOG_VERSION = 4
 MAX_SUITES = 256
 MAX_SUITE_MEMBERS = 64
+# The suite manifest (#1147): its own format counter and kind. An app manifest that declares
+# ``suite``, and every suite, require a core that knows suites as entities.
+SUITE_KIND = "suite"
+SUITE_MANIFEST_VERSIONS = (1,)
+SUITES_CORE_MINIMUM = "0.21.0"
+MAX_SUITE_CONFIGURATION_FIELDS = 64
 
 
 BUILD_EXCLUDED_DIRECTORIES = frozenset(

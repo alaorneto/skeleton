@@ -1,7 +1,8 @@
 """The package form of /platform/packages/ (#1035): content, allowance and price on one form.
 
 A package (``skeleton.system.product_packages``) is a base package or an add-on; its apps are
-chosen from the installed apps that are not libraries, never typed. With billing on, the same
+chosen from the installed apps that are not libraries nor members of a suite, never typed, and
+its suites (#1142) from the installed suites, each optional member chosen apart. With billing on, the same
 form sets the price of the package in the instance currency (``skeleton.billing.packages``):
 the base package has a monthly price and, optional, the price of each member and of each MB
 above the allowance (the MB price in millionths of the minor unit, up to six decimal places);
@@ -69,6 +70,74 @@ def _micros(form, name, currency):
     except ValidationError as error:
         form.add_error(name, error.messages)
         return None
+
+
+# Suites of a package (#1142) ----------------------------------------------------------------------------------
+
+SUITE_PREFIX = "suite:"
+OPTIONAL_PREFIX = "optional:"
+
+
+def suite_choices(bundle=None):
+    """``suite:<id>`` for each installed suite and ``optional:<id>:<app_id>`` for its optional members.
+
+    A suite the package cites that is no longer installed stays offered (so saving keeps it) and
+    says so; it brings no app.
+    """
+    from skeleton.system.app_registry import all_suites, get_app, suite_member_labels
+
+    choices = []
+    installed = set()
+    for suite in all_suites():
+        installed.add(suite.suite_id)
+        choices.append((f"{SUITE_PREFIX}{suite.suite_id}", gettext("Suíte %(name)s") % {"name": suite.name}))
+        labels = suite_member_labels(suite)
+        for app_id in suite.optional:
+            name = get_app(labels[app_id]).label if app_id in labels else app_id
+            choices.append(
+                (
+                    f"{OPTIONAL_PREFIX}{suite.suite_id}:{app_id}",
+                    gettext("%(suite)s › %(app)s (opcional)") % {"suite": suite.name, "app": name},
+                )
+            )
+    for item in getattr(bundle, "suites", None) or []:
+        if item["suite_id"] in installed:
+            continue
+        choices.append(
+            (f"{SUITE_PREFIX}{item['suite_id']}", gettext("%(suite)s (não instalada)") % {"suite": item["suite_id"]})
+        )
+        for app_id in item.get("optional") or ():
+            choices.append((f"{OPTIONAL_PREFIX}{item['suite_id']}:{app_id}", f"{item['suite_id']} › {app_id}"))
+    return choices
+
+
+def suite_values(entries):
+    """The form values of the stored ``suites``."""
+    tokens = []
+    for item in entries or []:
+        tokens.append(f"{SUITE_PREFIX}{item['suite_id']}")
+        tokens.extend(f"{OPTIONAL_PREFIX}{item['suite_id']}:{app_id}" for app_id in item.get("optional") or ())
+    return tokens
+
+
+def suites_from_values(tokens):
+    """``[{suite_id, optional}]`` from the checked values; an optional member needs its suite checked."""
+    suites = {token.removeprefix(SUITE_PREFIX): [] for token in tokens if token.startswith(SUITE_PREFIX)}
+    for token in tokens:
+        if token.startswith(OPTIONAL_PREFIX):
+            suite_id, _, app_id = token.removeprefix(OPTIONAL_PREFIX).partition(":")
+            if suite_id not in suites:
+                raise ValidationError(gettext("Marque a suíte de cada opcional escolhido."))
+            suites[suite_id].append(app_id)
+    return [{"suite_id": suite_id, "optional": sorted(suites[suite_id])} for suite_id in sorted(suites)]
+
+
+def package_apps_choices(bundle=None):
+    """The apps a package lists on its own: not libraries nor members of a suite (#1150), except stored ones."""
+    from skeleton.system.app_registry import suite_of
+
+    kept = set(getattr(bundle, "apps", None) or ())
+    return [(label, name) for label, name in sellable_apps() if label in kept or suite_of(label) is None]
 
 
 # Usage meters of a price ----------------------------------------------------------------------------------
@@ -380,10 +449,19 @@ class PackageForm(PriceFields, forms.Form):
         self.billing = billing_on() if billing is None else billing
         kind = bundle.kind if bundle is not None else None
         self.fields["apps"] = _multiple(
-            sellable_apps(),
+            package_apps_choices(bundle),
             label=gettext("Apps do pacote"),
-            help_text=gettext("Bibliotecas entram com as apps que dependem delas."),
+            help_text=gettext("Bibliotecas entram com as apps que dependem delas; apps de suíte, pela suíte."),
         )
+        suites = suite_choices(bundle)
+        if suites:
+            self.fields["suites"] = _multiple(
+                suites,
+                label=gettext("Suítes do pacote"),
+                help_text=gettext(
+                    "A suíte traz os membros obrigatórios da versão instalada; marque os opcionais que o pacote inclui."
+                ),
+            )
         if bundle is not None:
             # The code and kind of an existing package are read only: what is posted for them is ignored.
             self.fields["code"].disabled = True
@@ -399,7 +477,7 @@ class PackageForm(PriceFields, forms.Form):
                 show_when(self.fields[name], "kind", ADDON)
         sections = [
             (gettext("Pacote"), ("kind", ("label", 8), ("code", 4), "description")),
-            (gettext("Apps"), ("apps",)),
+            (gettext("Apps"), ("apps", "suites") if suites else ("apps",)),
             (
                 gettext("Franquia"),
                 (("included_members", 4), ("addon_members", 4), ("included_storage_mb", 4), ("addon_storage_mb", 4)),
@@ -415,6 +493,11 @@ class PackageForm(PriceFields, forms.Form):
     def clean(self):
         data = super().clean()
         kind = data.get("kind") or (self.bundle.kind if self.bundle is not None else BASE)
+        try:
+            suites = suites_from_values(data.get("suites") or [])
+        except ValidationError as error:
+            self.add_error("suites", error)
+            suites = []
         members = data.get(self.MEMBERS[kind])
         storage_mb = data.get(self.STORAGE[kind])
         data["package"] = {
@@ -423,6 +506,7 @@ class PackageForm(PriceFields, forms.Form):
             "label": data.get("label"),
             "description": data.get("description") or "",
             "apps": sorted(data.get("apps") or []),
+            "suites": suites,
             "position": data.get("position") or 0,
             "included_members": members,
             "included_storage_bytes": None if storage_mb is None else storage_mb * product_packages.MB,
@@ -430,7 +514,7 @@ class PackageForm(PriceFields, forms.Form):
             "signup_visible": bool(data.get("signup_visible")),
             "is_active": bool(data.get("is_active")),
         }
-        if kind == ADDON and not data["package"]["apps"] and not members and not storage_mb:
+        if kind == ADDON and not data["package"]["apps"] and not suites and not members and not storage_mb:
             for name in ("apps", "addon_members", "addon_storage_mb"):
                 if name in self.errors:
                     break

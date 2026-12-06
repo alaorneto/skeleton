@@ -523,6 +523,7 @@ def test_evaluate_brings_the_apps_of_each_core_step_the_suites_and_update_all(tm
                 "installed": "1.0.0",
                 "source_id": "apps",
                 "digest": "d" * 64,
+                "kind": "app",
             }
         ],
         "problems": [],

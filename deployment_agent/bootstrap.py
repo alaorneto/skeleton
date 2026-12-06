@@ -399,7 +399,7 @@ def _build(service: DeploymentService, core_digest: str, release: Path) -> JSON:
     core = _core_from_package(verified(store, config, core_digest).manifest, {}, core_digest)
     environment = backend.target_environment()
     _install_core_wheels(config, store, release, {}, core, {CORE})
-    return _finalize(config, store, backend, release, {"generation": -1}, core, {}, [], environment, [], [])
+    return _finalize(config, store, backend, release, {"generation": -1}, core, {}, [], environment, [], [], {})
 
 
 def install_initial(

@@ -47,6 +47,7 @@ from .limits import (
     SERVICE_API_HEADINGS,
     SERVICE_CLASS,
     SHA256,
+    SUITES_CORE_MINIMUM,
 )
 from .primitives import (
     _compatibility,
@@ -104,6 +105,7 @@ MANIFEST_FIELDS = frozenset(
         "lifecycle",
         "release_notes",
         "build",
+        "suite",
     }
 )
 MANIFEST_REQUIRED = frozenset(
@@ -162,7 +164,25 @@ def _validate_application_identity(m):
         re.escape(prefix) + r"apps\.[A-Za-z][A-Za-z0-9_]*", m["app_config"]
     ):
         _fail("AppConfig must belong to the managed application namespace.")
+    _validate_suite_membership(m)
     return label, prefix, bundled
+
+
+def _validate_suite_membership(m):
+    """``suite`` (#1147): the suite the app belongs to, installed only through it.
+
+    A first-party app ships inside the core wheel and never belongs to a suite. The suite lists
+    the app among its members too, so a standalone app is never taken for a member.
+    """
+    if "suite" not in m:
+        return
+    if m["kind"] != "app":
+        _fail("Only a third-party app (kind app) can belong to a suite.")
+    _stable_id(m["suite"])
+    if m["suite"] == m["app_id"]:
+        _fail("An app cannot be its own suite.")
+    if not _core_floor_at_least(m["compatibility"]["skeleton"], SUITES_CORE_MINIMUM):
+        _fail("suite requires a core minimum of " + SUITES_CORE_MINIMUM + ".")
 
 
 def _runtime_fields(m, bundled):
@@ -436,7 +456,7 @@ def _validate_runtime(m, label, prefix, bundled):
 
 def _validate_core_identity(m):
     if m.get("component_id") != "django-skeleton" or any(
-        k in m for k in ("app_id", "app_label", "package_name", "app_config", "runtime")
+        k in m for k in ("app_id", "app_label", "package_name", "app_config", "runtime", "suite")
     ):
         _fail("Invalid core component identity.")
 

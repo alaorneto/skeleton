@@ -102,6 +102,7 @@ def resolve_dependencies(
     django: str | None = None,
     target_environment: Mapping[str, str] | None = None,
     provided: Iterable[str] = (),
+    suites: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> Resolution:
     """Validate the core and all apps together, reporting every dependency problem.
 
@@ -110,6 +111,9 @@ def resolve_dependencies(
     The order lists applications dependency-first, deterministically.
     provided lists the IDs of the first-party apps the target core installs (#254): they
     satisfy a dependency at the core's own version and never enter the order.
+    suites maps each suite of the target to ``{version, dependencies, conflicts}`` (#1140): a
+    dependency on a suite id is satisfied by the suite's version, and the suite's own
+    dependencies and conflicts are checked like an app's.
     """
     from skeleton.system.packages import PackageError, marker_active, resolve_target_environment, validate_manifest
 
@@ -134,6 +138,7 @@ def resolve_dependencies(
         raise PackageError("Core manifest version differs from the selected core.")
 
     problems: list[DependencyProblem] = []
+    installed_suites = dict(suites or {})
     components: dict[str, Mapping[str, Any]] = {}
     labels: set[str] = set()
     packages: set[str] = set()
@@ -196,6 +201,13 @@ def resolve_dependencies(
         manifest = components[identity]
         for dependency, spec in sorted(manifest["dependencies"].items()):
             target = components.get(dependency)
+            if target is None and dependency in installed_suites:
+                found = str(installed_suites[dependency]["version"])
+                if not version_satisfies(found, spec):
+                    problems.append(
+                        DependencyProblem("incompatible_dependency_version", identity, dependency, spec, found)
+                    )
+                continue
             if target is None:
                 if dependency in provided_ids:
                     # First-party apps ship in the core wheel at the core's own version (#66, #254).
@@ -224,7 +236,38 @@ def resolve_dependencies(
 
     for identity in sorted(components):
         visit(identity)
+    problems.extend(_suite_problems(installed_suites, components, provided_ids, core))
     return Resolution(tuple(order), tuple(problems))
+
+
+def _suite_problems(
+    suites: Mapping[str, Mapping[str, Any]],
+    components: Mapping[str, Mapping[str, Any]],
+    provided: frozenset[str],
+    core: str | None,
+) -> list[DependencyProblem]:
+    """The dependencies and conflicts a target suite declares on apps or other suites (#1140)."""
+    problems: list[DependencyProblem] = []
+
+    def version_of(identity: str) -> str | None:
+        if identity in components:
+            return str(components[identity]["version"])
+        if identity in suites:
+            return str(suites[identity]["version"])
+        return core if identity in provided else None
+
+    for suite_id, suite in sorted(suites.items()):
+        for dependency, spec in sorted((suite.get("dependencies") or {}).items()):
+            found = version_of(dependency)
+            if found is None:
+                problems.append(DependencyProblem("missing_dependency", suite_id, dependency, spec))
+            elif not version_satisfies(found, spec):
+                problems.append(DependencyProblem("incompatible_dependency_version", suite_id, dependency, spec, found))
+        for conflict, spec in sorted((suite.get("conflicts") or {}).items()):
+            found = version_of(conflict)
+            if found is not None and version_satisfies(found, spec):
+                problems.append(DependencyProblem("conflicting_release", suite_id, conflict, spec, found))
+    return problems
 
 
 def dependents_of(manifests: Iterable[Mapping[str, Any]], app_ids: Iterable[str]) -> list[str]:
@@ -295,7 +338,10 @@ SET_PREFERENCES = ("minimal", "newest")
 
 @dataclass(frozen=True)
 class SetChoice:
-    """The version chosen for one application: keep the installed one, update it or install it."""
+    """The version chosen for one component: keep the installed one, update it or install it.
+
+    ``kind`` is ``app``, or ``suite`` for a suite of apps (#1140), whose members the suite pins.
+    """
 
     component_id: str
     version: str
@@ -303,6 +349,7 @@ class SetChoice:
     installed: str | None
     source_id: str | None  # None for "keep": nothing is downloaded.
     digest: str | None = None
+    kind: str = "app"
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -312,6 +359,7 @@ class SetChoice:
             "installed": self.installed,
             "source_id": self.source_id,
             "digest": self.digest,
+            "kind": self.kind,
         }
 
 
@@ -342,6 +390,7 @@ class _Option:
     conflicts: Mapping[str, str]
     source_id: str | None = None
     digest: str | None = None
+    kind: str = "app"
 
 
 class _BudgetExhaustedError(Exception):
@@ -382,14 +431,14 @@ def _accepts_upgrade_from(entry: Mapping[str, Any], installed: str) -> bool:
 
 
 def _catalogue_index(candidates: Iterable[Mapping[str, Any]]) -> dict[str, dict[Version, Mapping[str, Any]]]:
-    """Index app entries by component and version; the first source of a version wins (as in evaluate).
+    """Index app and suite entries by component and version; the first source of a version wins.
 
     Entries without a dependencies key come from v1 catalogues: their requirements are unknown,
-    so they can never be chosen.
+    so they can never be chosen. A suite entry (#1140) depends on each member at its exact version.
     """
     index: dict[str, dict[Version, Mapping[str, Any]]] = {}
     for entry in candidates:
-        if entry.get("kind") != "app" or not isinstance(entry.get("dependencies"), Mapping):
+        if entry.get("kind") not in ("app", "suite") or not isinstance(entry.get("dependencies"), Mapping):
             continue
         version = _parse_version(entry.get("version"))
         if version is not None:
@@ -406,6 +455,7 @@ def _entry_option(entry: Mapping[str, Any], version: Version) -> _Option:
         conflicts=entry.get("conflicts") or {},
         source_id=entry.get("source_id"),
         digest=entry.get("digest"),
+        kind=str(entry.get("kind")),
     )
 
 
@@ -465,6 +515,7 @@ class _SetSolver:
                     keep=True,
                     dependencies=record.get("dependencies") or {},
                     conflicts=record.get("conflicts") or {},
+                    kind=str(record.get("kind") or "app"),
                 )
             # A project-local app has no releases, and a suite never downgrades: an installed
             # version at or above the pin counts as keeping it.
@@ -553,9 +604,9 @@ class _SetSolver:
         record = self.installed.get(app_id)
         installed = str(record["version"]) if record is not None else None
         if option.keep:
-            return SetChoice(app_id, option.text, "keep", installed, None)
+            return SetChoice(app_id, option.text, "keep", installed, None, kind=option.kind)
         action = "update" if record is not None else "install"
-        return SetChoice(app_id, option.text, action, installed, option.source_id, option.digest)
+        return SetChoice(app_id, option.text, action, installed, option.source_id, option.digest, option.kind)
 
     def unavailable_problem(self, app_id: str, path: tuple[str, ...] = ()) -> DependencyProblem:
         record = self.installed.get(app_id)
@@ -580,7 +631,9 @@ def solve_component_set(
 
     installed maps each app_id (the caller already leaves out schema_retained apps) to its
     version, dependencies, conflicts, compatibility and local flag. candidates are catalogue
-    entries with their source_id; only kind "app" entries that carry dependencies are used.
+    entries with their source_id; only kind "app" and "suite" entries that carry dependencies
+    are used (a suite entry depends on each member at ``==<version>``, #1140; an installed suite
+    carries ``kind: "suite"``).
     provided lists the first-party apps of the target core, which count at the core's version.
     required pins suite members to an exact version (None accepts any) and never downgrades.
     prefer "minimal" keeps what already works; "newest" takes the newest releases that work.

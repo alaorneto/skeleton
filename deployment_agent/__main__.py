@@ -45,12 +45,21 @@ def build_parser() -> argparse.ArgumentParser:
     preview_set = commands.add_parser(
         "preview-set", help="Prepare a plan chosen from the verified catalogues: the agent computes the set (#1091)"
     )
-    preview_set.add_argument("kind", choices=("core_step", "app_install", "apps_update_all", "suite_install"))
+    preview_set.add_argument(
+        "kind",
+        choices=("core_step", "app_install", "apps_update_all", "suite_install", "suite_update", "suite_uninstall"),
+    )
     preview_set.add_argument("--version")
     preview_set.add_argument("--source-id")
     preview_set.add_argument("--scope", choices=("required", "all"))
     preview_set.add_argument("--component-id")
     preview_set.add_argument("--suite-id")
+    preview_set.add_argument(
+        "--optional", action="append", default=None, help="An optional member of the suite to install (#1140)"
+    )
+    preview_set.add_argument(
+        "--keep", action="append", default=None, help="A member the new suite version drops, kept as an app of its own"
+    )
     submit = commands.add_parser("submit")
     submit.add_argument("--plan-id", required=True)
     submit.add_argument("--plan-digest", required=True)
@@ -248,7 +257,7 @@ def cluster_command(config: Config, options: argparse.Namespace) -> JSON:
         coordinator.close()
 
 
-SET_OPTIONS = ("version", "source_id", "scope", "component_id", "suite_id")
+SET_OPTIONS = ("version", "source_id", "scope", "component_id", "suite_id", "optional", "keep")
 
 
 def set_body(options: argparse.Namespace) -> JSON:

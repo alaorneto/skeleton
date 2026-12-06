@@ -286,6 +286,8 @@ def _set_enabled(app_label: str, admin: Any, *, enabled: bool) -> None:
         from .applications import consumer_of
 
         app_label = consumer_of(app_label)
+    if _set_suite_enabled(app_label, admin, enabled=enabled):
+        return
     order = [*required_app_labels(app_label), app_label] if enabled else [*dependent_app_labels(app_label), app_label]
     for label in order:
         state = application_state(label)
@@ -293,6 +295,24 @@ def _set_enabled(app_label: str, admin: Any, *, enabled: bool) -> None:
             configure_application(
                 label, user=admin, enabled=enabled, configuration=state["configuration"], revision=state["revision"]
             )
+
+
+def _set_suite_enabled(app_label: str, admin: Any, *, enabled: bool) -> bool:
+    """A required member of a suite is switched with its suite (#1150); True when it was."""
+    from skeleton.system.app_registry import suite_of
+    from skeleton.system.suites import configure_suite, is_required_member, suite_state
+
+    suite = suite_of(app_label)
+    if suite is None:
+        return False
+    state = suite_state(suite.suite_id)
+    if is_required_member(app_label):
+        if state["enabled"] != enabled:
+            configure_suite(suite.suite_id, user=admin, enabled=enabled, revision=state["revision"])
+        return True
+    if enabled and not state["enabled"]:
+        configure_suite(suite.suite_id, user=admin, enabled=True, revision=state["revision"])
+    return False
 
 
 def build_service_scenario(model: Any, *, slug: str = "service-contract") -> ServiceScenario:

@@ -581,12 +581,17 @@ def installed(request):
 def app_rows(inventory, cards):
     """One row per app the agent manages (#822), with its update card when it has one."""
     rows = []
+    suites = inventory.get("suites") if isinstance(inventory, dict) else None
+    suites = suites if isinstance(suites, dict) else {}
     for entry in inventory.get("apps") or () if isinstance(inventory, dict) else ():
         manifest = entry.get("manifest") if isinstance(entry, dict) else None
         if not isinstance(manifest, dict) or not _text(manifest.get("app_id"), 100):
             continue
         app_id = manifest["app_id"]
-        card = cards.get(app_id)
+        # A member moves only with its suite (#1140): no update or removal of its own here.
+        owner = _text(entry.get("suite_id"), 128) or _text(manifest.get("suite"), 128)
+        record = suites.get(owner) if owner else None
+        card = None if owner else cards.get(app_id)
         digest = entry.get("digest")
         rows.append(
             {
@@ -599,6 +604,7 @@ def app_rows(inventory, cards):
                 "managed": entry.get("origin") != "project-local",
                 "update": card if card and (card["latest"] or card["blocked"]) else None,
                 "digest_override": digest_override(entry.get("digest_override")),
+                "suite": (_text(record.get("name"), 200) if isinstance(record, dict) else None) or owner,
             }
         )
     return sorted(rows, key=lambda row: row["name"].lower())
@@ -640,7 +646,7 @@ def install_candidates(status, inventory):
     return [best[component][1] for component in sorted(best)]
 
 
-SUITE_STATES = ("installed", "partial", "available", "incompatible")
+SUITE_STATES = ("installed", "update", "partial", "available", "incompatible")
 MAX_SUITES_SHOWN = 64
 
 
@@ -657,6 +663,21 @@ def suite_cards(status, names=None):
         members = set_changes(raw.get("members"), names)
         if raw["state"] != "incompatible" and not members:
             continue
+        optional = [
+            {
+                "component_id": item["component_id"],
+                "name": names.get(item["component_id"]) or item["component_id"],
+                "version": _text(item.get("version"), 64),
+                "installed": item.get("installed") is True,
+            }
+            for item in (raw.get("optional") if isinstance(raw.get("optional"), list) else [])[:MAX_SET_CHANGES]
+            if isinstance(item, dict) and _text(item.get("component_id"), 128)
+        ]
+        dropped = [
+            {"component_id": value, "name": names.get(value) or value}
+            for value in (raw.get("dropped") if isinstance(raw.get("dropped"), list) else [])[:MAX_SET_CHANGES]
+            if _text(value, 128)
+        ]
         cards.append(
             {
                 "suite_id": suite_id,
@@ -668,6 +689,12 @@ def suite_cards(status, names=None):
                 "members": members,
                 "extra": set_changes(raw.get("extra"), names),
                 "problems": [problem["text"] for problem in describe_problems(sanitize_details(raw.get("problems")))],
+                # The suite installed as one unit (#1140): its version, optional members and those it drops.
+                "signed": raw.get("signed") is not False,
+                "installed": _text(raw.get("installed"), 64),
+                "optional": optional,
+                "dropped": dropped,
+                "blocked_version": _text(raw.get("blocked_version"), 64),
             }
         )
         if len(cards) >= MAX_SUITES_SHOWN:
@@ -706,6 +733,10 @@ def apps_overview(request):
     }
     rows = app_rows(inventory, cards)
     names = _component_names(inventory)
+    suites = suite_cards(status, names)
+    members = {
+        member["component_id"] for suite in suites for member in (*suite["members"], *suite["optional"])
+    }  # Installed with their suite, never alone (#1140).
     return render(
         request,
         "skeleton/web/platform/updates/apps-area.html",
@@ -716,9 +747,13 @@ def apps_overview(request):
             check=_check_summary(status),
             updates=[row for row in rows if row["update"]],
             apps=rows,
-            candidates=install_candidates(status, inventory),
+            candidates=[
+                candidate
+                for candidate in install_candidates(status, inventory)
+                if candidate["component_id"] not in members
+            ],
             update_all=update_all_card(status, names),
-            suites=suite_cards(status, names),
+            suites=suites,
             pending=open_previews(APPS),
             active=active_operations(),
         ),
@@ -785,6 +820,7 @@ def set_changes(value, names=None):
                 "version": version,
                 "installed": _text(item.get("installed"), 64),
                 "action": item["action"],
+                "kind": "suite" if item.get("kind") == "suite" else "app",  # A suite moves as one unit (#1140).
             }
         )
     return changes
@@ -1162,6 +1198,42 @@ def plan_changes(plan, inventory):
     return changes
 
 
+SUITE_OPERATIONS = ("install", "update", "uninstall")
+
+
+def plan_suites(plan, names=None):
+    """What the plan does with each suite (#1140), in a closed shape; anything else is dropped."""
+    names = names or {}
+    result = []
+    for raw in (plan.get("suites") if isinstance(plan, dict) else None) or ():
+        if not isinstance(raw, dict) or raw.get("operation") not in SUITE_OPERATIONS:
+            continue
+        suite_id = _text(raw.get("suite_id"), 128)
+        if not suite_id:
+            continue
+        members = raw.get("members") if isinstance(raw.get("members"), dict) else {}
+
+        def listed(value):
+            items = value if isinstance(value, list) else []
+            return [names.get(item, item) for item in items[:64] if _text(item, 128)]
+
+        result.append(
+            {
+                "suite_id": suite_id,
+                "name": _text(raw.get("name"), 200) or suite_id,
+                "operation": raw["operation"],
+                "installed": _text(raw.get("installed"), 64),
+                "version": _text(raw.get("version"), 64),
+                "members": listed(members.get("required")),
+                "optional": listed(members.get("optional")),
+                "kept": listed(raw.get("keep")),
+            }
+        )
+        if len(result) >= MAX_SUITES_SHOWN:
+            break
+    return result
+
+
 def plan_summary(plan, inventory):
     """The plain-language summary that opens the preview and the approval (#823)."""
     migrations = [item for item in (plan.get("migrations") or ()) if isinstance(item, dict)]
@@ -1183,6 +1255,7 @@ def plan_summary(plan, inventory):
         "recovery": RECOVERY_TEXT.get(recovery, recovery) if isinstance(recovery, str) else None,
         "dropped": [name for name in plan.get("dropped_dependencies") or () if isinstance(name, str)],
         "skipped_versions": _skipped_versions(plan.get("skipped_versions")),
+        "suites": plan_suites(plan, _component_names(inventory) if isinstance(inventory, dict) else None),
         "counts": {
             "files": len(plan.get("files") or ()),
             "resources": len(plan.get("resources") or ()),
@@ -1352,7 +1425,12 @@ def _set_selection(value):
     names = SetPlanForm.FIELDS[value["kind"]]
     if not all(_text(value.get(name), 128) for name in names):
         return None
-    return {"kind": value["kind"], **{name: value[name] for name in names}}
+    selection = {"kind": value["kind"], **{name: value[name] for name in names}}
+    for name in SetPlanForm.LISTS.get(value["kind"], ()):  # The suite choices (#1140).
+        items = value.get(name)
+        if isinstance(items, list) and len(items) <= 64 and all(_text(item, 128) for item in items):
+            selection[name] = list(items)
+    return selection
 
 
 def _accepted_values(accepted):
@@ -1387,7 +1465,9 @@ def _digest_page(
             "accepted": _accepted_values(accepted),
         }
         for name, value in (selection or {}).items():
-            initial[f"set_{name}"] = value
+            initial[f"set_{name}"] = " ".join(value) if isinstance(value, list) else value
+            if name == "optional":
+                initial["set_optional_sent"] = True
         form = DigestAcceptForm(initial=initial)
     component = conflict["component"]
     return render(

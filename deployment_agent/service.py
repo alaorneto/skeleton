@@ -19,6 +19,7 @@ from skeleton.system.packages import (
     read_release_member,
     validate_package,
     validate_release,
+    validate_suite_package,
 )
 
 from . import (
@@ -250,6 +251,8 @@ class DeploymentService:
                 kind = package_kind(temporary)
                 if kind == "release":
                     return self._upload_release(temporary)
+                if kind == "suite":
+                    return self._upload_suite(temporary)
                 package = validate_package(temporary, publishers.service_trust(self))
             except PackageError:
                 raise AgentError("package_verification_failed") from None
@@ -269,6 +272,13 @@ class DeploymentService:
         else:
             os.replace(temporary, destination)
             os.chmod(destination, 0o400)
+
+    def _upload_suite(self, temporary: Path) -> JSON:
+        """A suite package (#1148): its signature and its manifest; the members come apart."""
+        suite = validate_suite_package(temporary, publishers.service_trust(self))
+        publishers.require_kind(self.config, suite.manifest)
+        self._store_upload(temporary, suite.digest)
+        return {"digest": suite.digest, "kind": "suite", "manifest": suite.manifest}
 
     def _release_target(self, manifest: JSON) -> JSON | None:
         try:
@@ -586,3 +596,15 @@ class DeploymentService:
         return catalogue.fetch_release(
             self, component_id, version, source_id, accept_digest=accept_digest, actor_id=actor_id
         )
+
+    def fetch_suite(
+        self,
+        suite_id: str,
+        version: str,
+        source_id: str,
+        *,
+        accept_digest: str | None = None,
+        actor_id: str | None = None,
+    ) -> JSON:
+        """Download and verify the signed package of a suite and the digests it pins (#1148)."""
+        return catalogue.fetch_suite(self, suite_id, version, source_id, accept_digest=accept_digest, actor_id=actor_id)

@@ -1,0 +1,7 @@
+# ${suite_name}
+
+${description}
+
+Documentação da suíte `${suite_id}` (o `documentation_root` do `suite.json`): o que a suíte
+entrega, quais apps são obrigatórias e quais são opcionais, a configuração da suíte e como as apps
+se integram. A documentação de cada app fica no `docs/` dela.

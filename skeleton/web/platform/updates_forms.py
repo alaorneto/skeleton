@@ -45,7 +45,11 @@ class SetPlanForm(forms.Form):
         "app_install": ("component_id", "version", "source_id"),
         "apps_update_all": (),
         "suite_install": ("suite_id", "version", "source_id"),
+        "suite_update": ("suite_id", "version", "source_id"),
+        "suite_uninstall": ("suite_id",),
     }
+    # The optional members chosen and the dropped members kept alone (#1140): app ids, checked by the agent.
+    LISTS = {"suite_install": ("optional",), "suite_update": ("optional", "keep")}
 
     kind = forms.ChoiceField(choices=[(kind, kind) for kind in FIELDS])
     version = forms.CharField(required=False, max_length=128)
@@ -53,19 +57,36 @@ class SetPlanForm(forms.Form):
     scope = forms.ChoiceField(required=False, choices=(("", ""), ("required", "required"), ("all", "all")))
     component_id = forms.CharField(required=False, max_length=128)
     suite_id = forms.CharField(required=False, max_length=128)
+    optional = forms.MultipleChoiceField(required=False)
+    keep = forms.MultipleChoiceField(required=False)
+    # The page sends the optional list even when no box is ticked, so "none" differs from "as installed".
+    optional_sent = forms.BooleanField(required=False)
     target = forms.CharField(required=False, max_length=64)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for name in ("optional", "keep"):
+            values = self.data.getlist(name) if hasattr(self.data, "getlist") else self.data.get(name) or []
+            self.fields[name].choices = [(value, value) for value in values if isinstance(value, str)][:64]
 
     def clean(self):
         cleaned = super().clean()
         kind = cleaned.get("kind")
         if kind in self.FIELDS and any(not cleaned.get(name) for name in self.FIELDS[kind]):
             raise forms.ValidationError(gettext("Escolha incompleta."))
+        if any(len(value) > 128 for name in ("optional", "keep") for value in cleaned.get(name) or ()):
+            raise forms.ValidationError(gettext("Escolha incompleta."))
         return cleaned
 
     def selection(self):
         """``{kind, **identifiers}`` for ``request_set_preview``; only the fields of the kind."""
         kind = self.cleaned_data["kind"]
-        return {"kind": kind, **{name: self.cleaned_data[name] for name in self.FIELDS[kind]}}
+        selection = {"kind": kind, **{name: self.cleaned_data[name] for name in self.FIELDS[kind]}}
+        for name in self.LISTS.get(kind, ()):
+            values = self.cleaned_data.get(name) or []
+            if values or (name == "optional" and self.cleaned_data.get("optional_sent")):
+                selection[name] = sorted(values)
+        return selection
 
 
 class PlanForm(forms.Form):
@@ -259,6 +280,10 @@ class DigestAcceptForm(forms.Form):
     set_scope = forms.CharField(required=False, max_length=16)
     set_component_id = forms.CharField(required=False, max_length=128)
     set_suite_id = forms.CharField(required=False, max_length=128)
+    # A suite plan's lists (#1140): app ids separated by spaces; set_optional_sent tells "none" from "as installed".
+    set_optional = forms.CharField(required=False, max_length=64 * 129)
+    set_keep = forms.CharField(required=False, max_length=64 * 129)
+    set_optional_sent = forms.BooleanField(required=False)
     accepted = forms.CharField(required=False, max_length=32 * 260)
 
     def __init__(self, *args, **kwargs):
@@ -291,7 +316,12 @@ class DigestAcceptForm(forms.Form):
     def selection(self):
         """The set to ask again, as ``request_set_preview`` takes it."""
         kind = self.cleaned_data["set_kind"]
-        return {"kind": kind, **{name: self.cleaned_data[f"set_{name}"] for name in SetPlanForm.FIELDS[kind]}}
+        selection = {"kind": kind, **{name: self.cleaned_data[f"set_{name}"] for name in SetPlanForm.FIELDS[kind]}}
+        for name in SetPlanForm.LISTS.get(kind, ()):
+            values = (self.cleaned_data.get(f"set_{name}") or "").split()
+            if values or (name == "optional" and self.cleaned_data.get("set_optional_sent")):
+                selection[name] = sorted(set(values))
+        return selection
 
     def accepted_digests(self):
         """The digests accepted before, with the one accepted now: ``[{component_id, version, digest}]``."""

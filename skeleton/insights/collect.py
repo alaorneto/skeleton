@@ -25,7 +25,7 @@ logger = logging.getLogger("skeleton.insights")
 
 DEFAULT_RETENTION_DAYS = 800
 MIN_RETENTION_DAYS = 400
-RESERVED_METRIC_PREFIXES = frozenset({"organizations", "members", "storage", "apps", "billing"})
+RESERVED_METRIC_PREFIXES = frozenset({"organizations", "members", "storage", "apps", "suites", "billing"})
 METRIC_PREFIX_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}\Z")
 METRIC_CODE_RE = re.compile(r"^[a-z0-9_.]{1,120}\Z")
 _collectors: dict[str, Callable[[UUID], dict[str, int]]] = {}
@@ -58,6 +58,31 @@ def _is_valid_app_metric_code(code: Any) -> bool:
     return code.split(".", 1)[0] not in RESERVED_METRIC_PREFIXES
 
 
+def suite_metric_code(suite_id: str) -> str | None:
+    """``suites.<id>.organizations`` (#1151), with the hyphens of the suite id as underscores.
+
+    None when the code would not fit a metric code (a suite id longer than 99 characters).
+    """
+    code = f"suites.{suite_id.replace('-', '_')}.organizations"
+    return code if METRIC_CODE_RE.fullmatch(code) else None
+
+
+def _active_suites(states: dict[str, Any]) -> list[dict[str, Any]]:
+    """The suites on in the organization of the context, with their effective optional members."""
+    from skeleton.system.suites import suite_states
+
+    return [
+        {
+            "suite_id": suite["suite_id"],
+            "optional": sorted(
+                member["app_label"] for member in suite["members"] if member["optional"] and member["effective"]
+            ),
+        }
+        for suite in suite_states(states)
+        if suite["effective"]
+    ]
+
+
 def _day_bounds(day: date) -> tuple[datetime, datetime]:
     start = datetime.combine(day, time.min, tzinfo=UTC)
     return start, start + timedelta(days=1)
@@ -73,6 +98,7 @@ def collect_organization(organization: Any, *, now: datetime | None = None) -> d
     from skeleton.tenancy.models import ExternalAccess, Membership
 
     now = now or timezone.now()
+    states = application_states()
     memberships = Membership.objects.filter(is_active=True)
     quota, _ = quota_for(organization.pk)
     today = now.astimezone(UTC).date()
@@ -116,8 +142,9 @@ def collect_organization(organization: Any, *, now: datetime | None = None) -> d
         "external_people": ExternalAccess.objects.filter(is_active=True).count(),
         "service_accounts": memberships.filter(user__account_type=AccountType.SERVICE).count(),
         "apps_effective": sorted(
-            label for label, state in application_states().items() if state["effective"] and not state["library"]
+            label for label, state in states.items() if state["effective"] and not state["library"]
         ),
+        "suites_active": _active_suites(states),
         "storage_bytes_used": int(usage_for(organization.pk).bytes_used),
         "storage_quota_bytes": quota,
         "storage_location_code": _location_code(organization.pk),
@@ -209,6 +236,10 @@ def refresh_metrics(day: date) -> int:
             add("members.total", row.members_active)
             for label in row.apps_effective:
                 add(f"apps.{label}.organizations", 1)
+            for suite in row.suites_active or []:
+                code = suite_metric_code(str(suite.get("suite_id", "")))
+                if code is not None:
+                    add(code, 1)
             for code, amount in (row.app_metrics or {}).items():
                 if _is_valid_app_metric_code(code):
                     add(code, amount)

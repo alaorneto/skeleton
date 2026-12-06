@@ -22,6 +22,8 @@ class OrganizationSnapshot(OperationalRecord):
     external_people = models.PositiveIntegerField(default=0)
     service_accounts = models.PositiveIntegerField(default=0)
     apps_effective = models.JSONField(default=list, blank=True)
+    # The suites on in the organization (#1151): [{"suite_id", "optional": [effective optional app labels]}].
+    suites_active = models.JSONField(default=list, blank=True)
     bundle_code = models.CharField(max_length=64, blank=True, default="")
     storage_bytes_used = models.BigIntegerField(default=0)
     storage_quota_bytes = models.BigIntegerField(null=True, blank=True)
