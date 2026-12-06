@@ -252,6 +252,20 @@ Avisos, erros e estados vazios seguem componentes padronizados em todas as telas
 - **Lista vazia:** tabelas usam `components/empty-row.html`; cartões e listas usam `{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum aplicativo instalado.") icon="apps"|concept_icon %}` (com `hint`, `action_url` e `action_label` opcionais), sempre com o ícone do conceito listado.
 - `tests/unit/test_ui_vocabulary.py` bloqueia `alert`, `error-summary` e `empty-state` escritos manualmente fora dos componentes (única exceção: o estado vazio da página inicial, com seus links).
 
+### Regiões adiadas
+
+Uma página abre o mais rápido possível e mostra depois o que pode demorar ([#1162](https://github.com/alaorneto/skeleton/issues/1162)): chamadas ao agente de deployment, agregações pesadas, quadros de apps. A página desenha um espaço reservado que diz "Carregando…" e o `site.js` busca o conteúdo numa rota própria, sem recarregar a página:
+
+```django
+{% load skeleton_deferred %}
+{% deferred_region "example_notes:summary" organization_id=organization_id label=_("Contando as anotações…") title=_("Ver o resumo") %}
+```
+
+- O primeiro argumento é o **nome da rota**, invertido no servidor com os demais argumentos nomeados; URL escrita no template é recusada. Opções: `label` (texto enquanto carrega), `title` (o link sem JavaScript), `timeout` (segundos até desistir, padrão 15, até 120) e `refresh` (segundos entre atualizações de uma região já mostrada, a partir de 5; só com a aba visível e sem o foco dentro dela).
+- A rota é uma view comum, com as **mesmas guardas da página** (`tenant_page`, `platform_page`, capacidade, reautenticação): o fragmento não herda nada de quem o pediu. Ela responde com `skeleton.web.fragments.render_fragment(request, template, context, title=..., base_template=..., back_url=...)`: pedido pelo `site.js` (cabeçalho `X-Skeleton-Fragment: 1`), só o HTML da região, marcado com o mesmo cabeçalho e `Cache-Control: private, no-store`; aberto como link (sem JavaScript), a mesma região dentro do shell de `base_template`, com `title` e o botão "Voltar" para `back_url`.
+- Erro, tempo esgotado ou resposta que não é um fragmento mostram o aviso de erro com **"Tentar novamente"**; um redirecionamento para outro lugar (sessão encerrada, MFA) recarrega a página, que decide pela própria guarda. Quando todas as regiões carregam, um `role="status"` anuncia "Conteúdo carregado.".
+- O conteúdo inserido recebe os mesmos comportamentos da página (abas, listas de escolha, envio duplo, campos condicionais, Flowbite): cada um é registrado no `site.js` com `enhancer(root => …)` e roda de novo sobre o que chega. Scripts dentro do fragmento nunca executam.
+
 ### Foco inicial
 
 Toda tela abre com o foco do teclado no lugar em que a pessoa começa ([#1098](https://github.com/alaorneto/skeleton/issues/1098)): quem usa teclado ou leitor de tela não atravessa cabeçalho e menu para chegar ao que veio fazer. O `site.js` aplica a regra ao carregar cada página do shell, do setup e das apps que estendem `skeleton/web/base.html`, olhando só o conteúdo (`<main>`), na primeira ordem que se aplica:

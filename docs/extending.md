@@ -1327,6 +1327,29 @@ As páginas de erro do Django (`400.html`, `403.html`, `403_csrf.html`, `404.htm
 
 A interface exibe apenas os botões autorizados, mas o servidor revalida todas as ações. Um membro comum que ganha leitura via visibilidade `organization` continua sem permissão de escrita. Novos relacionamentos de negócio exigem `PROTECT`, guarda de mesma organização e seletor autorizado de FK.
 
+### Partes lentas de uma tela da app
+
+O que pode atrasar uma tela da app (uma agregação grande, um cálculo, uma consulta a outra app que pode demorar) não roda na requisição da página: vira uma [região adiada](ui-design.md#regiões-adiadas) com rota própria ([#1162](https://github.com/alaorneto/skeleton/issues/1162)). Em `examples/notes`, a página inicial desenha `{% deferred_region "example_notes:summary" organization_id=organization_id %}` e a rota `summary/` conta as anotações:
+
+```python
+from skeleton.web.fragments import render_fragment
+from skeleton.web.views import tenant_page
+
+
+@tenant_page()
+def summary(request, organization_id):
+    count = NoteService().note_count(actor=request.user)
+    return render_fragment(
+        request,
+        "example_notes/summary.html",
+        {"count": count, "organization_id": organization_id},
+        title=gettext("Resumo das anotações"),
+        back_url=reverse("example_notes:home", kwargs={"organization_id": organization_id}),
+    )
+```
+
+A rota passa pela mesma guarda das rotas da app (login, organização, app ativa, MFA administrativo) e autoriza pela API de serviços como a página; o template da região é só o pedaço que entra no lugar do espaço reservado.
+
 ## Fluxo API de ponta a ponta
 
 Use os cookies e o token CSRF de uma sessão real do allauth, como explicado em [api](api.md). Mantenha `BASE`, `ORG`, `SESSION` e `CSRF` exclusivamente em variáveis locais privadas:
