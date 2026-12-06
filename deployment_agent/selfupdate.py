@@ -32,6 +32,7 @@ from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
 from skeleton_protocol.archive import extract_package, validate_package
+from skeleton_protocol.contract import ENVELOPE
 from skeleton_protocol.errors import PackageError
 from skeleton_protocol.release import match_release_target, read_release_member, validate_release
 
@@ -130,7 +131,7 @@ def _core_wheel(config: "Config | Mapping[str, Any]", verified: "VerifiedRelease
     with tempfile.TemporaryDirectory(prefix="skeleton-agent-core-", dir=wheels.parent) as temporary:
         package_path = Path(temporary) / "core.skapp"
         atomic_bytes(package_path, read_release_member(verified, verified.manifest["core"]["path"]))
-        package = validate_package(package_path, config["approved_publishers"])
+        package = validate_package(package_path, config["approved_publishers"], contract=ENVELOPE)
         extract_package(package, None, wheels_destination=Path(temporary) / "wheels")
         for wheel in (Path(temporary) / "wheels").iterdir():
             shutil.move(str(wheel), wheels / wheel.name)
@@ -240,7 +241,7 @@ def switch(root: Path, directory: Path, *, release: str, version: str) -> JSON:
 
 def _verified(config: "Config | Mapping[str, Any]", path: Path) -> "VerifiedRelease":
     try:
-        return validate_release(path, config["approved_publishers"])
+        return validate_release(path, config["approved_publishers"], contract=ENVELOPE)
     except PackageError:
         raise AgentError("package_verification_failed", 409) from None
 

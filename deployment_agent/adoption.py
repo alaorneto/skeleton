@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from zipfile import ZipFile
 
-from skeleton_protocol.contract import current as current_contract
+from skeleton_protocol.contract import ENVELOPE
 
 from .releases import (
     member_files,
@@ -123,7 +123,7 @@ def _adopted_apps(service: "DeploymentService", source: Path, inventory: JSON) -
     entries = []
     identities: dict[str, set[str]] = {"app_id": set(), "app_label": set(), "package_name": set()}
     for entry in inventory.get("apps", []):
-        manifest = current_contract().manifest(entry["manifest"])
+        manifest = ENVELOPE.manifest(entry["manifest"])
         if manifest["kind"] != "app":
             raise AgentError("initial_app_artifact_required")
         for key, seen in identities.items():

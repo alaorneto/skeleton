@@ -13,6 +13,7 @@ from uuid import uuid4
 from packaging.version import Version
 
 from skeleton_protocol.archive import validate_package
+from skeleton_protocol.contract import ENVELOPE
 from skeleton_protocol.errors import PackageError
 from skeleton_protocol.release import match_release_target, package_kind, read_release_member, validate_release
 from skeleton_protocol.suite_package import validate_suite_package
@@ -253,7 +254,7 @@ class DeploymentService:
                     return self._upload_release(temporary)
                 if kind == "suite":
                     return self._upload_suite(temporary)
-                package = validate_package(temporary, publishers.service_trust(self))
+                package = validate_package(temporary, publishers.service_trust(self), contract=ENVELOPE)
             except PackageError:
                 raise AgentError("package_verification_failed") from None
             # A publisher registered on the page signs only apps, never the core (#1042).
@@ -275,7 +276,7 @@ class DeploymentService:
 
     def _upload_suite(self, temporary: Path) -> JSON:
         """A suite package (#1148): its signature and its manifest; the members come apart."""
-        suite = validate_suite_package(temporary, publishers.service_trust(self))
+        suite = validate_suite_package(temporary, publishers.service_trust(self), contract=ENVELOPE)
         publishers.require_kind(self.config, suite.manifest)
         self._store_upload(temporary, suite.digest)
         return {"digest": suite.digest, "kind": "suite", "manifest": suite.manifest}
@@ -289,7 +290,7 @@ class DeploymentService:
 
     def _upload_release(self, temporary: Path) -> JSON:
         """A release package (#495): keep it and its core package, and record the target's environment."""
-        verified = validate_release(temporary, publishers.service_trust(self))
+        verified = validate_release(temporary, publishers.service_trust(self), contract=ENVELOPE)
         publishers.require_kind(self.config, verified.manifest)  # Release packages: the agent file only.
         target = self._release_target(verified.manifest)
         core = read_release_member(verified, verified.manifest["core"]["path"])

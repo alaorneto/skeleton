@@ -73,7 +73,7 @@ O agente valida a assinatura do índice e de cada pacote contra as chaves que o 
      --trust-store /caminho/privado/publishers.json
    ```
 
-2. Envie o arquivo em "Atualizações da plataforma" → "Enviar pacote". O agente valida o pacote completo e armazena tanto o pacote de release quanto o pacote do core embutido. A tela abre a etapa "Escolher" com "Atualizar o núcleo para X" (para um pacote de app, abre "Atualizar" se já instalada ou "Instalar" se for nova). Se o pacote não incluir o alvo deste servidor, a tela avisa que serão usados o lock e o wheelhouse configurados no agente.
+2. Envie o arquivo em "Atualizações da plataforma" → "Enviar pacote". O agente verifica a assinatura, o publicador e o envelope do pacote e armazena tanto o pacote de release quanto o pacote do core embutido; a validação completa é da própria release, quando o agente a monta ([o que o agente verifica e o que a release valida](deployment.md#o-que-o-agente-verifica-e-o-que-a-release-valida-1144)). A tela abre a etapa "Escolher" com "Atualizar o núcleo para X" (para um pacote de app, abre "Atualizar" se já instalada ou "Instalar" se for nova). Se o pacote não incluir o alvo deste servidor, a tela avisa que serão usados o lock e o wheelhouse configurados no agente.
 3. Clique em "Conferir o impacto" para gerar a prévia. Revise "O que muda" e os detalhes de componentes, migrations, arquivos e, quando houver, "Dependências que deixam de ser instaladas".
 4. Clique em "Continuar para a aprovação", abra o acompanhamento, aprove (com autenticação recente) e aguarde o estado `succeeded`.
 

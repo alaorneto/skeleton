@@ -58,11 +58,13 @@ def opted_in_bundled_names(config: "Config | Mapping[str, Any]") -> tuple[str, .
     if not path:
         return ()
     value = effective_runtime_setting(read_environment(path), "SKELETON_BUNDLED_APPS") or ""
-    from django.core.exceptions import ImproperlyConfigured
-
-    from skeleton.conf.bundled import bundled_app_ids
-
     names = tuple(name.strip() for name in value.split(",") if name.strip())
+    try:
+        from django.core.exceptions import ImproperlyConfigured
+
+        from skeleton.conf.bundled import bundled_app_ids
+    except ModuleNotFoundError:
+        return names  # Without the core beside the agent, the release's plan-check refuses them (#1144).
     try:
         bundled_app_ids(names)  # An unknown name is refused, as at startup.
     except ImproperlyConfigured:
@@ -74,7 +76,9 @@ def installed_bundled_app_ids(config: "Config | Mapping[str, Any]") -> tuple[str
     """App IDs the core wheel provides to the apps: the opted-in first-party apps and every library.
 
     A library (#793) is installed by the runtime as soon as an app depends on it, so it always
-    satisfies that dependency at the core's version.
+    satisfies that dependency at the core's version. Read from the core installed beside the agent
+    (``ModuleNotFoundError`` without one): ``plan_check.provided_app_ids`` asks the active release
+    instead, and the target release decides at build time (#1144).
     """
     from skeleton.conf.bundled import bundled_app_ids, library_app_ids
 

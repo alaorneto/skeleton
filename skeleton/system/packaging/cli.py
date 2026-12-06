@@ -155,6 +155,11 @@ def configure_parser(parser):
     suite_migrate.add_argument("--python", help="Python range of the suite (default: the range the members share).")
     versions = commands.add_parser("versions", help="Report core provenance and declared local app versions.")
     versions.add_argument("--manifest", action="append", default=[])
+    plan_check = commands.add_parser(
+        "plan-check", help="The release's verdict on a plan of the deployment agent (JSON in, JSON out)."
+    )
+    plan_check.add_argument("--input", required=True)
+    plan_check.add_argument("--output", required=True)
     return parser
 
 
@@ -444,6 +449,12 @@ def _run_versions(options):
 
 
 # One handler per operation of configure_parser: options -> JSON-serializable result.
+def _run_plan_check(options):
+    from .plan_check import run
+
+    return run(options["input"], options["output"])
+
+
 OPERATIONS = {
     "keygen": _run_keygen,
     "init": _run_init,
@@ -462,6 +473,7 @@ OPERATIONS = {
     "suite-migrate": _run_suite_migrate,
     "build-suite": _run_build_suite,
     "versions": _run_versions,
+    "plan-check": _run_plan_check,
 }
 
 

@@ -15,6 +15,7 @@ from zipfile import BadZipFile, ZipFile
 
 from packaging.version import InvalidVersion, Version
 
+from skeleton_protocol.contract import ENVELOPE
 from skeleton_protocol.errors import PackageError
 from skeleton_protocol.suite_package import validate_suite_package
 
@@ -46,7 +47,7 @@ def suite_package(store: "Store", config: "Config", artifact: str) -> "VerifiedS
     if not isinstance(manifest, dict) or "suite_package_format" not in manifest:
         return None
     try:
-        package = validate_suite_package(path, trust_store(store.root, config))
+        package = validate_suite_package(path, trust_store(store.root, config), contract=ENVELOPE)
     except PackageError:
         raise AgentError("suite_signature_invalid", 409) from None
     require_kind(config, package.manifest)

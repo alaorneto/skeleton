@@ -14,10 +14,12 @@ from packaging.utils import canonicalize_name
 from packaging.version import Version
 
 from skeleton_protocol.archive import extract_package, validate_package
+from skeleton_protocol.contract import ENVELOPE
 from skeleton_protocol.dependencies import CORE_COMPONENT_ID, dependents_of, resolve_dependencies
 from skeleton_protocol.errors import PackageError
 from skeleton_protocol.versioning import adjacent_release_line
 
+from . import plan_check
 from .config import installed_bundled_app_ids, opted_in_bundled_names
 from .environments import publisher_environment
 from .locks import (  # noqa: F401 - the facade of #929
@@ -46,7 +48,7 @@ def verified(store: "Store", config: "Config", artifact: str) -> "VerifiedPackag
     from .publishers import require_kind, trust_store
 
     try:
-        package = validate_package(store.path("uploads", artifact), trust_store(store.root, config))
+        package = validate_package(store.path("uploads", artifact), trust_store(store.root, config), contract=ENVELOPE)
     except PackageError:
         raise AgentError("package_verification_failed", 409) from None
     require_kind(config, package.manifest)
@@ -222,6 +224,12 @@ def dependency_error(resolution: "Resolution", suggest: Callable[..., Any] | Non
     return AgentError("target_runtime_incompatible", 409, details=details)
 
 
+def suite_relations_of(suites: Mapping[str, Any] | None) -> JSON:
+    from .suites import suite_relations
+
+    return suite_relations(suites or {})
+
+
 def resolve_target(
     manifests: Sequence[JSON],
     *,
@@ -242,6 +250,7 @@ def resolve_target(
             target_environment=environment,
             provided=provided,
             suites=suite_relations(suites or {}),
+            contract=ENVELOPE,  # The release validates the rest (#1144).
         )
     except PackageError:
         raise AgentError("target_runtime_incompatible", 409) from None
@@ -293,7 +302,7 @@ def check_plan_dependencies(
     environment = backend.target_environment()
     django = target_django_version(config, [core, *remaining], environment, store=store, core_digest=core_digest)
     # First-party apps the runtime installs satisfy dependencies at the core's version (#254).
-    provided = installed_bundled_app_ids(config)
+    provided = plan_check.provided_app_ids(config, backend, store) if store else installed_bundled_app_ids(config)
     resolution = resolve_target(
         [core, *remaining],
         core=core["version"],
@@ -380,6 +389,7 @@ def create_release(
         retained,
         archives,
         target_suites,
+        [str(store.path("uploads", artifact)) for artifact in artifacts],
     )
 
 
@@ -622,28 +632,63 @@ def _finalize(
     retained: list[JSON],
     archives: list[JSON],
     suites: JSON,
+    packages: Sequence[str] = (),
 ) -> JSON:
-    """Lock, resolve, write the inventory and run the build checks of the prepared release."""
+    """Lock, prepare, resolve, write the inventory and run the build checks of the release.
+
+    A release that answers plan-check (#1144) validates the manifests and the plan's packages
+    with its own rules, resolves the set with its own resolver and first-party map and names the
+    retained libraries; an older one is decided by the agent's code, as before.
+    """
     lock = build_lock(
         config, release, [core["manifest"], *manifests], environment, store=store, core_digest=core["digest"]
     )
-    resolution = resolve_target(
-        [core["manifest"], *manifests],
-        core=core["version"],
-        environment=environment,
-        django=lock["django"]["version"],
-        provided=installed_bundled_app_ids(config),  # Same verdict as the plan check (#254).
-        suites=suites,
+    django = lock["django"]["version"]
+    backend.prepare(release)
+    opted_in = opted_in_bundled_names(config)
+    verdict = plan_check.check_release(
+        config,
+        store,
+        backend,
+        release,
+        core=core["manifest"],
+        manifests=manifests,
+        packages=packages,
+        resolve={
+            "core": core["version"],
+            "python": environment["python_full_version"],
+            "django": django,
+            "target_environment": dict(environment),
+            "suites": suite_relations_of(suites),
+        },
+        previous=inventory,
+        entries=list(entries.values()),
+        opted_in=opted_in,
     )
+    if verdict is None:
+        resolution = resolve_target(
+            [core["manifest"], *manifests],
+            core=core["version"],
+            environment=environment,
+            django=django,
+            provided=installed_bundled_app_ids(config),  # Same verdict as the plan check (#254).
+            suites=suites,
+        )
+    else:
+        resolution = plan_check.resolution_of(verdict["resolution"])
     if not resolution.ok:
         raise dependency_error(resolution)
     apps = ordered_entries(entries, resolution.order)
+    if verdict is None:
+        libraries = retained_libraries(inventory, apps, opted_in)
+    else:
+        libraries = list(verdict["retained_libraries"])
     result = {
         "generation": inventory["generation"] + 1,
         "core": core,
         "apps": apps,
         "retained_schema_paths": retained,
-        "retained_libraries": retained_libraries(inventory, apps, opted_in_bundled_names(config)),
+        "retained_libraries": libraries,
         "migration_archives": archives,
         "environment": environment,
         "runtime": {"python": environment["python_full_version"], "django": lock["django"]["version"]},
@@ -651,7 +696,6 @@ def _finalize(
     if suites:  # Installed as one unit (#1140); absent while no suite is.
         result["suites"] = suites
     atomic_json(release / "inventory.json", result, 0o644)
-    backend.prepare(release)
     backend.manage(release, ["check"], "build", code="static_checks_failed")
     backend.manage(release, ["collectstatic", "--noinput"], "build", code="collectstatic_failed")
     return result

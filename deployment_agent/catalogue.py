@@ -15,12 +15,13 @@ from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
 
 from skeleton_protocol.catalog import validate_catalog
+from skeleton_protocol.contract import ENVELOPE
 from skeleton_protocol.dependencies import DependencyProblem, SetResolution, catalog_candidates, solve_component_set
 from skeleton_protocol.errors import PackageError
 
-from .config import installed_bundled_app_ids
 from .github import INDEX_ASSET, MAX_INDEX_BYTES, GitHub, NoRedirect, artifact_reference, find_asset
 from .paths import component_path, core_lineage_skipped, core_path_with_apps
+from .plan_check import provided_app_ids
 from .publishers import entry_allowed, service_trust
 from .source_tokens import registered_private, token_file_for
 from .sources import managed_sources
@@ -337,7 +338,7 @@ class Evaluation:
             inventory,
             app_entries,
             python=python_version,
-            provided=installed_bundled_app_ids(service.config),
+            provided=provided_app_ids(service.config, service.backend, service.store),
             suites=self.suite_entries,
         )
         self.enforce_lines = not service.config.get("allow_version_jumps", False)
@@ -1098,11 +1099,11 @@ def _verified_manifest(service: "DeploymentService", content: bytes) -> JSON:
         try:
             kind = package_kind(temporary)
             if kind == "release":
-                manifest = validate_release(temporary, trust).manifest
+                manifest = validate_release(temporary, trust, contract=ENVELOPE).manifest
             elif kind == "suite":
-                manifest = validate_suite_package(temporary, trust).manifest
+                manifest = validate_suite_package(temporary, trust, contract=ENVELOPE).manifest
             else:
-                manifest = validate_package(temporary, trust).manifest
+                manifest = validate_package(temporary, trust, contract=ENVELOPE).manifest
         except PackageError:
             raise AgentError("package_verification_failed", 409) from None
         require_kind(service.config, manifest)
