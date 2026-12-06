@@ -45,7 +45,7 @@ from .types import JSON
 SCHEMA = "skeleton_deploy"
 # A fixed 64-bit key of the cluster's advisory lock: hashtext-independent, the same in every release.
 LOCK_KEY = 0x736B5F6465706C79  # "sk_deply"
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 # Held by ``manage.py migrate_atomic`` for its whole transaction (#1000): a new primary never decides
 # about a lost primary's update while its migrations may still run (#1001). The same value is in
 # ``skeleton/system/management/commands/migrate_atomic.py``.
@@ -132,6 +132,8 @@ DDL = (
     # Version 7 (#1043): the primary's X25519 public key, to which a follower seals a source's token.
     "CREATE TABLE IF NOT EXISTS skeleton_deploy.transport_key ("
     " id integer PRIMARY KEY CHECK (id = 1), public_key text NOT NULL, epoch bigint NOT NULL)",
+    # Version 8 (#1145): the deployment protocol each node's agent runs; a rollout needs it on every node.
+    "ALTER TABLE skeleton_deploy.node ADD COLUMN IF NOT EXISTS agent_protocol text NOT NULL DEFAULT ''",
     "REVOKE ALL ON ALL TABLES IN SCHEMA skeleton_deploy FROM PUBLIC",
     'GRANT SELECT ON skeleton_deploy."primary", skeleton_deploy.schema_version, skeleton_deploy.rollout,'
     " skeleton_deploy.agent_target, skeleton_deploy.artifact, skeleton_deploy.release_inputs,"
@@ -203,6 +205,8 @@ def settings_for(config: Any) -> ClusterSettings | None:
 
 
 PROBLEM = re.compile(r"[a-z0-9_]{1,64}")
+PROTOCOL = re.compile(r"(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})")
+UNDEFINED_COLUMN = "42703"
 SERVICES = ("web", "worker", "scheduler")
 SERVICE_STATES = frozenset({"running", "stopped", "waiting", "failed"})
 
@@ -246,12 +250,14 @@ class Coordinator:
         *,
         storage_root: Path,
         agent_version: str = "",
+        agent_protocol: str = "",
         connect: Callable[[str], Any] = _connect,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.settings = settings
         self.storage_root = Path(storage_root)
         self.agent_version = agent_version
+        self.agent_protocol = agent_protocol
         self._connect = connect
         self._clock = clock
         self._lock = threading.RLock()
@@ -397,6 +403,24 @@ class Coordinator:
                     json.dumps(services) if services is not None else None,
                 ),
             )
+            self._record_protocol()
+
+    def _record_protocol(self) -> None:
+        """The deployment protocol of this agent on its row (#1145); skipped before schema version 8.
+
+        A follower may run before any candidate added the column: the rollout then reads '' and
+        refuses a release with a deployment document until every node reports its protocol.
+        """
+        if not self.agent_protocol:
+            return
+        try:
+            self._execute(
+                "UPDATE skeleton_deploy.node SET agent_protocol = %s WHERE node_id = %s AND agent_protocol <> %s",
+                (self.agent_protocol, self.settings.node_id, self.agent_protocol),
+            )
+        except Exception as error:
+            if getattr(error, "sqlstate", None) != UNDEFINED_COLUMN:
+                raise
 
     _phase_epoch: int | None = None
 
@@ -783,7 +807,9 @@ class Coordinator:
         rows = self.query_all(
             "SELECT node_id, role, release, generation, phase, phase_epoch, agent_version,"
             " extract(epoch FROM now() - heartbeat_at), extract(epoch FROM now() - registered_at), services,"
-            " problem, problem_target FROM skeleton_deploy.node ORDER BY node_id"
+            # to_jsonb: the column of version 8 (#1145), read as '' before a candidate added it.
+            " problem, problem_target, COALESCE(to_jsonb(n) ->> 'agent_protocol', '')"
+            " FROM skeleton_deploy.node n ORDER BY node_id"
         )
         return [
             {
@@ -794,6 +820,7 @@ class Coordinator:
                 "phase": phase,
                 "phase_epoch": phase_epoch,
                 "agent_version": version,
+                "agent_protocol": protocol if PROTOCOL.fullmatch(protocol or "") else "",
                 "heartbeat_age_s": round(float(age), 1),
                 "registered_age_s": float(registered),
                 "alive": float(age) < ALIVE_S,
@@ -814,6 +841,7 @@ class Coordinator:
                 services,
                 problem,
                 problem_target,
+                protocol,
             ) in rows
         ]
 
@@ -889,8 +917,10 @@ class Coordinator:
             on_acquired()
 
 
-def coordinator_for(config: Any, *, agent_version: str = "") -> Coordinator | None:
+def coordinator_for(config: Any, *, agent_version: str = "", agent_protocol: str = "") -> Coordinator | None:
     settings = settings_for(config)
     if settings is None:
         return None
-    return Coordinator(settings, storage_root=Path(config["storage_root"]), agent_version=agent_version)
+    return Coordinator(
+        settings, storage_root=Path(config["storage_root"]), agent_version=agent_version, agent_protocol=agent_protocol
+    )

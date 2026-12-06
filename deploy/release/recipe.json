@@ -2,6 +2,7 @@
   "name": "Skeleton",
   "earliest_source": "0.1.0",
   "index_validity_days": 120,
+  "protocols": {"0": "1.0"},
   "targets": [
     {
       "id": "cp314-manylinux_2_28_x86_64",

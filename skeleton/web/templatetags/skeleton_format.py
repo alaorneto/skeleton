@@ -262,6 +262,8 @@ MARKERS = {
     "locked": (_("Travada"), "warning"),
     # A package installed with a digest the index did not declare, accepted by an administrator (#1139).
     "digest_override": (_("Digest divergente aceito"), "warning"),
+    # An agent patch that fixes a security problem (#1145): optional, but recommended.
+    "recommended": (_("Recomendada"), "warning"),
     "primary": (_("Primário"), "brand"),
     "private": (_("Privado"), "neutral"),
     "primary_key": (_("Chave primária"), "brand"),

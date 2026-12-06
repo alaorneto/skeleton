@@ -267,11 +267,23 @@ def _plan_page(
 
 
 def _agent_behind(artifact):
-    """The agent inventory when the agent's line is older than the release's core line (#500)."""
+    """The agent inventory when this release needs a newer agent before its core; else ``None``.
+
+    An agent of #1145 says whether it runs the deployment protocol of the release (one agent per
+    major); an older agent answers nothing about it and keeps the line rule of #500.
+    """
     from skeleton.versioning import release_line
 
     if artifact.get("kind") != "release":
         return None
+    protocol = (artifact.get("agent") or {}).get("protocol")
+    if isinstance(protocol, dict):
+        if protocol.get("supported") is not False:
+            return None
+        try:
+            return agent_client().inventory().get("agent") or {}
+        except (ValueError, RuntimeError, OSError):
+            return None  # The preview's own agent_update_required check still applies.
     try:
         agent = agent_client().inventory().get("agent") or {}
         if agent.get("version") and release_line(agent["version"]) < release_line(
@@ -979,16 +991,27 @@ def _component_names(inventory):
     }
 
 
+# The first core whose wheel carries the deployment document (#1143); deployment_agent.planning.DOCUMENT_CORE.
+DOCUMENT_CORE = "0.20.0"
+
+
 def mark_agent_first(cards, agent):
-    """Mark the core card whose next step needs a newer agent line (#773), as ``_agent_behind`` decides."""
+    """Mark the core card whose next step needs a newer agent line (#773), as ``_agent_behind`` decides.
+
+    An agent that reports its deployment protocol (#1145) is asked to update only by the protocol
+    of a fetched release: a documented step is never marked by its line.
+    """
     from skeleton.versioning import release_line
 
     installed = _text(agent.get("version"), 64) if isinstance(agent, dict) else None
+    by_protocol = isinstance(agent, dict) and _text(agent.get("protocol"), 16) is not None
     for card in cards:
         if card["component_id"] != CORE_COMPONENT or not card["steps"] or installed is None:
             continue
         step = card["steps"][0]["version"]
         try:
+            if by_protocol and Version(step) >= Version(DOCUMENT_CORE):
+                continue
             behind = release_line(step) > release_line(installed)
         except (InvalidVersion, TypeError, ValueError):
             behind = False
@@ -1018,7 +1041,18 @@ def agent_upgrade(status, agent):
         except InvalidVersion:
             continue
         if parsed > installed and (best is None or parsed > best[0]):
-            best = (parsed, {"version": version, "source_id": source_id, "self_update": bool(agent.get("self_update"))})
+            best = (
+                parsed,
+                {
+                    "version": version,
+                    "source_id": source_id,
+                    "self_update": bool(agent.get("self_update")),
+                    # A newer agent of the same major is an optional patch (#1145), recommended when
+                    # its release says it fixes a security problem.
+                    "patch": parsed.major == installed.major,
+                    "security": row.get("security") is True,
+                },
+            )
     return best[1] if best is not None else None
 
 

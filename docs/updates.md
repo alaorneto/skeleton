@@ -171,7 +171,11 @@ O campo é só de escrita: o token passa pela página uma vez, nunca é preenchi
 
 ## Atualizar o agente
 
-O agente informa sua versão no cartão "Agente de deployment" em "Atualizações da plataforma". Como cabe a ele validar e instalar o núcleo, tentar gerar prévia de um núcleo de linha superior à do agente falha com `agent_update_required`.
+O agente informa sua versão e o protocolo de implantação que executa no cartão "Agente de deployment" em "Atualizações da plataforma".
+
+**Um agente por major (#1145).** Cada release do núcleo a partir de 0.20.0 diz no [documento de implantação](deployment.md#documento-de-implantação-e-protocolo-1143) o protocolo que exige. Um agente instala toda release cujo protocolo ele executa (mesma major do protocolo, minor menor ou igual), qualquer que seja a versão do núcleo: uma minor nova do núcleo não pede mais um agente novo. Só uma release cujo protocolo o agente não executa (uma minor de protocolo acima da dele ou outra major) falha na prévia com `agent_update_required`, e os detalhes dizem o protocolo exigido e o que o agente executa. Releases anteriores a 0.20.0, sem o documento, continuam com a regra de linhas: o agente precisa ser da linha do núcleo.
+
+Uma versão mais nova do agente na mesma major é um **patch opcional**: o cartão a oferece como "Atualizar agente para X", marcada como recomendada quando o pacote dela diz que corrige um problema de segurança. A publicação garante a regra: o pacote de release de uma major não sai se o protocolo exigido estiver acima do protocolo da primeira release dessa major (`protocols` em `deploy/release/recipe.json`).
 
 Quando `agent_root` está configurado, o agente se auto-atualiza a partir do pacote de release: cria um novo virtualenv sem acesso à rede, valida-o com `selfcheck`, troca o link simbólico `current` e encerra com código `75` para o supervisor reiniciá-lo (`Restart=on-failure`). Em containers, `agent_root` corresponde ao volume `agent_code` e o iniciador da imagem sobe a nova versão automaticamente; instalações em containers anteriores a esse recurso precisam de uma última atualização manual de imagem ([atualizar o agente nos containers](deployment.md#atualizar-o-agente-nos-containers-772)).
 
@@ -196,7 +200,7 @@ docker exec -i "$AGENT_CONTAINER" python -m deployment_agent.entry --config /age
 
 O agente troca a versão e reinicia nela sozinho (#1005).
 
-**Em um cluster**, clicar em "Atualizar agente" em qualquer nó encaminha o pedido ao primário, que valida o pacote, grava a versão-alvo para todo o cluster e responde que a atualização entrou em rolagem. Cada outro nó com `agent_root` baixa o pacote do primário, revalida assinatura e publicador, monta o novo ambiente e reinicia; o primário se atualiza por último, após os demais nós vivos informarem a nova versão (ou após 15 minutos). Com o volume `agent_code`, cada nó acompanha automaticamente; sem esse volume, o agente vem da imagem e precisa ser atualizado com uma imagem nova e `docker compose up -d`. A coluna **Agente** do painel de nós mostra a versão de cada nó e exibe um aviso quando há divergência — enquanto os nós vivos estiverem em versões diferentes, nenhuma atualização é iniciada (`agent_versions_differ`).
+**Em um cluster**, clicar em "Atualizar agente" em qualquer nó encaminha o pedido ao primário, que valida o pacote, grava a versão-alvo para todo o cluster e responde que a atualização entrou em rolagem. Cada outro nó com `agent_root` baixa o pacote do primário, revalida assinatura e publicador, monta o novo ambiente e reinicia; o primário se atualiza por último, após os demais nós vivos informarem a nova versão (ou após 15 minutos). Com o volume `agent_code`, cada nó acompanha automaticamente; sem esse volume, o agente vem da imagem e precisa ser atualizado com uma imagem nova e `docker compose up -d`. A coluna **Agente** do painel de nós mostra a versão e o protocolo de cada nó. Numa release com o documento de implantação, nós em versões diferentes do agente não bloqueiam nada: a atualização começa quando todo nó vivo executa o protocolo da release, senão o primário recusa com `agent_protocol_unsupported`, citando o nó. Numa release anterior a 0.20.0, os nós vivos precisam estar na mesma versão do agente (`agent_versions_differ`).
 
 ## Atualizar um cluster de vários nós
 
@@ -286,7 +290,8 @@ O aceite vale para um único digest numa única busca; não vira regra da fonte.
 | Código | O que significa | O que fazer |
 |---|---|---|
 | `version_jump_forbidden` | O pacote está mais de uma linha minor à frente do núcleo instalado. | Siga o caminho indicado em "Atualizações da plataforma", um passo por vez. |
-| `agent_update_required` | O agente está em uma linha anterior à do núcleo de destino. | Atualize o agente primeiro. |
+| `agent_update_required` | O agente não executa o protocolo de implantação da release (ou, numa release anterior a 0.20.0, está numa linha anterior à do núcleo). | Atualize o agente primeiro. |
+| `agent_protocol_unsupported` | Em um cluster, um nó vivo não executa o protocolo de implantação da release. | Atualize o agente desse nó (em containers, a imagem dele) antes do núcleo. |
 | `set_unsatisfiable` | Não existe, nas fontes verificadas, um conjunto de versões das apps que funcione junto; os detalhes dizem qual app impede. | Peça ao publicador a versão que falta ou verifique as fontes de novo. |
 | `set_step_not_first` | O passo pedido não é mais o primeiro do caminho (fontes atualizadas, versão retirada ou outra já aplicada). | Recarregue "Atualizações da plataforma" e use o passo indicado. |
 | `set_unavailable` | Não há conjunto com as versões mais novas das apps para este passo. | Use "Atualizar só o necessário". |
@@ -298,7 +303,7 @@ O aceite vale para um único digest numa única busca; não vira regra da fonte.
 | `agent_target_unavailable` | O pacote não contempla a plataforma do interpretador do agente. | Solicite o alvo ao publicador ou instale o agente manualmente. |
 | `agent_build_failed` | Falha na montagem ou no `selfcheck` do novo agente; o agente atual permanece ativo. | Consulte o log do agente no servidor. |
 | `agent_rollback_unavailable` | Não existe versão anterior pronta para reversão. | Use o agente da imagem (`SKELETON_AGENT_USE_IMAGE=1`) ou uma imagem nova com a versão desejada. |
-| `agent_versions_differ` | Em um cluster, nós vivos rodam versões diferentes do agente; novas atualizações ficam bloqueadas. | Atualize o agente (via "Atualizar agente" nos nós com `agent_root`, incluindo containers com `agent_code`; manualmente nos demais). |
+| `agent_versions_differ` | Em um cluster, nós vivos rodam versões diferentes do agente e a release não tem documento de implantação (anterior a 0.20.0); novas atualizações ficam bloqueadas. | Atualize o agente (via "Atualizar agente" nos nós com `agent_root`, incluindo containers com `agent_code`; manualmente nos demais). |
 | `agent_update_manual` | Em um cluster, um nó sem `agent_root` (container sem o volume `agent_code`) não acompanha a atualização sozinho. | Atualize o agente manualmente nesse nó (em containers, atualize a imagem e rode `docker compose up -d`). |
 | `release_environment_conflict` | O mesmo núcleo foi recebido com outro conjunto de dependências. | O publicador precisa lançar uma nova versão. |
 | `dependency_version_conflict` | `project_requirements_lock` fixa uma versão conflitante com uma dependência do núcleo. | Alinhe a versão com o lock do publicador. |

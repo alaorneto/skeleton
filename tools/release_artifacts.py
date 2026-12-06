@@ -62,6 +62,8 @@ from skeleton.system.packaging.deployment import (  # noqa: E402
     DOCUMENT_PATH,
     DeploymentDocumentError,
     load_deployment_document,
+    parse_protocol,
+    protocol_supported,
 )
 from skeleton.versioning import normalize_version  # noqa: E402
 
@@ -98,7 +100,34 @@ def _recipe(path: Path) -> dict:
     days = recipe.get("index_validity_days", 120)
     if type(days) is not int or not 1 <= days <= 365:
         _fail("index_validity_days must be an integer from 1 to 365.")
+    protocols = recipe.get("protocols", {})
+    if not isinstance(protocols, dict) or not all(
+        isinstance(major, str) and major.isdigit() and isinstance(value, str) for major, value in protocols.items()
+    ):
+        _fail("protocols maps each core major to the deployment protocol of its first release.")
+    try:
+        for value in protocols.values():
+            parse_protocol(value)
+    except DeploymentDocumentError:
+        _fail("protocols maps each core major to the deployment protocol of its first release.")
     return recipe
+
+
+def _check_protocol(recipe: dict, version: str, document: dict) -> None:
+    """One agent per major (#1145): no release of a major needs more than its first release did.
+
+    ``protocols`` in the recipe names, per core major, the deployment protocol of the major's first
+    release; an agent that runs it installs every later release of the major.
+    """
+    major = str(Version(version).major)
+    ceiling = recipe.get("protocols", {}).get(major)
+    if ceiling is None:
+        _fail(f"The recipe does not declare the deployment protocol of core major {major} (protocols).")
+    if not protocol_supported(document["protocol"], ceiling):
+        _fail(
+            f"The deployment protocol {document['protocol']} is above {ceiling}, the protocol of the first "
+            f"release of core major {major}: an agent of the major would not install it."
+        )
 
 
 def _empty_output(path: Path) -> Path:
@@ -360,7 +389,7 @@ def build(options: argparse.Namespace) -> dict:
             core_wheel, agent_wheel = _build_wheels(work)
         protocol_wheel = _protocol_wheel(work, options.protocol_wheel)
         _check_versions(version, core_wheel, agent_wheel, protocol_wheel)
-        _check_deployment(core_wheel)
+        _check_protocol(recipe, version, _check_deployment(core_wheel))
         targets = _with_protocol(
             _targets(recipe, work, Path(options.wheels_dir) if options.wheels_dir else None), protocol_wheel
         )

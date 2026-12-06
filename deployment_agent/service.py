@@ -67,7 +67,9 @@ class DeploymentService:
         self._drift: tuple[str, float, str, str | None] | None = None
         self._drift_lock = Lock()
         # Cluster of agents (#678): None on a single node, which works exactly as before.
-        self.coordinator = coordination.coordinator_for(config, agent_version=selfupdate.agent_version() or "")
+        self.coordinator = coordination.coordinator_for(
+            config, agent_version=selfupdate.agent_version() or "", agent_protocol=recipe.AGENT_PROTOCOL
+        )
         self.bus: Any = None  # The bus between agents in PostgreSQL, started by serve (#933).
         self.rollout: Any = None  # The operation in flight across the cluster (#681).
         self.request_restart: Any = None  # Set by serve(): restart outside a request (#689).
@@ -311,16 +313,47 @@ class DeploymentService:
             "manifest": verified.manifest,
             "core": {"digest": verified.core_digest, "manifest": verified.core_manifest},
             "target": target["id"] if target else None,
-            "agent": self._agent_offer(verified.manifest.get("agent")),
+            "agent": self._agent_offer(verified.manifest.get("agent"), self._protocol(verified.core_digest)),
+        }
+
+    def _protocol(self, core_digest: str) -> JSON | None:
+        """The deployment protocol the release's core requires and whether this agent runs it (#1145).
+
+        ``None`` for a core released before the deployment document (#1143), where the line rule
+        decides, and for an unreadable document, which the preview refuses.
+        """
+        from skeleton_protocol.archive import core_deployment_document
+        from skeleton_protocol.deployment import protocol_supported
+
+        from .planning import documented
+        from .releases import verified
+
+        package = verified(self.store, self.config, core_digest)
+        if not documented(package.manifest["version"]):
+            return None
+        try:
+            document = core_deployment_document(package)
+        except PackageError:
+            return None
+        if document is None:
+            return None
+        required = document["protocol"]
+        return {
+            "required": required,
+            "agent": recipe.AGENT_PROTOCOL,
+            "supported": protocol_supported(required, recipe.AGENT_PROTOCOL),
         }
 
     @staticmethod
-    def _agent_offer(agent: JSON | None) -> JSON:
-        """The agent a release package brings and whether it is newer than this one (#497)."""
+    def _agent_offer(agent: JSON | None, protocol: JSON | None = None) -> JSON:
+        """The agent a release package brings, whether it is newer (#497), and the protocol (#1145)."""
         version = (agent or {}).get("version")
         current = selfupdate.agent_version()
         newer = bool(version and current and Version(version) > Version(current))
-        return {"version": version, "update_required": newer}
+        offer: JSON = {"version": version, "update_required": newer}
+        if protocol is not None:
+            offer["protocol"] = protocol
+        return offer
 
     def update_agent(self, release: str, *, actor_id: str | None = None) -> JSON:
         return selfupdate.update(self, release, actor_id=actor_id)

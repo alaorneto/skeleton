@@ -38,7 +38,7 @@ ERROR_TEXT = {
         "o que ele já baixou ou preparou não se perde."
     ),
     "agent_update_required": gettext_lazy(
-        "O agente de deployment é mais antigo que a linha do núcleo de destino: atualize o agente primeiro."
+        "O agente de deployment não instala o núcleo de destino: atualize o agente primeiro."
     ),
     "agent_self_update_unavailable": gettext_lazy(
         "Este agente não se atualiza sozinho (sem o volume agent_code): atualize a imagem do agente e recrie o serviço."
@@ -209,6 +209,11 @@ ERROR_TEXT = {
     "agent_versions_differ": gettext_lazy(
         "Os agentes dos nós estão em versões diferentes. Atualize o agente antes; nos containers, a imagem de cada nó."
     ),
+    # One agent per major (#1145): every node must run the deployment protocol of the release.
+    "agent_protocol_unsupported": gettext_lazy(
+        "Há nó cujo agente não executa o protocolo de implantação desta release. Atualize o agente desse nó antes; "
+        "nos containers, a imagem dele."
+    ),
     # Problems a node reports in its status (#678, #689).
     "artifact_source_unreachable": gettext_lazy(
         "O nó não conseguiu baixar o pacote da origem. Confira a rede e o acesso dele à fonte de releases."
@@ -269,6 +274,11 @@ PROBLEM_TEXT = {
     ),
     "agent_update_required": gettext_lazy(
         "{component} {found} não instala o núcleo {required}: atualize o agente antes do núcleo."
+    ),
+    # One agent per major (#1145): only a protocol the agent does not run asks for a new agent.
+    "agent_protocol_unsupported": gettext_lazy(
+        "A release exige o protocolo de implantação {required_protocol}, e {component} executa até o "
+        "{supported}: atualize o agente antes do núcleo."
     ),
     "no_compatible_release": gettext_lazy(
         "Nenhuma versão publicada de {component} funciona com o núcleo {required} (instalada: {found})."

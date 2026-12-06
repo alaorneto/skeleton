@@ -6,9 +6,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+from packaging.version import InvalidVersion, Version
+
+from skeleton_protocol.archive import core_deployment_document
+from skeleton_protocol.deployment import protocol_supported
+from skeleton_protocol.errors import PackageError
 from skeleton_protocol.versioning import release_line
 
-from . import selfupdate
+from . import recipe, selfupdate
 from .releases import (
     check_drift,
     check_plan_dependencies,
@@ -36,6 +41,8 @@ from .storage import (
 from .types import JSON, Plan
 
 if TYPE_CHECKING:
+    from skeleton_protocol.archive import VerifiedPackage
+
     from .service import DeploymentService
 
 
@@ -83,8 +90,54 @@ def preview_request(action: object, artifacts: Any, app_ids: Any) -> tuple[list[
     return artifacts, app_ids
 
 
+# The first core whose wheel carries the deployment document (#1143): from it on, the agent is
+# asked to update only for a protocol it does not run (#1145); older releases keep the line rule.
+DOCUMENT_CORE = "0.20.0"
+
+
+def documented(version: str) -> bool:
+    """Whether the core release ``version`` carries the deployment document."""
+    try:
+        return Version(version) >= Version(DOCUMENT_CORE)
+    except InvalidVersion:
+        return False
+
+
+def check_agent_support(packages: Sequence["VerifiedPackage"]) -> None:
+    """One agent per major (#1145): an update only for a deployment protocol this agent does not run.
+
+    A core released before the deployment document (#1143) keeps the line rule of #497; a later
+    core without it is refused, as the publication tool never builds one.
+    """
+    for package in packages:
+        if package.manifest["kind"] != "core":
+            continue
+        if not documented(package.manifest["version"]):
+            check_agent_line([package.manifest])
+            continue
+        try:
+            document = core_deployment_document(package)
+        except PackageError:
+            document = None
+        if document is None:
+            raise AgentError("deployment_document_invalid", 409)
+        if not protocol_supported(document["protocol"], recipe.AGENT_PROTOCOL):
+            raise AgentError(
+                "agent_update_required",
+                409,
+                details=[
+                    {
+                        "code": "agent_protocol_unsupported",
+                        "component": selfupdate.DISTRIBUTION,
+                        "required_protocol": document["protocol"],
+                        "supported": recipe.AGENT_PROTOCOL,
+                    }
+                ],
+            )
+
+
 def check_agent_line(manifests: list[JSON]) -> None:
-    """The agent validates and installs the core: it must be on the target core's line or newer (#497)."""
+    """A release without the deployment document: the agent must be on its core's line or newer (#497)."""
     agent = selfupdate.agent_version()
     if agent is None:
         return  # A source checkout of the agent: no lock.
@@ -136,6 +189,7 @@ def check_preview(
     old_apps = {entry["manifest"]["app_id"]: entry for entry in inventory["apps"]}
     kinds = []
     manifests = []
+    packages = []
     covered = {item["suite_id"] for item in suite_plan}
     installed_suites = inventory.get("suites") or {}
     for app_id in app_ids:  # A member leaves only with its suite (#1140).
@@ -143,7 +197,9 @@ def check_preview(
         if suite_id and suite_id not in covered:
             raise member_refusal(suite_id, app_id, installed_suites)
     for value in artifacts:
-        manifest = verified(service.store, service.config, value).manifest
+        package = verified(service.store, service.config, value)
+        manifest = package.manifest
+        packages.append(package)
         manifests.append(manifest)
         kind = manifest["kind"]
         component = manifest.get("app_id", "django-skeleton")
@@ -161,7 +217,7 @@ def check_preview(
             raise AgentError("explicit_reinstall_required", 409)
     if len(kinds) != len(set(kinds)) or action == "core_update" and "django-skeleton" not in kinds:
         raise AgentError("duplicate_component_or_missing_core")
-    check_agent_line(manifests)
+    check_agent_support(packages)
     # An update may bring new dependencies along, but must update something installed.
     if action == "update" and not suite_plan and not any(component in old_apps for component in kinds):
         raise AgentError("not_installed_use_install", 409)
@@ -658,7 +714,8 @@ def request_set_preview(service: "DeploymentService", body: object) -> str:
         service.ensure_available()
         state = service.state()
         selection = set_selection(service, request)
-        if selection["core"] is not None:
+        if selection["core"] is not None and not documented(selection["core"]):
+            # A documented core is checked by its protocol once its package is fetched (#1145).
             check_agent_line([{"kind": "core", "version": selection["core"]}])
         plan_id = str(uuid4())
         service.store.put(

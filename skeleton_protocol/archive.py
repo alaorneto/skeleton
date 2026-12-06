@@ -261,5 +261,53 @@ def extract_package(verified, destination, *, wheels_destination=None):
     return roots
 
 
+def read_package_member(verified, name):
+    """Bytes of one signed file or wheel of a verified package, from its snapshot (never the path again)."""
+    if not isinstance(verified, VerifiedPackage) or verified._snapshot is None:
+        _fail("Only verified packages may be read.")
+    digests = {item["path"]: item["sha256"] for item in verified.manifest["files"]}
+    digests.update({item["wheel"]: item["sha256"] for item in verified.manifest.get("python_dependencies", ())})
+    if name not in digests:
+        _fail("Package member is not in the signed inventory.")
+    try:
+        with zipfile.ZipFile(io.BytesIO(verified._snapshot)) as archive:
+            data = read_member(archive, archive.getinfo(name))
+    except (zipfile.BadZipFile, RuntimeError, OSError, KeyError) as exc:
+        raise PackageError("Invalid package archive.") from exc
+    if hashlib.sha256(data).hexdigest() != digests[name]:
+        _fail("Package member changed after verification.")
+    return data
+
+
+def core_deployment_document(verified):
+    """The deployment document in the core wheel of a verified core package (#1145).
+
+    ``None`` for a core released before the document existed (#1143); a document out of its
+    closed schema raises :class:`~skeleton_protocol.deployment.DeploymentDocumentError`.
+    """
+    from .deployment import DOCUMENT_PATH, MAX_DOCUMENT_BYTES, load_deployment_document
+
+    if verified.manifest.get("kind") != "core":
+        _fail("Only a core package carries a deployment document.")
+    wheel = next(
+        (
+            item
+            for item in verified.manifest["python_dependencies"]
+            if canonicalize_name(item["name"]) == canonicalize_name(verified.manifest["component_id"])
+        ),
+        None,
+    )
+    if wheel is None:
+        _fail("The core package has no core wheel.")
+    try:
+        with zipfile.ZipFile(io.BytesIO(read_package_member(verified, wheel["wheel"]))) as archive:
+            if DOCUMENT_PATH not in archive.namelist():
+                return None
+            data = read_member(archive, archive.getinfo(DOCUMENT_PATH), MAX_DOCUMENT_BYTES)
+    except (zipfile.BadZipFile, RuntimeError, OSError) as exc:
+        raise PackageError("Invalid core wheel.") from exc
+    return load_deployment_document(data)
+
+
 # Historical private spellings (#928): same objects, kept for existing imports.
 _validate_archive = validate_archive

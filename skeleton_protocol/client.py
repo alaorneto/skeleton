@@ -28,6 +28,9 @@ _DETAIL_FIELDS = (
     "expected_digest",
     "found_digest",
     "source_id",
+    # A deployment protocol the agent does not run (#1145): the release's and the agent's.
+    "required_protocol",
+    "supported",
 )
 _SUGGESTION_FIELDS = ("source_id", "component_id", "version", "digest")
 
@@ -36,7 +39,17 @@ def _bounded_text(value, maximum=200):
     return value if isinstance(value, str) and 0 < len(value) <= maximum and value.isprintable() else None
 
 
-_NODE_FIELDS = ("node_id", "role", "release", "generation", "phase", "heartbeat_age_s", "agent_version", "alive")
+_NODE_FIELDS = (
+    "node_id",
+    "role",
+    "release",
+    "generation",
+    "phase",
+    "heartbeat_age_s",
+    "agent_version",
+    "agent_protocol",  # The deployment protocol the node's agent runs (#1145).
+    "alive",
+)
 # A closed code and the 64-hex digest of the agent target it refers to (#937); anything else is dropped.
 PROBLEM_CODE = re.compile(r"[a-z0-9_]{1,64}")
 DIGEST = re.compile(r"[0-9a-f]{64}")

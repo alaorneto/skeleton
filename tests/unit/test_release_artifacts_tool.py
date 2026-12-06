@@ -46,6 +46,7 @@ def inputs(tmp_path):
                 "name": "Skeleton",
                 "earliest_source": "0.5.0",
                 "index_validity_days": 30,
+                "protocols": {"0": "1.0"},
                 "targets": [{"id": "cp314-linux-x86_64", "environment": LINUX, "requirements": str(lock)}],
             }
         )
@@ -153,6 +154,28 @@ def test_the_core_wheel_must_carry_a_valid_deployment_document(tmp_path):
     assert release_artifacts._check_deployment(core_wheel(tmp_path / "valid"))["protocol"] == "1.0"
 
 
+def test_no_release_of_a_major_needs_a_newer_agent_than_its_first(tmp_path, subtests):
+    """One agent per major (#1145): the recipe fixes the protocol of each major's first release."""
+    recipe = {"protocols": {"0": "1.0", "1": "2.0"}}
+    with subtests.test("same protocol"):
+        release_artifacts._check_protocol(recipe, "0.21.0", {"protocol": "1.0"})
+    with subtests.test("an older minor of the protocol"):
+        release_artifacts._check_protocol({"protocols": {"0": "1.2"}}, "0.21.0", {"protocol": "1.1"})
+    with subtests.test("a newer minor"), pytest.raises(release_artifacts.ToolError, match="above 1.0"):
+        release_artifacts._check_protocol(recipe, "0.21.0", {"protocol": "1.1"})
+    with subtests.test("another major"), pytest.raises(release_artifacts.ToolError, match="above 2.0"):
+        release_artifacts._check_protocol(recipe, "1.3.0", {"protocol": "3.0"})
+    with subtests.test("undeclared major"), pytest.raises(release_artifacts.ToolError, match="major 2"):
+        release_artifacts._check_protocol(recipe, "2.0.0", {"protocol": "3.0"})
+    for name, protocols in {"not a map": [], "major": {"x": "1.0"}, "protocol": {"0": "one"}}.items():
+        with subtests.test(name), pytest.raises(release_artifacts.ToolError, match="protocols"):
+            path = tmp_path / f"{name}.json"
+            path.write_text(
+                json.dumps({"targets": [{"id": "a", "environment": {}, "requirements": []}], "protocols": protocols})
+            )
+            release_artifacts._recipe(path)
+
+
 def test_wheel_version_must_be_the_release_version(inputs, capsys):
     core, agent, protocol = wheels_for(inputs, "0.6.1")
     out = inputs["tmp"] / "mismatch"
@@ -217,6 +240,10 @@ def test_versioned_recipe_names_the_official_target():
     (target,) = recipe["targets"]
     assert target["requirements"] == "requirements.txt" and (ROOT / target["requirements"]).is_file()
     assert target["environment"] == LINUX
+    # The current major's first protocol covers the document this checkout ships (#1145).
+    document = json.loads((ROOT / "skeleton" / "system" / "packaging" / "deployment.json").read_text())
+    version = re.search(r'^version = "([^"]+)"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"), re.M)[1]
+    release_artifacts._check_protocol(recipe, version, document)
 
 
 def run_blocks(text):
