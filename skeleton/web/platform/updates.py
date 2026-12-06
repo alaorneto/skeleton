@@ -224,21 +224,30 @@ def _installed_components():
 
 
 def _plan_page(
-    request, form, *, status=200, artifact=None, problems=(), plan_action="", plan_artifacts="", agent_offer=None
+    request,
+    form,
+    *,
+    status=200,
+    artifact=None,
+    problems=(),
+    plan_action="",
+    plan_artifacts="",
+    agent_offer=None,
+    manual=None,
 ):
     """The plan before its preview (#823): a summary and one button when the plan came prefilled.
 
-    The full form (operation, digests, app IDs) is the advanced, manual path; it opens by itself
-    when it comes back with an error.
+    The full form (operation, digests, app IDs) is the advanced, manual path, on a page of its
+    own (one field form per page, #1104): it opens by itself when it comes back with an error or
+    when nothing came prefilled.
     """
     values = _plan_values(form)
-    if form.is_bound:
-        manual = bool(form.errors)
-    else:
-        manual = not (values["artifacts"] or values["app_ids"])
+    if manual is None:
+        manual = bool(form.errors) if form.is_bound else not (values["artifacts"] or values["app_ids"])
+    template = "plan_manual.html" if manual else "plan.html"
     return render(
         request,
-        "skeleton/web/platform/updates/plan.html",
+        f"skeleton/web/platform/updates/{template}",
         _context(
             area_of(plan_action or values["action"]),
             flow="choose",
@@ -1078,8 +1087,15 @@ def _upload(request):
 @require_http_methods(["GET", "POST"])
 @recent_authentication_required(allow_get=True)
 def plan(request):
-    """The manual plan on GET; POST asks the agent for the preview of a plan (#298)."""
+    """The manual plan on GET; POST asks the agent for the preview of a plan (#298).
+
+    ``?manual=1`` opens the manual form prefilled with the plan the summary showed (#1155):
+    only the operation and the identifiers, which the POST validates again.
+    """
     if request.method != "POST":
+        if request.GET.get("manual") == "1":
+            initial = {name: request.GET.get(name, "")[:4096] for name in ("action", "artifacts", "app_ids")}
+            return _plan_page(request, PlanForm(initial={k: v for k, v in initial.items() if v}), manual=True)
         return _plan_page(request, PlanForm())
     form = PlanForm(request.POST)
     if form.is_valid():
