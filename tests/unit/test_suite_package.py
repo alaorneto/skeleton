@@ -348,3 +348,24 @@ def test_the_agent_refuses_a_suite_with_distinct_codes(agent, keys, tmp_path, su
         with pytest.raises(AgentError) as error:
             agent.fetch_suite(SUITE_ID, "1.4.0", "local")
         assert error.value.code in ("catalogue_verification_failed", "publisher_not_approved")
+
+
+def test_a_divergent_suite_package_is_accepted_only_for_its_exact_digest(agent, keys, published):
+    """#1139 for the .sksuite: a verified suite package with other bytes than the index is overridable."""
+    from deployment_agent import digest_overrides
+    from deployment_agent.storage import AgentError
+
+    actor = "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b"
+    target = agent.source / "acme-1.4.0.sksuite"
+    target.unlink()
+    build_suite_package(published["root"], published["members"], target, keys["private"], build="rebuilt")
+    found = hashlib.sha256(target.read_bytes()).hexdigest()
+    with pytest.raises(AgentError) as error:
+        agent.fetch_suite(SUITE_ID, "1.4.0", "local")
+    assert error.value.code == "catalogue_artifact_hash_conflict"
+    assert error.value.details[0]["found_digest"] == found and error.value.details[0]["overridable"] is True
+    with pytest.raises(AgentError):
+        agent.fetch_suite(SUITE_ID, "1.4.0", "local", accept_digest="f" * 64, actor_id=actor)
+    result = agent.fetch_suite(SUITE_ID, "1.4.0", "local", accept_digest=found, actor_id=actor)
+    assert result["digest"] == found and result["digest_override"]["accepted"] == found
+    assert digest_overrides.lookup(agent.store, found)["actor_sysid"] == actor
