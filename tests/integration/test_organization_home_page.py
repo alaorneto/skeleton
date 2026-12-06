@@ -19,7 +19,9 @@ UNAVAILABLE = "Este quadro não está disponível agora."
 # Queries of the internal home with the default document for a member, recorded on 2026-11-21:
 # the shell, the home page row, the person's tasks and unread notifications of this organization.
 # 31 since #740: the organization settings row is read once per request (the MFA gate reuses it).
-DEFAULT_HOME_QUERIES = 31
+# 23 since #1168: the access decision of the request is taken once and reused until it ends, and the
+# shell's counters go out in one statement.
+DEFAULT_HOME_QUERIES = 23
 
 
 @pytest.fixture

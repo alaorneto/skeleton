@@ -1,10 +1,50 @@
-"""Small PostgreSQL session helpers shared by job handlers."""
+"""Small PostgreSQL helpers shared by job handlers and pages."""
 
 from __future__ import annotations
 
+from typing import Any
+
+from django.core.exceptions import EmptyResultSet
 from django.db import connections
 
 LOCK_TIMEOUT_MS = 5000
+
+
+def count_together(*querysets: Any | None) -> tuple[int, ...]:
+    """``queryset.count()`` of each queryset, all in one statement (#1168).
+
+    ``SELECT (SELECT COUNT(*) FROM (<q1>) AS c0), (SELECT COUNT(*) FROM (<q2>) AS c1), ...``:
+    each part is the SQL Django compiles for that queryset, with its own parameters, so the
+    managers, filters and row security of each one apply as in ``count()``. ``None`` and a
+    queryset that can match nothing (``none()``, ``__in=[]``) count 0 without SQL; with nothing
+    left to count there is no statement. All querysets use the same database.
+    """
+    present = [queryset for queryset in querysets if queryset is not None]
+    using = present[0].db if present else "default"
+    if any(queryset.db != using for queryset in present):
+        raise ValueError("count_together counts querysets of one database.")
+    parts: list[str] = []
+    params: list[Any] = []
+    positions: list[int | None] = []
+    for queryset in querysets:
+        if queryset is None:
+            positions.append(None)
+            continue
+        try:
+            sql, part_params = queryset.order_by().query.get_compiler(using=using).as_sql()
+        except EmptyResultSet:
+            positions.append(None)
+            continue
+        positions.append(len(parts))
+        # Django's compiled SQL of the queryset; every value stays in ``params`` (never formatted in).
+        parts.append(f"(SELECT COUNT(*) FROM ({sql}) AS skeleton_count_{len(parts)})")  # noqa: S608
+        params.extend(part_params)
+    if not parts:
+        return tuple(0 for _ in querysets)
+    with connections[using].cursor() as cursor:
+        cursor.execute("SELECT " + ", ".join(parts), params)
+        row = cursor.fetchone()
+    return tuple(0 if position is None else int(row[position]) for position in positions)
 
 
 def bound_lock_waits(*, using: str = "default", milliseconds: int = LOCK_TIMEOUT_MS) -> None:

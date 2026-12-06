@@ -1,4 +1,9 @@
-"""Each authorization decision resolves the membership once, and nothing is cached across decisions (#227)."""
+"""The membership is read once per request and reused by every decision in it (#227, #1168).
+
+The tenant context validates the membership when it opens and keeps the row for the rest of the
+request; the decisions read it from there. Nothing crosses requests: the revocation test below sees
+a change in the next context, and ``test_request_access_memo.py`` covers a change in the same one.
+"""
 
 import pytest
 from django.core.exceptions import PermissionDenied
@@ -36,6 +41,20 @@ def membership_reads(captured):
     return [query["sql"] for query in captured if 'FROM "sk_tenancy_membership"' in query["sql"].split("WHERE")[0]]
 
 
+def test_the_context_reads_the_membership_once_for_every_decision(access):
+    from examples.notes.models import Note
+    from skeleton.access.policies import authorized_queryset, require_record_action
+    from skeleton.tenancy.context import request_context, tenant_context
+
+    with CaptureQueriesContext(connection) as captured:
+        with request_context(actor=access.bob, request_id=None, source="test:security"):
+            with tenant_context(organization_id=access.a.pk, actor=access.bob, source="test:security"):
+                authorized_queryset(Note, user=access.bob)
+                require_record_action(access.shared, user=access.bob, action="read")
+                authorized_queryset(Note, user=access.bob, action="update")
+    assert len(membership_reads(captured)) == 1
+
+
 @pytest.mark.parametrize("actor", ["bob", "admin"])
 def test_authorized_queryset_budget(access, actor):
     from examples.notes.models import Note
@@ -45,7 +64,7 @@ def test_authorized_queryset_budget(access, actor):
     baseline = app_state_queries(user, access.a)
     captured = decision(user, access.a, lambda: authorized_queryset(Note, user=user))
     assert len(captured) - baseline <= DECISION_BUDGET, [query["sql"] for query in captured]
-    assert len(membership_reads(captured)) == 1
+    assert membership_reads(captured) == []  # Read when the context opened.
 
 
 def test_require_record_action_budget(access):
@@ -56,7 +75,7 @@ def test_require_record_action_budget(access):
         access.bob, access.a, lambda: require_record_action(access.shared, user=access.bob, action="read")
     )
     assert len(captured) - baseline <= DECISION_BUDGET + 1
-    assert len(membership_reads(captured)) == 1
+    assert membership_reads(captured) == []  # Read when the context opened.
 
 
 def test_audit_queryset_budget_does_not_grow_per_table_without_permission(access):

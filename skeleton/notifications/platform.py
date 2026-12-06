@@ -324,6 +324,13 @@ def inbox_queryset(user: Any, *, view: str = "unread") -> Any:
     return rows.order_by("-updated_at", "sysid")
 
 
+def unread_queryset(user: Any) -> Any:
+    """The rows ``unread_count`` counts, to count with others (#1168); ``None`` without a platform inbox."""
+    if user is None or not getattr(user, "is_authenticated", False) or not is_platform_member(user):
+        return None
+    return inbox_queryset(user, view="unread")
+
+
 def unread_count(user: Any) -> int:
     if user is None or not getattr(user, "is_authenticated", False) or not is_platform_member(user):
         return 0

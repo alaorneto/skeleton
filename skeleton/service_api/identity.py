@@ -92,6 +92,7 @@ def _me(user: Any) -> UserProfileInfo:
 
     user = User.objects.get(pk=user.pk)
     profile = _profile(user)
+    user.profile = profile  # preferences_for reads it from here, not from the database again (#1168).
     effective = preferences_for(user)
     return UserProfileInfo(
         sysid=user.pk,

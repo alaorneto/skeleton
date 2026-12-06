@@ -24,6 +24,7 @@ def live_unique(fields, name):
 
 
 class Role(OrganizationRecord):
+    invalidates_access_memo = True  # Decides access: a write stops the request's access memo (#1168).
     code = models.SlugField(max_length=64)
     name = models.CharField(max_length=150)
     description = models.TextField(blank=True)
@@ -78,6 +79,7 @@ def validate_service_account_role(membership, role):
 
 
 class MemberRole(OrganizationRecord):
+    invalidates_access_memo = True  # Decides access: a write stops the request's access memo (#1168).
     membership = models.ForeignKey("sk_tenancy.Membership", on_delete=models.PROTECT, related_name="member_roles")
     role = models.ForeignKey(Role, on_delete=models.PROTECT, related_name="member_roles")
     immutable_fields = ("membership_id", "role_id")
@@ -95,6 +97,7 @@ class MemberRole(OrganizationRecord):
 
 
 class AccessGroup(OrganizationRecord):
+    invalidates_access_memo = True  # Decides access: a write stops the request's access memo (#1168).
     code = models.SlugField(max_length=64)
     name = models.CharField(max_length=150)
     description = models.TextField(blank=True)
@@ -116,6 +119,7 @@ class AccessGroup(OrganizationRecord):
 
 
 class GroupMember(OrganizationRecord):
+    invalidates_access_memo = True  # Decides access: a write stops the request's access memo (#1168).
     group = models.ForeignKey(AccessGroup, on_delete=models.PROTECT, related_name="group_members")
     membership = models.ForeignKey("sk_tenancy.Membership", on_delete=models.PROTECT, related_name="group_members")
     immutable_fields = ("group_id", "membership_id")
@@ -134,6 +138,7 @@ class GroupMember(OrganizationRecord):
 
 
 class GroupRole(OrganizationRecord):
+    invalidates_access_memo = True  # Decides access: a write stops the request's access memo (#1168).
     group = models.ForeignKey(AccessGroup, on_delete=models.PROTECT, related_name="group_roles")
     role = models.ForeignKey(Role, on_delete=models.PROTECT, related_name="group_roles")
     immutable_fields = ("group_id", "role_id")
@@ -151,6 +156,7 @@ class GroupRole(OrganizationRecord):
 
 
 class TablePermission(OrganizationRecord):
+    invalidates_access_memo = True  # Decides access: a write stops the request's access memo (#1168).
     role = models.ForeignKey(Role, on_delete=models.PROTECT, related_name="table_permissions")
     table = models.ForeignKey("sk_system.TableDefinition", on_delete=models.PROTECT, related_name="table_permissions")
     action = models.CharField(max_length=16, choices=Action.choices)

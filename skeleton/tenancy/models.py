@@ -9,6 +9,7 @@ from skeleton.common.models import OrganizationRecord, SystemRecord
 
 
 class Organization(SystemRecord):
+    invalidates_access_memo = True  # Decides access: a write stops the request's access memo (#1168).
     name = models.CharField(max_length=200)
     slug = models.SlugField(max_length=100, unique=True)
     is_active = models.BooleanField(default=True)
@@ -40,6 +41,7 @@ class Organization(SystemRecord):
 
 
 class Membership(OrganizationRecord):
+    invalidates_access_memo = True  # Decides access: a write stops the request's access memo (#1168).
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="organization_memberships"
     )
