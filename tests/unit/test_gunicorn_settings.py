@@ -43,16 +43,35 @@ def test_the_module_is_gunicorn_configuration(monkeypatch, subtests):
         importlib.reload(gunicorn)
 
 
-def test_every_web_command_reads_this_configuration(subtests):
-    """No image or compose file pins the workers on the command line again (#1169)."""
-    for path in ("Dockerfile", "deploy/agent/Dockerfile", "compose.yaml", "compose.sandbox.yaml"):
+def web_commands(path):
+    text = (ROOT / path).read_text(encoding="utf-8")
+    commands = [line for line in text.splitlines() if "config.wsgi:application" in line]
+    assert commands, path
+    return commands
+
+
+def test_every_image_reads_this_configuration(subtests):
+    """An image runs its own code, so it reads this module and pins no worker count (#1169)."""
+    for path in ("Dockerfile", "deploy/agent/Dockerfile"):
         with subtests.test(path):
-            text = (ROOT / path).read_text(encoding="utf-8")
-            commands = [line for line in text.splitlines() if "config.wsgi:application" in line]
-            assert commands, path
-            for line in commands:
-                assert "python:skeleton.conf.gunicorn" in line
+            for line in web_commands(path):
+                assert '"-c", "python:skeleton.conf.gunicorn"' in line
                 assert not re.search(r'"--(workers|threads|worker-class)"', line), line
+
+
+def test_the_launcher_passes_the_same_values_to_any_release(subtests):
+    """The Compose launcher runs the active release, which may predate this module (#1169).
+
+    Its command passes the workers and threads as flags that every Gunicorn understands, with
+    the defaults of this module; above one thread Gunicorn switches the worker to ``gthread``.
+    """
+    workers = f'"--workers", "${{SKELETON_WEB_WORKERS:-{DEFAULT_WORKERS}}}"'
+    threads = f'"--threads", "${{SKELETON_WEB_THREADS:-{DEFAULT_THREADS}}}"'
+    for path in ("compose.yaml", "compose.sandbox.yaml"):
+        with subtests.test(path):
+            for line in web_commands(path):
+                assert "skeleton.conf.gunicorn" not in line
+                assert workers in line and threads in line, line
 
 
 class _Cursor:

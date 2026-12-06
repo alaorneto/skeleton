@@ -253,7 +253,7 @@ SECURE_CSP = {
 
 ### Workers e threads do web (#1169)
 
-Todo comando do Gunicorn (imagens, Compose e sandbox) começa por `gunicorn -c python:skeleton.conf.gunicorn`. Esse arquivo lê do ambiente:
+As imagens partem o Gunicorn com `gunicorn -c python:skeleton.conf.gunicorn`, que lê as variáveis abaixo. O launcher do Compose (e do sandbox) roda a release ativa, que pode ser anterior a esse arquivo, por exemplo durante uma atualização. Por isso, ele passa os mesmos valores como opções que todo Gunicorn entende: `--workers ${SKELETON_WEB_WORKERS:-3} --threads ${SKELETON_WEB_THREADS:-4}`.
 
 | Variável | Padrão | Efeito |
 |---|---|---|
@@ -262,7 +262,7 @@ Todo comando do Gunicorn (imagens, Compose e sandbox) começa por `gunicorn -c p
 
 Com threads, uma requisição que espera (banco, cache, uma página lenta) não prende o processo inteiro, e arquivos estáticos e páginas rápidas não ficam na fila atrás dela. O núcleo é seguro para threads: o estado da requisição, do tenant e do tempo de cada etapa vive em `ContextVar`, o Django abre uma conexão por thread, e os caches por processo só trocam um valor inteiro.
 
-As duas variáveis vêm só do ambiente, nunca do catálogo da instância, porque o Gunicorn parte antes de ler a configuração da instância. No Compose, defina-as no `.env` do projeto, e o serviço `web` as repassa ao container. Com um valor inválido, o Gunicorn não parte, e a mensagem nomeia a variável. Uma opção na linha de comando continua valendo sobre o arquivo.
+As duas variáveis vêm só do ambiente, nunca do catálogo da instância, porque o Gunicorn parte antes de ler a configuração da instância. No Compose, defina-as no `.env` do projeto, e o serviço `web` as repassa ao comando e ao container. Com um valor inválido, o Gunicorn não parte. Nas imagens, a mensagem nomeia a variável; no Compose, o `skeleton.W061` também a aponta. Uma opção na linha de comando continua valendo sobre o arquivo.
 
 **Conexões.** Cada thread é uma conexão com o banco. Por nó, o web usa `workers × threads`, e worker e agendador usam uma cada; o agente usa mais uma. Sem pooler, `nós × (workers × threads + 2) + 1` precisa caber em `max_connections` menos as reservadas ao superusuário. O check `skeleton.W061` (`check --database default`) avisa quando a conta de um nó já não cabe, e também quando uma das variáveis é inválida. Acima disso, reduza threads ou workers, aumente `max_connections` ou ponha o PgBouncer na frente da role runtime ([failover e pooler](#provisionamento-postgresql)).
 

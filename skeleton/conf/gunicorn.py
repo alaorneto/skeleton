@@ -1,8 +1,10 @@
 """Gunicorn settings of the web service (#1169), read from the environment before Django starts.
 
-Every image and launcher command runs ``gunicorn -c python:skeleton.conf.gunicorn ...``. The
-workers and threads come from the environment, the same in every mode (single node, cluster,
-sandbox), because Gunicorn starts before the instance configuration is read:
+Every image runs ``gunicorn -c python:skeleton.conf.gunicorn ...``. The Compose launcher runs the
+active release, which may be older than this module, so its command passes the same two values as
+``--workers`` and ``--threads`` flags instead. The workers and threads come from the environment,
+the same in every mode (single node, cluster, sandbox), because Gunicorn starts before the instance
+configuration is read:
 
 - ``SKELETON_WEB_WORKERS`` (default ``3``): processes;
 - ``SKELETON_WEB_THREADS`` (default ``4``): threads per process. Above ``1`` the worker is
