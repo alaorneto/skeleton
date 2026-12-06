@@ -176,15 +176,19 @@ def service_trust(service: "DeploymentService") -> dict[str, Any]:
     return trust_store(service.store.root, service.config)
 
 
+# What a publisher registered on the page may sign (#1042): apps, and suites of apps (#1148).
+APP_KINDS = ("app", "suite")
+
+
 def require_kind(config: "Config | Mapping[str, Any]", manifest: Mapping[str, Any]) -> None:
-    """Only a publisher of the agent file signs what is not an app (core, release): the owner runs it."""
-    if manifest.get("kind") != "app" and manifest.get("publisher") not in _config_publishers(config):
+    """Only a publisher of the agent file signs what is not an app or a suite of apps (core, release)."""
+    if manifest.get("kind") not in APP_KINDS and manifest.get("publisher") not in _config_publishers(config):
         raise AgentError("publisher_not_allowed_for_kind", 409)
 
 
 def entry_allowed(config: "Config | Mapping[str, Any]", entry: Mapping[str, Any]) -> bool:
-    """A catalogue entry this node may offer: an app, or anything of a publisher of the agent file."""
-    return entry.get("kind") == "app" or entry.get("publisher") in _config_publishers(config)
+    """A catalogue entry this node may offer: an app or a suite, or anything of a publisher of the agent file."""
+    return entry.get("kind") in APP_KINDS or entry.get("publisher") in _config_publishers(config)
 
 
 # ---------------------------------------------------------------------------- the page

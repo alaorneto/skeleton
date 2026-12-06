@@ -11,7 +11,7 @@ from cryptography.hazmat.primitives.serialization import load_pem_private_key
 from skeleton.system import packages
 from skeleton.system.packages import PackageError, build_catalog, canonical_json, validate_catalog
 from skeleton.system.packaging.catalog import _catalog
-from tests.unit.release_helpers import PUBLISHER, app_package, private_key, public_pem
+from tests.unit.release_helpers import PUBLISHER, private_key, public_pem
 
 
 def future(days=30):
@@ -162,7 +162,7 @@ def signed(path, catalog, private):
     return Path(path)
 
 
-def run_index(keys, tmp_path, *artifacts, output, generation, previous=None, suites=(), suite_version=None):
+def run_index(keys, tmp_path, *artifacts, output, generation, previous=None):
     arguments = [
         "index",
         *map(str, artifacts),
@@ -181,112 +181,18 @@ def run_index(keys, tmp_path, *artifacts, output, generation, previous=None, sui
     ]
     if previous:
         arguments += ["--previous", str(previous)]
-    for path in suites:
-        arguments += ["--suite", str(path)]
-    if suite_version:
-        arguments += ["--suite-version", suite_version]
     packages.main(arguments)
     return validate_catalog(output, keys["trust"])
 
 
-def suite_file(tmp_path, members=("acme_a", "acme_b"), name="suite.json", **changes):
-    """A suite manifest (#1147) whose members are all required."""
-    value = {
-        "manifest_version": 1,
-        "kind": "suite",
-        "suite_id": "acme-core",
-        "name": "Acme Core",
-        "description": "Apps base.",
-        "version": "1.4.0",
-        "publisher": PUBLISHER,
-        "compatibility": {"skeleton": ">=0.20.0,<1.0.0", "python": ">=3.12"},
-        "members": {"required": list(members), "optional": []},
-        "dependencies": {},
-        "documentation_root": "docs",
-    }
-    path = tmp_path / name
-    path.write_text(json.dumps({**value, **changes}))
-    return path
+def test_a_v3_index_is_still_republished_as_v3(keys, tmp_path):
+    """v3 suites (#1088) stay readable and are kept by the next index; new suites are v4 (#1148)."""
+    previous = signed(tmp_path / "previous.json", body(APPS, [suite()]), keys["private"])
+    kept = run_index(keys, tmp_path, output=tmp_path / "kept.json", generation=2, previous=previous)
+    assert kept["catalog_version"] == 3 and kept["suites"] == [suite()]
 
 
-def test_index_declares_a_suite_from_the_previous_entries_with_suite_version(keys, tmp_path):
+def test_the_index_no_longer_reads_suite_json(keys, tmp_path):
     previous = signed(tmp_path / "previous.json", body(APPS, None, version=2), keys["private"])
-    result = run_index(
-        keys,
-        tmp_path,
-        output=tmp_path / "index.json",
-        generation=2,
-        previous=previous,
-        suites=[suite_file(tmp_path)],
-        suite_version="1.4.0",
-    )
-    assert result["catalog_version"] == 3
-    assert result["suites"] == [
-        {
-            "suite_id": "acme-core",
-            "version": "1.4.0",
-            "channel": "stable",
-            "name": "Acme Core",
-            "description": "Apps base.",
-            "notes": "",
-            "members": {"acme_a": "1.4.0", "acme_b": "1.4.0"},
-        }
-    ]
-    # The next index keeps the suite and replaces the one of the same identity.
-    again = run_index(
-        keys,
-        tmp_path,
-        output=tmp_path / "again.json",
-        generation=3,
-        previous=tmp_path / "index.json",
-        suites=[suite_file(tmp_path, name="s2.json", description="Nova.")],
-        suite_version="1.4.0",
-    )
-    assert [s["description"] for s in again["suites"]] == ["Nova."]
-    kept = run_index(keys, tmp_path, output=tmp_path / "kept.json", generation=4, previous=tmp_path / "again.json")
-    assert kept["catalog_version"] == 3 and kept["suites"] == again["suites"]
-
-
-def test_index_refuses_bad_suite_files_and_missing_members(keys, tmp_path, subtests):
-    previous = signed(tmp_path / "previous.json", body(APPS, None, version=2), keys["private"])
-    cases = {
-        "member without artifact nor entry": (suite_file(tmp_path, ("acme_a", "acme_x"), name="x.json"), "1.4.0"),
-        "member at another version": (suite_file(tmp_path, ("acme_a", "acme_c"), name="c.json"), "1.4.0"),
-        "suite version without members": (suite_file(tmp_path, name="n.json", version="9.9.9"), None),
-        "first format": (
-            tmp_path / "legacy.json",
-            "1.4.0",
-        ),
-        "empty members": (suite_file(tmp_path, (), name="e.json"), "1.4.0"),
-        "repeated members": (suite_file(tmp_path, ("acme_a", "acme_a"), name="r.json"), "1.4.0"),
-        "unknown field": (suite_file(tmp_path, name="u.json", extra=True), "1.4.0"),
-    }
-    (tmp_path / "legacy.json").write_text(
-        json.dumps({"suite_id": "acme-core", "name": "Acme", "description": "", "members": ["acme_a"]})
-    )
-    for number, (name, (path, version)) in enumerate(cases.items()):
-        with subtests.test(name), pytest.raises(SystemExit):
-            run_index(
-                keys,
-                tmp_path,
-                output=tmp_path / f"out-{number}.json",
-                generation=2,
-                previous=previous,
-                suites=[path],
-                suite_version=version,
-            )
-
-
-@pytest.mark.posix
-def test_index_suite_takes_the_version_its_members_share_in_the_artifacts(keys, tmp_path):
-    first = app_package(tmp_path / "a", keys["private"], app_id="org.test.first", version="1.4.0")
-    result = run_index(
-        keys,
-        tmp_path,
-        first,
-        output=tmp_path / "index.json",
-        generation=1,
-        suites=[suite_file(tmp_path, ("org.test.first",))],
-    )
-    assert result["suites"][0]["version"] == "1.4.0"
-    assert result["suites"][0]["members"] == {"org.test.first": "1.4.0"}
+    with pytest.raises(SystemExit):
+        packages.main(["index", "--suite", str(tmp_path / "suite.json"), "--previous", str(previous)])

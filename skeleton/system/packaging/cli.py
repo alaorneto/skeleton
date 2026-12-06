@@ -9,7 +9,7 @@ from . import archive as artifacts
 from . import limits
 from .archive import extract_package, inspect_package
 from .build import build_package, sign_package
-from .catalog import build_catalog, catalog_entry, release_catalog_entry, validate_catalog
+from .catalog import build_catalog, catalog_entry, release_catalog_entry, suite_catalog_entry, validate_catalog
 from .doctor import doctor
 from .errors import _fail
 from .gitref import exported_git_tree
@@ -17,7 +17,8 @@ from .manifest import load_manifest
 from .primitives import _json, _object, canonical_json
 from .release import build_release, inspect_release, package_kind, validate_release
 from .signing import initialize_keys, load_trust_store
-from .suite import all_members, migrate_suite, read_suite_file, set_suite_version, suite_doctor
+from .suite import migrate_suite, set_suite_version, suite_doctor
+from .suite_package import build_suite, inspect_suite_package, validate_suite_package
 from .template import default_service_class, manifest_template
 
 
@@ -69,7 +70,11 @@ def configure_parser(parser):
     extract.add_argument("--trust-store", required=True)
     extract.add_argument("--destination")
     extract.add_argument("--wheels-destination")
-    index = commands.add_parser("index", help="Build a signed expiring release index from trusted artifacts.")
+    index = commands.add_parser(
+        "index",
+        help="Build a signed expiring release index from trusted artifacts (.skapp, release packages and "
+        ".sksuite, #1148: an index with a suite is v4).",
+    )
     index.add_argument("artifacts", nargs="*")
     for name in ("output", "private-key", "trust-store", "publisher", "expires-at"):
         index.add_argument("--" + name, required=True)
@@ -78,16 +83,6 @@ def configure_parser(parser):
     index.add_argument("--artifact-base", default="")
     index.add_argument(
         "--previous", help="Previous signed index whose entries are kept (may be expired); its generation must grow."
-    )
-    index.add_argument(
-        "--suite",
-        action="append",
-        default=[],
-        help="suite.json declaring a suite of this index's apps (#1088); repeatable. The index becomes v3.",
-    )
-    index.add_argument(
-        "--suite-version",
-        help="Version of every --suite; by default the version of its suite manifest.",
     )
     validate_index = commands.add_parser("validate-index")
     validate_index.add_argument("path")
@@ -127,6 +122,27 @@ def configure_parser(parser):
     )
     suite_version.add_argument("suite_root")
     suite_version.add_argument("version")
+    build_suite_parser = commands.add_parser(
+        "build-suite",
+        help="Build a .skapp of every member and the signed .sksuite of a suite (#1148) from a commit; "
+        "writes all or nothing.",
+    )
+    build_suite_parser.add_argument("suite_root")
+    build_suite_parser.add_argument("--git-ref", required=True, help="Commit or tag to build (git archive).")
+    build_suite_parser.add_argument("--output-dir", required=True, help="Directory outside the suite root.")
+    build_suite_parser.add_argument("--private-key", required=True)
+    build_suite_parser.add_argument(
+        "--wheel",
+        action="append",
+        default=[],
+        help="app_id=path of a wheel a member declares in python_dependencies; repeatable.",
+    )
+    build_suite_parser.add_argument(
+        "--bundled-app",
+        action="append",
+        default=[],
+        help="First-party app installed in the target (name of SKELETON_BUNDLED_APPS); repeatable.",
+    )
     suite_migrate = commands.add_parser(
         "suite-migrate",
         help="Rewrite the first suite.json format (#1132) as the suite manifest (#1147) and add suite to each "
@@ -246,8 +262,11 @@ def _run_validate_manifest(options):
 
 
 def _run_inspect(options):
-    if package_kind(options["path"]) == "release":
+    kind = package_kind(options["path"])
+    if kind == "release":
         return inspect_release(options["path"], _optional_trust(options))
+    if kind == limits.SUITE_KIND:
+        return inspect_suite_package(options["path"], _optional_trust(options))
     return inspect_package(options["path"], _optional_trust(options))
 
 
@@ -287,35 +306,6 @@ def _previous_entries(path, store, *, publisher, generation):
     return body["entries"], body["suites"]
 
 
-def _suite_entries(options, entries):
-    """The suites of --suite, pinned to the suite version; validated with the catalogue.
-
-    The version is the one of the suite manifest (#1147), or --suite-version. Every member at
-    that version must be an artifact of this call or an entry of the previous index.
-    """
-    suites = []
-    available = {(entry["component_id"], entry["version"]) for entry in entries if entry["kind"] == "app"}
-    for path in options.get("suite") or ():
-        declared = read_suite_file(path, files=False)
-        members = all_members(declared)
-        version = options.get("suite_version") or declared["version"]
-        for member in members:
-            if (member, version) not in available:
-                _fail(f"Suite member {member} {version} is neither an artifact nor in the previous index.")
-        suites.append(
-            {
-                "suite_id": declared["suite_id"],
-                "version": version,
-                "channel": options["channel"],
-                "name": declared["name"],
-                "description": declared["description"],
-                "notes": "",
-                "members": {member: version for member in members},
-            }
-        )
-    return suites
-
-
 def _run_index(options):
     store = _trust(options)
     previous = options.get("previous")
@@ -329,7 +319,16 @@ def _run_index(options):
     for artifact in options["artifacts"]:
         base = options["artifact_base"]
         reference = urljoin(base.rstrip("/") + "/", Path(artifact).name) if base else Path(artifact).name
-        if package_kind(artifact) == "release":
+        kind = package_kind(artifact)
+        if kind == limits.SUITE_KIND:
+            suite = suite_catalog_entry(
+                validate_suite_package(artifact, store), artifact=reference, channel=options["channel"]
+            )
+            identity = (suite["suite_id"], suite["version"], suite["channel"])
+            suites = [old for old in suites if (old["suite_id"], old["version"], old["channel"]) != identity]
+            suites.append(suite)  # A new suite package replaces the suite of the same identity.
+            continue
+        if kind == "release":
             entry = release_catalog_entry(
                 validate_release(artifact, store), artifact=reference, channel=options["channel"]
             )
@@ -345,10 +344,6 @@ def _run_index(options):
             entries[positions[0]] = entry  # The new artifact replaces the entry of the same identity.
         else:
             entries.append(entry)
-    for suite in _suite_entries(options, entries):
-        identity = (suite["suite_id"], suite["version"], suite["channel"])
-        suites = [old for old in suites if (old["suite_id"], old["version"], old["channel"]) != identity]
-        suites.append(suite)  # A new declaration replaces the suite of the same identity.
     path = build_catalog(
         entries,
         options["output"],
@@ -409,6 +404,23 @@ def _run_suite_version(options):
     return set_suite_version(options["suite_root"], options["version"])
 
 
+def _run_build_suite(options):
+    wheels = {}
+    for value in options.get("wheel") or ():
+        app_id, separator, path = value.partition("=")
+        if not separator or not app_id or not path:
+            _fail("--wheel takes app_id=path.")
+        wheels.setdefault(app_id, []).append(path)
+    return build_suite(
+        options["suite_root"],
+        git_ref=options["git_ref"],
+        output_dir=options["output_dir"],
+        private_key_path=options["private_key"],
+        wheels=wheels,
+        bundled_apps=options.get("bundled_app") or (),
+    )
+
+
 def _run_suite_migrate(options):
     return migrate_suite(
         options["suite_root"],
@@ -448,6 +460,7 @@ OPERATIONS = {
     "suite-doctor": _run_suite_doctor,
     "suite-version": _run_suite_version,
     "suite-migrate": _run_suite_migrate,
+    "build-suite": _run_build_suite,
     "versions": _run_versions,
 }
 

@@ -201,18 +201,35 @@ def fetch_set(service: "DeploymentService", plan_id: str) -> bool:
         return True
     request_record = {key: record.get(key) for key in ("request", "generation", "created_at")}
     artifacts: list[str] = []
+
+    def accepted(component_id: str, version: str) -> JSON:
+        accept = next(
+            (
+                value["digest"]
+                for value in request.get("accept_digests") or ()
+                if (value["component_id"], value["version"]) == (component_id, version)
+            ),
+            None,
+        )
+        return {"accept_digest": accept, "actor_id": request.get("actor_id")} if accept else {}
+
+    from .catalogue import check_suite_member
+
+    suite: JSON | None = None
     try:
-        for index, item in enumerate(fetch):
-            accept = next(
-                (
-                    value["digest"]
-                    for value in request.get("accept_digests") or ()
-                    if (value["component_id"], value["version"]) == (item["component_id"], item["version"])
-                ),
-                None,
+        if request.get("suite"):  # The signed suite pins its members: verified before any member (#1148).
+            wanted = request["suite"]
+            suite = service.fetch_suite(
+                wanted["suite_id"],
+                wanted["version"],
+                wanted["source_id"],
+                **accepted(wanted["suite_id"], wanted["version"]),
             )
-            options = {"accept_digest": accept, "actor_id": request.get("actor_id")} if accept else {}
+        for index, item in enumerate(fetch):
+            options = accepted(item["component_id"], item["version"])
             result = service.fetch_release(item["component_id"], item["version"], item["source_id"], **options)
+            if suite is not None and item["component_id"] in suite["members"]:
+                check_suite_member(suite, result)
             artifacts.append(planned_digest(result))
             current = service.store.get("plans", plan_id)
             if current.get("state") != "preparing":
@@ -222,7 +239,10 @@ def fetch_set(service: "DeploymentService", plan_id: str) -> bool:
         preparation_failed(service, plan_id, request_record, error)
         return False
     current = service.store.get("plans", plan_id)
-    service.store.put("plans", plan_id, {**current, "request": {**current["request"], "artifacts": artifacts}})
+    done = {**current["request"], "artifacts": artifacts}
+    if suite is not None:
+        done["suite"] = {**done["suite"], "digest": suite["digest"]}
+    service.store.put("plans", plan_id, {**current, "request": done})
     return True
 
 
@@ -538,6 +558,7 @@ def request_set_preview(service: "DeploymentService", body: object) -> str:
                     "app_ids": [],
                     "fetch": selection["fetch"],
                     "set": {**request, "changes": selection["changes"]},
+                    **({"suite": selection["suite"]} if selection.get("suite") else {}),
                     **({"accept_digests": accepted, "actor_id": actor} if accepted else {}),
                 },
                 "generation": state["inventory"]["generation"],

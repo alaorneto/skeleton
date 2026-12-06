@@ -224,11 +224,32 @@ def cached_entries(service: "DeploymentService", source: JSON) -> list[JSON] | N
     return [entry for entry in entries if entry_allowed(service.config, entry)]
 
 
+def suite_view(suite: JSON) -> JSON:
+    """One index suite in the shape the solver reads, whatever the index version (#1148).
+
+    ``members`` maps each **required** member to the suite version; ``optional`` the optional
+    ones. A v4 suite (``signed``) keeps its artifact, digest and the pinned member digests
+    (``pinned``); a v3 suite has every member required and nothing pinned.
+    """
+    members = suite.get("members") or {}
+    if suite.get("kind") != "suite":  # v3 (#1088): {app_id: version}, all required.
+        return {**suite, "members": dict(members), "optional": {}, "pinned": {}, "signed": False}
+    return {
+        **suite,
+        "members": {app_id: item["version"] for app_id, item in members.items() if not item["optional"]},
+        "optional": {app_id: item["version"] for app_id, item in members.items() if item["optional"]},
+        "pinned": {app_id: item["digest"] for app_id, item in members.items()},
+        "signed": True,
+    }
+
+
 def cached_suites(service: "DeploymentService", source: JSON) -> list[JSON]:
-    """Suites of a source's cached index (#1088), verified again; [] for v1 and v2 indexes."""
+    """Suites of a source's cached index (#1088, #1148), verified again; [] for v1 and v2 indexes."""
     body = _cached_body(service, source)
     suites = body.get("suites", []) if body is not None else []
-    return suites if isinstance(suites, list) else []
+    if not isinstance(suites, list):
+        return []
+    return [suite_view(suite) for suite in suites if entry_allowed(service.config, {**suite, "kind": "suite"})]
 
 
 def _compatible(release: JSON, core: str, python_version: str, django_version: str) -> bool:
@@ -458,13 +479,15 @@ def _first_core_step(path: JSON, version: str, source_id: str) -> JSON | None:
 def set_selection(service: "DeploymentService", request: JSON) -> JSON:
     """The plan a ``/plan-set`` request means, computed from the verified caches only (#1091).
 
-    ``{action, fetch: [{component_id, version, source_id}], changes, core}``; ``core`` is the core
-    version of a ``core_step``, else ``None``. The web never sends the set: a request that no
+    ``{action, fetch: [{component_id, version, source_id}], changes, core, suite}``; ``core`` is the
+    core version of a ``core_step``, else ``None``; ``suite`` names the signed suite whose package
+    pins the members (#1148), else ``None``. The web never sends the set: a request that no
     longer matches the cache (another first step, a release gone) is refused.
     """
     evaluation = Evaluation(service, service.state()["inventory"])
     kind = request["kind"]
     core: str | None = None
+    suite: JSON | None = None
     if kind == "core_step":
         path = evaluation.core_path()
         step = _first_core_step(path, request["version"], request["source_id"])
@@ -501,6 +524,8 @@ def set_selection(service: "DeploymentService", request: JSON) -> JSON:
             ]
             if len(suites) != 1:
                 raise AgentError("invalid_catalogue_selection")
+            if suites[0]["signed"]:  # A v4 suite: its .sksuite is fetched and verified first (#1148).
+                suite = {key: request[key] for key in ("suite_id", "version", "source_id")}
             resolution, _ = evaluation.apps.solve(
                 evaluation.core,
                 evaluation.apps.installed,
@@ -519,7 +544,7 @@ def set_selection(service: "DeploymentService", request: JSON) -> JSON:
         {"component_id": change["component_id"], "version": change["version"], "source_id": change["source_id"]}
         for change in changes
     ]
-    return {"action": action, "fetch": fetch, "changes": changes, "core": core}
+    return {"action": action, "fetch": fetch, "changes": changes, "core": core, "suite": suite}
 
 
 MAX_SET_PROBLEMS = 64
@@ -687,7 +712,7 @@ def update_status(service: "DeploymentService") -> JSON:
 
 def _identity_conflict(manifest: JSON, component_id: str, version: str, entry: JSON) -> bool:
     return (
-        manifest.get("app_id", manifest.get("component_id")) != component_id
+        manifest.get("app_id", manifest.get("component_id", manifest.get("suite_id"))) != component_id
         or manifest.get("version") != version
         or manifest.get("publisher") != entry["publisher"]
     )
@@ -701,7 +726,7 @@ def _verified_manifest(service: "DeploymentService", content: bytes) -> JSON:
     """
     from uuid import uuid4
 
-    from skeleton.system.packages import package_kind, validate_package, validate_release
+    from skeleton.system.packages import package_kind, validate_package, validate_release, validate_suite_package
 
     from .publishers import require_kind
     from .storage import atomic_bytes
@@ -714,8 +739,11 @@ def _verified_manifest(service: "DeploymentService", content: bytes) -> JSON:
     try:
         trust = service_trust(service)
         try:
-            if package_kind(temporary) == "release":
+            kind = package_kind(temporary)
+            if kind == "release":
                 manifest = validate_release(temporary, trust).manifest
+            elif kind == "suite":
+                manifest = validate_suite_package(temporary, trust).manifest
             else:
                 manifest = validate_package(temporary, trust).manifest
         except PackageError:
@@ -760,56 +788,15 @@ def _digest_conflict(
     )
 
 
-def fetch_release(
-    service: "DeploymentService",
-    component_id: str,
-    version: str,
-    source_id: str,
-    *,
-    accept_digest: str | None = None,
-    actor_id: object = None,
-) -> JSON:
-    """Download, verify and keep one release of a catalogue (#317).
+def _artifact_content(service: "DeploymentService", source: JSON, entry: JSON) -> tuple[bytes, JSON | None]:
+    """The bytes of one catalogue artifact (app, release or suite package) and where they came from.
 
-    ``accept_digest`` (#1139) is the digest the administrator accepted for a package whose bytes
-    differ from the index: honoured only for a fully verified package and only when it equals the
-    digest of the bytes downloaded now. The agent's own update never passes it.
+    An artifact already uploaded under the index digest is read from the store (#500). ``origin``
+    is None for a local path source: the bytes go to the bus as a blob (#935).
     """
-    if accept_digest is not None and (not isinstance(accept_digest, str) or not DIGEST.fullmatch(accept_digest)):
-        raise AgentError("invalid_catalogue_selection")
-    sources = [source for source in service.catalogue_sources() if source["id"] == source_id]
-    if len(sources) != 1 or not isinstance(component_id, str) or not isinstance(version, str):
-        raise AgentError("invalid_catalogue_selection")
-    source = sources[0]
-    trust = service_trust(service)
-    if source.get("publisher") and source["publisher"] not in trust:
-        raise AgentError("publisher_not_approved", 409)
-    cache = source_cache(service, source)
-    if not cache.exists():
-        service.check_updates()
-    saved = load_json(cache)
-    try:
-        body = validate_catalog(
-            saved["envelope"],
-            trust,
-            minimum_generation=saved["generation"],
-            channels=source.get("channels", ["stable"]),
-        )
-    except PackageError:
-        raise AgentError("catalogue_verification_failed", 409) from None
-    entries = [
-        entry for entry in body["entries"] if entry["component_id"] == component_id and entry["version"] == version
-    ]
-    if len(entries) != 1:
-        raise AgentError("catalogue_release_not_unique", 409)
-    entry = entries[0]
-    if source.get("publisher") and entry["publisher"] != source["publisher"]:
-        raise AgentError("catalogue_publisher_mismatch", 409)
-    if not entry_allowed(service.config, entry):
-        raise AgentError("publisher_not_allowed_for_kind", 409)
     stored = service.store.path("uploads", entry["digest"])
     maximum = service.config.get("max_upload_bytes", 128 * 1024 * 1024)
-    origin: JSON | None = None  # None: a local path source; the bytes go to the bus as a blob (#935).
+    origin: JSON | None = None
     if stored.is_file() and not stored.is_symlink() and stored.stat().st_size <= maximum:
         # Already uploaded (#500): no download, and the same verification as any upload below.
         content = stored.read_bytes()
@@ -846,6 +833,65 @@ def fetch_release(
         ):
             raise AgentError("catalogue_artifact_path_rejected")
         content = target.read_bytes()
+    return content, origin
+
+
+def _verified_source(service: "DeploymentService", source_id: str) -> tuple[JSON, JSON]:
+    """``(source, body)``: one catalogue source and its cached index, verified again before a fetch."""
+    sources = [source for source in service.catalogue_sources() if source["id"] == source_id]
+    if len(sources) != 1:
+        raise AgentError("invalid_catalogue_selection")
+    source = sources[0]
+    trust = service_trust(service)
+    if source.get("publisher") and source["publisher"] not in trust:
+        raise AgentError("publisher_not_approved", 409)
+    cache = source_cache(service, source)
+    if not cache.exists():
+        service.check_updates()
+    saved = load_json(cache)
+    try:
+        body = validate_catalog(
+            saved["envelope"],
+            trust,
+            minimum_generation=saved["generation"],
+            channels=source.get("channels", ["stable"]),
+        )
+    except PackageError:
+        raise AgentError("catalogue_verification_failed", 409) from None
+    return source, body
+
+
+def fetch_release(
+    service: "DeploymentService",
+    component_id: str,
+    version: str,
+    source_id: str,
+    *,
+    accept_digest: str | None = None,
+    actor_id: object = None,
+) -> JSON:
+    """Download, verify and keep one release of a catalogue (#317).
+
+    ``accept_digest`` (#1139) is the digest the administrator accepted for a package whose bytes
+    differ from the index: honoured only for a fully verified package and only when it equals the
+    digest of the bytes downloaded now. The agent's own update never passes it.
+    """
+    if accept_digest is not None and (not isinstance(accept_digest, str) or not DIGEST.fullmatch(accept_digest)):
+        raise AgentError("invalid_catalogue_selection")
+    if not isinstance(component_id, str) or not isinstance(version, str):
+        raise AgentError("invalid_catalogue_selection")
+    source, body = _verified_source(service, source_id)
+    entries = [
+        entry for entry in body["entries"] if entry["component_id"] == component_id and entry["version"] == version
+    ]
+    if len(entries) != 1:
+        raise AgentError("catalogue_release_not_unique", 409)
+    entry = entries[0]
+    if source.get("publisher") and entry["publisher"] != source["publisher"]:
+        raise AgentError("catalogue_publisher_mismatch", 409)
+    if not entry_allowed(service.config, entry):
+        raise AgentError("publisher_not_allowed_for_kind", 409)
+    content, origin = _artifact_content(service, source, entry)
     found = hashlib.sha256(content).hexdigest()
     accepted = found != entry["digest"] and _digest_conflict(service, content, found, entry, source, accept_digest)
     result = service.upload(content, origin=origin)
@@ -877,3 +923,101 @@ def fetch_release(
         if archive.read("manifest.sig").decode("ascii") != entry["signature"]:
             raise AgentError("catalogue_artifact_signature_conflict", 409)
     return result
+
+
+def fetch_suite(
+    service: "DeploymentService",
+    suite_id: str,
+    version: str,
+    source_id: str,
+    *,
+    accept_digest: str | None = None,
+    actor_id: object = None,
+) -> JSON:
+    """Download, verify and keep the ``.sksuite`` of a v4 index suite (#1148).
+
+    The suite package must carry the index digest (or the one the administrator accepted,
+    #1139), a signature of a trusted publisher and exactly the members the index pins: each
+    pinned member must be an app entry of the index with that digest. Returns the upload
+    result with the pinned members (``members``: app_id -> ``{version, sha256, optional}``).
+    """
+    if accept_digest is not None and (not isinstance(accept_digest, str) or not DIGEST.fullmatch(accept_digest)):
+        raise AgentError("invalid_catalogue_selection")
+    if not isinstance(suite_id, str) or not isinstance(version, str):
+        raise AgentError("invalid_catalogue_selection")
+    source, body = _verified_source(service, source_id)
+    suites = [suite for suite in body["suites"] if (suite["suite_id"], suite["version"]) == (suite_id, version)]
+    if len(suites) != 1:
+        raise AgentError("catalogue_release_not_unique", 409)
+    entry = suites[0]
+    if "artifact" not in entry:
+        raise AgentError("suite_package_unavailable", 409)  # A v3 suite: no signed package to verify.
+    if source.get("publisher") and entry["publisher"] != source["publisher"]:
+        raise AgentError("catalogue_publisher_mismatch", 409)
+    content, origin = _artifact_content(service, source, entry)
+    found = hashlib.sha256(content).hexdigest()
+    accepted = found != entry["digest"] and _digest_conflict(
+        service, content, found, {**entry, "component_id": suite_id}, source, accept_digest
+    )
+    try:
+        result = service.upload(content, origin=origin)
+    except AgentError as error:
+        if error.code == "package_verification_failed":
+            raise AgentError("suite_signature_invalid", 409) from None
+        raise
+    manifest = result["manifest"]
+    if result["kind"] != "suite" or (manifest["suite_id"], manifest["version"]) != (suite_id, version):
+        raise AgentError("catalogue_artifact_identity_conflict", 409)
+    members = {item["app_id"]: item for item in manifest["members"]}
+    indexed = {app_id: member["digest"] for app_id, member in entry["members"].items()}
+    if set(members) != set(indexed):
+        raise AgentError("suite_member_set_mismatch", 409)
+    if any(members[app_id]["sha256"] != digest_value for app_id, digest_value in indexed.items()):
+        raise AgentError("suite_member_digest_mismatch", 409)
+    entries = {(item["component_id"], item["version"]): item for item in body["entries"] if item["kind"] == "app"}
+    for app_id, member in members.items():
+        indexed_entry = entries.get((app_id, member["version"]))
+        if indexed_entry is None:
+            raise AgentError("suite_member_missing", 409, details={"component": app_id})
+        if indexed_entry["digest"] != member["sha256"]:
+            raise AgentError("suite_member_digest_mismatch", 409, details={"component": app_id})
+    if accepted:
+        from . import digest_overrides
+
+        result = {
+            **result,
+            "digest_override": digest_overrides.record(
+                service,
+                digests=[result["digest"]],
+                expected=entry["digest"],
+                accepted=found,
+                component_id=suite_id,
+                version=version,
+                source_id=source["id"],
+                publisher=entry["publisher"],
+                actor_id=actor_id,
+            ),
+        }
+    else:
+        with ZipFile(service.store.path("uploads", result["digest"])) as archive:
+            if archive.read("manifest.sig").decode("ascii") != entry["signature"]:
+                raise AgentError("catalogue_artifact_signature_conflict", 409)
+    return {
+        **result,
+        "members": {
+            app_id: {"version": item["version"], "sha256": item["sha256"], "optional": item["optional"]}
+            for app_id, item in members.items()
+        },
+    }
+
+
+def check_suite_member(suite: JSON, result: JSON) -> None:
+    """Refuse a fetched member package that is not the one the verified suite pins (#1148)."""
+    from skeleton.system.packages import check_member_package
+
+    manifest = result.get("manifest") or {}
+    code = check_member_package(
+        suite["members"], suite["manifest"]["suite_id"], suite["manifest"]["version"], manifest, result.get("digest")
+    )
+    if code is not None:
+        raise AgentError(code, 409, details={"component": manifest.get("app_id")})

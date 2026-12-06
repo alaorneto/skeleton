@@ -28,6 +28,7 @@ from .primitives import (
 )
 from .release import VerifiedRelease, validate_release
 from .signing import _private_key, _trusted_key, _verify
+from .suite_package import VerifiedSuite, validate_suite_package
 from .zipio import read_member
 
 CATALOG_ENTRY_FIELDS = (
@@ -137,20 +138,91 @@ def _catalog_suite(suite, identities):
             _fail("Suite member is not an app release of this catalog.")
 
 
+SUITE_COMPONENT_FIELDS = (
+    "suite_id",
+    "kind",
+    "version",
+    "channel",
+    "name",
+    "description",
+    "notes",
+    "compatibility",
+    "artifact",
+    "digest",
+    "signature",
+    "publisher",
+    "dependencies",
+    "conflicts",
+    "members",
+)
+SUITE_MEMBER_FIELDS = ("version", "digest", "optional")
+
+
+def _catalog_suite_component(suite, apps):
+    """One suite of a v4 catalogue (#1148): a component with its own signed ``.sksuite``.
+
+    ``apps`` maps ``(component_id, version, channel)`` of the catalogue's app entries to the
+    entry. Every member must be one of them, at the suite version, with the digest the suite
+    pins and the suite's publisher.
+    """
+    _object(suite, SUITE_COMPONENT_FIELDS, SUITE_COMPONENT_FIELDS)
+    if suite["kind"] != limits.SUITE_KIND:
+        _fail("Invalid catalog suite kind.")
+    _stable_id(suite["suite_id"])
+    _stable_id(suite["channel"])
+    _stable_id(suite["publisher"])
+    if _version(suite["version"]) != suite["version"]:
+        _fail("Suite version must be normalized.")
+    _string(suite["name"], 200)
+    for name, maximum in (("description", 4096), ("notes", 10000)):
+        if not isinstance(suite[name], str) or len(suite[name]) > maximum or "\x00" in suite[name]:
+            _fail("Invalid suite text.")
+    compatibility = _object(suite["compatibility"], ("skeleton", "python"), ("skeleton", "python"))
+    for spec in compatibility.values():
+        _specifier(spec)
+    _catalog_artifact(suite)
+    for relation in ("dependencies", "conflicts"):
+        if not isinstance(suite[relation], dict):
+            _fail("Invalid catalog dependency ranges.")
+        for identity, spec in suite[relation].items():
+            _stable_id(identity)
+            _specifier(spec)
+    members = suite["members"]
+    if not isinstance(members, dict) or not 1 <= len(members) <= limits.MAX_SUITE_MEMBERS:
+        _fail("Invalid suite members.")
+    if all(member.get("optional") is True for member in members.values() if isinstance(member, dict)):
+        _fail("A suite has at least one required member.")
+    for app_id, member in members.items():
+        _stable_id(app_id)
+        _object(member, SUITE_MEMBER_FIELDS, SUITE_MEMBER_FIELDS)
+        if member["version"] != suite["version"] or type(member["optional"]) is not bool:
+            _fail("Suite members carry the suite version.")
+        entry = apps.get((app_id, member["version"], suite["channel"]))
+        if entry is None:
+            _fail("Suite member is not an app release of this catalog.")
+        if entry["digest"] != member["digest"]:
+            _fail("Suite member digest differs from the catalog entry.")
+        if entry["publisher"] != suite["publisher"]:
+            _fail("Suite member is published by another publisher.")
+
+
 def _catalog_suites(value):
-    """The suites of a v3 catalogue; v1 and v2 never carry the key (#1088)."""
+    """The suites of a v3 or v4 catalogue; v1 and v2 never carry the key (#1088, #1148)."""
     if value["catalog_version"] < limits.SUITES_CATALOG_VERSION:
         if "suites" in value:
-            _fail("Only a v3 catalog declares suites.")
+            _fail("Only a v3 or v4 catalog declares suites.")
         return
     suites = value.get("suites")
     if not isinstance(suites, list) or len(suites) > limits.MAX_SUITES:
         _fail("Invalid catalog suites.")
-    apps = {(e["component_id"], e["version"], e["channel"]) for e in value["entries"] if e["kind"] == "app"}
+    apps = {(e["component_id"], e["version"], e["channel"]): e for e in value["entries"] if e["kind"] == "app"}
     components = {entry["component_id"] for entry in value["entries"]} | {"django-skeleton"}
     seen = set()
     for suite in suites:
-        _catalog_suite(suite, apps)
+        if value["catalog_version"] >= limits.SUITE_COMPONENTS_CATALOG_VERSION:
+            _catalog_suite_component(suite, apps)
+        else:
+            _catalog_suite(suite, apps)
         if suite["suite_id"] in components:
             _fail("Suite id collides with a component id.")
         identity = (suite["suite_id"], suite["version"], suite["channel"])
@@ -161,8 +233,11 @@ def _catalog_suites(value):
 
 def _catalog(value):
     required = ("catalog_version", "publisher", "generation", "expires_at", "entries")
-    v3 = isinstance(value, dict) and value.get("catalog_version") == limits.SUITES_CATALOG_VERSION
-    _object(value, (*required, "suites"), (*required, "suites") if v3 else required)
+    with_suites = isinstance(value, dict) and value.get("catalog_version") in (
+        limits.SUITES_CATALOG_VERSION,
+        limits.SUITE_COMPONENTS_CATALOG_VERSION,
+    )
+    _object(value, (*required, "suites"), (*required, "suites") if with_suites else required)
     if (
         type(value["catalog_version"]) is not int
         or value["catalog_version"] not in CATALOG_VERSIONS
@@ -186,14 +261,21 @@ def _catalog(value):
 
 
 def build_catalog(entries, output_path, private_key_path, *, publisher, generation, expires_at, suites=()):
-    """Sign and write a catalogue: v3 when it declares suites, otherwise v2 (#1088).
+    """Sign and write a catalogue: v4 with signed suites, v3 with the former suites, otherwise v2.
 
-    Agents before v3 refuse a v3 index, so an index without suites stays v2 and keeps
-    serving them unchanged.
+    Agents refuse an index version they do not know, so an index without suites stays v2 and
+    keeps serving them unchanged (#1088). A v4 suite has its own ``.sksuite`` (#1148); a v3
+    suite is only republished from a previous index, and never beside a v4 one.
     """
     suites = list(suites)
+    signed = [suite for suite in suites if isinstance(suite, dict) and "artifact" in suite]
+    if signed and len(signed) != len(suites):
+        _fail(
+            "A suite without its signed package cannot be republished beside a signed one; build it with build-suite."
+        )
+    version = limits.SUITE_COMPONENTS_CATALOG_VERSION if signed else limits.SUITES_CATALOG_VERSION if suites else 2
     body = {
-        "catalog_version": limits.SUITES_CATALOG_VERSION if suites else 2,
+        "catalog_version": version,
         "publisher": publisher,
         "generation": generation,
         "expires_at": expires_at,
@@ -292,4 +374,36 @@ def release_catalog_entry(release, *, artifact, channel="stable", notes=""):
         "migrations": core["migrations"],
         "dependencies": core["dependencies"],
         "conflicts": core.get("conflicts", {}),
+    }
+
+
+def suite_catalog_entry(verified, *, artifact, channel="stable", notes=""):
+    """The v4 catalogue entry of a verified ``.sksuite`` (#1148): the suite as a component."""
+    if not isinstance(verified, VerifiedSuite) or verified._public_key is None:
+        _fail("Catalog requires trusted verified packages.")
+    fresh = validate_suite_package(verified.path, {verified.manifest["publisher"]: verified._public_key})
+    if fresh.digest != verified.digest or fresh.manifest != verified.manifest:
+        _fail("Catalog artifact changed after verification.")
+    with zipfile.ZipFile(io.BytesIO(fresh._snapshot)) as archive:
+        signature = read_member(archive, archive.getinfo("manifest.sig"), limits.MAX_METADATA_BYTES).decode("ascii")
+    suite = fresh.suite
+    return {
+        "suite_id": suite["suite_id"],
+        "kind": limits.SUITE_KIND,
+        "version": suite["version"],
+        "channel": channel,
+        "name": suite["name"],
+        "description": suite["description"],
+        "notes": notes or suite.get("release_notes", ""),
+        "compatibility": suite["compatibility"],
+        "artifact": artifact,
+        "digest": fresh.digest,
+        "signature": signature,
+        "publisher": suite["publisher"],
+        "dependencies": suite["dependencies"],
+        "conflicts": suite["conflicts"],
+        "members": {
+            app_id: {"version": member["version"], "digest": member["sha256"], "optional": member["optional"]}
+            for app_id, member in fresh.members.items()
+        },
     }

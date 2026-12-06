@@ -57,8 +57,15 @@ from .packaging.release import (
     VerifiedRelease, build_release, inspect_release, match_release_target, package_kind, read_release_member,
     validate_release, validate_release_manifest,
 )
+from .packaging.suite import (
+    all_members, migrate_suite, read_suite_file, set_suite_version, suite_doctor, validate_suite_manifest,
+)
+from .packaging.suite_package import (
+    VerifiedSuite, build_suite, build_suite_package, check_member_package, inspect_suite_package,
+    read_suite_package_member, validate_suite_archive, validate_suite_package,
+)
 from .packaging.catalog import (
-    _catalog, build_catalog, validate_catalog, catalog_entry, release_catalog_entry,
+    _catalog, build_catalog, validate_catalog, catalog_entry, release_catalog_entry, suite_catalog_entry,
 )
 from .packaging.doctor import (
     _doctor_dependencies, _doctor_import_boundary, doctor, validate_dependency_graph,
@@ -71,24 +78,26 @@ from .packaging.cli import (
 
 # fmt: off
 __all__ = [
-    "AGENT_DISTRIBUTION", "BUILD_EXCLUDED_DIRECTORIES", "BUNDLED_KIND", "BUNDLED_KINDS", "BUNDLED_LABEL_PREFIX", "BUNDLED_LIBRARY_KIND",
-    "BUNDLED_PACKAGE",
-    "CATALOG_VERSIONS", "DOCUMENT_HEADINGS", "GIT_REF", "IDENTIFIER", "INSTANCE_THEMES_CORE_MINIMUM",
-    "INTERPRETER_LAUNCHER", "MAX_ARCHIVE_BYTES",
-    "MAX_EXPANSION_RATIO", "MAX_FILE_BYTES", "MAX_MEMBERS", "MAX_METADATA_BYTES", "MAX_RELEASE_TARGETS",
-    "MAX_SERVICE_CLASSES", "MAX_TOTAL_BYTES", "MAX_WHEELHOUSE_MEMBERS", "MAX_WHEEL_MEMBERS",
-    "PLATFORM_MANAGED_CONFIG_CORE_MINIMUM", "PackageError",
-    "RELEASE_FORMATS", "RELEASE_KIND", "RESERVED_LAUNCHERS", "RESERVED_NAMES", "SERVICE_API_CORE_MINIMUM",
-    "SERVICE_API_DOCUMENT", "SERVICE_API_HEADINGS", "SERVICE_CLASS", "SHA256", "STABLE_ID",
-    "SUGGESTIBLE_PROBLEM_CODES", "TARGET_ENVIRONMENT_KEYS", "TARGET_ID", "VerifiedPackage", "VerifiedRelease",
-    "build_artifact", "build_catalog", "build_package", "build_release", "canonical_json", "catalog_entry",
-    "check_migration_leaves", "configure_parser", "default_service_class", "doctor", "export_git_tree", "exported_git_tree", "extract_package",
-    "initialize_keys", "inspect_package", "inspect_release", "load_manifest", "load_trust_store", "main",
-    "manifest_template", "marker_active", "match_release_target", "package_kind", "protected_snapshot", "read_member", "read_release_member", "release_catalog_entry", "required_documents", "resolve_target_environment",
-    "run_command", "sign_package", "static_migration_leaves", "validate_archive",
-    "validate_catalog", "validate_dependency_graph",
-    "validate_manifest", "validate_package", "validate_release", "validate_release_manifest", "validate_wheel_set",
-    "zip_members",
+    "AGENT_DISTRIBUTION", "BUILD_EXCLUDED_DIRECTORIES", "BUNDLED_KIND", "BUNDLED_KINDS", "BUNDLED_LABEL_PREFIX",
+    "BUNDLED_LIBRARY_KIND", "BUNDLED_PACKAGE", "CATALOG_VERSIONS", "DOCUMENT_HEADINGS", "GIT_REF", "IDENTIFIER",
+    "INSTANCE_THEMES_CORE_MINIMUM", "INTERPRETER_LAUNCHER", "MAX_ARCHIVE_BYTES", "MAX_EXPANSION_RATIO",
+    "MAX_FILE_BYTES", "MAX_MEMBERS", "MAX_METADATA_BYTES", "MAX_RELEASE_TARGETS", "MAX_SERVICE_CLASSES",
+    "MAX_TOTAL_BYTES", "MAX_WHEELHOUSE_MEMBERS", "MAX_WHEEL_MEMBERS", "PLATFORM_MANAGED_CONFIG_CORE_MINIMUM",
+    "PackageError", "RELEASE_FORMATS", "RELEASE_KIND", "RESERVED_LAUNCHERS", "RESERVED_NAMES",
+    "SERVICE_API_CORE_MINIMUM", "SERVICE_API_DOCUMENT", "SERVICE_API_HEADINGS", "SERVICE_CLASS", "SHA256",
+    "STABLE_ID", "SUGGESTIBLE_PROBLEM_CODES", "TARGET_ENVIRONMENT_KEYS", "TARGET_ID", "VerifiedPackage",
+    "VerifiedRelease", "VerifiedSuite", "all_members", "build_artifact", "build_catalog", "build_package",
+    "build_release", "build_suite", "build_suite_package", "canonical_json", "catalog_entry", "check_member_package",
+    "check_migration_leaves", "configure_parser", "default_service_class", "doctor", "export_git_tree",
+    "exported_git_tree", "extract_package", "initialize_keys", "inspect_package", "inspect_release",
+    "inspect_suite_package", "load_manifest", "load_trust_store", "main", "manifest_template", "marker_active",
+    "match_release_target", "migrate_suite", "package_kind", "protected_snapshot", "read_member",
+    "read_release_member", "read_suite_file", "read_suite_package_member", "release_catalog_entry",
+    "required_documents", "resolve_target_environment", "run_command", "set_suite_version", "sign_package",
+    "static_migration_leaves", "suite_catalog_entry", "suite_doctor", "validate_archive", "validate_catalog",
+    "validate_dependency_graph", "validate_manifest", "validate_package", "validate_release",
+    "validate_release_manifest", "validate_suite_archive", "validate_suite_manifest", "validate_suite_package",
+    "validate_wheel_set", "zip_members",
 ]
 # fmt: on
 

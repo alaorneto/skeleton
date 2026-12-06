@@ -78,17 +78,19 @@ python -m skeleton.system.packages suite-doctor . --git-ref HEAD
 ## Publicação
 
 Só o que está commitado entra nos pacotes; o `.gitattributes` tira deles os arquivos do
-repositório. Na tag `v<versão>`, gere um pacote por app e um único índice que declara a suíte:
+repositório. Na tag `v<versão>`, gere de uma vez um pacote por app e o pacote assinado da suíte
+(`.sksuite`, que fixa o digest de cada app), e um índice com tudo:
 
 ```sh
-python -m skeleton.system.packages build --app-root ${first_package} --git-ref v${version} \
-  --output ../dist/${first_package}-${version}.skapp --private-key /caminho/da/chave/privada.pem
-# ... o mesmo build para cada app ...
-python -m skeleton.system.packages index ../dist/*.skapp --suite suite.json \
+python -m skeleton.system.packages build-suite . --git-ref v${version} --output-dir ../dist \
+  --private-key /caminho/da/chave/privada.pem
+python -m skeleton.system.packages index ../dist/*.skapp ../dist/*.sksuite \
   --artifact-base v${version} --output ../dist/skeleton-index.json \
   --private-key /caminho/da/chave/privada.pem --trust-store /caminho/do/trust-store.json \
   --publisher ${publisher} --generation 1 --expires-at <validade>
 ```
 
-Nas publicações seguintes, passe `--previous` com o índice anterior e uma `--generation` maior.
-O job `publish` do `.github/workflows/ci.yml` vem comentado com esses passos.
+O `build-suite` recusa uma árvore com mudanças não commitadas e uma suíte que o `suite-doctor`
+reprova, sem gravar nada. Nas publicações seguintes, passe `--previous` com o índice anterior e
+uma `--generation` maior. O job `publish` do `.github/workflows/ci.yml` vem comentado com esses
+passos.
