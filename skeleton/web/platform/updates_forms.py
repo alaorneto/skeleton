@@ -149,6 +149,78 @@ class PlanForm(forms.Form):
         return values
 
 
+# One catalogue suggestion chosen on the plan page (#1155): ``component|version|source|upgrade``.
+SUGGESTION_VALUE = re.compile(
+    r"(?P<component_id>[A-Za-z0-9][A-Za-z0-9._+-]{0,127})\|(?P<version>[A-Za-z0-9][A-Za-z0-9._+-]{0,63})"
+    r"\|(?P<source_id>[a-z][a-z0-9-]{0,31})\|(?P<upgrade>[01])"
+)
+MAX_SUGGESTIONS = 20
+
+
+class SuggestionsRefused(ValueError):
+    """A batch of suggestions that must not reach the agent; ``str()`` is the operator text."""
+
+
+def suggestion_value(suggestion, upgrade):
+    """The checkbox value of one suggestion, the inverse of :func:`parse_suggestions`."""
+    return "|".join(
+        (suggestion["component_id"], suggestion["version"], suggestion["source_id"], "1" if upgrade else "0")
+    )
+
+
+def selectable_problems(problems):
+    """Problems whose suggestions carry their checkbox ``value`` and a preselection (#1155).
+
+    The first suggestion of each problem comes checked unless another problem already checked one
+    for the same component, so the default selection is always a valid batch.
+    """
+    chosen = set()
+    result = []
+    for problem in problems:
+        suggestions = []
+        checked_here = False
+        for suggestion in problem.get("suggestions") or ():
+            try:
+                value = suggestion_value(suggestion, problem.get("upgrade"))
+            except (KeyError, TypeError):
+                continue
+            if not SUGGESTION_VALUE.fullmatch(value):
+                continue
+            checked = not checked_here and suggestion["component_id"] not in chosen
+            if checked:
+                chosen.add(suggestion["component_id"])
+                checked_here = True
+            suggestions.append({**suggestion, "value": value, "checked": checked})
+        result.append({**problem, "suggestions": suggestions})
+    return result
+
+
+def parse_suggestions(values):
+    """The posted suggestions as ``[{component_id, version, source_id, upgrade}]``, or a refusal.
+
+    Exact repetitions (two problems offering the same release) count once; two different releases
+    of one component in one batch are refused, as are an empty or oversized batch and any value
+    outside the closed shape.
+    """
+    if not values:
+        raise SuggestionsRefused(gettext("Marque ao menos uma sugestão para incluir no plano."))
+    if len(values) > MAX_SUGGESTIONS:
+        raise SuggestionsRefused(gettext("Inclua no máximo %(count)d sugestões por vez.") % {"count": MAX_SUGGESTIONS})
+    chosen = {}
+    for value in values:
+        match = SUGGESTION_VALUE.fullmatch(value) if isinstance(value, str) else None
+        if match is None:
+            raise SuggestionsRefused(gettext("Identificação de release inválida."))
+        item = {**match.groupdict(), "upgrade": match["upgrade"] == "1"}
+        previous = chosen.get(item["component_id"])
+        if previous is not None and previous != item:
+            raise SuggestionsRefused(
+                gettext("Escolha uma única versão de %(component)s.") % {"component": item["component_id"]}
+            )
+        chosen[item["component_id"]] = item
+    return list(chosen.values())
+
+
 def plan_heading(values, artifact):
     """ "Atualizar Notas para 1.4.0": the heading of a prefilled plan (#823); the action otherwise."""
     manifest = artifact.get("manifest") if isinstance(artifact, dict) else None

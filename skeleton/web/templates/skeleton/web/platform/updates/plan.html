@@ -1,8 +1,8 @@
 {% extends "skeleton/web/platform/updates/base.html" %}
-{% load i18n %}{% comment %}Etapa 1 de um plano (#823): o que vai ser feito, com um botão para conferir o impacto. O plano manual (operação, digests e IDs) é o caminho avançado.{% endcomment %}{% block step_title %}{% translate "Preparar a atualização" %}{% endblock %}
+{% load i18n %}{% comment %}Etapa 1 de um plano (#823): o que vai ser feito, com um botão para conferir o impacto. O plano manual (operação, digests e IDs) é o caminho avançado, em plan_manual.html (um formulário com campos por página).{% endcomment %}{% block step_title %}{% translate "Preparar a atualização" %}{% endblock %}
 {% block crumb %}{% translate "Preparar a atualização" %}{% endblock %}
-{% block heading %}{% if plan_manual %}{% translate "Plano manual" %}{% else %}{{ plan_heading }}{% endif %}{% endblock %}
-{% block description %}{% if plan_manual %}{% translate "Monte um plano a partir dos pacotes já verificados pelo agente. O plano passa por uma prévia do impacto antes de qualquer aprovação." %}{% else %}{% translate "Confira o que será feito e peça a prévia do impacto. Nada é aplicado nesta etapa." %}{% endif %}{% endblock %}
+{% block heading %}{{ plan_heading }}{% endblock %}
+{% block description %}{% translate "Confira o que será feito e peça a prévia do impacto. Nada é aplicado nesta etapa." %}{% endblock %}
 {% block step %}
 {% if artifact %}
 <section class="message success mb-5" aria-labelledby="plan-artifact">{% include "skeleton/web/components/icon.html" with name="check-circle" %}<div class="min-w-0"><h2 id="plan-artifact" class="text-sm font-semibold text-inherit">{% translate "Pacote verificado:" %} {{ artifact.manifest.name|default:_("pacote") }} {{ artifact.manifest.version }}</h2><p class="mt-1">{% translate "A assinatura do publicador e o conteúdo do pacote foram conferidos pelo agente." %}</p></div></section>
@@ -22,13 +22,14 @@
 <section class="card mb-5 border-danger-subtle!" aria-labelledby="plan-problems">
   <h2 id="plan-problems" class="flex items-center gap-2 text-fg-danger-strong">{% include "skeleton/web/components/icon.html" with name="error" class="size-5" %}{% translate "O plano não pode ser aplicado" %}</h2>
   <p class="mt-1 text-sm/6 text-body">{% translate "Corrija os itens abaixo. Sugestões vêm de catálogos assinados já verificados; nada é baixado sem a sua escolha, e o plano resultante passa por uma nova prévia." %}</p>
+  <form method="post" action="{% url 'platform:updates-add-dependency' %}">{% csrf_token %}<input type="hidden" name="action" value="{{ plan_action }}"><input type="hidden" name="artifacts" value="{{ plan_artifacts }}">
   <ul class="mt-4 space-y-3">{% for problem in problems %}<li class="rounded-base border border-default bg-neutral-secondary-soft p-3 text-sm/6">{{ problem.text }}
-  {% if problem.suggestions %}<ul class="mt-2 space-y-2">{% for suggestion in problem.suggestions %}<li class="flex flex-wrap items-center justify-between gap-2"><span>{{ suggestion.component_id }} {{ suggestion.version }} <span class="text-body-subtle">({% translate "fonte" %} {{ suggestion.source_id }})</span></span>
-  <form method="post" action="{% url 'platform:updates-add-dependency' %}">{% csrf_token %}<input type="hidden" name="component_id" value="{{ suggestion.component_id }}"><input type="hidden" name="version" value="{{ suggestion.version }}"><input type="hidden" name="source_id" value="{{ suggestion.source_id }}"><input type="hidden" name="action" value="{{ plan_action }}"><input type="hidden" name="artifacts" value="{{ plan_artifacts }}">{% if problem.upgrade %}<input type="hidden" name="upgrade" value="1">{% endif %}<button type="submit" class="btn btn-secondary btn-sm">{% if problem.upgrade %}{% translate "Atualizar no plano" %}{% else %}{% translate "Adicionar ao plano" %}{% endif %}</button></form></li>{% endfor %}</ul>{% endif %}
+  {% if problem.suggestions %}<fieldset class="mt-2"><legend class="sr-only">{% translate "Sugestões para este item" %}</legend><ul class="space-y-2">{% for suggestion in problem.suggestions %}<li><label class="flex items-center gap-2"><input type="checkbox" name="suggestion" value="{{ suggestion.value }}"{% if suggestion.checked %} checked{% endif %}><span>{% if problem.upgrade %}{% translate "Atualizar" %}{% else %}{% translate "Adicionar" %}{% endif %} {{ suggestion.component_id }} {{ suggestion.version }} <span class="text-body-subtle">({% translate "fonte" %} {{ suggestion.source_id }})</span></span></label></li>{% endfor %}</ul></fieldset>{% endif %}
   </li>{% endfor %}</ul>
+  {% if problem_suggestions %}<div class="form-actions"><button type="submit" class="btn btn-secondary" data-busy-label="{% translate "Buscando os pacotes…" %}">{% translate "Incluir selecionados no plano" %}</button></div>{% endif %}
+  </form>
 </section>
 {% endif %}
-{% if not plan_manual %}
 <form method="post" action="{% url 'platform:updates-plan' %}" class="card" aria-labelledby="plan-next">
   {% csrf_token %}<input type="hidden" name="action" value="{{ plan_values.action }}"><input type="hidden" name="artifacts" value="{{ plan_values.artifacts }}"><input type="hidden" name="app_ids" value="{{ plan_values.app_ids }}">
   <h2 id="plan-next">{% translate "Próxima etapa: conferir o impacto" %}</h2>
@@ -36,14 +37,5 @@
   {% if plan_values.action == "uninstall" %}<p class="mt-3 text-sm/6 text-body">{% translate "Retirar o código preserva os dados e as migrations históricas. Não existe exclusão de dados pela interface." %}</p>{% endif %}
   <div class="form-actions"><button type="submit" class="btn btn-primary" data-busy-label="{% translate "Gerando o plano…" %}">{% translate "Conferir o impacto" %}{% include "skeleton/web/components/icon.html" with name="arrow-right" %}</button><a class="btn btn-ghost" href="{{ area_meta.url }}">{% translate "Voltar" %}</a></div>
 </form>
-{% endif %}
-<details class="mt-6"{% if plan_manual %} open{% endif %}>
-  <summary class="section-heading">{% translate "Plano manual (avançado)" %}</summary>
-  <form method="post" action="{% url 'platform:updates-plan' %}" class="card mt-3">
-    {% csrf_token %}
-    <p class="mb-5 text-sm/6 text-body">{% translate "Para combinar pacotes num só plano ou repetir um plano pelo digest. Os digests vêm do envio de pacote ou das sugestões do plano." %}</p>
-    {% with form=plan_form %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}{% endwith %}
-    <div class="form-actions"><button type="submit" class="btn btn-secondary" data-busy-label="{% translate "Gerando o plano…" %}">{% translate "Conferir o impacto" %}</button></div>
-  </form>
-</details>
+<p class="mt-6 text-sm/6 text-body"><a href="{% url 'platform:updates-plan' %}?manual=1&amp;action={{ plan_values.action|urlencode }}&amp;artifacts={{ plan_values.artifacts|urlencode }}&amp;app_ids={{ plan_values.app_ids|urlencode }}">{% translate "Plano manual (avançado)" %}</a>: {% translate "para combinar pacotes num só plano ou repetir um plano pelo digest." %}</p>
 {% endblock %}

@@ -42,6 +42,17 @@ Não verificado aqui:
 - o diagnóstico de tempo no servidor de produção (Django × proxy × navegador) e o smoke de carga no container (#1169) dependem do ambiente do responsável;
 - as falhas de `test_agent_bus`, `test_agent_rollout` e `test_oidc_provider::test_authorization_code_is_rejected_after_auth_version_change` também ocorrem no commit anterior ao epic neste ambiente.
 
+## Várias sugestões incluídas no plano de uma vez (#1155)
+
+Rodada de 2026-12-06. Windows 11, PostgreSQL de `tools/dev_postgres.py` com a role runtime.
+
+| Comando | Resultado |
+|---|---|
+| `pytest tests/unit/test_update_suggestion_batch.py` | 11 passed |
+| `pytest tests/integration/test_release_dependencies.py tests/integration/test_platform_boundary.py -n 4` | 39 passed |
+
+Cobertos: um único formulário com uma caixa por sugestão (a primeira de cada problema marcada, uma por componente), lote buscado item a item e uma única prévia (`core_update` mantido, plano de app promovido a `update`), falha no meio do lote preservando os digests já buscados sem prévia, e recusas sem contato com o agente (lote vazio, duas versões do mesmo componente, formato, tamanho, fonte inválida, mais de 20 itens, origem `uninstall`/`reinstall`, CSRF). Reautenticação recente segue coberta por `test_platform_boundary.py`. A tela de problemas foi renderizada pelo cliente de testes e conferida no navegador (caixas marcadas e botão "Incluir selecionados no plano"). Smoke com agente Linux real: não executado.
+
 ## Bibliotecas sem menu nem telas de membro (epic #1114: #1111, #1112, #1113)
 
 Rodada de 2026-12-02. Windows 11, PostgreSQL de `tools/dev_postgres.py` com a role runtime, `SKELETON_ENABLE_EXAMPLE_APP=true`.

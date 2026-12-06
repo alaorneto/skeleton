@@ -73,9 +73,12 @@ from .updates_forms import (  # noqa: F401 - the facade of #929
     RecoveryForm,
     SetPlanForm,
     SourceForm,
+    SuggestionsRefused,
     UploadForm,
     _plan_values,
+    parse_suggestions,
     plan_heading,
+    selectable_problems,
 )
 from .updates_text import (  # noqa: F401 - the facade of #929
     BLOCKED_TEXT,
@@ -217,21 +220,30 @@ def _installed_components():
 
 
 def _plan_page(
-    request, form, *, status=200, artifact=None, problems=(), plan_action="", plan_artifacts="", agent_offer=None
+    request,
+    form,
+    *,
+    status=200,
+    artifact=None,
+    problems=(),
+    plan_action="",
+    plan_artifacts="",
+    agent_offer=None,
+    manual=None,
 ):
     """The plan before its preview (#823): a summary and one button when the plan came prefilled.
 
-    The full form (operation, digests, app IDs) is the advanced, manual path; it opens by itself
-    when it comes back with an error.
+    The full form (operation, digests, app IDs) is the advanced, manual path, on a page of its
+    own (one field form per page, #1104): it opens by itself when it comes back with an error or
+    when nothing came prefilled.
     """
     values = _plan_values(form)
-    if form.is_bound:
-        manual = bool(form.errors)
-    else:
-        manual = not (values["artifacts"] or values["app_ids"])
+    if manual is None:
+        manual = bool(form.errors) if form.is_bound else not (values["artifacts"] or values["app_ids"])
+    template = "plan_manual.html" if manual else "plan.html"
     return render(
         request,
-        "skeleton/web/platform/updates/plan.html",
+        f"skeleton/web/platform/updates/{template}",
         _context(
             area_of(plan_action or values["action"]),
             flow="choose",
@@ -241,6 +253,7 @@ def _plan_page(
             plan_form=form,
             artifact=artifact,
             problems=problems,
+            problem_suggestions=any(problem.get("suggestions") for problem in problems),
             plan_action=plan_action,
             plan_artifacts=plan_artifacts,
             agent_offer=agent_offer,
@@ -1159,8 +1172,15 @@ def _upload(request):
 @require_http_methods(["GET", "POST"])
 @recent_authentication_required(allow_get=True)
 def plan(request):
-    """The manual plan on GET; POST asks the agent for the preview of a plan (#298)."""
+    """The manual plan on GET; POST asks the agent for the preview of a plan (#298).
+
+    ``?manual=1`` opens the manual form prefilled with the plan the summary showed (#1155):
+    only the operation and the identifiers, which the POST validates again.
+    """
     if request.method != "POST":
+        if request.GET.get("manual") == "1":
+            initial = {name: request.GET.get(name, "")[:4096] for name in ("action", "artifacts", "app_ids")}
+            return _plan_page(request, PlanForm(initial={k: v for k, v in initial.items() if v}), manual=True)
         return _plan_page(request, PlanForm())
     form = PlanForm(request.POST)
     if form.is_valid():
@@ -1179,7 +1199,7 @@ def _preview_failure(request, form, exc):
         request,
         form,
         status=409 if getattr(exc, "details", ()) else 400,
-        problems=describe_problems(getattr(exc, "details", ())),
+        problems=selectable_problems(describe_problems(getattr(exc, "details", ()))),
         plan_action=cleaned.get("action", ""),
         plan_artifacts=" ".join(cleaned.get("artifacts", ())),
     )
@@ -1385,21 +1405,48 @@ class _PreparationFailed(AgentError):
 @require_http_methods(["POST"])
 @recent_authentication_required
 def add_dependency(request):
-    """Fetch an operator-chosen catalogue suggestion and preview the plan again with it."""
-    identifiers = {name: request.POST.get(name, "") for name in ("component_id", "version", "source_id")}
-    if any(not value or len(value) > 128 for value in identifiers.values()):
-        return HttpResponse(gettext("Identificação de release inválida."), status=400)
+    """Fetch the catalogue suggestions the operator checked and preview the plan again with them.
+
+    The plan page posts every checked suggestion at once (#1155); a single suggestion in the
+    ``component_id``/``version``/``source_id`` fields (pages rendered before #1155) still works.
+    The agent fetches and verifies each package; one preview follows the whole batch. When a
+    fetch fails, the digests already fetched stay in the returned plan, and nothing is applied.
+    """
+    if "suggestion" in request.POST:
+        values = request.POST.getlist("suggestion")
+    else:
+        identifiers = [request.POST.get(name, "") for name in ("component_id", "version", "source_id")]
+        values = ["|".join([*identifiers, "1" if request.POST.get("upgrade") == "1" else "0"])]
+    try:
+        chosen = parse_suggestions(values)
+    except SuggestionsRefused as exc:
+        return HttpResponse(str(exc), status=400)
     form = PlanForm({"action": request.POST.get("action", ""), "artifacts": request.POST.get("artifacts", "")})
     if not form.is_valid() or form.cleaned_data["action"] in {"uninstall", "reinstall"}:
         return HttpResponse(gettext("Plano de origem inválido."), status=400)
+    action = form.cleaned_data["action"]
+    if action != "core_update" and any(item["upgrade"] for item in chosen):  # A core update stays one (#1091).
+        action = "update"
+    artifacts = list(form.cleaned_data["artifacts"])
+    client = agent_client()
+    for item in chosen:
+        try:
+            artifact = client.fetch_release(
+                component_id=item["component_id"], version=item["version"], source_id=item["source_id"]
+            )
+        except (ValueError, RuntimeError, OSError) as exc:
+            messages.error(
+                request,
+                gettext("Não foi possível buscar %(component)s %(version)s; os pacotes já buscados ficaram no plano.")
+                % {"component": item["component_id"], "version": item["version"]},
+            )
+            form = PlanForm({"action": action, "artifacts": " ".join(artifacts)})
+            form.is_valid()
+            return _preview_failure(request, form, exc)
+        artifacts = list(dict.fromkeys([*artifacts, plan_artifact(artifact)[0]]))
+    form = PlanForm({"action": action, "artifacts": " ".join(artifacts)})
+    form.is_valid()
     try:
-        artifact = agent_client().fetch_release(**identifiers)
-        action = form.cleaned_data["action"]
-        if request.POST.get("upgrade") == "1" and action != "core_update":  # A core update stays one (#1091).
-            action = "update"
-        artifacts = list(dict.fromkeys([*form.cleaned_data["artifacts"], plan_artifact(artifact)[0]]))
-        form = PlanForm({"action": action, "artifacts": " ".join(artifacts)})
-        form.is_valid()
         plan_id = request_preview(user=request.user, action=action, artifacts=artifacts)
         return redirect("platform:updates-preview", plan_id=plan_id)
     except (ValueError, RuntimeError, OSError) as exc:

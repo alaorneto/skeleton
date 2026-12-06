@@ -55,7 +55,7 @@
       "bundled_in": "markdown_editor.js"
     },
     "@lezer/markdown": {
-      "version": "1.8.2",
+      "version": "1.8.3",
       "license": "MIT",
       "source": "npm:@lezer/markdown",
       "bundled_in": "markdown_editor.js"
@@ -196,10 +196,10 @@
   "files": {
     "vendor/flowbite-4.0.2/flowbite.min.js": "93127c1aa8ddcfaeaa484ed44d60b87dac0c31926ffac47fb86684f3bb14d90d",
     "vendor/flowbite-4.0.2/LICENSE.md": "2ef12ba4b6b1172b8139d382e8b285e1ae034350151a71cb43fe55ca63199e6e",
-    "markdown_editor.js": "8e93a02d5c44b56690be976da281d3cc35b1ff37dec7246621e3694b002f52e4",
-    "markdown_editor-source-mode-BUL3B5PP.js": "14205b47f80c3ccdf48f9848e73a70ef7bd9970397553ef542082c72a1f4ad5e",
+    "markdown_editor.js": "b6224ed596bb12e7d4304ff6a2475bcea79043430bbfda9858f7616375b46670",
+    "markdown_editor-source-mode-EJB6WYBQ.js": "3f09f36fd5dc3326be04313d70f1d38e85fcea6e4ebd719c3c8dabb6ae8a1bfb",
     "markdown_editor-chunk-6RTOGJD4.js": "fe2fcefd95ed594da4687cae6d61f2b02363250da50dad3dcb2276a13d1aaa59",
-    "markdown_editor.LICENSES.txt": "7a9cf54f4722efd863263d1eb4508a90526528f0c28a1de8f2f6487ca9d0d950",
+    "markdown_editor.LICENSES.txt": "7c223bc81fce6ede01b7e8cc7e76728d145bb7f63915f8e14ed978146a6eb7fa",
     "vendor/ibm-plex-sans-5.3.0/ibm-plex-sans-latin-wght-normal.woff2": "e2291e842cf5af167122a22881a740c7f2dda7716f1e8cd76680264f4a859470",
     "vendor/ibm-plex-sans-5.3.0/ibm-plex-sans-latin-ext-wght-normal.woff2": "d160e20920ae4d6556518d352d3af27a74e9b0de3d8fe17b1c1044fc75aa2f81",
     "vendor/ibm-plex-sans-5.3.0/ibm-plex-sans-latin-wght-italic.woff2": "4363757d2695c7633f98472855849f7c30528eba869d7968ee35b58c87cf14c1",

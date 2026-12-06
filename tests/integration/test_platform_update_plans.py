@@ -420,3 +420,12 @@ def test_retry_submission_accepts_window_mode_and_rejects_unknown_keys(admin, mo
                 current = DeploymentOperation.objects.get(pk=row.pk)
                 with pytest.raises(DeploymentUnavailable):
                     releases.retry_submission(user=admin, operation_id=current.pk, revision=current.revision)
+
+
+def test_the_manual_plan_opens_on_its_own_page_prefilled_from_the_summary(admin):
+    """#1155: one field form per page; the summary links to the manual form with its plan."""
+    client = support.login(admin, password=PASSWORD, csrf=False)
+    response = client.get(reverse("platform:updates-plan"), {"manual": "1", "action": "update", "artifacts": APP})
+    assert response.status_code == 200 and response.context["plan_manual"]
+    assert response.context["plan_form"].initial == {"action": "update", "artifacts": APP}
+    assert [t.name for t in response.templates][0] == "skeleton/web/platform/updates/plan_manual.html"
