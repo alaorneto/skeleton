@@ -21,6 +21,7 @@ from django.conf import settings
 
 UPDATE_CHECK_JOB = "system.update_check"
 PACKAGES_DUE_JOB = "system.packages_due"
+SUITE_COMPOSITION_JOB = "system.suite_composition"
 NATIVE_CLIENTS_SYNC_JOB = "native_clients.sync"
 GITHUB_NOTICE_KEY = "skeleton:update-notice:github"
 TAG = re.compile(r"v?(\d+(?:\.\d+){1,2}(?:[a-z0-9.+-]*)?)\Z")
@@ -117,6 +118,13 @@ def packages_due(**payload):
     return apply_due()
 
 
+def suite_composition(*, suite_id, entering, leaving, **payload):
+    """A suite's members changed with its new version (#1142); one transaction per organization."""
+    from .product_packages import spread_suite_composition
+
+    return spread_suite_composition(suite_id, set(entering.split()), set(leaving.split()))
+
+
 def register_package_jobs():
     """``system.packages_due`` (#1032): global, hourly and always scheduled."""
     from skeleton.jobs.periodic import register_periodic
@@ -136,6 +144,19 @@ def register_package_jobs():
         )
     )
     register_periodic(PACKAGES_DUE_JOB, PACKAGES_DUE_JOB, every=timedelta(hours=1), per_organization=False)
+    # Enqueued by the inventory sync when a suite gains or loses members (#1142): app labels only.
+    register_job_type(
+        JobType(
+            SUITE_COMPOSITION_JOB,
+            suite_composition,
+            {"suite_id": "str", "entering": "str", "leaving": "str"},
+            run_as="system",
+            max_attempts=3,
+            scope="global",
+            owner_app="sk_system",
+            transactional=False,
+        )
+    )
 
 
 def register_system_jobs():

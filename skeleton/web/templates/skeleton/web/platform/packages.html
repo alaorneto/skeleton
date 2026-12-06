@@ -18,6 +18,7 @@
 {% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}
 <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Criar pacote" %}</button></div></form></details>
 {% else %}
+{% if missing_suites %}<div class="message warning mb-5" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<p>{% translate "Suítes citadas que não estão instaladas e não trazem apps:" %} {{ missing_suites|join:", " }}.</p></div>{% endif %}
 <section class="card mb-8" aria-labelledby="package-form-heading"><h2 id="package-form-heading">{% translate "Editar pacote" %}</h2>
 <form method="post" class="record-form mt-4" action="{% url 'platform:package' bundle.pk %}" data-warn-unsaved>{% csrf_token %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}
 <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar pacote" %}</button><a class="btn btn-secondary" href="{% url 'platform:packages' %}">{% translate "Voltar" %}</a></div></form>

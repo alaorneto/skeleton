@@ -808,6 +808,10 @@ def synchronize_inventory(inventory, *, using="default"):
             row.state = "removed"
             row.generation = generation
             row.save(using=using, update_fields={"state", "generation"})
+    # The members each suite had before this inventory (#1142), to spread a change of composition.
+    previous: dict[str, set[str]] = {}
+    for row in ComponentInstallation.objects.using(using).filter(kind="app", state="installed").exclude(suite_id=""):
+        previous.setdefault(row.suite_id, set()).add(row.app_label)
     fresh = set()
     for data in components:
         identifier = data["component_id"]
@@ -838,7 +842,42 @@ def synchronize_inventory(inventory, *, using="default"):
             if changes:
                 row.save(using=using, update_fields=changes)
     _consolidate_suites(components, fresh, using=using)
+    _composition_changes(components, previous, generation)
     return components
+
+
+def _composition_changes(components, previous, generation):
+    """Enqueue ``system.suite_composition`` for each suite whose members changed (#1142).
+
+    In the sync's own transaction: the job carries only the suite id and app labels, and spreads
+    the change to the organizations whose packages cite the suite, one transaction each.
+    """
+    from skeleton.jobs.services import enqueue
+
+    from .jobs import SUITE_COMPOSITION_JOB
+
+    current: dict[str, set[str]] = {}
+    for data in components:
+        if (
+            data["kind"] == "app"
+            and data.get("suite_id")
+            and data.get("app_label")
+            and data.get("state") == "installed"
+        ):
+            current.setdefault(data["suite_id"], set()).add(data["app_label"])
+    for suite_id in sorted(set(previous) | set(current)):
+        entering = current.get(suite_id, set()) - previous.get(suite_id, set())
+        leaving = previous.get(suite_id, set()) - current.get(suite_id, set())
+        if entering or leaving:
+            enqueue(
+                SUITE_COMPOSITION_JOB,
+                payload={
+                    "suite_id": suite_id,
+                    "entering": " ".join(sorted(entering)),
+                    "leaving": " ".join(sorted(leaving)),
+                },
+                idempotency_key=f"suite-composition:{suite_id}:{generation}"[:200],
+            )
 
 
 def _consolidate_suites(components, fresh, *, using):

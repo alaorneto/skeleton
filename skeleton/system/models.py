@@ -302,6 +302,10 @@ class AppBundle(SystemRecord):
     label = models.CharField(max_length=200)
     description = models.TextField(blank=True, default="")
     apps = models.JSONField(default=list, blank=True)
+    # Installed suites the package cites (#1142): [{"suite_id", "optional": [app_id, ...]}], a live
+    # reference resolved against the installed suite (its required members, plus the optional
+    # ones listed), never a copy of its apps.
+    suites = models.JSONField(default=list, blank=True)
     position = models.PositiveIntegerField(default=0)
     # Base: the members of the package; add-on: members on top of it. None: no limit / adds nothing.
     included_members = models.PositiveIntegerField(null=True, blank=True)

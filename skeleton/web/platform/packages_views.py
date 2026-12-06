@@ -30,7 +30,7 @@ from skeleton.web.confirm import PLATFORM_TEMPLATE, Confirmation, confirmation_s
 from skeleton.web.forms import form_error
 
 from .guards import platform_page
-from .packages_forms import BASE, PackageForm, PackagePriceForm, billing_on, default_currency
+from .packages_forms import BASE, PackageForm, PackagePriceForm, billing_on, default_currency, suite_values
 
 STALE = "Os dados mudaram desde que a página foi aberta. Recarregue e tente de novo."
 
@@ -55,6 +55,7 @@ def _initial(bundle):
     storage = bundle.included_storage_bytes
     return {
         **{name: getattr(bundle, name) for name in product_packages.FIELDS},
+        "suites": suite_values(bundle.suites),
         "included_members" if bundle.kind == BASE else "addon_members": bundle.included_members,
         "included_storage_mb" if bundle.kind == BASE else "addon_storage_mb": None
         if storage is None
@@ -108,6 +109,8 @@ def _rows():
             {
                 "package": package,
                 "apps": names,
+                "suites": [item["suite_id"] for item in package.suites or []],
+                "missing_suites": product_packages.uninstalled_suites(package),
                 "organizations": package.base_count + package.addon_count,
                 "storage_mb": None
                 if package.included_storage_bytes is None
@@ -153,6 +156,8 @@ def _page(request, bundle, form, *, status=200, price_form=None):
         "billing": billing_on(),
         "currency": default_currency(),
         "open_form": bundle is not None or status != 200,
+        # Suites the package cites that are not installed now: they bring no app (#1142).
+        "missing_suites": product_packages.uninstalled_suites(bundle) if bundle is not None else [],
     }
     if bundle is None:
         context.update(_rows())
