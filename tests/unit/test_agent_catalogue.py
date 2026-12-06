@@ -207,8 +207,11 @@ def test_local_artifact_with_wrong_hash_is_refused(service, tmp_path, catalogue)
     (folder / "notes-1.0.0.skapp").write_bytes(b"package")
     service.config["catalogue_sources"] = [{"id": "local", "path": str(folder / "index.json")}]
     service.upload = lambda content: pytest.fail("A package with the wrong hash was uploaded.")
-    with pytest.raises(AgentError, match="catalogue_artifact_hash_conflict"):
-        service.fetch_release("org.example.notes", "1.0.0", "local")
+    # Not a verifiable package: refused by its own code, never an acceptable divergence (#1139).
+    with pytest.raises(AgentError, match="package_verification_failed"):
+        service.fetch_release(
+            "org.example.notes", "1.0.0", "local", accept_digest=hashlib.sha256(b"package").hexdigest()
+        )
 
 
 def test_unverifiable_catalogue_marks_source_unavailable_and_keeps_other_sources(service, tmp_path, catalogue, network):

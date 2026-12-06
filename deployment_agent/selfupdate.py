@@ -258,10 +258,19 @@ def _core_publisher(service: "DeploymentService") -> str | None:
     return publisher if isinstance(publisher, str) else None
 
 
+def _refuse_accepted_digest(service: "DeploymentService", release_digest: str) -> None:
+    """The agent never replaces itself from a release accepted with a divergent digest (#1139)."""
+    from .digest_overrides import lookup
+
+    if isinstance(release_digest, str) and lookup(service.store, release_digest) is not None:
+        raise AgentError("agent_update_digest_not_indexed", 409)
+
+
 def update(
     service: "DeploymentService", release_digest: str, *, actor_id: str | None = None, run: Runner = subprocess.run
 ) -> JSON:
     """``POST /agent/update``: build, test and switch to the agent of an uploaded release package."""
+    _refuse_accepted_digest(service, release_digest)
     if getattr(service, "coordinator", None) is not None:
         return update_cluster(service, release_digest, actor_id=actor_id, run=run)
     root = agent_root(service.config)
@@ -319,6 +328,7 @@ def update_cluster(
     """
     import threading
 
+    _refuse_accepted_digest(service, release_digest)
     root = agent_root(service.config)
     coordinator = service.coordinator
     if coordinator is None:

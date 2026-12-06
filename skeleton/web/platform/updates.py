@@ -33,6 +33,7 @@ from skeleton.system.releases import (
     PUBLISHER_ID,
     UPSTREAM_REPOSITORY,
     DeploymentUnavailable,
+    accept_catalogue_digest,
     add_update_publisher,
     agent_client,
     confirm_operation,
@@ -65,6 +66,7 @@ from .updates_forms import (  # noqa: F401 - the facade of #929
     PACKAGE_ACTIONS,
     BoundedPackageUpload,
     ConfirmationForm,
+    DigestAcceptForm,
     PlanForm,
     PublisherConfirmForm,
     PublisherForm,
@@ -74,6 +76,7 @@ from .updates_forms import (  # noqa: F401 - the facade of #929
     SuggestionsRefused,
     UploadForm,
     _plan_values,
+    digest_conflict,
     parse_suggestions,
     plan_heading,
     selectable_problems,
@@ -91,6 +94,7 @@ from .updates_text import (  # noqa: F401 - the facade of #929
 )
 
 __all__ = [
+    "accept_digest",
     "add_dependency",
     "agent_wait",
     "apps_overview",
@@ -585,9 +589,22 @@ def app_rows(inventory, cards):
                 # A project-local app is code of the project, not a package the agent can take out.
                 "managed": entry.get("origin") != "project-local",
                 "update": card if card and (card["latest"] or card["blocked"]) else None,
+                "digest_override": digest_override(entry.get("digest_override")),
             }
         )
     return sorted(rows, key=lambda row: row["name"].lower())
+
+
+def digest_override(value):
+    """What the page shows of an accepted divergent digest (#1139): both digests, who and when."""
+    if not isinstance(value, dict):
+        return None
+    expected, accepted = value.get("expected"), value.get("accepted")
+    if not (isinstance(expected, str) and DIGEST.fullmatch(expected)):
+        return None
+    if not (isinstance(accepted, str) and DIGEST.fullmatch(accepted)):
+        return None
+    return {"expected": expected, "accepted": accepted, "at": _text(value.get("at"), 64)}
 
 
 def install_candidates(status, inventory):
@@ -1178,6 +1195,12 @@ def preview(request, plan_id):
         _error(request, exc)
         return redirect("platform:updates")
     source = status.get("request") or {}
+    conflict = digest_conflict(status.get("details")) if status["state"] == "failed" else None
+    selection = _set_selection(source.get("set"))
+    if conflict is not None and selection is not None:
+        return _digest_page(
+            request, conflict, retry="set", selection=selection, accepted=source.get("accept_digests") or ()
+        )
     if status["state"] == "failed":
         form = PlanForm(
             {
@@ -1285,6 +1308,9 @@ def add_dependency(request):
                 component_id=item["component_id"], version=item["version"], source_id=item["source_id"]
             )
         except (ValueError, RuntimeError, OSError) as exc:
+            conflict = digest_conflict(getattr(exc, "details", ()))
+            if conflict is not None:  # The administrator may accept it (#1139); the plan so far goes along.
+                return _digest_page(request, conflict, retry="fetch", action=action, artifacts=artifacts)
             messages.error(
                 request,
                 gettext("Não foi possível buscar %(component)s %(version)s; os pacotes já buscados ficaram no plano.")
@@ -1301,6 +1327,120 @@ def add_dependency(request):
         return redirect("platform:updates-preview", plan_id=plan_id)
     except (ValueError, RuntimeError, OSError) as exc:
         return _preview_failure(request, form, exc)
+
+
+def _set_selection(value):
+    """The kind and identifiers of a catalogue set as the agent echoes it (#1091), or ``None``."""
+    if not isinstance(value, dict) or value.get("kind") not in SetPlanForm.FIELDS:
+        return None
+    names = SetPlanForm.FIELDS[value["kind"]]
+    if not all(_text(value.get(name), 128) for name in names):
+        return None
+    return {"kind": value["kind"], **{name: value[name] for name in names}}
+
+
+def _accepted_values(accepted):
+    """``component|version|digest`` of the digests accepted before, for the next round (#1139)."""
+    values = []
+    for value in accepted or ():
+        if (
+            isinstance(value, dict)
+            and _text(value.get("component_id"), 128)
+            and _text(value.get("version"), 64)
+            and DIGEST.fullmatch(value.get("digest") or "")
+        ):
+            values.append("|".join((value["component_id"], value["version"], value["digest"])))
+    return " ".join(values)
+
+
+def _digest_page(
+    request, conflict, *, retry, action="", artifacts=(), selection=None, accepted=(), form=None, status=409
+):
+    """The confirmation of a divergent catalogue digest (#1139): both digests, and what accepting means."""
+    if form is None:
+        initial = {
+            "retry": retry,
+            "component_id": conflict["component"],
+            "version": conflict["version"],
+            "source_id": conflict["source_id"],
+            "publisher": conflict.get("publisher", ""),
+            "expected_digest": conflict["expected_digest"],
+            "found_digest": conflict["found_digest"],
+            "action": action,
+            "artifacts": " ".join(artifacts),
+            "accepted": _accepted_values(accepted),
+        }
+        for name, value in (selection or {}).items():
+            initial[f"set_{name}"] = value
+        form = DigestAcceptForm(initial=initial)
+    component = conflict["component"]
+    return render(
+        request,
+        "skeleton/web/platform/updates/digest.html",
+        _context(
+            PLATFORM if component == CORE_COMPONENT else APPS,
+            flow="choose",
+            conflict=conflict,
+            digest_form=form,
+            prefix_length=12,
+        ),
+        status=status,
+    )
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_http_methods(["POST"])
+@recent_authentication_required
+def accept_digest(request):
+    """Go on with a package whose digest differs from the signed index, at the administrator's risk (#1139).
+
+    Needs a recent authentication and the first 12 characters of the found digest typed in. The
+    agent downloads again, verifies signature, publisher and identity, and installs nothing unless
+    the bytes have exactly the accepted digest. Without a valid confirmation nothing is sent.
+    """
+    form = DigestAcceptForm(request.POST)
+    if not form.is_valid():
+        hidden = set(form.errors) - {"confirm"}
+        if hidden or "found_digest" not in form.cleaned_data:
+            return HttpResponse(gettext("Confirmação de digest inválida."), status=400)
+        data = form.cleaned_data
+        conflict = {
+            "component": data["component_id"],
+            "version": data["version"],
+            "source_id": data["source_id"],
+            "publisher": data.get("publisher", ""),
+            "expected_digest": data["expected_digest"],
+            "found_digest": data["found_digest"],
+        }
+        return _digest_page(request, conflict, retry=data["retry"], form=form, status=400)
+    data = form.cleaned_data
+    back = AREAS[PLATFORM if data["component_id"] == CORE_COMPONENT else APPS]["url_name"]
+    try:
+        if data["retry"] == "set":
+            plan_id = request_set_preview(user=request.user, **form.selection(), accept_digests=form.accepted_digests())
+            return redirect("platform:updates-preview", plan_id=plan_id)
+        artifact = accept_catalogue_digest(
+            user=request.user,
+            component_id=data["component_id"],
+            version=data["version"],
+            source_id=data["source_id"],
+            found_digest=data["found_digest"],
+        )
+    except (ValueError, RuntimeError, OSError) as exc:
+        conflict = digest_conflict(getattr(exc, "details", ()))
+        if conflict is not None:  # The bytes changed again: nothing installed, show the new digest.
+            messages.error(request, gettext("O pacote baixado agora tem outro digest; nada foi instalado."))
+            return _digest_page(request, conflict, retry=data["retry"])
+        _error(request, exc)
+        return redirect(back)
+    messages.warning(request, gettext("Digest divergente aceito. O pacote foi verificado e segue para o plano."))
+    plan = PlanForm({"action": data["action"], "artifacts": data["artifacts"]})
+    if data["action"] and plan.is_valid() and data["action"] not in {"uninstall", "reinstall"}:
+        # A fetch while assembling a plan (#1155): the plan goes on with every digest so far.
+        artifacts = list(dict.fromkeys([*plan.cleaned_data["artifacts"], plan_artifact(artifact)[0]]))
+        return _plan_page(request, PlanForm(initial={"action": data["action"], "artifacts": " ".join(artifacts)}))
+    identifiers = {name: data[name] for name in ("component_id", "version", "source_id")}
+    return _fetched_plan(request, identifiers, artifact)
 
 
 def _target_refusal(identifiers, target):
@@ -1342,6 +1482,9 @@ def fetch_release(request):
         artifact = agent_client().fetch_release(**identifiers)
         return _fetched_plan(request, identifiers, artifact)
     except (ValueError, RuntimeError, OSError) as exc:
+        conflict = digest_conflict(getattr(exc, "details", ()))
+        if conflict is not None:
+            return _digest_page(request, conflict, retry="fetch")
         _error(request, exc)
         return redirect(back)
 
@@ -1379,6 +1522,9 @@ def set_preview(request):
             request.session.pop(TARGET_SESSION_KEY, None)
         artifact = agent_client().fetch_release(**identifiers)
     except (ValueError, RuntimeError, OSError) as exc:
+        conflict = digest_conflict(getattr(exc, "details", ()))
+        if conflict is not None:
+            return _digest_page(request, conflict, retry="set", selection=selection)
         _error(request, exc)
         return redirect(back)
     blocking = _agent_behind(artifact)

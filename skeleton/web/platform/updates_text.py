@@ -140,6 +140,15 @@ ERROR_TEXT = {
         "O índice desta fonte foi assinado por outro publicador que não o escolhido para ela."
     ),
     "catalogue_artifact_path_rejected": gettext_lazy("O índice desta fonte aponta para um arquivo fora do permitido."),
+    "catalogue_artifact_hash_conflict": gettext_lazy(
+        "O pacote baixado não tem o digest declarado no índice assinado da fonte; nada foi instalado."
+    ),
+    "catalogue_artifact_identity_conflict": gettext_lazy(
+        "O pacote baixado não é o componente, a versão ou o publicador que o índice declara; nada foi instalado."
+    ),
+    "agent_update_digest_not_indexed": gettext_lazy(
+        "O agente não se atualiza a partir de um pacote aceito com digest diferente do índice."
+    ),
     "catalogue_unavailable": gettext_lazy(
         "A fonte não respondeu ou respondeu em formato inesperado. Tente de novo mais tarde."
     ),

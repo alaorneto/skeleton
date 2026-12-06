@@ -30,6 +30,7 @@ ERASURE_REQUESTED = "platform.erasure_requested"
 ORGANIZATION_SUSPENDED = "platform.organization_suspended"
 BILLING_PAYMENT_REFUNDED = "platform.billing_payment_refunded"
 BILLING_PAYMENT_DUPLICATED = "platform.billing_payment_duplicated"
+UPDATE_DIGEST_ACCEPTED = "platform.update_digest_accepted"
 FAILED_OPERATION_STATES = ("failed", "interrupted", "restored")
 DEAD_BANDS = (1000, 100, 10, 1)
 
@@ -145,6 +146,27 @@ def register_platform_alerts() -> None:
                 "Veja o motivo em Nós."
             ),
             open_url=_url("platform:updates-operation", "updates.operate", operation_id="operation"),
+            **platform,
+        )
+    )
+    register_notification_type(
+        NotificationType(
+            UPDATE_DIGEST_ACCEPTED,
+            gettext_lazy("Digest divergente aceito"),
+            payload_fields=("component", "version"),
+            fields=(
+                NotificationField("component", gettext_lazy("Componente")),
+                NotificationField("version", gettext_lazy("Versão")),
+            ),
+            default_channels=("in_app", "email"),
+            owner_app="sk_system",
+            platform_capability="updates.operate",
+            description=gettext_lazy(
+                "Quando um administrador aceita um pacote cujo digest difere do índice assinado da fonte"
+            ),
+            title=gettext_lazy("Digest divergente aceito para {component} {version}"),
+            body=gettext_lazy("Confira em Atualizações quem aceitou e os dois digests."),
+            open_url=_url("platform:updates", "updates.operate"),
             **platform,
         )
     )
@@ -358,7 +380,19 @@ def erasure_requested(request_id: Any) -> None:
         return  # Not registered (a test with an isolated registry).
 
 
-def _schedule_platform_alert(type_code: str, *, payload: dict[str, Any], dedupe_key: str) -> None:
+def update_digest_accepted(*, component: str, version: str, digest: str) -> None:
+    """Alert update operators that a divergent catalogue digest was accepted (#1139)."""
+    _schedule_platform_alert(
+        UPDATE_DIGEST_ACCEPTED,
+        payload={"component": component, "version": version},
+        dedupe_key=f"digest-accepted:{digest}",
+        reason="deployment:digest_accepted",
+    )
+
+
+def _schedule_platform_alert(
+    type_code: str, *, payload: dict[str, Any], dedupe_key: str, reason: str = "billing:platform_alert"
+) -> None:
     """Emit a platform alert after commit from a tenant transaction (#885)."""
     from django.db import transaction
 
@@ -380,7 +414,7 @@ def _schedule_platform_alert(type_code: str, *, payload: dict[str, Any], dedupe_
         if context.organization_id is None and context.system:
             _send()
         else:
-            with system_context(reason="billing:platform_alert"):
+            with system_context(reason=reason):
                 _send()
 
     transaction.on_commit(_emit)

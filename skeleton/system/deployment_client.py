@@ -16,7 +16,19 @@ class AgentError(ValueError):
         super().__init__(code)
 
 
-_DETAIL_FIELDS = ("code", "component", "dependency", "required", "found")
+_DETAIL_FIELDS = (
+    "code",
+    "component",
+    "dependency",
+    "required",
+    "found",
+    # A divergent catalogue digest (#1139): the release, both digests and the source.
+    "version",
+    "publisher",
+    "expected_digest",
+    "found_digest",
+    "source_id",
+)
 _SUGGESTION_FIELDS = ("source_id", "component_id", "version", "digest")
 
 
@@ -110,6 +122,13 @@ def sanitize_details(raw):
         if not isinstance(item, dict) or _bounded_text(item.get("code"), 100) is None:
             continue
         detail = {key: item[key] for key in _DETAIL_FIELDS if _bounded_text(item.get(key)) is not None}
+        for key in ("expected_digest", "found_digest"):
+            if key in detail and not DIGEST.fullmatch(detail[key]):
+                del detail[key]
+        if isinstance(item.get("overridable"), bool):
+            detail["overridable"] = item["overridable"]
+        if type(item.get("size")) is int and 0 <= item["size"] <= 2**40:
+            detail["size"] = item["size"]
         path = item.get("path")
         if isinstance(path, list) and all(_bounded_text(step) for step in path[:32]):
             detail["path"] = path[:32]
@@ -354,10 +373,9 @@ class AgentClient:
         """Restart every node with the same release, one at a time (#682)."""
         return self._request("POST", "/cluster/restart", {}, timeout=WEB_TIMEOUT)
 
-    def fetch_release(self, component_id, version, source_id):
-        return self._request(
-            "POST",
-            "/catalog/fetch",
-            {"component_id": component_id, "version": version, "source_id": source_id},
-            timeout=WEB_TIMEOUT,
-        )
+    def fetch_release(self, component_id, version, source_id, *, accept_digest=None, actor_id=None):
+        """Fetch one catalogue release; ``accept_digest`` only after the administrator accepted it (#1139)."""
+        body = {"component_id": component_id, "version": version, "source_id": source_id}
+        if accept_digest is not None:
+            body.update(accept_digest=accept_digest, actor_id=str(actor_id))
+        return self._request("POST", "/catalog/fetch", body, timeout=WEB_TIMEOUT)

@@ -4,6 +4,20 @@ Registro do que rodou em cada rodada, com os comandos da época. As rodadas ante
 
 As rodadas anteriores à primeira release publicada (`v0.1.0`, #569) citam números de versão do desenvolvimento ("core/agente 0.3.0", "0.4.0", "0.5.0"), que nunca foram publicados e não correspondem às releases de mesmo número: são marcos internos daquela época, conservados como foram registrados. As versões publicadas e o que cada uma trouxe estão no [CHANGELOG](../CHANGELOG.md).
 
+## Digest divergente aceito pelo administrador (#1139)
+
+Rodada de 2026-12-06. Windows 11 com PostgreSQL de `tools/dev_postgres.py` (role runtime) para a web; testes POSIX do agente numa cópia do checkout no WSL (Debian, Python 3.14).
+
+| Comando | Resultado |
+|---|---|
+| `pytest tests/unit/test_agent_digest_override.py tests/unit/test_agent_catalogue.py tests/unit/test_agent_control_api.py` (WSL) | 90 passed |
+| `pytest tests/unit -m posix -n 8` (WSL) | 688 passed; 1 falha em `test_apply_artifacts_reads_the_switch_from_the_configuration` corrigida (`lookup` sem store) e 1 erro intermitente de build do wheel em `test_core_distribution.py`, que passou ao repetir (33 passed com `test_agent_releases.py`) |
+| `pytest tests/integration/test_platform_digest_override.py tests/integration/test_platform_boundary.py tests/integration/test_release_dependencies.py -n 4` | 56 passed |
+| `pytest tests/integration/test_platform_alerts.py tests/integration/test_i18n_coverage.py tests/unit/test_documentation_references.py tests/integration/test_platform_updates_release.py tests/integration/test_platform_set_updates.py tests/integration/test_platform_update_target.py -n 6` | 90 passed, 3 skipped (exigem o app de exemplo); com `SKELETON_ENABLE_EXAMPLE_APP=true`, `test_i18n_coverage.py` → 4 passed |
+| `mypy` (com `SKELETON_BUNDLED_APPS=calendar,ledger`) | sem problemas em 364 arquivos |
+
+Cobertos no agente: 409 `overridable` com os dois digests, tamanho e fonte, sem guardar o pacote; aceite do digest certo grava `digest-overrides.json` e devolve `digest_override`; outro digest aceito é recusado sem instalar; assinatura, publicador e identidade divergentes continuam recusados com `accept_digest`; `accept_digest` malformado; o agente não se atualiza de um pacote aceito; o inventário ganha `digest_override` só no componente aceito; `fetch_set` passa o aceite só ao download correspondente; `/catalog/fetch` exige `actor_id` com `accept_digest`. Na web: detalhes saneados, tela com os dois digests, confirmação errada ou adulterada sem contato com o agente, aceite que busca de novo com o digest e o ator e gera o alerta da plataforma, aceite dentro de um plano em montagem, novo digest mostrado de novo, conjunto do catálogo pedido de novo com os aceites anteriores, preparação de conjunto que falhou por digest, CSRF, reautenticação (`test_platform_boundary.py`) e selo na lista de apps. A tela foi renderizada e conferida no navegador. Não executado: smoke com agente Linux real e índice alterado de propósito, e o cluster com seguidor real (coberto só pelo registro da origem com o digest encontrado).
+
 ## Várias sugestões incluídas no plano de uma vez (#1155)
 
 Rodada de 2026-12-06. Windows 11, PostgreSQL de `tools/dev_postgres.py` com a role runtime.
