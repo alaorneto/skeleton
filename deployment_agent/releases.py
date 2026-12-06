@@ -13,13 +13,10 @@ from packaging.specifiers import SpecifierSet
 from packaging.utils import canonicalize_name
 from packaging.version import Version
 
-from skeleton.system.dependencies import CORE_COMPONENT_ID, dependents_of, resolve_dependencies
-from skeleton.system.packages import (
-    PackageError,
-    extract_package,
-    validate_package,
-)
-from skeleton.versioning import adjacent_release_line
+from skeleton_protocol.archive import extract_package, validate_package
+from skeleton_protocol.dependencies import CORE_COMPONENT_ID, dependents_of, resolve_dependencies
+from skeleton_protocol.errors import PackageError
+from skeleton_protocol.versioning import adjacent_release_line
 
 from .config import installed_bundled_app_ids, opted_in_bundled_names
 from .environments import publisher_environment
@@ -36,8 +33,8 @@ from .storage import AgentError, atomic_bytes, atomic_json, file_hash, inventory
 from .types import JSON, StrPath
 
 if TYPE_CHECKING:
-    from skeleton.system.dependencies import Resolution
-    from skeleton.system.packages import VerifiedPackage
+    from skeleton_protocol.archive import VerifiedPackage
+    from skeleton_protocol.dependencies import Resolution
 
     from .backends import Backend
     from .config import Config

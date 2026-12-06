@@ -322,13 +322,25 @@ jobs:
       - name: Construir e instalar o wheel do agente
         # A distribuição separada do operador (#309): construída, instalada num venv limpo só com
         # o lock e executável. Os pins de execução dela coincidem com o lock auditado abaixo.
+        # Sem o núcleo (#1152): o wheel do agente leva a biblioteca de protocolo, e nada importa skeleton.
         run: |
           python -m pip wheel --no-deps --no-build-isolation --wheel-dir dist-agent ./deployment_agent
           python -m venv /tmp/agent-venv
           /tmp/agent-venv/bin/python -m pip install --require-hashes -r requirements.txt
-          /tmp/agent-venv/bin/python -m pip install --no-deps dist/*.whl dist-agent/*.whl
+          /tmp/agent-venv/bin/python -m pip install --no-deps dist-agent/*.whl
           /tmp/agent-venv/bin/python -m pip check
           /tmp/agent-venv/bin/skeleton-deployment-agent --help
+          ! /tmp/agent-venv/bin/python -c "import skeleton" 2>/dev/null
+          /tmp/agent-venv/bin/python -c "import deployment_agent.service, deployment_agent.catalogue, deployment_agent.planning"
+      - name: Construir o wheel da biblioteca de protocolo
+        # #1152: sem Django nem o núcleo; vai no pacote do núcleo como segundo wheel.
+        run: |
+          python -m pip wheel --no-deps --no-build-isolation --wheel-dir dist-protocol ./skeleton_protocol
+          python -m venv /tmp/protocol-venv
+          /tmp/protocol-venv/bin/python -m pip install --require-hashes -r requirements.txt
+          /tmp/protocol-venv/bin/python -m pip install --no-deps dist-protocol/*.whl
+          # O lock traz o Django para o núcleo; o teste de camadas (R6) prova que a biblioteca não o importa.
+          /tmp/protocol-venv/bin/python -c "import skeleton_protocol.release, skeleton_protocol.catalog, skeleton_protocol.dependencies, sys; assert 'django' not in sys.modules"
       - name: Ensaio dos artefatos de release
         # #496: o mesmo build do workflow de artefatos, com chave efêmera (nenhum segredo em PR).
         # Baixa os wheels do lock com --require-hashes e instala tudo sem rede num venv de verificação.

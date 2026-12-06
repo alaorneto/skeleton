@@ -142,14 +142,16 @@ jobs:
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
             "$RUNNER_TEMP"/out/*.skapp "$RUNNER_TEMP"/out/*.whl \
             "$RUNNER_TEMP/out/skeleton-index.json" "$RUNNER_TEMP/out/SHA256SUMS"
-      - name: Hash do wheel do núcleo no corpo da release
-        # O CI de uma app em repositório próprio instala este wheel numa versão fixa (#521).
+      - name: Hash dos wheels do núcleo no corpo da release
+        # O CI de uma app em repositório próprio instala estes wheels numa versão fixa (#521): o do
+        # núcleo e o da biblioteca de protocolo, da qual ele depende (#1152).
         run: |
-          sum=$(grep ' django_skeleton-' "$RUNNER_TEMP/out/SHA256SUMS")
+          core=$(grep ' django_skeleton-' "$RUNNER_TEMP/out/SHA256SUMS")
+          protocol=$(grep ' skeleton_protocol-' "$RUNNER_TEMP/out/SHA256SUMS")
           body=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)
-          if ! grep -qF "$sum" <<< "$body"; then
-            printf '%s\n\n### Wheel do núcleo\n\nSHA-256 (o mesmo de SHA256SUMS):\n\n    %s\n' "$body" "$sum" \
-              > "$RUNNER_TEMP/notes.md"
+          if ! grep -qF "$core" <<< "$body" || ! grep -qF "$protocol" <<< "$body"; then
+            printf '%s\n\n### Wheels do núcleo\n\nSHA-256 (os mesmos de SHA256SUMS):\n\n    %s\n    %s\n' \
+              "$body" "$core" "$protocol" > "$RUNNER_TEMP/notes.md"
             gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/notes.md"
           fi
       - name: Índice também na release mais recente

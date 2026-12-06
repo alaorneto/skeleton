@@ -12,15 +12,10 @@ from uuid import uuid4
 
 from packaging.version import Version
 
-from skeleton.system.packages import (
-    PackageError,
-    match_release_target,
-    package_kind,
-    read_release_member,
-    validate_package,
-    validate_release,
-    validate_suite_package,
-)
+from skeleton_protocol.archive import validate_package
+from skeleton_protocol.errors import PackageError
+from skeleton_protocol.release import match_release_target, package_kind, read_release_member, validate_release
+from skeleton_protocol.suite_package import validate_suite_package
 
 from . import (
     adoption,

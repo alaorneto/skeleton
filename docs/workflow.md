@@ -50,8 +50,9 @@ A versão do projeto é a versão do core (`django-skeleton`), determinada a par
 
 | Arquivo | O que muda |
 |---|---|
-| `pyproject.toml` | `version` do core |
-| `deployment_agent/pyproject.toml` | `version` do agente e o pin `django-skeleton==X.Y.Z`, mantendo o agente na mesma versão do core |
+| `pyproject.toml` | `version` do core e o pin `skeleton-protocol==X.Y.Z` da biblioteca de protocolo |
+| `deployment_agent/pyproject.toml` | `version` do agente, na mesma versão do core (o agente não depende do core: leva uma cópia da biblioteca de protocolo) |
+| `skeleton_protocol/pyproject.toml` | `version` da biblioteca de protocolo (#1152), na mesma versão do core |
 | `skeleton/contrib/calendar/manifest.json`, `skeleton/contrib/ledger/manifest.json` | `version` (apps first-party precisam acompanhar exatamente a versão do core; o startup recusa divergências) e a faixa `compatibility.skeleton`, presa ao minor corrente |
 | `skeleton/contrib/calendar/docs/service-api.md`, `skeleton/contrib/ledger/docs/service-api.md` | Faixa recomendada para quem consome a agenda e o livro contábil |
 | `docs/deployment.md`, `docs/extending.md`, `docs/service-api.md` | Exemplos de dependência de apps first-party (`"org.skeleton.calendar": ">=X.Y.0,<X.Y+1.0"`), presos ao minor corrente |
@@ -81,7 +82,7 @@ As superfícies públicas listadas em `[[versioning.public_surfaces]]` abrangem 
 Após publicar uma versão, o workflow "Versão e release" aciona `release-artifacts.yml` (`release.dispatch_workflow = "release-artifacts.yml"`, para o qual `release.yml` já conta com `actions: write`). O pipeline opera em duas etapas:
 
 - **Validação sem segredos (`validate`).** Antes de abrir o ambiente `release` ou fazer checkout, o job `validate` (apenas com `contents: read`) valida o formato `vX.Y.Z`, confirma a correspondência `v$VERSION == $TAG` e verifica a existência de `refs/tags/$TAG` via `git ls-remote --exit-code --tags`.
-- **Construção e publicação (`publish`).** Somente após a validação o job `publish` faz checkout de `refs/tags/<tag>`, acessa o segredo `RELEASE_SIGNING_KEY` do ambiente `release` e anexa à GitHub Release os artefatos assinados ([deployment.md](deployment.md#publicação-automática-nos-releases-do-github)): o pacote do core, o pacote de release, o wheel do núcleo (`django_skeleton-<versão>-py3-none-any.whl`, usado em versão fixa pelo CI de apps em repositórios próprios, com o SHA-256 acrescentado ao corpo da release), o wheel do agente, o índice `skeleton-index.json` e `SHA256SUMS`.
+- **Construção e publicação (`publish`).** Somente após a validação o job `publish` faz checkout de `refs/tags/<tag>`, acessa o segredo `RELEASE_SIGNING_KEY` do ambiente `release` e anexa à GitHub Release os artefatos assinados ([deployment.md](deployment.md#publicação-automática-nos-releases-do-github)): o pacote do core, o pacote de release, o wheel do núcleo (`django_skeleton-<versão>-py3-none-any.whl`) e o da biblioteca de protocolo (`skeleton_protocol-<versão>-py3-none-any.whl`), usados em versão fixa pelo CI de apps em repositórios próprios, com o SHA-256 acrescentado ao corpo da release, o wheel do agente, o índice `skeleton-index.json` e `SHA256SUMS`.
 
 No dia 1 de cada mês, o mesmo workflow renova a validade do índice da release mais recente. Em caso de falha, basta executá-lo novamente (Actions → "Artefatos de release" → Run workflow, informando versão e tag): o build é determinístico e o upload usa `--clobber`, substituindo os assets sem efeitos colaterais. Para desativar a publicação automática de artefatos, esvazie `release.dispatch_workflow`. O consumo desses assets pelas instalações está detalhado no [guia de atualização](updates.md).
 

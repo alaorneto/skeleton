@@ -8,7 +8,13 @@ from pathlib import Path
 import pytest
 from packaging.specifiers import SpecifierSet
 
-from skeleton.system.packages import load_trust_store, validate_catalog, validate_package, validate_release
+from skeleton.system.packages import (
+    load_trust_store,
+    read_release_member,
+    validate_catalog,
+    validate_package,
+    validate_release,
+)
 from tests.unit.release_helpers import LINUX, core_wheel, lock_for, make_wheel, private_key
 from tools import release_artifacts
 
@@ -18,6 +24,7 @@ ASSETS = {
     "django-skeleton-0.6.0.skapp",
     "skeleton-0.6.0.release.skapp",
     "django_skeleton-0.6.0-py3-none-any.whl",
+    "skeleton_protocol-0.6.0-py3-none-any.whl",
     "skeleton_deployment_agent-0.6.0-py3-none-any.whl",
     "skeleton-index.json",
     "SHA256SUMS",
@@ -51,11 +58,12 @@ def wheels_for(inputs, version):
     return (
         core_wheel(directory, version),
         make_wheel(directory, "skeleton-deployment-agent", version),
+        make_wheel(directory, "skeleton-protocol", version, files={"skeleton_protocol/__init__.py": ""}),
     )
 
 
 def build(inputs, version="0.6.0", *, out=None, extra=(), key=None, publisher="skeleton"):
-    core, agent = wheels_for(inputs, version)
+    core, agent, protocol = wheels_for(inputs, version)
     arguments = [
         "build",
         "--version",
@@ -66,7 +74,7 @@ def build(inputs, version="0.6.0", *, out=None, extra=(), key=None, publisher="s
         str(out or inputs["tmp"] / f"out-{version}"),
     ]
     arguments += ["--recipe", str(inputs["recipe"]), "--core-wheel", str(core), "--agent-wheel", str(agent)]
-    arguments += ["--wheels-dir", str(inputs["wheels"]), *extra]
+    arguments += ["--protocol-wheel", str(protocol), "--wheels-dir", str(inputs["wheels"]), *extra]
     if key is None:
         arguments.append("--ephemeral-key")
     else:
@@ -77,7 +85,7 @@ def build(inputs, version="0.6.0", *, out=None, extra=(), key=None, publisher="s
 pytestmark = pytest.mark.posix
 
 
-def test_rehearsal_builds_the_six_assets_and_they_verify(inputs, capsys):
+def test_rehearsal_builds_the_assets_and_they_verify(inputs, capsys):
     assert build(inputs) == 0
     result = json.loads(capsys.readouterr().out)
     out = inputs["tmp"] / "out-0.6.0"
@@ -86,6 +94,11 @@ def test_rehearsal_builds_the_six_assets_and_they_verify(inputs, capsys):
     validate_package(out / "django-skeleton-0.6.0.skapp", trust)
     release = validate_release(out / "skeleton-0.6.0.release.skapp", trust)
     assert release.manifest["agent"]["version"] == "0.6.0"
+    # The protocol library is a wheel of each target, pinned by its lock (#1152).
+    (target,) = release.manifest["targets"]
+    assert "wheels/skeleton_protocol-0.6.0-py3-none-any.whl" in target["wheels"]
+    lock = read_release_member(release, target["lock"]).decode()
+    assert "skeleton-protocol==0.6.0 --hash=sha256:" in lock
     index = validate_catalog(out / "skeleton-index.json", trust)
     (entry,) = index["entries"]
     assert entry["component_id"] == "django-skeleton" and entry["artifact"] == "v0.6.0/skeleton-0.6.0.release.skapp"
@@ -141,10 +154,11 @@ def test_the_core_wheel_must_carry_a_valid_deployment_document(tmp_path):
 
 
 def test_wheel_version_must_be_the_release_version(inputs, capsys):
-    core, agent = wheels_for(inputs, "0.6.1")
+    core, agent, protocol = wheels_for(inputs, "0.6.1")
     out = inputs["tmp"] / "mismatch"
     arguments = ["build", "--ephemeral-key", "--version", "0.6.0", "--tag", "v0.6.0", "--out", str(out)]
     arguments += ["--recipe", str(inputs["recipe"]), "--core-wheel", str(core), "--agent-wheel", str(agent)]
+    arguments += ["--protocol-wheel", str(protocol)]
     with pytest.raises(SystemExit) as raised:
         release_artifacts.main([*arguments, "--wheels-dir", str(inputs["wheels"])])
     assert raised.value.code == 1 and "version differs" in capsys.readouterr().err
@@ -241,7 +255,8 @@ def test_the_core_wheel_is_attached_with_its_hash_in_the_release_body():
     text = WORKFLOW.read_text(encoding="utf-8")
     assert '"$RUNNER_TEMP"/out/*.whl' in text
     (block,) = [block for block in run_blocks(text) if "gh release edit" in block]
-    assert "django_skeleton-" in block and "SHA256SUMS" in block and "--notes-file" in block
+    assert "django_skeleton-" in block and "skeleton_protocol-" in block
+    assert "SHA256SUMS" in block and "--notes-file" in block
 
 
 def test_sandbox_branch_follows_only_the_latest_final_release_forward():
@@ -292,6 +307,8 @@ def installable(inputs, *, agent_requires):
 def verify(inputs, core, agent, name):
     arguments = ["build", "--ephemeral-key", "--version", "0.6.0", "--tag", "v0.6.0", "--verify-install"]
     arguments += ["--out", str(inputs["tmp"] / name), "--recipe", str(inputs["recipe"]), "--core-wheel", str(core)]
+    protocol = make_wheel(inputs["tmp"] / f"protocol-{name}", "skeleton-protocol", "0.6.0")
+    arguments += ["--protocol-wheel", str(protocol)]
     return release_artifacts.main([*arguments, "--agent-wheel", str(agent), "--wheels-dir", str(inputs["wheels"])])
 
 

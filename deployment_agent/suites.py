@@ -15,13 +15,14 @@ from zipfile import BadZipFile, ZipFile
 
 from packaging.version import InvalidVersion, Version
 
-from skeleton.system.packages import PackageError, validate_suite_package
+from skeleton_protocol.errors import PackageError
+from skeleton_protocol.suite_package import validate_suite_package
 
 from .storage import AgentError
 from .types import JSON
 
 if TYPE_CHECKING:
-    from skeleton.system.packages import VerifiedSuite
+    from skeleton_protocol.suite_package import VerifiedSuite
 
     from .config import Config
     from .storage import Store
@@ -213,8 +214,8 @@ def _install(
 
 def _icon(package: "VerifiedSuite") -> str | None:
     """The rebuilt geometry of the suite icon (never its original bytes), checked at upload."""
-    from skeleton.common.stroke_icons import stroke_icon_markup
-    from skeleton.system.packages import read_suite_package_member
+    from skeleton_protocol.stroke_icons import stroke_icon_markup
+    from skeleton_protocol.suite_package import read_suite_package_member
 
     name = package.suite.get("icon")
     if not name:

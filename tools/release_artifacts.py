@@ -47,6 +47,7 @@ from packaging.version import Version  # noqa: E402
 from skeleton.distribution import build_core_release, core_manifest, wheel_inventory  # noqa: E402
 from skeleton.system.packages import (  # noqa: E402
     AGENT_DISTRIBUTION,
+    PROTOCOL_DISTRIBUTION,
     TARGET_ENVIRONMENT_KEYS,
     PackageError,
     _private_key,
@@ -136,12 +137,36 @@ def _previous(path: Path | None, trust: dict) -> dict | None:
     return validate_catalog(envelope, trust, allow_expired=True, channels=channels)
 
 
+def _build_wheel(work: Path, name: str, source: Path) -> Path:
+    command = [sys.executable, "-m", "pip", "wheel", "--no-deps", "--no-build-isolation", "--wheel-dir"]
+    subprocess.run([*command, str(work / name), str(source)], check=True, cwd=work)
+    return _single(work / name)
+
+
 def _build_wheels(work: Path) -> tuple[Path, Path]:
     """The core and agent wheels, built like the CI build job builds them."""
-    for name, source in (("dist", ROOT), ("dist-agent", ROOT / "deployment_agent")):
-        command = [sys.executable, "-m", "pip", "wheel", "--no-deps", "--no-build-isolation", "--wheel-dir"]
-        subprocess.run([*command, str(work / name), str(source)], check=True, cwd=work)
-    return _single(work / "dist"), _single(work / "dist-agent")
+    return _build_wheel(work, "dist", ROOT), _build_wheel(work, "dist-agent", ROOT / "deployment_agent")
+
+
+def _protocol_wheel(work: Path, given: str | None) -> Path:
+    """The protocol library (#1152), built from source unless given."""
+    return Path(given) if given else _build_wheel(work, "dist-protocol", ROOT / "skeleton_protocol")
+
+
+def _with_protocol(targets: list[dict], protocol_wheel: Path) -> list[dict]:
+    """Each target pins and carries the protocol library wheel (#1152), like any runtime dependency.
+
+    The core wheel requires ``skeleton-protocol`` at its own version. Agents already installed build
+    both the release environment and their own from a target's lock and wheels, and they refuse a
+    core wheel with another top-level package: so the library is a wheel of each target.
+    """
+    _, version, _, _ = parse_wheel_filename(protocol_wheel.name)
+    pin = f"{PROTOCOL_DISTRIBUTION}=={version} --hash=sha256:{_sha256(protocol_wheel)}\n"
+    for target in targets:
+        text = target["lock"].read_text(encoding="utf-8")
+        target["lock"].write_text(text.rstrip("\n") + "\n" + pin, encoding="utf-8")
+        target["wheels"] = sorted([*target["wheels"], protocol_wheel], key=lambda path: path.name)
+    return targets
 
 
 def _single(directory: Path) -> Path:
@@ -151,9 +176,12 @@ def _single(directory: Path) -> Path:
     return wheels[0]
 
 
-def _check_versions(version: str, core_wheel: Path, agent_wheel: Path) -> None:
+def _check_versions(version: str, core_wheel: Path, agent_wheel: Path, protocol_wheel: Path) -> None:
     if normalize_version(wheel_inventory(core_wheel)["version"]) != version:
         _fail("The core wheel version differs from --version.")
+    name, protocol_version, _, _ = parse_wheel_filename(protocol_wheel.name)
+    if canonicalize_name(name) != PROTOCOL_DISTRIBUTION or protocol_version != Version(version):
+        _fail("The protocol library wheel version differs from --version.")
     name, agent_version, _, _ = parse_wheel_filename(agent_wheel.name)
     if canonicalize_name(name) != AGENT_DISTRIBUTION or agent_version != Version(version):
         _fail("The agent wheel version differs from --version.")
@@ -330,12 +358,18 @@ def build(options: argparse.Namespace) -> dict:
             _fail("--core-wheel and --agent-wheel go together.")
         else:
             core_wheel, agent_wheel = _build_wheels(work)
-        _check_versions(version, core_wheel, agent_wheel)
+        protocol_wheel = _protocol_wheel(work, options.protocol_wheel)
+        _check_versions(version, core_wheel, agent_wheel, protocol_wheel)
         _check_deployment(core_wheel)
-        targets = _targets(recipe, work, Path(options.wheels_dir) if options.wheels_dir else None)
+        targets = _with_protocol(
+            _targets(recipe, work, Path(options.wheels_dir) if options.wheels_dir else None), protocol_wheel
+        )
         known = [e["version"] for e in (previous or {}).get("entries", []) if e["component_id"] == "django-skeleton"]
         manifest = core_manifest(
-            core_wheel, publisher=publisher, known_versions=known, earliest_source=recipe.get("earliest_source")
+            core_wheel,
+            publisher=publisher,
+            known_versions=known,
+            earliest_source=recipe.get("earliest_source"),
         )
         manifest_path = work / "core-manifest.json"
         manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
@@ -363,16 +397,20 @@ def build(options: argparse.Namespace) -> dict:
         shutil.copyfile(agent_wheel, agent_copy)
         core_wheel_copy = out / core_wheel.name
         shutil.copyfile(core_wheel, core_wheel_copy)
+        # Apps in their own repository install the core wheel with it (#521, #1152).
+        protocol_copy = out / protocol_wheel.name
+        shutil.copyfile(protocol_wheel, protocol_copy)
         _verify(out, version=version, tag=options.tag, publisher=publisher, trust=trust, release=release, core=core)
         if options.verify_install:
             _verify_install(recipe, targets, core_wheel, agent_wheel, work)
-    assets = [core, release, core_wheel_copy, agent_copy, out / INDEX]
+    assets = [core, release, core_wheel_copy, protocol_copy, agent_copy, out / INDEX]
     sums = out / "SHA256SUMS"
     sums.write_text("".join(f"{_sha256(path)}  {path.name}\n" for path in assets), encoding="utf-8")
     result = {
         "core": str(core),
         "release": str(release),
         "core_wheel": str(core_wheel_copy),
+        "protocol_wheel": str(protocol_copy),
         "agent": str(agent_copy),
         "index": str(out / INDEX),
         "sha256sums": str(sums),
@@ -418,6 +456,7 @@ def parser() -> argparse.ArgumentParser:
     make.add_argument("--ephemeral-key", action="store_true", help="Rehearsal with a throwaway key (CI).")
     make.add_argument("--core-wheel")
     make.add_argument("--agent-wheel")
+    make.add_argument("--protocol-wheel", help="The skeleton-protocol wheel (#1152); built from source when absent.")
     make.add_argument("--wheels-dir", help="Dependency wheels already at hand, instead of pip download.")
     make.add_argument("--verify-install", action="store_true")
     refresh = commands.add_parser("refresh-index", help="Sign the same index with a new generation and validity.")

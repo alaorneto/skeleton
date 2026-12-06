@@ -131,3 +131,18 @@ def test_ci_installs_every_tool_with_hashes():
     ci_lock = text("requirements", "ci-tools.txt")
     assert "pre-commit==" in ci_lock and "pip-audit==" in ci_lock
     assert "--hash=sha256:" in ci_lock
+
+
+def test_protocol_library_pins_match_the_lock_and_the_core():
+    """#1152: the agent runs without the core; the core and the library share one version."""
+    protocol = tomllib.loads((ROOT / "skeleton_protocol" / "pyproject.toml").read_text(encoding="utf-8"))
+    agent = tomllib.loads((ROOT / "deployment_agent" / "pyproject.toml").read_text(encoding="utf-8"))
+    core = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    lock = (ROOT / "requirements.txt").read_text(encoding="utf-8")
+    assert protocol["project"]["version"] == core["project"]["version"]
+    assert f"skeleton-protocol=={core['project']['version']}" in core["project"]["dependencies"]
+    assert not any(requirement.startswith("django-skeleton") for requirement in agent["project"]["dependencies"])
+    assert "skeleton_protocol" in agent["tool"]["setuptools"]["packages"]
+    for requirement in protocol["project"]["dependencies"]:
+        name, version = requirement.split("==")
+        assert re.search(rf"^{re.escape(name)}=={re.escape(version)} ", lock, re.MULTILINE), requirement

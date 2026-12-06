@@ -15,8 +15,9 @@ pytest.importorskip("fcntl", reason="O agente de deployment exige fcntl (Linux o
 from deployment_agent import catalogue as catalogue_module  # noqa: E402
 from deployment_agent import digest_overrides, planning, releases, selfupdate  # noqa: E402
 from deployment_agent.storage import AgentError  # noqa: E402
-from skeleton.system import packages as packages_module  # noqa: E402
-from skeleton.system.packages import PackageError  # noqa: E402
+from skeleton_protocol import archive as archive_module  # noqa: E402
+from skeleton_protocol import release as release_module  # noqa: E402
+from skeleton_protocol.errors import PackageError  # noqa: E402
 from tests.unit.agent_helpers import bare_service  # noqa: E402
 
 pytestmark = pytest.mark.posix
@@ -63,13 +64,14 @@ def service(tmp_path, monkeypatch):
     service.config["catalogue_sources"] = [{"id": "local", "path": str(folder / "index.json")}]
     service.verify = SimpleNamespace(manifest=dict(MANIFEST), error=None)
 
-    def validate_package(path, trust):
+    def validate_package(path, trust, **options):
         if service.verify.error:
             raise PackageError(service.verify.error)
         return SimpleNamespace(manifest=service.verify.manifest, digest=FOUND)
 
-    monkeypatch.setattr(packages_module, "package_kind", lambda path: "app")
-    monkeypatch.setattr(packages_module, "validate_package", validate_package)
+    # The agent reads packages with the protocol library (#1152).
+    monkeypatch.setattr(release_module, "package_kind", lambda path: "app")
+    monkeypatch.setattr(archive_module, "validate_package", validate_package)
     service.uploads = []
 
     def upload(content, origin=None):

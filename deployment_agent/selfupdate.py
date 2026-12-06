@@ -31,20 +31,15 @@ from packaging.markers import default_environment
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
-from skeleton.system.packages import (
-    PackageError,
-    extract_package,
-    match_release_target,
-    read_release_member,
-    validate_package,
-    validate_release,
-)
+from skeleton_protocol.archive import extract_package, validate_package
+from skeleton_protocol.errors import PackageError
+from skeleton_protocol.release import match_release_target, read_release_member, validate_release
 
 from .storage import AgentError, artifact_id, atomic_bytes, atomic_json, deployment_lock, file_hash, load_json, now
 from .types import JSON, StrPath
 
 if TYPE_CHECKING:
-    from skeleton.system.packages import VerifiedRelease
+    from skeleton_protocol.release import VerifiedRelease
 
     from .config import Config
     from .service import DeploymentService

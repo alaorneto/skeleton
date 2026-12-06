@@ -8,6 +8,9 @@ RUN pip install --no-cache-dir --require-hashes -r requirements-dev.txt
 COPY pyproject.toml ./
 COPY skeleton ./skeleton
 RUN pip wheel --no-deps --no-build-isolation --wheel-dir /core-wheel .
+# The protocol library (#1152): a wheel of its own the core depends on; the agent's wheel carries a copy.
+COPY skeleton_protocol ./skeleton_protocol
+RUN pip wheel --no-deps --no-build-isolation --wheel-dir /protocol-wheel ./skeleton_protocol
 # The agent's own distribution (#309), installed in the agent image: its hooks run without PYTHONPATH.
 COPY deployment_agent ./deployment_agent
 RUN pip wheel --no-deps --no-build-isolation --wheel-dir /agent-wheel ./deployment_agent
@@ -56,7 +59,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends libxml2 libxmls
 COPY requirements.txt ./
 RUN pip install --no-cache-dir --require-hashes -r requirements.txt
 COPY --from=core-builder /core-wheel /core-wheel
-RUN pip install --no-cache-dir --no-deps /core-wheel/*.whl && rm -rf /core-wheel
+COPY --from=core-builder /protocol-wheel /protocol-wheel
+RUN pip install --no-cache-dir --no-deps /core-wheel/*.whl /protocol-wheel/*.whl && rm -rf /core-wheel /protocol-wheel
 COPY config ./config
 COPY applications ./applications
 # The example app is opt-in at runtime; --build-arg INCLUDE_EXAMPLES=false leaves it out (#318).

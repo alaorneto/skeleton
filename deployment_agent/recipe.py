@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from packaging.version import InvalidVersion, Version
 
-from skeleton.system.packaging.deployment import (
+from skeleton_protocol.deployment import (
     MIGRATE_COMMAND,
     PHASES,
     DeploymentDocumentError,

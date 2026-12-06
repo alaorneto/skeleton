@@ -14,8 +14,9 @@ from zipfile import ZipFile
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
 
-from skeleton.system.dependencies import DependencyProblem, SetResolution, catalog_candidates, solve_component_set
-from skeleton.system.packages import PackageError, validate_catalog
+from skeleton_protocol.catalog import validate_catalog
+from skeleton_protocol.dependencies import DependencyProblem, SetResolution, catalog_candidates, solve_component_set
+from skeleton_protocol.errors import PackageError
 
 from .config import installed_bundled_app_ids
 from .github import INDEX_ASSET, MAX_INDEX_BYTES, GitHub, NoRedirect, artifact_reference, find_asset
@@ -1080,7 +1081,9 @@ def _verified_manifest(service: "DeploymentService", content: bytes) -> JSON:
     """
     from uuid import uuid4
 
-    from skeleton.system.packages import package_kind, validate_package, validate_release, validate_suite_package
+    from skeleton_protocol.archive import validate_package
+    from skeleton_protocol.release import package_kind, validate_release
+    from skeleton_protocol.suite_package import validate_suite_package
 
     from .publishers import require_kind
     from .storage import atomic_bytes
@@ -1367,7 +1370,7 @@ def fetch_suite(
 
 def check_suite_member(suite: JSON, result: JSON) -> None:
     """Refuse a fetched member package that is not the one the verified suite pins (#1148)."""
-    from skeleton.system.packages import check_member_package
+    from skeleton_protocol.suite_package import check_member_package
 
     manifest = result.get("manifest") or {}
     code = check_member_package(

@@ -27,12 +27,17 @@ def effective_runtime_setting(runtime: Mapping[str, str], name: str) -> str | No
     database, key = runtime.get("SKELETON_INSTANCE_DB"), runtime.get("SKELETON_INSTANCE_KEY_FILE")
     if not database or not key:
         return None
-    from skeleton.instance.resolve import LayeredEnviron
-    from skeleton.instance.store import InstanceStore
+    from skeleton_protocol.instance import crypto
+    from skeleton_protocol.instance.schema import BY_ENV
+    from skeleton_protocol.instance.store import InstanceStore
 
     try:
         stored = InstanceStore(Path(database)).settings()
-        return LayeredEnviron({}, stored, Path(key)).get(name)
+        spec = BY_ENV.get(name)
+        if spec is None or spec.key not in stored:
+            return None  # A key a newer release wrote, or none: the web reads it the same way.
+        value, secret = stored[spec.key]
+        return crypto.decrypt(crypto.load_key(Path(key)), value) if secret else value
     except Exception as exc:  # noqa: BLE001 - unreadable store or key: refuse, never guess
         raise AgentError("instance_configuration_unreadable") from exc
 

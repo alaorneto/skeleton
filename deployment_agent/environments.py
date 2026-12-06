@@ -10,13 +10,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from skeleton.system.packages import PackageError, match_release_target, read_release_member, validate_release
+from skeleton_protocol.errors import PackageError
+from skeleton_protocol.release import match_release_target, read_release_member, validate_release
 
 from .storage import AgentError, atomic_bytes, atomic_json, load_json, now
 from .types import JSON
 
 if TYPE_CHECKING:
-    from skeleton.system.packages import VerifiedRelease
+    from skeleton_protocol.release import VerifiedRelease
 
     from .config import Config
     from .storage import Store

@@ -66,6 +66,7 @@ VERSIONED = (
     ".github/dev-workflow.toml",
     "pyproject.toml",
     "deployment_agent/pyproject.toml",
+    "skeleton_protocol/pyproject.toml",
     "skeleton/contrib/calendar/manifest.json",
     "skeleton/contrib/calendar/docs/service-api.md",
     "skeleton/contrib/ledger/manifest.json",

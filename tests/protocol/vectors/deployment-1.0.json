@@ -1,0 +1,20 @@
+{
+  "protocol": "1.0",
+  "migration_mode": "atomic",
+  "phases": {
+    "pre_migrate": [],
+    "migrate": [
+      {"command": "migrate", "args": ["--noinput"], "stage": "migrated", "failure_code": "migration_failed", "role": "owner"},
+      {"command": "sync_table_catalog", "args": [], "stage": null, "failure_code": "catalogue_sync_failed", "role": "owner"}
+    ],
+    "post_migrate": [
+      {"command": "upgrade_app_activation", "args": [], "stage": null, "failure_code": "app_activation_upgrade_failed", "role": "runtime"}
+    ],
+    "runtime_checks": [
+      {"command": "check_skeleton_schema", "args": [], "stage": null, "failure_code": "runtime_schema_failed", "role": "runtime"},
+      {"command": "check_application_configuration", "args": [], "stage": null, "failure_code": "application_configuration_invalid", "role": "runtime"},
+      {"command": "validate_provider_bindings", "args": ["--database", "default"], "stage": null, "failure_code": "provider_bindings_failed", "role": "runtime"},
+      {"command": "check", "args": ["--deploy"], "stage": "runtime_checked", "failure_code": "deployment_checks_failed", "role": "runtime"}
+    ]
+  }
+}

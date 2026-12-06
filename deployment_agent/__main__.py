@@ -237,7 +237,7 @@ def cluster_command(config: Config, options: argparse.Namespace) -> JSON:
     from .storage import AgentError, Store
 
     if options.cluster_action == "restart":  # Through the daemon, which holds the primary's lock.
-        from skeleton.system.deployment_client import AgentClient
+        from skeleton_protocol.client import AgentClient
 
         client = AgentClient(config["socket_path"], config["token_file"], timeout=config.get("command_timeout", 1800))
         return client.cluster_restart()
@@ -298,7 +298,7 @@ def main() -> int:
             print(json.dumps(cluster_command(config, options), indent=2, sort_keys=True))
             return 0
         if options.command in THROUGH_DAEMON and not options.offline:
-            from skeleton.system.deployment_client import AgentClient
+            from skeleton_protocol.client import AgentClient
 
             client = AgentClient(
                 config["socket_path"], config["token_file"], timeout=config.get("command_timeout", 1800)
@@ -322,7 +322,7 @@ def main() -> int:
             result = OFFLINE[options.command](service, options)
         else:
             # Online commands go through the same bounded authenticated interface as the platform admin.
-            from skeleton.system.deployment_client import AgentClient
+            from skeleton_protocol.client import AgentClient
 
             client = AgentClient(
                 config["socket_path"], config["token_file"], timeout=config.get("command_timeout", 1800)

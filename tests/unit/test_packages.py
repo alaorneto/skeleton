@@ -704,8 +704,8 @@ def test_post_reverification_source_swap_cannot_change_extraction_or_catalog(
     replacement = alternate_package(signed_app, tmp_path).read_bytes()
     verifier = packages.validate_package
 
-    def replace_after_verify(path, trust):
-        fresh = verifier(path, trust)
+    def replace_after_verify(path, trust, **options):
+        fresh = verifier(path, trust, **options)
         Path(path).write_bytes(replacement)
         return fresh
 
@@ -730,8 +730,8 @@ def test_resigning_reads_only_the_validated_snapshot(signed_app, tmp_path, monke
     replacement = alternate_package(signed_app, tmp_path).read_bytes()
     validator = packages.validate_archive
 
-    def replace_after_verify(path, trust_store=None):
-        fresh = validator(path, trust_store)
+    def replace_after_verify(path, trust_store=None, **options):
+        fresh = validator(path, trust_store, **options)
         if Path(path) == signed_app["package"]:
             Path(path).write_bytes(replacement)
         return fresh

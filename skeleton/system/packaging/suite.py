@@ -20,15 +20,31 @@ from pathlib import Path
 from packaging.specifiers import SpecifierSet
 from packaging.version import Version
 
-from skeleton.common.stroke_icons import StrokeIconError, stroke_icon_markup
-from skeleton.versioning import version_satisfies
+from skeleton_protocol import limits
+from skeleton_protocol.envelope import (  # noqa: F401 - the suite format, read in the protocol library (#1152)
+    MAX_SUITE_TEXT,
+    SUITE_COMPATIBILITY,
+    SUITE_FILE,
+    SUITE_REQUIRED,
+    all_members,
+    suite_envelope,
+)
+from skeleton_protocol.envelope import suite_icon as _icon  # noqa: F401
+from skeleton_protocol.envelope import suite_members as _members  # noqa: F401
+from skeleton_protocol.envelope import suite_relations as _relations  # noqa: F401
+from skeleton_protocol.errors import PackageError, _fail
+from skeleton_protocol.primitives import (
+    _core_floor_at_least,
+    _json,
+    _object,
+    _string,
+    _version,
+)
+from skeleton_protocol.stroke_icons import StrokeIconError, stroke_icon_markup
+from skeleton_protocol.versioning import version_satisfies
 
-from . import limits
-from .errors import PackageError, _fail
 from .manifest import _validate_configuration_fields, load_manifest, validate_manifest
-from .primitives import _core_floor_at_least, _json, _object, _path, _specifier, _stable_id, _string, _version
 
-SUITE_FILE = "suite.json"
 SUITE_FIELDS = (
     "manifest_version",
     "kind",
@@ -46,23 +62,8 @@ SUITE_FIELDS = (
     "configuration",
     "release_notes",
 )
-SUITE_REQUIRED = (
-    "manifest_version",
-    "kind",
-    "suite_id",
-    "name",
-    "description",
-    "version",
-    "publisher",
-    "compatibility",
-    "members",
-    "dependencies",
-    "documentation_root",
-)
 # The first format (#1132): no version, members as a plain list. Read only to migrate it.
 LEGACY_SUITE_FIELDS = ("suite_id", "name", "description", "members")
-MAX_SUITE_TEXT = 4096
-SUITE_COMPATIBILITY = ("skeleton", "python")
 LEGACY_MESSAGE = (
     "suite.json is in the first format (#1132), without version, publisher nor required/optional members. "
     "Convert it with: python -m skeleton.system.packages suite-migrate <suite root>."
@@ -71,47 +72,6 @@ LEGACY_MESSAGE = (
 
 class LegacySuiteFile(PackageError):
     """``suite.json`` in the first format: :func:`migrate_suite` converts it."""
-
-
-def _members(value):
-    """``{"required": [...], "optional": [...]}``: distinct app ids, at least one required."""
-    _object(value, ("required", "optional"), ("required", "optional"))
-    required, optional = value["required"], value["optional"]
-    for group in (required, optional):
-        if not isinstance(group, list) or not all(isinstance(member, str) for member in group):
-            _fail("Suite members.required and members.optional must be lists of app ids.")
-        for member in group:
-            _stable_id(member)
-        if len(group) != len(set(group)):
-            _fail("A suite member is listed twice.")
-    if not required:
-        _fail("A suite needs at least one required member.")
-    if set(required) & set(optional):
-        _fail("A suite member is either required or optional, never both.")
-    if len(required) + len(optional) > limits.MAX_SUITE_MEMBERS:
-        _fail(f"A suite has at most {limits.MAX_SUITE_MEMBERS} members.")
-    return {"required": list(required), "optional": list(optional)}
-
-
-def _relations(value, name, suite_id, members):
-    """``dependencies`` and ``conflicts``: other suites or apps outside the suite, by range."""
-    if not isinstance(value, dict):
-        _fail(f"Suite {name} require an id/version-range mapping.")
-    for identity, spec in value.items():
-        _stable_id(identity)
-        if identity == suite_id or identity in members:
-            _fail(f"Suite {name} name other suites or apps outside the suite.")
-        if identity == "django-skeleton":
-            _fail("A suite declares the core range in compatibility.skeleton, not in its relations.")
-        _specifier(spec)
-    return dict(value)
-
-
-def _icon(value):
-    _path(value)
-    if not value.endswith(".svg") or value.split("/")[0] in {"migrations", "templates", "wheels"}:
-        _fail("Suite icon must be an .svg file of the suite, outside migrations, templates or wheels.")
-    return value
 
 
 def _configuration(value, skeleton_range):
@@ -130,40 +90,7 @@ def _validate_suite_manifest(value):
     if isinstance(value, dict) and "kind" not in value and set(value) <= set(LEGACY_SUITE_FIELDS):
         raise LegacySuiteFile(LEGACY_MESSAGE)
     _object(value, SUITE_FIELDS, SUITE_REQUIRED)
-    if (
-        type(value["manifest_version"]) is not int
-        or value["manifest_version"] not in limits.SUITE_MANIFEST_VERSIONS
-        or value["kind"] != limits.SUITE_KIND
-    ):
-        _fail('Unsupported suite manifest format: manifest_version 1 and kind "suite".')
-    suite = {
-        "manifest_version": value["manifest_version"],
-        "kind": value["kind"],
-        "suite_id": _stable_id(value["suite_id"]),
-        "name": _string(value["name"], 200),
-        "description": value["description"],
-        "version": _version(value["version"]),
-        "publisher": _stable_id(value["publisher"]),
-    }
-    if not suite["name"].strip():
-        _fail("Suite name must be 1-200 characters.")
-    if not isinstance(suite["description"], str) or len(suite["description"]) > MAX_SUITE_TEXT:
-        _fail("Invalid suite description.")
-    compatibility = _object(value["compatibility"], SUITE_COMPATIBILITY, SUITE_COMPATIBILITY)
-    suite["compatibility"] = {key: _specifier(compatibility[key]) for key in SUITE_COMPATIBILITY}
-    if not _core_floor_at_least(suite["compatibility"]["skeleton"], limits.SUITES_CORE_MINIMUM):
-        _fail("A suite requires a core minimum of " + limits.SUITES_CORE_MINIMUM + ".")
-    suite["members"] = _members(value["members"])
-    if suite["suite_id"] in all_members(suite):
-        _fail("The suite id cannot be the app_id of one of its members.")
-    members = set(all_members(suite))
-    suite["dependencies"] = _relations(value["dependencies"], "dependencies", suite["suite_id"], members)
-    suite["conflicts"] = _relations(value.get("conflicts", {}), "conflicts", suite["suite_id"], members)
-    if set(suite["dependencies"]) & set(suite["conflicts"]):
-        _fail("A suite cannot depend on and conflict with the same component.")
-    suite["documentation_root"] = _path(value["documentation_root"])
-    if "icon" in value:
-        suite["icon"] = _icon(value["icon"])
+    suite = suite_envelope(value)
     suite["configuration"] = _configuration(value.get("configuration", []), suite["compatibility"]["skeleton"])
     if "release_notes" in value:
         suite["release_notes"] = _string(value["release_notes"])
@@ -178,11 +105,6 @@ def validate_suite_manifest(value):
         raise
     except (ValueError, TypeError, KeyError, RecursionError) as exc:
         raise PackageError("Invalid suite manifest field type or value.") from exc
-
-
-def all_members(suite):
-    """Required members first, then optional ones, in the order the manifest lists them."""
-    return [*suite["members"]["required"], *suite["members"]["optional"]]
 
 
 def suite_icon_markup(root, suite):

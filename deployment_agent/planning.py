@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from skeleton.versioning import release_line
+from skeleton_protocol.versioning import release_line
 
 from . import selfupdate
 from .releases import (

@@ -138,10 +138,14 @@ search = 'version = "{current_pep440}"'
 path = "deployment_agent/pyproject.toml"
 search = 'version = "{current_pep440}"'
 
-# O agente fixa o core da mesma release.
+# A biblioteca de protocolo (#1152) acompanha o build do núcleo e do agente; o núcleo a fixa.
 [[versioning.files]]
-path = "deployment_agent/pyproject.toml"
-search = '"django-skeleton=={current_pep440}"'
+path = "skeleton_protocol/pyproject.toml"
+search = 'version = "{current_pep440}"'
+
+[[versioning.files]]
+path = "pyproject.toml"
+search = '"skeleton-protocol=={current_pep440}"'
 
 # App first-party: mesma versão do core (o startup recusa manifesto com outro número) e faixa de
 # compatibilidade presa ao minor corrente.
