@@ -769,6 +769,8 @@ def _close_new_app(app_label, *, using="default"):
         AppAvailability(
             app_label=app_label, mode=AppAvailability.Mode.SELECTED, upgrade_state=AppAvailability.UPGRADE_DONE
         ).save(using=using)
+        return True
+    return False
 
 
 def synchronize_inventory(inventory, *, using="default"):
@@ -806,6 +808,7 @@ def synchronize_inventory(inventory, *, using="default"):
             row.state = "removed"
             row.generation = generation
             row.save(using=using, update_fields={"state", "generation"})
+    fresh = set()
     for data in components:
         identifier = data["component_id"]
         if not identifier:
@@ -826,11 +829,30 @@ def synchronize_inventory(inventory, *, using="default"):
         if row is None:
             ComponentInstallation(component_id=identifier, **values).save(using=using)
             if data["kind"] == "app" and values["app_label"] and values["state"] == "installed":
-                _close_new_app(values["app_label"], using=using)
+                if _close_new_app(values["app_label"], using=using):
+                    fresh.add(values["app_label"])
         else:
             changes = {name for name, value in values.items() if getattr(row, name) != value}
             for name in changes:
                 setattr(row, name, values[name])
             if changes:
                 row.save(using=using, update_fields=changes)
+    _consolidate_suites(components, fresh, using=using)
     return components
+
+
+def _consolidate_suites(components, fresh, *, using):
+    """The members of each installed suite share one availability, the most restrictive (#1150)."""
+    from .suites import consolidate_availability
+
+    members = {}
+    for data in components:
+        if (
+            data["kind"] == "app"
+            and data.get("suite_id")
+            and data.get("app_label")
+            and data.get("state") == "installed"
+        ):
+            members.setdefault(data["suite_id"], []).append(data["app_label"])
+    for suite_id in sorted(members):
+        consolidate_availability(sorted(members[suite_id]), fresh=fresh, using=using)

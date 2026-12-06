@@ -13,7 +13,7 @@ Ao aplicar a trava, o valor é gravado na organização pelo mesmo caminho e com
 | `organization.display_name`, `default_language`, `default_timezone`, `brand_color`, `business_hours`, `holidays`, `site_enabled` | Campos de `OrganizationSettings` |
 | `organization.logo`, `organization.icon` | A imagem atual: troca e remoção ficam bloqueadas |
 | `admission.discoverable`, `join_requests_enabled`, `join_links_enabled`, `signup_via_link_enabled`, `domain_join_enabled` | Política de admissão da organização |
-| `apps.<app_label>.enabled` | Ativação da app (verdadeiro impede desligar; falso impede ligar). Bibliotecas first-party não possuem trava, pois acompanham as apps que as utilizam. |
+| `apps.<app_label>.enabled` | Ativação da app (verdadeiro impede desligar; falso impede ligar). Bibliotecas first-party não possuem trava, pois acompanham as apps que as utilizam. Num membro de suíte (#1150), a trava vale também quando a organização liga ou desliga a suíte inteira. |
 | `notifications.<tipo>.enabled` | Aviso não obrigatório de organização ou de app: ligado ou desligado para todos os membros ([notificações](notifications.md#configuração-da-organização)) |
 | `notifications.<tipo>.text` | Texto do aviso: edição e restauração ficam bloqueadas |
 | `apps.<app_label>.<campo>` | Campo de configuração da app gerido pela organização |

@@ -272,7 +272,7 @@ O núcleo expõe sua própria API de serviços em submódulos de `skeleton.servi
 | `ExternalAccessService` | `skeleton.service_api.external` | `invite`, `revoke_invitation`, `resend_invitation`, `accesses`, `invitations`, `access_for`, `revoke`, `me` | [#532](https://github.com/alaorneto/skeleton/issues/532) |
 | `AccessService` | `skeleton.service_api.access` | `can`, `require`, `capabilities`, `granted_record_ids`, `my_groups`, `profile_group`, `grant_member_table_access`, `group_members`, `add_group_member`, `remove_group_member`, `grant_record_access`, `revoke_record_access`, `record_grants` | [#104](https://github.com/alaorneto/skeleton/issues/104), [#1059](https://github.com/alaorneto/skeleton/issues/1059), [#1106](https://github.com/alaorneto/skeleton/issues/1106) |
 | `ApplicationService`, `ApplicationAdministrationService` | `skeleton.service_api.applications` | `is_enabled`, `require_enabled`, `my_configuration`; administração: `applications`, `application`, `configure` | [#105](https://github.com/alaorneto/skeleton/issues/105) |
-| `SuiteService` | `skeleton.service_api.suites` | `suites`, `suite`, `suite_of` | [#1149](https://github.com/alaorneto/skeleton/issues/1149) |
+| `SuiteService`, `SuiteAdministrationService` | `skeleton.service_api.suites` | `suites`, `suite`, `suite_of`; administração: `suites`, `suite`, `configure` | [#1149](https://github.com/alaorneto/skeleton/issues/1149) |
 | `SetupWizardService` | `skeleton.service_api.setup_wizard` | `progress` | [#1106](https://github.com/alaorneto/skeleton/issues/1106) |
 | `AuditService`, `AuditLogService` | `skeleton.service_api.audit` | `history`; log das superfícies do núcleo: `events`, `event`, `related_domain_events` | [#106](https://github.com/alaorneto/skeleton/issues/106), [#110](https://github.com/alaorneto/skeleton/issues/110) |
 | `NotificationService` | `skeleton.service_api.notifications` | `notify`, `settings`, `unread_count`, `inbox`, `mark_read`, `archive` | [#107](https://github.com/alaorneto/skeleton/issues/107) |
@@ -381,6 +381,16 @@ Desde 0.20.0 ([#1149](https://github.com/alaorneto/skeleton/issues/1149)): as [s
 | `suite_of(*, actor, app_id) -> SuiteInfo \| None` | A suíte de uma app (aceita `app_id` ou `app_label`); `None` para app avulsa ou desconhecida | `InvalidInput` (vazio) |
 
 `SuiteInfo` contém `suite_id`, `name`, `description`, `version`, `members` (na ordem do manifesto da suíte, obrigatórios primeiro) e `active`: verdadeiro quando todos os membros obrigatórios estão ativos na organização do contexto, com suas dependências. `SuiteMember` contém `app_id`, `app_label` (vazio para um membro que não está registrado), `name`, `version`, `optional` e `enabled` (o mesmo critério de `ApplicationService.is_enabled`). Os DTOs nunca trazem caminhos, digests nem o publicador.
+
+`SuiteAdministrationService` (desde 0.20.0, [#1150](https://github.com/alaorneto/skeleton/issues/1150)) atende a página de apps da organização: a suíte é ativada e desativada inteira e cada membro opcional é ligado e desligado com `ApplicationAdministrationService.configure`, só com a suíte ligada.
+
+| Método | Comportamento | Erros |
+|---|---|---|
+| `suites(*, actor) -> tuple[SuiteActivation, ...]` | As suítes que a organização pode escolher (disponíveis, ou ligadas que a plataforma retirou), com o estado de cada membro | `NotFound` sem `apps.manage` |
+| `suite(*, actor, suite_id) -> SuiteActivation` | Uma suíte | `NotFound` para suíte não instalada, oculta ou sem `apps.manage` |
+| `configure(*, actor, suite_id, enabled, expected_revision) -> SuiteActivation` | Liga todos os membros obrigatórios (na ordem das dependências) ou desliga todos os membros (opcionais primeiro), preservando a configuração; CAS por `SuiteActivation.revision` | `InvalidInput` (indisponível, `suite_incomplete`, dependência fora da suíte desligada, app de fora que depende de um membro); `Conflict("stale_revision")`; `Conflict("setting_locked")` |
+
+`SuiteActivation` contém `suite_id`, `name`, `description`, `version`, `available`, `contract_required`, `enabled` (todos os obrigatórios ativos), `revision` (a soma das revisões de `AppInstallation` dos membros), `members` (`ApplicationState` de cada membro, obrigatórios primeiro), `optional` e `complete`. `ApplicationState.suite_id` (desde 0.20.0) diz a suíte de uma app. Pelo `ApplicationAdministrationService.configure`, ligar ou desligar um membro obrigatório sozinho é recusado com `InvalidInput` (`suite_member`) e ligar um opcional com a suíte desligada, com `suite_inactive`; a configuração do membro continua editável.
 
 ### AuditService
 

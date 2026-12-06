@@ -10,6 +10,17 @@
 {% include "skeleton/web/platform/app-card.html" with item=app %}
 {% empty %}<li class="card sm:col-span-2 xl:col-span-3">{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum aplicativo instalado.") icon="apps"|concept_icon %}</li>{% endfor %}
 </ul>
+{% if suites %}
+<section class="mt-8" aria-labelledby="platform-suites">
+  <h2 id="platform-suites" class="section-heading">{% translate "Suítes" %}</h2>
+  <p class="mb-3 text-sm/6 text-body">{% translate "Apps instaladas como uma unidade. A disponibilidade é da suíte inteira; cada organização ativa a suíte e escolhe os membros opcionais." %}</p>
+  <ul class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+  {% for suite in suites %}
+  <li><a class="link-card h-full" href="{% url 'platform:suite-availability' suite.suite_id %}"><span class="link-card-icon">{% include "skeleton/web/components/icon.html" with name="apps"|concept_icon %}</span><span class="min-w-0"><span class="link-card-title">{{ suite.name }}</span><span class="link-card-text">{{ suite.description }}</span><span class="mt-2 text-xs text-body-subtle">v{{ suite.version }}</span><span class="link-card-text mt-2">{% translate "Membros:" %} {% for app in suite.members %}{{ app.label }}{% if not forloop.last %}, {% endif %}{% endfor %}</span><span class="mt-3 inline-flex items-center gap-1 text-sm/5 font-medium text-fg-brand">{% translate "Disponibilidade" %}{% include "skeleton/web/components/icon.html" with name="chevron-right" class="size-4" %}</span></span></a></li>
+  {% endfor %}
+  </ul>
+</section>
+{% endif %}
 {% if libraries %}
 <section class="mt-8" aria-labelledby="platform-libraries">
   <h2 id="platform-libraries" class="section-heading">{% translate "Bibliotecas" %}</h2>

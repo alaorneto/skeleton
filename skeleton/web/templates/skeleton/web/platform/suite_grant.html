@@ -1,0 +1,19 @@
+{% extends "skeleton/web/platform/base.html" %}{% load i18n %}
+{% block page_title %}{% translate "Conceder acesso" %} · {{ suite.name }}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div class="min-w-0">
+    <nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{% url 'platform:apps' %}">{% translate "Aplicativos instalados" %}</a></li><li><a href="{% url 'platform:suite-availability' suite.suite_id %}">{% blocktranslate with name=suite.name %}Suíte {{ name }}{% endblocktranslate %}</a></li><li><span aria-current="page">{% translate "Conceder acesso" %}</span></li></ol></nav>
+    <h1>{% blocktranslate with name=suite.name %}Conceder acesso a {{ name }}{% endblocktranslate %}</h1>
+    <p class="page-description">{% translate "A organização passa a poder usar todos os membros da suíte; ela ainda decide se ativa a suíte." %}</p>
+  </div>
+</div>
+<section class="card max-w-2xl">
+  <form method="post" action="{% url 'platform:suite-grant' suite.suite_id %}">
+    {% csrf_token %}
+    {% with form=grant_form %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}{% endwith %}
+    <p class="mt-2 text-sm/6 text-body-subtle">{% translate "No modo “todas”, a concessão só passa a valer quando o modo voltar a “selecionadas”." %}</p>
+    <div class="form-actions"><a class="btn btn-secondary" href="{% url 'platform:suite-availability' suite.suite_id %}">{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% translate "Conceder acesso" %}</button></div>
+  </form>
+</section>
+{% endblock %}

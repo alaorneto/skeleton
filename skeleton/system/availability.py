@@ -117,9 +117,11 @@ def _locked_availability(app_label: str, *, create: bool):
 def set_app_availability(app_label: str, *, user, mode: str, revision: int):
     """CAS on the availability row; ``revision=0`` is the virtual state before the first write."""
     from .models import AppAvailability
+    from .suites import suite_refusal
 
     _require_platform(user)
     _changed()
+    suite_refusal(app_label, field="mode")  # The suite decides its members' availability (#1150).
     if mode not in AppAvailability.Mode.values:
         raise ValidationError({"mode": gettext("Use all ou selected.")})
     if type(revision) is not int:
@@ -155,8 +157,11 @@ def _active_organization(organization_id: UUID):
 @transaction.atomic
 def grant_app(app_label: str, *, user, organization_id: UUID):
     """Admit an organization; re-granting restores the same row (and its prior activation choice)."""
+    from .suites import suite_refusal
+
     _require_platform(user)
     _changed()
+    suite_refusal(app_label, field="organization")  # Granted with its suite (#1150).
     organization = _active_organization(organization_id)
     return _grant_locked(_locked_availability(app_label, create=True), organization)
 
@@ -167,7 +172,9 @@ def grant_by_infrastructure(app_label: str, organization):
     The same locked row and dependency check as ``grant_app``; an app offered to every
     organization needs no grant, and an app without availability is refused.
     """
+    from .app_registry import suite_of
     from .models import AppAvailability
+    from .suites import grant_suite_locked, suite_members
 
     _changed()
     row = _locked_availability(app_label, create=False)
@@ -175,6 +182,9 @@ def grant_by_infrastructure(app_label: str, organization):
         raise ValidationError({"apps": gettext("Defina a disponibilidade da app %(app)s antes.") % {"app": app_label}})
     if row.mode != AppAvailability.Mode.SELECTED:
         return None
+    suite = suite_of(app_label)
+    if suite is not None:
+        grant_suite_locked(suite_members(suite.suite_id), organization)  # With its whole suite (#1150).
     return _grant_locked(row, organization)
 
 
@@ -207,9 +217,11 @@ def revoke_app(app_label: str, *, user, organization_id: UUID, expected_revision
     already revoked, raises ``ConcurrentUpdate`` instead of acting on what nobody saw.
     """
     from .models import AppAvailability, AppOrganizationGrant
+    from .suites import suite_refusal
 
     _require_platform(user)
     _changed()
+    suite_refusal(app_label, field="organization")  # Revoked with its suite (#1150).
     row = _locked_availability(app_label, create=False)
     grant = (
         AppOrganizationGrant.objects.filter(availability=row, granted_organization_id=organization_id).first()

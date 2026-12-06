@@ -13,6 +13,7 @@ from django.views.decorators.http import require_http_methods, require_safe
 from skeleton.access.capabilities import APPS_MANAGE
 from skeleton.service_api import errors as service_errors
 from skeleton.service_api.applications import ApplicationAdministrationService
+from skeleton.service_api.suites import SuiteAdministrationService
 from skeleton.system.administration import (
     application_identity,
     require_apps_manager,
@@ -50,16 +51,112 @@ def _dependency_states(service, actor, manifest):
 @require_safe
 def application_list(request, organization_id):
     states = ApplicationAdministrationService().applications(actor=request.user)
+    suites = SuiteAdministrationService().suites(actor=request.user)
     return render(
         request,
         "skeleton/web/applications.html",
         {
             "organization_id": organization_id,
             "parameter_panel": True,
-            # Available apps and enabled ones the platform withdrew.
-            "applications": [_template_state(state) for state in states],
+            # The suites first (#1150): each one with its members, switched as one unit.
+            "suites": [_template_suite(suite) for suite in suites],
+            # Available standalone apps and enabled ones the platform withdrew.
+            "applications": [_template_state(state) for state in states if not state.suite_id],
         },
     )
+
+
+def _template_suite(suite):
+    return {
+        **{key: value for key, value in asdict(suite).items() if key != "members"},
+        "members": [
+            {**_template_state(member), "optional": member.app_label in suite.optional} for member in suite.members
+        ],
+        "locked": any(
+            "enabled" in member.locked_fields for member in suite.members if member.app_label not in suite.optional
+        ),
+    }
+
+
+def _refusal_messages(request, exc, label):
+    if isinstance(exc, service_errors.Conflict):
+        if exc.code == "setting_locked":
+            messages.error(request, gettext("A ativação de %(label)s é definida pela plataforma.") % {"label": label})
+        elif exc.code == "stale_revision":
+            messages.error(
+                request, gettext("%(label)s mudou em outra aba. Confira e tente de novo.") % {"label": label}
+            )
+        else:
+            raise exc
+        return
+    found = [message for messages_ in exc.errors.values() for message in messages_]
+    for message in found or [gettext("Verifique as dependências ativas.")]:
+        messages.error(request, message)
+
+
+def _posted_switch(request):
+    """(enabled, revision) of a switch form, or None for a stale or forged page."""
+    revision, enabled = request.POST.get("revision", ""), request.POST.get("enabled", "")
+    if not revision.isdigit() or enabled not in ("0", "1"):
+        return None
+    return enabled == "1", int(revision)
+
+
+@tenant_page(capability=_apps_capability)
+@require_http_methods(["POST"])
+def suite_switch(request, organization_id, suite_id):
+    """Switch a whole suite on or off (#1150): every required member, with CAS on the suite revision."""
+    service = SuiteAdministrationService()
+    suite = service.suite(actor=request.user, suite_id=suite_id)  # NotFound: 404.
+    posted = _posted_switch(request)
+    if posted is None:
+        messages.error(request, gettext("A página estava desatualizada. Tente de novo."))
+        return redirect("application-list", organization_id=organization_id)
+    enabled, revision = posted
+    try:
+        service.configure(actor=request.user, suite_id=suite_id, enabled=enabled, expected_revision=revision)
+    except (service_errors.Conflict, service_errors.InvalidInput) as exc:
+        _refusal_messages(request, exc, suite.name)
+    else:
+        messages.success(
+            request,
+            (
+                gettext("Suíte %(label)s ativada.")
+                if enabled
+                else gettext("Suíte %(label)s desativada. Os registros foram preservados.")
+            )
+            % {"label": suite.name},
+        )
+    return redirect("application-list", organization_id=organization_id)
+
+
+@tenant_page(capability=_apps_capability)
+@require_http_methods(["POST"])
+def suite_member_switch(request, organization_id, suite_id, app_label):
+    """Switch one optional member of an active suite on or off (#1150), keeping its configuration."""
+    service = ApplicationAdministrationService()
+    suite = SuiteAdministrationService().suite(actor=request.user, suite_id=suite_id)  # NotFound: 404.
+    if app_label not in suite.optional:
+        raise Http404
+    state = service.application(actor=request.user, app_label=app_label)
+    posted = _posted_switch(request)
+    if posted is None:
+        messages.error(request, gettext("A página estava desatualizada. Tente de novo."))
+        return redirect("application-list", organization_id=organization_id)
+    enabled, revision = posted
+    try:
+        service.configure(
+            actor=request.user,
+            app_label=app_label,
+            enabled=enabled,
+            configuration=tuple((item.name, item.value) for item in state.configuration),
+            expected_revision=revision,
+        )
+    except (service_errors.Conflict, service_errors.InvalidInput) as exc:
+        _refusal_messages(request, exc, state.label)
+    else:
+        messages.success(request, _activation_message(state.label, was_enabled=state.enabled, enabled=enabled))
+    return redirect("application-list", organization_id=organization_id)
 
 
 @tenant_page(capability=_apps_capability)
@@ -171,6 +268,12 @@ def application_configuration(request, organization_id, app_label):
         if dependencies
         else gettext("Sem dependências.")
     )
+    from skeleton.system.suites import is_required_member
+
+    if state.suite_id and is_required_member(app_label):
+        # A required member is switched with its suite on the apps page (#1150).
+        fields["enabled"].disabled = True
+        fields["enabled"].help_text = gettext("Ativado e desativado com a suíte, na página de apps.")
     form_type = type("ApplicationConfigurationForm", (forms.Form,), fields)
     data = request.POST.copy() if request.method == "POST" else None
     from .organization_settings_views import lock_fields

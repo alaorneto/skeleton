@@ -18,6 +18,7 @@ from . import (
     privacy_views,
     remote_instances_views,
     storage_views,
+    suites_views,
     updates,
     views,
 )
@@ -258,6 +259,9 @@ urlpatterns = [
     path("privacy/<uuid:sysid>/decide/", privacy_views.privacy_decide, name="privacy-decide"),
     path("apps/", views.app_list, name="apps"),
     path("apps/<str:app_label>/", views.app_detail, name="app"),
+    path("suites/<str:suite_id>/availability/", suites_views.suite_availability, name="suite-availability"),
+    path("suites/<str:suite_id>/availability/grant/", suites_views.suite_grant, name="suite-grant"),
+    path("suites/<str:suite_id>/availability/revoke/", suites_views.suite_revoke, name="suite-revoke"),
     path("apps/<str:app_label>/availability/", views.app_availability, name="app-availability"),
     path("apps/<str:app_label>/availability/grant/", views.app_grant, name="app-grant"),
     path("apps/<str:app_label>/availability/revoke/", views.app_revoke, name="app-revoke"),

@@ -253,7 +253,25 @@ def activate_for_entitlement(app_label):
 
 
 def _activate_by_infrastructure(app_label):
-    """The activation shared by billing (#396) and the platform (#699), in the current organization."""
+    """The activation shared by billing (#396) and the platform (#699), in the current organization.
+
+    A member of a suite (#1150) comes on with the suite: its required members first, then the
+    app itself when it is an optional member.
+    """
+    from .app_registry import suite_of
+    from .suites import suite_members
+
+    suite = suite_of(app_label)
+    if suite is None:
+        return _activate_one(app_label)
+    members = suite_members(suite.suite_id)
+    record = None
+    for label in (*members.required, *((app_label,) if app_label in members.optional else ())):
+        record = _activate_one(label)
+    return record if app_label in members.optional else _activate_one(app_label)
+
+
+def _activate_one(app_label):
     from skeleton.access.services import organization_lock
     from skeleton.events.core_events import application_changed
 
@@ -285,7 +303,26 @@ def _activate_by_infrastructure(app_label):
 
 
 def _deactivate_by_infrastructure(app_label):
-    """Turn ``app_label`` off in the current organization, keeping its configuration (#699)."""
+    """Turn ``app_label`` off in the current organization, keeping its configuration (#699).
+
+    A required member of a suite (#1150) takes the whole suite off (optional members first);
+    an optional member goes off alone.
+    """
+    from .app_registry import suite_of
+    from .suites import is_required_member, suite_members
+
+    suite = suite_of(app_label)
+    if suite is None or not is_required_member(app_label):
+        return _deactivate_one(app_label)
+    members = suite_members(suite.suite_id, complete=False)
+    record = None
+    for label in (*reversed(members.optional), *reversed(members.required)):
+        current = _deactivate_one(label)
+        record = current if label == app_label else record
+    return record
+
+
+def _deactivate_one(app_label):
     from skeleton.access.services import organization_lock
     from skeleton.events.core_events import application_changed
 
@@ -324,13 +361,21 @@ def assign_app(app_label, *, user, organization_id):
     from skeleton.common.exceptions import ApplicationNotEntitled
     from skeleton.tenancy.context import system_context
 
+    from .app_registry import suite_of
     from .availability import grant_app, platform_availability_map
     from .models import AppAvailability
+    from .suites import grant_suite_locked, suite_members
 
     require_platform_context(user)
     require_not_library(app_label)
     # Dependencies first; the libraries follow the app (#792) and have no availability to grant.
-    labels = [*required_app_labels(app_label), app_label]
+    suite = suite_of(app_label)
+    members = suite_members(suite.suite_id) if suite is not None else None
+    targets = [app_label]
+    if members is not None:
+        # A member comes with its suite (#1150): the required members, then the app if optional.
+        targets = [*members.required, *((app_label,) if app_label in members.optional else ())]
+    labels = list(dict.fromkeys(label for target in targets for label in (*required_app_labels(target), target)))
     for label in labels:
         get_app(label)
         if not AppAvailability.objects.filter(app_label=label).exists():
@@ -341,8 +386,12 @@ def assign_app(app_label, *, user, organization_id):
                     )
                 }
             )
+    if members is not None:
+        from .availability import _active_organization
+
+        grant_suite_locked(members, _active_organization(organization_id))
     for label in labels:
-        if not platform_availability_map([label], organization_id=organization_id)[label]:
+        if suite_of(label) is None and not platform_availability_map([label], organization_id=organization_id)[label]:
             grant_app(label, user=user, organization_id=organization_id)
     with system_context(reason=PLATFORM_APPS_REASON, organization_id=organization_id):
         try:
@@ -364,8 +413,10 @@ def unassign_app(app_label, *, user, organization_id, revoke_grant=True):
     from skeleton.accounts.platform import require_platform_context
     from skeleton.tenancy.context import system_context
 
+    from .app_registry import suite_of
     from .availability import revoke_app
     from .models import AppAvailability
+    from .suites import is_required_member, revoke_suite_locked, suite_members
 
     require_platform_context(user)
     get_app(app_label)
@@ -373,8 +424,17 @@ def unassign_app(app_label, *, user, organization_id, revoke_grant=True):
     with system_context(reason=PLATFORM_APPS_REASON, organization_id=organization_id):
         _deactivate_by_infrastructure(app_label)
     mode = AppAvailability.objects.filter(app_label=app_label).values_list("mode", flat=True).first()
-    if revoke_grant and mode == AppAvailability.Mode.SELECTED:
+    if not revoke_grant or mode != AppAvailability.Mode.SELECTED:
+        return
+    suite = suite_of(app_label)
+    if suite is None:
         revoke_app(app_label, user=user, organization_id=organization_id)
+    elif is_required_member(app_label):
+        # The suite's gate closes as one (#1150); an optional member keeps it open.
+        from .availability import _changed
+
+        _changed()
+        revoke_suite_locked(suite_members(suite.suite_id, complete=False), organization_id)
 
 
 def platform_fields(manifest):
@@ -517,10 +577,12 @@ def configure_application(app_label, *, user, enabled, configuration, revision):
                         )
                     }
                 ) from None
+        was_enabled = bool(record and record.enabled)
+        if enabled != was_enabled:
+            _require_member_switch(app_label, enabled=enabled)
         require_activation_allowed(app_label, enabled=enabled)
         from skeleton.events.core_events import application_changed
 
-        was_enabled = bool(record and record.enabled)
         if record is None:
             record = AppInstallation(
                 organization_id=current_context().organization_id,
@@ -537,6 +599,27 @@ def configure_application(app_label, *, user, enabled, configuration, revision):
         if enabled != was_enabled:
             reconcile_profiles()
         return record
+
+
+def _require_member_switch(app_label, *, enabled):
+    """A required member follows its suite; an optional one comes on only with the suite on (#1150)."""
+    from .app_registry import suite_of
+    from .suites import SUITE_MEMBER, is_required_member, suite_members
+
+    suite = suite_of(app_label)
+    if suite is None:
+        return
+    if is_required_member(app_label):
+        message = gettext("%(app)s faz parte da suíte %(suite)s: ative ou desative a suíte inteira.") % {
+            "app": get_app(app_label).label,
+            "suite": suite.name,
+        }
+        raise ValidationError({"enabled": ValidationError(message, code=SUITE_MEMBER)})
+    if enabled:
+        members = suite_members(suite.suite_id)
+        if not all(application_state(label)["enabled"] for label in members.required):
+            message = gettext("Ative antes a suíte %(suite)s.") % {"suite": suite.name}
+            raise ValidationError({"enabled": ValidationError(message, code="suite_inactive")})
 
 
 def navigation_for_user(user, *, permissions=None):

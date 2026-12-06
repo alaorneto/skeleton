@@ -261,8 +261,13 @@ O que uma suíte **não** muda:
 
 - **Integração:** apps da mesma suíte só se comunicam pela [API de serviços](service-api.md), com a dependência declarada em `dependencies` (numa faixa que aceite a versão da suíte), exatamente como apps de publicadores diferentes. Estar no mesmo repositório não libera modelos, `services.py`, forms ou views de outra app.
 - **Cada app continua inteira:** cada uma tem `app_id`, label, migrations, tabelas, testes, documentação e `AGENTS.md` próprios, e nenhuma grava dados ou arquivos de outra.
-- **Disponibilidade e ativação:** são por app ([instalada ≠ disponível ≠ ativa](#versão-instalação-e-ativação)); instalar a suíte não libera nem ativa nada para as organizações.
-- **Depois de instalada,** cada app segue o caminho normal de atualização ("Atualizar todas as apps" ou junto com o núcleo); a suíte não é atualizada como unidade ([limites](updates.md#limites-desta-versão)).
+- **Instalar não libera nem ativa:** instalar a suíte não disponibiliza nem ativa nada para as organizações ([instalada ≠ disponível ≠ ativa](#versão-instalação-e-ativação)).
+
+A suíte instalada, no entanto, **decide pelos membros** (#1150):
+
+- **Disponibilidade da suíte:** a plataforma disponibiliza a suíte inteira, para todas as organizações ou para as selecionadas, e concede ou revoga cada organização em todos os membros de uma vez (`/platform/suites/<suite_id>/availability/` ou `set_app_availability --suite`). A disponibilidade de um membro não se edita sozinha: a tela do membro diz "Definida pela suíte". Ao instalar a suíte, os membros já instalados ficam com a disponibilidade mais restritiva entre eles.
+- **Ativação na organização:** quem tem `apps.manage` ativa a suíte, e todos os membros obrigatórios ficam ativos numa transação; desativar a suíte desativa todos os membros, com dados e configuração preservados. Um membro opcional é ligado e desligado sozinho, mas só com a suíte ativa. Ligar ou desligar um membro obrigatório sozinho é recusado.
+- **Limites e configuração de cada membro** continuam por app; a trava `apps.<app_label>.enabled` de um membro vale também quando a suíte é ligada ou desligada ([configurações geridas](managed-settings.md)).
 
 | Conceito | O que agrupa | Quem decide |
 |---|---|---|
