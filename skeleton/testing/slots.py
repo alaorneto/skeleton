@@ -138,7 +138,7 @@ def resolve_slot_for(slot_name: str, *, actor: Any, organization: Any, **subject
     from skeleton.web.slots import resolve_slot
 
     with _acting(slot_name, actor, organization) as user:
-        return resolve_slot(_request(user), slot_name, **subject)
+        return resolve_slot(_request(user), slot_name, load_deferred=False, **subject)
 
 
 def render_slot_for(slot_name: str, *, actor: Any, organization: Any, **subject: UUID) -> str:
@@ -146,7 +146,7 @@ def render_slot_for(slot_name: str, *, actor: Any, organization: Any, **subject:
     from skeleton.web.slots import render_slot_html
 
     with _acting(slot_name, actor, organization) as user:
-        return str(render_slot_html(_request(user), slot_name, **subject))
+        return str(render_slot_html(_request(user), slot_name, load_deferred=False, **subject))
 
 
 @dataclasses.dataclass(frozen=True)
@@ -347,7 +347,9 @@ def _page_view(slot: Any, subject: Mapping[str, UUID], seen: list[tuple[Any, ...
 
     def view(request: Any, organization_id: UUID) -> Any:
         html = engines["django"].from_string(source).render({"slot_name": slot.name, "subject": subject}, request)
-        seen.append(resolve_slot(request, slot.name, **subject))  # Kept on the request: no second run.
+        seen.append(
+            resolve_slot(request, slot.name, load_deferred=False, **subject)
+        )  # Kept on the request: no second run.
         return HttpResponse(html)
 
     if slot.audience == "external":
