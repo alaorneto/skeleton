@@ -36,6 +36,9 @@ dependencies = [
 [project.optional-dependencies]
 # Private attachment storage on S3 (STORAGES["skeleton_files"] with SKELETON_FILES_BACKEND=s3).
 s3 = ["django-storages[s3]>=1.14.6,<2", "boto3>=1.44.1,<2"]
+# Printable documents (skeleton/documents, #1183): WeasyPrint turns paged HTML+CSS into PDF and
+# needs Pango and HarfBuzz from the system (docs/deployment.md). Imported only when a document renders.
+pdf = ["weasyprint>=69,<70"]
 # Observability (#87): each extra is off by default and imported only when configured.
 # Prometheus metrics at /metrics, behind SKELETON_METRICS_TOKEN (#175).
 metrics = ["prometheus-client>=0.21,<1"]
@@ -72,6 +75,7 @@ markers = [
     "closed_app_defaults: o skeleton_db não abre nem ativa as apps (prova o default fechado, #22)",
     "no_api_contract: não valida as respostas de /api/v1/ contra o schema OpenAPI (#179)",
     "needs_example_app: exige examples.notes (SKELETON_ENABLE_EXAMPLE_APP=true); pulado sem ela, erro com SKELETON_TEST_REQUIRE_EXAMPLE_APP=1",
+    "needs_pdf_engine: exige o motor de PDF (extra pdf com Pango); pulado sem ele, erro com SKELETON_TEST_REQUIRE_PDF_ENGINE=1",
 ]
 
 [tool.coverage.run]

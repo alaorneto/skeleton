@@ -14,8 +14,11 @@ concurrency:
 
 env:
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
-  # Bibliotecas nativas exigidas pelos wheels SAML travados (mesmas do Dockerfile).
-  SYSTEM_PACKAGES: libxml2 libxmlsec1 libxmlsec1-openssl xmlsec1
+  # Bibliotecas nativas exigidas pelos wheels SAML travados e pelo motor de PDF (#1183), mais as
+  # fontes dos documentos: as mesmas do Dockerfile.
+  SYSTEM_PACKAGES: >-
+    libxml2 libxmlsec1 libxmlsec1-openssl xmlsec1
+    libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz0b libharfbuzz-subset0 fonts-liberation fonts-dejavu-core
   # #721: an apt mirror that stalls fails the request instead of hanging the runner. Every apt
   # step also has its own timeout and every job one above its usual duration (docs/testing.md).
   APT_OPTIONS: >-
@@ -137,6 +140,8 @@ jobs:
       SKELETON_ENABLE_EXAMPLE_APP: "true"
       # Tests marked needs_example_app fail instead of skipping without the example app (#264).
       SKELETON_TEST_REQUIRE_EXAMPLE_APP: "1"
+      # Tests marked needs_pdf_engine fail instead of skipping without WeasyPrint and Pango (#1183).
+      SKELETON_TEST_REQUIRE_PDF_ENGINE: "1"
       # The core suite runs without first-party apps (#66); each one adds its own suite.
       SKELETON_BUNDLED_APPS: ${{ matrix.bundled || '' }}
       SKELETON_TEST_ALLOW_SCHEMA_RESET: "1"
