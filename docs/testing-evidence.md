@@ -4,6 +4,17 @@ Registro do que rodou em cada rodada, com os comandos da época. As rodadas ante
 
 As rodadas anteriores à primeira release publicada (`v0.1.0`, #569) citam números de versão do desenvolvimento ("core/agente 0.3.0", "0.4.0", "0.5.0"), que nunca foram publicados e não correspondem às releases de mesmo número: são marcos internos daquela época, conservados como foram registrados. As versões publicadas e o que cada uma trouxe estão no [CHANGELOG](../CHANGELOG.md).
 
+## Várias sugestões incluídas no plano de uma vez (#1155)
+
+Rodada de 2026-12-06. Windows 11, PostgreSQL de `tools/dev_postgres.py` com a role runtime.
+
+| Comando | Resultado |
+|---|---|
+| `pytest tests/unit/test_update_suggestion_batch.py` | 11 passed |
+| `pytest tests/integration/test_release_dependencies.py tests/integration/test_platform_boundary.py -n 4` | 39 passed |
+
+Cobertos: um único formulário com uma caixa por sugestão (a primeira de cada problema marcada, uma por componente), lote buscado item a item e uma única prévia (`core_update` mantido, plano de app promovido a `update`), falha no meio do lote preservando os digests já buscados sem prévia, e recusas sem contato com o agente (lote vazio, duas versões do mesmo componente, formato, tamanho, fonte inválida, mais de 20 itens, origem `uninstall`/`reinstall`, CSRF). Reautenticação recente segue coberta por `test_platform_boundary.py`. A tela de problemas foi renderizada pelo cliente de testes e conferida no navegador (caixas marcadas e botão "Incluir selecionados no plano"). Smoke com agente Linux real: não executado.
+
 ## Bibliotecas sem menu nem telas de membro (epic #1114: #1111, #1112, #1113)
 
 Rodada de 2026-12-02. Windows 11, PostgreSQL de `tools/dev_postgres.py` com a role runtime, `SKELETON_ENABLE_EXAMPLE_APP=true`.
