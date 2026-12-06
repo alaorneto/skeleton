@@ -19,6 +19,9 @@ A long operation the person started (#1163) is followed the same way: the page d
 next_url}``. ``message`` is plain text already translated here (the script only sets
 ``textContent``); ``next_url`` is only ever a local path, where the page goes when the operation
 ends. The status route has the same guards as the operation it reports.
+
+Code that already reversed the route on the server (a dashboard widget or a slot panel, #1166)
+draws the same placeholder with :func:`deferred_region_html`.
 """
 
 from __future__ import annotations
@@ -28,14 +31,58 @@ from typing import Any
 
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import render
+from django.template.loader import render_to_string
 from django.utils.cache import patch_cache_control, patch_vary_headers
 from django.utils.functional import Promise
+from django.utils.safestring import SafeString
 
 FRAGMENT_HEADER = "X-Skeleton-Fragment"
 OPERATION_STATES = frozenset({"pending", "running", "done", "failed"})
 MAX_MESSAGE = 500
 DEFAULT_BASE = "skeleton/web/base.html"
 PAGE_TEMPLATE = "skeleton/web/fragment-page.html"
+REGION_TEMPLATE = "skeleton/web/components/deferred-region.html"
+DEFAULT_TIMEOUT = 15
+MAX_TIMEOUT = 120
+MIN_REFRESH = 5
+
+
+def deferred_region_html(
+    url: str,
+    *,
+    request: HttpRequest | None = None,
+    label: Any = None,
+    title: Any = None,
+    timeout: int = DEFAULT_TIMEOUT,
+    refresh: int | None = None,
+) -> SafeString:
+    """The placeholder of a region that ``site.js`` fills from ``url``, a local path the server reversed.
+
+    The same block as ``{% deferred_region %}``: ``label`` while it loads, ``title`` for the link
+    without JavaScript, ``timeout`` and ``refresh`` in seconds. ``ValueError`` for a URL that is not
+    a local path or an option out of range: a programming error of the page, never client input.
+    """
+    if local_path(url) is None:
+        raise ValueError("deferred_region_html takes a local path reversed on the server.")
+    if isinstance(timeout, bool) or not isinstance(timeout, int) or not 1 <= timeout <= MAX_TIMEOUT:
+        raise ValueError(f"timeout must be between 1 and {MAX_TIMEOUT} seconds.")
+    if refresh is not None and (
+        isinstance(refresh, bool) or not isinstance(refresh, int) or not MIN_REFRESH <= refresh <= 24 * 3600
+    ):
+        raise ValueError(f"refresh must be at least {MIN_REFRESH} seconds.")
+    return SafeString(
+        render_to_string(
+            REGION_TEMPLATE,
+            {
+                "url": url,
+                "label": label,
+                "title": title,
+                "timeout_ms": timeout * 1000,
+                "refresh_ms": refresh * 1000 if refresh else None,
+            },
+            request=request,
+        )
+    )
 
 
 def is_fragment_request(request: HttpRequest) -> bool:

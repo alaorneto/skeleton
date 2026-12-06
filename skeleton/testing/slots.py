@@ -15,7 +15,10 @@ def test_loyalty_highlight(scenario):
 ```
 
 ``assert_slot_contract`` runs the steps of ``SLOT_CONTRACT_STEPS`` in order and stops at the
-first that fails, with a ``SlotContractError`` (an ``AssertionError``) naming the step.
+first that fails, with a ``SlotContractError`` (an ``AssertionError``) naming the step. A deferred
+panel (``deferred=True``, #1166) is looked at once loaded; step 6 proves that the page never runs
+its ``context`` and that its route isolates the failure, and the step of ``DEFERRED_PANEL_STEPS``
+that the route keeps the guard.
 ``isolated_slots()`` keeps what a test declares or contributes out of the next test;
 ``resolve_slot_for`` and ``render_slot_for`` resolve or draw a slot as a person in an
 organization, in the context of the slot's audience (member or portal).
@@ -40,6 +43,7 @@ from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 __all__ = [
+    "DEFERRED_PANEL_STEPS",
     "SLOT_CONTRACT_STEPS",
     "ForcedSlotFailure",
     "SlotContractError",
@@ -59,6 +63,9 @@ SLOT_CONTRACT_STEPS = {
     6: "a context that raises never takes the page down",
     7: "links carry only the organization and the subject's sysid values",
 }
+# The step only a deferred panel runs (#1166), after the others: (*SLOT_CONTRACT_STEPS, *DEFERRED_PANEL_STEPS).
+DEFERRED_PANEL_STEPS = {8: "a deferred panel loads only through its route, which keeps the guard"}
+_STEPS = {**SLOT_CONTRACT_STEPS, **DEFERRED_PANEL_STEPS}
 # The test page of step 6, mounted in front of the project's URLconf for one request.
 PAGE_PATH = "slot-contract/"
 _LINK_ATTRIBUTES = frozenset({"href", "src", "action", "formaction"})
@@ -71,7 +78,7 @@ class SlotContractError(AssertionError):
     def __init__(self, contribution: str, step: int, detail: str) -> None:
         self.contribution = contribution
         self.step = step
-        super().__init__(f"Slot contract of {contribution}, step {step} ({SLOT_CONTRACT_STEPS[step]}): {detail}")
+        super().__init__(f"Slot contract of {contribution}, step {step} ({_STEPS[step]}): {detail}")
 
 
 class ForcedSlotFailure(RuntimeError):
@@ -190,8 +197,9 @@ def _look(slot_name: str, name: str, *, actor: Any, organization: Any, subject: 
 
     with _failures(name) as failures, _acting(slot_name, actor, organization) as user:
         request = _request(user)
-        html = str(render_slot_html(request, slot_name, **subject))
-        items = resolve_slot(request, slot_name, **subject)  # Kept on the request: context ran once.
+        # A deferred panel is looked at as the person sees it once its region loaded (#1166).
+        html = str(render_slot_html(request, slot_name, load_deferred=True, **subject))
+        items = resolve_slot(request, slot_name, load_deferred=True, **subject)  # Kept: context ran once.
     item = next((found for found in items if found.contribution.name == name), None)
     return _Look(item, items, html, tuple(failures))
 
@@ -391,6 +399,71 @@ def _page(slot: Any, name: str, *, actor: Any, organization: Any, subject: Mappi
     return response.status_code, response.content.decode(), item
 
 
+def _fragment(
+    slot: Any, name: str, *, actor: Any, organization: Any, subject: Mapping[str, UUID], extra: str = ""
+) -> tuple[int, str]:
+    """Request the route of a deferred panel (#1166) as ``actor``; the status and the HTML."""
+    from django.test import Client
+    from django.urls import reverse
+    from django.utils.http import urlencode
+
+    url = reverse("web:slot-panel", kwargs={"organization_id": organization.pk, "slot": slot.name, "name": name})
+    query = urlencode([(key, str(subject[key])) for key in slot.subject]) + extra
+    client = Client()
+    client.force_login(actor)
+    response = client.get(f"{url}?{query}", headers={"X-Skeleton-Fragment": "1"})
+    return response.status_code, response.content.decode()
+
+
+def _deferred_page(contribution_name: str, slot: Any, *, actor: Any, organization: Any, subject: Any) -> None:
+    """Step 6 of a deferred panel: the page draws its region without running ``context``; the route isolates it."""
+    try:
+        with _failures(contribution_name) as failures:
+            status, _html, item = _page(
+                slot, contribution_name, actor=actor, organization=organization, subject=subject
+            )
+    except Exception as error:
+        raise SlotContractError(
+            contribution_name, 6, f"the test page raised {type(error).__name__}: {error}"
+        ) from error
+    if status != 200:
+        raise SlotContractError(contribution_name, 6, f"the test page answered {status}, not 200.")
+    if item is None or not item.deferred_url or item.data is not None:
+        raise SlotContractError(contribution_name, 6, "the deferred panel is not on the page as a region to load.")
+    if failures:
+        raise SlotContractError(contribution_name, 6, "the page ran the context of a deferred panel.")
+    with _failures(contribution_name) as failures, _context_raising(contribution_name):
+        status, html = _fragment(slot, contribution_name, actor=actor, organization=organization, subject=subject)
+    if status != 200 or not html.strip():
+        raise SlotContractError(
+            contribution_name, 6, f"the route of the failed panel answered {status} without the neutral box."
+        )
+    if not failures:
+        raise SlotContractError(
+            contribution_name, 6, "the failure was not logged as slots.contribution_failed for this contribution."
+        )
+
+
+def _deferred_guard(contribution_name: str, slot: Any, scenario: Any, allowed: Any, denied: Any, subject: Any) -> None:
+    """Step 8: the route answers the allowed person and nobody else, with nothing but the subject."""
+    status, html = _fragment(slot, contribution_name, actor=allowed, organization=scenario.a, subject=subject)
+    if status != 200 or not html.strip():
+        raise SlotContractError(contribution_name, 8, f"the route answered {status} to allowed_actor.")
+    status, _html = _fragment(slot, contribution_name, actor=denied, organization=scenario.a, subject=subject)
+    if status != 404:
+        raise SlotContractError(contribution_name, 8, f"the route answered {status} to denied_actor, not 404.")
+    status, _html = _fragment(
+        slot, contribution_name, actor=allowed, organization=scenario.a, subject=subject, extra="&next=%2F"
+    )
+    if status != 404:
+        raise SlotContractError(contribution_name, 8, "the route accepted a parameter outside the subject.")
+    status, html = _fragment(slot, contribution_name, actor=allowed, organization=scenario.b, subject=subject)
+    if status == 200 and (html.strip() or str(scenario.a.pk) in html):
+        raise SlotContractError(
+            contribution_name, 8, "in organization B, the route shows the panel for a subject of A."
+        )
+
+
 def assert_slot_contract(
     contribution_name: str,
     *,
@@ -511,26 +584,32 @@ def assert_slot_contract(
         steps.append(5)
 
         # 6. A context that raises: the page answers 200 and the contribution is gone (a panel: the neutral box).
-        try:
-            with _failures(contribution_name) as failures:
-                status, html, item = _page(
-                    slot, contribution_name, actor=allowed_actor, organization=scenario.a, subject=subject_a
+        deferred = contribution.deferred is True and slot.kind == "panel" and slot.audience == "member"
+        if deferred:
+            _deferred_page(contribution_name, slot, actor=allowed_actor, organization=scenario.a, subject=subject_a)
+        else:
+            try:
+                with _failures(contribution_name) as failures:
+                    status, html, item = _page(
+                        slot, contribution_name, actor=allowed_actor, organization=scenario.a, subject=subject_a
+                    )
+            except Exception as error:
+                raise SlotContractError(
+                    contribution_name, 6, f"the test page raised {type(error).__name__}: {error}"
+                ) from error
+            if status != 200:
+                raise SlotContractError(contribution_name, 6, f"the test page answered {status}, not 200.")
+            if item is not None:
+                raise SlotContractError(contribution_name, 6, "the contribution is still on the page.")
+            if not failures:
+                raise SlotContractError(
+                    contribution_name,
+                    6,
+                    "the failure was not logged as slots.contribution_failed for this contribution.",
                 )
-        except Exception as error:
-            raise SlotContractError(
-                contribution_name, 6, f"the test page raised {type(error).__name__}: {error}"
-            ) from error
-        if status != 200:
-            raise SlotContractError(contribution_name, 6, f"the test page answered {status}, not 200.")
-        if item is not None:
-            raise SlotContractError(contribution_name, 6, "the contribution is still on the page.")
-        if not failures:
-            raise SlotContractError(
-                contribution_name, 6, "the failure was not logged as slots.contribution_failed for this contribution."
-            )
-        frame = "slot-" + contribution_name.replace(".", "-").replace("_", "-")
-        if slot.kind == "panel" and f'id="{frame}"' not in html:
-            raise SlotContractError(contribution_name, 6, "the failed panel does not show the neutral box.")
+            frame = "slot-" + contribution_name.replace(".", "-").replace("_", "-")
+            if slot.kind == "panel" and f'id="{frame}"' not in html:
+                raise SlotContractError(contribution_name, 6, "the failed panel does not show the neutral box.")
         steps.append(6)
 
         # 7. The links of step 1 carry only the organization and the subject's sysid values.
@@ -538,6 +617,11 @@ def assert_slot_contract(
         if problem:
             raise SlotContractError(contribution_name, 7, problem)
         steps.append(7)
+
+        # 8. A deferred panel: its route answers the allowed person only, with nothing but the subject.
+        if deferred:
+            _deferred_guard(contribution_name, slot, scenario, allowed_actor, denied_actor, subject_a)
+            steps.append(8)
     return tuple(steps)
 
 

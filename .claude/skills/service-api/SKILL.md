@@ -39,6 +39,7 @@ Exponha apenas o mínimo necessário: todo método público passa a integrar o c
 5. Em alterações, passe `expected_revision` ao CAS. O `@service_method` já traduz `ConcurrentUpdate` para `Conflict(code="stale_revision")` — não capture a exceção nem importe módulos internos de erro, e nunca retente silenciosamente.
 6. Não abra `system_context`, não troque de organização, não faça commit e não execute I/O externo (email ou HTTP) dentro do método; delegue para jobs, eventos ou `on_commit` com dados já materializados.
 7. Faça views, endpoints REST e jobs da própria app chamarem `service_api` para manter um único caminho autorizado.
+8. Quadros do painel (`DashboardWidget`) carregam depois da página por padrão; um `panel` de encaixe que agrega ou lê muito declara `deferred=True` (núcleo 0.20.0 em diante, `compatibility.skeleton` com esse piso). O `context` roda então numa rota própria do núcleo, no mesmo contexto de tenant, e continua autorizando pela API de serviços da app: uma recusa vira 404, `None` esconde a moldura ([painéis adiados](../../../docs/extending.md#painéis-adiados)). Deixe síncrono só o que lê pouco e precisa aparecer com a página.
 
 ## 3. Declarar
 

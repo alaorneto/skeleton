@@ -1026,6 +1026,9 @@ const loadRegion = async (region, {quiet = false} = {}) => {
     const content = document.createElement("template");
     content.innerHTML = await response.text();
     const hadFocus = region.contains(document.activeElement);
+    // A panel with nothing to show now (#1166) answers empty: its frame goes away with it.
+    const frame = region.closest("[data-deferred-frame]");
+    if (frame) frame.hidden = !content.content.textContent.trim() && !content.content.querySelector("*:not(template)");
     region.replaceChildren(content.content);
     shown = true;
     state.shown = true;

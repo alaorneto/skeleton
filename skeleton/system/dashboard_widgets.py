@@ -50,7 +50,9 @@ class DashboardWidget:
     ``label`` names the box in the editor and is its default title. ``template`` is the app's own
     template; ``context(*, request, actor)`` returns its mapping and authorizes by the app's service
     API (default deny). The optional gate, like a menu entry: ``(table_key, action)`` among the
-    person's table permissions, or ``capability`` among their capabilities.
+    person's table permissions, or ``capability`` among their capabilities. ``deferred`` (#1166,
+    the default): the dashboard draws the box with "Carregando…" and ``context`` runs in a request
+    of its own, so a slow widget never delays the page; ``False`` runs it with the page, as before.
     """
 
     name: str
@@ -61,6 +63,7 @@ class DashboardWidget:
     table_key: str = ""
     action: str = "read"
     capability: str = ""
+    deferred: bool = True
 
 
 # The organization dashboard as a slot of the core (#1055); declared in SystemConfig.ready().
@@ -102,6 +105,7 @@ def widget_contribution(widget: DashboardWidget) -> SlotContribution:
         table_key=widget.table_key,
         action=widget.action,
         capability=widget.capability,
+        deferred=widget.deferred,
     )
 
 
@@ -197,6 +201,13 @@ def dashboard_widget_problems() -> list[str]:
             problems.append(f"{widget.name}: action {widget.action!r} is not a table action")
         if not callable(widget.context):
             problems.append(f"{widget.name}: context is not callable")
+        if not isinstance(widget.deferred, bool):
+            problems.append(f"{widget.name}: deferred must be True or False")
+        elif widget.deferred is False:  # Only an explicit False is new (#1166): True is the default.
+            from .checks.slots import deferred_floor_problem
+
+            if floor := deferred_floor_problem(widget.owner_app):
+                problems.append(f"{widget.name}: {floor[0]}")
         try:
             get_template(widget.template)
         except TemplateDoesNotExist:
