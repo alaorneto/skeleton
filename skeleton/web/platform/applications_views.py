@@ -43,25 +43,38 @@ def _app_manifest(app_label):
 @require_safe
 def app_list(request):
     from skeleton.system.administration import application_identity
-    from skeleton.system.app_registry import all_apps, dependent_app_labels
+    from skeleton.system.app_registry import all_apps, all_suites, dependent_app_labels, suite_of
+    from skeleton.system.suites import suite_members
 
     def card(manifest):
         # One card for apps and libraries (#807): kind, version, origin and dependencies; a
         # first-party library (#792) also lists the apps that use it.
+        suite = suite_of(manifest.app_label)
         return {
             **application_identity(manifest),
             "library": manifest.library,
             "requires": _app_labels(manifest.dependencies),
             "used_by": _app_labels(dependent_app_labels(manifest.app_label)) if manifest.library else [],
+            "suite": suite.name if suite is not None else "",  # Its availability is the suite's (#1150).
         }
 
     manifests = sorted(all_apps(), key=lambda manifest: manifest.label)
     applications = [card(manifest) for manifest in manifests if not manifest.library]
     libraries = [card(manifest) for manifest in manifests if manifest.library]
+    suites = [
+        {
+            "suite_id": suite.suite_id,
+            "name": suite.name,
+            "description": suite.description,
+            "version": suite.version,
+            "members": _app_labels(suite_members(suite.suite_id, complete=False).labels),
+        }
+        for suite in all_suites()
+    ]
     return render(
         request,
         "skeleton/web/platform/apps.html",
-        {"platform_section": "apps", "applications": applications, "libraries": libraries},
+        {"platform_section": "apps", "applications": applications, "libraries": libraries, "suites": suites},
     )
 
 
@@ -139,16 +152,20 @@ def _availability_page(
 ):
     """Availability of one app (#23): global rows only; no organization's activation is read here."""
     from skeleton.system.administration import application_identity
+    from skeleton.system.app_registry import suite_of
     from skeleton.system.availability import availability_summary
     from skeleton.system.limits import MEMBERS, base_for
 
     summary = availability_summary(manifest.app_label, user=request.user)
+    suite = suite_of(manifest.app_label)
     return render(
         request,
         "skeleton/web/platform/app_availability.html",
         {
             "platform_section": "apps",
             "application": application_identity(manifest),
+            # A member's mode and grants are the suite's (#1150): the page points there.
+            "suite": {"suite_id": suite.suite_id, "name": suite.name} if suite is not None else None,
             "availability": summary,
             "requires": _app_labels(summary.requires),
             "required_by": _app_labels(summary.required_by),

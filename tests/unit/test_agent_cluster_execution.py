@@ -13,6 +13,7 @@ pytest.importorskip("fcntl", reason="O agente de deployment exige fcntl (Linux o
 
 from deployment_agent import execution  # noqa: E402
 from deployment_agent.storage import AgentError  # noqa: E402
+from tests.unit.agent_helpers import RELEASE_COMMANDS  # noqa: E402
 from tests.unit.test_deployment_journal import approved_deployment  # noqa: E402, F401 - the fixture
 
 pytestmark = pytest.mark.posix
@@ -74,7 +75,7 @@ def primary(approved_deployment, monkeypatch, tmp_path):  # noqa: F811 - the imp
         return lambda *args, **kwargs: log.append((name, *(str(argument) for argument in args[:2])))
 
     service.backend.drain = recorder("drain")
-    service.backend.probe = lambda path: {"migrations": [], "applied": [], "targets": []}
+    service.backend.probe = lambda path: {"commands": RELEASE_COMMANDS, "migrations": [], "applied": [], "targets": []}
     service.backend.backup = lambda *args: log.append(("backup",)) or str(tmp_path / "backup.json")
 
     def manage(release, argv, profile, code):

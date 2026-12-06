@@ -10,6 +10,8 @@ isolation of the rendering. These checks report it before a release:
   owner app not installed, a part that does not fit the slot's kind, a template that does not
   exist, a ``url_name`` that does not resolve with the organization and the subject, an unknown
   table or table action;
+- ``E056`` also asks for ``compatibility.skeleton`` from 0.21.0 on in an app that declares a
+  deferred panel (#1166): an older core refuses the field when the app starts;
 - ``W056``: only with ``SKELETON_SLOTS_STRICT = True``, a contribution to a slot no installed app
   declares. Off by default: contributing to the slot of an app that is not installed is legitimate
   (the contribution stays inert).
@@ -205,7 +207,35 @@ def contribution_problems(
                 f"Use em action uma das ações de tabela: {', '.join(sorted(ACTIONS))}.",
             )
         )
+    if contribution.deferred is True and (floor := deferred_floor_problem(contribution.owner_app)):
+        problems.append(floor)
     return problems
+
+
+def deferred_floor_problem(app_label: str) -> tuple[str, str] | None:
+    """Why an app that sets ``deferred`` (#1166) may start on a core without it, or ``None``.
+
+    Only an app with a canonical manifest declares the range of cores it runs on; a project-local
+    app without one runs on this core only.
+    """
+    from ..app_registry import get_app
+    from ..packaging.limits import DEFERRED_PANELS_CORE_MINIMUM
+    from ..packaging.primitives import _core_floor_at_least
+
+    try:
+        manifest = get_app(app_label)
+    except (KeyError, LookupError):
+        return None
+    canonical = getattr(manifest, "canonical", None) or {}
+    specifier = (canonical.get("compatibility") or {}).get("skeleton") if isinstance(canonical, dict) else None
+    if not isinstance(specifier, str) or _core_floor_at_least(specifier, DEFERRED_PANELS_CORE_MINIMUM):
+        return None
+    return (
+        f"deferred needs compatibility.skeleton from {DEFERRED_PANELS_CORE_MINIMUM} on, and {app_label} "
+        f"declares {specifier!r}",
+        f"Declare em compatibility.skeleton '>={DEFERRED_PANELS_CORE_MINIMUM}' ou não use deferred: um núcleo "
+        "anterior recusa o campo quando a app sobe.",
+    )
 
 
 def inert_contributions() -> tuple[SlotContribution, ...]:

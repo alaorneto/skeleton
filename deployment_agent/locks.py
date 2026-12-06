@@ -16,10 +16,8 @@ from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 from packaging.version import Version
 
-from skeleton.system.packages import (
-    PackageError,
-    validate_wheel_set,
-)
+from skeleton_protocol.errors import PackageError
+from skeleton_protocol.wheels import validate_wheel_set
 
 from .environments import publisher_environment
 from .storage import AgentError, atomic_bytes, atomic_json, file_hash

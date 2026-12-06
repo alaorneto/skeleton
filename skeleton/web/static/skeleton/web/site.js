@@ -1,7 +1,18 @@
 "use strict";
 
+// Every enhancement below runs on the page and again on each part inserted later, such as a deferred
+// region (#1162): enhancer(root => ...) registers one, within(root, selector) finds its elements in
+// that part only (the root itself included), and enhance(root) runs them all on it.
+const enhancers = [];
+const enhancer = run => enhancers.push(run);
+const within = (root, selector) =>
+  [...(root instanceof Element && root.matches(selector) ? [root] : []), ...root.querySelectorAll(selector)];
+const enhance = root => {
+  for (const run of enhancers) run(root);
+};
+
 // Native sections are the no-JavaScript interface; tabs are progressive only.
-for (const navigation of document.querySelectorAll("[data-tabs]")) {
+enhancer(root => { for (const navigation of within(root, "[data-tabs]")) {
   const container = navigation.parentElement;
   const buttons = [...navigation.querySelectorAll("[data-tab]")];
   const panels = new Map();
@@ -68,22 +79,22 @@ for (const navigation of document.querySelectorAll("[data-tabs]")) {
       target.scrollIntoView({block: "center"});
     }
   });
-}
+} });
 
-for (const field of document.querySelectorAll(".field")) {
+enhancer(root => { for (const field of within(root, ".field")) {
   const checkbox = field.querySelector(".change-control input[type='checkbox']");
   const input = [...field.querySelectorAll("input,textarea,select")].find(element => element !== checkbox);
   if (!checkbox || !input) continue;
   const update = () => { input.disabled = !checkbox.checked; };
   checkbox.addEventListener("change", update);
   update();
-}
+} });
 
 const summary = document.querySelector("[data-error-summary]");
 if (summary) summary.focus();
 
 let picker = null;
-for (const link of document.querySelectorAll("[data-reference-picker]")) {
+enhancer(root => { for (const link of within(root, "[data-reference-picker]")) {
   link.addEventListener("click", event => {
     if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     const popup = window.open(link.href, "skeleton-reference", "popup,width=760,height=650");
@@ -92,7 +103,7 @@ for (const link of document.querySelectorAll("[data-reference-picker]")) {
               record: link.dataset.record || null, inputId: link.dataset.inputId};
     event.preventDefault();
   });
-}
+} });
 window.addEventListener("message", event => {
   if (!picker || event.origin !== location.origin || event.source !== picker.popup) return;
   const message = event.data;
@@ -111,13 +122,13 @@ window.addEventListener("message", event => {
 });
 
 // Link tabs (e.g. update steps) scroll horizontally on narrow screens: keep the current one visible.
-for (const current of document.querySelectorAll(".link-tabs [aria-current]")) {
+enhancer(root => { for (const current of within(root, ".link-tabs [aria-current]")) {
   const strip = current.parentElement;
   strip.scrollLeft = Math.max(0, current.offsetLeft - strip.offsetLeft - 16);
-}
+} });
 
 // Web push opt-in (#56): the section stays hidden without JavaScript or browser support.
-for (const section of document.querySelectorAll("[data-push-optin]")) {
+enhancer(root => { for (const section of within(root, "[data-push-optin]")) {
   if (!("serviceWorker" in navigator) || !("PushManager" in window) || !window.isSecureContext) continue;
   const enable = section.querySelector("[data-push-enable]");
   const disable = section.querySelector("[data-push-disable]");
@@ -159,12 +170,12 @@ for (const section of document.querySelectorAll("[data-push-optin]")) {
       show(false);
     });
   });
-}
+} });
 
 // Colour swatches: applied through the CSSOM, which a strict style-src allows (inline style attributes are not, #266).
-for (const swatch of document.querySelectorAll("[data-swatch]")) {
+enhancer(root => { for (const swatch of within(root, "[data-swatch]")) {
   swatch.style.background = swatch.dataset.swatch;
-}
+} });
 
 // Double-submit guard (#474): a second submit of the same POST form is ignored until the page
 // changes. Buttons are marked aria-disabled, never disabled: a disabled button would not send its
@@ -173,7 +184,7 @@ for (const swatch of document.querySelectorAll("[data-swatch]")) {
 // The button that sent the form also shows it is working (#817): aria-busy draws a spinning ring
 // in place of its icon (site.css), and data-busy-label, when present, replaces its text.
 const submitButtons = "button[type=submit], button:not([type]), input[type=submit]";
-for (const form of document.querySelectorAll("form")) {
+enhancer(root => { for (const form of within(root, "form")) {
   if ((form.getAttribute("method") || "get").toLowerCase() !== "post") continue;
   if (form.hasAttribute("data-allow-resubmit")) continue;
   form.addEventListener("submit", event => {
@@ -200,7 +211,7 @@ for (const form of document.querySelectorAll("form")) {
       }
     }, 0);
   });
-}
+} });
 window.addEventListener("pageshow", () => {
   for (const form of document.querySelectorAll("form[data-submitted]")) {
     delete form.dataset.submitted;
@@ -267,7 +278,7 @@ for (const message of document.querySelectorAll("[data-flash]")) {
 // Organization identifier availability while the person types (#765). Only guidance: the server
 // checks again when the form is saved, and without JavaScript the form works the same. One request
 // per pause in typing; a newer request aborts the previous one.
-for (const input of document.querySelectorAll("input[data-slug-check]")) {
+enhancer(root => { for (const input of within(root, "input[data-slug-check]")) {
   const status = document.createElement("p");
   status.id = input.id + "_availability";
   status.className = "helptext";
@@ -324,11 +335,11 @@ for (const input of document.querySelectorAll("input[data-slug-check]")) {
     clearTimeout(timer);
     check();
   });
-}
+} });
 
 // Show/hide a secret (#952): data-reveal on a password input (skeleton.web.form_widgets.SecretInput).
 // The labels come from the server (data-reveal-show/-hide); without JavaScript it is a plain password.
-for (const input of document.querySelectorAll("input[type=password][data-reveal]")) {
+enhancer(root => { for (const input of within(root, "input[type=password][data-reveal]")) {
   const wrapper = document.createElement("span");
   wrapper.className = "secret-field";
   input.before(wrapper);
@@ -357,7 +368,7 @@ for (const input of document.querySelectorAll("input[type=password][data-reveal]
   if (input.form) input.form.addEventListener("submit", conceal);
   window.addEventListener("pageshow", conceal);
   wrapper.append(button);
-}
+} });
 
 // Lists of choices (#996): every select becomes one field where one types to filter and picks from
 // the list right under it (WAI-ARIA combobox with list autocomplete). The select stays the real
@@ -732,7 +743,7 @@ const enhanceSelect = select => {
   sync();
   showChoice();
 };
-for (const select of document.querySelectorAll("select")) enhanceSelect(select);
+enhancer(root => { for (const select of within(root, "select")) enhanceSelect(select); });
 // A link to a field (error summary, #id) lands on the visible field of a list of choices.
 document.addEventListener("click", event => {
   const link = event.target instanceof Element && event.target.closest("a[href^='#']");
@@ -763,7 +774,7 @@ const controllerValues = (form, name) => {
   }
   return values;
 };
-for (const control of document.querySelectorAll("[data-show-when]")) {
+enhancer(root => { for (const control of within(root, "[data-show-when]")) {
   const form = control.form;
   const field = control.closest(".form-field, .field");
   const rule = control.dataset.showWhen;
@@ -797,10 +808,10 @@ for (const control of document.querySelectorAll("[data-show-when]")) {
     if (event.target.name === name) update();
   });
   update();
-}
+} });
 
 // Character counter (#954) for every textarea with a limit; without JavaScript the help says it.
-for (const area of document.querySelectorAll("textarea[maxlength]")) {
+enhancer(root => { for (const area of within(root, "textarea[maxlength]")) {
   const limit = Number(area.getAttribute("maxlength"));
   if (!limit) continue;
   const counter = document.createElement("span");
@@ -818,7 +829,7 @@ for (const area of document.querySelectorAll("textarea[maxlength]")) {
   };
   area.addEventListener("input", update);
   update();
-}
+} });
 
 // Text cut to one line (#1097): in a field that shares its row with others, the label, help and
 // error stay on one line (site.css) and end in an ellipsis when they do not fit. The whole text goes
@@ -842,10 +853,10 @@ const markFieldCut = field => {
 const cutObserver = "ResizeObserver" in window
   ? new ResizeObserver(entries => { for (const entry of entries) markFieldCut(entry.target); })
   : null;
-for (const field of document.querySelectorAll(sharedRowField)) {
+enhancer(root => { for (const field of within(root, sharedRowField)) {
   if (cutObserver) cutObserver.observe(field);
   else markFieldCut(field);
-}
+} });
 const markCutIn = element => {
   const field = element && element.closest(sharedRowField);
   if (field) markFieldCut(field);
@@ -904,7 +915,7 @@ document.addEventListener("input", event => {
 });
 
 // Unsaved changes (#944): a form marked data-warn-unsaved asks before the page is left with edits.
-for (const form of document.querySelectorAll("form[data-warn-unsaved]")) {
+enhancer(root => { for (const form of within(root, "form[data-warn-unsaved]")) {
   let dirty = false;
   // Typing in a list of choices only filters it; the choice itself comes as the select's change.
   const touch = event => {
@@ -918,13 +929,13 @@ for (const form of document.querySelectorAll("form[data-warn-unsaved]")) {
     event.preventDefault();
     event.returnValue = "";
   });
-}
+} });
 
 // One-time code of MFA (#1118): input[data-otp] is drawn as its places, two groups of three
 // underlines, each digit shown as a large asterisk. The input stays the real control (read by
 // screen readers, sent with the form) and lies over the drawing, transparent; only digits go in.
 // A recovery code (8 digits) shows two groups of four. Without JavaScript, the tall field itself.
-for (const input of document.querySelectorAll("input[data-otp]")) {
+enhancer(root => { for (const input of within(root, "input[data-otp]")) {
   const size = Number(input.dataset.otp) || 6;
   const longest = Number(input.getAttribute("maxlength")) || size;
   const box = document.createElement("div");
@@ -967,7 +978,178 @@ for (const input of document.querySelectorAll("input[data-otp]")) {
   input.addEventListener("keyup", toEnd);
   input.addEventListener("click", toEnd);
   draw();
-}
+} });
+
+// Deferred regions (#1162): {% deferred_region %} draws a placeholder ("Carregando…") and this script
+// puts the answer of its route in its place. The route answers only the region when asked with
+// X-Skeleton-Fragment and marks the answer with the same header; anything else (an error, a full
+// page) shows the error block the server left in the region's <template>, with "Tentar novamente".
+// A redirect elsewhere means the session or the access changed: the page is loaded again, so its
+// own guard decides (entry, MFA). Inserted HTML never runs scripts (innerHTML of a <template>), and
+// the enhancements above run on it. data-deferred-refresh reloads a shown region every so often,
+// only while the page is visible and the focus is not inside it.
+const regions = new WeakMap();
+const regionStatus = document.createElement("div");
+regionStatus.className = "sr-only";
+regionStatus.setAttribute("role", "status");
+const announceRegions = region => {
+  if (document.querySelector(".deferred-region[aria-busy=true]")) return;
+  if (!regionStatus.isConnected) document.body.append(regionStatus);
+  regionStatus.textContent = region.dataset.deferredDone || "";
+};
+const loadRegion = async (region, {quiet = false} = {}) => {
+  const state = regions.get(region);
+  if (!state || state.loading) return;
+  state.loading = true;
+  clearTimeout(state.refreshTimer);
+  if (!quiet) {
+    region.setAttribute("aria-busy", "true");
+    region.replaceChildren(state.loading_markup.cloneNode(true));
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), Number(region.dataset.deferredTimeout) || 15000);
+  let shown = false;
+  try {
+    const url = new URL(region.dataset.deferredUrl, location.origin);
+    if (url.origin !== location.origin) throw new Error("origin");
+    const response = await fetch(url, {
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: {"X-Skeleton-Fragment": "1", Accept: "text/html"},
+      signal: controller.signal,
+    });
+    if (response.redirected && new URL(response.url).pathname !== url.pathname) {
+      location.reload();
+      return;
+    }
+    if (!response.ok || response.headers.get("X-Skeleton-Fragment") !== "1") throw new Error(String(response.status));
+    const content = document.createElement("template");
+    content.innerHTML = await response.text();
+    const hadFocus = region.contains(document.activeElement);
+    // A panel with nothing to show now (#1166) answers empty: its frame goes away with it.
+    const frame = region.closest("[data-deferred-frame]");
+    if (frame) frame.hidden = !content.content.textContent.trim() && !content.content.querySelector("*:not(template)");
+    region.replaceChildren(content.content);
+    shown = true;
+    state.shown = true;
+    // A region may answer with its own error (an agent that did not respond, #1165) and offer it.
+    for (const button of region.querySelectorAll("[data-deferred-retry]")) {
+      button.addEventListener("click", () => loadRegion(region));
+    }
+    enhance(region);
+    if (typeof window.initFlowbite === "function") window.initFlowbite();
+    if (hadFocus) {
+      region.tabIndex = -1;
+      region.focus({preventScroll: true});
+    }
+  } catch (error) {
+    // A failed refresh keeps what is shown; the next one tries again.
+    if (!(quiet && state.shown)) {
+      region.replaceChildren(state.failure.cloneNode(true));
+      for (const button of region.querySelectorAll("[data-deferred-retry]")) {
+        button.addEventListener("click", () => loadRegion(region));
+      }
+    }
+  } finally {
+    clearTimeout(timer);
+    state.loading = false;
+    region.removeAttribute("aria-busy");
+    if (shown && !quiet) announceRegions(region);
+    scheduleRegion(region);
+  }
+};
+const scheduleRegion = region => {
+  const state = regions.get(region);
+  const every = Number(region.dataset.deferredRefresh) || 0;
+  if (!state || !state.shown || every < 5000) return;
+  state.refreshTimer = setTimeout(() => {
+    if (!region.isConnected) return;
+    if (document.hidden || region.contains(document.activeElement)) return scheduleRegion(region);
+    loadRegion(region, {quiet: true});
+  }, every);
+};
+enhancer(root => { for (const region of within(root, ".deferred-region[data-deferred-url]")) {
+  if (regions.has(region)) continue;
+  const failure = region.querySelector(":scope > template[data-deferred-failure]");
+  const loading = region.querySelector(":scope > .deferred-loading");
+  if (!failure || !loading) continue;
+  regions.set(region, {failure: failure.content, loading_markup: loading.cloneNode(true), loading: false, shown: false});
+  loadRegion(region);
+} });
+
+// Long operations (#1163): {% operation_status %} draws the "em andamento" box and this script asks
+// its status route for {state, message, next_url} at growing intervals (1 s up to 5 s), skipping
+// while the page is hidden. Each message goes in as text, never as HTML. When the operation ends,
+// the page opens next_url (a local path only) or reloads; a failure without next_url shows the
+// message with "Tentar novamente". Status routes that cannot be read five times in a row stop the
+// polling with the same block; a redirect (session, recent authentication) reloads the page.
+const operationPath = value => typeof value === "string" && value.startsWith("/") && !value.startsWith("//") && !value.includes("\\") ? value : null;
+const followOperation = box => {
+  const failure = box.querySelector(":scope > template[data-operation-failure]");
+  const progress = box.querySelector(":scope > .message");
+  const text = progress && progress.querySelector("[data-operation-message]");
+  if (!failure || !text) return;
+  let delay = 1000;
+  let misses = 0;
+  const fail = message => {
+    const block = failure.content.cloneNode(true);
+    const slot = block.querySelector("[data-operation-message]");
+    if (slot) slot.textContent = message || box.dataset.operationLost || "";
+    for (const button of block.querySelectorAll("[data-operation-retry]")) {
+      button.addEventListener("click", () => location.reload());
+    }
+    box.replaceChildren(progress, block);
+    progress.hidden = true;
+  };
+  const ask = async () => {
+    if (!box.isConnected) return;
+    if (document.hidden) return later();
+    try {
+      const url = new URL(box.dataset.operationUrl, location.origin);
+      if (url.origin !== location.origin) throw new Error("origin");
+      const response = await fetch(url, {
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: {"X-Skeleton-Fragment": "1", Accept: "application/json"},
+      });
+      if (response.redirected) {
+        location.reload();
+        return;
+      }
+      if (!response.ok) throw new Error(String(response.status));
+      const status = await response.json();
+      if (typeof status.message === "string" && status.message) text.textContent = status.message;
+      misses = 0;
+      if (status.state === "done" || status.state === "failed") {
+        const next = operationPath(status.next_url);
+        if (next) {
+          const target = new URL(next, location.origin);
+          if (target.pathname + target.search === location.pathname + location.search) location.reload();
+          else location.assign(target);
+        } else if (status.state === "failed") fail(status.message);
+        else location.reload();
+        return;
+      }
+    } catch (error) {
+      misses += 1;
+      if (misses >= 5) return fail("");
+    }
+    later();
+  };
+  const later = () => {
+    setTimeout(ask, delay);
+    delay = Math.min(5000, Math.round(delay * 1.5));
+  };
+  later();
+};
+const operations = new WeakSet();
+enhancer(root => { for (const box of within(root, ".operation-status[data-operation-url]")) {
+  if (operations.has(box)) continue;
+  operations.add(box);
+  followOperation(box);
+} });
+
+enhance(document);
 
 // Initial focus (#1098): a page opens with the focus where the person starts. In this order: the
 // error summary (above), a #fragment in the address (the browser's own), an element of the content

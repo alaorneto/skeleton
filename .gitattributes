@@ -3,3 +3,5 @@ skeleton/web/static/skeleton/web/site.css text eol=lf linguist-generated
 skeleton/web/static/skeleton/web/admin.css text eol=lf linguist-generated
 skeleton/web/static/skeleton/web/vendor/** linguist-vendored
 *.woff2 binary
+# Vetores fixos de formato da biblioteca de protocolo (#1152): bytes publicados, nunca convertidos.
+tests/protocol/vectors/** -text

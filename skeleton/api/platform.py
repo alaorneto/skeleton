@@ -87,6 +87,18 @@ APP = obj(
         "limits": OBJECT,
     }
 )
+SUITE_MEMBER = obj(
+    {"app_id": string(), "app_label": nullable(string()), "version": nullable(string()), "optional": BOOLEAN}
+)
+SUITE = obj(
+    {
+        "suite_id": string(),
+        "name": string(),
+        "version": string(),
+        # Required members, then the optional ones chosen at installation (#1151).
+        "members": array(SUITE_MEMBER),
+    }
+)
 INSTANCE = obj(
     {
         "instance_id": UUID,
@@ -96,6 +108,7 @@ INSTANCE = obj(
         "core_version": nullable(string()),
         "billing_enabled": BOOLEAN,
         "apps": array(APP),
+        "suites": array(SUITE),
         "generated_at": DATETIME,
     }
 )
@@ -106,10 +119,12 @@ def _scope_note(scope: str) -> str:
 
 
 class InstanceView(PlatformAPI):
-    """Identity, version and installed apps of the instance (``platform.instance:read``)."""
+    """Identity, version, installed apps and suites of the instance (``platform.instance:read``)."""
 
     platform_scope = "platform.instance:read"
-    openapi = {"GET": Operation("Identidade e apps da instância", INSTANCE, description=_scope_note(platform_scope))}
+    openapi = {
+        "GET": Operation("Identidade, apps e suítes da instância", INSTANCE, description=_scope_note(platform_scope))
+    }
 
     def get(self, request):
         from skeleton.system.app_registry import all_apps
@@ -141,9 +156,32 @@ class InstanceView(PlatformAPI):
                 "core_version": core_version()["version"],
                 "billing_enabled": bool(getattr(settings, "SKELETON_BILLING_ENABLED", False)),
                 "apps": apps,
+                "suites": installed_suites(),
                 "generated_at": _now(),
             }
         )
+
+
+def installed_suites() -> list[dict[str, Any]]:
+    """The installed suites with their members; a member whose app is not registered has no label (#1151)."""
+    from skeleton.system.app_registry import all_suites, get_app, suite_member_labels
+
+    result = []
+    for suite in all_suites():
+        labels = suite_member_labels(suite)
+        members = []
+        for app_id in suite.members:
+            label = labels.get(app_id)
+            members.append(
+                {
+                    "app_id": app_id,
+                    "app_label": label,
+                    "version": get_app(label).version if label is not None else None,
+                    "optional": app_id in suite.optional,
+                }
+            )
+        result.append({"suite_id": suite.suite_id, "name": suite.name, "version": suite.version, "members": members})
+    return result
 
 
 # --------------------------------------------------------------------------- #711: organizations, billing, metrics
@@ -211,6 +249,10 @@ def organization_item(row: Any, *, billing: bool) -> dict[str, Any]:
             "service_accounts": row.service_accounts,
         },
         "apps": list(row.apps_effective),
+        "suites": [
+            {"suite_id": str(entry.get("suite_id", "")), "optional": list(entry.get("optional") or [])}
+            for entry in row.suites_active or []
+        ],
         "bundle": row.bundle_code or None,
         "storage": {
             "used_bytes": row.storage_bytes_used,
@@ -236,6 +278,8 @@ ORGANIZATION = obj(
         "created_at": DATETIME,
         "members": MEMBERS,
         "apps": array(string()),
+        # The suites on in the organization and their optional members on, by app label (#1151).
+        "suites": array(obj({"suite_id": string(), "optional": array(string())})),
         "bundle": nullable(string()),
         "storage": STORAGE,
         "billing": OBJECT,
@@ -251,6 +295,7 @@ ORGANIZATION = obj(
         "created_at",
         "members",
         "apps",
+        "suites",
         "bundle",
         "storage",
         "refreshed_at",
@@ -269,7 +314,7 @@ class OrganizationsView(PlatformAPI):
             "Resumo das organizações",
             ORGANIZATION_PAGE,
             description=_scope_note(platform_scope)
-            + " Filtros: updated_since, is_active, access_state, has_overdue, cursor, page_size (1 a 200). "
+            + " Filtros: updated_since, is_active, suite, access_state, has_overdue, cursor, page_size (1 a 200). "
             "`billing`, `access_state` e `has_overdue` exigem `platform.billing:read`.",
         )
     }
@@ -279,7 +324,7 @@ class OrganizationsView(PlatformAPI):
 
         from skeleton.insights.models import OrganizationSnapshot
 
-        _only(request, {"updated_since", "is_active", "access_state", "has_overdue", "cursor", "page_size"})
+        _only(request, {"updated_since", "is_active", "suite", "access_state", "has_overdue", "cursor", "page_size"})
         billing = self.has_scope(request, "platform.billing:read")
         rows = OrganizationSnapshot.objects.all()
         since = request.query_params.get("updated_since")
@@ -291,6 +336,11 @@ class OrganizationsView(PlatformAPI):
         active = _flag(request.query_params.get("is_active"), "is_active")
         if active is not None:
             rows = rows.filter(is_active=active)
+        suite = request.query_params.get("suite")
+        if suite is not None:
+            if not suite or len(suite) > 128:
+                raise BoundaryError("invalid_filter", "suite: o id de uma suíte.")
+            rows = rows.filter(suites_active__contains=[{"suite_id": suite}])
         state = request.query_params.get("access_state")
         overdue_raw = request.query_params.get("has_overdue")
         if (state is not None or overdue_raw is not None) and not billing:

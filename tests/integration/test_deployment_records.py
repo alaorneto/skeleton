@@ -756,7 +756,29 @@ def test_preview_page_get_is_read_only_while_preparing(monkeypatch):
     response = client.get(f"/platform/updates/plan/{PLAN_ID}/")
     assert response.status_code == 200
     page = response.content.decode()
-    assert '<meta http-equiv="refresh" content="3">' in page and "Preparando a prévia" in page
+    assert '<noscript><meta http-equiv="refresh" content="3"></noscript>' in page and "Preparando a prévia" in page
+    assert f'data-operation-url="/platform/updates/plan/{PLAN_ID}/status/"' in page
+    assert not DeploymentOperation.objects.exists() and audit_count() == before
+
+
+def test_preview_status_route_follows_the_preparation_without_writing(monkeypatch, subtests):
+    """#1163: the box of the preview page asks this route; it ends by opening the page again."""
+    preview_agent(monkeypatch, "preparing", "preparing", "ready", "failed")
+    _, client = platform_login()
+    before = audit_count()
+    url, page = f"/platform/updates/plan/{PLAN_ID}/status/", f"/platform/updates/plan/{PLAN_ID}/"
+    with subtests.test("preparing"):
+        answer = client.get(url).json()
+        assert answer["state"] == "running" and "Preparando a prévia" in answer["message"]
+        assert answer["next_url"] is None
+    with subtests.test("asked by the box: still preparing"):
+        assert client.get(url, headers={"X-Skeleton-Fragment": "1"}).json()["state"] == "running"
+    with subtests.test("ready: open the page"):
+        assert client.get(url).json() == {"state": "done", "message": "Prévia pronta.", "next_url": page}
+    with subtests.test("failed: a sentence, and the page shows the details"):
+        answer = client.get(url).json()
+        assert answer["state"] == "failed" and answer["next_url"] == page
+        assert "dependency_unsatisfied" not in answer["message"] and answer["message"]
     assert not DeploymentOperation.objects.exists() and audit_count() == before
 
 
@@ -775,7 +797,7 @@ def test_preview_page_shows_failure_details(monkeypatch):
     response = client.get(f"/platform/updates/plan/{PLAN_ID}/")
     assert response.status_code == 409
     page = response.content.decode()
-    assert "org.test.consumer exige org.test.base &gt;=1.0" in page and "Adicionar ao plano" in page
+    assert "org.test.consumer exige org.test.base &gt;=1.0" in page and "Incluir selecionados no plano" in page
     assert f'name="artifacts" value="{"c" * 64}"' in page
     assert not DeploymentOperation.objects.exists()
 

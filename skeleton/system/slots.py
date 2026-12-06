@@ -104,7 +104,8 @@ class SlotContribution:
     authorizes through the contributor's service API. ``visible(*, actor, **subject)`` may only
     hide. ``template`` is for panels; ``url_name`` (with ``method``) for actions and tabs, resolved
     with the organization and the subject's ``sysid`` values only. The optional gate works like a
-    menu entry: ``(table_key, action)`` or ``capability``.
+    menu entry: ``(table_key, action)`` or ``capability``. ``deferred`` (#1166, member panels only)
+    draws a placeholder on the page and runs ``context`` in a request of its own, after the page.
     """
 
     slot: str
@@ -120,6 +121,7 @@ class SlotContribution:
     table_key: str = ""
     action: str = "read"
     capability: str = ""
+    deferred: bool = False
 
 
 @dataclass(frozen=True)
@@ -172,6 +174,8 @@ class SlotItem:
     contribution: SlotContribution
     data: Any
     urls: tuple[str, ...] = ()
+    # A deferred panel (#1166): ``data`` is ``None`` and this route loads it after the page.
+    deferred_url: str = ""
 
     @property
     def url(self) -> str:
@@ -239,6 +243,8 @@ def contribute(contribution: SlotContribution) -> SlotContribution:
         raise ImproperlyConfigured(f"Slot contribution {name!r}: method must be 'get' or 'post'.")
     if isinstance(contribution.order, bool) or not isinstance(contribution.order, int):
         raise ImproperlyConfigured(f"Slot contribution {name!r}: order must be an integer.")
+    if not isinstance(contribution.deferred, bool):
+        raise ImproperlyConfigured(f"Slot contribution {name!r}: deferred must be True or False.")
     for field in ("context", "visible"):
         value = getattr(contribution, field)
         if value is not None and not callable(value):
@@ -307,6 +313,8 @@ def kind_mismatch(slot: Slot, contribution: SlotContribution) -> str | None:
         return f"method {contribution.method!r} is only for an action slot, and {slot.name} is a {kind} slot"
     if kind in KINDS_WITH_CONTEXT and contribution.context is None:
         return f"a contribution to the {kind} slot {slot.name} needs a context"
+    if contribution.deferred and (kind != "panel" or slot.audience != "member"):
+        return f"deferred is only for a member panel slot, and {slot.name} is a {slot.audience} {kind} slot"
     return None
 
 

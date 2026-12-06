@@ -99,7 +99,8 @@ class InvoiceSummary:
 class PackageOffer:
     """A package (#1040): what it brings and its monthly price in the organization's currency.
 
-    ``kind`` is ``base`` or ``addon``. ``apps`` are app labels; ``included_members`` and
+    ``kind`` is ``base`` or ``addon``. ``apps`` are app labels, including the members its suites
+    bring; ``suites`` the ids of the installed suites it cites (#1142, since 0.21.0); ``included_members`` and
     ``included_storage_bytes`` are the allowance (an add-on's adds to the base package's; ``None``:
     the base package does not limit members / uses the instance default for storage, an add-on
     adds nothing). Prices are minor units (``extra_storage_mb_micros``: millionths of the minor
@@ -122,6 +123,7 @@ class PackageOffer:
     extra_member_amount: int | None
     extra_storage_mb_micros: int | None
     effective_at: datetime | None
+    suites: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -347,6 +349,7 @@ def _offer(bundle: Any, *, price: Any, effective_at: datetime | None) -> Package
         name=bundle.label,
         description=bundle.description or "",
         apps=tuple(bundle_apps(bundle)),
+        suites=tuple(item["suite_id"] for item in bundle.suites or []),
         included_members=bundle.included_members,
         included_storage_bytes=bundle.included_storage_bytes,
         currency=price.currency if price is not None else None,

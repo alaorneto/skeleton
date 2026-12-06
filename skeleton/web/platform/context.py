@@ -29,9 +29,13 @@ def platform_notifications(request):
 
     def count():
         if "n" not in memo:
-            from skeleton.notifications.platform import unread_count
+            # Counted with the header's counters when the shell drew them (#1168).
+            counted = getattr(request, "_skeleton_platform_unread", None)
+            if counted is None:
+                from skeleton.notifications.platform import unread_count
 
-            memo["n"] = unread_count(user)
+                counted = unread_count(user)
+            memo["n"] = counted
         return memo["n"]
 
     # A point of attention, not a count (#815): templates only test whether there is something.

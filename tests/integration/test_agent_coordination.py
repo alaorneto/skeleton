@@ -80,6 +80,22 @@ def test_exactly_one_candidate_holds_the_lock_and_the_next_takes_it_when_it_dies
     b.assert_primary()
 
 
+def test_the_snapshot_follows_a_change_of_primary(make):
+    """#1164: GET /cluster answers what the last tick saw; the next tick sees the new primary."""
+    a, b = make("node-a"), make("node-b")
+    a.heartbeat()
+    b.heartbeat()
+    assert a.try_acquire()
+    b.refresh_snapshot()
+    assert b.snapshot()["primary"]["node_id"] == "node-a" and not b.snapshot()["is_primary"]
+    a.release()
+    assert b.try_acquire()
+    assert b.snapshot()["primary"]["node_id"] == "node-a"  # Until the loop builds it again.
+    b.refresh_snapshot()
+    snapshot = b.snapshot()
+    assert snapshot["primary"]["node_id"] == "node-b" and snapshot["is_primary"] and snapshot["checked_at"]
+
+
 def test_a_frozen_primary_that_lost_the_epoch_refuses(make):
     a, b = make("node-a"), make("node-b")
     assert a.try_acquire()

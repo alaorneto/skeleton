@@ -405,8 +405,9 @@ def _service_form_error(form, error):
 @never_cache
 @login_required
 @require_http_methods(["GET", "POST"])
-@transaction.atomic
 def profile(request):
+    """The person's profile. Not wrapped in a savepoint of its own (#1168): the change runs in
+    the identity service's savepoint, and the middleware rolls the request back on a 4xx."""
     from skeleton.service_api.identity import IdentityService
 
     me = IdentityService().me(actor=request.user)

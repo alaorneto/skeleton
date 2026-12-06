@@ -4,14 +4,16 @@ O [AGENTS.md do núcleo](${core_agents}) vale integralmente neste repositório, 
 
 ## O que é esta suíte
 
-A suíte `${suite_id}` é um conjunto de apps integradas, desenvolvidas juntas e publicadas juntas. As apps membros são as listadas em `members` do `suite.json`, cada uma num diretório deste repositório com o seu `manifest.json`. Uma suíte não é um pacote: cada app continua sendo um `.skapp` assinado, e a suíte só declara no índice quais delas instalar juntas.
+A suíte `${suite_id}` é um conjunto de apps integradas, desenvolvidas, publicadas e instaladas juntas. O `suite.json` é o manifesto da suíte (`kind: "suite"`): versão, publicador, compatibilidade, membros obrigatórios (`members.required`) e opcionais (`members.optional`), dependências, documentação (`docs/`), ícone (`icon.svg`) e configuração. Cada app membro fica num diretório deste repositório com o seu `manifest.json`, que declara `"suite": "${suite_id}"`.
 
 ## Regras da suíte
 
-- **Uma versão para todas.** Toda app membro tem a mesma `version` no `manifest.json`, que é a versão da suíte. Mude a versão só com `python -m skeleton.system.packages suite-version . <versão>`, que grava todas de uma vez; nunca edite a versão de uma app sozinha.
-- **Tag é versão.** A tag `v<versão>` publica todas as apps nessa versão e o índice com a suíte.
+- **Uma versão para todas.** O `suite.json` e toda app membro têm a mesma `version`, que é a versão da suíte. Mude a versão só com `python -m skeleton.system.packages suite-version . <versão>`, que grava a suíte e todas as apps de uma vez; nunca edite a versão de uma app sozinha.
+- **Mesmo publicador e mesma faixa.** Toda app membro tem o `publisher` da suíte e uma `compatibility` que cobre a da suíte.
+- **Opcional nunca é exigido.** Uma app obrigatória não declara dependência de uma app opcional: a suíte é instalada sem as opcionais.
+- **Tag é versão.** A tag `v<versão>` publica, com `package build-suite`, todas as apps nessa versão e o pacote assinado da suíte (`.sksuite`), e o índice com a suíte.
 - **Integração só pela API de serviços.** Uma app usa outra app da suíte declarando-a em `dependencies` com uma faixa que aceite a versão da suíte (por exemplo `>=1.4.0,<2.0.0`) e importando apenas o `service_api` dela. Estar no mesmo repositório não libera modelos, `services.py`, forms nem views de outra app.
 - **Cada app se sustenta.** Cada app tem as próprias migrations, testes, documentação em `docs/` e `AGENTS.md`; nenhuma app grava tabelas ou arquivos de outra.
-- **App nova entra pelo gerador.** Use `python manage.py skeleton_startapp <label> --suite <esta raiz> --app-id <id> --publisher ${publisher}`, que cria a app na versão da suíte e a inclui em `members`.
+- **App nova entra pelo gerador.** Use `python manage.py skeleton_startapp <label> --suite <esta raiz> --app-id <id> --publisher ${publisher}`, que cria a app na versão da suíte e a inclui em `members.required` (com `--optional`, em `members.optional`).
 - **Antes de commitar.** Rode os testes de todas as apps e `python -m skeleton.system.packages suite-doctor . --git-ref HEAD`.
 - **Chaves fora do repositório.** A chave privada do publicador nunca entra aqui.

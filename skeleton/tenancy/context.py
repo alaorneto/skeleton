@@ -11,7 +11,13 @@ from django.core.exceptions import PermissionDenied
 from django.db import connections, transaction
 
 from skeleton.accounts.platform import is_platform_admin
-from skeleton.common.context import Context, _context, current_context, in_context  # noqa: F401  Re-exported (#307).
+from skeleton.common.context import (  # noqa: F401  Re-exported (#307).
+    Context,
+    _context,
+    _request_cache,
+    current_context,
+    in_context,
+)
 from skeleton.common.exceptions import MissingTenantContext
 
 
@@ -66,9 +72,6 @@ HTTP_SYSTEM_REASONS = (
 )
 
 _selected: ContextVar[UUID | None] = ContextVar("skeleton_selected_tenant", default=None)
-# Per-request memo (#24): created by request_context, gone when the request ends. Never an
-# authorization cache across requests: a revocation still applies on the next request.
-_request_cache: ContextVar[dict[Any, Any] | None] = ContextVar("skeleton_request_cache", default=None)
 # ``system`` (#576): ``on`` only inside a system context; the guard of a global app table reads it.
 _GUCS = ("user_id", "tenant_id", "request_id", "source", "platform_admin", "platform_auditor", "external", "system")
 # Every transaction-local setting the context writes; migrate_atomic puts them back between migrations (#1000).
@@ -92,22 +95,27 @@ def _uuid(value: IdentityRef) -> UUID | None:
     return UUID(str(getattr(value, "sysid", value)))
 
 
+def _settings(context: Context) -> list[str]:
+    """The values of ``_GUCS`` for ``context``, as ``set_config`` receives them."""
+    values = (
+        context.actor,
+        context.organization_id,
+        context.request_id,
+        context.source,
+        "on" if context.platform_admin else "off",
+        "on" if context.platform_auditor else "off",
+        "on" if context.external else "off",
+        "on" if context.system else "off",
+    )
+    assert len(values) == len(_GUCS)  # noqa: S101 - invariant between the GUC list and its values
+    return [str(value) if value is not None else "" for value in values]
+
+
 def _apply(context: Context) -> None:
     connection = connections[context.using]
     if connection.vendor == "postgresql":
-        values = (
-            context.actor,
-            context.organization_id,
-            context.request_id,
-            context.source,
-            "on" if context.platform_admin else "off",
-            "on" if context.platform_auditor else "off",
-            "on" if context.external else "off",
-            "on" if context.system else "off",
-        )
-        assert len(values) == len(_GUCS)  # noqa: S101 - invariant between the GUC list and its values
         with connection.cursor() as cursor:
-            cursor.execute(_SET_GUCS, [str(value) if value is not None else "" for value in values])
+            cursor.execute(_SET_GUCS, _settings(context))
 
 
 def _transaction_aborted(connection: Any) -> bool:
@@ -121,14 +129,23 @@ def _transaction_aborted(connection: Any) -> bool:
 
 
 @contextmanager
-def _enter(context: Context) -> Iterator[Context]:
+def _enter(context: Context, *, last: bool = False) -> Iterator[Context]:
+    """Open ``context`` in its own savepoint and set its GUCs; put the prior ones back on the way out.
+
+    A nested context with the same values as the prior one sets nothing and restores nothing
+    (#1168): the settings in force are already its own, and a rollback of its savepoint returns
+    to them. ``last`` is only for the tenancy middleware, whose request context ends (and
+    commits) right after: nothing queries in between, so the prior settings are not restored.
+    """
     prior = _context.get()
     if prior and prior.using != context.using:
         raise InvalidContext("A context cannot change database aliases.")
+    same = prior is not None and _settings(prior) == _settings(context)
     with transaction.atomic(using=context.using):
         token = _context.set(context)
         try:
-            _apply(context)
+            if not same:
+                _apply(context)
             yield context
         except BaseException:
             # The savepoint rollback of atomic() restores the prior GUCs (#237): never query an
@@ -137,6 +154,8 @@ def _enter(context: Context) -> Iterator[Context]:
             raise
         _context.reset(token)
         connection = connections[context.using]
+        if same or last:
+            return
         if prior and not connection.needs_rollback and not _transaction_aborted(connection):
             try:
                 _apply(prior)
@@ -176,12 +195,31 @@ def request_context(
         _selected.reset(selected_token)
 
 
+_VALIDATED = "skeleton.tenancy.validated_membership"
+
+
+def _validated_key(using: str, organization_id: UUID | None, actor_id: UUID | None) -> tuple[Any, ...]:
+    return (_VALIDATED, using, organization_id, actor_id)
+
+
 def _validate_membership(organization_id: UUID, actor_id: UUID | None, using: str) -> None:
+    """The actor's live membership, read at the start of the request and kept until it ends (#1168).
+
+    The row is kept in the request's memo, so a nested ``tenant_context`` of the same request,
+    organization and actor does not read it again, and the access policies start from it
+    (``validated_membership``). A write to a table that decides access drops it.
+    """
+    from skeleton.common.context import ACCESS_CHANGED
     from skeleton.tenancy.models import Membership
 
-    if (
-        actor_id is None
-        or not Membership.all_objects.using(using)
+    if actor_id is None:
+        raise PermissionDenied("Organization is unavailable.")
+    cache = _request_cache.get()
+    key = _validated_key(using, organization_id, actor_id)
+    if cache is not None and not cache.get(ACCESS_CHANGED) and cache.get(key) is not None:
+        return
+    membership = (
+        Membership.all_objects.using(using)
         .filter(
             organization_id=organization_id,
             user_id=actor_id,
@@ -192,15 +230,36 @@ def _validate_membership(organization_id: UUID, actor_id: UUID | None, using: st
             user__is_active=True,
             user__deleted_at__isnull=True,
         )
-        .exists()
-    ):
+        .first()
+    )
+    if membership is None:
         raise PermissionDenied("Organization is unavailable.")
+    if cache is not None and not cache.get(ACCESS_CHANGED):
+        cache[key] = membership
+
+
+def validated_membership(user_id: UUID) -> Any:
+    """The membership ``tenant_context`` validated for this request, organization and actor, or ``None``.
+
+    Only for ``user_id`` equal to the context's actor, and never after an access table was
+    written in the request: the policies then read the membership again.
+    """
+    from skeleton.common.context import ACCESS_CHANGED
+
+    cache = _request_cache.get()
+    context = current_context()
+    if cache is None or cache.get(ACCESS_CHANGED) or context.actor is None or context.actor != user_id:
+        return None
+    if context.system or context.external or context.organization_id is None:
+        return None
+    return cache.get(_validated_key(context.using, context.organization_id, user_id))
 
 
 @contextmanager
 def tenant_context(
-    *, organization_id: IdentityRef, actor: IdentityRef, source: str, using: str = "default"
+    *, organization_id: IdentityRef, actor: IdentityRef, source: str, using: str = "default", _last: bool = False
 ) -> Iterator[Context]:
+    """The organization's context for ``actor``, a validated member. ``_last``: see ``_enter`` (middleware only)."""
     tenant_id, actor_id = _uuid(organization_id), _uuid(actor)
     prior = _context.get()
     if prior is None:
@@ -226,7 +285,7 @@ def tenant_context(
     if prior:
         _selected.set(tenant_id)
     context = replace(prior or Context(using=using), actor=actor_id, organization_id=tenant_id, source=source)
-    with _enter(context) as active:
+    with _enter(context, last=_last and prior is not None and prior.organization_id is None) as active:
         yield active
 
 

@@ -14,7 +14,7 @@ import pytest
 pytest.importorskip("fcntl", reason="O agente de deployment exige fcntl (Linux ou macOS).")
 
 from deployment_agent.storage import AgentError, atomic_json, digest  # noqa: E402
-from tests.unit.agent_helpers import Calls, bare_service, journal_operation  # noqa: E402
+from tests.unit.agent_helpers import RELEASE_COMMANDS, Calls, bare_service, journal_operation  # noqa: E402
 from tests.unit.test_deployment_journal import approved_deployment  # noqa: E402, F401 - the fixture
 
 pytestmark = pytest.mark.posix
@@ -232,7 +232,7 @@ def probe_reading(applied):
     def probe(release):
         if isinstance(applied, Exception):
             raise applied
-        return {"migrations": [], "applied": applied, "targets": []}
+        return {"commands": RELEASE_COMMANDS, "migrations": [], "applied": applied, "targets": []}
 
     return probe
 

@@ -548,7 +548,7 @@ def test_update_mutations_still_require_recent_authentication(platform_actor):
     session["account_authentication_methods"][-1]["at"] = 0
     session.save()
     token = client.cookies["csrftoken"].value
-    for name in ("updates-plan", "updates-add-dependency", "updates-fetch", "updates-upload"):
+    for name in ("updates-plan", "updates-add-dependency", "updates-accept-digest", "updates-fetch", "updates-upload"):
         response = client.post(reverse(f"platform:{name}"), {"csrfmiddlewaretoken": token})
         assert response.status_code == 302, name
         assert response["Location"].startswith(reverse("account_reauthenticate")), name

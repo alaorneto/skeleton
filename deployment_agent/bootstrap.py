@@ -93,7 +93,7 @@ def _instance_lines(environ: Mapping[str, str]) -> str:
     """In cluster mode (#673) the instance configuration is the environment: the agent's profiles get it too."""
     if (environ.get("SKELETON_INSTANCE_MODE") or "").strip().lower() != "cluster":
         return ""
-    from skeleton.instance.schema import BY_ENV
+    from skeleton_protocol.instance.schema import BY_ENV
 
     lines = _env_line("SKELETON_INSTANCE_MODE", "cluster")
     for name in sorted(BY_ENV):
@@ -399,7 +399,7 @@ def _build(service: DeploymentService, core_digest: str, release: Path) -> JSON:
     core = _core_from_package(verified(store, config, core_digest).manifest, {}, core_digest)
     environment = backend.target_environment()
     _install_core_wheels(config, store, release, {}, core, {CORE})
-    return _finalize(config, store, backend, release, {"generation": -1}, core, {}, [], environment, [], [])
+    return _finalize(config, store, backend, release, {"generation": -1}, core, {}, [], environment, [], [], {})
 
 
 def install_initial(

@@ -8,8 +8,8 @@ from skeleton.system.suite_scaffold import build_suite_scaffold, create_suite, p
 
 class Command(BaseCommand):
     help = (
-        "Create <directory>/<name>/ as the root of a suite repository: suite.json, AGENTS.md, README, CI and one "
-        "app per --app, all at the same version. Never edits settings or overwrites a directory."
+        "Create <directory>/<name>/ as the root of a suite repository: the suite manifest (suite.json), AGENTS.md, "
+        "README, CI, docs and one app per --app and --optional-app, all at the suite version. Never edits settings or overwrites a directory."
     )
     requires_system_checks = []
 
@@ -22,7 +22,15 @@ class Command(BaseCommand):
             dest="apps",
             action="append",
             default=[],
-            help="App of the suite: its label, or label=app_id (default app_id: <suite-id>.<label>). Repeatable.",
+            help="Required app of the suite: its label, or label=app_id (default app_id: <suite-id>.<label>). "
+            "Repeatable.",
+        )
+        parser.add_argument(
+            "--optional-app",
+            dest="optional_apps",
+            action="append",
+            default=[],
+            help="Optional app of the suite (members.optional), in the format of --app. Repeatable.",
         )
         parser.add_argument("--display-name", dest="display_name", help="Suite name shown to operators.")
         parser.add_argument("--description", default="", help="Suite description shown to operators.")
@@ -38,6 +46,7 @@ class Command(BaseCommand):
                 suite_id=options["suite_id"],
                 publisher=options["publisher"],
                 apps=[parse_app_option(value, options["suite_id"]) for value in options["apps"]],
+                optional_apps=[parse_app_option(value, options["suite_id"]) for value in options["optional_apps"]],
                 name=options["display_name"],
                 description=options["description"],
                 version=options["suite_version"],

@@ -38,19 +38,23 @@ def inbox_queryset(user, *, include_archived: bool = False):
     return rows.order_by("-updated_at", "sysid")
 
 
-def unread_count(user, *, organization_ids: Iterable | None = None) -> int:
-    """Unread, unarchived rows of every active organization: a constant number of queries."""
+def unread_queryset(user, *, organization_ids: Iterable | None = None):
+    """The rows ``unread_count`` counts, for a count made together with others (#1168); ``None``: nothing."""
     from .models import NotificationRecipient
 
     if not getattr(user, "is_authenticated", False):
-        return 0
+        return None
     if organization_ids is None:
         organization_ids = _active_organizations(user)
-    return (
-        own_rows(NotificationRecipient, user)
-        .filter(organization_id__in=list(organization_ids), read_at__isnull=True, archived_at__isnull=True)
-        .count()
+    return own_rows(NotificationRecipient, user).filter(
+        organization_id__in=list(organization_ids), read_at__isnull=True, archived_at__isnull=True
     )
+
+
+def unread_count(user, *, organization_ids: Iterable | None = None) -> int:
+    """Unread, unarchived rows of every active organization: a constant number of queries."""
+    rows = unread_queryset(user, organization_ids=organization_ids)
+    return 0 if rows is None else rows.count()
 
 
 def counter_label(count: int) -> str:

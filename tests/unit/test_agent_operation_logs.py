@@ -21,6 +21,7 @@ from deployment_agent.backends import Backend  # noqa: E402
 from deployment_agent.releases import owned_snapshot  # noqa: E402
 from deployment_agent.service import DeploymentService  # noqa: E402
 from deployment_agent.storage import AgentError, Store, atomic_json, digest  # noqa: E402
+from tests.unit.agent_helpers import RELEASE_COMMANDS  # noqa: E402
 
 pytestmark = pytest.mark.posix
 OPERATION = "11111111-2222-4333-8444-555555555555"
@@ -165,7 +166,7 @@ def approved_deployment(tmp_path, monkeypatch):
     }
     service.backend = SimpleNamespace(
         active=lambda: source,
-        probe=lambda path: {"migrations": [], "applied": [], "targets": []},
+        probe=lambda path: {"commands": RELEASE_COMMANDS, "migrations": [], "applied": [], "targets": []},
         drain=lambda *args: None,
         backup=lambda *args: str(tmp_path / "backup.json"),
         logging_to=lambda operation_id: nullcontext(),

@@ -7,6 +7,7 @@ from skeleton.common.models import OrganizationRecord, SystemRecord
 
 
 class TableDefinition(SystemRecord):
+    invalidates_access_memo = True  # Decides access: a write stops the request's access memo (#1168).
     database_alias = models.CharField(max_length=64)
     schema_name = models.CharField(max_length=64)
     db_table = models.CharField(max_length=128)
@@ -86,12 +87,36 @@ class AppInstallation(OrganizationRecord):
         self.configuration = validate_configuration(manifest, self.configuration)
 
 
+class SuiteConfiguration(OrganizationRecord):
+    """The configuration of an installed suite in one organization (#1141).
+
+    Separate from each member's ``AppInstallation``: fields declared in ``configuration`` of the
+    suite manifest, read by the members through ``SuiteService.configuration``. Without a row the
+    declared defaults apply. Written only by ``skeleton.system.suites.configure_suite_settings``
+    (``apps.manage``, CAS) and by the platform's locks ``suite.<suite_id>.<field>``.
+    """
+
+    suite_id = models.CharField(max_length=100)
+    configuration = models.JSONField(default=dict, blank=True)
+    immutable_fields = ("suite_id",)
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(fields=("organization", "suite_id"), name="sk_system_suiteconfiguration_unique"),
+        ]
+
+
 class ComponentInstallation(SystemRecord):
     """Global deployment state; unrelated to an organization's activation."""
 
     component_id = models.CharField(max_length=100, unique=True)
-    kind = models.CharField(max_length=8, choices=(("core", "Core"), ("app", "App"), ("bundled", "First-party")))
+    kind = models.CharField(
+        max_length=8,
+        choices=(("core", "Core"), ("app", "App"), ("bundled", "First-party"), ("suite", gettext_lazy("Suíte"))),
+    )
     app_label = models.CharField(max_length=100, blank=True)
+    # The installed suite an app belongs to (#1149): its suite_id, the stable id of the suite row.
+    suite_id = models.CharField(max_length=100, blank=True, default="")
     package_name = models.CharField(max_length=200, blank=True)
     version = models.CharField(max_length=64)
     digest = models.CharField(max_length=64, blank=True)
@@ -104,6 +129,8 @@ class ComponentInstallation(SystemRecord):
             ("project-local", gettext_lazy("Local")),
             ("bundled", "First-party"),
             ("schema_retained", gettext_lazy("Dados preservados")),
+            # A suite no longer in the inventory (#1149); its members follow their own state.
+            ("removed", gettext_lazy("Removida")),
         ),
     )
     inventory_reference = models.CharField(max_length=200, blank=True)
@@ -276,6 +303,10 @@ class AppBundle(SystemRecord):
     label = models.CharField(max_length=200)
     description = models.TextField(blank=True, default="")
     apps = models.JSONField(default=list, blank=True)
+    # Installed suites the package cites (#1142): [{"suite_id", "optional": [app_id, ...]}], a live
+    # reference resolved against the installed suite (its required members, plus the optional
+    # ones listed), never a copy of its apps.
+    suites = models.JSONField(default=list, blank=True)
     position = models.PositiveIntegerField(default=0)
     # Base: the members of the package; add-on: members on top of it. None: no limit / adds nothing.
     included_members = models.PositiveIntegerField(null=True, blank=True)

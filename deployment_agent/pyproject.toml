@@ -7,11 +7,12 @@ name = "skeleton-deployment-agent"
 version = "0.20.0"
 description = "Independent operator-owned signed-release control plane"
 requires-python = ">=3.12,<3.15"
-dependencies = ["django-skeleton==0.20.0", "packaging==26.4", "cryptography==51.0.1"]
+# Without the core (#1152): the protocol library ships inside this wheel.
+dependencies = ["packaging==26.4", "cryptography==51.0.1"]
 
 [project.scripts]
 skeleton-deployment-agent = "deployment_agent.__main__:main"
 
 [tool.setuptools]
-packages = ["deployment_agent"]
-package-dir = {deployment_agent = "."}
+packages = ["deployment_agent", "skeleton_protocol", "skeleton_protocol.instance"]
+package-dir = {deployment_agent = ".", skeleton_protocol = "../skeleton_protocol"}

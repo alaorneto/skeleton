@@ -58,6 +58,8 @@ PACKAGE = obj(
         "extra_member_amount": nullable(INTEGER),
         "extra_storage_mb_micros": nullable(INTEGER),
         "effective_at": nullable(DATETIME),
+        # The installed suites the package cites (#1142); their members are in ``apps``.
+        "suites": array(string()),
     }
 )
 PACKAGES = obj(

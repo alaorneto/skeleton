@@ -244,7 +244,13 @@ SETTINGS_GROUPS: tuple[tuple[str, Any, tuple[SettingsItem, ...]], ...] = (
                 gettext_lazy("Aplicativos"),
                 "apps",
                 "apps.manage",
-                ("application-list", "application-admin", "application-admin-screen", "application-configuration"),
+                (
+                    "application-list",
+                    "application-admin",
+                    "application-admin-screen",
+                    "application-configuration",
+                    "application-suite-configuration",
+                ),
             ),
             SettingsItem(
                 "integrations:webhooks",
@@ -397,8 +403,11 @@ def settings_navigation(
     """The groups of the settings area with only the entries this person sees (no query of its own).
 
     Each entry is ``{label, icon, description, url, current}``; a group without entries is left out.
-    ``app_entries`` (``app_settings_entries``) become the last group, "Apps" (#1058); when one of
-    them is the current page, it is the only entry marked.
+    ``app_entries`` (``app_settings_entries``) become the last groups (#1058): one per installed
+    suite with entries (#1141; its name and icon, the suite's own settings page first, then its
+    members' screens in the manifest's order) and then "Apps" with the standalone apps. Without
+    suites, the single "Apps" group as before. When one of them is the current page, it is the
+    only entry marked.
     """
     from skeleton.system.setup_wizard import all_setup_steps, effective_setup_steps
     from skeleton.tenancy.site_domains import custom_domains_enabled
@@ -447,7 +456,22 @@ def settings_navigation(
             for group in groups:  # The apps panel also claims the screen's route: one mark only.
                 for entry in group["items"]:
                     entry["current"] = False
-        groups.append({"id": "apps", "label": gettext_lazy("Apps"), "items": app_entries})
+        from skeleton.system.suites import group_by_suite
+
+        for group in group_by_suite(app_entries):
+            suite = group["suite"]
+            if suite is None:
+                if group["entries"]:
+                    groups.append({"id": "apps", "label": gettext_lazy("Apps"), "items": group["entries"]})
+                continue
+            groups.append(
+                {
+                    "id": "suite-" + suite["suite_id"].replace(".", "-"),
+                    "label": suite["name"],
+                    "icon_svg": suite["icon_svg"],
+                    "items": group["entries"],
+                }
+            )
     return groups
 
 
@@ -464,7 +488,9 @@ def app_settings_entries(
     Each screen uses its own visibility gate (``apps.manage`` by default, or the capability /
     table permission declared on the screen); every target route still revalidates on the server.
     A screen is marked current on its own route, on any sub-route declared in ``routes``, or on
-    any path under its URL prefix.
+    any path under its URL prefix. Each entry carries its ``app_label``; a suite that is on and
+    declares configuration adds its "Configurações da suíte" page for ``apps.manage`` (#1141),
+    with ``suite_id`` instead.
     """
     from django.http import Http404
     from django.urls import NoReverseMatch
@@ -477,11 +503,30 @@ def app_settings_entries(
         for manifest, screen in effective_organization_screens()
         if screen_gate_open(screen, capabilities=capabilities, table_permissions=table_permissions)
     ]
-    if not screens:
+    suites = _configurable_suites(capabilities)
+    if not screens and not suites:
         return []
-    shared = icons_shared_between_apps()
+    shared = icons_shared_between_apps() if screens else {}
     entries = []
     matches: list[tuple[tuple[int, int], int]] = []
+    for suite in suites:
+        url = reverse(
+            "application-suite-configuration",
+            kwargs={"organization_id": organization_id, "suite_id": suite["suite_id"]},
+        )
+        if view_name == "application-suite-configuration" and path == url:
+            matches.append(((2, len(url)), len(entries)))
+        entries.append(
+            {
+                "label": gettext_lazy("Configurações da suíte"),
+                "icon": "configuration",
+                "icon_svg": "",
+                "description": suite["name"],
+                "url": url,
+                "current": False,
+                "suite_id": suite["suite_id"],
+            }
+        )
     for manifest, screen in screens:
         try:
             url = tenant_screen_url(manifest, screen, organization_id)
@@ -497,6 +542,7 @@ def app_settings_entries(
                 "description": manifest.label,
                 "url": url,
                 "current": False,
+                "app_label": manifest.app_label,
             }
         )
         prefix = url if url.endswith("/") else url + "/"
@@ -508,6 +554,20 @@ def app_settings_entries(
         _, best = max(matches)
         entries[best]["current"] = True
     return entries
+
+
+def _configurable_suites(capabilities: frozenset[str]) -> list[dict[str, Any]]:
+    """Installed suites that are on in the organization and declare configuration (#1141), for ``apps.manage``."""
+    from skeleton.system.app_registry import all_suites
+
+    if "apps.manage" not in capabilities:
+        return []
+    declared = {suite.suite_id for suite in all_suites() if suite.configuration_fields}
+    if not declared:
+        return []  # No query without a suite that has something to configure.
+    from skeleton.system.suites import suite_states
+
+    return [state for state in suite_states() if state["suite_id"] in declared and state["enabled"]]
 
 
 def settings_navigation_for(request: HttpRequest, organization_id: Any) -> list[dict[str, Any]]:
@@ -628,12 +688,19 @@ def _organization_shell(request: HttpRequest) -> dict[str, Any]:
 def _signed_in_shell(request: HttpRequest, user: Any, site: Any) -> dict[str, Any]:
     # On an organization host the memberships (and so the counters) are only that organization's (#483).
     memberships = memberships_for_user(user)
-    from skeleton.flows.inbox import open_task_count
-    from skeleton.notifications.inbox import counter_label, unread_count
+    from skeleton.common.db import count_together
+    from skeleton.flows.inbox import open_task_queryset
+    from skeleton.notifications import platform as platform_inbox
+    from skeleton.notifications.inbox import counter_label, unread_queryset
 
     organization_ids = [item["organization_id"] for item in memberships]
-    unread = unread_count(user, organization_ids=organization_ids)
-    tasks = open_task_count(user, organization_ids=organization_ids)  # Own tasks of every organization (#409).
+    # The header's counters in one statement (#1168); own tasks of every organization (#409).
+    unread, tasks, platform_unread = count_together(
+        unread_queryset(user, organization_ids=organization_ids),
+        open_task_queryset(user, organization_ids=organization_ids),
+        platform_inbox.unread_queryset(user),
+    )
+    request._skeleton_platform_unread = platform_unread  # Read by the platform_notifications processor.
     values: dict[str, Any] = {
         "organization_memberships": memberships,
         "notifications_unread": unread,

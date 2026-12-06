@@ -110,9 +110,9 @@ def clean_field(name: str, value: Any) -> Any:
         if value not in dict(settings.LANGUAGES):
             raise ValidationError({"value": gettext("Idioma indisponível.")})
     if name == "default_timezone" and value:
-        from zoneinfo import available_timezones
+        from skeleton.common.timezones import is_time_zone
 
-        if value not in available_timezones():
+        if not is_time_zone(value):
             raise ValidationError({"value": gettext("Fuso horário inválido.")})
     return value
 

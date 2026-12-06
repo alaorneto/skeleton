@@ -1,0 +1,13 @@
+{% extends "skeleton/web/platform/updates/base.html" %}
+{% load i18n %}{% comment %}Plano manual (#823, #1155): operação, digests e IDs, numa página própria (um formulário com campos por página, #1104). Abre sozinho quando nada veio preenchido ou o envio voltou com erro.{% endcomment %}{% block step_title %}{% translate "Preparar a atualização" %}{% endblock %}
+{% block crumb %}{% translate "Plano manual" %}{% endblock %}
+{% block heading %}{% translate "Plano manual" %}{% endblock %}
+{% block description %}{% translate "Monte um plano a partir dos pacotes já verificados pelo agente. O plano passa por uma prévia do impacto antes de qualquer aprovação." %}{% endblock %}
+{% block step %}
+<form method="post" action="{% url 'platform:updates-plan' %}" class="card">
+  {% csrf_token %}
+  <p class="mb-5 text-sm/6 text-body">{% translate "Para combinar pacotes num só plano ou repetir um plano pelo digest. Os digests vêm do envio de pacote ou das sugestões do plano." %}</p>
+  {% with form=plan_form %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}{% endwith %}
+  <div class="form-actions"><button type="submit" class="btn btn-primary" data-busy-label="{% translate "Gerando o plano…" %}">{% translate "Conferir o impacto" %}</button><a class="btn btn-ghost" href="{{ area_meta.url }}">{% translate "Voltar" %}</a></div>
+</form>
+{% endblock %}

@@ -170,9 +170,15 @@ def test_non_object_json_is_refused(agent, body):
         ),
         ("/status-ticket", {"operation_id": OPERATION, "expires": 9999999999}, "invalid_status_ticket_fields"),
         ("/catalog/check", {"source_id": "main"}, "unknown_fields"),
+        ("/catalog/check", {"background": False}, "unknown_fields"),
         (
             "/catalog/fetch",
             {"component_id": "notes", "version": "1.0.0", "source_id": "main", "url": "https://x"},
+            "invalid_catalogue_selection",
+        ),
+        (
+            "/catalog/fetch",
+            {"component_id": "notes", "version": "1.0.0", "source_id": "main", "accept_digest": "a" * 64},
             "invalid_catalogue_selection",
         ),
     ],

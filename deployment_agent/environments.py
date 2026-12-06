@@ -10,13 +10,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from skeleton.system.packages import PackageError, match_release_target, read_release_member, validate_release
+from skeleton_protocol.contract import ENVELOPE
+from skeleton_protocol.errors import PackageError
+from skeleton_protocol.release import match_release_target, read_release_member, validate_release
 
 from .storage import AgentError, atomic_bytes, atomic_json, load_json, now
 from .types import JSON
 
 if TYPE_CHECKING:
-    from skeleton.system.packages import VerifiedRelease
+    from skeleton_protocol.release import VerifiedRelease
 
     from .config import Config
     from .storage import Store
@@ -94,7 +96,8 @@ def publisher_environment(
     saved = load_json(path)
     release_digest = saved.get("release_digest")
     try:
-        verified = validate_release(store.path("uploads", str(release_digest)), config["approved_publishers"])
+        path = store.path("uploads", str(release_digest))
+        verified = validate_release(path, config["approved_publishers"], contract=ENVELOPE)
     except (PackageError, AgentError, OSError):
         raise AgentError("package_verification_failed", 409) from None
     if verified.core_digest != core_digest or verified.digest != release_digest:

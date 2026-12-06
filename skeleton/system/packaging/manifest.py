@@ -4,10 +4,6 @@ import json
 import re
 from pathlib import Path
 
-from packaging.markers import InvalidMarker, Marker
-from packaging.utils import canonicalize_name, parse_wheel_filename
-from packaging.version import Version
-
 from skeleton.system.presentation import (
     FIELD_DIMENSIONS_CORE_MINIMUM,
     MANIFEST_V2_CORE_MINIMUM,
@@ -15,22 +11,28 @@ from skeleton.system.presentation import (
     required_presentation_core,
     validate_runtime_presentation,
 )
-from skeleton.versioning import version_satisfies
-
-from . import limits
-from .errors import PackageError, _fail
-from .limits import (
+from skeleton_protocol import limits
+from skeleton_protocol.archive import required_documents  # noqa: F401 - historical location
+from skeleton_protocol.envelope import (
+    APPLICATION_KINDS,
+    validate_application_identity,
+    validate_core_identity,
+    validate_core_sources,
+    validate_files,
+    validate_header,
+    validate_lifecycle,
+    validate_migrations,
+    validate_python_dependencies,
+    validate_relations,
+)
+from skeleton_protocol.errors import PackageError, _fail
+from skeleton_protocol.limits import (
     ACCESS_PROFILE_ID,
     ACCESS_PROFILES_CORE_MINIMUM,
     ADMIN_REQUIREMENT_CORE_MINIMUM,
     ADMIN_SCREEN_SETTINGS_CORE_MINIMUM,
-    BUNDLED_KIND,
-    BUNDLED_KINDS,
-    BUNDLED_LABEL_PREFIX,
     BUNDLED_LIBRARY_KIND,
-    BUNDLED_PACKAGE,
     CONFIGURATION_OWNERS,
-    DOCUMENT_HEADINGS,
     INSTANCE_THEME_RESERVED_DIRECTORIES,
     INSTANCE_THEME_SLUG,
     INSTANCE_THEMES_CORE_MINIMUM,
@@ -41,26 +43,17 @@ from .limits import (
     PLATFORM_MANAGED_CONFIG_CORE_MINIMUM,
     PORTAL_CORE_MINIMUM,
     PROFILE_ACTIONS,
-    RESERVED_NAMES,
     SERVICE_API_CORE_MINIMUM,
-    SERVICE_API_DOCUMENT,
-    SERVICE_API_HEADINGS,
     SERVICE_CLASS,
-    SHA256,
 )
-from .primitives import (
-    _compatibility,
+from skeleton_protocol.primitives import (
     _core_floor_at_least,
     _identifier,
     _json,
     _object,
     _owned_module,
     _path,
-    _python_version,
-    _specifier,
-    _stable_id,
     _string,
-    _version,
     canonical_json,
 )
 
@@ -104,6 +97,7 @@ MANIFEST_FIELDS = frozenset(
         "lifecycle",
         "release_notes",
         "build",
+        "suite",
     }
 )
 MANIFEST_REQUIRED = frozenset(
@@ -122,47 +116,12 @@ MANIFEST_REQUIRED = frozenset(
         "lifecycle",
     }
 )
-APPLICATION_KINDS = ("app", BUNDLED_KIND, BUNDLED_LIBRARY_KIND)
 
 
 def _validate_header(value):
     """Fields, format, kind and the scalar identity of any manifest; returns the canonical copy."""
     _object(value, MANIFEST_FIELDS, MANIFEST_REQUIRED)
-    m = json.loads(canonical_json(value))
-    if (
-        type(m["manifest_version"]) is not int
-        or m["manifest_version"] not in (1, 2)
-        or m["kind"] not in ("app", "core", *BUNDLED_KINDS)
-    ):
-        _fail("Unsupported manifest format.")
-    _string(m["name"], 200)
-    _string(m["description"])
-    _stable_id(m["publisher"])
-    m["version"] = _version(m["version"])
-    m["compatibility"] = _compatibility(m["compatibility"])
-    return m
-
-
-def _validate_application_identity(m):
-    """Label, package and AppConfig namespace of an app; returns (label, prefix, bundled)."""
-    bundled = m["kind"] in BUNDLED_KINDS
-    if set(("app_id", "app_label", "package_name", "app_config", "runtime")) - set(m) or "component_id" in m:
-        _fail("Application identity/runtime is required.")
-    _stable_id(m["app_id"])
-    label, package = _identifier(m["app_label"]), _identifier(m["package_name"])
-    if label.startswith("sk_") or label in RESERVED_NAMES or package in RESERVED_NAMES:
-        _fail("Reserved core namespace.")
-    # skeleton_* belongs to the first-party apps shipped inside the core wheel (#66).
-    if label.startswith(BUNDLED_LABEL_PREFIX) != bundled:
-        _fail("The skeleton_ label prefix is reserved to first-party apps of the core.")
-    if bundled and (m["files"] or m["python_dependencies"]):
-        _fail("First-party apps ship inside the core wheel, without files or wheels of their own.")
-    prefix = f"{BUNDLED_PACKAGE}.{package}." if bundled else f"applications.{package}."
-    if not isinstance(m["app_config"], str) or not re.fullmatch(
-        re.escape(prefix) + r"apps\.[A-Za-z][A-Za-z0-9_]*", m["app_config"]
-    ):
-        _fail("AppConfig must belong to the managed application namespace.")
-    return label, prefix, bundled
+    return validate_header(json.loads(canonical_json(value)))
 
 
 def _runtime_fields(m, bundled):
@@ -434,171 +393,20 @@ def _validate_runtime(m, label, prefix, bundled):
         _validate_access_profiles(m, r, label)
 
 
-def _validate_core_identity(m):
-    if m.get("component_id") != "django-skeleton" or any(
-        k in m for k in ("app_id", "app_label", "package_name", "app_config", "runtime")
-    ):
-        _fail("Invalid core component identity.")
-
-
-def _validate_relations(m):
-    identity = m.get("app_id", m.get("component_id"))
-    if not isinstance(m["dependencies"], dict):
-        _fail("Dependencies require an app-ID/version-range mapping.")
-    for dependency, spec in m["dependencies"].items():
-        _stable_id(dependency)
-        if dependency == identity:
-            _fail("Self dependency.")
-        if m["kind"] in APPLICATION_KINDS and dependency == "django-skeleton":
-            _fail("Applications declare the core range in compatibility.skeleton, not dependencies.")
-        _specifier(spec)
-    conflicts = m.get("conflicts", {})
-    if not isinstance(conflicts, dict):
-        _fail("Conflicts require an app-ID/version-range mapping.")
-    for dependency, spec in conflicts.items():
-        _stable_id(dependency)
-        _specifier(spec)
-
-
-def _validate_migrations(m):
-    """The manifest migrations block. The catalogue keeps its own check and messages (_catalog)."""
-    migrations = _object(m["migrations"], ("leaves", "from_versions", "labels"), ("leaves", "from_versions"))
-    if not isinstance(migrations["leaves"], list) or len(set(migrations["leaves"])) != len(migrations["leaves"]):
-        _fail("Migration leaves must be unique names.")
-    for leaf in migrations["leaves"]:
-        if not isinstance(leaf, str) or not re.fullmatch(r"[A-Za-z0-9_]+", leaf):
-            _fail("Invalid migration leaf.")
-    _specifier(migrations["from_versions"])
-    if "labels" in migrations:
-        if not isinstance(migrations["labels"], list) or len(set(migrations["labels"])) != len(migrations["labels"]):
-            _fail("Invalid migration labels.")
-        for label in migrations["labels"]:
-            _identifier(label)
-        if m["kind"] in APPLICATION_KINDS and migrations["labels"] != [m["app_label"]]:
-            _fail("Application migrations must use its own label.")
-
-
-def _validate_core_sources(m):
-    """A core release is installed over its own line at least: its ranges contain its version (#650).
-
-    Only the syntax of a range is checked elsewhere, so an empty range such as ``>=0.5.0,<=0.3.0``
-    would be signed and published. Applications keep their own policy.
-    """
-    if m["kind"] != "core":
-        return
-    ranges = {
-        "migrations.from_versions": m["migrations"]["from_versions"],
-        "compatibility.skeleton": m["compatibility"]["skeleton"],
-    }
-    for name, spec in ranges.items():
-        if not version_satisfies(m["version"], spec):
-            _fail(f"Core {name} must contain the core version.")
-
-
-def _validate_lifecycle(m):
-    lifecycle = _object(
-        m["lifecycle"], ("data_retention", "maintenance", "backup"), ("data_retention", "maintenance", "backup")
-    )
-    if (
-        lifecycle["data_retention"] != "retain"
-        or lifecycle["maintenance"] is not True
-        or lifecycle["backup"] is not True
-    ):
-        _fail("Release requires maintenance, backup and retained data.")
-
-
-def _validate_file(m, item, seen):
-    _object(item, ("path", "size", "sha256", "role"), ("path", "size", "sha256", "role"))
-    path = _path(item["path"])
-    allowed_roots = ("app/", "wheels/") if m["kind"] == "app" else ("wheels/",)
-    if not path.startswith(allowed_roots) or path.casefold() in seen:
-        _fail("Unowned or duplicate file inventory path.")
-    if path in ("app/manifest.json", "app/manifest.sig"):
-        _fail("Canonical manifest/signature are installer-owned, not payload files.")
-    if m["kind"] == "app" and path.startswith(("app/templates/", "app/static/")):
-        prefix = "/".join(path.split("/")[:2]) + "/" + m["app_label"] + "/"
-        if not path.startswith(prefix):
-            _fail("Static/template files must belong to the app label namespace.")
-    seen.add(path.casefold())
-    if (
-        type(item["size"]) is not int
-        or not 0 <= item["size"] <= limits.MAX_FILE_BYTES
-        or not isinstance(item["sha256"], str)
-        or not SHA256.fullmatch(item["sha256"])
-    ):
-        _fail("Invalid file size/hash.")
-    roles = (
-        ("code", "migration", "template", "static", "documentation", "data") if path.startswith("app/") else ("wheel",)
-    )
-    if item["role"] not in roles:
-        _fail("Invalid file role.")
-
-
-def _validate_files(m):
-    if not isinstance(m["files"], list) or len(m["files"]) > limits.MAX_MEMBERS - 2:
-        _fail("Invalid file inventory.")
-    seen = set()
-    for item in m["files"]:
-        _validate_file(m, item, seen)
-
-
-def _validate_python_dependency(m, dependency, wheel_paths, wheel_names):
-    _object(dependency, ("name", "version", "wheel", "sha256", "marker"), ("name", "version", "wheel", "sha256"))
-    path = _path(dependency["wheel"])
-    if not path.startswith("wheels/") or "/" in path[7:] or not path.endswith(".whl") or path in wheel_paths:
-        _fail("Only individually declared wheels are supported.")
-    try:
-        name, version, _, _ = parse_wheel_filename(Path(path).name)
-    except Exception as exc:
-        raise PackageError("Invalid wheel filename.") from exc
-    if (
-        canonicalize_name(_string(dependency["name"])) != name
-        or version != _python_version(dependency["version"])
-        or name in wheel_names
-    ):
-        _fail("Wheel identity or version mismatch.")
-    if "marker" in dependency:
-        try:
-            Marker(dependency["marker"])
-        except (InvalidMarker, TypeError) as exc:
-            raise PackageError("Invalid wheel marker.") from exc
-    wheel_paths.add(path)
-    wheel_names.add(name)
-    item = next((i for i in m["files"] if i["path"] == path), None)
-    if item is None or item["sha256"] != dependency["sha256"]:
-        _fail("Wheel inventory/hash mismatch.")
-    if m["kind"] == "core" and name == "django-skeleton":
-        if Version(dependency["version"]) != Version(m["version"]) or "marker" in dependency:
-            _fail("Core manifest version must match its unconditional core wheel.")
-
-
-def _validate_python_dependencies(m):
-    if not isinstance(m["python_dependencies"], list):
-        _fail("Python dependencies require a wheel list.")
-    wheel_paths = set()
-    wheel_names = set()
-    for dependency in m["python_dependencies"]:
-        _validate_python_dependency(m, dependency, wheel_paths, wheel_names)
-    if {i["path"] for i in m["files"] if i["path"].startswith("wheels/")} != wheel_paths:
-        _fail("Unlisted wheel dependency.")
-    if m["kind"] == "core" and "django-skeleton" not in wheel_names and m["files"]:
-        _fail("Core artifact requires its core wheel.")
-
-
 def _validate_manifest(value):
     """The blocks run in the order they always did: it decides which error a manifest reports first."""
     m = _validate_header(value)
     if m["kind"] in APPLICATION_KINDS:
-        label, prefix, bundled = _validate_application_identity(m)
+        label, prefix, bundled = validate_application_identity(m)
         _validate_runtime(m, label, prefix, bundled)
     else:
-        _validate_core_identity(m)
-    _validate_relations(m)
-    _validate_migrations(m)
-    _validate_core_sources(m)
-    _validate_lifecycle(m)
-    _validate_files(m)
-    _validate_python_dependencies(m)
+        validate_core_identity(m)
+    validate_relations(m)
+    validate_migrations(m)
+    validate_core_sources(m)
+    validate_lifecycle(m)
+    validate_files(m)
+    validate_python_dependencies(m)
     for optional in ("release_notes", "build"):
         if optional in m:
             _string(m[optional])
@@ -620,11 +428,3 @@ def load_manifest(path):
     if path.stat().st_size > limits.MAX_METADATA_BYTES:
         _fail("Manifest is too large.")
     return validate_manifest(_json(path.read_bytes()))
-
-
-def required_documents(manifest):
-    """Document -> required headings; the service API reference once runtime.service_api exists."""
-    documents = dict(DOCUMENT_HEADINGS)
-    if "service_api" in manifest.get("runtime", {}):
-        documents[SERVICE_API_DOCUMENT] = SERVICE_API_HEADINGS
-    return documents

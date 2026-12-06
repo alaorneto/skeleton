@@ -18,7 +18,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import urlencode
-from django.utils.translation import gettext, gettext_lazy
+from django.utils.translation import gettext, gettext_lazy, ngettext
 from django.views.decorators.csrf import csrf_exempt, csrf_protect
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods, require_safe
@@ -33,6 +33,7 @@ from skeleton.system.releases import (
     PUBLISHER_ID,
     UPSTREAM_REPOSITORY,
     DeploymentUnavailable,
+    accept_catalogue_digest,
     add_update_publisher,
     agent_client,
     confirm_operation,
@@ -45,6 +46,7 @@ from skeleton.system.releases import (
     probe_update_source,
     reconcile_operation,
     record_preview,
+    remember_update_notice,
     remove_update_publisher,
     remove_update_source,
     request_preview,
@@ -59,21 +61,27 @@ from skeleton.system.releases import (
 )
 from skeleton.system.releases import update_agent as request_agent_update
 from skeleton.web.confirm import PLATFORM_TEMPLATE, Confirmation, confirmation_step
+from skeleton.web.fragments import operation_status_response, render_fragment
 
 from .guards import platform_page
 from .updates_forms import (  # noqa: F401 - the facade of #929
     PACKAGE_ACTIONS,
     BoundedPackageUpload,
     ConfirmationForm,
+    DigestAcceptForm,
     PlanForm,
     PublisherConfirmForm,
     PublisherForm,
     RecoveryForm,
     SetPlanForm,
     SourceForm,
+    SuggestionsRefused,
     UploadForm,
     _plan_values,
+    digest_conflict,
+    parse_suggestions,
     plan_heading,
+    selectable_problems,
 )
 from .updates_text import (  # noqa: F401 - the facade of #929
     BLOCKED_TEXT,
@@ -88,6 +96,7 @@ from .updates_text import (  # noqa: F401 - the facade of #929
 )
 
 __all__ = [
+    "accept_digest",
     "add_dependency",
     "agent_wait",
     "apps_overview",
@@ -191,22 +200,20 @@ def _context(area, tab=None, *, flow=None, **values):
     }
 
 
-def _error(request, exc):
+def error_text(exc):
+    """The sentence for an agent failure, never the bare code; and whether it only informs."""
     if isinstance(exc, DeploymentUnavailable):
-        messages.error(
-            request, gettext("O agente de deployment não está disponível ou não foi configurado nesta instalação.")
-        )
-        return
+        return gettext("O agente de deployment não está disponível ou não foi configurado nesta instalação."), False
     code = getattr(exc, "code", type(exc).__name__)
     if code in ERROR_TEXT:
         # Not every code is a failure (#1047): "still working" and "already current" inform.
-        notify = messages.info if code in NOTICE_CODES else messages.error
-        notify(request, ERROR_TEXT[code])
-        return
-    messages.error(
-        request,
-        gettext("Não foi possível concluir a operação. Código para o suporte: %(value1)s.") % {"value1": code},
-    )
+        return str(ERROR_TEXT[code]), code in NOTICE_CODES
+    return gettext("Não foi possível concluir a operação. Código para o suporte: %(value1)s.") % {"value1": code}, False
+
+
+def _error(request, exc):
+    text, notice = error_text(exc)
+    (messages.info if notice else messages.error)(request, text)
 
 
 def _installed_components():
@@ -217,21 +224,30 @@ def _installed_components():
 
 
 def _plan_page(
-    request, form, *, status=200, artifact=None, problems=(), plan_action="", plan_artifacts="", agent_offer=None
+    request,
+    form,
+    *,
+    status=200,
+    artifact=None,
+    problems=(),
+    plan_action="",
+    plan_artifacts="",
+    agent_offer=None,
+    manual=None,
 ):
     """The plan before its preview (#823): a summary and one button when the plan came prefilled.
 
-    The full form (operation, digests, app IDs) is the advanced, manual path; it opens by itself
-    when it comes back with an error.
+    The full form (operation, digests, app IDs) is the advanced, manual path, on a page of its
+    own (one field form per page, #1104): it opens by itself when it comes back with an error or
+    when nothing came prefilled.
     """
     values = _plan_values(form)
-    if form.is_bound:
-        manual = bool(form.errors)
-    else:
-        manual = not (values["artifacts"] or values["app_ids"])
+    if manual is None:
+        manual = bool(form.errors) if form.is_bound else not (values["artifacts"] or values["app_ids"])
+    template = "plan_manual.html" if manual else "plan.html"
     return render(
         request,
-        "skeleton/web/platform/updates/plan.html",
+        f"skeleton/web/platform/updates/{template}",
         _context(
             area_of(plan_action or values["action"]),
             flow="choose",
@@ -241,6 +257,7 @@ def _plan_page(
             plan_form=form,
             artifact=artifact,
             problems=problems,
+            problem_suggestions=any(problem.get("suggestions") for problem in problems),
             plan_action=plan_action,
             plan_artifacts=plan_artifacts,
             agent_offer=agent_offer,
@@ -250,11 +267,23 @@ def _plan_page(
 
 
 def _agent_behind(artifact):
-    """The agent inventory when the agent's line is older than the release's core line (#500)."""
+    """The agent inventory when this release needs a newer agent before its core; else ``None``.
+
+    An agent of #1145 says whether it runs the deployment protocol of the release (one agent per
+    major); an older agent answers nothing about it and keeps the line rule of #500.
+    """
     from skeleton.versioning import release_line
 
     if artifact.get("kind") != "release":
         return None
+    protocol = (artifact.get("agent") or {}).get("protocol")
+    if isinstance(protocol, dict):
+        if protocol.get("supported") is not False:
+            return None
+        try:
+            return agent_client().inventory().get("agent") or {}
+        except (ValueError, RuntimeError, OSError):
+            return None  # The preview's own agent_update_required check still applies.
     try:
         agent = agent_client().inventory().get("agent") or {}
         if agent.get("version") and release_line(agent["version"]) < release_line(
@@ -362,7 +391,29 @@ def _agent_first(request, artifact, agent, *, identifiers=None, artifacts=None, 
     otherwise (or when the agent refuses), "Atualize o agente primeiro" says what to do here.
     """
     offer = artifact.get("agent") or {}
-    if automatic and offer.get("update_required") and agent.get("self_update"):
+    protocol = offer.get("protocol") if isinstance(offer.get("protocol"), dict) else {}
+    package = None
+    if protocol.get("supported") is False and _text(protocol.get("required"), 16):
+        package = agent_package_for(protocol["required"])  # One agent per major (#1153).
+    if automatic and package is not None and agent.get("self_update"):
+        try:
+            fetched = agent_client().fetch_release(
+                component_id=AGENT_COMPONENT, version=package["version"], source_id=package["source_id"]
+            )
+            if fetched.get("kind") != "agent" or not DIGEST.fullmatch(str(fetched.get("digest"))):
+                raise AgentError("package_verification_failed", 409)
+            return _start_agent_update(
+                request,
+                digest=fetched["digest"],
+                required=package["version"],
+                action="core_update",
+                identifiers=identifiers,
+                artifacts=artifacts,
+                scope=scope,
+            )
+        except (ValueError, RuntimeError, OSError) as exc:
+            _error(request, exc)
+    elif automatic and offer.get("update_required") and agent.get("self_update"):
         try:
             return _start_agent_update(
                 request,
@@ -386,6 +437,8 @@ def _agent_first(request, artifact, agent, *, identifiers=None, artifacts=None, 
             identifiers=identifiers,
             plan_artifacts=artifacts,
             manual=manual_update(agent, artifact.get("digest")),
+            package=package,
+            protocol=protocol,
         ),
     )
 
@@ -452,20 +505,15 @@ def cluster_problem_text(cluster):
     return {**cluster, "problem": problem_sentence(cluster["problem"])}
 
 
-def _update_status(request, *, report=True):
-    """The last check of the agent (offline), or ``{}``; ``report`` shows why it is missing."""
-    try:
-        status = agent_client().update_status()
-    except (ValueError, RuntimeError, OSError) as exc:
-        if report:
-            _error(request, exc)
-        return {}
-    return status if isinstance(status, dict) else {}
-
-
 def _check_summary(status):
-    """When the sources were last consulted and how each one answered."""
-    return {"loaded": bool(status), "checked_at": _text(status.get("checked_at")), "sources": _source_rows(status)}
+    """When the sources were last consulted, how each one answered and whether a consultation runs (#1163)."""
+    check = status.get("check") if isinstance(status.get("check"), dict) else {}
+    return {
+        "loaded": bool(status),
+        "checked_at": _text(status.get("checked_at")),
+        "sources": _source_rows(status),
+        "running": check.get("state") == "running",
+    }
 
 
 def describe_plan(plan):
@@ -516,25 +564,43 @@ def _chosen_target(request):
     return target
 
 
-@platform_page(capability="updates.operate", writes=True)
-@require_safe
-def installed(request):
-    """Atualizações da plataforma (#822): the core and the agent, their next step and the open plans."""
-    inventory, cluster, status = None, {"mode": "single"}, {}
+TARGET = re.compile(r"[0-9A-Za-z.+-]{1,64}")
+PANEL_BASE = "skeleton/web/platform/base.html"
+
+
+def _panel(request, template, context, *, title, back):
+    """An agent panel of the update screens (#1165): the region alone, or inside the shell without JavaScript."""
+    return render_fragment(request, template, context, title=title, base_template=PANEL_BASE, back_url=reverse(back))
+
+
+def _agent_reads():
+    """``(inventory, update status, error sentence)`` for an update panel (#1165); never a flash message.
+
+    The status read here also refreshes the menu notice, so the pages never ask the agent for it.
+    """
     try:
         inventory = agent_client().inventory()
     except (ValueError, RuntimeError, OSError) as exc:
-        _error(request, exc)
-    else:
-        cluster = _cluster_panel()
-        status = _update_status(request)
-    inventory_data = inventory if isinstance(inventory, dict) else {}
-    paths = update_paths(status, _component_names(inventory_data))
-    paths, reached = toward_target(paths, _chosen_target(request))
-    if reached:
-        request.session.pop(TARGET_SESSION_KEY, None)
-    mark_agent_first(paths, inventory_data.get("agent"))
-    core_card = next((card for card in paths if card["component_id"] == CORE_COMPONENT), None)
+        return {}, {}, error_text(exc)[0]
+    inventory = inventory if isinstance(inventory, dict) else {}
+    try:
+        status = agent_client().update_status()
+    except (ValueError, RuntimeError, OSError) as exc:
+        return inventory, {}, error_text(exc)[0]
+    status = status if isinstance(status, dict) else {}
+    if status:
+        remember_update_notice(status)
+    return inventory, status, None
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_safe
+def installed(request):
+    """Atualizações da plataforma (#822): only what the database knows (#1165); the agent's panels load after.
+
+    ``?target=`` (the version chosen in the form of the core card) goes to the panel as is.
+    """
+    target = _text(request.GET.get("target"), 64)
     return render(
         request,
         "skeleton/web/platform/updates/platform.html",
@@ -542,34 +608,84 @@ def installed(request):
             PLATFORM,
             "overview",
             core=running_core(),
-            inventory=inventory,
-            agent_guide=agent_guide(inventory_data.get("agent")),
-            agent_upgrade=agent_upgrade(status, inventory_data.get("agent")),
-            cluster=cluster,
-            check=_check_summary(status),
-            core_card=core_card,
-            app_updates=sum(1 for card in paths if card["component_id"] != CORE_COMPONENT and card["latest"]),
+            target=target if target and TARGET.fullmatch(target) else None,
             pending=open_previews(PLATFORM),
             active=active_operations(),
             components=ComponentInstallation.objects.order_by("kind", "component_id"),
+        ),
+    )
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_safe
+def platform_panel(request, target=None):
+    """The core, the agent and the consultation of the sources (#1165): the agent's part of the page."""
+    if target is not None and not TARGET.fullmatch(target):
+        raise Http404
+    inventory, status, agent_error = _agent_reads()
+    paths = update_paths(status, _component_names(inventory))
+    if target == "latest":  # The default path again: forget the chosen version.
+        request.session.pop(TARGET_SESSION_KEY, None)
+        chosen = None
+    else:
+        chosen = target if target is not None else request.session.get(TARGET_SESSION_KEY)
+    paths, reached = toward_target(paths, chosen)
+    if reached:
+        request.session.pop(TARGET_SESSION_KEY, None)
+    mark_agent_first(paths, inventory.get("agent"))
+    core_card = next((card for card in paths if card["component_id"] == CORE_COMPONENT), None)
+    return _panel(
+        request,
+        "skeleton/web/platform/updates/platform-panel.html",
+        _context(
+            PLATFORM,
+            "overview",
+            agent_error=agent_error,
+            core=running_core(),
+            inventory=inventory or None,
+            agent_guide=agent_guide(inventory.get("agent")),
+            agent_upgrade=agent_upgrade(status, inventory.get("agent")),
+            check=_check_summary(status),
+            core_card=core_card,
+            app_updates=sum(1 for card in paths if card["component_id"] != CORE_COMPONENT and card["latest"]),
             releases=[
                 row
                 for row in status.get("releases") or ()
                 if isinstance(row, dict) and row.get("component_id") == CORE_COMPONENT
             ],
         ),
+        title=gettext("Núcleo e agente"),
+        back="platform:updates",
+    )
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_safe
+def cluster_panel(request):
+    """The cluster line of the platform page (#1165), refreshed by the region; empty on one node."""
+    return _panel(
+        request,
+        "skeleton/web/platform/updates/cluster-panel.html",
+        _context(PLATFORM, "overview", cluster=_cluster_panel()),
+        title=gettext("Nós do cluster"),
+        back="platform:updates",
     )
 
 
 def app_rows(inventory, cards):
     """One row per app the agent manages (#822), with its update card when it has one."""
     rows = []
+    suites = inventory.get("suites") if isinstance(inventory, dict) else None
+    suites = suites if isinstance(suites, dict) else {}
     for entry in inventory.get("apps") or () if isinstance(inventory, dict) else ():
         manifest = entry.get("manifest") if isinstance(entry, dict) else None
         if not isinstance(manifest, dict) or not _text(manifest.get("app_id"), 100):
             continue
         app_id = manifest["app_id"]
-        card = cards.get(app_id)
+        # A member moves only with its suite (#1140): no update or removal of its own here.
+        owner = _text(entry.get("suite_id"), 128) or _text(manifest.get("suite"), 128)
+        record = suites.get(owner) if owner else None
+        card = None if owner else cards.get(app_id)
         digest = entry.get("digest")
         rows.append(
             {
@@ -581,9 +697,23 @@ def app_rows(inventory, cards):
                 # A project-local app is code of the project, not a package the agent can take out.
                 "managed": entry.get("origin") != "project-local",
                 "update": card if card and (card["latest"] or card["blocked"]) else None,
+                "digest_override": digest_override(entry.get("digest_override")),
+                "suite": (_text(record.get("name"), 200) if isinstance(record, dict) else None) or owner,
             }
         )
     return sorted(rows, key=lambda row: row["name"].lower())
+
+
+def digest_override(value):
+    """What the page shows of an accepted divergent digest (#1139): both digests, who and when."""
+    if not isinstance(value, dict):
+        return None
+    expected, accepted = value.get("expected"), value.get("accepted")
+    if not (isinstance(expected, str) and DIGEST.fullmatch(expected)):
+        return None
+    if not (isinstance(accepted, str) and DIGEST.fullmatch(accepted)):
+        return None
+    return {"expected": expected, "accepted": accepted, "at": _text(value.get("at"), 64)}
 
 
 def install_candidates(status, inventory):
@@ -610,7 +740,7 @@ def install_candidates(status, inventory):
     return [best[component][1] for component in sorted(best)]
 
 
-SUITE_STATES = ("installed", "partial", "available", "incompatible")
+SUITE_STATES = ("installed", "update", "partial", "available", "incompatible")
 MAX_SUITES_SHOWN = 64
 
 
@@ -627,6 +757,21 @@ def suite_cards(status, names=None):
         members = set_changes(raw.get("members"), names)
         if raw["state"] != "incompatible" and not members:
             continue
+        optional = [
+            {
+                "component_id": item["component_id"],
+                "name": names.get(item["component_id"]) or item["component_id"],
+                "version": _text(item.get("version"), 64),
+                "installed": item.get("installed") is True,
+            }
+            for item in (raw.get("optional") if isinstance(raw.get("optional"), list) else [])[:MAX_SET_CHANGES]
+            if isinstance(item, dict) and _text(item.get("component_id"), 128)
+        ]
+        dropped = [
+            {"component_id": value, "name": names.get(value) or value}
+            for value in (raw.get("dropped") if isinstance(raw.get("dropped"), list) else [])[:MAX_SET_CHANGES]
+            if _text(value, 128)
+        ]
         cards.append(
             {
                 "suite_id": suite_id,
@@ -638,6 +783,12 @@ def suite_cards(status, names=None):
                 "members": members,
                 "extra": set_changes(raw.get("extra"), names),
                 "problems": [problem["text"] for problem in describe_problems(sanitize_details(raw.get("problems")))],
+                # The suite installed as one unit (#1140): its version, optional members and those it drops.
+                "signed": raw.get("signed") is not False,
+                "installed": _text(raw.get("installed"), 64),
+                "optional": optional,
+                "dropped": dropped,
+                "blocked_version": _text(raw.get("blocked_version"), 64),
             }
         )
         if len(cards) >= MAX_SUITES_SHOWN:
@@ -660,15 +811,19 @@ def update_all_card(status, names=None):
 @platform_page(capability="updates.operate", writes=True)
 @require_safe
 def apps_overview(request):
-    """Atualizações de aplicativos (#822): update, install, reinstall or take out the code of an app."""
-    inventory, status = {}, {}
-    try:
-        inventory = agent_client().inventory()
-    except (ValueError, RuntimeError, OSError) as exc:
-        _error(request, exc)
-    else:
-        status = _update_status(request)
-    inventory = inventory if isinstance(inventory, dict) else {}
+    """Atualizações de aplicativos (#822): only what the database knows (#1165); the agent's panel loads after."""
+    return render(
+        request,
+        "skeleton/web/platform/updates/apps-area.html",
+        _context(APPS, "overview", pending=open_previews(APPS), active=active_operations()),
+    )
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_safe
+def apps_panel(request):
+    """Update, install, reinstall or take out the code of an app (#822): the agent's part of the page (#1165)."""
+    inventory, status, agent_error = _agent_reads()
     cards = {
         card["component_id"]: card
         for card in update_paths(status, _component_names(inventory))
@@ -676,22 +831,31 @@ def apps_overview(request):
     }
     rows = app_rows(inventory, cards)
     names = _component_names(inventory)
-    return render(
+    suites = suite_cards(status, names)
+    members = {
+        member["component_id"] for suite in suites for member in (*suite["members"], *suite["optional"])
+    }  # Installed with their suite, never alone (#1140).
+    return _panel(
         request,
-        "skeleton/web/platform/updates/apps-area.html",
+        "skeleton/web/platform/updates/apps-panel.html",
         _context(
             APPS,
             "overview",
+            agent_error=agent_error,
             loaded=bool(inventory),
             check=_check_summary(status),
             updates=[row for row in rows if row["update"]],
             apps=rows,
-            candidates=install_candidates(status, inventory),
+            candidates=[
+                candidate
+                for candidate in install_candidates(status, inventory)
+                if candidate["component_id"] not in members
+            ],
             update_all=update_all_card(status, names),
-            suites=suite_cards(status, names),
-            pending=open_previews(APPS),
-            active=active_operations(),
+            suites=suites,
         ),
+        title=gettext("Aplicativos"),
+        back="platform:updates-apps",
     )
 
 
@@ -755,6 +919,7 @@ def set_changes(value, names=None):
                 "version": version,
                 "installed": _text(item.get("installed"), 64),
                 "action": item["action"],
+                "kind": "suite" if item.get("kind") == "suite" else "app",  # A suite moves as one unit (#1140).
             }
         )
     return changes
@@ -913,16 +1078,27 @@ def _component_names(inventory):
     }
 
 
+# The first core whose wheel carries the deployment document (#1143); deployment_agent.planning.DOCUMENT_CORE.
+DOCUMENT_CORE = "0.21.0"
+
+
 def mark_agent_first(cards, agent):
-    """Mark the core card whose next step needs a newer agent line (#773), as ``_agent_behind`` decides."""
+    """Mark the core card whose next step needs a newer agent line (#773), as ``_agent_behind`` decides.
+
+    An agent that reports its deployment protocol (#1145) is asked to update only by the protocol
+    of a fetched release: a documented step is never marked by its line.
+    """
     from skeleton.versioning import release_line
 
     installed = _text(agent.get("version"), 64) if isinstance(agent, dict) else None
+    by_protocol = isinstance(agent, dict) and _text(agent.get("protocol"), 16) is not None
     for card in cards:
         if card["component_id"] != CORE_COMPONENT or not card["steps"] or installed is None:
             continue
         step = card["steps"][0]["version"]
         try:
+            if by_protocol and Version(step) >= Version(DOCUMENT_CORE):
+                continue
             behind = release_line(step) > release_line(installed)
         except (InvalidVersion, TypeError, ValueError):
             behind = False
@@ -931,10 +1107,76 @@ def mark_agent_first(cards, agent):
     return cards
 
 
+AGENT_COMPONENT = "skeleton-deployment-agent"
+
+
+def agent_rows(status):
+    """The agent packages of the verified agent indexes (#1153), newest first, in a closed shape."""
+    rows = []
+    for row in (status.get("agents") if isinstance(status, dict) else None) or ():
+        if not isinstance(row, dict):
+            continue
+        version, source_id = _text(row.get("version"), 64), _text(row.get("source_id"), 128)
+        protocol = _text(row.get("protocol"), 16)
+        try:
+            parsed = Version(version or "")
+        except InvalidVersion:
+            continue
+        if source_id and protocol:
+            rows.append(
+                {
+                    "version": version,
+                    "source_id": source_id,
+                    "protocol": protocol,
+                    "patch": row.get("patch") is True,
+                    "security": row.get("security") is True,
+                    "parsed": parsed,
+                }
+            )
+    return sorted(rows, key=lambda row: row["parsed"], reverse=True)
+
+
+def agent_package_for(required):
+    """The newest agent package of the verified indexes that runs protocol ``required``, or None.
+
+    A new major of the agent is offered only so: when a core release needs its protocol (#1153).
+    """
+    from skeleton.system.packaging.deployment import DeploymentDocumentError, protocol_supported
+
+    try:
+        status = agent_client().update_status()
+    except (ValueError, RuntimeError, OSError):
+        return None
+    for row in agent_rows(status):
+        try:
+            if protocol_supported(required, row["protocol"]):
+                return row
+        except DeploymentDocumentError:
+            continue
+    return None
+
+
 def agent_upgrade(status, agent):
-    """Newest compatible core release in the verified catalogue above the running agent (#1127)."""
+    """The agent update the catalogue offers above the running agent (#1127, #1153).
+
+    An agent with its own packages (it reports its protocol) is offered the newest patch of its
+    major from the agent index; a newer major waits for a core release that needs it. An older
+    agent is offered, as before, the newest core release (whose package carries an agent).
+    """
     current = _text(agent.get("version"), 64) if isinstance(agent, dict) else None
     if current is None or not isinstance(status, dict):
+        return None
+    if isinstance(status.get("agents"), list) and _text(agent.get("protocol"), 16):
+        for row in agent_rows(status):
+            if row["patch"]:
+                return {
+                    "version": row["version"],
+                    "source_id": row["source_id"],
+                    "self_update": bool(agent.get("self_update")),
+                    "patch": True,
+                    "security": row["security"],
+                    "package": True,
+                }
         return None
     try:
         installed = Version(current)
@@ -952,7 +1194,18 @@ def agent_upgrade(status, agent):
         except InvalidVersion:
             continue
         if parsed > installed and (best is None or parsed > best[0]):
-            best = (parsed, {"version": version, "source_id": source_id, "self_update": bool(agent.get("self_update"))})
+            best = (
+                parsed,
+                {
+                    "version": version,
+                    "source_id": source_id,
+                    "self_update": bool(agent.get("self_update")),
+                    # A newer agent of the same major is an optional patch (#1145), recommended when
+                    # its release says it fixes a security problem.
+                    "patch": parsed.major == installed.major,
+                    "security": row.get("security") is True,
+                },
+            )
     return best[1] if best is not None else None
 
 
@@ -965,15 +1218,54 @@ def available(request):
     chosen core version when the link carries one.
     """
     if request.method == "POST":
+        area = _area(request.POST.get("area"))
         try:
-            agent_client().check_updates()
+            start_update_check()
         except (ValueError, RuntimeError, OSError) as exc:
             _error(request, exc)
-        invalidate_update_notice()
-        return redirect(AREAS[_area(request.POST.get("area"))]["url_name"])
+            invalidate_update_notice()
+        return redirect(AREAS[area]["url_name"])
     target = _text(request.GET.get("target"), 64)
     url = reverse("platform:updates")
     return redirect(f"{url}?{urlencode({'target': target})}" if target else url)
+
+
+def start_update_check():
+    """Start the consultation of the sources in the agent (#1163); the area page follows it.
+
+    An agent from before #1163 refuses the background field: it consults while the request waits,
+    as it always did.
+    """
+    try:
+        agent_client().start_update_check()
+    except AgentError as exc:
+        if exc.code != "unknown_fields":
+            raise
+        agent_client().check_updates()
+        invalidate_update_notice()
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_safe
+def check_state(request, area):
+    """Where the consultation of the sources stands (#1163), for the box of the area page; only reads."""
+    if area not in AREAS:
+        raise Http404
+    page = reverse(AREAS[area]["url_name"])
+    try:
+        status = agent_client().update_status()
+    except (ValueError, RuntimeError, OSError) as exc:
+        return operation_status_response("failed", error_text(exc)[0], page)
+    check = status.get("check") if isinstance(status.get("check"), dict) else {}
+    if check.get("state") == "running":
+        return operation_status_response("running", gettext("Consultando as fontes de releases…"))
+    remember_update_notice(status)  # The menu notice follows the new consultation at once.
+    code = check.get("error_code")
+    if isinstance(code, str) and code:
+        text = error_text(AgentError(code))[0]
+        messages.error(request, text)
+        return operation_status_response("failed", text, page)
+    return operation_status_response("done", gettext("Consulta às fontes concluída."), page)
 
 
 @csrf_exempt
@@ -1011,6 +1303,28 @@ def upload_action(artifact):
     return digest, "update" if manifest.get("app_id") in installed else "install"
 
 
+def _agent_package_page(request, artifact):
+    """An uploaded agent package (#1153): what it is and the button that installs it."""
+    manifest = artifact.get("manifest") if isinstance(artifact.get("manifest"), dict) else {}
+    offer = artifact.get("agent") if isinstance(artifact.get("agent"), dict) else {}
+    try:
+        agent = agent_client().inventory().get("agent") or {}
+    except (ValueError, RuntimeError, OSError):
+        agent = {}
+    package = {
+        "digest": artifact.get("digest") if DIGEST.fullmatch(str(artifact.get("digest"))) else None,
+        "version": _text(manifest.get("version"), 64),
+        "protocol": _text(manifest.get("protocol"), 16),
+        "security": manifest.get("security") is True,
+        "newer": offer.get("update_required") is True,
+    }
+    return render(
+        request,
+        "skeleton/web/platform/updates/agent-package.html",
+        _context(PLATFORM, "upload", package=package, agent=agent, manual=manual_update(agent, package["digest"])),
+    )
+
+
 def _upload_page(request, form, *, status=200):
     area = _area(request.POST.get("area") or request.GET.get("area"))
     return render(
@@ -1041,6 +1355,8 @@ def _upload(request):
                         stream.write(chunk)
                 source.chmod(0o600)
                 artifact = agent_client().upload(source)
+            if artifact.get("kind") == "agent":
+                return _agent_package_page(request, artifact)
             digest, action = upload_action(artifact)
             return _plan_page(
                 request,
@@ -1057,8 +1373,15 @@ def _upload(request):
 @require_http_methods(["GET", "POST"])
 @recent_authentication_required(allow_get=True)
 def plan(request):
-    """The manual plan on GET; POST asks the agent for the preview of a plan (#298)."""
+    """The manual plan on GET; POST asks the agent for the preview of a plan (#298).
+
+    ``?manual=1`` opens the manual form prefilled with the plan the summary showed (#1155):
+    only the operation and the identifiers, which the POST validates again.
+    """
     if request.method != "POST":
+        if request.GET.get("manual") == "1":
+            initial = {name: request.GET.get(name, "")[:4096] for name in ("action", "artifacts", "app_ids")}
+            return _plan_page(request, PlanForm(initial={k: v for k, v in initial.items() if v}), manual=True)
         return _plan_page(request, PlanForm())
     form = PlanForm(request.POST)
     if form.is_valid():
@@ -1077,7 +1400,7 @@ def _preview_failure(request, form, exc):
         request,
         form,
         status=409 if getattr(exc, "details", ()) else 400,
-        problems=describe_problems(getattr(exc, "details", ())),
+        problems=selectable_problems(describe_problems(getattr(exc, "details", ()))),
         plan_action=cleaned.get("action", ""),
         plan_artifacts=" ".join(cleaned.get("artifacts", ())),
     )
@@ -1125,6 +1448,42 @@ def plan_changes(plan, inventory):
     return changes
 
 
+SUITE_OPERATIONS = ("install", "update", "uninstall")
+
+
+def plan_suites(plan, names=None):
+    """What the plan does with each suite (#1140), in a closed shape; anything else is dropped."""
+    names = names or {}
+    result = []
+    for raw in (plan.get("suites") if isinstance(plan, dict) else None) or ():
+        if not isinstance(raw, dict) or raw.get("operation") not in SUITE_OPERATIONS:
+            continue
+        suite_id = _text(raw.get("suite_id"), 128)
+        if not suite_id:
+            continue
+        members = raw.get("members") if isinstance(raw.get("members"), dict) else {}
+
+        def listed(value):
+            items = value if isinstance(value, list) else []
+            return [names.get(item, item) for item in items[:64] if _text(item, 128)]
+
+        result.append(
+            {
+                "suite_id": suite_id,
+                "name": _text(raw.get("name"), 200) or suite_id,
+                "operation": raw["operation"],
+                "installed": _text(raw.get("installed"), 64),
+                "version": _text(raw.get("version"), 64),
+                "members": listed(members.get("required")),
+                "optional": listed(members.get("optional")),
+                "kept": listed(raw.get("keep")),
+            }
+        )
+        if len(result) >= MAX_SUITES_SHOWN:
+            break
+    return result
+
+
 def plan_summary(plan, inventory):
     """The plain-language summary that opens the preview and the approval (#823)."""
     migrations = [item for item in (plan.get("migrations") or ()) if isinstance(item, dict)]
@@ -1146,6 +1505,7 @@ def plan_summary(plan, inventory):
         "recovery": RECOVERY_TEXT.get(recovery, recovery) if isinstance(recovery, str) else None,
         "dropped": [name for name in plan.get("dropped_dependencies") or () if isinstance(name, str)],
         "skipped_versions": _skipped_versions(plan.get("skipped_versions")),
+        "suites": plan_suites(plan, _component_names(inventory) if isinstance(inventory, dict) else None),
         "counts": {
             "files": len(plan.get("files") or ()),
             "resources": len(plan.get("resources") or ()),
@@ -1174,6 +1534,12 @@ def preview(request, plan_id):
         _error(request, exc)
         return redirect("platform:updates")
     source = status.get("request") or {}
+    conflict = digest_conflict(status.get("details")) if status["state"] == "failed" else None
+    selection = _set_selection(source.get("set"))
+    if conflict is not None and selection is not None:
+        return _digest_page(
+            request, conflict, retry="set", selection=selection, accepted=source.get("accept_digests") or ()
+        )
     if status["state"] == "failed":
         form = PlanForm(
             {
@@ -1193,12 +1559,44 @@ def preview(request, plan_id):
             flow="review",
             plan_id=str(plan_id),
             plan_state=status["state"],
-            progress=plan_progress(status),
+            preparing_message=preview_message(plan_progress(status)),
             plan=plan_data,
             summary=plan_summary(plan_data, _inventory()) if status["state"] == "ready" else None,
             theme_warnings=uninstall_theme_warnings(source),
         ),
     )
+
+
+def preview_message(progress):
+    """What the preview box says while the agent prepares a plan (#1163)."""
+    if progress and progress["fetched"] < progress["total"]:
+        return " ".join(
+            (
+                gettext("Baixando os pacotes (%(fetched)s de %(total)s)…") % progress,
+                gettext("Depois, o agente copia o projeto, instala os pacotes e roda os checks."),
+            )
+        )
+    return " ".join(
+        (gettext("Preparando a prévia…"), gettext("O agente copia o projeto, instala os pacotes e roda os checks."))
+    )
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_safe
+@recent_authentication_required(allow_get=True)
+def preview_state(request, plan_id):
+    """Where the preparation of a plan stands (#1163), for the box of the preview page; only reads."""
+    page = reverse("platform:updates-preview", kwargs={"plan_id": plan_id})
+    try:
+        status = preview_status(user=request.user, plan_id=plan_id)
+    except (ValueError, RuntimeError, OSError) as exc:
+        return operation_status_response("failed", error_text(exc)[0], page)
+    if status["state"] == "failed":
+        # The page shows why, with the details and the way out: the box only opens it.
+        return operation_status_response("failed", gettext("Não foi possível preparar a prévia."), page)
+    if status["state"] == "ready":
+        return operation_status_response("done", gettext("Prévia pronta."), page)
+    return operation_status_response("running", preview_message(plan_progress(status)))
 
 
 def plan_progress(status):
@@ -1251,25 +1649,176 @@ class _PreparationFailed(AgentError):
 @require_http_methods(["POST"])
 @recent_authentication_required
 def add_dependency(request):
-    """Fetch an operator-chosen catalogue suggestion and preview the plan again with it."""
-    identifiers = {name: request.POST.get(name, "") for name in ("component_id", "version", "source_id")}
-    if any(not value or len(value) > 128 for value in identifiers.values()):
-        return HttpResponse(gettext("Identificação de release inválida."), status=400)
+    """Fetch the catalogue suggestions the operator checked and preview the plan again with them.
+
+    The plan page posts every checked suggestion at once (#1155); a single suggestion in the
+    ``component_id``/``version``/``source_id`` fields (pages rendered before #1155) still works.
+    The agent fetches and verifies each package; one preview follows the whole batch. When a
+    fetch fails, the digests already fetched stay in the returned plan, and nothing is applied.
+    """
+    if "suggestion" in request.POST:
+        values = request.POST.getlist("suggestion")
+    else:
+        identifiers = [request.POST.get(name, "") for name in ("component_id", "version", "source_id")]
+        values = ["|".join([*identifiers, "1" if request.POST.get("upgrade") == "1" else "0"])]
+    try:
+        chosen = parse_suggestions(values)
+    except SuggestionsRefused as exc:
+        return HttpResponse(str(exc), status=400)
     form = PlanForm({"action": request.POST.get("action", ""), "artifacts": request.POST.get("artifacts", "")})
     if not form.is_valid() or form.cleaned_data["action"] in {"uninstall", "reinstall"}:
         return HttpResponse(gettext("Plano de origem inválido."), status=400)
+    action = form.cleaned_data["action"]
+    if action != "core_update" and any(item["upgrade"] for item in chosen):  # A core update stays one (#1091).
+        action = "update"
+    artifacts = list(form.cleaned_data["artifacts"])
+    client = agent_client()
+    for item in chosen:
+        try:
+            artifact = client.fetch_release(
+                component_id=item["component_id"], version=item["version"], source_id=item["source_id"]
+            )
+        except (ValueError, RuntimeError, OSError) as exc:
+            conflict = digest_conflict(getattr(exc, "details", ()))
+            if conflict is not None:  # The administrator may accept it (#1139); the plan so far goes along.
+                return _digest_page(request, conflict, retry="fetch", action=action, artifacts=artifacts)
+            messages.error(
+                request,
+                gettext("Não foi possível buscar %(component)s %(version)s; os pacotes já buscados ficaram no plano.")
+                % {"component": item["component_id"], "version": item["version"]},
+            )
+            form = PlanForm({"action": action, "artifacts": " ".join(artifacts)})
+            form.is_valid()
+            return _preview_failure(request, form, exc)
+        artifacts = list(dict.fromkeys([*artifacts, plan_artifact(artifact)[0]]))
+    form = PlanForm({"action": action, "artifacts": " ".join(artifacts)})
+    form.is_valid()
     try:
-        artifact = agent_client().fetch_release(**identifiers)
-        action = form.cleaned_data["action"]
-        if request.POST.get("upgrade") == "1" and action != "core_update":  # A core update stays one (#1091).
-            action = "update"
-        artifacts = list(dict.fromkeys([*form.cleaned_data["artifacts"], plan_artifact(artifact)[0]]))
-        form = PlanForm({"action": action, "artifacts": " ".join(artifacts)})
-        form.is_valid()
         plan_id = request_preview(user=request.user, action=action, artifacts=artifacts)
         return redirect("platform:updates-preview", plan_id=plan_id)
     except (ValueError, RuntimeError, OSError) as exc:
         return _preview_failure(request, form, exc)
+
+
+def _set_selection(value):
+    """The kind and identifiers of a catalogue set as the agent echoes it (#1091), or ``None``."""
+    if not isinstance(value, dict) or value.get("kind") not in SetPlanForm.FIELDS:
+        return None
+    names = SetPlanForm.FIELDS[value["kind"]]
+    if not all(_text(value.get(name), 128) for name in names):
+        return None
+    selection = {"kind": value["kind"], **{name: value[name] for name in names}}
+    for name in SetPlanForm.LISTS.get(value["kind"], ()):  # The suite choices (#1140).
+        items = value.get(name)
+        if isinstance(items, list) and len(items) <= 64 and all(_text(item, 128) for item in items):
+            selection[name] = list(items)
+    return selection
+
+
+def _accepted_values(accepted):
+    """``component|version|digest`` of the digests accepted before, for the next round (#1139)."""
+    values = []
+    for value in accepted or ():
+        if (
+            isinstance(value, dict)
+            and _text(value.get("component_id"), 128)
+            and _text(value.get("version"), 64)
+            and DIGEST.fullmatch(value.get("digest") or "")
+        ):
+            values.append("|".join((value["component_id"], value["version"], value["digest"])))
+    return " ".join(values)
+
+
+def _digest_page(
+    request, conflict, *, retry, action="", artifacts=(), selection=None, accepted=(), form=None, status=409
+):
+    """The confirmation of a divergent catalogue digest (#1139): both digests, and what accepting means."""
+    if form is None:
+        initial = {
+            "retry": retry,
+            "component_id": conflict["component"],
+            "version": conflict["version"],
+            "source_id": conflict["source_id"],
+            "publisher": conflict.get("publisher", ""),
+            "expected_digest": conflict["expected_digest"],
+            "found_digest": conflict["found_digest"],
+            "action": action,
+            "artifacts": " ".join(artifacts),
+            "accepted": _accepted_values(accepted),
+        }
+        for name, value in (selection or {}).items():
+            initial[f"set_{name}"] = " ".join(value) if isinstance(value, list) else value
+            if name == "optional":
+                initial["set_optional_sent"] = True
+        form = DigestAcceptForm(initial=initial)
+    component = conflict["component"]
+    return render(
+        request,
+        "skeleton/web/platform/updates/digest.html",
+        _context(
+            PLATFORM if component == CORE_COMPONENT else APPS,
+            flow="choose",
+            conflict=conflict,
+            digest_form=form,
+            prefix_length=12,
+        ),
+        status=status,
+    )
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_http_methods(["POST"])
+@recent_authentication_required
+def accept_digest(request):
+    """Go on with a package whose digest differs from the signed index, at the administrator's risk (#1139).
+
+    Needs a recent authentication and the first 12 characters of the found digest typed in. The
+    agent downloads again, verifies signature, publisher and identity, and installs nothing unless
+    the bytes have exactly the accepted digest. Without a valid confirmation nothing is sent.
+    """
+    form = DigestAcceptForm(request.POST)
+    if not form.is_valid():
+        hidden = set(form.errors) - {"confirm"}
+        if hidden or "found_digest" not in form.cleaned_data:
+            return HttpResponse(gettext("Confirmação de digest inválida."), status=400)
+        data = form.cleaned_data
+        conflict = {
+            "component": data["component_id"],
+            "version": data["version"],
+            "source_id": data["source_id"],
+            "publisher": data.get("publisher", ""),
+            "expected_digest": data["expected_digest"],
+            "found_digest": data["found_digest"],
+        }
+        return _digest_page(request, conflict, retry=data["retry"], form=form, status=400)
+    data = form.cleaned_data
+    back = AREAS[PLATFORM if data["component_id"] == CORE_COMPONENT else APPS]["url_name"]
+    try:
+        if data["retry"] == "set":
+            plan_id = request_set_preview(user=request.user, **form.selection(), accept_digests=form.accepted_digests())
+            return redirect("platform:updates-preview", plan_id=plan_id)
+        artifact = accept_catalogue_digest(
+            user=request.user,
+            component_id=data["component_id"],
+            version=data["version"],
+            source_id=data["source_id"],
+            found_digest=data["found_digest"],
+        )
+    except (ValueError, RuntimeError, OSError) as exc:
+        conflict = digest_conflict(getattr(exc, "details", ()))
+        if conflict is not None:  # The bytes changed again: nothing installed, show the new digest.
+            messages.error(request, gettext("O pacote baixado agora tem outro digest; nada foi instalado."))
+            return _digest_page(request, conflict, retry=data["retry"])
+        _error(request, exc)
+        return redirect(back)
+    messages.warning(request, gettext("Digest divergente aceito. O pacote foi verificado e segue para o plano."))
+    plan = PlanForm({"action": data["action"], "artifacts": data["artifacts"]})
+    if data["action"] and plan.is_valid() and data["action"] not in {"uninstall", "reinstall"}:
+        # A fetch while assembling a plan (#1155): the plan goes on with every digest so far.
+        artifacts = list(dict.fromkeys([*plan.cleaned_data["artifacts"], plan_artifact(artifact)[0]]))
+        return _plan_page(request, PlanForm(initial={"action": data["action"], "artifacts": " ".join(artifacts)}))
+    identifiers = {name: data[name] for name in ("component_id", "version", "source_id")}
+    return _fetched_plan(request, identifiers, artifact)
 
 
 def _target_refusal(identifiers, target):
@@ -1311,6 +1860,9 @@ def fetch_release(request):
         artifact = agent_client().fetch_release(**identifiers)
         return _fetched_plan(request, identifiers, artifact)
     except (ValueError, RuntimeError, OSError) as exc:
+        conflict = digest_conflict(getattr(exc, "details", ()))
+        if conflict is not None:
+            return _digest_page(request, conflict, retry="fetch")
         _error(request, exc)
         return redirect(back)
 
@@ -1348,6 +1900,9 @@ def set_preview(request):
             request.session.pop(TARGET_SESSION_KEY, None)
         artifact = agent_client().fetch_release(**identifiers)
     except (ValueError, RuntimeError, OSError) as exc:
+        conflict = digest_conflict(getattr(exc, "details", ()))
+        if conflict is not None:
+            return _digest_page(request, conflict, retry="set", selection=selection)
         _error(request, exc)
         return redirect(back)
     blocking = _agent_behind(artifact)
@@ -1798,6 +2353,12 @@ def _catalog_agent_upgrade(request, version, source_id):
             if parsed < current_v:
                 raise AgentError("agent_downgrade_forbidden", 409)
         status = agent_client().update_status()
+        if any(row["version"] == version and row["source_id"] == source_id for row in agent_rows(status)):
+            artifact = agent_client().fetch_release(component_id=AGENT_COMPONENT, version=version, source_id=source_id)
+            digest = artifact.get("digest") if isinstance(artifact, dict) else None
+            if artifact.get("kind") != "agent" or not isinstance(digest, str) or not DIGEST.fullmatch(digest):
+                raise AgentError("package_verification_failed", 409)
+            return _start_agent_update(request, digest=digest, required=version, action="agent_only")
         allowed = any(
             isinstance(row, dict)
             and row.get("component_id") == CORE_COMPONENT
@@ -1846,12 +2407,13 @@ def update_agent(request):
     digest = request.POST.get("release", "")
     if not DIGEST.fullmatch(digest):
         return HttpResponse(gettext("Digest de pacote inválido."), status=400)
+    only = request.POST.get("only") == "agent"  # An uploaded agent package (#1153): no core plan after it.
     try:
         return _start_agent_update(
             request,
             digest=digest,
-            required=None,
-            action="core_update",
+            required=_text(request.POST.get("version"), 64) if only else None,
+            action="agent_only" if only else "core_update",
             identifiers=_identifiers(request.POST),
             artifacts=request.POST.get("artifacts", ""),
         )
@@ -1905,6 +2467,54 @@ def _agent_progress(required):
     }
 
 
+def agent_wait_message(progress, required):
+    """What the wait box says while the agent updates itself (#1163): versions and nodes."""
+    parts = [gettext("O agente de deployment monta a versão nova, testa e reinicia. O site continua no ar.")]
+    if progress["reachable"]:
+        parts.append(
+            gettext("Agente agora: %(current)s; versão esperada: %(required)s.")
+            % {"current": progress["current"] or gettext("versão desconhecida"), "required": required}
+        )
+    else:
+        parts.append(gettext("O agente está reiniciando; versão esperada: %(required)s.") % {"required": required})
+    if progress["cluster"]:
+        nodes = progress["cluster"]
+        parts.append(
+            ngettext(
+                "%(done)s de %(total)s nó vivo na versão nova.",
+                "%(done)s de %(total)s nós vivos na versão nova.",
+                nodes["total"],
+            )
+            % {"done": nodes["done"], "total": nodes["total"]}
+        )
+    if progress["problem"]:
+        parts.append(str(progress["problem"]))
+    return " ".join(parts)
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_safe
+@recent_authentication_required(allow_get=True)
+def agent_wait_state(request):
+    """Where the agent update stands (#1163), for the box of the wait page; only reads.
+
+    The page itself takes the next step (the plan, or the failure) when the box opens it.
+    """
+    page = reverse("platform:updates-agent-wait")
+    continuation = _continuation(request)
+    if continuation is None:
+        return operation_status_response("done", "", reverse("platform:updates"))
+    required = continuation["required"]
+    if timezone.now() - continuation["started_at"] > AGENT_WAIT_LIMIT:
+        return operation_status_response("failed", gettext("A atualização do agente não terminou."), page)
+    progress = _agent_progress(required)
+    if progress["failed"]:
+        return operation_status_response("failed", gettext("A atualização do agente não terminou."), page)
+    if progress["ready"]:
+        return operation_status_response("done", gettext("Agente atualizado."), page)
+    return operation_status_response("running", agent_wait_message(progress, required))
+
+
 @platform_page(capability="updates.operate", writes=True)
 @require_safe
 @recent_authentication_required(allow_get=True)
@@ -1933,7 +2543,14 @@ def agent_wait(request):
         return render(
             request,
             "skeleton/web/platform/updates/agent-wait.html",
-            _context(PLATFORM, flow="choose", wait_state="waiting", required=required, progress=progress),
+            _context(
+                PLATFORM,
+                flow="choose",
+                wait_state="waiting",
+                required=required,
+                progress=progress,
+                wait_message=agent_wait_message(progress, required),
+            ),
         )
     request.session.pop(AGENT_CONTINUATION_KEY, None)
     if continuation["action"] == "agent_only":

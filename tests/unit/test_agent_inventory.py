@@ -1,6 +1,5 @@
 """Inventory of the deployment agent: cached informative drift and a bounded journal read (#281)."""
 
-import time
 from contextlib import nullcontext
 from pathlib import Path
 from threading import Event, Thread
@@ -19,6 +18,7 @@ from deployment_agent import service as service_module  # noqa: E402
 from deployment_agent.releases import owned_snapshot  # noqa: E402
 from deployment_agent.service import DeploymentService  # noqa: E402
 from deployment_agent.storage import AgentError, Store, atomic_json, digest  # noqa: E402
+from tests.unit.agent_helpers import RELEASE_COMMANDS  # noqa: E402
 
 pytestmark = pytest.mark.posix
 
@@ -77,7 +77,7 @@ def approved_deployment(tmp_path, monkeypatch):
     }
     service.backend = SimpleNamespace(
         active=lambda: source,
-        probe=lambda path: {"migrations": [], "applied": [], "targets": []},
+        probe=lambda path: {"commands": RELEASE_COMMANDS, "migrations": [], "applied": [], "targets": []},
         drain=lambda *args: None,
         backup=lambda *args: str(tmp_path / "backup.json"),
         logging_to=lambda operation_id: nullcontext(),
@@ -130,43 +130,68 @@ def source_of(service):
     return Path(service.state()["release"])
 
 
-def test_inventory_does_not_rehash_within_interval(approved_deployment, counted, clock):
+def test_inventory_never_hashes_and_wakes_the_drift_loop(approved_deployment, counted, clock):
+    """#1164: the request only reads the last result; with none yet it says so and wakes the loop."""
     service, _, _ = approved_deployment
+    service.drift_wake = Event()
+    result = service.inventory()
+    assert counted == [] and result["drift_checked_at"] is None and "error" not in result
+    assert service.drift_wake.is_set()
+
+
+def test_inventory_reads_what_the_loop_hashed(approved_deployment, counted, clock):
+    service, _, _ = approved_deployment
+    service.refresh_drift()
     first, second = service.inventory(), service.inventory()
     assert len(counted) == 1
     assert "error" not in first and first["drift_checked_at"] == second["drift_checked_at"]
+    assert first["drift_checked_at"].endswith("+00:00")
 
 
-def test_inventory_rehashes_after_interval_and_reports_drift(approved_deployment, counted, clock):
+def test_the_loop_rehashes_before_the_interval_and_reports_drift(approved_deployment, counted, clock):
     service, _, _ = approved_deployment
-    service.inventory()
+    service.refresh_drift()
     (source_of(service) / "approved.txt").write_text("tampered")
-    assert "error" not in service.inventory()  # Still within the interval: the cached result.
+    service.refresh_drift()
+    assert "error" not in service.inventory() and len(counted) == 1  # Fresh enough: not hashed again.
+    clock[0] += 241  # 80% of the 300 s interval.
+    service.refresh_drift()
+    assert service.inventory()["error"] == "local_file_drift" and len(counted) == 2
+
+
+def test_an_old_result_is_answered_and_wakes_the_loop(approved_deployment, counted, clock):
+    service, _, _ = approved_deployment
+    service.refresh_drift()
+    service.drift_wake = Event()
     clock[0] += 301
-    assert service.inventory()["error"] == "local_file_drift"
-    assert len(counted) == 2
+    assert service.inventory()["drift_checked_at"] is not None and len(counted) == 1
+    assert service.drift_wake.is_set()
 
 
-def test_zero_interval_disables_cache(approved_deployment, counted, clock):
+def test_zero_interval_hashes_in_the_request(approved_deployment, counted, clock):
+    """The operator turned the snapshot off: each inventory hashes, as before #1164."""
     service, _, _ = approved_deployment
     service.config["drift_check_interval"] = 0
     service.inventory()
     service.inventory()
+    service.refresh_drift()  # The loop does nothing then.
     assert len(counted) == 2
 
 
-def test_cache_is_invalidated_when_active_release_changes(approved_deployment, counted, clock):
+def test_a_new_active_release_drops_the_result_and_wakes_the_loop(approved_deployment, counted, clock):
     service, _, _ = approved_deployment
-    service.inventory()
+    service.refresh_drift()
+    service.drift_wake = Event()
     state = service.state()
     service._write_active(state["release"], state["inventory"], state["owned_files"])
-    service.inventory()
+    assert service.drift_wake.is_set() and service.inventory()["drift_checked_at"] is None
+    service.refresh_drift()
     assert len(counted) == 2
 
 
 def test_active_pointer_conflict_is_never_cached(approved_deployment, counted, clock, tmp_path):
     service, _, _ = approved_deployment
-    service.inventory()
+    service.refresh_drift()
     original = service.backend.active
     service.backend.active = lambda: tmp_path / "elsewhere"
     assert service.inventory()["error"] == "active_pointer_conflict"
@@ -176,16 +201,11 @@ def test_active_pointer_conflict_is_never_cached(approved_deployment, counted, c
 
 def test_preview_still_detects_drift_right_after_cached_inventory(approved_deployment, clock):
     service, _, _ = approved_deployment
+    service.refresh_drift()
     service.inventory()
     (source_of(service) / "approved.txt").write_text("tampered")
     with pytest.raises(AgentError, match="local_file_drift"):
         service.preview("uninstall", app_ids=["org.example.app"])
-
-
-def test_inventory_reports_drift_checked_at(approved_deployment, clock):
-    service, _, _ = approved_deployment
-    result = service.inventory()
-    assert result["drift_checked_at"].endswith("+00:00")
 
 
 def journal_with(store, count, *, state="succeeded"):
@@ -260,8 +280,10 @@ def test_stale_or_missing_index_is_rebuilt(approved_deployment):
         service.ensure_available()
 
 
-def test_concurrent_inventory_calls_hash_once(approved_deployment, monkeypatch, clock):
+def test_reads_never_wait_for_a_hash_in_progress(approved_deployment, monkeypatch, clock):
+    """#1164: while the loop hashes, inventory answers the last result; two hashes never overlap."""
     service, _, _ = approved_deployment
+    service.refresh_drift()
     started, release, calls = Event(), Event(), []
     real = releases.inventory_files
 
@@ -272,13 +294,13 @@ def test_concurrent_inventory_calls_hash_once(approved_deployment, monkeypatch, 
         return real(root)
 
     monkeypatch.setattr(releases, "inventory_files", slow)
-    results = []
-    threads = [Thread(target=lambda: results.append(service.inventory())) for _ in range(2)]
-    threads[0].start()
+    clock[0] += 301
+    loops = [Thread(target=service.refresh_drift) for _ in range(2)]
+    loops[0].start()
     assert started.wait(5)
-    threads[1].start()
-    time.sleep(0.05)
+    loops[1].start()
+    assert service.inventory()["drift_checked_at"] is not None  # Answered while the hash runs.
     release.set()
-    for thread in threads:
+    for thread in loops:
         thread.join(5)
-    assert len(calls) == 1 and len(results) == 2
+    assert len(calls) == 1

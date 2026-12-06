@@ -2,6 +2,45 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.21.0](https://github.com/alaorneto/skeleton/compare/v0.20.0...v0.21.0) — 2026-12-06
+
+### Funcionalidades
+
+- Carregar regiões de página de forma adiada, com estado de carregamento ([#1162](https://github.com/alaorneto/skeleton/issues/1162)) — PR [#1173](https://github.com/alaorneto/skeleton/pull/1173)
+- Acompanhar operações demoradas na própria página, sem recarregar ([#1163](https://github.com/alaorneto/skeleton/issues/1163)) — PR [#1173](https://github.com/alaorneto/skeleton/pull/1173)
+- Medir o orçamento de 300 ms por página e barrar chamadas lentas em views ([#1170](https://github.com/alaorneto/skeleton/issues/1170)) — PR [#1173](https://github.com/alaorneto/skeleton/pull/1173)
+- Declarar o protocolo MAJOR.MINOR e as etapas de implantação num documento assinado da release ([#1143](https://github.com/alaorneto/skeleton/issues/1143)) — PR [#1176](https://github.com/alaorneto/skeleton/pull/1176)
+- Publicar o agente como pacote assinado com versão própria e auto-atualizar a partir dele ([#1153](https://github.com/alaorneto/skeleton/issues/1153)) — PR [#1176](https://github.com/alaorneto/skeleton/pull/1176)
+- Aceitar um digest divergente de pacote assinado com risco assumido pelo administrador ([#1139](https://github.com/alaorneto/skeleton/issues/1139)) — PR [#1176](https://github.com/alaorneto/skeleton/pull/1176)
+- Definir o manifesto da suíte e o vínculo suite no manifesto das apps ([#1147](https://github.com/alaorneto/skeleton/issues/1147)) — PR [#1176](https://github.com/alaorneto/skeleton/pull/1176)
+- Publicar a suíte como pacote assinado próprio no índice ([#1148](https://github.com/alaorneto/skeleton/issues/1148)) — PR [#1176](https://github.com/alaorneto/skeleton/pull/1176)
+- Instalar, atualizar e remover a suíte como unidade no agente ([#1140](https://github.com/alaorneto/skeleton/issues/1140)) — PR [#1176](https://github.com/alaorneto/skeleton/pull/1176)
+- Registrar a suíte no estado do núcleo e oferecer SuiteService na API de serviços ([#1149](https://github.com/alaorneto/skeleton/issues/1149)) — PR [#1176](https://github.com/alaorneto/skeleton/pull/1176)
+- Disponibilizar e ativar a suíte como unidade, com membros opcionais ([#1150](https://github.com/alaorneto/skeleton/issues/1150)) — PR [#1176](https://github.com/alaorneto/skeleton/pull/1176)
+- Configuração da suíte e navegação agrupada por suíte ([#1141](https://github.com/alaorneto/skeleton/issues/1141)) — PR [#1176](https://github.com/alaorneto/skeleton/pull/1176)
+- Compor pacotes base e add-on com suítes ([#1142](https://github.com/alaorneto/skeleton/issues/1142)) — PR [#1176](https://github.com/alaorneto/skeleton/pull/1176)
+- Mostrar suítes na API de gestão e nos indicadores da instância ([#1151](https://github.com/alaorneto/skeleton/issues/1151)) — PR [#1176](https://github.com/alaorneto/skeleton/pull/1176)
+
+### Melhorias
+
+- Permitir selecionar e incluir várias sugestões de apps e suítes no plano de atualização de uma só vez ([#1155](https://github.com/alaorneto/skeleton/issues/1155)) — PR [#1161](https://github.com/alaorneto/skeleton/pull/1161)
+- Responder inventário, cluster e status do agente sem repetir trabalho caro ([#1164](https://github.com/alaorneto/skeleton/issues/1164)) — PR [#1173](https://github.com/alaorneto/skeleton/pull/1173)
+- Abrir as telas de atualizações e de nós sem esperar o agente ([#1165](https://github.com/alaorneto/skeleton/issues/1165)) — PR [#1173](https://github.com/alaorneto/skeleton/pull/1173)
+- Carregar quadros do painel e contribuições de encaixes sem segurar a página ([#1166](https://github.com/alaorneto/skeleton/issues/1166)) — PR [#1173](https://github.com/alaorneto/skeleton/pull/1173)
+- Desenhar seletores com muitas opções sem atrasar a página ([#1167](https://github.com/alaorneto/skeleton/issues/1167)) — PR [#1173](https://github.com/alaorneto/skeleton/pull/1173)
+- Reduzir o custo fixo de cada página autenticada ([#1168](https://github.com/alaorneto/skeleton/issues/1168)) — PR [#1173](https://github.com/alaorneto/skeleton/pull/1173)
+- Atender requisições simultâneas sem fila no Gunicorn ([#1169](https://github.com/alaorneto/skeleton/issues/1169)) — PR [#1173](https://github.com/alaorneto/skeleton/pull/1173)
+- Delegar à release alvo a validação completa e a resolução do conjunto ([#1144](https://github.com/alaorneto/skeleton/issues/1144)) — PR [#1176](https://github.com/alaorneto/skeleton/pull/1176)
+- Exigir atualização do agente só quando o protocolo exigido não for suportado ([#1145](https://github.com/alaorneto/skeleton/issues/1145)) — PR [#1176](https://github.com/alaorneto/skeleton/pull/1176)
+
+### Manutenção
+
+- Tirar da configuração de versão o pin do núcleo no pyproject do agente ([#1177](https://github.com/alaorneto/skeleton/issues/1177)) — PR [#1178](https://github.com/alaorneto/skeleton/pull/1178)
+- Extrair o protocolo de pacotes numa biblioteca estável sem Django e tirar do agente a dependência do núcleo ([#1152](https://github.com/alaorneto/skeleton/issues/1152)) — PR [#1176](https://github.com/alaorneto/skeleton/pull/1176)
+- Versionar e publicar o agente por workflow próprio, separado da release do núcleo ([#1154](https://github.com/alaorneto/skeleton/issues/1154)) — PR [#1176](https://github.com/alaorneto/skeleton/pull/1176)
+- **deps:** Bump astral-sh/setup-uv from 10.4.0 to 10.4.2 (PR [#1157](https://github.com/alaorneto/skeleton/pull/1157))
+- **deps-dev:** Bump @lezer/markdown from 1.8.2 to 1.8.3 in /frontend in the frontend group (PR [#1159](https://github.com/alaorneto/skeleton/pull/1159)) — parte de [#1073](https://github.com/alaorneto/skeleton/issues/1073)
+
 ## [0.20.0](https://github.com/alaorneto/skeleton/compare/v0.19.1...v0.20.0) — 2026-12-04
 
 ### Funcionalidades

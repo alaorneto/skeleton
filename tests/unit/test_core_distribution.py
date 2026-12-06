@@ -44,6 +44,16 @@ def core_wheel(tmp_path_factory):
     return wheels[0]
 
 
+@pytest.fixture(scope="module")
+def protocol_wheel(tmp_path_factory):
+    """The skeleton-protocol wheel (#1152): the core package carries it beside the core wheel."""
+    output = tmp_path_factory.mktemp("protocol-wheel")
+    command = [sys.executable, "-m", "pip", "wheel", "--no-deps", "--no-build-isolation", "--wheel-dir", str(output)]
+    subprocess.run([*command, str(ROOT / "skeleton_protocol")], cwd=output, check=True, capture_output=True, text=True)
+    (wheel,) = output.glob("*.whl")
+    return wheel
+
+
 @pytest.fixture
 def signed_core(core_wheel, tmp_path):
     base = wheel_inventory(core_wheel)
@@ -99,10 +109,20 @@ def test_real_wheel_contains_only_core_and_preserves_historical_resources(core_w
         assert all(name.startswith("skeleton/") or ".dist-info/" in name for name in archive.namelist())
 
 
-def test_wheel_installs_outside_checkout_and_all_project_profiles_start(core_wheel, tmp_path):
+def test_wheel_installs_outside_checkout_and_all_project_profiles_start(core_wheel, protocol_wheel, tmp_path):
     target = tmp_path / "installed"
     subprocess.run(
-        [sys.executable, "-m", "pip", "install", "--no-deps", "--target", str(target), str(core_wheel)],
+        [
+            sys.executable,
+            "-m",
+            "pip",
+            "install",
+            "--no-deps",
+            "--target",
+            str(target),
+            str(core_wheel),
+            str(protocol_wheel),
+        ],
         cwd=tmp_path,
         check=True,
         capture_output=True,

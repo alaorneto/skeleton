@@ -38,12 +38,25 @@ ERROR_TEXT = {
         "o que ele já baixou ou preparou não se perde."
     ),
     "agent_update_required": gettext_lazy(
-        "O agente de deployment é mais antigo que a linha do núcleo de destino: atualize o agente primeiro."
+        "O agente de deployment não instala o núcleo de destino: atualize o agente primeiro."
     ),
     "agent_self_update_unavailable": gettext_lazy(
         "Este agente não se atualiza sozinho (sem o volume agent_code): atualize a imagem do agente e recrie o serviço."
     ),
     "release_without_agent": gettext_lazy("O pacote de release não traz o agente de deployment."),
+    # The deployment document of the release (#1143), checked before any maintenance.
+    "deployment_document_invalid": gettext_lazy(
+        "O documento de implantação da release está fora do formato aceito; nada foi alterado."
+    ),
+    "deployment_protocol_unsupported": gettext_lazy(
+        "A release exige um protocolo de implantação que este agente não executa: atualize o agente primeiro."
+    ),
+    "deployment_command_missing": gettext_lazy(
+        "O documento de implantação cita um comando que a release não tem; nada foi alterado."
+    ),
+    "deployment_document_changed": gettext_lazy(
+        "As etapas de implantação da release mudaram depois da aprovação do plano: prepare o plano de novo."
+    ),
     "agent_publisher_not_allowed": gettext_lazy(
         "O publicador deste pacote não pode fornecer o agente: só o publicador do núcleo instalado ou um de agent_publishers."
     ),
@@ -140,6 +153,15 @@ ERROR_TEXT = {
         "O índice desta fonte foi assinado por outro publicador que não o escolhido para ela."
     ),
     "catalogue_artifact_path_rejected": gettext_lazy("O índice desta fonte aponta para um arquivo fora do permitido."),
+    "catalogue_artifact_hash_conflict": gettext_lazy(
+        "O pacote baixado não tem o digest declarado no índice assinado da fonte; nada foi instalado."
+    ),
+    "catalogue_artifact_identity_conflict": gettext_lazy(
+        "O pacote baixado não é o componente, a versão ou o publicador que o índice declara; nada foi instalado."
+    ),
+    "agent_update_digest_not_indexed": gettext_lazy(
+        "O agente não se atualiza a partir de um pacote aceito com digest diferente do índice."
+    ),
     "catalogue_unavailable": gettext_lazy(
         "A fonte não respondeu ou respondeu em formato inesperado. Tente de novo mais tarde."
     ),
@@ -186,6 +208,11 @@ ERROR_TEXT = {
     ),
     "agent_versions_differ": gettext_lazy(
         "Os agentes dos nós estão em versões diferentes. Atualize o agente antes; nos containers, a imagem de cada nó."
+    ),
+    # One agent per major (#1145): every node must run the deployment protocol of the release.
+    "agent_protocol_unsupported": gettext_lazy(
+        "Há nó cujo agente não executa o protocolo de implantação desta release. Atualize o agente desse nó antes; "
+        "nos containers, a imagem dele."
     ),
     # Problems a node reports in its status (#678, #689).
     "artifact_source_unreachable": gettext_lazy(
@@ -247,6 +274,11 @@ PROBLEM_TEXT = {
     ),
     "agent_update_required": gettext_lazy(
         "{component} {found} não instala o núcleo {required}: atualize o agente antes do núcleo."
+    ),
+    # One agent per major (#1145): only a protocol the agent does not run asks for a new agent.
+    "agent_protocol_unsupported": gettext_lazy(
+        "A release exige o protocolo de implantação {required_protocol}, e {component} executa até o "
+        "{supported}: atualize o agente antes do núcleo."
     ),
     "no_compatible_release": gettext_lazy(
         "Nenhuma versão publicada de {component} funciona com o núcleo {required} (instalada: {found})."

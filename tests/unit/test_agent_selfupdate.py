@@ -218,7 +218,7 @@ def test_core_update_needs_an_agent_on_the_target_line(monkeypatch):
 
 def test_inventory_and_upload_report_the_agent(agent):
     inventory = agent.service.inventory()
-    assert inventory["agent"] == {"version": "0.6.0", "self_update": True}
+    assert inventory["agent"] == {"version": "0.6.0", "self_update": True, "protocol": "1.0"}
     result = agent.service.upload(release(agent.tmp, name="offer").read_bytes())
     assert result["agent"] == {"version": "0.7.0", "update_required": True}
 
@@ -396,3 +396,88 @@ def test_inventory_carries_the_services_of_this_node_without_a_pid(agent, tmp_pa
         json.dumps({"state": "running", "release": "/releases/gen-2", "pid": 77}), encoding="utf-8"
     )
     assert agent.service.inventory()["services"] == {"web": {"state": "running", "release": "gen-2"}}
+
+
+# ---------------------------------------------------------------------------- the agent's own package (#1153)
+
+
+def agent_package(tmp_path, version="1.0.0", *, protocol="1.0", publisher=PUBLISHER, key=None):
+    from skeleton_protocol.agent_package import build_agent_package
+
+    folder = tmp_path / f"agent-build-{version}-{publisher}"
+    folder.mkdir()
+    wheel = make_wheel(folder / "agent", "skeleton-deployment-agent", version)
+    wheels = [make_wheel(folder / "w", "packaging", "26.4")]
+    target = {"id": "here", "environment": HERE, "lock": lock_for(folder / "lock.txt", wheels), "wheels": wheels}
+    return build_agent_package(
+        wheel,
+        folder / "agent.skapp",
+        key or tmp_path / "publisher.pem",
+        publisher=publisher,
+        protocol=protocol,
+        targets=[target],
+    )
+
+
+def test_an_uploaded_agent_package_says_what_it_brings(agent):
+    result = agent.service.upload(agent_package(agent.tmp).read_bytes())
+    assert (result["kind"], result["manifest"]["version"]) == ("agent", "1.0.0")
+    assert result["agent"]["version"] == "1.0.0" and result["agent"]["protocol"] == "1.0"
+    assert result["agent"]["security"] is False
+
+
+def test_the_agent_updates_from_its_own_package_without_any_core(agent):
+    digest = uploaded(agent, agent_package(agent.tmp))
+    runner = Runner(version="1.0.0")
+    assert update(agent, digest, runner) == {"state": "restarting", "version": "1.0.0"}
+    name = f"1.0.0-{digest[:12]}"
+    assert os.readlink(agent.root / "current") == f"versions/{name}"
+    lock = (agent.root / "versions" / name / "requirements.lock").read_text()
+    assert "skeleton-deployment-agent==1.0.0 --hash=sha256:" in lock and "django-skeleton" not in lock
+    assert sorted(p.name for p in (agent.root / "versions" / name / "wheels").iterdir()) == [
+        "packaging-26.4-py3-none-any.whl",
+        "skeleton_deployment_agent-1.0.0-py3-none-any.whl",
+    ]
+
+
+def test_an_agent_package_of_a_publisher_not_allowed_to_replace_the_agent_is_refused(agent):
+    digest = uploaded(agent, agent_package(agent.tmp))
+    state = agent.service.state()
+    state["inventory"]["core"]["publisher"] = "someone-else"
+    selfupdate.atomic_json(agent.service.store.root / "active.json", state)
+    with pytest.raises(AgentError, match="agent_publisher_not_allowed"):
+        update(agent, digest)
+    agent.service.config["agent_publishers"] = [PUBLISHER]
+    assert update(agent, digest, Runner(version="1.0.0"))["version"] == "1.0.0"
+
+
+def test_an_agent_package_failing_its_selfcheck_keeps_the_current_agent(agent):
+    digest = uploaded(agent, agent_package(agent.tmp))
+    with pytest.raises(AgentError):
+        update(agent, digest, Runner(version="0.9.0"))
+    assert not (agent.root / "current").exists()
+
+
+def test_in_a_cluster_every_node_follows_an_agent_package(agent, monkeypatch):
+    import threading
+
+    monkeypatch.setattr(selfupdate, "CLUSTER_POLL_S", 0.01)
+    restarts = []
+    agent.service.coordinator = ClusterNode(agent.root, versions=("0.6.0", "1.0.0"))
+    agent.service.request_restart = lambda: restarts.append(True)
+    digest = uploaded(agent, agent_package(agent.tmp))
+    assert selfupdate.update(agent.service, digest, run=Runner(version="1.0.0")) == {
+        "state": "rolling",
+        "version": "1.0.0",
+    }
+    worker = next(thread for thread in threading.enumerate() if thread.name == "deployment-agent-update")
+    worker.join(10)
+    assert os.readlink(agent.root / "current") == f"versions/1.0.0-{digest[:12]}" and restarts == [True]
+
+
+def test_a_node_follows_an_agent_package_target(agent):
+    path = agent_package(agent.tmp)
+    digest = uploaded(agent, path)
+    restarts = follow(agent, path, digest, version="1.0.0")
+    assert selfupdate.follow_agent_target(agent.service, run=Runner(version="1.0.0")) is True
+    assert restarts == [True] and os.readlink(agent.root / "current") == f"versions/1.0.0-{digest[:12]}"

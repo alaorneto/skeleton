@@ -77,6 +77,44 @@ def update_agent(*, user, digest):
     return result
 
 
+DIGEST_PATTERN = re.compile(r"[0-9a-f]{64}\Z")
+
+
+def accept_catalogue_digest(*, user, component_id, version, source_id, found_digest):
+    """Fetch a catalogue release whose bytes differ from the index, accepting ``found_digest`` (#1139).
+
+    The agent verifies signature, publisher and identity again and goes on only if the bytes it
+    downloads now have exactly this digest. The acceptance is recorded in the security log and in
+    the agent (actor, digests) and announced to the update operators.
+    """
+    require_release_operator(user)
+    identifiers = (component_id, version, source_id)
+    if not all(isinstance(value, str) and 0 < len(value) <= 128 for value in identifiers):
+        raise ValidationError("Invalid release selection.")
+    if not isinstance(found_digest, str) or not DIGEST_PATTERN.fullmatch(found_digest):
+        raise ValidationError("Invalid digest.")
+    result = agent_client().fetch_release(
+        component_id, version, source_id, accept_digest=found_digest, actor_id=user.pk
+    )
+    announce_digest_acceptance(component_id=component_id, version=version, digest=found_digest)
+    return result
+
+
+def announce_digest_acceptance(*, component_id, version, digest):
+    """The security log entry and the platform alert of an accepted divergent digest (#1139)."""
+    from skeleton.common.logging import security_event
+    from skeleton.notifications.platform_alerts import update_digest_accepted
+
+    security_event(
+        "deployment.digest_override_accepted",
+        request_id=current_context().request_id,
+        source="deployment:digest-override",
+        reason_code=component_id,
+        outcome=digest,
+    )
+    update_digest_accepted(component=component_id, version=version, digest=digest)
+
+
 UPSTREAM_REPOSITORY = "alaorneto/skeleton"
 # Must stay equal to REPOSITORY in deployment_agent/github.py: the core never imports the agent.
 GITHUB_REPOSITORY = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9._-]{1,100}\Z")
@@ -196,7 +234,8 @@ def remove_update_publisher(*, user, publisher_id):
 
 
 NOTICE_CACHE_KEY = "skeleton:update-notice:agent"
-NOTICE_TTL = 300  # seconds: at most one agent call every 5 minutes per installation.
+NOTICE_INTERVAL = timedelta(minutes=5)  # The system.update_notice job (#1165).
+NOTICE_TTL = 900  # seconds: three runs of the job, so one missed run never drops the notice.
 NOTICE_FAILURE_TTL = 60
 
 
@@ -273,28 +312,49 @@ def _agent_sees_running(status):
 
 
 def update_notice():
-    """Summary of pending updates for the platform banner, or None (#501). Never raises."""
+    """Summary of pending updates for the platform banner, or None (#501). Never raises.
+
+    Only reads the cache (#1165): no page waits for the agent to draw its menu. The notice is
+    written outside the request by the ``system.update_notice`` job and by the update panels,
+    which read the agent anyway (:func:`remember_update_notice`).
+    """
     from django.core.cache import cache
 
     if not getattr(settings, "SKELETON_AGENT_SOCKET", None):
         return _informative_notice(cache)
-    key = _notice_key()
     try:
-        cached = cache.get(key)
+        cached = cache.get(_notice_key())
     except Exception:  # noqa: BLE001 - a cache outage means no notice, never a broken page
         return None
     if isinstance(cached, dict):
         return cached if cached.get("mode") else None
+    return None
+
+
+def remember_update_notice(status):
+    """Keep the notice of an update status already read from the agent (#1165); never raises."""
+    from django.core.cache import cache
+
     try:
-        status = agent_client().update_status(timeout=2)
         notice, ttl = _notice_from_status(status), NOTICE_TTL
         if not _agent_sees_running(status):
             notice, ttl = {"mode": None}, NOTICE_FAILURE_TTL  # The release is still settling.
-    except Exception:  # noqa: BLE001 - agent down, slow or answering out of shape: no notice
+    except Exception:  # noqa: BLE001 - an answer out of shape: no notice
         notice, ttl = {"mode": None}, NOTICE_FAILURE_TTL
     with contextlib.suppress(Exception):  # A cache outage only drops the hint.
-        cache.set(key, notice, ttl)
+        cache.set(_notice_key(), notice, ttl)
     return notice if notice.get("mode") else None
+
+
+def refresh_update_notice():
+    """Ask the agent and keep the notice (#1165): the ``system.update_notice`` job, never a page."""
+    if not getattr(settings, "SKELETON_AGENT_SOCKET", None):
+        return None
+    try:
+        status = agent_client().update_status()
+    except Exception:  # noqa: BLE001 - agent down, slow or answering out of shape: no notice
+        status = None
+    return remember_update_notice(status)
 
 
 def _informative_notice(cache):
@@ -351,28 +411,60 @@ SET_KINDS = {
     "app_install": ("component_id", "version", "source_id"),
     "apps_update_all": (),
     "suite_install": ("suite_id", "version", "source_id"),
+    "suite_update": ("suite_id", "version", "source_id"),
+    "suite_uninstall": ("suite_id",),
 }
+# Lists of app ids a suite plan may carry (#1140): optional members chosen, dropped members kept.
+SET_LISTS = {"suite_install": ("optional",), "suite_update": ("optional", "keep")}
 SET_SCOPES = ("required", "all")
 
 
-def request_set_preview(*, user, kind, **fields):
+def request_set_preview(*, user, kind, accept_digests=None, **fields):
     """Ask the agent for a plan chosen from the catalogue (#1091); the plan id.
 
     Only the kind and its identifiers go to the agent, which computes the set from its verified
-    indexes and downloads the packages while it prepares the plan.
+    indexes and downloads the packages while it prepares the plan. ``accept_digests`` (#1139)
+    names the divergent digests the administrator accepted: ``[{component_id, version, digest}]``.
     """
     require_release_operator(user)
+    extra = {}
+    if accept_digests:
+        if not isinstance(accept_digests, list | tuple) or len(accept_digests) > 32:
+            raise ValidationError("Invalid accepted digests.")
+        for value in accept_digests:
+            if (
+                not isinstance(value, dict)
+                or set(value) != {"component_id", "version", "digest"}
+                or not all(isinstance(value[key], str) and 0 < len(value[key]) <= 128 for key in value)
+                or not DIGEST_PATTERN.fullmatch(value["digest"])
+            ):
+                raise ValidationError("Invalid accepted digests.")
+        extra = {"accept_digests": [dict(value) for value in accept_digests], "actor_id": str(user.pk)}
     names = SET_KINDS.get(kind)
-    if names is None or set(fields) != set(names):
+    lists = SET_LISTS.get(kind, ())
+    if names is None or not set(names) <= set(fields) <= {*names, *lists}:
         raise ValidationError("Unsupported plan selection.")
     if not all(isinstance(fields[name], str) and 0 < len(fields[name]) <= 128 for name in names):
         raise ValidationError("Invalid plan selection.")
+    for name in lists:
+        values = fields.get(name)
+        if values is not None and (
+            not isinstance(values, list | tuple)
+            or len(values) > 64
+            or not all(isinstance(value, str) and 0 < len(value) <= 128 for value in values)
+        ):
+            raise ValidationError("Invalid plan selection.")
+        if values is not None:
+            fields[name] = sorted(set(values))
     if "scope" in fields and fields["scope"] not in SET_SCOPES:
         raise ValidationError("Invalid plan selection.")
-    summary = agent_client().preview_set(kind=kind, **fields)
+    summary = agent_client().preview_set(kind=kind, **fields, **extra)
     if summary.get("state") not in PLAN_STATES:
         raise DeploymentUnavailable("Invalid agent preview response.")
-    return _plan_id(summary.get("id"))
+    plan_id = _plan_id(summary.get("id"))
+    for value in extra.get("accept_digests", ()):
+        announce_digest_acceptance(component_id=value["component_id"], version=value["version"], digest=value["digest"])
+    return plan_id
 
 
 def preview_status(*, user, plan_id):
@@ -699,6 +791,8 @@ def _close_new_app(app_label, *, using="default"):
         AppAvailability(
             app_label=app_label, mode=AppAvailability.Mode.SELECTED, upgrade_state=AppAvailability.UPGRADE_DONE
         ).save(using=using)
+        return True
+    return False
 
 
 def synchronize_inventory(inventory, *, using="default"):
@@ -715,8 +809,32 @@ def synchronize_inventory(inventory, *, using="default"):
                 **{key: entry[key] for key in ("state", "digest", "activation_policy") if key in entry},
                 "component_id": manifest.get("app_id", manifest.get("component_id")),
                 "kind": "app",
+                "suite_id": entry.get("suite_id") or "",
             }
         )
+    # The suites installed as one unit (#1149): one row each, never an app of their own.
+    suites = inventory.get("suites") or {}
+    for suite_id, record in sorted(suites.items()):
+        components.append(
+            {
+                "component_id": suite_id,
+                "kind": "suite",
+                "version": record["version"],
+                "digest": record.get("digest", ""),
+                "publisher": record.get("publisher", ""),
+                "state": "installed",
+            }
+        )
+    for row in ComponentInstallation.objects.using(using).filter(kind="suite").exclude(state="removed"):
+        if row.component_id not in suites:
+            row.state = "removed"
+            row.generation = generation
+            row.save(using=using, update_fields={"state", "generation"})
+    # The members each suite had before this inventory (#1142), to spread a change of composition.
+    previous: dict[str, set[str]] = {}
+    for row in ComponentInstallation.objects.using(using).filter(kind="app", state="installed").exclude(suite_id=""):
+        previous.setdefault(row.suite_id, set()).add(row.app_label)
+    fresh = set()
     for data in components:
         identifier = data["component_id"]
         if not identifier:
@@ -730,17 +848,72 @@ def synchronize_inventory(inventory, *, using="default"):
             "digest": data.get("digest", ""),
             "publisher": data.get("publisher", ""),
             "generation": generation,
+            "suite_id": data.get("suite_id", ""),
             "state": data.get("state", "installed"),
             "inventory_reference": str(data.get("inventory_reference", data.get("digest", "")))[:200],
         }
         if row is None:
             ComponentInstallation(component_id=identifier, **values).save(using=using)
             if data["kind"] == "app" and values["app_label"] and values["state"] == "installed":
-                _close_new_app(values["app_label"], using=using)
+                if _close_new_app(values["app_label"], using=using):
+                    fresh.add(values["app_label"])
         else:
             changes = {name for name, value in values.items() if getattr(row, name) != value}
             for name in changes:
                 setattr(row, name, values[name])
             if changes:
                 row.save(using=using, update_fields=changes)
+    _consolidate_suites(components, fresh, using=using)
+    _composition_changes(components, previous, generation)
     return components
+
+
+def _composition_changes(components, previous, generation):
+    """Enqueue ``system.suite_composition`` for each suite whose members changed (#1142).
+
+    In the sync's own transaction: the job carries only the suite id and app labels, and spreads
+    the change to the organizations whose packages cite the suite, one transaction each.
+    """
+    from skeleton.jobs.services import enqueue
+
+    from .jobs import SUITE_COMPOSITION_JOB
+
+    current: dict[str, set[str]] = {}
+    for data in components:
+        if (
+            data["kind"] == "app"
+            and data.get("suite_id")
+            and data.get("app_label")
+            and data.get("state") == "installed"
+        ):
+            current.setdefault(data["suite_id"], set()).add(data["app_label"])
+    for suite_id in sorted(set(previous) | set(current)):
+        entering = current.get(suite_id, set()) - previous.get(suite_id, set())
+        leaving = previous.get(suite_id, set()) - current.get(suite_id, set())
+        if entering or leaving:
+            enqueue(
+                SUITE_COMPOSITION_JOB,
+                payload={
+                    "suite_id": suite_id,
+                    "entering": " ".join(sorted(entering)),
+                    "leaving": " ".join(sorted(leaving)),
+                },
+                idempotency_key=f"suite-composition:{suite_id}:{generation}"[:200],
+            )
+
+
+def _consolidate_suites(components, fresh, *, using):
+    """The members of each installed suite share one availability, the most restrictive (#1150)."""
+    from .suites import consolidate_availability
+
+    members = {}
+    for data in components:
+        if (
+            data["kind"] == "app"
+            and data.get("suite_id")
+            and data.get("app_label")
+            and data.get("state") == "installed"
+        ):
+            members.setdefault(data["suite_id"], []).append(data["app_label"])
+    for suite_id in sorted(members):
+        consolidate_availability(sorted(members[suite_id]), fresh=fresh, using=using)

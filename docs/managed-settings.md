@@ -13,12 +13,13 @@ Ao aplicar a trava, o valor é gravado na organização pelo mesmo caminho e com
 | `organization.display_name`, `default_language`, `default_timezone`, `brand_color`, `business_hours`, `holidays`, `site_enabled` | Campos de `OrganizationSettings` |
 | `organization.logo`, `organization.icon` | A imagem atual: troca e remoção ficam bloqueadas |
 | `admission.discoverable`, `join_requests_enabled`, `join_links_enabled`, `signup_via_link_enabled`, `domain_join_enabled` | Política de admissão da organização |
-| `apps.<app_label>.enabled` | Ativação da app (verdadeiro impede desligar; falso impede ligar). Bibliotecas first-party não possuem trava, pois acompanham as apps que as utilizam. |
+| `apps.<app_label>.enabled` | Ativação da app (verdadeiro impede desligar; falso impede ligar). Bibliotecas first-party não possuem trava, pois acompanham as apps que as utilizam. Num membro de suíte (#1150), a trava vale também quando a organização liga ou desliga a suíte inteira. |
 | `notifications.<tipo>.enabled` | Aviso não obrigatório de organização ou de app: ligado ou desligado para todos os membros ([notificações](notifications.md#configuração-da-organização)) |
 | `notifications.<tipo>.text` | Texto do aviso: edição e restauração ficam bloqueadas |
 | `apps.<app_label>.<campo>` | Campo de configuração da app gerido pela organização |
+| `suite.<suite_id>.<campo>` | Campo da configuração comum de uma suíte instalada (#1141), inclusive os `managed_by: "platform"`, que a organização nunca altera e a plataforma define por esta trava |
 
-As chaves traváveis são registradas por provedores via `skeleton.tenancy.setting_locks.register_setting_provider`: o pacote de organizações registra `organization.*` e `admission.*`, enquanto o sistema registra `apps.*` a partir dos manifestos instalados. Cada trava corresponde a uma linha global `OrganizationSettingLock` por organização e chave. Destravar aplica exclusão lógica, e travar novamente restaura a mesma linha, sempre com registro em auditoria.
+As chaves traváveis são registradas por provedores via `skeleton.tenancy.setting_locks.register_setting_provider`: o pacote de organizações registra `organization.*` e `admission.*`, enquanto o sistema registra `apps.*` a partir dos manifestos instalados e `suite.*` a partir das suítes instaladas. Cada trava corresponde a uma linha global `OrganizationSettingLock` por organização e chave. Destravar aplica exclusão lógica, e travar novamente restaura a mesma linha, sempre com registro em auditoria.
 
 **O que não é restringido.** A trava vale apenas para pessoas da organização. Infraestrutura e plataforma operando em `system_context` — como a cobrança ativando uma app contratada, a própria alteração da trava ou a política das organizações novas — continuam podendo atualizar o valor.
 

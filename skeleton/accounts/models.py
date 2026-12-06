@@ -27,6 +27,7 @@ PLATFORM_CLIENT_EMAIL_DOMAIN = "platform-client.invalid"
 
 
 class User(SystemRecord, AbstractBaseUser, PermissionsMixin):
+    invalidates_access_memo = True  # Decides access: a write stops the request's access memo (#1168).
     email = models.EmailField(unique=True)
     first_name = models.CharField(max_length=150, blank=True)
     last_name = models.CharField(max_length=150, blank=True)

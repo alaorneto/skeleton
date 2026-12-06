@@ -49,9 +49,9 @@ def _options(spec):
     if spec.key == "default_language":
         return [(code, str(name)) for code, name in settings.LANGUAGES]
     if spec.key == "default_timezone":
-        from zoneinfo import available_timezones
+        from skeleton.common.timezones import time_zone_choices
 
-        return [(name, name) for name in sorted(available_timezones())]
+        return time_zone_choices()
     return []
 
 

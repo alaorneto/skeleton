@@ -296,7 +296,9 @@ def test_check_updates_reads_the_latest_release_index(agent, published, network)
     assert result["sources"] == [{"id": "official", "state": "available", "error_code": None}]
     assert [(row["component_id"], row["version"]) for row in result["releases"]] == [("django-skeleton", "0.6.0")]
     api = [request for request in network.requests if request["url"].startswith(API)]
-    assert len(api) == 2 and len(network.requests) == 3
+    # The release, its index asset and, optional (#1153), the agent releases: none publishes one here.
+    assert len(api) == 3 and len(network.requests) == 4
+    assert api[-1]["url"] == f"{API}/repos/{REPO}/releases?per_page=10" and result["agents"] == []
     assert not any("evil.example" in request["url"] for request in network.requests)
     stored = "".join(path.read_text() for path in agent.store.root.rglob("*.json"))
     assert TOKEN not in stored and "secret-signature" not in stored
@@ -400,3 +402,24 @@ def test_fetch_of_an_uploaded_artifact_skips_the_network(agent, published, netwo
     with pytest.raises(AgentError) as raised:
         agent.fetch_release("django-skeleton", "0.6.0", "official")
     assert raised.value.code in ("catalogue_artifact_hash_conflict", "stored_artifact_corrupted")
+
+
+def test_the_agent_index_is_read_from_the_newest_published_agent_release(tmp_path, network):
+    """The agent is released apart from the core (#1153): never a draft, a pre-release or a core tag."""
+
+    def item(tag, *, draft=False, prerelease=False):
+        return {"tag_name": tag, "draft": draft, "prerelease": prerelease, "assets": [asset("x.json", 1)]}
+
+    url = f"{API}/repos/{REPO}/releases?per_page=10"
+    listing = [item("v0.22.0"), item("agent-v1.2.0", draft=True), item("agent-v1.1.0-rc.1", prerelease=True)]
+    network.responses[url] = json.dumps([*listing, item("agent-v1.1.0"), item("agent-v1.0.0")]).encode()
+    assert GitHub(config(tmp_path)).latest_tagged(REPO, "agent-v") == {
+        "tag": "agent-v1.1.0",
+        "assets": [asset("x.json", 1)],
+    }
+    network.responses[url] = json.dumps(listing).encode()
+    with pytest.raises(AgentError, match="github_release_not_found"):
+        GitHub(config(tmp_path)).latest_tagged(REPO, "agent-v")
+    network.responses[url] = json.dumps({"not": "a list"}).encode()
+    with pytest.raises(AgentError, match="github_release_not_found"):
+        GitHub(config(tmp_path)).latest_tagged(REPO, "agent-v")
