@@ -20,6 +20,7 @@ from pathlib import Path
 from django.conf import settings
 
 UPDATE_CHECK_JOB = "system.update_check"
+UPDATE_NOTICE_JOB = "system.update_notice"
 PACKAGES_DUE_JOB = "system.packages_due"
 NATIVE_CLIENTS_SYNC_JOB = "native_clients.sync"
 GITHUB_NOTICE_KEY = "skeleton:update-notice:github"
@@ -117,6 +118,17 @@ def packages_due(**payload):
     return apply_due()
 
 
+def update_notice(**payload):
+    """``system.update_notice`` (#1165): read the agent's update status and keep the menu notice.
+
+    Pages only read the cache this job writes; with the agent down, the notice is dropped for a
+    minute and the next run asks again. Nothing is downloaded and nothing goes to the database.
+    """
+    from .releases import refresh_update_notice
+
+    refresh_update_notice()
+
+
 def register_package_jobs():
     """``system.packages_due`` (#1032): global, hourly and always scheduled."""
     from skeleton.jobs.periodic import register_periodic
@@ -169,6 +181,22 @@ def register_system_jobs():
             every=timedelta(hours=max(1, int(getattr(settings, "SKELETON_NATIVE_CLIENTS_SYNC_HOURS", 1) or 1))),
             per_organization=False,
         )
+    register_job_type(
+        JobType(
+            UPDATE_NOTICE_JOB,
+            update_notice,
+            {},
+            run_as="system",
+            max_attempts=1,
+            scope="global",
+            owner_app="sk_system",
+            transactional=False,
+        )
+    )
+    if getattr(settings, "SKELETON_AGENT_SOCKET", None):
+        from .releases import NOTICE_INTERVAL
+
+        register_periodic(UPDATE_NOTICE_JOB, UPDATE_NOTICE_JOB, every=NOTICE_INTERVAL, per_organization=False)
     repository = getattr(settings, "SKELETON_UPDATE_REPOSITORY", "") or ""
     if repository and not getattr(settings, "SKELETON_AGENT_SOCKET", None):
         register_periodic(

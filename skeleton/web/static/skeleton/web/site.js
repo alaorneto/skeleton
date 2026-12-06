@@ -1029,6 +1029,10 @@ const loadRegion = async (region, {quiet = false} = {}) => {
     region.replaceChildren(content.content);
     shown = true;
     state.shown = true;
+    // A region may answer with its own error (an agent that did not respond, #1165) and offer it.
+    for (const button of region.querySelectorAll("[data-deferred-retry]")) {
+      button.addEventListener("click", () => loadRegion(region));
+    }
     enhance(region);
     if (typeof window.initFlowbite === "function") window.initFlowbite();
     if (hadFocus) {

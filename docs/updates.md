@@ -181,6 +181,23 @@ Nenhuma tela de atualizações espera o agente terminar uma operação demorada 
 
 As rotas de status só leem, exigem `updates.operate` (a da prévia e a da espera também a autenticação recente) e respondem `{state, message, next_url}` com o texto já traduzido. O agente consulta as fontes em segundo plano (`POST /catalog/check` com `{"background": true}`) e informa o andamento em `check` de `GET /updates/status`; um agente anterior a 0.20.0 recusa o campo e a tela consulta enquanto espera, como antes. Sem JavaScript, as telas de prévia e de espera continuam se recarregando sozinhas.
 
+### Páginas que não esperam o agente
+
+As páginas de atualizações e de nós (`/platform/updates/`, `/platform/updates/apps/` e `/platform/nodes/`) respondem só com o que está no banco: o que aguarda aprovação, o núcleo em execução e os componentes confirmados (#1165). O que vem do agente chega logo depois, em painéis carregados pela própria página ([regiões adiadas](ui-design.md#regiões-adiadas)), cada um com o texto "Consultando o agente de deployment…" enquanto espera:
+
+| Painel | Rota | O que mostra |
+|---|---|---|
+| Núcleo e agente | `/platform/updates/panel/platform/` (ou `…/<versão>/` com um alvo escolhido) | Cartões do núcleo e do agente, a consulta às fontes e os detalhes técnicos do agente |
+| Nós do cluster | `/platform/updates/panel/cluster/` | A linha dos nós, atualizada a cada 15 segundos; vazia em um nó só |
+| Aplicativos | `/platform/updates/panel/apps/` | Atualizações, instalações, suítes e apps instaladas |
+| Nós | `/platform/nodes/panel/` | A tabela de nós, atualizada a cada 15 segundos, com a hora do estado lido |
+
+Cada painel exige a mesma capacidade da sua página, só lê e responde `Cache-Control: private, no-store`. Com o agente fora do ar, só o painel diz que ele não respondeu, com o botão "Tentar novamente"; o restante da página continua utilizável. Sem JavaScript, o link do painel abre a mesma informação numa página inteira.
+
+As telas de fontes e de publicadores continuam lendo o agente na própria requisição: os formulários delas dependem da listagem, que o agente responde sem consultar a rede.
+
+**Aviso do menu.** A faixa "Há atualizações disponíveis" e o ponto de atenção no menu vêm só do cache. O job `system.update_notice` ([jobs periódicos](jobs.md#jobs-periódicos)) lê o agente a cada 5 minutos e guarda o aviso por 15 minutos; os painéis acima e a rota de status de "Verificar agora" também o renovam, porque já leram o agente. Logo depois de subir, até a primeira execução do job, nenhuma faixa aparece. O cache precisa ser compartilhado entre o worker e o web (o Redis de produção).
+
 ## Atualizar o agente
 
 O agente informa sua versão no cartão "Agente de deployment" em "Atualizações da plataforma". Como cabe a ele validar e instalar o núcleo, tentar gerar prévia de um núcleo de linha superior à do agente falha com `agent_update_required`.
@@ -236,7 +253,7 @@ Se uma app fornece temas da instância ([aparência](appearance.md#temas-trazido
 
 ## Avisos
 
-O agente consulta as fontes automaticamente a cada `update_check_interval` segundos (padrão de 6 horas; `0` desativa; primeira verificação 2 minutos após subir). Quem possui `updates.operate` vê nas páginas de `/platform/` uma faixa com o link correspondente à novidade ("Ver a atualização da plataforma" ou "Ver os aplicativos"), com atraso máximo igual ao intervalo do agente mais 5 minutos de cache. Nada é baixado nem aplicado sem intervenção. Esse mesmo perfil recebe na caixa da plataforma alertas de nova versão e de operações interrompidas ([alertas da plataforma](notifications.md#alertas-da-plataforma)).
+O agente consulta as fontes automaticamente a cada `update_check_interval` segundos (padrão de 6 horas; `0` desativa; primeira verificação 2 minutos após subir). Quem possui `updates.operate` vê nas páginas de `/platform/` uma faixa com o link correspondente à novidade ("Ver a atualização da plataforma" ou "Ver os aplicativos"), com atraso máximo igual ao intervalo do agente mais os 5 minutos do job `system.update_notice` ([aviso do menu](#páginas-que-não-esperam-o-agente)). Nada é baixado nem aplicado sem intervenção. Esse mesmo perfil recebe na caixa da plataforma alertas de nova versão e de operações interrompidas ([alertas da plataforma](notifications.md#alertas-da-plataforma)).
 
 Todo deployment suportado executa o agente e acompanha versões nas duas áreas de atualização. Fora dele (exclusivamente em desenvolvimento local), ativando `SKELETON_UPDATE_REPOSITORY`, o job `system.update_check` consulta o release mais recente e exibe um aviso **meramente informativo** com link para a página da release ([aviso sem agente](deployment.md#sandbox-no-coolify-369)).
 

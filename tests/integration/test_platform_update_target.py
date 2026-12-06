@@ -56,6 +56,14 @@ def core_card(response):
     return response.context["core_card"]
 
 
+def panel(client, target=None):
+    """The core panel of the platform page (#1165), where the card and the target live."""
+    if target is None:
+        return client.get(reverse("platform:updates-panel-platform"), headers={"X-Skeleton-Fragment": "1"})
+    url = reverse("platform:updates-panel-platform-target", args=[target])
+    return client.get(url, headers={"X-Skeleton-Fragment": "1"})
+
+
 def fetch(client, version, target=None):
     data = {"component_id": "django-skeleton", "version": version, "source_id": "official"}
     if target is not None:
@@ -72,24 +80,27 @@ def test_the_page_offers_the_reachable_targets_and_the_steps_to_the_chosen_one(a
     client = support.login(admin, password=PASSWORD, csrf=False)
     url = reverse("platform:updates")
     with subtests.test("targets, the newest marked"):
-        body = client.get(url).content.decode()
+        body = support.with_regions(client, url)
         for version in ("0.3.1", "0.4.2"):
             assert f'<option value="{version}">{version}</option>' in body
         assert '<option value="0.5.0">0.5.0 (mais nova)</option>' in body
         assert '<option value="0.4.0"' not in body
     with subtests.test("choosing 0.5.0 shows 0.4.2 then 0.5.0, only the first with a button"):
-        response = client.get(url, {"target": "0.5.0"})
+        assert f'data-deferred-url="{reverse("platform:updates-panel-platform-target", args=["0.5.0"])}"' in (
+            client.get(url, {"target": "0.5.0"}).content.decode()
+        )
+        response = panel(client, "0.5.0")
         body = response.content.decode()
         assert [item["version"] for item in core_card(response)["steps"]] == ["0.4.2", "0.5.0"]
         assert body.count("Preparar atualização para") == 1 and "Depois: versão 0.5.0" in body
         assert 'name="target" value="0.5.0"' in body and 'name="version" value="0.4.2"' in body
     with subtests.test("the choice stays for the session only after a step is prepared"):
-        assert core_card(client.get(url))["target"] is None
+        assert core_card(panel(client))["target"] is None
     with subtests.test("a nearer target"):
-        response = client.get(url, {"target": "0.3.1"})
+        response = panel(client, "0.3.1")
         assert [item["version"] for item in core_card(response)["steps"]] == ["0.3.1"]
     with subtests.test("a target that is not offered shows the refusal and no step"):
-        response = client.get(url, {"target": "0.4.0"})
+        response = panel(client, "0.4.0")
         body = response.content.decode()
         assert core_card(response)["steps"] == [] and "deixou de ser alcançável" in body
         assert "Preparar atualização para" not in body
@@ -104,7 +115,7 @@ def test_a_step_toward_the_target_is_fetched_and_remembered(admin, monkeypatch):
         ("fetch_release", {"component_id": "django-skeleton", "version": "0.4.2", "source_id": "official"})
     ]
     assert client.session[updates.TARGET_SESSION_KEY] == "0.5.0"
-    assert core_card(client.get(reverse("platform:updates")))["target"] == "0.5.0"
+    assert core_card(panel(client))["target"] == "0.5.0"
     fetch(client, "0.4.2")  # A step of the default path forgets the choice.
     assert updates.TARGET_SESSION_KEY not in client.session
 
@@ -214,7 +225,7 @@ def test_the_core_step_lists_the_apps_that_go_with_it(admin, monkeypatch):
     }
     path_agent(monkeypatch, status=status(steps=[first], targets=[]))
     client = support.login(admin, password=PASSWORD, csrf=False)
-    response = client.get(reverse("platform:updates"))
+    response = panel(client)
     body = response.content.decode()
     [shown] = core_card(response)["steps"]
     assert [(app["component_id"], app["action"]) for app in shown["apps"]] == [
@@ -245,7 +256,7 @@ def test_a_core_blocked_by_apps_names_them_and_offers_no_step(admin, monkeypatch
         status=status(steps=[], targets=[], latest="0.4.2", blocked="apps_incompatible", blocking=blocking),
     )
     client = support.login(admin, password=PASSWORD, csrf=False)
-    response = client.get(reverse("platform:updates"))
+    response = panel(client)
     body = response.content.decode()
     card = core_card(response)
     assert card["steps"] == [] and card["blocking"]["version"] == "0.4.2"

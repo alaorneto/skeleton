@@ -45,6 +45,7 @@ from skeleton.system.releases import (
     probe_update_source,
     reconcile_operation,
     record_preview,
+    remember_update_notice,
     remove_update_publisher,
     remove_update_source,
     request_preview,
@@ -59,7 +60,7 @@ from skeleton.system.releases import (
 )
 from skeleton.system.releases import update_agent as request_agent_update
 from skeleton.web.confirm import PLATFORM_TEMPLATE, Confirmation, confirmation_step
-from skeleton.web.fragments import operation_status_response
+from skeleton.web.fragments import operation_status_response, render_fragment
 
 from .guards import platform_page
 from .updates_forms import (  # noqa: F401 - the facade of #929
@@ -451,17 +452,6 @@ def cluster_problem_text(cluster):
     return {**cluster, "problem": problem_sentence(cluster["problem"])}
 
 
-def _update_status(request, *, report=True):
-    """The last check of the agent (offline), or ``{}``; ``report`` shows why it is missing."""
-    try:
-        status = agent_client().update_status()
-    except (ValueError, RuntimeError, OSError) as exc:
-        if report:
-            _error(request, exc)
-        return {}
-    return status if isinstance(status, dict) else {}
-
-
 def _check_summary(status):
     """When the sources were last consulted, how each one answered and whether a consultation runs (#1163)."""
     check = status.get("check") if isinstance(status.get("check"), dict) else {}
@@ -521,25 +511,43 @@ def _chosen_target(request):
     return target
 
 
-@platform_page(capability="updates.operate", writes=True)
-@require_safe
-def installed(request):
-    """Atualizações da plataforma (#822): the core and the agent, their next step and the open plans."""
-    inventory, cluster, status = None, {"mode": "single"}, {}
+TARGET = re.compile(r"[0-9A-Za-z.+-]{1,64}")
+PANEL_BASE = "skeleton/web/platform/base.html"
+
+
+def _panel(request, template, context, *, title, back):
+    """An agent panel of the update screens (#1165): the region alone, or inside the shell without JavaScript."""
+    return render_fragment(request, template, context, title=title, base_template=PANEL_BASE, back_url=reverse(back))
+
+
+def _agent_reads():
+    """``(inventory, update status, error sentence)`` for an update panel (#1165); never a flash message.
+
+    The status read here also refreshes the menu notice, so the pages never ask the agent for it.
+    """
     try:
         inventory = agent_client().inventory()
     except (ValueError, RuntimeError, OSError) as exc:
-        _error(request, exc)
-    else:
-        cluster = _cluster_panel()
-        status = _update_status(request)
-    inventory_data = inventory if isinstance(inventory, dict) else {}
-    paths = update_paths(status, _component_names(inventory_data))
-    paths, reached = toward_target(paths, _chosen_target(request))
-    if reached:
-        request.session.pop(TARGET_SESSION_KEY, None)
-    mark_agent_first(paths, inventory_data.get("agent"))
-    core_card = next((card for card in paths if card["component_id"] == CORE_COMPONENT), None)
+        return {}, {}, error_text(exc)[0]
+    inventory = inventory if isinstance(inventory, dict) else {}
+    try:
+        status = agent_client().update_status()
+    except (ValueError, RuntimeError, OSError) as exc:
+        return inventory, {}, error_text(exc)[0]
+    status = status if isinstance(status, dict) else {}
+    if status:
+        remember_update_notice(status)
+    return inventory, status, None
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_safe
+def installed(request):
+    """Atualizações da plataforma (#822): only what the database knows (#1165); the agent's panels load after.
+
+    ``?target=`` (the version chosen in the form of the core card) goes to the panel as is.
+    """
+    target = _text(request.GET.get("target"), 64)
     return render(
         request,
         "skeleton/web/platform/updates/platform.html",
@@ -547,22 +555,67 @@ def installed(request):
             PLATFORM,
             "overview",
             core=running_core(),
-            inventory=inventory,
-            agent_guide=agent_guide(inventory_data.get("agent")),
-            agent_upgrade=agent_upgrade(status, inventory_data.get("agent")),
-            cluster=cluster,
-            check=_check_summary(status),
-            core_card=core_card,
-            app_updates=sum(1 for card in paths if card["component_id"] != CORE_COMPONENT and card["latest"]),
+            target=target if target and TARGET.fullmatch(target) else None,
             pending=open_previews(PLATFORM),
             active=active_operations(),
             components=ComponentInstallation.objects.order_by("kind", "component_id"),
+        ),
+    )
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_safe
+def platform_panel(request, target=None):
+    """The core, the agent and the consultation of the sources (#1165): the agent's part of the page."""
+    if target is not None and not TARGET.fullmatch(target):
+        raise Http404
+    inventory, status, agent_error = _agent_reads()
+    paths = update_paths(status, _component_names(inventory))
+    if target == "latest":  # The default path again: forget the chosen version.
+        request.session.pop(TARGET_SESSION_KEY, None)
+        chosen = None
+    else:
+        chosen = target if target is not None else request.session.get(TARGET_SESSION_KEY)
+    paths, reached = toward_target(paths, chosen)
+    if reached:
+        request.session.pop(TARGET_SESSION_KEY, None)
+    mark_agent_first(paths, inventory.get("agent"))
+    core_card = next((card for card in paths if card["component_id"] == CORE_COMPONENT), None)
+    return _panel(
+        request,
+        "skeleton/web/platform/updates/platform-panel.html",
+        _context(
+            PLATFORM,
+            "overview",
+            agent_error=agent_error,
+            core=running_core(),
+            inventory=inventory or None,
+            agent_guide=agent_guide(inventory.get("agent")),
+            agent_upgrade=agent_upgrade(status, inventory.get("agent")),
+            check=_check_summary(status),
+            core_card=core_card,
+            app_updates=sum(1 for card in paths if card["component_id"] != CORE_COMPONENT and card["latest"]),
             releases=[
                 row
                 for row in status.get("releases") or ()
                 if isinstance(row, dict) and row.get("component_id") == CORE_COMPONENT
             ],
         ),
+        title=gettext("Núcleo e agente"),
+        back="platform:updates",
+    )
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_safe
+def cluster_panel(request):
+    """The cluster line of the platform page (#1165), refreshed by the region; empty on one node."""
+    return _panel(
+        request,
+        "skeleton/web/platform/updates/cluster-panel.html",
+        _context(PLATFORM, "overview", cluster=_cluster_panel()),
+        title=gettext("Nós do cluster"),
+        back="platform:updates",
     )
 
 
@@ -665,15 +718,19 @@ def update_all_card(status, names=None):
 @platform_page(capability="updates.operate", writes=True)
 @require_safe
 def apps_overview(request):
-    """Atualizações de aplicativos (#822): update, install, reinstall or take out the code of an app."""
-    inventory, status = {}, {}
-    try:
-        inventory = agent_client().inventory()
-    except (ValueError, RuntimeError, OSError) as exc:
-        _error(request, exc)
-    else:
-        status = _update_status(request)
-    inventory = inventory if isinstance(inventory, dict) else {}
+    """Atualizações de aplicativos (#822): only what the database knows (#1165); the agent's panel loads after."""
+    return render(
+        request,
+        "skeleton/web/platform/updates/apps-area.html",
+        _context(APPS, "overview", pending=open_previews(APPS), active=active_operations()),
+    )
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_safe
+def apps_panel(request):
+    """Update, install, reinstall or take out the code of an app (#822): the agent's part of the page (#1165)."""
+    inventory, status, agent_error = _agent_reads()
     cards = {
         card["component_id"]: card
         for card in update_paths(status, _component_names(inventory))
@@ -681,12 +738,13 @@ def apps_overview(request):
     }
     rows = app_rows(inventory, cards)
     names = _component_names(inventory)
-    return render(
+    return _panel(
         request,
-        "skeleton/web/platform/updates/apps-area.html",
+        "skeleton/web/platform/updates/apps-panel.html",
         _context(
             APPS,
             "overview",
+            agent_error=agent_error,
             loaded=bool(inventory),
             check=_check_summary(status),
             updates=[row for row in rows if row["update"]],
@@ -694,9 +752,9 @@ def apps_overview(request):
             candidates=install_candidates(status, inventory),
             update_all=update_all_card(status, names),
             suites=suite_cards(status, names),
-            pending=open_previews(APPS),
-            active=active_operations(),
         ),
+        title=gettext("Aplicativos"),
+        back="platform:updates-apps",
     )
 
 
@@ -1011,7 +1069,7 @@ def check_state(request, area):
     check = status.get("check") if isinstance(status.get("check"), dict) else {}
     if check.get("state") == "running":
         return operation_status_response("running", gettext("Consultando as fontes de releases…"))
-    invalidate_update_notice()
+    remember_update_notice(status)  # The menu notice follows the new consultation at once.
     code = check.get("error_code")
     if isinstance(code, str) and code:
         text = error_text(AgentError(code))[0]

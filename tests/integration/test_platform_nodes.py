@@ -9,6 +9,7 @@ from django.urls import reverse
 from skeleton.accounts.services import bootstrap_identity
 from skeleton.system.deployment_client import sanitize_cluster
 from skeleton.web.platform import updates
+from tests import support
 
 pytestmark = pytest.mark.usefixtures("skeleton_db")
 PASSWORD = "Platform-nodes-Password-2026!"
@@ -103,7 +104,7 @@ def agent(monkeypatch, cluster=CLUSTER, inventory=INVENTORY, fail=False):
 
 def test_a_cluster_of_three_shows_who_is_alive_the_primary_and_the_services(admin, monkeypatch):
     agent(monkeypatch)
-    response = admin.get(reverse("platform:nodes"))
+    response = admin.get(reverse("platform:nodes-panel"), headers={"X-Skeleton-Fragment": "1"})
     assert response.status_code == 200
     html = response.content.decode()
     assert "2 de 3" in html and "época 3" in html
@@ -118,7 +119,7 @@ def test_a_cluster_of_three_shows_who_is_alive_the_primary_and_the_services(admi
 
 def test_a_single_node_shows_one_row_of_the_local_agent(admin, monkeypatch):
     agent(monkeypatch, cluster={"mode": "single"})
-    html = admin.get(reverse("platform:nodes")).content.decode()
+    html = support.with_regions(admin, reverse("platform:nodes"))
     assert "Instalação de um nó só" in html and "Este nó" in html and "1 de 1" in html
     assert "geração 4" in html and "No ar" in html and "Parado" in html
     assert DIGEST not in html
@@ -126,7 +127,7 @@ def test_a_single_node_shows_one_row_of_the_local_agent(admin, monkeypatch):
 
 def test_an_unreachable_agent_shows_a_notice_and_no_error(admin, monkeypatch):
     agent(monkeypatch, fail=True)
-    response = admin.get(reverse("platform:nodes"))
+    response = admin.get(reverse("platform:nodes-panel"), headers={"X-Skeleton-Fragment": "1"})
     assert response.status_code == 200
     assert "não respondeu" in response.content.decode()
 
@@ -143,7 +144,7 @@ def test_the_menu_links_the_page_and_a_person_without_the_capability_is_refused(
 
 def test_the_updates_page_keeps_one_line_with_a_link_and_the_rolling_restart(admin, monkeypatch):
     agent(monkeypatch)
-    html = admin.get(reverse("platform:updates")).content.decode()
+    html = support.with_regions(admin, reverse("platform:updates"))
     assert "3 de 3 nós vivos" not in html and "2 de 3 nós vivos" in html and "agentes na mesma versão" in html
     assert reverse("platform:nodes") in html and reverse("platform:updates-cluster-restart") in html
     assert "node-c" not in html  # The table moved to /platform/nodes/.

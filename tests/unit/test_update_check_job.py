@@ -140,7 +140,7 @@ def clean_registry(monkeypatch):
 
 @pytest.mark.parametrize(
     "repository,socket,scheduled",
-    [("", None, False), ("acme/skeleton", "/run/agent.sock", False), ("acme/skeleton", None, True)],
+    [("", None, []), ("acme/skeleton", "/run/agent.sock", ["notice"]), ("acme/skeleton", None, ["check"])],
 )
 def test_schedule_only_with_a_repository_and_without_agent(
     settings, clean_registry, monkeypatch, repository, socket, scheduled
@@ -150,12 +150,42 @@ def test_schedule_only_with_a_repository_and_without_agent(
     settings.SKELETON_UPDATE_REPOSITORY, settings.SKELETON_AGENT_SOCKET = repository, socket
     settings.SKELETON_UPDATE_CHECK_HOURS = 0
     jobs.register_system_jobs()
-    assert [job.code for job in registered] == [jobs.UPDATE_CHECK_JOB, jobs.NATIVE_CLIENTS_SYNC_JOB]  # #606 too.
-    assert registered[0].scope == "global" and registered[0].max_attempts == 1 and registered[0].run_as == "system"
-    planned = periodic.all_periodic()
-    assert bool(planned) is scheduled
-    if scheduled:
-        assert planned[0].per_organization is False and planned[0].every.total_seconds() == 3600
+    codes = [job.code for job in registered]
+    assert codes == [jobs.UPDATE_CHECK_JOB, jobs.NATIVE_CLIENTS_SYNC_JOB, jobs.UPDATE_NOTICE_JOB]  # #606, #1165.
+    for job in (registered[0], registered[2]):
+        assert job.scope == "global" and job.max_attempts == 1 and job.run_as == "system"
+    planned = {item.code: item for item in periodic.all_periodic()}
+    names = {"check": jobs.UPDATE_CHECK_JOB, "notice": jobs.UPDATE_NOTICE_JOB}
+    assert sorted(planned) == sorted(names[name] for name in scheduled)
+    for item in planned.values():
+        assert item.per_organization is False
+    if "check" in scheduled:
+        assert planned[jobs.UPDATE_CHECK_JOB].every.total_seconds() == 3600
+    if "notice" in scheduled:  # #1165: the menu notice is read outside the request, every 5 minutes.
+        assert planned[jobs.UPDATE_NOTICE_JOB].every.total_seconds() == 300
+
+
+def test_the_notice_job_asks_the_agent_and_keeps_the_notice(settings, monkeypatch, cache):
+    """#1165: the job is the only reader of the agent for the menu; pages read the cache."""
+    from skeleton.system import releases
+
+    calls = []
+
+    class Agent:
+        def update_status(self):
+            calls.append("update_status")
+            return {"paths": []}
+
+    settings.SKELETON_AGENT_SOCKET = "/run/skeleton/agent.sock"
+    monkeypatch.setattr(releases, "agent_client", Agent)
+    monkeypatch.setattr(releases, "_agent_sees_running", lambda status: True)
+    assert releases.update_notice() is None and calls == []  # A miss never asks the agent.
+    jobs.update_notice()
+    assert calls == ["update_status"]
+    assert isinstance(cache.get(releases._notice_key()), dict)  # Kept, so pages read it.
+    monkeypatch.setattr(releases, "agent_client", lambda: (_ for _ in ()).throw(OSError("down")))
+    jobs.update_notice()  # Agent down: no notice, never an error.
+    assert releases.update_notice() is None
 
 
 def test_instance_setting_accepts_empty_and_owner_name():

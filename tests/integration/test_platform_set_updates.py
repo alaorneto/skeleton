@@ -109,21 +109,21 @@ def test_the_core_card_offers_everything_or_only_the_required_apps(admin, monkey
     url = reverse("platform:updates")
     with subtests.test("optional updates: both buttons"):
         set_agent(monkeypatch, status=status([step("0.7.0", APPS, ALL)]))
-        body = client.get(url).content.decode()
+        body = support.with_regions(client, url)
         assert "Atualizar tudo para 0.7.0" in body and "Atualizar só o necessário" in body
         assert 'name="kind" value="core_step"' in body and 'name="scope" value="all"' in body
         assert "Preparar atualização para" not in body and 'name="digest"' not in body
     with subtests.test("nothing optional: one button"):
         set_agent(monkeypatch, status=status([step("0.7.0", APPS, APPS)]))
-        body = client.get(url).content.decode()
+        body = support.with_regions(client, url)
         assert "Atualizar tudo para 0.7.0" in body and "Atualizar só o necessário" not in body
     with subtests.test("no newest set: only the required apps"):
         set_agent(monkeypatch, status=status([step("0.7.0", APPS, None)]))
-        body = client.get(url).content.decode()
+        body = support.with_regions(client, url)
         assert "Atualizar tudo para" not in body and "Atualizar só o necessário" in body
     with subtests.test("no app involved: the step as before"):
         set_agent(monkeypatch, status=status([step("0.7.0")]))
-        body = client.get(url).content.decode()
+        body = support.with_regions(client, url)
         assert "Preparar atualização para 0.7.0" in body and "Atualizar tudo" not in body
 
 
@@ -164,7 +164,7 @@ def test_the_apps_area_updates_everything_and_installs_with_dependencies(admin, 
     double = set_agent(monkeypatch, status=status([], update_all={**update_all, "problems": []}))
     client = support.login(admin, password=PASSWORD, csrf=False)
     with subtests.test("update all button with its apps"):
-        body = client.get(reverse("platform:updates-apps")).content.decode()
+        body = support.with_regions(client, reverse("platform:updates-apps"))
         assert "Atualizar todas as apps (2)" in body and "1.0.0 → 1.0.5" in body
         assert 'name="kind" value="apps_update_all"' in body
     with subtests.test("update all posts only the kind"):
@@ -188,7 +188,7 @@ def test_the_apps_area_updates_everything_and_installs_with_dependencies(admin, 
             {"code": "no_compatible_release", "component": "acme_c", "dependency": "skeleton", "required": "0.6.4"}
         ]
         set_agent(monkeypatch, status=status([], update_all={"apps": [], "problems": problems}))
-        body = client.get(reverse("platform:updates-apps")).content.decode()
+        body = support.with_regions(client, reverse("platform:updates-apps"))
         assert "Atualizar todas as apps" not in body and "Nenhuma versão publicada de acme_c" in body
 
 
@@ -295,7 +295,7 @@ def test_the_suites_section_installs_or_completes_a_suite(admin, monkeypatch, su
             extra=[change("acme_lib", "2.0.0", "install")],
         )
         set_agent(monkeypatch, status=status([], suites=[available]))
-        body = client.get(url).content.decode()
+        body = support.with_regions(client, url)
         assert "Suítes" in body and "Acme Core 1.4.0" in body and "Apps base da Acme." in body
         assert "Instalar a suíte completa" in body and 'name="kind" value="suite_install"' in body
         assert 'name="suite_id" value="acme-core"' in body and "1.4.0 (instalar)" in body
@@ -303,23 +303,23 @@ def test_the_suites_section_installs_or_completes_a_suite(admin, monkeypatch, su
     with subtests.test("partial: complete it"):
         partial = suite("partial", [member("acme_a", "keep", "1.4.0"), member("acme_b", "install")])
         set_agent(monkeypatch, status=status([], suites=[partial]))
-        body = client.get(url).content.decode()
+        body = support.with_regions(client, url)
         assert "Completar a suíte" in body and "1.4.0 (já instalada)" in body
     with subtests.test("installed: no button"):
         set_agent(monkeypatch, status=status([], suites=[suite("installed", [member("acme_a", "keep", "1.4.0")])]))
-        body = client.get(url).content.decode()
+        body = support.with_regions(client, url)
         assert "Acme Core 1.4.0" in body and "Instalar a suíte completa" not in body and "Completar a suíte" not in body
     with subtests.test("incompatible: the problems, no button"):
         problems = [
             {"code": "no_compatible_release", "component": "acme_a", "dependency": "skeleton", "required": "0.6.4"}
         ]
         set_agent(monkeypatch, status=status([], suites=[suite("incompatible", problems=problems)]))
-        body = client.get(url).content.decode()
+        body = support.with_regions(client, url)
         assert "não pode ser instalada nesta versão do núcleo" in body and "Instalar a suíte completa" not in body
     with subtests.test("malformed suites and v2 sources show no section"):
         bad = [{"state": "available"}, {**suite("available", [member("acme_a", "install")]), "state": "weird"}, "x"]
         set_agent(monkeypatch, status=status([], suites=bad))
-        assert 'id="apps-suites"' not in client.get(url).content.decode()
+        assert 'id="apps-suites"' not in support.with_regions(client, url)
         set_agent(monkeypatch, status={**status([]), "suites": "not a list"})
         assert client.get(url).status_code == 200
 
@@ -380,7 +380,7 @@ def test_direct_jump_and_skipped_versions_shown_on_card_and_preview(admin, monke
         plan=ready_plan,
     )
     client = support.login(admin, password=PASSWORD, csrf=False)
-    card_body = client.get(reverse("platform:updates")).content.decode()
+    card_body = support.with_regions(client, reverse("platform:updates"))
     assert "Pula as versões intermediárias 0.17.0, 0.18.0" in card_body
     assert "not-a-version" not in card_body
     assert "0.17.0 → 0.19.0" in card_body
@@ -413,7 +413,7 @@ def test_agent_can_be_updated_directly_from_catalogue_even_when_core_is_blocked(
             agent={"version": "0.17.0", "self_update": True},
             fetched=release_fetch("0.19.0"),
         )
-        body = client.get(reverse("platform:updates")).content.decode()
+        body = support.with_regions(client, reverse("platform:updates"))
         assert "Atualizar agente para 0.19.0" in body
         assert "Atualizar agente para 0.20.0" not in body
         response = client.post(
@@ -433,7 +433,7 @@ def test_agent_can_be_updated_directly_from_catalogue_even_when_core_is_blocked(
             agent={"version": "0.17.0", "self_update": False},
             fetched=release_fetch("0.19.0"),
         )
-        body = client.get(reverse("platform:updates")).content.decode()
+        body = support.with_regions(client, reverse("platform:updates"))
         assert "Há uma versão mais nova do agente publicada (0.19.0)" in body
         assert "Atualizar agente para 0.19.0" not in body
         response = client.post(
