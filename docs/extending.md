@@ -261,7 +261,7 @@ O contrato:
 
 O núcleo nunca importa `skeleton.contrib` (garantido em CI por `tests/unit/test_bundled_apps.py`), e a suíte do núcleo roda sem nenhuma app first-party instalada.
 
-**Depender de uma app first-party.** Declare a first-party em `dependencies` pelo `app_id` com uma faixa compatível com a versão do core (pois ela acompanha sempre a versão do core): `"dependencies": {"org.skeleton.calendar": ">=0.19.0,<0.20.0"}`. Bibliotecas sempre satisfazem a dependência por serem instaladas junto com a app; já `bundled_app` exige presença em `SKELETON_BUNDLED_APPS`. O mapa `nome → app_id` é fixo em `skeleton/conf/bundled.py` (`BUNDLED_APP_IDS`). A organização ativa apenas a sua app — a biblioteca acompanha automaticamente. Startup (`load_deployment_inventory`), plano do agente e `package doctor --bundled-app` produzem os mesmos diagnósticos (`missing_dependency` se ausente; `incompatible_dependency_version` se fora da faixa). Nenhuma app de terceiro pode reutilizar o `app_id` de uma first-party instalada (`identity_collision`), e apps first-party entram em `INSTALLED_APPS` antes das apps gerenciadas.
+**Depender de uma app first-party.** Declare a first-party em `dependencies` pelo `app_id` com uma faixa compatível com a versão do core (pois ela acompanha sempre a versão do core): `"dependencies": {"org.skeleton.calendar": ">=0.20.0,<0.21.0"}`. Bibliotecas sempre satisfazem a dependência por serem instaladas junto com a app; já `bundled_app` exige presença em `SKELETON_BUNDLED_APPS`. O mapa `nome → app_id` é fixo em `skeleton/conf/bundled.py` (`BUNDLED_APP_IDS`). A organização ativa apenas a sua app — a biblioteca acompanha automaticamente. Startup (`load_deployment_inventory`), plano do agente e `package doctor --bundled-app` produzem os mesmos diagnósticos (`missing_dependency` se ausente; `incompatible_dependency_version` se fora da faixa). Nenhuma app de terceiro pode reutilizar o `app_id` de uma first-party instalada (`identity_collision`), e apps first-party entram em `INSTALLED_APPS` antes das apps gerenciadas.
 
 **Calendário gerenciado por uma app.** Uma app que cria calendários na agenda mantendo o controle de acesso por regras próprias (por exemplo, espelhando equipe de atendimento) informa seu label em `CalendarService.create_shared_calendar(..., source_app="<label>", source_path="apps/<label>/...")`. O calendário torna-se **gerenciado**: renomeação, compartilhamento e exclusão pela API de serviços da agenda ou pelo gateway são recusados (`Conflict("managed_calendar")`) — apenas a app dona o altera, e a notificação de um evento gerenciado leva à página de origem enquanto a app dona estiver efetiva. Calendários preexistentes podem ser assumidos de forma idempotente com `claim_calendar(..., source_app="<label>", expected_revision=...)` sem migration de dados na app (calendários de outra app retornam `Conflict("managed_calendar")`). Para que a pessoa baixe um calendário ou o assine num cliente de calendário, a app usa `export_calendar` (texto iCalendar) e `issue_calendar_link` (endereço do feed, mostrado uma vez) na sua própria tela; renomear, compartilhar e excluir calendários não gerenciados usam `rename_calendar`, `calendar_sharing`/`set_calendar_sharing` e `delete_calendar`. `calendar_links` está depreciado ([API de serviços da agenda](../skeleton/contrib/calendar/docs/service-api.md)).
 
@@ -272,7 +272,7 @@ O livro contábil é a biblioteca first-party de partidas dobradas (livros, plan
 1. **Manifesto.** Declare a dependência — o livro contábil é instalado automaticamente com a app, inclusive no CI de repositório próprio com `SKELETON_DEV_APPS`:
 
    ```json
-   "dependencies": {"org.skeleton.ledger": ">=0.19.0,<0.20.0"}
+   "dependencies": {"org.skeleton.ledger": ">=0.20.0,<0.21.0"}
    ```
 
 2. **Registro em `ready()`.** Chaves de conta e regras de lançamento são declaradas em código com o prefixo `<app_label>.`; cada organização mapeia as chaves às contas de seu plano. A regra informa a tabela de origem e a ação exigida no registro (validada por `E041`), aceitando tabelas expostas ou [tabelas derivadas](access-control.md#tabelas-derivadas) (como linhas de um documento, autorizadas pela âncora com a ação mapeada):
@@ -486,7 +486,7 @@ python -m skeleton.system.packages index dist/*.skapp dist/*.sksuite \
 - **A entrada da suíte no índice** fica em `suites`: `{"suite_id", "kind": "suite", "version", "channel", "name", "description", "notes", "compatibility": {"skeleton", "python"}, "artifact", "digest", "signature", "publisher", "dependencies", "conflicts", "members": {"<app_id>": {"version", "digest", "optional"}}}`. Todo membro precisa ser uma entrada `kind: "app"` do mesmo índice, no mesmo canal, na versão da suíte, com o mesmo publicador e o digest que a suíte fixa; ao menos um membro é obrigatório.
 - Limites: até 64 membros por suíte e 256 suítes por índice; `suite_id` segue o formato dos IDs de componente e não pode repetir um `component_id` do índice.
 - `--previous` preserva as suítes já publicadas; um `.sksuite` novo com a mesma identidade (`suite_id`, versão e canal) substitui a anterior.
-- **Formato 4 e piso do agente.** Um índice com `.sksuite` sai com `catalog_version: 4`; sem suíte, continua no formato 2. O formato 3 (suítes declaradas no índice sem pacote próprio, #1088) continua legível e é mantido por `--previous`, mas não é mais gerado nem misturado a uma suíte assinada (recompile-a com `build-suite`). Agentes que não conhecem o formato 4 recusam o índice e marcam a fonte como indisponível (`catalogue_verification_failed`): só passe a publicar suítes assinadas quando as instâncias que leem a fonte estiverem com o agente `0.20.0` ou mais novo.
+- **Formato 4 e piso do agente.** Um índice com `.sksuite` sai com `catalog_version: 4`; sem suíte, continua no formato 2. O formato 3 (suítes declaradas no índice sem pacote próprio, #1088) continua legível e é mantido por `--previous`, mas não é mais gerado nem misturado a uma suíte assinada (recompile-a com `build-suite`). Agentes que não conhecem o formato 4 recusam o índice e marcam a fonte como indisponível (`catalogue_verification_failed`): só passe a publicar suítes assinadas quando as instâncias que leem a fonte estiverem com o agente `0.21.0` ou mais novo.
 
 **Verificação no agente.** Ao preparar a instalação de uma suíte assinada, o agente baixa o `.sksuite` antes de qualquer membro e confere o digest do índice, a assinatura e o publicador (`suite_signature_invalid`, `publisher_not_approved`), e que os membros fixados são exatamente os do índice, com os mesmos digests (`suite_member_set_mismatch`, `suite_member_missing`, `suite_member_digest_mismatch`). Cada pacote de membro baixado depois precisa ter o digest fixado e declarar a suíte e a versão dela (`suite_member_digest_mismatch`, `suite_member_not_declared`, `suite_member_version_mismatch`; um pacote que não é membro, `suite_member_extra`). Um digest divergente do índice segue o [aceite do administrador](updates.md#digest-diferente-do-índice-1139), também para o `.sksuite`.
 
@@ -531,7 +531,7 @@ acme_clientes/            <- checkout; o nome do diretório é o nome do pacote
 
 **Fixar a versão do núcleo no CI da app.** Cada release do núcleo publica `django_skeleton-<versão>-py3-none-any.whl` e o wheel da biblioteca de protocolo de que ele depende, `skeleton_protocol-<versão>-py3-none-any.whl`, como assets, com SHA-256 no corpo da release e em `SHA256SUMS` ([workflow](workflow.md#artefatos-de-cada-release-496)). O `ci.yml` gerado lê `SKELETON_VERSION` e baixa os dois wheels diretamente de `https://github.com/<repositório do núcleo>/releases/download/v<versão>/` (repositório público, sem token). Atualize `SKELETON_VERSION` em uma mudança dedicada da app acompanhada do ajuste em `compatibility.skeleton`, conferindo `sha256sum` contra `SHA256SUMS`.
 
-**Depender de uma app first-party.** Declare o `app_id` em `dependencies` (por exemplo `"org.skeleton.calendar": ">=0.19.0,<0.20.0"`, veja [Apps first-party](#apps-first-party-do-núcleo-skeletoncontrib)) e habilite a app no CI via `SKELETON_BUNDLED_APPS` no `env` do job (como `SKELETON_BUNDLED_APPS: calendar`); sem ela instalada, o startup recusa a dependência. Importe apenas o `service_api` dela.
+**Depender de uma app first-party.** Declare o `app_id` em `dependencies` (por exemplo `"org.skeleton.calendar": ">=0.20.0,<0.21.0"`, veja [Apps first-party](#apps-first-party-do-núcleo-skeletoncontrib)) e habilite a app no CI via `SKELETON_BUNDLED_APPS` no `env` do job (como `SKELETON_BUNDLED_APPS: calendar`); sem ela instalada, o startup recusa a dependência. Importe apenas o `service_api` dela.
 
 **`AGENTS.md` da app.** Instruções específicas da app para agentes ficam em um `AGENTS.md` na raiz do repositório, referenciando o `AGENTS.md` do núcleo na versão de `compatibility.skeleton` sem repetir regras gerais ([contrato](../AGENTS.md#contrato-de-agentes-em-apps-e-projetos-derivados)). Como o gerador não cria esse arquivo, ao adicioná-lo inclua `AGENTS.md export-ignore` em `.gitattributes`.
 
@@ -592,7 +592,7 @@ O `suite.json` é um formato fechado (campo desconhecido é recusado), com `kind
   "description": "Apps base da Acme.",
   "version": "1.4.0",
   "publisher": "example-publisher",
-  "compatibility": {"skeleton": ">=0.20.0,<1.0.0", "python": ">=3.12,<3.15"},
+  "compatibility": {"skeleton": ">=0.21.0,<1.0.0", "python": ">=3.12,<3.15"},
   "members": {
     "required": ["com.example.acme.acme-clientes", "com.example.agenda"],
     "optional": ["com.example.acme.acme-relatorios"]
@@ -613,7 +613,7 @@ O `suite.json` é um formato fechado (campo desconhecido é recusado), com `kind
 | `suite_id`, `name`, `description` | Identidade da suíte; `suite_id` não pode ser o `app_id` de um membro. |
 | `version` | A versão da suíte. Todo membro repete a mesma versão no próprio manifesto. |
 | `publisher` | O publicador da suíte; todo membro tem o mesmo. |
-| `compatibility` | Faixas `skeleton` e `python` da suíte (a mínima de `skeleton` é a primeira versão do núcleo que conhece suítes, `0.20.0`). A faixa de cada membro precisa cobrir a da suíte. |
+| `compatibility` | Faixas `skeleton` e `python` da suíte (a mínima de `skeleton` é a primeira versão do núcleo que conhece suítes, `0.21.0`). A faixa de cada membro precisa cobrir a da suíte. |
 | `members` | `required` (ao menos um) e `optional`, por `app_id`, sem repetição e sem um membro nas duas listas; até 64 no total. Um obrigatório nunca depende de um opcional. |
 | `dependencies`, `conflicts` | Outras suítes ou apps fora da suíte, por faixa de versão. O núcleo entra só em `compatibility.skeleton`. |
 | `documentation_root` | Diretório da documentação da suíte. |
@@ -621,7 +621,7 @@ O `suite.json` é um formato fechado (campo desconhecido é recusado), com `kind
 | `configuration` | Opcional: campos no formato de `configuration_fields` das apps (manifesto v2, sem `section_id`), sem nomes de segredo. |
 | `release_notes` | Opcional: notas da versão. |
 
-Cada app membro declara a suíte no próprio manifesto, no campo `suite` (o vínculo vale nos dois sentidos, para que uma app solta nunca seja tomada por membro). Só apps de terceiros (`kind: "app"`) podem ter `suite`, e o campo exige uma `compatibility.skeleton` a partir da `0.20.0`, porque um núcleo anterior recusa o campo.
+Cada app membro declara a suíte no próprio manifesto, no campo `suite` (o vínculo vale nos dois sentidos, para que uma app solta nunca seja tomada por membro). Só apps de terceiros (`kind: "app"`) podem ter `suite`, e o campo exige uma `compatibility.skeleton` a partir da `0.21.0`, porque um núcleo anterior recusa o campo.
 
 ### Desenvolver e testar
 
@@ -684,7 +684,7 @@ O primeiro `suite.json` (só `suite_id`, `name`, `description` e `members` em li
 python -m skeleton.system.packages suite-migrate ../acme
 ```
 
-O comando escreve o manifesto novo com todos os membros obrigatórios, acrescenta `suite` ao manifesto de cada um (subindo `compatibility.skeleton` para a faixa da suíte quando ela começa antes da `0.20.0`) e cria o diretório `docs` com um `README.md` quando ele não existe. Versão, publicador e faixa `python` vêm dos membros quando eles concordam; quando não, passe `--version`, `--publisher` ou `--python` (a faixa `skeleton` da suíte pode ser dada em `--skeleton`). Ele grava tudo ou nada, e recusa um `suite.json` que já está no formato novo.
+O comando escreve o manifesto novo com todos os membros obrigatórios, acrescenta `suite` ao manifesto de cada um (subindo `compatibility.skeleton` para a faixa da suíte quando ela começa antes da `0.21.0`) e cria o diretório `docs` com um `README.md` quando ele não existe. Versão, publicador e faixa `python` vêm dos membros quando eles concordam; quando não, passe `--version`, `--publisher` ou `--python` (a faixa `skeleton` da suíte pode ser dada em `--skeleton`). Ele grava tudo ou nada, e recusa um `suite.json` que já está no formato novo.
 
 ### Publicar e instalar
 

@@ -102,7 +102,7 @@ def test_suite_doctor_reports_every_suite_problem(suite, subtests):
         edit_manifest(root, "acme_b", lambda m: m.update(publisher="other-publisher"))
 
     def narrower(root):
-        edit_manifest(root, "acme_b", lambda m: m["compatibility"].update(skeleton=">=0.21.0,<1.0.0"))
+        edit_manifest(root, "acme_b", lambda m: m["compatibility"].update(skeleton=">=0.22.0,<1.0.0"))
 
     def python(root):
         edit_manifest(root, "acme_b", lambda m: m["compatibility"].update(python=">=3.13,<3.15"))
@@ -195,11 +195,11 @@ def test_an_unrelated_app_in_the_repository_is_only_a_warning(suite):
 
 
 def test_a_wider_member_range_covers_the_suite():
-    assert range_covers(">=0.19.0,<1.0.0", ">=0.20.0,<1.0.0")
-    assert range_covers(">=0.20.0,<2.0.0", ">=0.20.0,<1.0.0")
-    assert not range_covers(">=0.20.0,<0.30.0", ">=0.20.0,<1.0.0")
-    assert not range_covers(">=0.20.1,<1.0.0", ">=0.20.0,<1.0.0")
-    assert not range_covers(">=0.20.0,<1.0.0,!=0.25.0", ">=0.20.0,<1.0.0")
+    assert range_covers(">=0.19.0,<1.0.0", ">=0.21.0,<1.0.0")
+    assert range_covers(">=0.21.0,<2.0.0", ">=0.21.0,<1.0.0")
+    assert not range_covers(">=0.21.0,<0.30.0", ">=0.21.0,<1.0.0")
+    assert not range_covers(">=0.21.1,<1.0.0", ">=0.21.0,<1.0.0")
+    assert not range_covers(">=0.21.0,<1.0.0,!=0.25.0", ">=0.21.0,<1.0.0")
 
 
 def manifest_value(suite):
@@ -229,7 +229,7 @@ def test_the_suite_manifest_is_a_closed_format(suite, subtests):
         "configuration section": lambda v: v.update(configuration=[{**field, "section_id": "general"}]),
         "core floor before suites": lambda v: v["compatibility"].update(skeleton=">=0.19.0,<1.0.0"),
         "django range": lambda v: v["compatibility"].update(django=">=6.1"),
-        "dependency on the core": lambda v: v["dependencies"].update({"django-skeleton": ">=0.20.0"}),
+        "dependency on the core": lambda v: v["dependencies"].update({"django-skeleton": ">=0.21.0"}),
         "dependency on a member": lambda v: v["dependencies"].update({B: ">=1.0.0"}),
         "depends on and conflicts with": lambda v: (
             v["dependencies"].update({"com.example.crm": ">=1.0.0"}),

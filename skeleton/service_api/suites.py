@@ -118,7 +118,7 @@ def _member(actor: Any) -> None:
 class SuiteService(ServiceAPI):
     """The suites installed in the instance and whether they are active in the organization."""
 
-    @service_method(read_only=True, since="0.20.0")
+    @service_method(read_only=True, since="0.21.0")
     def suites(self, *, actor: AbstractBaseUser) -> tuple[SuiteInfo, ...]:
         """Every installed suite, ordered by ``suite_id``.
 
@@ -131,7 +131,7 @@ class SuiteService(ServiceAPI):
         _member(actor)
         return tuple(_suite_info(suite) for suite in all_suites())
 
-    @service_method(read_only=True, since="0.20.0")
+    @service_method(read_only=True, since="0.21.0")
     def suite(self, *, actor: AbstractBaseUser, suite_id: str) -> SuiteInfo:
         """One installed suite.
 
@@ -149,7 +149,7 @@ class SuiteService(ServiceAPI):
         except KeyError:
             raise NotFound() from None
 
-    @service_method(read_only=True, since="0.20.0")
+    @service_method(read_only=True, since="0.21.0")
     def suite_of(self, *, actor: AbstractBaseUser, app_id: str) -> SuiteInfo | None:
         """The installed suite of an app (``app_id`` or ``app_label``), or None for a standalone app.
 
@@ -164,7 +164,7 @@ class SuiteService(ServiceAPI):
         suite = suite_of(manifest.app_label) if manifest is not None else None
         return _suite_info(suite) if suite is not None else None
 
-    @service_method(read_only=True, since="0.20.0")
+    @service_method(read_only=True, since="0.21.0")
     def configuration(self, *, actor: AbstractBaseUser, suite_id: str) -> SuiteSettings:
         """The organization's configuration of the calling app's suite (#1141).
 
@@ -239,7 +239,7 @@ def _visible_suite(state: dict[str, Any]) -> bool:
 class SuiteAdministrationService(ServiceAPI):
     """Activation of a suite as one unit by the app manager (surfaces of /o/<org>/apps/)."""
 
-    @service_method(read_only=True, since="0.20.0")
+    @service_method(read_only=True, since="0.21.0")
     def suites(self, *, actor: AbstractBaseUser) -> tuple[SuiteActivation, ...]:
         """The suites the organization can choose from, with the state of each member.
 
@@ -252,7 +252,7 @@ class SuiteAdministrationService(ServiceAPI):
         _require_administrator(actor)
         return tuple(_activation(state) for state in suite_states() if _visible_suite(state))
 
-    @service_method(read_only=True, since="0.20.0")
+    @service_method(read_only=True, since="0.21.0")
     def suite(self, *, actor: AbstractBaseUser, suite_id: str) -> SuiteActivation:
         """One suite the organization can choose.
 
@@ -272,7 +272,7 @@ class SuiteAdministrationService(ServiceAPI):
             raise NotFound()
         return _activation(state)
 
-    @service_method(read_only=False, since="0.20.0")
+    @service_method(read_only=False, since="0.21.0")
     def configure(
         self, *, actor: AbstractBaseUser, suite_id: str, enabled: bool, expected_revision: int
     ) -> SuiteActivation:
@@ -306,7 +306,7 @@ class SuiteAdministrationService(ServiceAPI):
             raise
         return self.suite(actor=actor, suite_id=suite_id)
 
-    @service_method(read_only=True, since="0.20.0")
+    @service_method(read_only=True, since="0.21.0")
     def settings(self, *, actor: AbstractBaseUser, suite_id: str) -> SuiteSettings:
         """The suite's configuration in the organization, with its revision and locked fields (#1141).
 
@@ -319,7 +319,7 @@ class SuiteAdministrationService(ServiceAPI):
         self.suite(actor=actor, suite_id=suite_id)
         return _settings(suite_settings(suite_id))
 
-    @service_method(read_only=False, since="0.20.0")
+    @service_method(read_only=False, since="0.21.0")
     def configure_settings(
         self,
         *,
