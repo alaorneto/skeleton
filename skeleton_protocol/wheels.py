@@ -21,6 +21,11 @@ from .primitives import _path, _python_version, _specifier
 from .versioning import version_satisfies
 from .zipio import read_member, zip_members
 
+# The only ``.data`` content a wheel may carry (#1182): manual pages, which pip copies under the
+# environment's ``share/man`` and nothing ever runs. Scripts, headers, purelib, platlib and every
+# other data path stay refused, so no wheel writes outside site-packages but these pages.
+MAN_PAGE = re.compile(r"data/share/man/man[1-9n]/[A-Za-z0-9][A-Za-z0-9_.+-]{0,127}")
+
 
 def resolve_target_environment(value=None):
     environment = default_environment()
@@ -113,6 +118,7 @@ def _wheel(data, dependency, *, core=False):
             ):
                 _fail("Wheel metadata identity mismatch.")
             dist_info = metadata_paths[0].split("/")[0]
+            data_root = dist_info[: -len(".dist-info")] + ".data"
             metadata = BytesParser().parsebytes(
                 read_member(archive, files[metadata_paths[0]], limits.MAX_METADATA_BYTES)
             )
@@ -124,8 +130,13 @@ def _wheel(data, dependency, *, core=False):
             is_core = distribution == "django-skeleton"
             if is_core and not core:
                 _fail("Application cannot own the core distribution.")
+            man_pages = set()
             for path, info in files.items():
                 root = path.split("/")[0]
+                if not is_core and root == data_root and MAN_PAGE.fullmatch(path[len(root) + 1 :]):
+                    man_pages.add(path[len(root) + 1 :])
+                    read_member(archive, info)
+                    continue
                 if (
                     ".data" in root
                     or (root.endswith(".dist-info") and root != dist_info)
@@ -154,9 +165,10 @@ def _wheel(data, dependency, *, core=False):
             roots = {
                 path.split("/")[0].casefold().split(".")[0]
                 for path in files
-                if not path.split("/")[0].endswith(".dist-info")
+                if not path.split("/")[0].endswith((".dist-info", ".data"))
             }
-            destinations = {"site-packages/" + path.casefold() for path in files}
+            destinations = {"site-packages/" + path.casefold() for path in files if path.split("/")[0] != data_root}
+            destinations.update(path.casefold() for path in man_pages)
             destinations.update(
                 "site-packages/" + dist_info.casefold() + "/" + name.casefold()
                 for name in ("INSTALLER", "REQUESTED", "direct_url.json")
@@ -193,8 +205,10 @@ def validate_wheel_set(paths, target_environment=None):
     """Validate the complete runtime wheelhouse before pip can overwrite files.
 
     Return case-folded site-packages/<path> and scripts/<name> ownership entries,
-    each containing name, version and sha256. Identical distribution/digest reuse
-    is allowed; .pth startup hooks and bootstrap/operator launchers are not.
+    each containing name, version and sha256, plus data/share/man/<page> for the
+    manual pages a wheel ships (the only .data content accepted). Identical
+    distribution/digest reuse is allowed; .pth startup hooks and bootstrap/operator
+    launchers are not.
     Marker and Requires-Python evaluation uses the explicit target environment.
     """
     environment = resolve_target_environment(target_environment)

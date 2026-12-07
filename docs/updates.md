@@ -322,6 +322,7 @@ O aceite vale para um único digest numa única busca; não vira regra da fonte.
 | `version_jump_forbidden` | O pacote está mais de uma linha minor à frente do núcleo instalado. | Siga o caminho indicado em "Atualizações da plataforma", um passo por vez. |
 | `agent_update_required` | O agente não executa o protocolo de implantação da release (ou, numa release anterior a 0.21.0, está numa linha anterior à do núcleo). | Atualize o agente primeiro. |
 | `agent_protocol_unsupported` | Em um cluster, um nó vivo não executa o protocolo de implantação da release. | Atualize o agente desse nó (em containers, a imagem dele) antes do núcleo. |
+| `wheel_set_conflict` | O agente recusou o conjunto de wheels da release: dois wheels instalam o mesmo arquivo, ou um wheel grava fora de `site-packages`. Um agente anterior à 0.22.0 recusa assim os wheels do motor de PDF (as páginas de manual do fonttools e uma biblioteca do Pillow). | Atualize o agente primeiro e repita a atualização. |
 | `set_unsatisfiable` | Não existe, nas fontes verificadas, um conjunto de versões das apps que funcione junto; os detalhes dizem qual app impede. | Peça ao publicador a versão que falta ou verifique as fontes de novo. |
 | `set_step_not_first` | O passo pedido não é mais o primeiro do caminho (fontes atualizadas, versão retirada ou outra já aplicada). | Recarregue "Atualizações da plataforma" e use o passo indicado. |
 | `set_unavailable` | Não há conjunto com as versões mais novas das apps para este passo. | Use "Atualizar só o necessário". |

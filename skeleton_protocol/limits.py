@@ -27,7 +27,9 @@ MAX_WHEEL_MEMBERS = 32768
 MAX_METADATA_BYTES = 2 * 1024 * 1024
 
 
-MAX_EXPANSION_RATIO = 200
+# Expanded bytes per compressed byte of one member. 256 (#1182): shared libraries padded with
+# zeros, like one of Pillow's, pass 200; the byte and member caps above still bound the total.
+MAX_EXPANSION_RATIO = 256
 
 
 # First-party apps distributed inside the core wheel (#66): kind, package and label namespace.

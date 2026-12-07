@@ -38,7 +38,7 @@ dependencies = [
 s3 = ["django-storages[s3]>=1.14.6,<2", "boto3>=1.44.18,<2"]
 # Printable documents (skeleton/documents, #1183): WeasyPrint turns paged HTML+CSS into PDF and
 # needs Pango and HarfBuzz from the system (docs/deployment.md). Imported only when a document renders.
-pdf = ["weasyprint>=69,<70"]
+pdf = ["weasyprint>=70,<71"]
 # Observability (#87): each extra is off by default and imported only when configured.
 # Prometheus metrics at /metrics, behind SKELETON_METRICS_TOKEN (#175).
 metrics = ["prometheus-client>=0.21,<1"]
