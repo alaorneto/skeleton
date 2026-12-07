@@ -2,6 +2,12 @@
 
 As versões depois da tag de base são escritas pelo workflow de release (`scripts/release.py run`): não edite as seções de versão à mão.
 
+## [1.2.4](https://github.com/alaorneto/dev-workflow/compare/v1.2.3...v1.2.4) — 2026-12-07
+
+### Manutenção
+
+- **deps:** Bump the actions group with 2 updates (PR [#67](https://github.com/alaorneto/dev-workflow/pull/67)) — parte de [#68](https://github.com/alaorneto/dev-workflow/issues/68)
+
 ## [1.2.3](https://github.com/alaorneto/dev-workflow/compare/v1.2.2...v1.2.3) — 2026-11-30
 
 ### Manutenção
