@@ -8,14 +8,14 @@ version = "0.21.0"
 description = "Núcleo Django reutilizável com identidade e autorização por registros"
 requires-python = ">=3.12,<3.15"
 dependencies = [
-    "Django==6.1.3",
-    "django-allauth[socialaccount,mfa,saml]==65.22.0",
+    "Django==6.1.4",
+    "django-allauth[socialaccount,mfa,saml]==65.23.0",
     "django-crispy-forms==2.7",
     "djangorestframework==3.18.3",
     "django-environ==0.14.0",
-    "psycopg[binary]>=3.3.8,<4",
-    "cryptography>=44",
-    "redis>=5,<9",
+    "psycopg[binary]>=3.3.9,<4",
+    "cryptography>=51.0.0",
+    "redis>=8.2.0,<9",
     "gunicorn>=27.0.0",
     "whitenoise==6.12.0",
     "packaging>=24.2,<27",
@@ -24,7 +24,7 @@ dependencies = [
     # Calendar recurrence (skeleton/contrib/calendar, #70).
     "python-dateutil>=4.0.0,<5",
     # Calendar export and feed (skeleton/contrib/calendar, #76).
-    "icalendar>=6.1,<8",
+    "icalendar>=7.3.2,<8",
     # Verified email domains: TXT challenge lookups (skeleton/tenancy/domains.py, #28).
     "dnspython>=2.7,<3",
     # LDAP login and directory sync (skeleton/accounts/ldap, #32, #33).
@@ -35,7 +35,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # Private attachment storage on S3 (STORAGES["skeleton_files"] with SKELETON_FILES_BACKEND=s3).
-s3 = ["django-storages[s3]>=1.14.6,<2", "boto3>=1.44.1,<2"]
+s3 = ["django-storages[s3]>=1.14.6,<2", "boto3>=1.44.18,<2"]
 # Printable documents (skeleton/documents, #1183): WeasyPrint turns paged HTML+CSS into PDF and
 # needs Pango and HarfBuzz from the system (docs/deployment.md). Imported only when a document renders.
 pdf = ["weasyprint>=69,<70"]
@@ -44,10 +44,10 @@ pdf = ["weasyprint>=69,<70"]
 metrics = ["prometheus-client>=0.21,<1"]
 # OpenTelemetry traces over OTLP/HTTP, configured by the standard OTEL_* variables (#176).
 otel = [
-    "opentelemetry-sdk>=1.30,<2",
-    "opentelemetry-exporter-otlp-proto-http>=1.30,<2",
-    "opentelemetry-instrumentation-django>=0.51b0,<1",
-    "opentelemetry-instrumentation-psycopg>=0.51b0,<1",
+    "opentelemetry-sdk>=1.45.3,<2",
+    "opentelemetry-exporter-otlp-proto-http>=1.45.3,<2",
+    "opentelemetry-instrumentation-django>=0.66b3,<1",
+    "opentelemetry-instrumentation-psycopg>=0.66b3,<1",
 ]
 # Error reporting to Sentry with PII and secrets removed, behind SKELETON_SENTRY_DSN (#177).
 sentry = ["sentry-sdk>=2.20,<3"]
