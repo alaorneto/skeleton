@@ -1,5 +1,5 @@
 {% extends 'skeleton/web/base.html' %}
-{% load crud_forms i18n %}
+{% load crud_forms i18n skeleton_deferred %}
 {% block title %}{{ title }} · {{ site_name }}{% endblock %}
 {% block content %}
 <div>
@@ -16,6 +16,10 @@
 {% crud_detail_fields sections %}
 </div>
 {% if attachments %}{% include 'skeleton/files/attachments_panel.html' %}{% endif %}
+{% if documents %}<section aria-labelledby="documents-heading" class="mt-8" data-no-initial-focus>
+  <h2 id="documents-heading" class="section-heading">{% translate "Documentos" %}</h2>
+  {% deferred_region "documents:record-panel" organization_id table_key record.sysid label=_("Carregando os documentos…") title=_("Ver os documentos") %}
+</section>{% endif %}
 {% if comments %}{% include 'skeleton/comments/panel.html' %}{% endif %}
 {% include 'skeleton/web/components/timeline.html' %}
 </div>

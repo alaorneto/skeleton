@@ -4,7 +4,7 @@
 <div>
 <div class="page-header">
   <div class="min-w-0">
-    <p class="page-eyebrow">{% translate "Documento em PDF" %}</p>
+    {% include 'skeleton/web/components/breadcrumbs.html' %}
     <h1>{{ document.title }}</h1>
     <p class="mt-2">{{ document.state|status_badge }}{% if document.sealed_at %} {{ "sealed"|marker }}{% endif %}</p>
   </div>

@@ -312,7 +312,7 @@ Telas de conteúdo (listas com tabela, painéis, detalhes, hubs de cartões) nã
 - tira um foco já colocado (pela pessoa ou pelo navegador);
 - move a página: só conta o que aparece na primeira tela, então um formulário no fim de um detalhe não puxa a rolagem;
 - considera formulários em linhas de tabela, campos desabilitados ou somente leitura, painéis recolhidos (`details` fechado, `create-panel`) e abas ocultas;
-- considera regiões marcadas com `data-no-initial-focus`, usadas no conteúdo complementar de uma tela: os painéis de comentários e de anexos do registro e os encaixes do tipo `panel`.
+- considera regiões marcadas com `data-no-initial-focus`, usadas no conteúdo complementar de uma tela: os painéis de comentários, de anexos e de documentos do registro e os encaixes do tipo `panel`.
 
 Para desviar da regra numa tela, marque com `autofocus` o campo ou botão certo, ou com `data-no-initial-focus` a região que não deve receber o foco; nunca chame `focus()` em script próprio ao carregar. O portal de pessoas externas e as páginas de erro autônomas (`error_base.html`) não carregam `site.js`: neles, o `autofocus` é escrito no template quando houver um campo ou ação principal (as páginas de erro já o trazem em "Ir para o início" e, na página expirada, em "Entrar novamente"). Um template nunca tem mais de um `autofocus` (`tests/unit/test_initial_focus.py`).
 
@@ -415,7 +415,7 @@ Os ícones seguem o estilo Heroicons (traço de 24 px, MIT) e são puramente dec
 | `native_clients` | `device-phone` | `api_clients` | `command-line` |
 | `remote_instances` | `server-stack` | `bundles` (pacotes de apps) | `rectangle-stack` |
 | `storage` | `database` | `insights` (indicadores) | `chart-bar` |
-| `nodes` (nós da instância) | `rectangle-group` | | |
+| `nodes` (nós da instância) | `rectangle-group` | `documents` (documentos para impressão) | `printer` |
 
 Todo conceito novo precisa de um ícone exclusivo desenhado em `components/icon.html`; reutilizar um ícone já atribuído a outro conceito reprova no teste.
 
@@ -429,6 +429,12 @@ A página de detalhe exibe uma **linha do tempo** unificada com eventos de audit
 - **Anexos:** respeitam a autorização do registro alvo.
 
 Novas fontes podem ser conectadas via `skeleton.records.timeline.register_timeline_source`, devolvendo apenas dados que o ator já teria permissão para ver isoladamente.
+
+### Documentos do registro
+
+Numa tabela com `DocumentPolicy`, a página de detalhe ganha a seção **Documentos** ([#1188](https://github.com/alaorneto/skeleton/issues/1188)), carregada como região adiada (`{% deferred_region "documents:record-panel" ... %}`) para não pesar no orçamento da página. Ela lista os 10 documentos mais recentes do registro, com o estado e o selo, e mostra "Emitir documento" a quem tem a `issue_action` da política.
+
+"Emitir documento" é uma página própria em dois passos, sem script: primeiro a escolha do template, por cartões que são links (`?template=<código>`; com um template só, o passo é pulado), depois o título, o número e o texto, num `MarkdownTextarea` que já vem com o corpo-padrão do template. O envio grava o documento e leva à página dele, que acompanha a geração com `{% operation_status %}` até o botão "Baixar PDF" ([emissão](documents.md#emissão)).
 
 ### Título e marca no endereço da organização
 

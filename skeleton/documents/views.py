@@ -581,7 +581,17 @@ def _document(request, document_id):
 @tenant_page()
 @require_safe
 def document_page(request, organization_id, document_id):
+    from .services import document_spec, readable_target
+
     document = _document(request, document_id)
+    spec = document_spec(document.target_table.model_label)
+    if spec.access_parent is None:
+        # An exposed table: the way back is the record's page.
+        record = readable_target(spec, document.target_sysid, user=request.user)
+        breadcrumbs = _record_crumbs(organization_id, spec, record, document.title)
+    else:
+        # A derived table has no page of the core: the app shows its rows.
+        breadcrumbs = [{"label": gettext("Documentos"), "url": ""}, {"label": document.title, "url": ""}]
     return render(
         request,
         "skeleton/documents/document.html",
@@ -589,7 +599,7 @@ def document_page(request, organization_id, document_id):
             "organization_id": organization_id,
             "document": document,
             "failure": document_failure(document.error_code) if document.state == document.State.FAILED else "",
-            "breadcrumbs": [{"label": gettext("Documentos"), "url": ""}, {"label": document.title, "url": ""}],
+            "breadcrumbs": breadcrumbs,
         },
     )
 
@@ -623,3 +633,133 @@ def document_download(request, organization_id, document_id):
     return DetachedFileResponse(
         storage_key=document.storage_key, filename=download_filename(document), content_type="application/pdf"
     )
+
+
+# Documents of a record (#1188): the panel of the record's page and the page to issue one.
+PANEL_ROWS = 10
+
+
+def _record_url(organization_id: Any, spec: Any, record: Any) -> str:
+    return reverse(
+        "web:record",
+        kwargs={"organization_id": organization_id, "table_key": spec.model._meta.label_lower, "sysid": record.pk},
+    )
+
+
+def _record_crumbs(organization_id: Any, spec: Any, record: Any, label: str) -> list[dict[str, str]]:
+    from skeleton.web.presentation import safe_record_label
+    from skeleton.web.views import record_breadcrumbs
+
+    return [
+        *record_breadcrumbs(spec, organization_id),
+        {"label": safe_record_label(record, spec), "url": _record_url(organization_id, spec, record)},
+        {"label": label, "url": ""},
+    ]
+
+
+@tenant_page()
+@require_safe
+def record_panel(request, organization_id, table_key, sysid):
+    """The record's documents, for the deferred region of its page (#1188)."""
+    from skeleton.web.fragments import render_fragment
+
+    from .services import can_issue, document_spec, documents_for, readable_target
+
+    spec = document_spec(table_key)
+    record = readable_target(spec, sysid, user=request.user)
+    rows = list(documents_for(spec, record.pk, user=request.user)[: PANEL_ROWS + 1])
+    return render_fragment(
+        request,
+        "skeleton/documents/panel.html",
+        {
+            "organization_id": organization_id,
+            "table_key": spec.model._meta.label_lower,
+            "record": record,
+            "rows": rows[:PANEL_ROWS],
+            "more": len(rows) > PANEL_ROWS,
+            "can_issue": can_issue(spec, record, user=request.user),
+        },
+        title=gettext("Documentos"),
+        back_url=_record_url(organization_id, spec, record),
+    )
+
+
+class IssueForm(forms.Form):
+    """What a person types to issue a document; the template comes from the choice before."""
+
+    title = forms.CharField(label=gettext_lazy("Título"), max_length=200)
+    number = forms.CharField(
+        label=gettext_lazy("Número"),
+        max_length=60,
+        required=False,
+        help_text=gettext_lazy("Sai no lugar de {numero}."),
+    )
+    body_markdown = forms.CharField(
+        label=gettext_lazy("Texto"),
+        help_text=gettext_lazy("Formate com a barra do editor. Marcadores entre chaves, como {titulo}."),
+    )
+    template = forms.CharField(widget=forms.HiddenInput, max_length=120)
+    sections = ((None, (("title", 8), ("number", 4), "body_markdown")),)
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        from skeleton.web.markdown_widget import MarkdownTextarea
+
+        self.fields["body_markdown"].widget = MarkdownTextarea()
+
+
+@tenant_page()
+@require_http_methods(["GET", "POST"])
+@transaction.atomic
+def issue_page(request, organization_id, table_key, sysid):
+    """Choose a template, then write the title and the text; the POST queues the PDF (#1188).
+
+    The template is chosen first, by links (``?template=``), because the text starts as its body.
+    """
+    from .services import document_spec, issuable_target, issue, offered_templates
+
+    spec = document_spec(table_key)
+    record = issuable_target(spec, sysid, user=request.user)
+    offered = offered_templates(spec)
+    code = request.POST.get("template") if request.method == "POST" else request.GET.get("template")
+    if code is None and len(offered) == 1:
+        code = offered[0].code
+    chosen = next((item for item in offered if item.code == code), None)
+    context = {
+        "organization_id": organization_id,
+        "table_key": spec.model._meta.label_lower,
+        "record": record,
+        "offered": offered,
+        "chosen": chosen,
+        "record_url": _record_url(organization_id, spec, record),
+        "breadcrumbs": _record_crumbs(organization_id, spec, record, gettext("Emitir documento")),
+    }
+    if chosen is None:
+        return render(request, "skeleton/documents/issue.html", context, status=400 if code else 200)
+    form = IssueForm(
+        request.POST or None,
+        initial={"template": chosen.code, "title": chosen.name, "body_markdown": chosen.body_markdown},
+    )
+    status = 200
+    if request.method == "POST":
+        if form.is_valid():
+            data = form.cleaned_data
+            try:
+                with transaction.atomic():
+                    document = issue(
+                        actor=request.user,
+                        table_key=spec.model._meta.label_lower,
+                        record_sysid=record.pk,
+                        template=chosen.code,
+                        title=data["title"],
+                        number=data["number"],
+                        body_markdown=data["body_markdown"],
+                    )
+            except ValidationError as error:
+                status = _apply_error(form, error)
+            else:
+                messages.success(request, gettext("Documento na fila para gerar o PDF."))
+                return redirect("documents:document", organization_id=organization_id, document_id=document.pk)
+        else:
+            status = 400
+    return render(request, "skeleton/documents/issue.html", {**context, "form": form}, status=status)

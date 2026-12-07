@@ -1,0 +1,29 @@
+{% extends 'skeleton/web/base.html' %}
+{% load i18n skeleton_format %}{% block title %}{% translate "Emitir documento" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div>
+<div class="page-header">
+  <div class="min-w-0">
+    {% include 'skeleton/web/components/breadcrumbs.html' %}
+    <h1>{% translate "Emitir documento" %}</h1>
+    <p class="page-description">{% if chosen %}{% blocktranslate with name=chosen.name %}Template: {{ name }}. O PDF é gerado em segundo plano e fica guardado neste registro.{% endblocktranslate %}{% else %}{% translate "Escolha o template: ele traz o timbre, a página e o texto inicial." %}{% endif %}</p>
+  </div>
+</div>
+{% if chosen %}
+<form method="post" class="card">
+  {% csrf_token %}
+  {% include "skeleton/web/components/form-errors.html" %}
+  {% include "skeleton/web/components/form-fields.html" %}
+  <div class="form-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="documents"|concept_icon %}{% translate "Gerar PDF" %}</button>{% if offered|length > 1 %}<a class="btn btn-secondary" href="{% url 'documents:issue' organization_id table_key record.pk %}">{% translate "Trocar template" %}</a>{% endif %}<a class="btn btn-secondary" href="{{ record_url }}">{% translate "Cancelar" %}</a></div>
+</form>
+{% elif offered %}
+<ul class="cards grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+  {% for item in offered %}<li><a class="link-card" href="{% url 'documents:issue' organization_id table_key record.pk %}?template={{ item.code|urlencode }}"><span class="link-card-icon">{% include "skeleton/web/components/icon.html" with name="documents"|concept_icon %}</span><span class="min-w-0"><span class="link-card-title">{{ item.name }}</span><span class="link-card-text">{{ item.code }}</span></span></a></li>{% endfor %}
+</ul>
+<div class="form-actions"><a class="btn btn-secondary" href="{{ record_url }}">{% translate "Cancelar" %}</a></div>
+{% else %}
+<div class="message warning" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% translate "Nenhum template de documento ativo serve para este registro. Peça a quem administra a organização para cadastrar um." %}</div></div>
+<div class="form-actions"><a class="btn btn-secondary" href="{{ record_url }}">{% translate "Voltar ao registro" %}</a></div>
+{% endif %}
+</div>
+{% endblock %}

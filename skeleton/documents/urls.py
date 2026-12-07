@@ -41,4 +41,7 @@ urlpatterns = [
     path(f"{ORG}documents/<uuid:document_id>/", views.document_page, name="document"),
     path(f"{ORG}documents/<uuid:document_id>/status/", views.document_status, name="document-status"),
     path(f"{ORG}documents/<uuid:document_id>/download/", views.document_download, name="download"),
+    # Documents of a record (#1188): the deferred panel of its page and the page to issue one.
+    path(f"{ORG}tables/<str:table_key>/<uuid:sysid>/documents/", views.record_panel, name="record-panel"),
+    path(f"{ORG}tables/<str:table_key>/<uuid:sysid>/documents/new/", views.issue_page, name="issue"),
 ]
