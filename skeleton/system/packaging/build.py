@@ -226,6 +226,10 @@ def build_package(app_root, manifest_path, output_path, private_key_path, wheels
 
     for slug, code, message, path, _line in instance_theme_problems(root, manifest):
         _fail(f"Instance theme {slug} is invalid ({code}{': ' + path if path else ''}): {message}")
+    from .document_templates import document_template_problems
+
+    for slug, code, message, path in document_template_problems(root, manifest):
+        _fail(f"Document template {slug} is invalid ({code}{': ' + path if path else ''}): {message}")
     for wheel in wheels:
         wheel = Path(wheel)
         name = "wheels/" + wheel.name

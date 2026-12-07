@@ -122,7 +122,7 @@ Ao rodar `start`, o script:
 
 Por rodar sem garantias de durabilidade, esse servidor nunca deve armazenar dados importantes. Além disso, duas execuções da suíte não podem usar os mesmos bancos ao mesmo tempo, pois cada teste recria ou limpa o schema `skeleton` do seu worker.
 
-A suíte de SSO real (`tests/sso`, com Keycloak e navegador) só é coletada quando `SSO_FIXTURE_ENV_PATH` está definida; sem ela, `pytest tests` a ignora. Os testes marcados com `needs_example_app` são pulados sem `SKELETON_ENABLE_EXAMPLE_APP=true`; com `SKELETON_TEST_REQUIRE_EXAMPLE_APP=1` (ativo no CI), a ausência da app gera erro de uso e interrompe a execução antes do início.
+A suíte de SSO real (`tests/sso`, com Keycloak e navegador) só é coletada quando `SSO_FIXTURE_ENV_PATH` está definida; sem ela, `pytest tests` a ignora. Os testes marcados com `needs_example_app` são pulados sem `SKELETON_ENABLE_EXAMPLE_APP=true`; com `SKELETON_TEST_REQUIRE_EXAMPLE_APP=1` (ativo no CI), a ausência da app gera erro de uso e interrompe a execução antes do início. Da mesma forma, os testes marcados com `needs_pdf_engine` são pulados sem o motor de PDF (o extra `[pdf]` com Pango e HarfBuzz, ausentes num Windows comum); com `SKELETON_TEST_REQUIRE_PDF_ENGINE=1` (ativo no CI), a ausência do motor gera erro de uso ([deployment](deployment.md#settings-e-serviços)).
 
 ### Rodar rápido e rodar completo
 

@@ -115,7 +115,7 @@ A interface divide-se em áreas distintas, sempre identificáveis pelo cabeçalh
 | Área | Entrada | Conteúdo |
 |---|---|---|
 | Organização (`/o/<org>/…`) | Seletor de organização no cabeçalho | Menu lateral com **Início** e as entradas `navigation` dos apps ativos (cada uma com o ícone da app e marcada com `aria-current`; quando fora das entradas diretas, como num registro ou formulário, marca a primeira entrada da app via `mark_current_entry`; sem apps, exibe "Nenhum aplicativo disponível."). Ao lado do nome da organização aparece a **engrenagem** (`aria-label="Configuração"`) para todo membro, que sempre tem ao menos o grupo pessoal **Você** da área de configuração. Tarefas e Notificações ficam no cabeçalho em pílula dividida. Telas de registro (`web:records`, `web:record`…) mantêm este menu |
-| Configuração (`/o/<org>/admin/`) | Engrenagem do menu lateral | Hub com cartões por grupo e, em toda rota da área (`SETTINGS_ROUTE_NAMES` e telas de configuração das apps e suas sub-rotas), menu lateral de configuração com "Voltar para a organização", "Visão geral" e os grupos **Você** (Seu vínculo, em `/o/<org>/admin/me/`, com a saída da organização; Suas notificações e Sua conta, páginas pessoais que valem em todas as organizações), **Organização** (Configuração inicial, quando apps efetivas registram passos do assistente; Geral; Domínios próprios, quando habilitado; Página pública; Página inicial; Notificações, com `notifications.manage`), **Pessoas e acesso** (Pessoas, Grupos, Papéis e permissões, Segurança, Pessoas externas), **Admissão** (Solicitações, Links de ingresso, Admissão, Domínios verificados, Identidade), **Aplicativos e integrações** (Aplicativos, Webhooks, Contas de serviço, Fluxos), **Dados** (Tabelas, Auditoria), **Cobrança** (somente com `SKELETON_BILLING_ENABLED`) e, por último, **Apps**: uma entrada por tela de configuração de organização das apps efetivas cuja porta o ator atravessa (`apps.manage`, ou `capability`/`permission` declarada na tela), com o ícone da app ([telas das apps nas áreas de configuração](application-admin-ui-plan.md#2-grupo-automático-de-configuração)). Cada item aparece apenas para quem passa em sua porta, com `aria-current` na tela atual (numa tela de app ou em suas sub-rotas, só a entrada dela) |
+| Configuração (`/o/<org>/admin/`) | Engrenagem do menu lateral | Hub com cartões por grupo e, em toda rota da área (`SETTINGS_ROUTE_NAMES` e telas de configuração das apps e suas sub-rotas), menu lateral de configuração com "Voltar para a organização", "Visão geral" e os grupos **Você** (Seu vínculo, em `/o/<org>/admin/me/`, com a saída da organização; Suas notificações e Sua conta, páginas pessoais que valem em todas as organizações), **Organização** (Configuração inicial, quando apps efetivas registram passos do assistente; Geral; Domínios próprios, quando habilitado; Página pública; Página inicial; Notificações, com `notifications.manage`; Templates de documento, com `documents.manage`), **Pessoas e acesso** (Pessoas, Grupos, Papéis e permissões, Segurança, Pessoas externas), **Admissão** (Solicitações, Links de ingresso, Admissão, Domínios verificados, Identidade), **Aplicativos e integrações** (Aplicativos, Webhooks, Contas de serviço, Fluxos), **Dados** (Tabelas, Auditoria), **Cobrança** (somente com `SKELETON_BILLING_ENABLED`) e, por último, **Apps**: uma entrada por tela de configuração de organização das apps efetivas cuja porta o ator atravessa (`apps.manage`, ou `capability`/`permission` declarada na tela), com o ícone da app ([telas das apps nas áreas de configuração](application-admin-ui-plan.md#2-grupo-automático-de-configuração)). Cada item aparece apenas para quem passa em sua porta, com `aria-current` na tela atual (numa tela de app ou em suas sub-rotas, só a entrada dela) |
 | Administração da plataforma (`/platform/…`) | Link "Plataforma" no cabeçalho (somente `staff` + `superuser`) | Views próprias em `skeleton/web/platform`, com menu lateral agrupado por assunto (detalhes abaixo); cada link aparece só para o papel autorizado e grupos vazios são ocultados com o título |
 | Minha conta | Menu da conta | Perfil, Email, Senha e Autenticação em dois fatores |
 | Página inicial pública (`/` sem login) | Raiz do host da plataforma | Página em blocos publicada em `/platform/appearance/home/` no layout `pages/public.html` com a marca da instância; sem página publicada, redireciona ao login |
@@ -312,7 +312,7 @@ Telas de conteúdo (listas com tabela, painéis, detalhes, hubs de cartões) nã
 - tira um foco já colocado (pela pessoa ou pelo navegador);
 - move a página: só conta o que aparece na primeira tela, então um formulário no fim de um detalhe não puxa a rolagem;
 - considera formulários em linhas de tabela, campos desabilitados ou somente leitura, painéis recolhidos (`details` fechado, `create-panel`) e abas ocultas;
-- considera regiões marcadas com `data-no-initial-focus`, usadas no conteúdo complementar de uma tela: os painéis de comentários e de anexos do registro e os encaixes do tipo `panel`.
+- considera regiões marcadas com `data-no-initial-focus`, usadas no conteúdo complementar de uma tela: os painéis de comentários, de anexos e de documentos do registro e os encaixes do tipo `panel`.
 
 Para desviar da regra numa tela, marque com `autofocus` o campo ou botão certo, ou com `data-no-initial-focus` a região que não deve receber o foco; nunca chame `focus()` em script próprio ao carregar. O portal de pessoas externas e as páginas de erro autônomas (`error_base.html`) não carregam `site.js`: neles, o `autofocus` é escrito no template quando houver um campo ou ação principal (as páginas de erro já o trazem em "Ir para o início" e, na página expirada, em "Entrar novamente"). Um template nunca tem mais de um `autofocus` (`tests/unit/test_initial_focus.py`).
 
@@ -415,7 +415,7 @@ Os ícones seguem o estilo Heroicons (traço de 24 px, MIT) e são puramente dec
 | `native_clients` | `device-phone` | `api_clients` | `command-line` |
 | `remote_instances` | `server-stack` | `bundles` (pacotes de apps) | `rectangle-stack` |
 | `storage` | `database` | `insights` (indicadores) | `chart-bar` |
-| `nodes` (nós da instância) | `rectangle-group` | | |
+| `nodes` (nós da instância) | `rectangle-group` | `documents` (documentos para impressão) | `printer` |
 
 Todo conceito novo precisa de um ícone exclusivo desenhado em `components/icon.html`; reutilizar um ícone já atribuído a outro conceito reprova no teste.
 
@@ -429,6 +429,12 @@ A página de detalhe exibe uma **linha do tempo** unificada com eventos de audit
 - **Anexos:** respeitam a autorização do registro alvo.
 
 Novas fontes podem ser conectadas via `skeleton.records.timeline.register_timeline_source`, devolvendo apenas dados que o ator já teria permissão para ver isoladamente.
+
+### Documentos do registro
+
+Numa tabela com `DocumentPolicy`, a página de detalhe ganha a seção **Documentos** ([#1188](https://github.com/alaorneto/skeleton/issues/1188)), carregada como região adiada (`{% deferred_region "documents:record-panel" ... %}`) para não pesar no orçamento da página. Ela lista os 10 documentos mais recentes do registro, com o estado e o selo, e mostra "Emitir documento" a quem tem a `issue_action` da política.
+
+"Emitir documento" é uma página própria em dois passos, sem script: primeiro a escolha do template, por cartões que são links (`?template=<código>`; com um template só, o passo é pulado), depois o título, o número e o texto, num `MarkdownTextarea` que já vem com o corpo-padrão do template. O envio grava o documento e leva à página dele, que acompanha a geração com `{% operation_status %}` até o botão "Baixar PDF" ([emissão](documents.md#emissão)).
 
 ### Título e marca no endereço da organização
 

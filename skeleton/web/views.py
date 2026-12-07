@@ -1127,6 +1127,8 @@ def record_detail(request, organization_id, table_key, sysid):
         {
             "attachments": panel_context(spec, item, user=request.user),
             "comments": comments_panel(spec, item, user=request.user),
+            # Printable documents (#1188): only the placeholder; the list arrives in a deferred region.
+            "documents": getattr(spec, "documents", None) is not None,
             # Audit and attachments of the record, each filtered for the reader (#185).
             "timeline": timeline,
             "timeline_people": people_labels((entry.actor_id for entry in timeline), actor=request.user),

@@ -115,6 +115,14 @@ def _doctor_instance_themes(root, manifest, report):
         report("instance_theme_invalid", message, theme=slug, theme_code=code, path=path, line=line)
 
 
+def _doctor_document_templates(root, manifest, report):
+    """Every problem of the document templates the app ships (#1189)."""
+    from .document_templates import document_template_problems
+
+    for slug, code, message, path in document_template_problems(root, manifest):
+        report("document_template_invalid", message, template=slug, template_code=code, path=path)
+
+
 def _doctor_documentation(root, manifest, report):
     documentation = root / manifest["runtime"]["documentation_root"]
     documents = {**required_documents(manifest), SERVICE_API_DOCUMENT: SERVICE_API_HEADINGS}
@@ -214,6 +222,7 @@ def doctor(
         return {"ok": False, "problems": problems}
     _doctor_source(root, manifest, manifest_file, report)
     _doctor_instance_themes(root, manifest, report)
+    _doctor_document_templates(root, manifest, report)
     _doctor_documentation(root, manifest, report)
     _doctor_import_boundary(root, manifest, inventory, report, siblings)
     _doctor_migrations(root, manifest, report)

@@ -1,0 +1,9 @@
+{% load i18n skeleton_format %}{% comment %}The documents of a record (#1188): a deferred region of the record's page.{% endcomment %}{% if can_issue %}<div class="toolbar mb-3"><a class="btn btn-primary btn-sm" href="{% url 'documents:issue' organization_id table_key record.pk %}">{% include "skeleton/web/components/icon.html" with name="plus" %}{% translate "Emitir documento" %}</a></div>{% endif %}
+<div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Documento" %}</th><th scope="col">{% translate "Estado" %}</th><th scope="col">{% translate "Emitido em" %}</th></tr></thead><tbody>
+{% for row in rows %}<tr>
+  <td data-label="{% translate "Documento" %}"><a class="cell-primary" href="{% url 'documents:document' organization_id row.pk %}">{{ row.title }}</a>{% if row.number %}<span class="cell-secondary">{{ row.number }}</span>{% endif %}</td>
+  <td data-label="{% translate "Estado" %}">{{ row.state|status_badge }}{% if row.sealed_at %} {{ "sealed"|marker }}{% endif %}</td>
+  <td data-label="{% translate "Emitido em" %}">{{ row.created_at|moment }}</td>
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhum documento emitido.") icon="documents"|concept_icon %}{% endfor %}
+</tbody></table></div>
+{% if more %}<p class="help mt-2">{% blocktranslate count rows=rows|length %}Mostrando o documento mais recente.{% plural %}Mostrando os {{ rows }} documentos mais recentes.{% endblocktranslate %}</p>{% endif %}

@@ -137,11 +137,33 @@ def _mark_example_app_tests(items):
             item.add_marker(skip_notes)
 
 
+def _mark_pdf_engine_tests(items):
+    """Tests marked needs_pdf_engine skip without WeasyPrint and Pango, or fail when required (#1183)."""
+    marked = [item for item in items if item.get_closest_marker("needs_pdf_engine")]
+    if not marked:
+        return
+    from skeleton.documents.engine import available
+
+    action = example_app_action(
+        installed=available(), required=os.environ.get("SKELETON_TEST_REQUIRE_PDF_ENGINE") == "1"
+    )
+    if action == "error":
+        raise pytest.UsageError(
+            f"{len(marked)} tests need the PDF engine: install django-skeleton[pdf] with Pango and "
+            "HarfBuzz (SKELETON_TEST_REQUIRE_PDF_ENGINE=1 forbids skipping them)."
+        )
+    if action == "skip":
+        skip_engine = pytest.mark.skip(reason="The PDF engine (WeasyPrint with Pango) is not installed")
+        for item in marked:
+            item.add_marker(skip_engine)
+
+
 def pytest_collection_modifyitems(config, items):
     """Production artifact handling is POSIX-only; report it as a skip, never as an error."""
     if config.getoption("shard"):
         _keep_shard(config, items)
     _mark_example_app_tests(items)
+    _mark_pdf_engine_tests(items)
     if POSIX_FILESYSTEM:
         return
     skip = pytest.mark.skip(reason="Requer os.O_NOFOLLOW/fcntl; execute em Linux ou macOS.")

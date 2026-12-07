@@ -213,7 +213,7 @@ Uma app só pode importar do núcleo os nomes listados abaixo. A coluna "Uso" re
 | `skeleton.records.sealing` | `seal_record`, `seal_payload` e `verify_seal`: selar e verificar os modelos da própria app em processo ([modelo de dados](data-model.md#registros-selados-526)) |
 | `skeleton.common.migration_operations` | `InstallRecordInfrastructure`, `InstallSearchIndex` e `UpgradeRecordGuards`, só em migrations |
 | `skeleton.system.app_registry` | `AppManifest`, `register_app` em `ready()` |
-| `skeleton.system.registry` | `TableSpec`, `register` em `ready()`, e as políticas `AttachmentPolicy`, `CommentPolicy`, `GlobalSearchPolicy` e `SealPolicy` |
+| `skeleton.system.registry` | `TableSpec`, `register` em `ready()`, e as políticas `AttachmentPolicy`, `CommentPolicy`, `DocumentPolicy`, `GlobalSearchPolicy` e `SealPolicy` |
 | `skeleton.system.record_operations` | `RecordOperations`, `register_record_operations` |
 | `skeleton.system.administration` | `register_admin_requirement` em `ready()`: a condição que uma tela `custom` de organização exige em `require`; com motivo, a tela abre só para leitura e recusa gravações ([telas de configuração](application-admin-ui-plan.md#condição-da-tela-require)) |
 | `skeleton.system.dashboard_widgets` | `DashboardWidget`, `register_dashboard_widget` ([quadros do painel da organização](extending.md#quadros-do-painel-da-organização)) |
@@ -281,6 +281,7 @@ O núcleo expõe sua própria API de serviços em submódulos de `skeleton.servi
 | `NotificationService` | `skeleton.service_api.notifications` | `notify`, `settings`, `unread_count`, `inbox`, `mark_read`, `archive` | [#107](https://github.com/alaorneto/skeleton/issues/107) |
 | `JobService`, `EventService` | `skeleton.service_api.jobs`, `skeleton.service_api.events` | `enqueue`, `publish` | [#108](https://github.com/alaorneto/skeleton/issues/108) |
 | `FileService` | `skeleton.service_api.files` | `attach`, `list`, `download_url`, `external_download_url`, `remove` | [#109](https://github.com/alaorneto/skeleton/issues/109) |
+| `DocumentService` | `skeleton.service_api.documents` | `list_templates`, `issue`, `get`, `list_for_record`, `download_url` | [#1187](https://github.com/alaorneto/skeleton/issues/1187) |
 | `CommentService` | `skeleton.service_api.comments` | `comments`, `add_comment`, `edit_comment`, `delete_comment`, `restore_comment` | [#187](https://github.com/alaorneto/skeleton/issues/187) |
 | `SearchService` | `skeleton.service_api.search` | `search` | [#583](https://github.com/alaorneto/skeleton/issues/583) |
 | `SequenceService` | `skeleton.service_api.sequences` | `next_number` | [#155](https://github.com/alaorneto/skeleton/issues/155) |
@@ -472,6 +473,38 @@ Tokens emitidos por `issue_for_record` abrem exclusivamente o feed daquele regis
 | `remove(*, actor, attachment_id, expected_revision) -> None` | `update` no alvo | `NotFound`, `Forbidden`, `Conflict("stale_revision")` |
 
 Apps nunca acessam o storage diretamente. O alvo pode ser uma tabela exposta ou [derivada](access-control.md#tabelas-derivadas): em filhos, listar e baixar exigem leitura na âncora, enquanto anexar e remover exigem `update` na âncora. A URL gerada por `download_url` também funciona para filhos (reautorizando a cada pedido), mas a tela genérica de registro e as rotas genéricas de upload continuam restritas a tabelas expostas.
+
+### DocumentService
+
+Emite [documentos para impressão](documents.md#emissão) em PDF a partir de registros de tabelas que declaram `DocumentPolicy`, autorizados pelo registro alvo como no `FileService`. A renderização roda sempre no job `documents.render`: `issue` só valida e enfileira, e o documento volta `pending`. Todos os métodos têm `since="0.22.0"`.
+
+```python
+from skeleton.service_api.documents import DocumentService
+
+documents = DocumentService()
+templates = documents.list_templates(actor=request.user, table_key="acme_contracts.contract")
+info = documents.issue(
+    actor=request.user,
+    table_key="acme_contracts.contract",
+    record_id=contract.sysid,
+    template="contrato",  # ou "<app_id>.<slug>", um modelo trazido por uma app
+    title="Contrato de prestação de serviços",
+    number=numero.formatted,  # por exemplo, do SequenceService
+    values={"valor": "R$ 1.200,00"},  # só campos declarados em DocumentPolicy.fields
+    idempotency_key=f"contrato:{contract.sysid}",
+)
+# info.state == "pending"; download_url só responde quando o documento está "available".
+```
+
+| Método | Autorização | Erros |
+|---|---|---|
+| `list_templates(*, actor, table_key) -> tuple[DocumentTemplateInfo, ...]` | membro da organização; a tabela precisa ter política | `NotFound` (tabela sem política) |
+| `issue(*, actor, table_key, record_id, template, title, body_markdown=None, values=None, number="", idempotency_key=None) -> DocumentInfo` | leitura e a `issue_action` da política no alvo | `NotFound` (tabela sem política, alvo inexistente, de outra organização, excluído ou ilegível); `Forbidden` (sem a `issue_action`); `InvalidInput` (template, título, número, corpo, marcador ou valor); `Conflict("idempotency_conflict")` (chave usada em outro registro) |
+| `get(*, actor, document_id) -> DocumentInfo` | leitura do alvo, conferida a cada chamada | `NotFound` |
+| `list_for_record(*, actor, table_key, record_id, cursor=None, page_size=25) -> Page[DocumentInfo]` | leitura do alvo; mais novos primeiro | `NotFound`, `InvalidInput` |
+| `download_url(*, actor, document_id) -> str` | leitura do alvo e documento `available`; a view reautoriza a cada pedido | `NotFound` (inclusive pendente, em geração ou com falha) |
+
+`DocumentTemplateInfo` traz `code`, `name`, `source` (`organization` ou `app`) e `is_default`. `DocumentInfo` traz `sysid`, `table_key`, `record_id`, `template_code`, `title`, `number`, `state`, `error_code`, `page_count`, `size`, `sha256`, `sealed`, `revision`, `created_at` e `rendered_at`; o corpo, os valores e a chave do armazenamento nunca saem do núcleo. Quem emitiu recebe a notificação `documents.ready` quando a geração termina.
 
 ### CommentService
 

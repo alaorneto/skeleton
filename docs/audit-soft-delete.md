@@ -83,6 +83,7 @@ Todo apagamento físico é executado por um job declarado em código — por org
 | Entregas de webhook | `webhooks.retention` | `SKELETON_WEBHOOK_RETENTION_DAYS` (30) |
 | Notificações lidas, não lidas e entregas | `notifications.retention` | `SKELETON_NOTIFICATION_*_RETENTION_DAYS` |
 | Arquivos de exportação e importação CSV | `transfer.retention` | `SKELETON_TRANSFER_RETENTION_DAYS` (7) |
+| Prévias de template de documento | `documents.preview_retention` | Fixo: um dia |
 | Objetos sem linha, deixados por rollback | `files.orphans` | `SKELETON_FILES_ORPHAN_GRACE_SECONDS` (1 hora) |
 | Imagens da marca da instância sem referência | `appearance.orphans` | `SKELETON_FILES_ORPHAN_GRACE_SECONDS` (1 hora) |
 | Bytes de anexos excluídos | `files.purge` | `SKELETON_FILES_DELETED_RETENTION_DAYS` (90) |

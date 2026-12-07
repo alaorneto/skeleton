@@ -10,6 +10,8 @@ pytest-cov
 pytest-xdist
 # Validates API responses against the OpenAPI schema in the contract tests (#179).
 jsonschema>=4.23,<5
+# Reads the text, pages and page size of generated PDFs in the documents tests (#1184).
+pypdf>=5,<7
 mypy==2.4.1
 django-stubs[compatible-mypy]==6.1.2
 djangorestframework-stubs==3.18.2

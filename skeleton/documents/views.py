@@ -1,0 +1,788 @@
+"""Pages of document templates in the organization's settings area (#1185).
+
+``documents.manage`` opens them (``tenant_page`` refuses without it); every write goes through
+``skeleton.documents.templates``, which checks the capability again, the platform's lock and the
+revision (CAS). Every POST needs CSRF. A template of another organization, or one that does not
+exist, is the same 404. The sample PDF is rendered only by the job ``documents.preview``: the page
+follows it with ``{% operation_status %}`` and the download leaves as an attachment.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from django import forms
+from django.contrib import messages
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import transaction
+from django.http import Http404
+from django.shortcuts import redirect, render
+from django.urls import reverse
+from django.utils.translation import gettext, gettext_lazy
+from django.views.decorators.http import require_http_methods, require_POST, require_safe
+
+from skeleton.access.capabilities import DOCUMENTS_MANAGE
+from skeleton.common.exceptions import ConcurrentUpdate
+from skeleton.web.confirm import Confirmation, confirmation_step
+from skeleton.web.views import tenant_page
+
+from . import templates as service
+from .models import DocumentPreview, DocumentTemplate
+from .rendering import FONT_SIZE_RANGE, LINE_HEIGHT_RANGE, LOGO_HEIGHT_RANGE, MARGIN_RANGE
+
+TEMPLATES = "skeleton/documents/templates/"
+CHANGED = gettext_lazy("O template mudou. Atualize a página antes de tentar novamente.")
+
+
+def _range(bounds: tuple[int, int]) -> dict[str, Any]:
+    return {"min_value": bounds[0], "max_value": bounds[1]}
+
+
+def _line_heights() -> list[tuple[int, str]]:
+    low, high = LINE_HEIGHT_RANGE
+    return [(value, f"{value / 10:.1f}".replace(".", ",")) for value in range(low, high + 1)]
+
+
+class TemplateForm(forms.Form):
+    """The writable fields of a template, grouped as the page shows them."""
+
+    code = forms.SlugField(
+        label=gettext_lazy("Código"),
+        max_length=60,
+        help_text=gettext_lazy("Minúsculas, números, - e _."),
+    )
+    name = forms.CharField(label=gettext_lazy("Nome"), max_length=service.NAME_MAX)
+    description = forms.CharField(label=gettext_lazy("Descrição"), max_length=service.DESCRIPTION_MAX, required=False)
+    page_size = forms.ChoiceField(label=gettext_lazy("Papel"), choices=DocumentTemplate.PageSize.choices)
+    orientation = forms.ChoiceField(label=gettext_lazy("Orientação"), choices=DocumentTemplate.Orientation.choices)
+    margin_top_mm = forms.IntegerField(label=gettext_lazy("Margem superior (mm)"), **_range(MARGIN_RANGE))
+    margin_right_mm = forms.IntegerField(label=gettext_lazy("Margem direita (mm)"), **_range(MARGIN_RANGE))
+    margin_bottom_mm = forms.IntegerField(label=gettext_lazy("Margem inferior (mm)"), **_range(MARGIN_RANGE))
+    margin_left_mm = forms.IntegerField(label=gettext_lazy("Margem esquerda (mm)"), **_range(MARGIN_RANGE))
+    font_family = forms.ChoiceField(label=gettext_lazy("Fonte"), choices=DocumentTemplate.FontFamily.choices)
+    font_size_pt = forms.IntegerField(label=gettext_lazy("Tamanho da fonte (pt)"), **_range(FONT_SIZE_RANGE))
+    line_height = forms.TypedChoiceField(label=gettext_lazy("Entrelinha"), coerce=int, choices=_line_heights)
+    page_numbers = forms.ChoiceField(
+        label=gettext_lazy("Numeração das páginas"), choices=DocumentTemplate.PageNumbers.choices
+    )
+    page_number_format = forms.CharField(
+        label=gettext_lazy("Texto da numeração"),
+        max_length=60,
+        help_text=gettext_lazy("Use {pagina} e {paginas}, por exemplo: Página {pagina} de {paginas}."),
+    )
+    logo_position = forms.ChoiceField(
+        label=gettext_lazy("Posição do logo"), choices=DocumentTemplate.LogoPosition.choices
+    )
+    logo_height_mm = forms.IntegerField(label=gettext_lazy("Altura do logo (mm)"), **_range(LOGO_HEIGHT_RANGE))
+    letterhead_pages = forms.ChoiceField(
+        label=gettext_lazy("Papel timbrado"), choices=DocumentTemplate.LetterheadPages.choices
+    )
+    header_markdown = forms.CharField(
+        label=gettext_lazy("Cabeçalho"),
+        required=False,
+        max_length=service.MARGIN_TEXT_MAX,
+        help_text=gettext_lazy(
+            "Repetido em todas as páginas. Marcadores: {organizacao}, {titulo}, {numero}, {data}, {pagina} e {paginas}."
+        ),
+    )
+    footer_markdown = forms.CharField(
+        label=gettext_lazy("Rodapé"),
+        required=False,
+        max_length=service.MARGIN_TEXT_MAX,
+        help_text=gettext_lazy("Repetido em todas as páginas, com os mesmos marcadores do cabeçalho."),
+    )
+    body_markdown = forms.CharField(
+        label=gettext_lazy("Corpo-padrão"),
+        required=False,
+        help_text=gettext_lazy(
+            "O texto que já vem preenchido ao emitir um documento. Marcadores entre chaves, como {titulo}."
+        ),
+    )
+    revision = forms.IntegerField(widget=forms.HiddenInput, required=False)
+    sections = (
+        (gettext_lazy("Identificação"), (("code", 4), ("name", 8), "description")),
+        (
+            gettext_lazy("Página"),
+            (
+                ("page_size", 4),
+                ("orientation", 4),
+                ("font_family", 4),
+                ("margin_top_mm", 3),
+                ("margin_right_mm", 3),
+                ("margin_bottom_mm", 3),
+                ("margin_left_mm", 3),
+                ("font_size_pt", 4),
+                ("line_height", 4),
+            ),
+        ),
+        (gettext_lazy("Numeração"), (("page_numbers", 4), ("page_number_format", 8))),
+        (gettext_lazy("Timbre"), (("logo_position", 4), ("logo_height_mm", 4), ("letterhead_pages", 4))),
+        (gettext_lazy("Cabeçalho e rodapé"), ("header_markdown", "footer_markdown")),
+        (gettext_lazy("Corpo-padrão"), ("body_markdown",)),
+    )
+
+    def __init__(self, *args: Any, disabled: bool = False, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        from skeleton.web.markdown_widget import MarkdownTextarea
+
+        for name in service.TEXT_FIELDS:
+            self.fields[name].widget = MarkdownTextarea()
+        if disabled:
+            for field in self.fields.values():
+                field.disabled = True
+
+    def service_data(self) -> dict[str, Any]:
+        data = dict(self.cleaned_data)
+        data.pop("revision", None)
+        return data
+
+
+def _initial(template: DocumentTemplate | None) -> dict[str, Any]:
+    source = template if template is not None else DocumentTemplate()
+    initial = {name: getattr(source, name) for name in service.WRITE_FIELDS}
+    initial["revision"] = source.revision if template is not None else None
+    return initial
+
+
+def _template(template_id: Any) -> DocumentTemplate:
+    template = DocumentTemplate.objects.filter(pk=template_id).first()
+    if template is None:
+        raise Http404
+    return template
+
+
+def _apply_error(form: forms.Form, error: Exception) -> int:
+    if isinstance(error, ConcurrentUpdate):
+        form.add_error(None, str(CHANGED))
+        return 409
+    from skeleton.web.forms import form_error
+
+    form_error(form, error)
+    return 400
+
+
+def _crumbs(organization_id: Any, *extra: dict[str, str]) -> list[dict[str, str]]:
+    return [
+        {
+            "label": gettext("Configuração"),
+            "url": reverse("web:organization-admin", kwargs={"organization_id": organization_id}),
+        },
+        {
+            "label": gettext("Templates de documento"),
+            "url": reverse("documents:templates", kwargs={"organization_id": organization_id}) if extra else "",
+        },
+        *extra,
+    ]
+
+
+@tenant_page(capability=DOCUMENTS_MANAGE)
+@require_safe
+def template_list(request, organization_id):
+    from .app_templates import available_app_templates
+
+    try:
+        rows = service.manageable_templates(actor=request.user)
+    except PermissionDenied:
+        raise Http404 from None
+    rows = list(rows)
+    copies = {row.based_on: row for row in rows if row.based_on}
+    return render(
+        request,
+        TEMPLATES + "list.html",
+        {
+            "organization_id": organization_id,
+            "rows": rows,
+            # Models shipped by the effective apps (#1189), with the organization's copy when there is one.
+            "models": [{"model": model, "copy": copies.get(model.id)} for model in available_app_templates()],
+            "locked": service.locked(),
+            "breadcrumbs": _crumbs(organization_id),
+        },
+    )
+
+
+@tenant_page(capability=DOCUMENTS_MANAGE)
+@require_POST
+@transaction.atomic
+def app_template_copy(request, organization_id, model_id):
+    """Usar como base (#1189): a template of the organization from a model of an app."""
+    try:
+        with transaction.atomic():
+            template = service.copy_app_template(actor=request.user, model_id=model_id)
+    except DocumentTemplate.DoesNotExist:
+        raise Http404 from None
+    except ValidationError as error:
+        messages.error(request, " ".join(error.messages))
+        return redirect("documents:templates", organization_id=organization_id)
+    messages.success(request, gettext("Template criado a partir do modelo. Revise antes de usar."))
+    return redirect("documents:template", organization_id=organization_id, template_id=template.pk)
+
+
+IMAGES = {
+    "logo": (
+        gettext_lazy("Logo"),
+        gettext_lazy("Aparece no cabeçalho de cada página, na posição e altura escolhidas."),
+    ),
+    "letterhead": (
+        gettext_lazy("Papel timbrado"),
+        gettext_lazy("Uma imagem do tamanho da página, impressa atrás do texto."),
+    ),
+}
+
+
+def _image(template: DocumentTemplate, name: str) -> dict[str, Any]:
+    from .storage import IMAGE_FIELDS
+
+    title, help_text = IMAGES[name]
+    return {
+        "name": name,
+        "title": title,
+        "help": help_text,
+        "present": bool(getattr(template, IMAGE_FIELDS[name][0])),
+    }
+
+
+def _images(template: DocumentTemplate) -> list[dict[str, Any]]:
+    return [_image(template, name) for name in IMAGES]
+
+
+def _form_page(request, organization_id, form, template, status=200):
+    label = template.name if template is not None else gettext("Novo template")
+    return render(
+        request,
+        TEMPLATES + "form.html",
+        {
+            "organization_id": organization_id,
+            "form": form,
+            "template": template,
+            "locked": service.locked(),
+            "images": _images(template) if template is not None else (),
+            "previews": (
+                DocumentPreview.objects.filter(template=template, requester=request.user).order_by("-created_at")[:3]
+                if template is not None
+                else ()
+            ),
+            "breadcrumbs": _crumbs(organization_id, {"label": label, "url": ""}),
+        },
+        status=status,
+    )
+
+
+@tenant_page(capability=DOCUMENTS_MANAGE)
+@require_http_methods(["GET", "POST"])
+@transaction.atomic
+def template_create(request, organization_id):
+    locked = service.locked()
+    form = TemplateForm(request.POST or None, initial=_initial(None), disabled=locked)
+    status = 200
+    if request.method == "POST":
+        if form.is_valid():
+            try:
+                with transaction.atomic():
+                    template = service.create_template(actor=request.user, data=form.service_data())
+            except (ValidationError, ConcurrentUpdate) as error:
+                status = _apply_error(form, error)
+            else:
+                messages.success(request, gettext("Template criado."))
+                return redirect("documents:template", organization_id=organization_id, template_id=template.pk)
+        else:
+            status = 400
+    return _form_page(request, organization_id, form, None, status)
+
+
+@tenant_page(capability=DOCUMENTS_MANAGE)
+@require_http_methods(["GET", "POST"])
+@transaction.atomic
+def template_detail(request, organization_id, template_id):
+    template = _template(template_id)
+    form = TemplateForm(request.POST or None, initial=_initial(template), disabled=service.locked())
+    status = 200
+    if request.method == "POST":
+        if form.is_valid():
+            try:
+                with transaction.atomic():
+                    service.update_template(
+                        actor=request.user,
+                        template_id=template.pk,
+                        data=form.service_data(),
+                        expected_revision=form.cleaned_data["revision"]
+                        if form.cleaned_data["revision"] is not None
+                        else -1,
+                    )
+            except DocumentTemplate.DoesNotExist:
+                raise Http404 from None
+            except (ValidationError, ConcurrentUpdate) as error:
+                status = _apply_error(form, error)
+            else:
+                messages.success(request, gettext("Template salvo."))
+                return redirect("documents:template", organization_id=organization_id, template_id=template.pk)
+        else:
+            status = 400
+    return _form_page(request, organization_id, form, template, status)
+
+
+class DuplicateForm(forms.Form):
+    code = forms.SlugField(label=gettext_lazy("Código da cópia"), max_length=60)
+    name = forms.CharField(label=gettext_lazy("Nome da cópia"), max_length=service.NAME_MAX)
+    sections = ((None, (("code", 4), ("name", 8))),)
+
+
+@tenant_page(capability=DOCUMENTS_MANAGE)
+@require_http_methods(["GET", "POST"])
+@transaction.atomic
+def template_duplicate(request, organization_id, template_id):
+    template = _template(template_id)
+    initial = {"code": f"{template.code}-copia"[:60], "name": gettext("%(name)s (cópia)") % {"name": template.name}}
+    form = DuplicateForm(request.POST or None, initial=initial)
+    status = 200
+    if request.method == "POST":
+        if form.is_valid():
+            try:
+                with transaction.atomic():
+                    copy = service.duplicate_template(
+                        actor=request.user,
+                        template_id=template.pk,
+                        code=form.cleaned_data["code"],
+                        name=form.cleaned_data["name"],
+                    )
+            except (ValidationError, ConcurrentUpdate) as error:
+                status = _apply_error(form, error)
+            else:
+                messages.success(request, gettext("Cópia criada."))
+                return redirect("documents:template", organization_id=organization_id, template_id=copy.pk)
+        else:
+            status = 400
+    return render(
+        request,
+        TEMPLATES + "duplicate.html",
+        {
+            "organization_id": organization_id,
+            "form": form,
+            "template": template,
+            "breadcrumbs": _crumbs(
+                organization_id,
+                {
+                    "label": template.name,
+                    "url": reverse(
+                        "documents:template", kwargs={"organization_id": organization_id, "template_id": template.pk}
+                    ),
+                },
+                {"label": gettext("Duplicar"), "url": ""},
+            ),
+        },
+        status=status,
+    )
+
+
+def _revision(request) -> int:
+    try:
+        return int(request.POST.get("revision", ""))
+    except ValueError:
+        return -1
+
+
+ACTIONS = ("activate", "deactivate", "default", "delete")
+
+
+def _describe_action(request, organization_id, template_id, action):
+    if action != "delete":
+        return None
+    template = _template(template_id)
+    return Confirmation(
+        subject=template.name,
+        title=gettext("Excluir template"),
+        message=gettext("O template deixa de aparecer para emitir documentos. Os documentos já emitidos não mudam."),
+        submit_label=gettext("Excluir template"),
+        cancel_url=reverse(
+            "documents:template", kwargs={"organization_id": organization_id, "template_id": template.pk}
+        ),
+        hidden={"revision": template.revision},
+        context={"organization_id": organization_id},
+    )
+
+
+@tenant_page(capability=DOCUMENTS_MANAGE)
+@confirmation_step(_describe_action)
+@require_POST
+@transaction.atomic
+def template_action(request, organization_id, template_id, action):
+    if action not in ACTIONS:
+        raise Http404
+    template = _template(template_id)
+    revision = _revision(request)
+    done = {
+        "activate": gettext("Template ativado."),
+        "deactivate": gettext("Template desativado."),
+        "default": gettext("Template definido como padrão."),
+        "delete": gettext("Template excluído."),
+    }[action]
+    try:
+        with transaction.atomic():
+            if action in ("activate", "deactivate"):
+                service.set_active(
+                    actor=request.user, template_id=template.pk, active=action == "activate", expected_revision=revision
+                )
+            elif action == "default":
+                service.set_default(actor=request.user, template_id=template.pk, expected_revision=revision)
+            else:
+                service.delete_template(actor=request.user, template_id=template.pk, expected_revision=revision)
+    except DocumentTemplate.DoesNotExist:
+        raise Http404 from None
+    except ConcurrentUpdate:
+        messages.error(request, str(CHANGED))
+    except ValidationError as error:
+        messages.error(request, " ".join(error.messages))
+    else:
+        messages.success(request, done)
+        if action == "delete":
+            return redirect("documents:templates", organization_id=organization_id)
+    return redirect("documents:template", organization_id=organization_id, template_id=template.pk)
+
+
+@tenant_page(capability=DOCUMENTS_MANAGE)
+@require_http_methods(["GET", "POST"])
+@transaction.atomic
+def template_image(request, organization_id, template_id, image):
+    """The page of the logo or the letterhead: send one (multipart ``file``) or remove it (``remove``)."""
+    if image not in IMAGES:
+        raise Http404
+    template = _template(template_id)
+    error = ""
+    status = 200
+    if request.method == "POST":
+        revision = _revision(request)
+        try:
+            with transaction.atomic():
+                if "remove" in request.POST:
+                    service.remove_image(
+                        actor=request.user, template_id=template.pk, image=image, expected_revision=revision
+                    )
+                    done = gettext("Imagem removida.")
+                else:
+                    upload = request.FILES.get("file")
+                    if upload is None:
+                        raise ValidationError({image: gettext("Escolha uma imagem.")})
+                    service.replace_image(
+                        actor=request.user,
+                        template_id=template.pk,
+                        image=image,
+                        upload=upload,
+                        expected_revision=revision,
+                    )
+                    done = gettext("Imagem enviada.")
+        except ConcurrentUpdate:
+            error, status = str(CHANGED), 409
+        except ValidationError as exc:
+            error, status = " ".join(exc.messages), 400
+        else:
+            messages.success(request, done)
+            return redirect("documents:template", organization_id=organization_id, template_id=template.pk)
+    detail = reverse("documents:template", kwargs={"organization_id": organization_id, "template_id": template.pk})
+    current = _image(template, image)
+    return render(
+        request,
+        TEMPLATES + "image.html",
+        {
+            "organization_id": organization_id,
+            "template": template,
+            "image": current,
+            "error": error,
+            "breadcrumbs": _crumbs(
+                organization_id, {"label": template.name, "url": detail}, {"label": str(current["title"]), "url": ""}
+            ),
+        },
+        status=status,
+    )
+
+
+@tenant_page(capability=DOCUMENTS_MANAGE)
+@require_POST
+@transaction.atomic
+def template_preview(request, organization_id, template_id):
+    from .jobs import request_preview
+
+    template = _template(template_id)
+    try:
+        preview = request_preview(actor=request.user, template_id=template.pk)
+    except DocumentTemplate.DoesNotExist:
+        raise Http404 from None
+    return redirect("documents:preview", organization_id=organization_id, preview_id=preview.pk)
+
+
+def _preview(request, preview_id) -> DocumentPreview:
+    preview = DocumentPreview.objects.select_related("template").filter(pk=preview_id, requester=request.user).first()
+    if preview is None:
+        raise Http404
+    return preview
+
+
+FAILURES = {
+    "renderer_unavailable": gettext_lazy("O gerador de PDF não está instalado neste servidor."),
+    "too_many_pages": gettext_lazy("O documento passou do limite de páginas."),
+    "too_large": gettext_lazy("O PDF passou do tamanho máximo."),
+    "forbidden": gettext_lazy("Você não pode mais ver este template."),
+}
+
+
+def failure_message(code: str) -> str:
+    return str(FAILURES.get(code) or gettext("Não foi possível gerar o PDF (%(code)s).") % {"code": code})
+
+
+@tenant_page(capability=DOCUMENTS_MANAGE)
+@require_safe
+def preview_page(request, organization_id, preview_id):
+    preview = _preview(request, preview_id)
+    return render(
+        request,
+        TEMPLATES + "preview.html",
+        {
+            "organization_id": organization_id,
+            "preview": preview,
+            "failure": failure_message(preview.error_code) if preview.state == preview.State.FAILED else "",
+            "breadcrumbs": _crumbs(
+                organization_id,
+                {
+                    "label": preview.template.name,
+                    "url": reverse(
+                        "documents:template",
+                        kwargs={"organization_id": organization_id, "template_id": preview.template_id},
+                    ),
+                },
+                {"label": gettext("Prévia"), "url": ""},
+            ),
+        },
+    )
+
+
+@tenant_page(capability=DOCUMENTS_MANAGE)
+@require_safe
+def preview_status(request, organization_id, preview_id):
+    from skeleton.web.fragments import operation_status_response
+
+    preview = _preview(request, preview_id)
+    page = reverse("documents:preview", kwargs={"organization_id": organization_id, "preview_id": preview.pk})
+    if preview.state == preview.State.AVAILABLE:
+        return operation_status_response("done", gettext("Prévia pronta."), page)
+    if preview.state == preview.State.FAILED:
+        return operation_status_response("failed", failure_message(preview.error_code), page)
+    return operation_status_response("pending", gettext("Gerando a prévia…"))
+
+
+@tenant_page(capability=DOCUMENTS_MANAGE)
+@require_safe
+def preview_download(request, organization_id, preview_id):
+    from skeleton.files.responses import DetachedFileResponse
+
+    preview = _preview(request, preview_id)
+    if preview.state != preview.State.AVAILABLE or not preview.file_key:
+        raise Http404
+    return DetachedFileResponse(
+        storage_key=preview.file_key, filename=f"previa-{preview.template.code}.pdf", content_type="application/pdf"
+    )
+
+
+# Issued documents (#1186): authorization derives from the target on every request.
+
+DOCUMENT_FAILURES = {
+    **FAILURES,
+    "forbidden": gettext_lazy("Você não tem mais acesso ao registro deste documento."),
+    "quota_exceeded": gettext_lazy("O espaço de armazenamento da organização acabou."),
+    "storage": gettext_lazy("Não foi possível guardar o PDF."),
+    "internal": gettext_lazy("Ocorreu um erro ao gerar o PDF."),
+}
+
+
+def document_failure(code: str) -> str:
+    return str(DOCUMENT_FAILURES.get(code) or gettext("Não foi possível gerar o PDF (%(code)s).") % {"code": code})
+
+
+def _document(request, document_id):
+    from .services import readable_document
+
+    return readable_document(document_id, user=request.user)
+
+
+@tenant_page()
+@require_safe
+def document_page(request, organization_id, document_id):
+    from .services import document_spec, readable_target
+
+    document = _document(request, document_id)
+    spec = document_spec(document.target_table.model_label)
+    if spec.access_parent is None:
+        # An exposed table: the way back is the record's page.
+        record = readable_target(spec, document.target_sysid, user=request.user)
+        breadcrumbs = _record_crumbs(organization_id, spec, record, document.title)
+    else:
+        # A derived table has no page of the core: the app shows its rows.
+        breadcrumbs = [{"label": gettext("Documentos"), "url": ""}, {"label": document.title, "url": ""}]
+    return render(
+        request,
+        "skeleton/documents/document.html",
+        {
+            "organization_id": organization_id,
+            "document": document,
+            "failure": document_failure(document.error_code) if document.state == document.State.FAILED else "",
+            "breadcrumbs": breadcrumbs,
+        },
+    )
+
+
+@tenant_page()
+@require_safe
+def document_status(request, organization_id, document_id):
+    from skeleton.web.fragments import operation_status_response
+
+    document = _document(request, document_id)
+    page = reverse("documents:document", kwargs={"organization_id": organization_id, "document_id": document.pk})
+    if document.state == document.State.AVAILABLE:
+        return operation_status_response("done", gettext("Documento pronto."), page)
+    if document.state == document.State.FAILED:
+        return operation_status_response("failed", document_failure(document.error_code), page)
+    if document.state == document.State.RENDERING:
+        return operation_status_response("running", gettext("Gerando o PDF…"))
+    return operation_status_response("pending", gettext("Na fila para gerar o PDF…"))
+
+
+@tenant_page()
+@require_safe
+def document_download(request, organization_id, document_id):
+    from skeleton.files.responses import DetachedFileResponse
+
+    from .services import download_filename
+
+    document = _document(request, document_id)
+    if document.state != document.State.AVAILABLE or not document.storage_key:
+        raise Http404
+    return DetachedFileResponse(
+        storage_key=document.storage_key, filename=download_filename(document), content_type="application/pdf"
+    )
+
+
+# Documents of a record (#1188): the panel of the record's page and the page to issue one.
+PANEL_ROWS = 10
+
+
+def _record_url(organization_id: Any, spec: Any, record: Any) -> str:
+    return reverse(
+        "web:record",
+        kwargs={"organization_id": organization_id, "table_key": spec.model._meta.label_lower, "sysid": record.pk},
+    )
+
+
+def _record_crumbs(organization_id: Any, spec: Any, record: Any, label: str) -> list[dict[str, str]]:
+    from skeleton.web.presentation import safe_record_label
+    from skeleton.web.views import record_breadcrumbs
+
+    return [
+        *record_breadcrumbs(spec, organization_id),
+        {"label": safe_record_label(record, spec), "url": _record_url(organization_id, spec, record)},
+        {"label": label, "url": ""},
+    ]
+
+
+@tenant_page()
+@require_safe
+def record_panel(request, organization_id, table_key, sysid):
+    """The record's documents, for the deferred region of its page (#1188)."""
+    from skeleton.web.fragments import render_fragment
+
+    from .services import can_issue, document_spec, documents_for, readable_target
+
+    spec = document_spec(table_key)
+    record = readable_target(spec, sysid, user=request.user)
+    rows = list(documents_for(spec, record.pk, user=request.user)[: PANEL_ROWS + 1])
+    return render_fragment(
+        request,
+        "skeleton/documents/panel.html",
+        {
+            "organization_id": organization_id,
+            "table_key": spec.model._meta.label_lower,
+            "record": record,
+            "rows": rows[:PANEL_ROWS],
+            "more": len(rows) > PANEL_ROWS,
+            "can_issue": can_issue(spec, record, user=request.user),
+        },
+        title=gettext("Documentos"),
+        back_url=_record_url(organization_id, spec, record),
+    )
+
+
+class IssueForm(forms.Form):
+    """What a person types to issue a document; the template comes from the choice before."""
+
+    title = forms.CharField(label=gettext_lazy("Título"), max_length=200)
+    number = forms.CharField(
+        label=gettext_lazy("Número"),
+        max_length=60,
+        required=False,
+        help_text=gettext_lazy("Sai no lugar de {numero}."),
+    )
+    body_markdown = forms.CharField(
+        label=gettext_lazy("Texto"),
+        help_text=gettext_lazy("Formate com a barra do editor. Marcadores entre chaves, como {titulo}."),
+    )
+    template = forms.CharField(widget=forms.HiddenInput, max_length=120)
+    sections = ((None, (("title", 8), ("number", 4), "body_markdown")),)
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        from skeleton.web.markdown_widget import MarkdownTextarea
+
+        self.fields["body_markdown"].widget = MarkdownTextarea()
+
+
+@tenant_page()
+@require_http_methods(["GET", "POST"])
+@transaction.atomic
+def issue_page(request, organization_id, table_key, sysid):
+    """Choose a template, then write the title and the text; the POST queues the PDF (#1188).
+
+    The template is chosen first, by links (``?template=``), because the text starts as its body.
+    """
+    from .services import document_spec, issuable_target, issue, offered_templates
+
+    spec = document_spec(table_key)
+    record = issuable_target(spec, sysid, user=request.user)
+    offered = offered_templates(spec)
+    code = request.POST.get("template") if request.method == "POST" else request.GET.get("template")
+    if code is None and len(offered) == 1:
+        code = offered[0].code
+    chosen = next((item for item in offered if item.code == code), None)
+    context = {
+        "organization_id": organization_id,
+        "table_key": spec.model._meta.label_lower,
+        "record": record,
+        "offered": offered,
+        "chosen": chosen,
+        "record_url": _record_url(organization_id, spec, record),
+        "breadcrumbs": _record_crumbs(organization_id, spec, record, gettext("Emitir documento")),
+    }
+    if chosen is None:
+        return render(request, "skeleton/documents/issue.html", context, status=400 if code else 200)
+    form = IssueForm(
+        request.POST or None,
+        initial={"template": chosen.code, "title": chosen.name, "body_markdown": chosen.body_markdown},
+    )
+    status = 200
+    if request.method == "POST":
+        if form.is_valid():
+            data = form.cleaned_data
+            try:
+                with transaction.atomic():
+                    document = issue(
+                        actor=request.user,
+                        table_key=spec.model._meta.label_lower,
+                        record_sysid=record.pk,
+                        template=chosen.code,
+                        title=data["title"],
+                        number=data["number"],
+                        body_markdown=data["body_markdown"],
+                    )
+            except ValidationError as error:
+                status = _apply_error(form, error)
+            else:
+                messages.success(request, gettext("Documento na fila para gerar o PDF."))
+                return redirect("documents:document", organization_id=organization_id, document_id=document.pk)
+        else:
+            status = 400
+    return render(request, "skeleton/documents/issue.html", {**context, "form": form}, status=status)

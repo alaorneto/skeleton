@@ -19,6 +19,7 @@ class NotesConfig(AppConfig):
 
         register(
             TableSpec(
+                **_documents(),
                 model=Note,
                 description=gettext_lazy("Anotações de demonstração do contrato de registros"),
                 label=gettext_lazy("Anotações"),
@@ -55,3 +56,16 @@ class NotesConfig(AppConfig):
 
         if slots_available():  # A core before 0.15.0 has no interface slots: the example still loads (#1063).
             register_slots()  # The slot example_notes.note_highlights and its contribution (#1056).
+
+
+def _note_values(note):
+    return {"codigo": note.code, "anotacao": note.title}
+
+
+def _documents():
+    """Printable documents of a note (#1186), on a core that has them (0.22.0)."""
+    try:
+        from skeleton.system.registry import DocumentPolicy
+    except ImportError:
+        return {}
+    return {"documents": DocumentPolicy(fields=("codigo", "anotacao"), values=_note_values)}

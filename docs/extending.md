@@ -89,6 +89,8 @@ A seção `runtime` define campos de configuração escalares, navegação, mód
 
 O `id` é `<app_label>.<nome>` da própria app, com até 64 caracteres e único entre as apps; `label` tem até 150 caracteres e `description`, até 500. Cada perfil ou contribuição traz de 1 a 64 entradas em `table_permissions`, uma por tabela **da própria app**, com ações únicas entre `read`, `create`, `update`, `delete`, `restore`, `manage_access` e `audit`; tabelas de outra app, capacidades e campos desconhecidos são recusados no `package build` e no `package doctor`, e `skeleton.E057` confere na carga que cada tabela é um `SecuredRecord` exposto da app. Uma contribuição nomeia o perfil de outra app e fica inerte enquanto nenhuma app instalada o oferece. Na organização, cada perfil vira um papel e um grupo geridos, reconciliados a cada ativação e desativação ([perfis de acesso das apps](access-control.md#perfis-de-acesso-das-apps)); o setup da app usa `AccessService.profile_group` para sugerir o grupo do perfil ao conceder acesso a registros.
 
+**Templates de documento embarcados.** No formato 2, `runtime.document_templates` declara até 8 modelos de documento para impressão (`{"slug": "recibo", "path": "document_templates/recibo"}`), com `slug` único em `[a-z][a-z0-9-]{0,39}` e as mesmas regras de `path` dos temas. Exige piso `DOCUMENT_TEMPLATES_CORE_MINIMUM` (0.22.0) em `compatibility.skeleton`. O formato do diretório está em [modelos trazidos por apps](documents.md#modelos-trazidos-por-apps); modelos inválidos são bloqueados em `package build`, reportados em `package doctor` (`document_template_invalid`) e convertidos em `skeleton.E064` na carga.
+
 **Temas da instância embarcados.** No formato 2, `runtime.instance_themes` declara até 4 temas trazidos pela app (`{"slug": "aurora", "path": "themes/aurora"}`), com `slug` único em `[a-z][a-z0-9-]{0,31}` e `path` dentro da app (fora de `migrations/`, `templates/`, `static/`, `docs/` e `wheels/`, sem sobreposição entre temas), no formato do [pacote de tema](appearance.md#pacote-de-tema). Exige piso `INSTANCE_THEMES_CORE_MINIMUM` (0.3.0) em `compatibility.skeleton`. O `theme.json` deve declarar `id` igual a `<app_id>.theme.<slug>` e faixa `compatibility.skeleton` cobrindo a menor versão do núcleo aceita pela app. Temas inválidos são bloqueados em `package build`, reportados em `package doctor` (`instance_theme_invalid`) e convertidos em `skeleton.E047` na carga (ficando fora do catálogo sem derrubar o processo). O roteiro completo de autoria — incluindo `skeleton_startapp --with-theme <slug>` e `skeleton.testing.appearance.assert_app_themes_valid` — está em [criar e publicar um tema](themes.md#publicar-junto-de-uma-app), com exemplo em `examples/themes/caderno/`.
 
 **Rotas, guardas e templates.** As rotas da app são montadas antes dos gateways, exclusivamente sob `/o/<org>/apps/<app_label>/` e `/api/v1/o/<org>/apps/<app_label>/`, sempre recebendo contexto organizacional validado. Antes de executar qualquer view (mesmo sem `tenant_page`), o guarda do núcleo exige:
@@ -434,9 +436,9 @@ Apps são publicadas como pacotes de componente (`kind: "app"`) contendo seus wh
 
 O **trust store** é um JSON mantido pelo operador mapeando `publisher` para sua chave pública, como `{"example-publisher": "/private/publisher.pub.pem"}`. Valores aceitam PEM literal, caminho de arquivo PEM (relativo ao arquivo de configuração no CLI) ou `{"public_key": "/private/publisher.pub.pem", "publisher": "example-publisher"}`; a API também aceita instâncias de `Ed25519PublicKey`. Chaves privadas ficam restritas a quem publica, e chaves públicas embarcadas no pacote nunca são tratadas como âncora de confiança. Revogar ou rotacionar chaves exige atualizar explicitamente esse arquivo privado. `inspect` sem trust store sempre reporta `"trusted": false`, mesmo com hashes íntegros.
 
-`package build` gera o inventário completo (excluindo apenas o manifesto e caches/artefatos de build conhecidos) e bloqueia symlinks, segredos, chaves privadas, arquivo de saída dentro da app, namespaces reservados, documentação incompleta e dependências fora do inventário. O `.skapp` (ZIP) contém exatamente `manifest.json`, `manifest.sig`, `app/` e wheels opcionais, com assinatura Ed25519 sobre os bytes canônicos do manifesto e SHA-256 e tamanhos sobre todos os payloads. A validação recusa entradas extras ou duplicadas, colisões normalizadas, path traversal, links, dispositivos, conflitos arquivo/diretório e excessos de limite (512 MiB comprimido, 1 GiB expandido, 256 MiB por arquivo, 4 096 membros e razão de expansão 200:1).
+`package build` gera o inventário completo (excluindo apenas o manifesto e caches/artefatos de build conhecidos) e bloqueia symlinks, segredos, chaves privadas, arquivo de saída dentro da app, namespaces reservados, documentação incompleta e dependências fora do inventário. O `.skapp` (ZIP) contém exatamente `manifest.json`, `manifest.sig`, `app/` e wheels opcionais, com assinatura Ed25519 sobre os bytes canônicos do manifesto e SHA-256 e tamanhos sobre todos os payloads. A validação recusa entradas extras ou duplicadas, colisões normalizadas, path traversal, links, dispositivos, conflitos arquivo/diretório e excessos de limite (512 MiB comprimido, 1 GiB expandido, 256 MiB por arquivo, 4 096 membros e razão de expansão 256:1).
 
-Dependências Python são declaradas em `python_dependencies` como `{"name": "distribution", "version": "1.2.3", "wheel": "wheels/distribution-1.2.3-py3-none-any.whl", "sha256": "<SHA256>", "marker": "python_version >= '3.12'"}` (`marker` opcional) e anexadas com `build --wheel /private/wheelhouse/distribution-1.2.3-py3-none-any.whl`. Cada pacote fixa **no máximo um wheel por distribuição** (pacotes são construídos por alvo; múltiplos wheels da mesma distribuição com marcadores PEP 508 disjuntos ficam intencionalmente fora do escopo). O build recalcula o SHA-256, valida `METADATA` (com normalização PEP 503) e namespace de cada wheel e recusa sdists, diretórios `.data` e arquivos que invadam `core`, `config` ou `applications`. Na instalação, o ambiente novo instala os wheels pelo lock aprovado — nunca dentro do diretório da app. Incluir um wheel (`.whl`) fixa os bytes da distribuição para instalação offline, sem dispensar a revisão de segurança do código de terceiros.
+Dependências Python são declaradas em `python_dependencies` como `{"name": "distribution", "version": "1.2.3", "wheel": "wheels/distribution-1.2.3-py3-none-any.whl", "sha256": "<SHA256>", "marker": "python_version >= '3.12'"}` (`marker` opcional) e anexadas com `build --wheel /private/wheelhouse/distribution-1.2.3-py3-none-any.whl`. Cada pacote fixa **no máximo um wheel por distribuição** (pacotes são construídos por alvo; múltiplos wheels da mesma distribuição com marcadores PEP 508 disjuntos ficam intencionalmente fora do escopo). O build recalcula o SHA-256, valida `METADATA` (com normalização PEP 503) e namespace de cada wheel e recusa sdists, diretórios `.data` (exceto páginas de manual em `<distribuição>-<versão>.data/data/share/man/man<N>/`, que nada executa) e arquivos que invadam `core`, `config` ou `applications`. Na instalação, o ambiente novo instala os wheels pelo lock aprovado — nunca dentro do diretório da app. Incluir um wheel (`.whl`) fixa os bytes da distribuição para instalação offline, sem dispensar a revisão de segurança do código de terceiros.
 
 Versões de componentes seguem `major.minor.patch`, enquanto distribuições Python e markers seguem PEP 440 (incluindo versões de duas partes como `8.2` ou `python_version="3.14"`). O wheelhouse completo do ambiente possui teto agregado separado de 65 536 membros e 1 GiB expandido. Apps `project-local` permanecem em `PROJECT_APPS`, precisam bater exatamente com manifesto e caminho do inventário no startup (falha fechada) e nunca são sobrescritas por pacotes de mesmo nome.
 
@@ -1027,6 +1029,33 @@ def test_items_follow_the_workspace(isolated_db):
 - `TablePermission`, escopos de token e concessões são avaliados na âncora com mapeamento de ação: `read` no filho exige `read` na âncora; `create`, `update`, `delete` e `restore` exigem `update`; `manage_access` no filho é sempre negado.
 - Eventos de domínio, notificações, anexos, comentários, selo, `AccessService.can`/`require`, histórico de auditoria e origem de lançamento no livro contábil suportam filhos derivando a autorização da âncora.
 - Permanecem fechados para tabelas derivadas: gateway genérico de registros, API REST genérica e OpenAPI, seletor de referências, `RecordOperations`, concessão direta de `TablePermission`/`RecordGrant`, CSV, interface declarativa e sujeito de fluxo. A app apresenta e edita os filhos em suas próprias páginas.
+
+## Documentos para impressão
+
+Uma tabela emite documentos em PDF a partir dos seus registros ao declarar `DocumentPolicy` no `TableSpec` ([emissão de documentos](documents.md#emissão)). A política diz quais marcadores o corpo pode usar e como preenchê-los a partir do registro; o template (timbre, página e corpo-padrão) é escolhido na emissão entre os da organização.
+
+```python
+# examples/notes/apps.py, em ready()
+from skeleton.system.registry import DocumentPolicy, TableSpec, register
+
+
+def _note_values(note):
+    return {"codigo": note.code, "anotacao": note.title}
+
+
+register(
+    TableSpec(
+        model=Note,
+        # ...
+        documents=DocumentPolicy(fields=("codigo", "anotacao"), values=_note_values),
+    )
+)
+```
+
+- `values` roda no job de emissão e na tela, com o registro já autorizado; devolva só campos declarados em `fields` e nada que a pessoa não possa ler.
+- `issue_action` (padrão `update`) é a ação exigida no registro para emitir; ver e baixar exigem `read`.
+- `templates` restringe os códigos de template oferecidos; sem ele, valem todos os templates ativos da organização.
+- Uma app que precisa funcionar em núcleos anteriores ao 0.22.0 importa `DocumentPolicy` dentro de `try`/`except ImportError`, como `examples/notes`.
 
 ## Visibilidade da app no menu
 

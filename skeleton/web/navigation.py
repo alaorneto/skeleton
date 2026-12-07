@@ -180,6 +180,26 @@ SETTINGS_GROUPS: tuple[tuple[str, Any, tuple[SettingsItem, ...]], ...] = (
                     "notifications:organization-setting-switch",
                 ),
             ),
+            # Letterhead, page and default texts of the organization's PDFs (#1185).
+            SettingsItem(
+                "documents:templates",
+                gettext_lazy("Templates de documento"),
+                "documents",
+                "documents.manage",
+                (
+                    "documents:templates",
+                    "documents:template-create",
+                    "documents:template",
+                    "documents:template-duplicate",
+                    "documents:template-image",
+                    "documents:template-preview",
+                    "documents:template-action",
+                    "documents:preview",
+                    "documents:preview-status",
+                    "documents:preview-download",
+                ),
+                description=gettext_lazy("Timbre, página e textos-padrão dos documentos em PDF."),
+            ),
         ),
     ),
     (

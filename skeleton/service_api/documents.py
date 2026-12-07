@@ -1,0 +1,232 @@
+"""DocumentService: issue printable PDF documents from records and read them, authorized by the target (#1187).
+
+The rendering always runs in the job ``documents.render``: ``issue`` only validates and queues, and
+returns the document as ``pending``. Bytes never cross the boundary; ``download_url`` gives the
+internal path of the view, which authorizes again on every request.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from django.contrib.auth.base_user import AbstractBaseUser
+
+from .base import ServiceAPI, service_method
+from .dto import DEFAULT_PAGE_SIZE, Page, as_utc, as_uuid, paginate
+from .errors import Conflict, InvalidInput, NotFound
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentTemplateInfo:
+    """A template a person may choose for a table: the organization's or a model shipped by an app."""
+
+    code: str
+    name: str
+    source: str
+    is_default: bool
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentInfo:
+    """Public metadata of an issued document; the storage key and the body never leave the core."""
+
+    sysid: UUID
+    table_key: str
+    record_id: UUID
+    template_code: str
+    title: str
+    number: str
+    state: str
+    error_code: str
+    page_count: int
+    size: int
+    sha256: str
+    sealed: bool
+    revision: int
+    created_at: datetime
+    rendered_at: datetime | None
+
+
+def _spec(table_key: Any) -> Any:
+    from django.http import Http404
+
+    from skeleton.documents.services import document_spec
+
+    if not isinstance(table_key, str):
+        raise InvalidInput({"table_key": ("Informe a tabela.",)})
+    try:
+        return document_spec(table_key)
+    except Http404:
+        raise NotFound() from None
+
+
+def _info(document: Any) -> DocumentInfo:
+    return DocumentInfo(
+        sysid=document.pk,
+        table_key=document.target_table.model_label,
+        record_id=document.target_sysid,
+        template_code=document.template_code,
+        title=document.title,
+        number=document.number,
+        state=document.state,
+        error_code=document.error_code,
+        page_count=document.page_count or 0,
+        size=document.size or 0,
+        sha256=document.sha256,
+        sealed=document.sealed_at is not None,
+        revision=document.revision,
+        created_at=as_utc(document.created_at),
+        rendered_at=as_utc(document.rendered_at) if document.rendered_at else None,
+    )
+
+
+def _document(actor: Any, document_id: Any) -> Any:
+    from django.http import Http404
+
+    from skeleton.documents.services import readable_document
+
+    try:
+        return readable_document(as_uuid(document_id, field="document_id"), user=actor)
+    except Http404:
+        raise NotFound() from None
+
+
+class DocumentService(ServiceAPI):
+    """Printable documents of records of tables that declare ``DocumentPolicy``."""
+
+    @service_method(read_only=True, since="0.22.0")
+    def list_templates(self, *, actor: AbstractBaseUser, table_key: str) -> tuple[DocumentTemplateInfo, ...]:
+        """The templates offered for the table: the allowed active ones of the organization and the apps' models.
+
+        Autorização: membro da organização do contexto; a tabela precisa declarar ``DocumentPolicy``.
+        Erros: NotFound para tabela inexistente ou sem política; InvalidInput para ``table_key`` não textual.
+        Efeitos: nenhum.
+        """
+        from skeleton.documents.services import offered_templates
+
+        offered = offered_templates(_spec(table_key))
+        return tuple(
+            DocumentTemplateInfo(
+                code=item.code,
+                name=item.name,
+                source="organization" if item.template is not None else "app",
+                is_default=bool(item.template is not None and item.template.is_default),
+            )
+            for item in offered
+        )
+
+    @service_method(read_only=False, since="0.22.0")
+    def issue(
+        self,
+        *,
+        actor: AbstractBaseUser,
+        table_key: str,
+        record_id: UUID,
+        template: str,
+        title: str,
+        body_markdown: str | None = None,
+        values: Mapping[str, Any] | None = None,
+        number: str = "",
+        idempotency_key: str | None = None,
+    ) -> DocumentInfo:
+        """Validate and queue a document for the record; the PDF is rendered by the job ``documents.render``.
+
+        ``template`` is the code of a template of the organization or ``<app_id>.<slug>`` of an app's
+        model (the organization's active copy of it wins). ``body_markdown`` omitted uses the template's
+        body. ``values`` fill the fields the table's policy declares, over what its ``values`` gives.
+        A repeated ``idempotency_key`` of the same actor returns the document it created.
+
+        Autorização: leitura e a ``issue_action`` da política (``update`` por padrão) no registro alvo.
+        Erros: NotFound para tabela sem política e alvo inexistente, de outra organização, excluído ou
+        ilegível; Forbidden sem a ``issue_action``; InvalidInput para template desconhecido, inativo ou
+        não permitido, título, número, corpo, marcador ou valor inválido; Conflict("idempotency_conflict")
+        para uma chave já usada em outro registro.
+        Efeitos: grava o documento ``pending`` e enfileira ``documents.render`` na transação do chamador.
+        """
+        from skeleton.documents import services
+
+        _spec(table_key)
+        try:
+            document = services.issue(
+                actor=actor,
+                table_key=table_key,
+                record_sysid=as_uuid(record_id, field="record_id"),
+                template=template,
+                title=title,
+                body_markdown=body_markdown,
+                values=values,
+                number=number,
+                idempotency_key=idempotency_key,
+            )
+        except services.IdempotencyConflict:
+            raise Conflict("idempotency_conflict") from None
+        return _info(document)
+
+    @service_method(read_only=True, since="0.22.0")
+    def get(self, *, actor: AbstractBaseUser, document_id: UUID) -> DocumentInfo:
+        """One document, in any state.
+
+        Autorização: leitura do registro alvo, conferida a cada chamada.
+        Erros: NotFound para documento inexistente, de outra organização ou de alvo ilegível.
+        Efeitos: nenhum.
+        """
+        return _info(_document(actor, document_id))
+
+    @service_method(read_only=True, since="0.22.0")
+    def list_for_record(
+        self,
+        *,
+        actor: AbstractBaseUser,
+        table_key: str,
+        record_id: UUID,
+        cursor: str | None = None,
+        page_size: int = DEFAULT_PAGE_SIZE,
+    ) -> Page[DocumentInfo]:
+        """A page of the record's documents, newest first.
+
+        Autorização: leitura do registro alvo.
+        Erros: NotFound para tabela sem política e alvo inexistente, de outra organização, excluído ou
+        ilegível; InvalidInput para cursor ou tamanho de página inválidos.
+        Efeitos: nenhum.
+        """
+        from django.http import Http404
+
+        from skeleton.documents.services import documents_for
+
+        spec = _spec(table_key)
+        try:
+            rows = documents_for(spec, as_uuid(record_id, field="record_id"), user=actor)
+        except Http404:
+            raise NotFound() from None
+        return paginate(
+            rows.select_related("target_table"),
+            convert=_info,
+            page_size=page_size,
+            cursor=cursor,
+            key=("-created_at", "sysid"),
+        )
+
+    @service_method(read_only=True, since="0.22.0")
+    def download_url(self, *, actor: AbstractBaseUser, document_id: UUID) -> str:
+        """The internal download path of an ``available`` document; the view authorizes again on every request.
+
+        Autorização: leitura do registro alvo e documento ``available``.
+        Erros: NotFound para documento inexistente, de outra organização, de alvo ilegível ou ainda não
+        disponível (pendente, em geração ou com falha).
+        Efeitos: nenhum.
+        """
+        from django.urls import reverse
+
+        from skeleton.documents.models import Document
+
+        document = _document(actor, document_id)
+        if document.state != Document.State.AVAILABLE:
+            raise NotFound()
+        return reverse(
+            "documents:download",
+            kwargs={"organization_id": document.organization_id, "document_id": document.pk},
+        )

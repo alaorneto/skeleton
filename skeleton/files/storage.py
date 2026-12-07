@@ -1,6 +1,6 @@
 """Private object storage for attachments: local filesystem or S3, never public.
 
-Keys are ``org/<organization>/<attachment>`` (and its ``branding/`` and ``transfers/``):
+Keys are ``org/<organization>/<attachment>`` (and its ``branding/``, ``transfers/`` and ``documents/``):
 two UUIDs and nothing chosen by the user, so a file name can never traverse paths, collide
 or leak in a URL. The only other form is ``platform/branding/<uuid>``, the images of the
 instance brand (#596), written only by ``skeleton.appearance.images``.
@@ -17,7 +17,7 @@ from django.core.files.storage import storages
 
 ALIAS = "skeleton_files"
 _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
-KEY = re.compile(rf"^(?:org/{_UUID}/(?:branding/|transfers/)?|platform/branding/){_UUID}$")
+KEY = re.compile(rf"^(?:org/{_UUID}/(?:branding/|transfers/|documents/)?|platform/branding/){_UUID}$")
 CHUNK = 64 * 1024
 
 
@@ -141,8 +141,8 @@ def presigned_url(key: str, *, filename: str, expires: int = 60) -> str | None:
 
 
 def list_prefix(prefix: str) -> list[str]:
-    """Keys under ``org/<organization>/``, its ``branding/`` or ``transfers/``, or ``platform/branding/`` (orphans)."""
-    if not re.fullmatch(r"(?:org/[0-9a-f-]{36}(?:/branding|/transfers)?|platform/branding)/?", prefix):
+    """Keys under ``org/<organization>/``, its ``branding/``, ``transfers/`` or ``documents/``, or ``platform/branding/``."""
+    if not re.fullmatch(r"(?:org/[0-9a-f-]{36}(?:/branding|/transfers|/documents)?|platform/branding)/?", prefix):
         raise StorageError("Invalid prefix.")
     prefix = prefix.rstrip("/")
     storage = storage_for_key(prefix + "/")

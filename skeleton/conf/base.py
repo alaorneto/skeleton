@@ -50,6 +50,7 @@ INSTALLED_APPS = [
     "skeleton.transfer.apps.TransferConfig",
     "skeleton.flows.apps.FlowsConfig",
     "skeleton.comments.apps.CommentsConfig",
+    "skeleton.documents.apps.DocumentsConfig",
     "skeleton.billing.apps.BillingConfig",
     "skeleton.insights.apps.InsightsConfig",
     "skeleton.appearance.apps.AppearanceConfig",
@@ -371,6 +372,9 @@ SKELETON_EVENT_RETENTION_DAYS = env.int("SKELETON_EVENT_RETENTION_DAYS", default
 SKELETON_EXPORT_MAX_ROWS = env.int("SKELETON_EXPORT_MAX_ROWS", default=100_000)
 SKELETON_IMPORT_MAX_ROWS = env.int("SKELETON_IMPORT_MAX_ROWS", default=10_000)
 SKELETON_TRANSFER_RETENTION_DAYS = env.int("SKELETON_TRANSFER_RETENTION_DAYS", default=7)
+# Printable documents (#1184): a rendering above these limits fails with too_many_pages or too_large.
+SKELETON_DOCUMENTS_MAX_PAGES = env.int("SKELETON_DOCUMENTS_MAX_PAGES", default=200)
+SKELETON_DOCUMENTS_MAX_BYTES = env.int("SKELETON_DOCUMENTS_MAX_BYTES", default=20 * 1024 * 1024)
 SKELETON_WEBHOOK_RETENTION_DAYS = env.int("SKELETON_WEBHOOK_RETENTION_DAYS", default=30)
 # API tokens (#45): maximum validity in days of a newly issued token.
 SKELETON_API_TOKEN_MAX_DAYS = env.int("SKELETON_API_TOKEN_MAX_DAYS", default=365)
@@ -506,6 +510,9 @@ LOGGING = {
     "loggers": {
         "django": {"handlers": ["console"], "level": "INFO", "propagate": False},
         "django.server": {"handlers": ["console"], "level": "INFO", "propagate": False},
+        # The PDF engine of documents (#1184) logs each step of every rendering at INFO.
+        "weasyprint": {"handlers": ["console"], "level": "WARNING", "propagate": False},
+        "fontTools": {"handlers": ["console"], "level": "WARNING", "propagate": False},
     },
 }
 

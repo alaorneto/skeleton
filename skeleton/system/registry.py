@@ -30,6 +30,46 @@ class CommentPolicy:
 
 
 @dataclass(frozen=True)
+class DocumentPolicy:
+    """Opt-in to printable documents on a table (#1186): issue a PDF from a record of it.
+
+    ``fields`` are the placeholders of the body this table offers (``{campo}``), besides the fixed
+    ones of every document; ``values(record) -> {field: value}``, declared in code, fills them from
+    the record when a person issues on its page (an app may also pass them through the service
+    API). ``templates`` limits the template codes offered (``None``: every active template, plus
+    the models of the table's app). Issuing needs ``read`` and ``issue_action`` on the record
+    (``update`` by default); reading and downloading need ``read``.
+    """
+
+    fields: tuple[str, ...] = ()
+    values: Callable[[Any], Any] | None = None
+    templates: tuple[str, ...] | None = None
+    issue_action: str = "update"
+
+    def __post_init__(self):
+        import re
+
+        from skeleton.documents.fields import BODY_FIXED, PAGE
+
+        if isinstance(self.fields, str) or not all(isinstance(name, str) for name in self.fields):
+            raise TypeError("DocumentPolicy.fields must be a tuple of placeholder names.")
+        object.__setattr__(self, "fields", tuple(self.fields))
+        for name in self.fields:
+            if not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", name) or name in BODY_FIXED or name in PAGE:
+                raise ValueError(f"DocumentPolicy field {name!r} is not a free placeholder name.")
+        if len(set(self.fields)) != len(self.fields):
+            raise ValueError("DocumentPolicy.fields has a repeated name.")
+        if self.templates is not None:
+            if isinstance(self.templates, str):
+                raise TypeError("DocumentPolicy.templates must be a tuple of template codes.")
+            object.__setattr__(self, "templates", tuple(self.templates))
+        if self.issue_action not in ("read", "create", "update"):
+            raise ValueError("DocumentPolicy.issue_action is read, create or update.")
+        if self.values is not None and not callable(self.values):
+            raise TypeError("DocumentPolicy.values must be callable.")
+
+
+@dataclass(frozen=True)
 class GlobalSearchPolicy:
     """Opt-in to the global search (#581): the table's search_fields are searched by every surface.
 
@@ -69,6 +109,8 @@ class TableSpec:
     expose_api: bool = False
     attachments: AttachmentPolicy | None = None
     comments: CommentPolicy | None = None
+    # Printable documents issued from records of the table (#1186).
+    documents: DocumentPolicy | None = None
     # Sealable tables (#527): required for a SealableMixin model, refused for any other (E040).
     seal: SealPolicy | None = None
     # Derived table (#561): the foreign key to the record that decides access to this one. Only an
@@ -676,6 +718,24 @@ def register_core_specs():
             "organization",
             (),
         ),
+        "sk_documents.documenttemplate": (
+            gettext_lazy("Templates de documento"),
+            gettext_lazy("Timbre, página e textos-padrão dos documentos em PDF da organização (#1185)."),
+            "organization",
+            ("logo_key", "letterhead_key"),
+        ),
+        "sk_documents.document": (
+            gettext_lazy("Documentos emitidos"),
+            gettext_lazy("PDF emitido a partir de um registro, selado quando fica pronto (#1186)."),
+            "organization",
+            ("storage_key",),
+        ),
+        "sk_documents.documentpreview": (
+            gettext_lazy("Prévias de template"),
+            gettext_lazy("PDF de amostra de um template, guardado no storage privado por um dia (#1185)."),
+            "organization",
+            ("file_key",),
+        ),
         "sk_billing.product": (
             gettext_lazy("Produtos de cobrança"),
             gettext_lazy("O lado de cobrança de um pacote: pacote base ou add-on, um por pacote."),
@@ -819,7 +879,11 @@ def register_core_specs():
         "sk_tenancy.externalinvitation": ("email",),
         # The name typed on a member invitation (#1076).
         "sk_tenancy.invitation": ("name",),
+        # What an issued document says about a person (#1186).
+        "sk_documents.document": ("title", "body_markdown", "values"),
     }
+    # Sealable core tables (#526): the seal policy E040 requires.
+    seals = {"sk_documents.document": SealPolicy(attachments="open", comments="open")}
     # Identifiers the core lifecycle events carry (#43); everything else stays unreadable.
     read_fields = {
         "sk_tenancy.membership": ("user",),
@@ -842,5 +906,6 @@ def register_core_specs():
                 read_fields=read_fields.get(key, ()),
                 sensitive_fields=sensitive,
                 personal_fields=personal_fields.get(key, ()),
+                seal=seals.get(key),
             )
         )

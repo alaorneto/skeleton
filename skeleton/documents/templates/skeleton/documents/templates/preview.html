@@ -1,0 +1,20 @@
+{% extends 'skeleton/web/base.html' %}
+{% load i18n skeleton_format skeleton_deferred %}{% block title %}{% translate "Prévia" %} · {{ preview.template.name }} · {{ site_name }}{% endblock %}
+{% block content %}
+<div>
+<div class="page-header">
+  <div class="min-w-0">
+    {% include 'skeleton/web/components/breadcrumbs.html' %}
+    <h1>{% blocktranslate with name=preview.template.name %}Prévia de {{ name }}{% endblocktranslate %}</h1>
+    <p class="page-description">{% translate "Um PDF de amostra com o corpo-padrão. Os marcadores do corpo aparecem entre colchetes. A prévia fica disponível por um dia." %}</p>
+  </div>
+</div>
+<section class="card" aria-labelledby="preview-state">
+  <h2 id="preview-state" class="section-heading">{% translate "Estado" %} {{ preview.state|status_badge }}</h2>
+  {% if preview.state == "pending" %}{% translate "Gerando a prévia…" as generating %}<div class="mt-3">{% operation_status "documents:preview-status" organization_id preview.pk message=generating %}</div>
+  {% elif preview.state == "available" %}<p class="mt-2 text-sm/6 text-body">{% blocktranslate count pages=preview.page_count %}{{ pages }} página.{% plural %}{{ pages }} páginas.{% endblocktranslate %}</p><div class="form-actions"><a class="btn btn-primary" href="{% url 'documents:preview-download' organization_id preview.pk %}">{% translate "Baixar PDF" %}</a></div>
+  {% else %}<div class="message danger mt-3" role="alert">{% include "skeleton/web/components/icon.html" with name="error" %}<div class="min-w-0">{{ failure }}</div></div>{% endif %}
+</section>
+<p class="mt-4"><a href="{% url 'documents:template' organization_id preview.template_id %}">{% translate "Voltar ao template" %}</a></p>
+</div>
+{% endblock %}

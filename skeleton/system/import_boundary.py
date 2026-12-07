@@ -49,7 +49,15 @@ PUBLIC_CORE_NAMES: dict[str, frozenset[str] | None] = {
     ),
     "skeleton.system.app_registry": frozenset({"AppManifest", "register_app"}),
     "skeleton.system.registry": frozenset(
-        {"TableSpec", "register", "AttachmentPolicy", "CommentPolicy", "GlobalSearchPolicy", "SealPolicy"}
+        {
+            "TableSpec",
+            "register",
+            "AttachmentPolicy",
+            "CommentPolicy",
+            "DocumentPolicy",
+            "GlobalSearchPolicy",
+            "SealPolicy",
+        }
     ),
     "skeleton.system.record_operations": frozenset({"RecordOperations", "register_record_operations"}),
     # The condition an organization custom screen may require (#1058): registration in AppConfig.ready().
