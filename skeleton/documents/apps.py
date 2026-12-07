@@ -34,6 +34,7 @@ class DocumentsConfig(AppConfig):
     def ready(self):
         from skeleton.tenancy.setting_locks import register_setting_provider
 
+        from . import checks  # noqa: F401 - registers E064
         from .jobs import register_document_jobs
 
         register_document_jobs()

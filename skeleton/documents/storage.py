@@ -70,6 +70,11 @@ def read_asset(key: str, content_type: str) -> Asset | None:
 
 def assets_of(snapshot: dict[str, Any]) -> dict[str, Asset]:
     """The logo and the letterhead named by a template snapshot, those that still exist."""
+    if snapshot.get("app_template"):
+        # A model of an app (#1189): its images live in the app's package, not in the storage.
+        from .app_templates import app_assets
+
+        return app_assets(snapshot["app_template"])
     assets = {}
     for name, (key_field, type_field) in IMAGE_FIELDS.items():
         asset = read_asset(snapshot.get(key_field) or "", snapshot.get(type_field) or "")

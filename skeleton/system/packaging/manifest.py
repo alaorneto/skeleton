@@ -33,10 +33,13 @@ from skeleton_protocol.limits import (
     ADMIN_SCREEN_SETTINGS_CORE_MINIMUM,
     BUNDLED_LIBRARY_KIND,
     CONFIGURATION_OWNERS,
+    DOCUMENT_TEMPLATE_SLUG,
+    DOCUMENT_TEMPLATES_CORE_MINIMUM,
     INSTANCE_THEME_RESERVED_DIRECTORIES,
     INSTANCE_THEME_SLUG,
     INSTANCE_THEMES_CORE_MINIMUM,
     MAX_ACCESS_PROFILES,
+    MAX_DOCUMENT_TEMPLATES,
     MAX_INSTANCE_THEMES,
     MAX_PROFILE_PERMISSIONS,
     NAVIGATION_ICON_CORE_MINIMUM,
@@ -141,6 +144,7 @@ def _runtime_fields(m, bundled):
             "portal_urls",
             "portal_api_urls",
             "instance_themes",
+            "document_templates",
             "access_profiles",
             "access_profile_contributions",
         )
@@ -290,6 +294,27 @@ def _validate_instance_themes(m, value):
         _fail("runtime.instance_themes requires a core minimum of " + INSTANCE_THEMES_CORE_MINIMUM + ".")
 
 
+def _validate_document_templates(m, value):
+    """runtime.document_templates (#1189): up to eight template directories of the app, with the core floor."""
+    if not isinstance(value, list) or not 1 <= len(value) <= MAX_DOCUMENT_TEMPLATES:
+        _fail(f"runtime.document_templates requires 1 to {MAX_DOCUMENT_TEMPLATES} entries.")
+    slugs, paths = set(), []
+    for entry in value:
+        _object(entry, ("slug", "path"), ("slug", "path"))
+        slug, path = entry["slug"], entry["path"]
+        if not isinstance(slug, str) or not DOCUMENT_TEMPLATE_SLUG.fullmatch(slug) or slug in slugs:
+            _fail("runtime.document_templates requires unique slugs of lowercase letters, digits and hyphens.")
+        _path(path)
+        if path.split("/")[0] in INSTANCE_THEME_RESERVED_DIRECTORIES:
+            _fail("runtime.document_templates path cannot live in migrations, templates, static, docs or wheels.")
+        if any(path == other or path.startswith(other + "/") or other.startswith(path + "/") for other in paths):
+            _fail("runtime.document_templates paths must be distinct and never nested.")
+        slugs.add(slug)
+        paths.append(path)
+    if not _core_floor_at_least(m["compatibility"]["skeleton"], DOCUMENT_TEMPLATES_CORE_MINIMUM):
+        _fail("runtime.document_templates requires a core minimum of " + DOCUMENT_TEMPLATES_CORE_MINIMUM + ".")
+
+
 def _validate_profile_permissions(value, label):
     """The table permissions of a profile or contribution (#1059): own tables, table actions only."""
     if not isinstance(value, list) or not 1 <= len(value) <= MAX_PROFILE_PERMISSIONS:
@@ -389,6 +414,8 @@ def _validate_runtime(m, label, prefix, bundled):
         _validate_presentation(m, r, label, prefix)
     if "instance_themes" in r:
         _validate_instance_themes(m, r["instance_themes"])
+    if "document_templates" in r:
+        _validate_document_templates(m, r["document_templates"])
     if "access_profiles" in r or "access_profile_contributions" in r:
         _validate_access_profiles(m, r, label)
 

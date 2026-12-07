@@ -187,6 +187,63 @@ def duplicate_template(*, actor: Any, template_id: Any, code: str, name: str) ->
         return _save(copy)
 
 
+def _free_code(base: str) -> str:
+    """``base``, or ``base-2``, ``base-3``... the first code no live template of the organization uses."""
+    taken = set(DocumentTemplate.objects.filter(code__startswith=base).values_list("code", flat=True))
+    if base not in taken:
+        return base
+    for number in range(2, 100):
+        code = f"{base}-{number}"
+        if code not in taken:
+            return code
+    raise ValidationError({"code": gettext("Escolha outro código para a cópia.")}, code="unique")
+
+
+def copy_app_template(*, actor: Any, model_id: str) -> DocumentTemplate:
+    """A template of the organization made from a model of an app (#1189), "Usar como base".
+
+    The copy takes the model's page, texts and images (written to the organization's storage) and
+    keeps its id in ``based_on``: from then on an issue that names the model uses the copy. The
+    model must be valid and its app effective in the organization; otherwise ``DoesNotExist``.
+    """
+    import io
+
+    from skeleton.files.storage import delete
+
+    from .app_templates import available_app_template, image_bytes
+
+    with _write(actor) as organization:
+        _require_unlocked()
+        model = available_app_template(model_id) if isinstance(model_id, str) else None
+        if model is None:
+            raise DocumentTemplate.DoesNotExist
+        data = {
+            "code": _free_code(model.slug),
+            "name": model.name,
+            "description": model.description,
+            **{name: model.page[name] for name in PAGE_FIELDS},
+            "header_markdown": model.header_markdown,
+            "footer_markdown": model.footer_markdown,
+            "body_markdown": model.body_markdown,
+        }
+        template = DocumentTemplate(organization=organization, **_clean(data), based_on=model.id)
+        written: list[str] = []
+        try:
+            for image, (key_field, type_field) in IMAGE_FIELDS.items():
+                found = image_bytes(model, image)
+                if found is None:
+                    continue
+                key = store_image(organization.pk, io.BytesIO(found[0]), field=image)
+                written.append(key)
+                setattr(template, key_field, key)
+                setattr(template, type_field, found[1])
+            return _save(template)
+        except BaseException:
+            for key in written:
+                delete(key)
+            raise
+
+
 def set_active(*, actor: Any, template_id: Any, active: bool, expected_revision: int) -> DocumentTemplate:
     """Deactivate (it stops being offered and stops being the default) or reactivate a template."""
     _check_revision(expected_revision)

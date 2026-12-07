@@ -19,5 +19,16 @@
   <td data-label="{% translate "Estado" %}">{{ row.state|status_badge }}{% if row.is_default %} {{ "default"|marker }}{% endif %}</td>
 </tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum template cadastrado.") icon="documents"|concept_icon %}{% endfor %}
 </tbody></table></div>
+{% if models %}<section class="mt-8" aria-labelledby="app-models-heading">
+  <h2 id="app-models-heading" class="section-heading">{% translate "Modelos das apps" %}</h2>
+  <p class="help mb-3">{% translate "Templates prontos que os aplicativos trazem. Use um como base para ajustar o timbre e os textos: a cópia passa a valer no lugar do modelo." %}</p>
+  <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Modelo" %}</th><th scope="col">{% translate "Aplicativo" %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead><tbody>
+  {% for item in models %}<tr>
+    <td data-label="{% translate "Modelo" %}"><span class="cell-primary">{{ item.model.name }}</span>{% if item.model.description %}<span class="cell-secondary">{{ item.model.description }}</span>{% endif %}</td>
+    <td data-label="{% translate "Aplicativo" %}">{{ item.model.app_name }}</td>
+    <td data-label="{% translate "Ações" %}" class="col-actions"><div class="row-actions">{% if item.copy %}<a class="btn btn-secondary btn-sm" href="{% url 'documents:template' organization_id item.copy.pk %}">{% translate "Ver a cópia" %}<span class="sr-only"> {{ item.model.name }}</span></a>{% elif not locked %}<form method="post" action="{% url 'documents:app-template-copy' organization_id item.model.id %}">{% csrf_token %}<button type="submit" class="btn btn-secondary btn-sm">{% include "skeleton/web/components/icon.html" with name="plus" %}{% translate "Usar como base" %}<span class="sr-only"> {{ item.model.name }}</span></button></form>{% endif %}</div></td>
+  </tr>{% endfor %}
+  </tbody></table></div>
+</section>{% endif %}
 </div>
 {% endblock %}

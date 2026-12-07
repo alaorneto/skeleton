@@ -105,6 +105,9 @@ ACCESS_PROFILES_CORE_MINIMUM = "0.15.0"
 # ``deferred`` on dashboard widgets and slot contributions (docs/extending.md, #1166): registered in
 # code, so checks E045 and E056 ask for this floor in compatibility.skeleton when an app sets it.
 DEFERRED_PANELS_CORE_MINIMUM = "0.21.0"
+# runtime.document_templates (docs/documents.md, #1189): templates of printable documents shipped
+# with the app, offered to the organizations where it is effective.
+DOCUMENT_TEMPLATES_CORE_MINIMUM = "0.22.0"
 MAX_ACCESS_PROFILES = 32
 MAX_PROFILE_PERMISSIONS = 64
 # ``<app_label>.<name>``; at most 64 characters, the length of a role or group code.
@@ -116,6 +119,8 @@ MAX_INSTANCE_THEMES = 4
 INSTANCE_THEME_SLUG = re.compile(r"[a-z][a-z0-9-]{0,31}\Z")
 # Directories with a role in the build: a theme never lives inside one of them.
 INSTANCE_THEME_RESERVED_DIRECTORIES = ("migrations", "templates", "static", "docs", "wheels")
+MAX_DOCUMENT_TEMPLATES = 8
+DOCUMENT_TEMPLATE_SLUG = re.compile(r"[a-z][a-z0-9-]{0,39}\Z")
 
 
 SERVICE_API_DOCUMENT = "service-api.md"

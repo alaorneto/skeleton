@@ -154,3 +154,35 @@ A página do registro mostra a seção **Documentos**, com os documentos emitido
 A página do documento (`/o/<org>/documents/<id>/`) mostra o estado e acompanha a geração com `{% operation_status %}`. O download sai como anexo, com `nosniff`, `sandbox` e `no-store`, e só existe com o documento `available`.
 
 Quando a geração termina, o job `documents.notify` avisa quem emitiu com a notificação `documents.ready` (contexto `organization`), com o estado e o link para a página do documento.
+
+## Modelos trazidos por apps
+
+Uma app pode trazer templates prontos no pacote, declarados em `runtime.document_templates` do manifesto ([#1189](https://github.com/alaorneto/skeleton/issues/1189), [manifesto](extending.md#manifest-ativação-e-superfícies-próprias)). Cada modelo é um diretório com:
+
+| Arquivo | Conteúdo |
+|---|---|
+| `document-template.json` | `name` (obrigatório, até 120 caracteres), `description`, os campos de página de `PageSpec` (papel, orientação, margens, fonte, numeração, logo e papel timbrado), `header_markdown`, `footer_markdown` e `body_markdown`. Uma chave desconhecida é recusada |
+| `logo.png` ou `logo.jpg` | Opcional; PNG ou JPEG de até 2 MB, provado pelo conteúdo |
+| `letterhead.png` ou `letterhead.jpg` | Opcional; o papel timbrado, com as mesmas regras |
+
+Nenhum outro arquivo é aceito: o modelo é só dado, nunca código, CSS, HTML ou caminho.
+
+```json
+{
+  "name": "Recibo",
+  "page_size": "A5",
+  "orientation": "landscape",
+  "header_markdown": "**{organizacao}**",
+  "footer_markdown": "Página {pagina} de {paginas}",
+  "body_markdown": "Recebemos o valor referente a {codigo}.
+
+{data}"
+}
+```
+
+- O formato é conferido sem Django em `package build` e `package doctor` (`skeleton/system/packaging/document_templates.py`). Na carga, o núcleo confere de novo com as suas regras (marcadores do corpo entre os fixos e os campos das políticas de documentos) e deixa fora o modelo inválido, com o erro `skeleton.E064`.
+- O código de um modelo é `<app_id>.<slug>`. Ele só é oferecido onde a app está efetiva na organização e sai junto com a app.
+- Uma tabela oferece os modelos da própria app; `DocumentPolicy.templates` pode citar modelos de outras apps pelo código.
+- As imagens ficam no pacote da app e são lidas quando o PDF é gerado.
+
+Na tela de templates, a seção **Modelos das apps** lista os modelos das apps efetivas. "Usar como base" copia um modelo para um template da organização (página, textos e imagens, gravadas no armazenamento dela) com `based_on` igual ao código do modelo. Daí em diante, a cópia ativa ocupa o lugar do modelo: ela é oferecida no lugar dele, e uma emissão que cita o código do modelo usa a cópia.

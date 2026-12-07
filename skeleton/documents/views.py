@@ -178,20 +178,43 @@ def _crumbs(organization_id: Any, *extra: dict[str, str]) -> list[dict[str, str]
 @tenant_page(capability=DOCUMENTS_MANAGE)
 @require_safe
 def template_list(request, organization_id):
+    from .app_templates import available_app_templates
+
     try:
         rows = service.manageable_templates(actor=request.user)
     except PermissionDenied:
         raise Http404 from None
+    rows = list(rows)
+    copies = {row.based_on: row for row in rows if row.based_on}
     return render(
         request,
         TEMPLATES + "list.html",
         {
             "organization_id": organization_id,
             "rows": rows,
+            # Models shipped by the effective apps (#1189), with the organization's copy when there is one.
+            "models": [{"model": model, "copy": copies.get(model.id)} for model in available_app_templates()],
             "locked": service.locked(),
             "breadcrumbs": _crumbs(organization_id),
         },
     )
+
+
+@tenant_page(capability=DOCUMENTS_MANAGE)
+@require_POST
+@transaction.atomic
+def app_template_copy(request, organization_id, model_id):
+    """Usar como base (#1189): a template of the organization from a model of an app."""
+    try:
+        with transaction.atomic():
+            template = service.copy_app_template(actor=request.user, model_id=model_id)
+    except DocumentTemplate.DoesNotExist:
+        raise Http404 from None
+    except ValidationError as error:
+        messages.error(request, " ".join(error.messages))
+        return redirect("documents:templates", organization_id=organization_id)
+    messages.success(request, gettext("Template criado a partir do modelo. Revise antes de usar."))
+    return redirect("documents:template", organization_id=organization_id, template_id=template.pk)
 
 
 IMAGES = {

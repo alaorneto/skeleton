@@ -30,6 +30,11 @@ urlpatterns = [
         views.template_action,
         name="template-action",
     ),
+    path(
+        f"{ORG}admin/documents/app-templates/<str:model_id>/copy/",
+        views.app_template_copy,
+        name="app-template-copy",
+    ),
     path(f"{ORG}admin/documents/previews/<uuid:preview_id>/", views.preview_page, name="preview"),
     path(f"{ORG}admin/documents/previews/<uuid:preview_id>/status/", views.preview_status, name="preview-status"),
     path(
