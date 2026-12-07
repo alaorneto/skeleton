@@ -1,13 +1,14 @@
-"""The markdown widget in the record pages (#826), in PostgreSQL with the runtime role."""
+"""The markdown widget in the record pages (#826, #1181), in PostgreSQL with the runtime role."""
 
 from dataclasses import replace
 
 import pytest
 from django.template.loader import render_to_string
 
+from skeleton.common.markdown import FEATURES
 from skeleton.system.presentation import FieldUISpec, FormLayoutSpec, FormSectionSpec, ListSpec, ModelUISpec
 from skeleton.system.registry import get_spec
-from skeleton.web.forms import record_form
+from skeleton.web.forms import formatted_text_features, record_form
 from skeleton.web.markdown_widget import MarkdownTextarea
 from skeleton.web.presentation import detail_sections, form_sections, list_context
 from tools.security_fixtures import actor_tenant, build_security_fixture
@@ -140,3 +141,73 @@ def test_notes_example_declares_the_markdown_widget(records, subtests):
     with subtests.test("the edit form keeps the Markdown in the editor"):
         html = client.get(reverse("web:record-edit", kwargs=record)).content.decode()
         assert 'data-markdown-editor=""' in html and "**forte** e *leve*" in html
+
+
+@pytest.mark.needs_example_app
+def test_long_text_fields_use_the_editor_by_default(records, monkeypatch, subtests):
+    """A textarea, or a TextField without a widget, is formatted text with every feature (#1181)."""
+    from examples.notes.models import Note
+    from skeleton.records.services import create_record
+
+    key = Note._meta.label_lower
+    spec = get_spec(key)
+    listing = ListSpec(columns=("title", "body"))
+
+    def layout(**body):
+        fields = tuple(FieldUISpec(name, **body) if name == "body" else FieldUISpec(name) for name in spec.write_fields)
+        return ModelUISpec(key, list=listing, form=FormLayoutSpec(sections=(FormSectionSpec("main", "Main", fields),)))
+
+    with actor_tenant(records.alice, records.a):
+        note = create_record(
+            spec, user=records.alice, data={"code": "md-2", "title": "Longo", "body": "**forte**\n\n<b>x</b>"}
+        )
+        for label, ui in (
+            ("textarea widget", layout(widget="textarea", rows=6)),
+            ("no widget", layout()),
+            ("no declared layout", ModelUISpec(key, list=listing)),
+        ):
+            with subtests.test(label):
+                _set_ui(monkeypatch, ui)
+                form = record_form(spec, user=records.alice, instance=note)
+                widget = form.fields["body"].widget
+                assert isinstance(widget, MarkdownTextarea) and widget.features == FEATURES
+                assert not isinstance(form.fields["title"].widget, MarkdownTextarea)  # CharField: one line.
+                html = render_to_string(
+                    "skeleton/web/form.html",
+                    {
+                        "form": form,
+                        "title": "x",
+                        "csrf_token": "t",
+                        **form_sections(form, spec, instance=note, user=records.alice),
+                    },
+                )
+                assert html.count('data-markdown-editor=""') == 1
+                html = render_to_string(
+                    "skeleton/web/detail.html", {"title": "x", **detail_sections(note, spec, user=records.alice)}
+                )
+                assert "<strong>forte</strong>" in html and "**forte**" not in html
+                assert "&lt;b&gt;x&lt;/b&gt;" in html and "<b>x</b>" not in html
+                cells = list_context(spec, [note], user=records.alice)["record_rows"][0]["cells"]
+                assert cells[1]["text"].startswith("forte\n") and "**" not in cells[1]["text"]
+
+        with subtests.test("the text widget keeps a plain one-line field"):
+            _set_ui(monkeypatch, layout(widget="text"))
+            form = record_form(spec, user=records.alice, instance=note)
+            assert not isinstance(form.fields["body"].widget, MarkdownTextarea)
+            html = render_to_string(
+                "skeleton/web/detail.html", {"title": "x", **detail_sections(note, spec, user=records.alice)}
+            )
+            assert "**forte**" in html and "<strong>forte</strong>" not in html
+
+        with subtests.test("the rule: textarea on a CharField, never write-only, relations or choices"):
+            assert formatted_text_features(spec, "title", FieldUISpec("title", widget="textarea")) == FEATURES
+            assert formatted_text_features(spec, "title") is None
+            assert formatted_text_features(spec, "title", FieldUISpec("title", widget="text")) is None
+            assert formatted_text_features(spec, "owner") is None
+            assert formatted_text_features(spec, "visibility") is None  # A field with choices.
+            assert "body" in spec.sensitive_fields  # Redacted in the audit, still readable: formatted.
+            assert formatted_text_features(spec, "body") == FEATURES
+            secret = replace(spec, read_fields=tuple(name for name in spec.read_fields if name != "body"))
+            assert formatted_text_features(secret, "body") is None
+            assert formatted_text_features(secret, "body", FieldUISpec("body", widget="textarea")) is None
+            assert formatted_text_features(spec, "body", FieldUISpec("body", widget="markdown")) == FEATURES

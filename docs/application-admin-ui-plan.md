@@ -159,7 +159,7 @@ Não há pack Crispy externo, CDN nem framework JavaScript; o visual vem do CSS 
 | `columns` da seção | `1` ou `2` define apenas a largura padrão (12 ou 6); não limita spans explícitos |
 | Ordem e mobile | Arrays de abas, seções e campos definem ordem de DOM e foco, sem compactação densa; até 600px todos os campos ocupam a linha inteira |
 
-O widget `markdown` (texto formatado, piso de núcleo 0.9.0) aceita `rows` e a lista opcional `markdown_features`; o formulário renderiza o editor e a página de detalhe exibe o HTML gerado no servidor ([texto formatado](ui-design.md#campo-formatado-na-interface-declarativa)).
+O widget `markdown` (texto formatado, piso de núcleo 0.9.0) aceita `rows` e a lista opcional `markdown_features`; o formulário renderiza o editor e a página de detalhe exibe o HTML gerado no servidor ([texto formatado](ui-design.md#campo-formatado-na-interface-declarativa)). O widget `textarea` e um `TextField` sem widget também usam o editor, com todos os recursos ([#1181](https://github.com/alaorneto/skeleton/issues/1181)).
 
 Valores booleanos, strings, floats e inteiros fora do intervalo são recusados. Sem span explícito, campos largos ocupam 12 colunas. `rows` não é permitido com `read_only=True`, relações, inputs ou selects: um override explícito exige `textarea`, `markdown` ou `json` compatível com o tipo, e sem override o widget efetivo precisa ser `forms.Textarea`. Esse contrato é validado tanto de forma pura quanto no check `skeleton.E013` e no formulário, sem conversão implícita. Rótulos e textos de ajuda são sempre texto escapado, nunca templates ou HTML executável.
 

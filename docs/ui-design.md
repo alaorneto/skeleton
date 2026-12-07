@@ -582,7 +582,7 @@ No editor, o seletor de `widget` lista os quadros visíveis ao administrador, ma
 
 ## Texto formatado (Markdown)
 
-Campos de texto longo podem habilitar **texto formatado**, armazenado em um dialeto pequeno e fechado de Markdown (epic [#827](https://github.com/alaorneto/skeleton/issues/827)). O recurso é opt-in por campo: comentários, páginas em blocos e textos de aviso permanecem em texto simples. A API, a exportação CSV, a busca global e a auditoria tratam o valor como texto puro (o próprio Markdown); apenas telas de leitura o renderizam formatado, e a edição usa o [editor](#editor-markdown).
+Campos de texto longo podem habilitar **texto formatado**, armazenado em um dialeto pequeno e fechado de Markdown (epic [#827](https://github.com/alaorneto/skeleton/issues/827)). Na [interface declarativa](#campo-formatado-na-interface-declarativa) todo campo de texto longo é formatado por padrão; nas telas próprias do núcleo e das apps o recurso é opt-in por campo: comentários, páginas em blocos e textos de aviso permanecem em texto simples. A API, a exportação CSV, a busca global e a auditoria tratam o valor como texto puro (o próprio Markdown); apenas telas de leitura o renderizam formatado, e a edição usa o [editor](#editor-markdown).
 
 ### O dialeto
 
@@ -648,6 +648,8 @@ Na [interface declarativa](application-admin-ui-plan.md#5-formulário-e-detalhe-
 ```
 
 O formulário utiliza `MarkdownTextarea` com esses recursos; a página de detalhe e campos somente leitura renderizam o HTML no servidor com a mesma lista; a listagem exibe texto plano via `to_plain_text`, truncado como os demais campos. O widget exige o piso `MARKDOWN_WIDGET_CORE_MINIMUM` (0.9.0) em `compatibility.skeleton`: `package build` aplica o piso e a validação recusa versões inferiores. Declarar `markdown_features` sem o widget, informar recursos desconhecidos ou repetidos, ou aplicar o widget a campos não textuais é recusado tanto na validação pura quanto em `skeleton.E013`.
+
+Campos de texto longo usam o editor mesmo sem declarar `markdown` ([#1181](https://github.com/alaorneto/skeleton/issues/1181)): `"widget": "textarea"` (em `TextField` ou `CharField`) e um `TextField` sem widget, inclusive quando a tabela não declara `form`, valem como `markdown` com todos os recursos no formulário, no detalhe e na listagem, sem exigir piso de núcleo. Para restringir os recursos, declare `markdown` com `markdown_features`. Continuam em texto simples os campos só de escrita (fora de `read_fields`, como segredos), os campos com `choices` e os demais widgets (`text`, `json` e outros). Um texto simples já gravado continua legível, porque o dialeto preserva as quebras de linha, mas linhas iniciadas por `-`, `#`, `>` ou `1.` passam a aparecer como listas, títulos ou citações.
 
 O exemplo `notes` demonstra o uso no campo de texto da anotação ([#830](https://github.com/alaorneto/skeleton/issues/830)): `examples/notes/manifest.json` configura `body` com `"widget": "markdown"` (todos os recursos), exibe o campo na lista e exige núcleo `>=0.9.0`.
 

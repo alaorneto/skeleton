@@ -444,6 +444,29 @@ class RecordForm(forms.Form):
         return cleaned
 
 
+def formatted_text_features(spec, name, item=None):
+    """The Markdown features of a field of the declarative UI, or ``None`` when it is plain (#1181).
+
+    The form, the detail and the list ask this one rule, so the editor and the display never
+    disagree: ``markdown`` keeps its declared features; ``textarea`` and a ``TextField`` without a
+    widget (or without a declared layout) are formatted text with every feature. Write-only fields
+    (a secret never shown again), fields with choices and every other widget stay plain.
+    """
+    from skeleton.common.markdown import validate_features
+
+    widget = item.widget if item is not None else None
+    if widget == "markdown":
+        return validate_features(item.markdown_features)
+    if name not in spec.read_fields or widget not in (None, "textarea"):
+        return None
+    model_field = spec.model._meta.get_field(name)
+    if model_field.is_relation or model_field.choices:
+        return None
+    if widget == "textarea" or isinstance(model_field, models.TextField):
+        return validate_features(None)
+    return None
+
+
 def record_form(spec, *, user, data=None, instance=None, operation="edit"):
     from skeleton.records.services import records_data
     from skeleton.system.presentation import get_model_ui
@@ -462,6 +485,14 @@ def record_form(spec, *, user, data=None, instance=None, operation="edit"):
         model_field = spec.model._meta.get_field(name)
         field = _model_form_field(model_field)
         item = declared.get(name)
+        features = formatted_text_features(spec, name, item)
+        if features is not None:
+            from .markdown_widget import MarkdownTextarea
+
+            # Keep what Django already set on the textarea (maxlength from the model field).
+            field.widget = MarkdownTextarea(attrs=dict(field.widget.attrs), features=features)
+        elif item is not None and item.widget == "textarea":
+            field.widget = forms.Textarea(attrs=dict(field.widget.attrs))
         if item is not None:
             if item.label is not None:
                 field.label = item.label
@@ -469,7 +500,6 @@ def record_form(spec, *, user, data=None, instance=None, operation="edit"):
                 field.help_text = item.help_text
             widgets = {
                 "text": forms.TextInput,
-                "textarea": forms.Textarea,
                 "number": forms.NumberInput,
                 "checkbox": forms.CheckboxInput,
                 "date": forms.DateInput,
@@ -481,11 +511,7 @@ def record_form(spec, *, user, data=None, instance=None, operation="edit"):
             }
             if item.widget == "select":
                 field.widget = forms.Select(choices=field.choices)
-            elif item.widget == "markdown":
-                from .markdown_widget import MarkdownTextarea
-
-                field.widget = MarkdownTextarea(features=item.markdown_features)
-            elif item.widget is not None:
+            elif item.widget not in (None, "markdown", "textarea"):
                 field.widget = widgets[item.widget]()
             if item.widget == "date":
                 field.widget.input_type = "date"
