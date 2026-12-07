@@ -6,7 +6,7 @@ from urllib.parse import urlencode
 
 from django import forms
 from django.apps import apps
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import FieldDoesNotExist, PermissionDenied
 from django.db import models
 from django.urls import NoReverseMatch, reverse
 from django.utils import formats, timezone
@@ -26,7 +26,7 @@ from skeleton.system.setup_wizard import all_setup_steps, setup_progress
 from skeleton.tenancy.context import current_context
 from skeleton.web.form_layout import natural_form_span, natural_model_span, pack_spans
 from skeleton.web.form_widgets import MissingPrerequisite
-from skeleton.web.forms import CHANGE_PREFIX
+from skeleton.web.forms import CHANGE_PREFIX, formatted_text_features
 
 UNAVAILABLE = gettext_lazy("Referência indisponível")
 # The access fields of SecuredRecord keep Django's default verbose names in the abstract model
@@ -114,14 +114,18 @@ def _value(field, value):
 
 
 def _markdown_fields(spec):
-    """The fields declared with the markdown widget, by name, with their features (#826)."""
+    """The fields shown as formatted text, by name, with their features (#826, #1181)."""
     _, sections = _layout(spec)
-    return {
-        item.name: item.markdown_features
-        for section in sections
-        for item in section.fields
-        if item.widget == "markdown"
-    }
+    declared = {item.name: item for section in sections for item in section.fields}
+    fields = {}
+    for name in dict.fromkeys((*declared, *spec.read_fields)):
+        try:
+            features = formatted_text_features(spec, name, declared.get(name))
+        except FieldDoesNotExist:
+            continue
+        if features is not None:
+            fields[name] = features
+    return fields
 
 
 def _markdown_entry(entry, value, features):
@@ -440,8 +444,9 @@ def form_sections(form, spec, *, instance=None, user, operation="edit"):
                         ),
                         "_width": _width(item.col_span, natural_model_span(field)),
                     }
-                    if item.widget == "markdown":
-                        entry = _markdown_entry(entry, values[item.name], item.markdown_features)
+                    features = formatted_text_features(spec, item.name, item)
+                    if features is not None:
+                        entry = _markdown_entry(entry, values[item.name], features)
                     fields.append(entry)
                 continue
             if item.name not in form.fields:
@@ -512,8 +517,9 @@ def detail_sections(record, spec, *, user):
                 ),
                 "_width": _width(item.col_span, natural_model_span(field)),
             }
-            if item.widget == "markdown":
-                entry = _markdown_entry(entry, values.get(item.name), item.markdown_features)
+            features = formatted_text_features(spec, item.name, item)
+            if features is not None:
+                entry = _markdown_entry(entry, values.get(item.name), features)
             fields.append(entry)
             seen.add(item.name)
         _pack_section(fields, declared.columns)
@@ -535,23 +541,24 @@ def detail_sections(record, spec, *, user):
                 "label": gettext("Outros dados"),
                 "columns": 2,
                 "tab_id": None,
-                "fields": [
-                    {
-                        "label": _field_label(spec, name),
-                        "read_only": True,
-                        "value": _value(spec.model._meta.get_field(name), values.get(name)),
-                        "col_span": resolve_field_span(
-                            None,
-                            2,
-                            wide=spec.model._meta.get_field(name).get_internal_type() in ("TextField", "JSONField"),
-                        ),
-                    }
-                    for name in remaining
-                ],
+                "fields": [_other_entry(spec, name, values.get(name)) for name in remaining],
             }
         )
     tabs = _tabs(layout, sections)
     return {"sections": sections, "tabs": tabs, "active_tab": tabs[0]["id"] if tabs else None}
+
+
+def _other_entry(spec, name, value):
+    """A field of "Outros dados": readable, but outside the declared layout."""
+    field = spec.model._meta.get_field(name)
+    entry = {
+        "label": _field_label(spec, name),
+        "read_only": True,
+        "value": _value(field, value),
+        "col_span": resolve_field_span(None, 2, wide=field.get_internal_type() in ("TextField", "JSONField")),
+    }
+    features = formatted_text_features(spec, name)
+    return _markdown_entry(entry, value, features) if features is not None else entry
 
 
 def _audit_value(value, redacted):
