@@ -8,6 +8,14 @@ from django.core.exceptions import PermissionDenied
 from skeleton.accounts.providers import GOVBR_SCOPES, configured_providers
 
 
+def _selected_claims(data: dict) -> dict:
+    """The claims allauth reads the email from: the userinfo, else the ID token, else ``data`` itself."""
+    for key in ("userinfo", "id_token"):
+        if isinstance(data.get(key), dict) and data[key]:
+            return data[key]
+    return data
+
+
 class MinimalClaimsMixin:
     def _binding(self):
         binding = configured_providers().get(self.sub_id)
@@ -119,9 +127,12 @@ class MinimalOpenIDConnectProvider(MinimalClaimsMixin, OpenIDConnectProvider):
     def extract_email_addresses(self, data):
         government = self.is_govbr
         claims = data.get("id_token", data) if government else None
-        addresses = super().extract_email_addresses({"id_token": claims} if claims is not None else data)
+        source = {"id_token": claims} if claims is not None else data
+        addresses = super().extract_email_addresses(source)
+        # The raw claim, never allauth's reading of it: from 65.23 it turns "true" and "TRUE" into
+        # True (#1180). Only the JSON boolean proves the email; gov.br sends the exact text "true".
+        proof = _selected_claims(source).get("email_verified")
         for address in addresses:
-            proof = address.verified
             address.verified = proof is True or (government and isinstance(proof, str) and proof == "true")
         return addresses
 
