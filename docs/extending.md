@@ -579,7 +579,7 @@ acme/
   acme_relatorios/
 ```
 
-Cada app é igual à de [`skeleton_startapp`](#começar-uma-app-com-skeleton_startapp), com o manifesto já na versão, no publicador e na faixa de compatibilidade da suíte e com `"suite": "<suite_id>"`, e ganha um `AGENTS.md` que aponta para o da raiz ([contrato de agentes](../AGENTS.md#contrato-de-agentes-em-apps-e-projetos-derivados)). O workflow descobre as apps pelos diretórios com `manifest.json`: carrega todas em `SKELETON_DEV_APPS`, roda `suite-doctor --git-ref HEAD` e os testes de todas; o job de publicação vem comentado, para o operador decidir onde guardar a chave.
+Cada app é igual à de [`skeleton_startapp`](#começar-uma-app-com-skeleton_startapp), com o manifesto já na versão, no publicador e na faixa de compatibilidade da suíte e com `"suite": "<suite_id>"`, e ganha um `AGENTS.md` que aponta para o da raiz ([contrato de agentes](../AGENTS.md#contrato-de-agentes-em-apps-e-projetos-derivados)). O workflow descobre as apps pelos diretórios com `manifest.json`: carrega todas em `SKELETON_DEV_APPS`, roda `suite-doctor --git-ref HEAD`, `django check --fail-level WARNING` e os testes de todas; o job de publicação vem comentado, para o operador decidir onde guardar a chave.
 
 ### O manifesto da suíte
 
@@ -634,6 +634,8 @@ export DJANGO_SETTINGS_MODULE=skeleton.testing.host.settings
 export SKELETON_DEV_APPS="$(for m in $PWD/*/manifest.json; do printf '%s,' "$(dirname "$m")"; done)"
 python -m pytest
 ```
+
+A suíte também existe em desenvolvimento: o núcleo lê o `suite.json` do diretório acima de cada checkout de `SKELETON_DEV_APPS` (a estrutura de `skeleton_startsuite`) e registra a suíte com origem `development`, só nos perfis de desenvolvimento e teste. Os membros carregados entram na suíte como numa instalação (os opcionais carregados contam como escolhidos), por isso `python -m django check --fail-level WARNING` passa sem `skeleton.W063` e acusa `skeleton.E063` quando um membro tem outra versão que a do `suite.json`. Deixar um membro fora de `SKELETON_DEV_APPS` não é erro. Uma app que declara `suite` sem esse `suite.json` acima dela recebe o `W063`: clone o repositório da suíte inteiro. O CI gerado roda esse check ([referência dos checks](checks.md)).
 
 Para acrescentar uma app a uma suíte existente, use o gerador de apps com `--suite`: ele cria a app dentro da suíte, na versão, no publicador e nas faixas da suíte, com `suite` no manifesto, e a inclui no fim de `members.required` do `suite.json` (com `--optional`, de `members.optional`), a única parte que ele reescreve. A suíte precisa estar consistente antes (todas as apps na versão da suíte), o `--publisher` precisa ser o da suíte, e `--suite` não se combina com `--standalone` nem com `--directory`:
 

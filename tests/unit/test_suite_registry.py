@@ -1,5 +1,7 @@
 """The installed suite in the core registry and its checks (#1149)."""
 
+from dataclasses import replace
+
 import pytest
 from django.core.exceptions import ValidationError
 
@@ -184,3 +186,38 @@ def test_navigation_groups_members_under_their_suite_in_manifest_order(registry)
     assert standalone == {"suite": None, "entries": [{"app_label": "loose", "label": "Loose"}]}
     assert group_by_suite([entries[0]]) == [{"suite": None, "entries": [entries[0]]}]
     assert group_by_suite([]) == [{"suite": None, "entries": []}]
+
+
+def test_a_suite_under_development_is_checked_but_may_be_loaded_in_part(registry, monkeypatch, subtests):
+    """#1192: the suite of SKELETON_DEV_APPS: members left out are fine, a divergent version is not."""
+    from skeleton.conf import dev_apps
+
+    development = {**RECORD, "origin": "development", "members": {**RECORD["members"], "optional": []}}
+    load_suites(None, {SUITE: development})
+    assert get_suite(SUITE).origin == "development"
+    monkeypatch.setattr(dev_apps, "registered_checkouts", lambda: {"acme_a": None, "acme_d": None})
+    cases = {
+        "only one member loaded": ({"acme_a": app("acme_a")}, []),
+        "member at another version": ({"acme_a": app("acme_a", "1.3.0")}, [("skeleton.E063", SUITE)]),
+        "checkout of a suite without its suite.json": (
+            {"acme_d": replace(app("acme_d", suite="com.example.later"), package_name="acme_d")},
+            [("skeleton.W063", "acme_d")],
+        ),
+    }
+    for name, (manifests, expected) in cases.items():
+        with subtests.test(name):
+            registry._manifests.clear()
+            registry._manifests.update(manifests)
+            problems = suite_checks()
+            assert _codes(problems) == expected
+            if expected == [("skeleton.E063", SUITE)]:
+                assert "suite-version" in problems[0].hint
+            if expected == [("skeleton.W063", "acme_d")]:
+                assert "suite.json" in problems[0].msg
+
+
+def test_a_suite_under_development_never_replaces_an_installed_one(registry):
+    from django.core.exceptions import ImproperlyConfigured
+
+    with pytest.raises(ImproperlyConfigured):
+        load_suites(Inventory({SUITE: RECORD}), {SUITE: {**RECORD, "origin": "development"}})

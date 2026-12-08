@@ -17,8 +17,11 @@ class SystemConfig(AppConfig):
 
         from .app_registry import load_suites
 
-        # The suites installed as one unit (#1149), read once from the deployment inventory.
-        load_suites(getattr(settings, "SKELETON_DEPLOYMENT_STATE", None))
+        # The suites installed as one unit (#1149), read once from the deployment inventory, and
+        # those of the checkouts under development (#1192, development and test profiles only).
+        load_suites(
+            getattr(settings, "SKELETON_DEPLOYMENT_STATE", None), getattr(settings, "SKELETON_DEV_SUITES", None)
+        )
         from . import checks  # noqa: F401 - registra os system checks
         from .jobs import register_package_jobs, register_system_jobs
 

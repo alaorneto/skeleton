@@ -152,6 +152,58 @@ def dev_app_configs(paths) -> list[str]:
     return configs
 
 
+def dev_suite_records(paths) -> dict[str, dict]:
+    """The suites of the checkouts in ``paths``, as records of the inventory ``suites`` section (#1192).
+
+    A checkout belongs to the suite whose ``suite.json`` sits in its parent directory: the layout
+    of ``skeleton_startsuite`` (one directory per app under the suite root). The suite is read and
+    validated like a published one and registered with ``origin: "development"``: its loaded
+    optional members count as chosen, and the checks compare versions and declarations as in an
+    installation. Nothing is read outside the parent directory of a listed checkout.
+    """
+    from skeleton.system.packaging.errors import PackageError
+    from skeleton.system.packaging.suite import SUITE_FILE, read_suite_file, suite_icon_markup
+
+    loaded, roots = set(), {}
+    for raw in paths:
+        raw = str(raw).strip()
+        if not raw:
+            continue
+        root = Path(raw).expanduser().resolve()
+        manifest = _manifest(root)
+        loaded.add(manifest["app_id"])
+        suite_file = root.parent / SUITE_FILE
+        if suite_file.is_file():
+            roots.setdefault(suite_file, root)
+    records: dict[str, dict] = {}
+    for suite_file, root in roots.items():
+        try:
+            suite = read_suite_file(suite_file, files=False)
+            icon = suite_icon_markup(suite_file.parent, suite)
+        except (OSError, PackageError) as exc:
+            raise ImproperlyConfigured(f"SKELETON_DEV_APPS: {suite_file}: suíte inválida: {exc}") from exc
+        if suite["suite_id"] in records:
+            _fail(root, f"a suíte {suite['suite_id']!r} aparece em mais de um diretório.")
+        record = {
+            "version": suite["version"],
+            "publisher": suite["publisher"],
+            "name": suite["name"],
+            "description": suite["description"],
+            "documentation_root": suite["documentation_root"],
+            "configuration": list(suite.get("configuration") or []),
+            "compatibility": dict(suite["compatibility"]),
+            "members": {
+                "required": list(suite["members"]["required"]),
+                "optional": [app_id for app_id in suite["members"]["optional"] if app_id in loaded],
+            },
+            "origin": "development",
+        }
+        if icon:
+            record["icon"] = icon
+        records[suite["suite_id"]] = record
+    return records
+
+
 def registered_checkouts() -> dict[str, Path]:
     """Package name -> checkout of the apps loaded by :func:`dev_app_configs` in this process."""
     for finder in sys.meta_path:

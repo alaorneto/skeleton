@@ -129,6 +129,7 @@ def test_the_generated_ci_tests_every_app_and_has_no_secret(tmp_path):
     assert f'SKELETON_VERSION: "{core_version()["version"]}"' in text
     assert "for manifest in */manifest.json" in text and "GITHUB_ENV" in text
     assert "suite-doctor acme --git-ref HEAD" in text and "path: acme" in text
+    assert "django check --fail-level WARNING" in text  # The suite is read from suite.json (#1192).
     assert "secrets." not in text and "PRIVATE KEY" not in text
     assert not re.search(r"(^|[\s(\[])@[A-Za-z0-9-]", text, re.MULTILINE)  # no GitHub mention
     yaml = pytest.importorskip("yaml")  # not a dependency of the core
