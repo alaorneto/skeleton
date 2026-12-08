@@ -1,6 +1,6 @@
 # CI de ${suite_name}: testes de todas as apps no PostgreSQL com a role runtime e diagnóstico da suíte.
 # O núcleo vem dos wheels publicados na release (SKELETON_VERSION): o do núcleo e o da biblioteca de
-# protocolo, da qual ele depende; o repositório não contém cópia deles.
+# protocolo, da qual ele depende, conferidos pelo SHA256SUMS da release (.github/install-core.sh); o repositório não contém cópia deles.
 # As apps são os diretórios com manifest.json: uma app nova entra sem mudar este arquivo.
 # As senhas abaixo são de um container descartável do próprio job, não segredos.
 name: CI
@@ -45,10 +45,10 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.14"
-      - name: Instalar o núcleo da release
+      - name: Instalar o núcleo da release, conferido pelo SHA256SUMS
         run: |
           python -m pip install pytest pytest-django
-          python -m pip install "https://github.com/$${SKELETON_REPOSITORY}/releases/download/v$${SKELETON_VERSION}/django_skeleton-$${SKELETON_VERSION}-py3-none-any.whl" "https://github.com/$${SKELETON_REPOSITORY}/releases/download/v$${SKELETON_VERSION}/skeleton_protocol-$${SKELETON_VERSION}-py3-none-any.whl"
+          bash ${directory}/.github/install-core.sh
       - name: Carregar todas as apps da suíte
         working-directory: ${directory}
         run: |
@@ -79,7 +79,7 @@ jobs:
   #     - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
   #       with:
   #         python-version: "3.14"
-  #     - run: python -m pip install "https://github.com/$${SKELETON_REPOSITORY}/releases/download/v$${SKELETON_VERSION}/django_skeleton-$${SKELETON_VERSION}-py3-none-any.whl" "https://github.com/$${SKELETON_REPOSITORY}/releases/download/v$${SKELETON_VERSION}/skeleton_protocol-$${SKELETON_VERSION}-py3-none-any.whl"
+  #     - run: bash ${directory}/.github/install-core.sh
   #     - name: Conferir que a tag é a versão da suíte
   #       run: |
   #         version="$$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' ${directory}/suite.json)"

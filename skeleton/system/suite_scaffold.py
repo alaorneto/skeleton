@@ -176,6 +176,10 @@ def render_suite_files(suite):
         "description": suite.description or suite.name,
     }
     files = {target: _render(source, values) for target, source in SUITE_LAYOUT.items()}
+    # The script of the standalone app repository (#1194): the core wheels checked by SHA256SUMS.
+    files[".github/install-core.sh"] = Template(
+        (TEMPLATE_ROOT / "install-core.sh-tpl").read_text(encoding="utf-8")
+    ).substitute(values)
     files["icon.svg"] = SUITE_ICON
     manifest = suite.manifest
     for member in suite.apps:

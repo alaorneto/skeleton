@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Instala o núcleo da release v$$SKELETON_VERSION de $$SKELETON_REPOSITORY, sem token (repositório público).
+# São dois wheels: o do núcleo e o da biblioteca de protocolo que ele fixa (skeleton-protocol==).
+# O do protocolo tem a versão do agente, não a do núcleo, por isso o nome vem do SHA256SUMS da
+# release. Os dois são conferidos por esse SHA256SUMS antes da instalação: um checksum divergente,
+# um wheel ausente ou mais de um wheel do protocolo param a instalação.
+set -euo pipefail
+: "$${SKELETON_VERSION:?defina SKELETON_VERSION}" "$${SKELETON_REPOSITORY:?defina SKELETON_REPOSITORY}"
+base="https://github.com/$${SKELETON_REPOSITORY}/releases/download/v$${SKELETON_VERSION}"
+work="$$(mktemp -d)"
+trap 'rm -rf "$$work"' EXIT
+cd "$$work"
+curl -fsSL --retry 3 -o SHA256SUMS "$$base/SHA256SUMS"
+core="django_skeleton-$${SKELETON_VERSION}-py3-none-any.whl"
+awk -v core="$$core" '$$2 == core' SHA256SUMS > core.sha256
+awk '$$2 ~ /^skeleton_protocol-[0-9][^\/]*-py3-none-any[.]whl$$/' SHA256SUMS > protocol.sha256
+if [ "$$(wc -l < core.sha256)" -ne 1 ] || [ "$$(wc -l < protocol.sha256)" -ne 1 ]; then
+  echo "O SHA256SUMS da release v$${SKELETON_VERSION} precisa listar $$core e um único wheel skeleton_protocol." >&2
+  exit 1
+fi
+protocol="$$(awk '{print $$2}' protocol.sha256)"
+curl -fsSL --retry 3 -o "$$core" "$$base/$$core"
+curl -fsSL --retry 3 -o "$$protocol" "$$base/$$protocol"
+cat core.sha256 protocol.sha256 | sha256sum --check --strict
+python -m pip install "$$work/$$core" "$$work/$$protocol"

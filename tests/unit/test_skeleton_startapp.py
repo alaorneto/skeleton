@@ -172,7 +172,14 @@ def test_templates_are_declared_as_package_data():
         assert any(fnmatch(relative.as_posix(), pattern) for pattern in patterns), relative
 
 
-STANDALONE_FILES = {".gitattributes", ".gitignore", ".github/workflows/ci.yml", "pyproject.toml", "README.md"}
+STANDALONE_FILES = {
+    ".gitattributes",
+    ".gitignore",
+    ".github/workflows/ci.yml",
+    ".github/install-core.sh",
+    "pyproject.toml",
+    "README.md",
+}
 
 
 def generated_files(root):
@@ -210,6 +217,8 @@ def test_the_generated_ci_has_no_secret_nor_mention(tmp_path):
     assert f'SKELETON_VERSION: "{core_version()["version"]}"' in text
     assert "SKELETON_DEV_APPS: ${{ github.workspace }}/project_tasks" in text
     assert "path: project_tasks" in text and "doctor project_tasks --git-ref HEAD" in text
+    # The protocol wheel has the agent version: its name comes from SHA256SUMS, never SKELETON_VERSION (#1194).
+    assert "skeleton_protocol-" not in text and "bash project_tasks/.github/install-core.sh" in text
     assert "secrets." not in text and "PRIVATE KEY" not in text
     assert not re.search(r"(^|[\s(\[])@[A-Za-z0-9-]", text, re.MULTILINE)  # no GitHub mention
     yaml = pytest.importorskip("yaml")  # not a dependency of the core; the pre-commit hook also checks it
