@@ -83,7 +83,7 @@ def published(tmp_path, keys):
     return {"root": root, "out": out, "members": members, "suite": suite}
 
 
-def index(keys, output, *artifacts, generation=1, previous=None):
+def index(keys, output, *artifacts, generation=1, previous=None, drop=False):
     arguments = [
         "index",
         *map(str, artifacts),
@@ -102,6 +102,8 @@ def index(keys, output, *artifacts, generation=1, previous=None):
     ]
     if previous:
         arguments += ["--previous", str(previous)]
+    if drop:
+        arguments.append("--drop-legacy-suites")
     packages.main(arguments)
     return validate_catalog(output, keys["trust"])
 
@@ -230,6 +232,41 @@ def test_a_v4_index_refuses_a_suite_whose_members_differ(published, keys, tmp_pa
             expires_at=future(),
             suites=[*body["suites"], v3],
         )
+
+
+def test_the_first_signed_suite_over_a_v3_index_needs_drop_legacy_suites(published, keys, tmp_path, capsys):
+    """#1193: a publisher with format 3 suites moves to format 4 with the core CLI only."""
+    plain = index(keys, tmp_path / "plain.json", *published["members"].values())
+    legacy = {
+        "suite_id": "com.example.legacy",
+        "version": "1.4.0",
+        "channel": "stable",
+        "name": "Acme (formato 3)",
+        "description": "Suíte sem pacote assinado.",
+        "notes": "",
+        "members": {A: "1.4.0", B: "1.4.0"},
+    }
+    v3 = build_catalog(
+        plain["entries"],
+        tmp_path / "v3.json",
+        keys["private"],
+        publisher=PUBLISHER,
+        generation=2,
+        expires_at=future(),
+        suites=[legacy],
+    )
+    assert validate_catalog(v3, keys["trust"])["catalog_version"] == 3
+    capsys.readouterr()
+    with pytest.raises(SystemExit):
+        index(keys, tmp_path / "refused.json", published["suite"], generation=3, previous=v3)
+    assert "--drop-legacy-suites" in capsys.readouterr().err
+    assert not (tmp_path / "refused.json").exists()
+    body = index(keys, tmp_path / "v4.json", published["suite"], generation=3, previous=v3, drop=True)
+    assert body["catalog_version"] == 4 and [suite["suite_id"] for suite in body["suites"]] == [SUITE_ID]
+    assert body["entries"] == plain["entries"]  # The previous entries, never rewritten.
+    report = json.loads(capsys.readouterr().out)
+    assert report["dropped_suites"] == [{"suite_id": "com.example.legacy", "version": "1.4.0", "channel": "stable"}]
+    packages.main(["validate-index", str(tmp_path / "v4.json"), "--trust-store", str(keys["store"])])
 
 
 def git(root, *arguments):

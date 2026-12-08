@@ -84,6 +84,12 @@ def configure_parser(parser):
     index.add_argument(
         "--previous", help="Previous signed index whose entries are kept (may be expired); its generation must grow."
     )
+    index.add_argument(
+        "--drop-legacy-suites",
+        action="store_true",
+        help="Leave out of --previous the format 3 suites, which have no signed package (#1193); their members "
+        "stay as apps. Needed once to publish the first .sksuite over a format 3 index.",
+    )
     validate_index = commands.add_parser("validate-index")
     validate_index.add_argument("path")
     validate_index.add_argument("--trust-store", required=True)
@@ -349,6 +355,17 @@ def _run_index(options):
             entries[positions[0]] = entry  # The new artifact replaces the entry of the same identity.
         else:
             entries.append(entry)
+    legacy = [suite for suite in suites if "artifact" not in suite]
+    dropped = []
+    if legacy and options.get("drop_legacy_suites"):
+        # Only left out, never rewritten: the entries of their members stay as they were signed.
+        suites = [suite for suite in suites if "artifact" in suite]
+        dropped = [{key: suite[key] for key in ("suite_id", "version", "channel")} for suite in legacy]
+    elif legacy and len(legacy) != len(suites):
+        _fail(
+            "The previous index has format 3 suites, without a signed package, which cannot be republished beside "
+            "a signed suite: pass --drop-legacy-suites to leave them out (their members stay as apps)."
+        )
     path = build_catalog(
         entries,
         options["output"],
@@ -358,7 +375,10 @@ def _run_index(options):
         expires_at=options["expires_at"],
         suites=suites,
     )
-    return {"index": str(path), "entries": len(entries), "suites": len(suites), "generation": options["generation"]}
+    result = {"index": str(path), "entries": len(entries), "suites": len(suites), "generation": options["generation"]}
+    if options.get("drop_legacy_suites"):
+        result["dropped_suites"] = dropped
+    return result
 
 
 def _run_validate_index(options):
