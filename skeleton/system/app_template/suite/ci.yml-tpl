@@ -59,6 +59,9 @@ jobs:
         run: python -m skeleton.system.packages suite-doctor ${directory} --git-ref HEAD
       - name: Provisionar o banco de teste
         run: python -m skeleton.testing.database provision --database ci_skeleton_test
+      - name: Checks do Django, com a suíte lida do suite.json
+        working-directory: ${directory}
+        run: python -m django check --fail-level WARNING
       - name: Testes
         working-directory: ${directory}
         run: python -m pytest -q
