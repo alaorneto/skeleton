@@ -488,7 +488,19 @@ python -m skeleton.system.packages index dist/*.skapp dist/*.sksuite \
 - **A entrada da suíte no índice** fica em `suites`: `{"suite_id", "kind": "suite", "version", "channel", "name", "description", "notes", "compatibility": {"skeleton", "python"}, "artifact", "digest", "signature", "publisher", "dependencies", "conflicts", "members": {"<app_id>": {"version", "digest", "optional"}}}`. Todo membro precisa ser uma entrada `kind: "app"` do mesmo índice, no mesmo canal, na versão da suíte, com o mesmo publicador e o digest que a suíte fixa; ao menos um membro é obrigatório.
 - Limites: até 64 membros por suíte e 256 suítes por índice; `suite_id` segue o formato dos IDs de componente e não pode repetir um `component_id` do índice.
 - `--previous` preserva as suítes já publicadas; um `.sksuite` novo com a mesma identidade (`suite_id`, versão e canal) substitui a anterior.
-- **Formato 4 e piso do agente.** Um índice com `.sksuite` sai com `catalog_version: 4`; sem suíte, continua no formato 2. O formato 3 (suítes declaradas no índice sem pacote próprio, #1088) continua legível e é mantido por `--previous`, mas não é mais gerado nem misturado a uma suíte assinada (recompile-a com `build-suite`). Agentes que não conhecem o formato 4 recusam o índice e marcam a fonte como indisponível (`catalogue_verification_failed`): só passe a publicar suítes assinadas quando as instâncias que leem a fonte estiverem com o agente `0.21.0` ou mais novo.
+- **Formato 4 e piso do agente.** Um índice com `.sksuite` sai com `catalog_version: 4`; sem suíte, continua no formato 2. O formato 3 (suítes declaradas no índice sem pacote próprio, #1088) continua legível e é mantido por `--previous`, mas não é mais gerado nem misturado a uma suíte assinada. Agentes que não conhecem o formato 4 recusam o índice e marcam a fonte como indisponível (`catalogue_verification_failed`): só passe a publicar suítes assinadas quando as instâncias que leem a fonte estiverem com o agente `0.21.0` ou mais novo.
+
+**Do formato 3 ao 4.** Um publicador que já tem suítes no formato 3 faz a primeira publicação de uma suíte assinada com `--drop-legacy-suites`, uma única vez:
+
+```bash
+python -m skeleton.system.packages index dist/*.skapp dist/*.sksuite \
+  --previous previous/skeleton-index.json --drop-legacy-suites --artifact-base v1.4.0 \
+  --output skeleton-index.json --private-key /caminho/da/chave/privada.pem \
+  --trust-store trust.json --publisher acme --expires-at 2027-06-30T00:00:00Z --generation 9
+python -m skeleton.system.packages validate-index --trust-store trust.json skeleton-index.json
+```
+
+A opção só **descarta** do índice anterior as suítes sem `.sksuite` e lista cada uma em `dropped_suites` (`suite_id`, versão e canal) na saída. Ela nunca reescreve uma entrada: os pacotes das versões antigas continuam no índice como apps, com os mesmos digests, e só a instalação "como suíte" delas sai. O índice anterior continua conferido como sempre (assinatura e publicador, em todos os canais), e a geração precisa crescer. Recompilar as versões antigas com `build-suite` não serve: os manifestos delas não declaram `suite`, e o pacote novo teria outro digest. Sem a opção, `index` recusa misturar as duas formas e a mensagem aponta para ela. Nas publicações seguintes, o índice anterior já está no formato 4 e a opção não é mais necessária.
 
 **Verificação no agente.** Ao preparar a instalação de uma suíte assinada, o agente baixa o `.sksuite` antes de qualquer membro e confere o digest do índice, a assinatura e o publicador (`suite_signature_invalid`, `publisher_not_approved`), e que os membros fixados são exatamente os do índice, com os mesmos digests (`suite_member_set_mismatch`, `suite_member_missing`, `suite_member_digest_mismatch`). Cada pacote de membro baixado depois precisa ter o digest fixado e declarar a suíte e a versão dela (`suite_member_digest_mismatch`, `suite_member_not_declared`, `suite_member_version_mismatch`; um pacote que não é membro, `suite_member_extra`). Um digest divergente do índice segue o [aceite do administrador](updates.md#digest-diferente-do-índice-1139), também para o `.sksuite`.
 

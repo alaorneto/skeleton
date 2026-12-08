@@ -162,7 +162,7 @@ def signed(path, catalog, private):
     return Path(path)
 
 
-def run_index(keys, tmp_path, *artifacts, output, generation, previous=None):
+def run_index(keys, tmp_path, *artifacts, output, generation, previous=None, drop=False):
     arguments = [
         "index",
         *map(str, artifacts),
@@ -181,6 +181,8 @@ def run_index(keys, tmp_path, *artifacts, output, generation, previous=None):
     ]
     if previous:
         arguments += ["--previous", str(previous)]
+    if drop:
+        arguments.append("--drop-legacy-suites")
     packages.main(arguments)
     return validate_catalog(output, keys["trust"])
 
@@ -196,3 +198,34 @@ def test_the_index_no_longer_reads_suite_json(keys, tmp_path):
     previous = signed(tmp_path / "previous.json", body(APPS, None, version=2), keys["private"])
     with pytest.raises(SystemExit):
         packages.main(["index", "--suite", str(tmp_path / "suite.json"), "--previous", str(previous)])
+
+
+def test_drop_legacy_suites_leaves_the_v3_suites_out_and_keeps_every_entry(keys, tmp_path, capsys):
+    """#1193: the members stay as apps; the output names each suite left out."""
+    other = suite(suite_id="acme-beta", channel="beta", members={"acme_c": "1.3.0"})
+    previous = signed(
+        tmp_path / "previous.json",
+        body([*APPS, entry("acme_c", "1.3.0", channel="beta")], [suite(), other]),
+        keys["private"],
+    )
+    capsys.readouterr()
+    dropped = run_index(keys, tmp_path, output=tmp_path / "v2.json", generation=2, previous=previous, drop=True)
+    assert dropped["catalog_version"] == 2 and not dropped.get("suites")
+    written = json.loads((tmp_path / "v2.json").read_text())["catalog"]
+    assert written["entries"] == [*APPS, entry("acme_c", "1.3.0", channel="beta")]  # Every channel kept.
+    report = json.loads(capsys.readouterr().out)
+    assert report["dropped_suites"] == [
+        {"suite_id": "acme-core", "version": "1.4.0", "channel": "stable"},
+        {"suite_id": "acme-beta", "version": "1.4.0", "channel": "beta"},
+    ]
+
+
+def test_drop_legacy_suites_still_verifies_the_previous_index(keys, tmp_path, capsys):
+    previous = signed(tmp_path / "previous.json", body(APPS, [suite()]), keys["private"])
+    envelope = json.loads(previous.read_text())
+    envelope["catalog"]["suites"][0]["name"] = "Another"
+    previous.write_text(json.dumps(envelope))
+    with pytest.raises(SystemExit):
+        run_index(keys, tmp_path, output=tmp_path / "out.json", generation=2, previous=previous, drop=True)
+    assert "signature" in capsys.readouterr().err.lower()
+    assert not (tmp_path / "out.json").exists()

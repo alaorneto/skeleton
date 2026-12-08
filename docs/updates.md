@@ -57,7 +57,7 @@ O agente valida a assinatura do índice e de cada pacote contra as chaves que o 
 | alvo | Combinação de interpretador e plataforma: `implementation_name`, `python_version`, `platform_machine` e `sys_platform` (ex.: `cp314-manylinux_2_28_x86_64`). |
 | ambiente do publicador | Lock e wheels de um alvo, extraídos de um pacote de release e armazenados pelo agente. |
 | índice de releases | Catálogo assinado, publicado como o asset `skeleton-index.json` do release mais recente. |
-| suíte | Conjunto de apps integradas de um produto, desenvolvidas e versionadas juntas (todas na mesma versão), que o publicador declara no índice assinado (formato 3) para serem instaladas juntas ([conceito](concepts.md#suíte-de-apps), [criar](extending.md#criar-uma-suíte-de-apps), [publicar](extending.md#suítes-de-apps)). |
+| suíte | Conjunto de apps integradas de um produto, desenvolvidas e versionadas juntas (todas na mesma versão), que o publicador publica num pacote assinado (`.sksuite`) listado no índice (formato 4; o formato 3, sem pacote, ainda é lido) para serem instaladas juntas ([conceito](concepts.md#suíte-de-apps), [criar](extending.md#criar-uma-suíte-de-apps), [publicar](extending.md#suítes-de-apps)). |
 | fonte | Origem consultada pelo agente para descobrir releases: `path`, `url` ou `github` (definida no arquivo do agente ou cadastrada pela tela). |
 | caminho de atualização | Sequência ordenada de versões entre a instalada e a mais recente alcançável. |
 | passo | Uma operação completa do agente: plano, confirmação, manutenção, backup, migrations e cutover. |
@@ -261,7 +261,7 @@ Apps continuam distribuídas como pacotes de componente. Cada app publica seu í
 - **Junto com o resto.** "Atualizar todas as apps" e o passo do núcleo movem cada suíte inteira (todos os membros na mesma versão, nunca um só); um passo do núcleo sem versão compatível da suíte fica bloqueado citando-a. Uma app ou suíte que declara dependência de uma suíte a traz para o plano.
 - **Envio manual.** Em "Enviar pacote", envie o `.sksuite` e os `.skapp` dos membros e use os digests juntos em Instalar (ou Atualizar, numa suíte instalada): o plano vira o da suíte. Faltando um membro obrigatório, a prévia recusa com `suite_member_missing`.
 
-Suítes de índices formato 3 (sem `.sksuite`) continuam instaláveis como antes, mas os membros ficam avulsos; a próxima instalação da suíte assinada os adota.
+Suítes de índices formato 3 (sem `.sksuite`) continuam instaláveis como antes, mas os membros ficam avulsos; a próxima instalação da suíte assinada os adota. O publicador passa ao formato 4 com `package index --drop-legacy-suites` ([do formato 3 ao 4](extending.md#suítes-de-apps)).
 
 Um passo do núcleo só é oferecido quando todas as apps instaladas têm versão compatível nas fontes ([passo a passo](#passo-a-passo-e-a-regra-de-linhas)); um pacote do núcleo enviado à mão que deixe uma app incompatível ainda é recusado na checagem de dependências da prévia, com sugestão de versão quando disponível nas fontes.
 
