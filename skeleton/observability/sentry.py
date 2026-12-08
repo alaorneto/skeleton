@@ -1,9 +1,11 @@
 """Sentry error reports (#177), with personal data and secrets removed before sending.
 
 Sentry starts only when ``SKELETON_SENTRY_DSN`` (a secret of the instance catalog) is set and the
-``[sentry]`` extra is installed; otherwise ``sentry_sdk`` is never imported. ``send_default_pii``
-stays off, request bodies are never read, local variables and source lines are not collected,
-and performance monitoring is off (tracing is OpenTelemetry's job, #176).
+``[sentry]`` extra is installed; otherwise ``sentry_sdk`` is never imported. With ``sentry-sdk`` 3
+(#1175) every category of ``data_collection`` is at its most closed value (no user, cookies,
+headers, query strings, bodies, SQL parameters, local variables nor source lines), request bodies
+are never read, logs and metrics are never sent, and performance monitoring is off (no sample rate
+nor sampler: no span leaves; tracing is OpenTelemetry's job, #176).
 
 :func:`before_send` is the last step and works by allowlist, like the JSON logs: it rebuilds the
 event from the exception types and code positions, the log event name, the safe structured
@@ -16,6 +18,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from copy import deepcopy
 from typing import Any
 from uuid import UUID
 
@@ -39,6 +42,8 @@ _FUNCTION = re.compile(r"[A-Za-z_<][A-Za-z0-9_.<>]{0,199}")
 _HEX = re.compile(r"[0-9a-f]{16,32}")
 _CATEGORY = re.compile(r"[a-z][a-z0-9_.]{0,63}")
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE)
+# A Django route pattern: path segments and <converter:name> placeholders, nothing else (#1175).
+_ROUTE = re.compile(r"/[A-Za-z0-9_/<>:.\-]{0,199}")
 
 _configured = False
 
@@ -122,11 +127,16 @@ def safe_breadcrumb(crumb: Mapping[str, Any]) -> dict[str, Any]:
 def _safe_transaction(event: Mapping[str, Any]) -> str | None:
     """The route pattern the SDK resolved; a raw request path (source ``url``) never passes (#326).
 
-    The format test stays as a second defense: a value in the name still drops it.
+    The source is not enough: without tracing, sentry-sdk 3 names the transaction after the last
+    no-op span, such as the text of a SQL query, and keeps the source ``route`` (#1175). So a
+    ``route`` must look like a route pattern and a ``component`` or ``task`` like a dotted name.
+    The format test stays as a further defense: a value in the name still drops it.
     """
     value = event.get("transaction")
     source = _mapping(event.get("transaction_info")).get("source")
     if source not in TRANSACTION_SOURCES or not isinstance(value, str) or len(value) > 200:
+        return None
+    if not (_ROUTE if source == "route" else _DOTTED).fullmatch(value):
         return None
     if "@" in value or "?" in value or _UUID.search(value):
         return None
@@ -193,27 +203,57 @@ def before_breadcrumb(crumb: Any, hint: Any = None) -> dict[str, Any]:
     return safe_breadcrumb(crumb)
 
 
-def drop_transaction(event: Any, hint: Any = None) -> None:
+def drop(item: Any, hint: Any = None) -> None:
+    """Sentry logs and metrics never leave the process: the JSON logs are the source (#1175)."""
     return None
+
+
+# The most closed value of every category the SDK collects (#1175): the SDK default collects them
+# all. Unknown future categories keep the SDK default, so before_send stays the allowlist.
+DATA_COLLECTION: dict[str, Any] = {
+    "user_info": False,
+    "cookies": {"mode": "off"},
+    "http_headers": {"request": {"mode": "off"}},
+    "http_bodies": [],
+    "url_query_params": {"mode": "off"},
+    "graphql": {"document": False, "variables": False},
+    "gen_ai": {"inputs": False, "outputs": False},
+    "mcp": {"inputs": False, "outputs": False},
+    "database_query_data": False,
+    "queues": False,
+    "stack_frame_variables": False,
+    "frame_context_lines": 0,
+}
 
 
 def sentry_options() -> dict[str, Any]:
     """Every option that keeps data out; the DSN is the only one taken from configuration."""
+    import logging
+
     from sentry_sdk.integrations.django import DjangoIntegration
+    from sentry_sdk.integrations.logging import LoggingIntegration
 
     return {
         "dsn": sentry_dsn(),
-        "send_default_pii": False,
+        "data_collection": deepcopy(DATA_COLLECTION),
         "before_send": before_send,
         "before_breadcrumb": before_breadcrumb,
-        "before_send_transaction": drop_transaction,
+        "before_send_log": drop,
+        "before_send_metric": drop,
         "max_request_body_size": "never",
-        "include_local_variables": False,
-        "include_source_context": False,
         "attach_stacktrace": False,
         "auto_session_tracking": False,
+        "send_client_reports": False,
+        # Neither a rate nor a sampler: tracing is off and no transaction or span is created.
         "traces_sample_rate": None,
-        "integrations": [DjangoIntegration(transaction_style="url", middleware_spans=False, signals_spans=False)],
+        "traces_sampler": None,
+        "integrations": [
+            # The transaction is named by the resolved route (source "route"); the path never (#326).
+            DjangoIntegration(middleware_spans=False, signals_spans=False, cache_spans=False),
+            # As with sentry-sdk 2: error logs become events and info logs breadcrumbs, both redacted;
+            # no record becomes a Sentry log (level=None), the default of the SDK 3 integration.
+            LoggingIntegration(level=None, event_level=logging.ERROR, breadcrumb_level=logging.INFO),
+        ],
     }
 
 

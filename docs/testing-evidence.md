@@ -1216,6 +1216,27 @@ Cobertura nova, em `tests/unit/test_observability_sentry.py`:
 
 **Não verificado:** o envio a um projeto Sentry real e a integração do SDK com o Django num request que falha (o `before_send` foi exercitado com eventos sintéticos e com o cliente real fora do Django).
 
+### Sentry com `sentry-sdk` 3 (#1175)
+
+| Ambiente | Comando | Resultado |
+|---|---|---|
+| Windows 11, CPython 3.14.7, `sentry-sdk` 3.0.2, PostgreSQL local de `tools/dev_postgres.py` (role runtime) | `pytest tests/integration/test_sentry_envelope.py tests/unit/test_observability_sentry.py` | 15 passed |
+
+Cobertura nova:
+- `tests/integration/test_sentry_envelope.py`: `sentry_sdk.init` real com as opções do núcleo, as integrações do Django e de logging e um transporte em memória.
+  - Uma view autenticada lança uma exceção com email e token na mensagem, numa requisição com query string, cookie e cabeçalho sensíveis.
+  - O envelope tem um único item `event`: sem transação, span, log, sessão nem relatório do cliente.
+  - Nenhum desses valores aparece, nem o texto de SQL ou o caminho bruto como nome de transação.
+  - O evento só tem chaves da lista permitida; os frames trazem só arquivo sem diretório, linha, função, módulo e `in_app`.
+  - Um log `INFO` não vira nada, e um log `ERROR` vira um evento redigido (nome do evento e `safe_fields`).
+- `tests/unit/test_observability_sentry.py`: o cliente do SDK 3 inicia sem aviso, com todas as categorias de `data_collection` resolvidas no valor mais fechado. Logs, métricas, sessões, relatórios do cliente e tracing ficam desligados. Uma transação com `source` `route` que não tem forma de padrão de rota, como um SQL, é descartada.
+
+Achados da migração:
+- Sem tracing, o SDK 3 troca o nome da transação pelo do último span vazio (o texto de uma consulta) e mantém `source: route`. O `before_send` passou a exigir a forma de rota.
+- A integração de logging do SDK 3 envia, por padrão, todo registro `INFO` como log do Sentry e deixa de criar eventos a partir de erros. O núcleo a configura explicitamente.
+
+**Não verificado:** o envio a um projeto Sentry real.
+
 ### Verificação conjunta do epic
 
 Com os três commits na branch, no mesmo PostgreSQL local:

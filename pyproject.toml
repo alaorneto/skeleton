@@ -50,7 +50,7 @@ otel = [
     "opentelemetry-instrumentation-psycopg>=0.66b3,<1",
 ]
 # Error reporting to Sentry with PII and secrets removed, behind SKELETON_SENTRY_DSN (#177).
-sentry = ["sentry-sdk>=2.20,<3"]
+sentry = ["sentry-sdk>=3.0.2,<4"]
 
 [project.scripts]
 skeleton-core = "skeleton.distribution:main"

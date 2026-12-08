@@ -160,6 +160,19 @@ def test_raw_request_path_is_never_sent_as_transaction():
         assert raw not in repr(clean)
 
 
+def test_a_transaction_that_is_not_a_route_pattern_is_dropped():
+    """sentry-sdk 3 without tracing names the transaction after a no-op span, keeping source route (#1175)."""
+    for source, value in (
+        ("route", 'SELECT "sk_accounts_user"."email" FROM "sk_accounts_user" WHERE id = %s'),
+        ("route", "SELECT 1"),
+        ("route", "dashboard view"),
+        ("component", "skeleton.web.views dashboard"),
+        ("task", "/o/<uuid:organization_id>/"),
+    ):
+        clean = sentry.redact_event({"transaction": value, "transaction_info": {"source": source}})
+        assert "transaction" not in clean and "transaction_info" not in clean, value
+
+
 def test_route_pattern_is_kept_as_transaction():
     for source, value in (
         ("route", "/o/<uuid:organization_id>/"),
@@ -230,14 +243,53 @@ def test_real_client_sends_only_the_redacted_event():
     assert "user" not in payloads[0]
 
 
-def test_options_keep_pii_off():
+def test_options_keep_every_collection_closed():
+    """sentry-sdk 3 (#1175): data_collection at its most closed value; logs, metrics and tracing off."""
     options = sentry.sentry_options()
-    assert options["send_default_pii"] is False
-    assert options["before_send"] is sentry.before_send
+    assert options["before_send"] is sentry.before_send and options["before_breadcrumb"] is sentry.before_breadcrumb
     assert options["max_request_body_size"] == "never"
-    assert options["include_local_variables"] is False and options["include_source_context"] is False
-    assert options["traces_sample_rate"] is None
-    assert options["before_send_transaction"]({"type": "transaction"}, {}) is None
+    assert options["traces_sample_rate"] is None and options["traces_sampler"] is None
+    assert options["before_send_log"]({"body": EMAIL}, {}) is None
+    assert options["before_send_metric"]({"name": "x"}, {}) is None
+    assert options["auto_session_tracking"] is False and options["send_client_reports"] is False
+    # The options of sentry-sdk 2 that the client of 3 refuses.
+    assert not {
+        "send_default_pii",
+        "include_local_variables",
+        "include_source_context",
+        "before_send_transaction",
+    } & set(options)
+    assert options["data_collection"] == sentry.DATA_COLLECTION
+    assert options["data_collection"] is not sentry.DATA_COLLECTION
+
+
+def test_the_sdk_3_client_starts_without_warnings_and_resolves_every_category_closed():
+    import warnings
+
+    assert sentry_sdk.VERSION.split(".")[0] == "3"
+    options = {key: value for key, value in sentry.sentry_options().items() if key not in {"dsn", "integrations"}}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        client = sentry_sdk.Client(
+            dsn="https://public@o0.ingest.example.invalid/1",
+            transport=CaptureTransport,
+            default_integrations=False,
+            **options,
+        )
+    collection = client.options["data_collection"]
+    try:
+        assert collection["user_info"] is False and collection["http_bodies"] == []
+        for key in ("cookies", "url_query_params"):
+            assert collection[key]["mode"] == "off"
+        assert collection["http_headers"]["request"]["mode"] == "off"
+        assert collection["stack_frame_variables"] is False and collection["frame_context_lines"] == 0
+        assert collection["database_query_data"] is False and collection["queues"] is False
+        for key in ("graphql", "gen_ai", "mcp"):
+            assert not any(collection[key].values()), key
+        # A category the SDK may add later is not in DATA_COLLECTION; before_send stays the allowlist.
+        assert set(sentry.DATA_COLLECTION) <= set(collection)
+    finally:
+        client.close(timeout=1)
 
 
 def test_nothing_is_initialized_without_a_dsn_or_the_extra(settings, monkeypatch):
@@ -255,7 +307,7 @@ def test_nothing_is_initialized_without_a_dsn_or_the_extra(settings, monkeypatch
     assert sentry.configure_sentry() is False, "initialized once"
     (options,) = calls
     assert options["dsn"] == "https://public@o0.ingest.example.invalid/1"
-    assert options["send_default_pii"] is False and options["before_send"] is sentry.before_send
+    assert options["before_send"] is sentry.before_send and options["data_collection"]["user_info"] is False
 
 
 def test_check_warns_when_the_dsn_is_set_without_the_extra(settings, monkeypatch):
