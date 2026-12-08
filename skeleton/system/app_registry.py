@@ -654,9 +654,22 @@ def unregister_suite(suite_id):
     _suites.pop(suite_id, None)
 
 
-def load_suites(inventory):
-    """Register the suites of the deployment inventory (``DeploymentInventory.suites``)."""
-    for suite_id, record in sorted((getattr(inventory, "suites", None) or {}).items()):
+def load_suites(inventory, development=None):
+    """Register the suites of the deployment inventory (``DeploymentInventory.suites``).
+
+    ``development`` holds the suites of the checkouts of ``SKELETON_DEV_APPS`` (#1192), records of
+    the same shape read from their ``suite.json``; one of them never replaces an installed suite.
+    """
+    installed = getattr(inventory, "suites", None) or {}
+    for suite_id, record in sorted(installed.items()):
+        register_suite(SuiteManifest.from_inventory(suite_id, record))
+    for suite_id, record in sorted((development or {}).items()):
+        if suite_id in installed:
+            from django.core.exceptions import ImproperlyConfigured
+
+            raise ImproperlyConfigured(
+                f"SKELETON_DEV_APPS: a suíte {suite_id} já está instalada; remova-a do inventário para desenvolvê-la."
+            )
         register_suite(SuiteManifest.from_inventory(suite_id, record))
 
 

@@ -12,7 +12,7 @@ def _apply_dev_apps(base):
         libraries_required_by,
         retained_snapshot_paths,
     )
-    from skeleton.conf.dev_apps import dev_app_configs, dev_app_manifests
+    from skeleton.conf.dev_apps import dev_app_configs, dev_app_manifests, dev_suite_records
 
     extra_libs = libraries_required_by(dev_app_manifests(dev_apps))
     bundled_installed = installed_bundled_names(base.get("SKELETON_BUNDLED_INSTALLED", ()), extra_libs)
@@ -36,6 +36,7 @@ def _apply_dev_apps(base):
         "SKELETON_BUNDLED_INSTALLED": bundled_installed,
         "SKELETON_BUNDLED_RETAINED": retained_names,
         "SKELETON_RETAINED_SCHEMA_PATHS": retained_paths,
+        "SKELETON_DEV_SUITES": dev_suite_records(dev_apps),
     }
 
 

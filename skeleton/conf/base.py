@@ -558,6 +558,8 @@ if SKELETON_PACKAGE_MAX_BYTES < 1:
 # profiles (skeleton.conf.profiles._apply_dev_apps); every other profile refuses a non-empty value
 # without ever registering a meta_path finder (#894).
 SKELETON_DEV_APPS = tuple(env.list("SKELETON_DEV_APPS", default=[]))
+# The suites of those checkouts (#1192), read from the suite.json above them by the same profiles.
+SKELETON_DEV_SUITES = {}
 # First-party apps of the core wheel (#66): opt-in by name from the fixed map, never by import path.
 # They come before the managed apps: a managed app may depend on them, never the reverse (#254).
 # A first-party library is installed without the opt-in when an installed app needs it (#793).
