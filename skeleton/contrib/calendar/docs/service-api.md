@@ -4,7 +4,7 @@
 `CalendarService` é o contrato em processo da agenda. Outras apps o utilizam para consultar calendários e ocorrências, criar, alterar e cancelar eventos e verificar horários ocupados, sempre respeitando a autorização do ator no contexto. A agenda é uma biblioteca e não tem telas de membro ([#1111](https://github.com/alaorneto/skeleton/issues/1111)): a app que a usa desenha calendários e eventos, e oferece renomear, compartilhar, excluir, baixar e assinar calendários pelos métodos abaixo.
 
 ## Dependência
-`app_id`: `org.skeleton.calendar`. Faixa recomendada: `{"org.skeleton.calendar": ">=0.21.0,<0.22.0"}`. Importe exclusivamente `skeleton.contrib.calendar.service_api`.
+`app_id`: `org.skeleton.calendar`. Faixa recomendada: `{"org.skeleton.calendar": ">=0.22.0,<0.23.0"}`. Importe exclusivamente `skeleton.contrib.calendar.service_api`.
 
 A agenda é uma biblioteca first-party: ela é instalada automaticamente com a app que a declara, não tem disponibilidade nem ativação próprias e fica efetiva em uma organização enquanto houver uma app ativa ali que dependa dela.
 
