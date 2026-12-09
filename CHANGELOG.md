@@ -2,6 +2,44 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.22.0](https://github.com/alaorneto/skeleton/compare/v0.21.0...v0.22.0) — 2026-12-09
+
+### ⚠ Mudanças incompatíveis
+
+- **web:** usar o editor Markdown nos campos de texto longo da interface declarativa (PR [#1195](https://github.com/alaorneto/skeleton/pull/1195)) — Campos de texto longo da interface declarativa (TextField sem widget ou widget textarea) passam a usar o editor Markdown e a ser exibidos formatados: texto existente com caracteres de Markdown aparece diferente. Só apresentação, sem mudança de dados nem de manifesto; na dúvida entre minor e major, proposto o maior.
+- **observability:** migrar o relato de erros para o sentry-sdk 3 (PR [#1199](https://github.com/alaorneto/skeleton/pull/1199)) — label `breaking-change`; O extra [sentry] passa a exigir sentry-sdk 3 (>=3.0.2,<4): projeto derivado que fixa sentry-sdk 2 ou chama a API 2 do SDK diretamente precisa migrar; a configuração do núcleo (SKELETON_SENTRY_DSN) não muda e o evento sai com menos dados, não mais.
+
+### Funcionalidades
+
+- Renderizar Markdown em PDF paginado com timbre, sem acesso externo ([#1184](https://github.com/alaorneto/skeleton/issues/1184)) — PR [#1191](https://github.com/alaorneto/skeleton/pull/1191)
+- Cadastrar templates de documento na administração da organização ([#1185](https://github.com/alaorneto/skeleton/issues/1185)) — PR [#1191](https://github.com/alaorneto/skeleton/pull/1191)
+- Emitir e guardar documentos PDF selados a partir de registros ([#1186](https://github.com/alaorneto/skeleton/issues/1186)) — PR [#1191](https://github.com/alaorneto/skeleton/pull/1191)
+- Oferecer DocumentService às apps na API de serviços ([#1187](https://github.com/alaorneto/skeleton/issues/1187)) — PR [#1191](https://github.com/alaorneto/skeleton/pull/1191)
+- Mostrar e emitir documentos na página do registro ([#1188](https://github.com/alaorneto/skeleton/issues/1188)) — PR [#1191](https://github.com/alaorneto/skeleton/pull/1191)
+- Permitir que apps tragam templates de documento no pacote ([#1189](https://github.com/alaorneto/skeleton/issues/1189)) — PR [#1191](https://github.com/alaorneto/skeleton/pull/1191)
+- Oferecer às apps o HTTP de saída para os hosts declarados no manifesto ([#1201](https://github.com/alaorneto/skeleton/issues/1201)) — PR [#1207](https://github.com/alaorneto/skeleton/pull/1207)
+- Guardar segredos de app por organização, cifrados e só de escrita ([#1202](https://github.com/alaorneto/skeleton/issues/1202)) — PR [#1207](https://github.com/alaorneto/skeleton/pull/1207)
+- Receber webhooks de provedores nas apps, com assinatura verificada ([#1203](https://github.com/alaorneto/skeleton/issues/1203)) — PR [#1207](https://github.com/alaorneto/skeleton/pull/1207)
+- Emitir links públicos de uso único para ações de apps ([#1204](https://github.com/alaorneto/skeleton/issues/1204)) — PR [#1207](https://github.com/alaorneto/skeleton/pull/1207)
+- Enviar e-mail transacional de apps para um endereço ([#1205](https://github.com/alaorneto/skeleton/issues/1205)) — PR [#1207](https://github.com/alaorneto/skeleton/pull/1207)
+
+### Melhorias
+
+- Usar o editor Markdown nos campos de texto longo da interface declarativa ([#1181](https://github.com/alaorneto/skeleton/issues/1181)) — PR [#1195](https://github.com/alaorneto/skeleton/pull/1195)
+- Publicar a primeira suíte assinada sobre um índice com suítes do formato 3 ([#1193](https://github.com/alaorneto/skeleton/issues/1193)) — PR [#1198](https://github.com/alaorneto/skeleton/pull/1198)
+
+### Correções
+
+- Prova de e-mail OIDC aceita "true" em texto com django-allauth 65.23 ([#1180](https://github.com/alaorneto/skeleton/issues/1180)) — PR [#1160](https://github.com/alaorneto/skeleton/pull/1160)
+- Não acusar W063 para apps de suíte carregadas por SKELETON_DEV_APPS ([#1192](https://github.com/alaorneto/skeleton/issues/1192)) — PR [#1196](https://github.com/alaorneto/skeleton/pull/1196)
+- Instalar no CI gerado a roda do protocolo que a release anexa, conferida pelo SHA256SUMS ([#1194](https://github.com/alaorneto/skeleton/issues/1194)) — PR [#1197](https://github.com/alaorneto/skeleton/pull/1197)
+
+### Manutenção
+
+- Adicionar o WeasyPrint como extra pdf na imagem e no CI ([#1183](https://github.com/alaorneto/skeleton/issues/1183)) — PR [#1191](https://github.com/alaorneto/skeleton/pull/1191)
+- Migrar o relato de erros para o sentry-sdk 3 ([#1175](https://github.com/alaorneto/skeleton/issues/1175)) — PR [#1199](https://github.com/alaorneto/skeleton/pull/1199)
+- **deps:** Bump actions/setup-node from 7.1.0 to 7.2.0 (PR [#1156](https://github.com/alaorneto/skeleton/pull/1156)) — parte de [#1190](https://github.com/alaorneto/skeleton/issues/1190)
+
 ## [0.21.0](https://github.com/alaorneto/skeleton/compare/v0.20.0...v0.21.0) — 2026-12-06
 
 ### Funcionalidades
