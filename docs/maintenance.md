@@ -40,7 +40,7 @@ Em um cluster de vários nós, ative a manutenção no balanceador que atende to
 
 ## Rotação das chaves de cifra
 
-Os segredos gravados no banco usam seis keyrings Fernet independentes: `MFA_ENCRYPTION_KEYS`, `IDENTITY_PROVIDER_ENCRYPTION_KEYS`, `INTEGRATION_ENCRYPTION_KEYS` (webhooks e Web Push), `BILLING_ENCRYPTION_KEYS`, `REMOTE_INSTANCE_ENCRYPTION_KEYS` e `FILES_STORAGE_ENCRYPTION_KEYS`. Cada um é uma lista ordenada: a primeira chave cifra e todas decifram. Para aposentar uma chave antiga sem perder dado ([#904](https://github.com/alaorneto/skeleton/issues/904)):
+Os segredos gravados no banco usam sete keyrings Fernet independentes: `MFA_ENCRYPTION_KEYS`, `IDENTITY_PROVIDER_ENCRYPTION_KEYS`, `INTEGRATION_ENCRYPTION_KEYS` (webhooks e Web Push), `BILLING_ENCRYPTION_KEYS`, `REMOTE_INSTANCE_ENCRYPTION_KEYS`, `FILES_STORAGE_ENCRYPTION_KEYS` e `APP_SECRET_ENCRYPTION_KEYS` (segredos das apps e corpos dos webhooks que elas recebem). Cada um é uma lista ordenada: a primeira chave cifra e todas decifram. Para aposentar uma chave antiga sem perder dado ([#904](https://github.com/alaorneto/skeleton/issues/904)):
 
 1. Faça backup protegido e confirme a recuperação com as chaves atuais.
 2. Distribua a lista `nova,antiga` a todos os processos e reinicie.

@@ -205,6 +205,7 @@ Uma app só pode importar do núcleo os nomes listados abaixo. A coluna "Uso" re
 |---|---|
 | `skeleton.service_api` e submódulos | Base, erros, DTOs e serviços do núcleo |
 | `skeleton.service_api.insights` | `register_instance_metric`: métricas da app somadas aos números de gestão da instância; recusa prefixos do núcleo (`organizations`, `members`, `storage`, `apps`, `billing`), exige códigos `^[a-z0-9_.]{1,120}$` e isola falhas por coletor ([API de gestão](platform-api.md#resumo-e-métricas-skeletoninsights)) |
+| `skeleton.service_api.outbound`, `skeleton.service_api.app_secrets`, `skeleton.service_api.inbound_webhooks`, `skeleton.service_api.public_links`, `skeleton.service_api.mail` | Integrações externas (desde 0.22.0, [#1200](https://github.com/alaorneto/skeleton/issues/1200)): só os serviços, os DTOs e os registros em `ready()` — `OutboundService`, `OutboundResponse`; `AppSecretService`, `SealedSecret`; `InboundWebhookService`, `InboundDeliveryData`, `InboundRequest`, `InboundEvent`, `InboundRejected`, `register_inbound_webhook`; `PublicLinkService`, `IssuedLink`, `PublicLinkVisit`, `PublicLinkPage`, `register_public_link`; `MailService`, `MailReceipt`. O transporte da saída nunca é contrato: os testes o trocam por `skeleton.testing.outbound` ([integrações externas](extending.md#integrações-externas-das-apps)) |
 | `skeleton.common.models` | Bases `SystemRecord`, `OrganizationRecord`, `SecuredRecord` e o `SealableMixin` dos registros selados |
 | `skeleton.common.money` | Dinheiro em inteiros da menor unidade: `parse`, `format_amount`, `scale`, `percent`, `exponent`, `validate_currency` e a tabela `CURRENCY_EXPONENTS` |
 | `skeleton.common.markdown` | Texto formatado em Markdown ([texto formatado](ui-design.md#texto-formatado-markdown)): `render_html` (HTML já escapado), `to_plain_text` (texto sem marcadores), `validate_features`, a lista `FEATURES`, o limite `MAX_SOURCE_LENGTH` e os erros `MarkdownError` e `MarkdownTooLong`; nos templates, os filtros `markdown` e `markdown_plain` de `{% load skeleton_markdown %}` |
@@ -241,7 +242,7 @@ Uma app só pode importar do núcleo os nomes listados abaixo. A coluna "Uso" re
 | `skeleton.integrations.tokens.scopes` | `register_token_scope` em `ready()` (escopos nomeados, como o feed da agenda) |
 | `skeleton.tenancy.aggregate` | `aggregate_route`, `for_each_organization` (leitura de várias organizações) e `user_context` (contexto global da pessoa na parte sem organização de uma rota agregada; recusa aninhar) |
 | `skeleton.system.applications` | `application_state` e `require_application_enabled`, transitórios até o `ApplicationService` substituí-los |
-| `skeleton.testing` | Kit de contrato e cenários, só em testes |
+| `skeleton.testing` | Kit de contrato e cenários, só em testes; `skeleton.testing.outbound` (desde 0.22.0) traz o dublê da saída HTTP (`outbound_double`, `block_network`) |
 
 Para ler a própria configuração ou verificar se outra app está ativa, use o `ApplicationService` ([#105](https://github.com/alaorneto/skeleton/issues/105)); `skeleton.system.applications.application_state` segue permitido temporariamente nesta versão. Importar outros módulos do núcleo gera o aviso `skeleton.W019` nesta versão e passará a erro numa próxima. A restrição abrange também `from skeleton.common import models` e imports sob `TYPE_CHECKING`; para tipar o parâmetro `actor` sem importar o modelo do núcleo, use `django.contrib.auth.base_user.AbstractBaseUser`.
 
@@ -290,6 +291,11 @@ O núcleo expõe sua própria API de serviços em submódulos de `skeleton.servi
 | `RemoteInstanceService` | `skeleton.service_api.remote_instances` | `connections`, `instance`, `organizations`, `organization`, `invoices`, `payments`, `metrics` (só em jobs da organização liberada; [API de gestão](platform-api.md#instância-central-conexões-remotas)) | [#712](https://github.com/alaorneto/skeleton/issues/712) |
 | `BillingService` | `skeleton.service_api.billing` | `access_state`, `entitlement`, `storage_allowance`, `check_quota`, `record_usage`, `void_usage`, `check_usage`, `usage`, `subscription`, `list_invoices`, `packages`, `current_packages`, `change_base_package`, `add_addon`, `remove_addon`, `next_invoice`, `consumption`, `set_contracted_allowance`, `set_overage_cap`, `cancel`, `resume`, `redeem_voucher`, `update_account`, `checkout` | [#404](https://github.com/alaorneto/skeleton/issues/404), [#1040](https://github.com/alaorneto/skeleton/issues/1040), [#1087](https://github.com/alaorneto/skeleton/issues/1087) |
 | `FlowService` | `skeleton.service_api.flows` | `start`, `signal`, `instance`, `instances`, `history`, `tasks`, `open_task_count`, `task`, `claim_task`, `release_task`, `reassign_task`, `complete_task`, `decide_task`, `cancel`, `suspend`, `resume`, `retry` | [#205](https://github.com/alaorneto/skeleton/issues/205) |
+| `OutboundService` | `skeleton.service_api.outbound` | `request` | [#1201](https://github.com/alaorneto/skeleton/issues/1201) |
+| `AppSecretService` | `skeleton.service_api.app_secrets` | `get` | [#1202](https://github.com/alaorneto/skeleton/issues/1202) |
+| `InboundWebhookService` | `skeleton.service_api.inbound_webhooks` | `delivery` | [#1203](https://github.com/alaorneto/skeleton/issues/1203) |
+| `PublicLinkService` | `skeleton.service_api.public_links` | `issue`, `revoke` | [#1204](https://github.com/alaorneto/skeleton/issues/1204) |
+| `MailService` | `skeleton.service_api.mail` | `send` | [#1205](https://github.com/alaorneto/skeleton/issues/1205) |
 
 ### IdentityService
 
@@ -622,6 +628,23 @@ FlowService().decide_task(actor=request.user, task_id=task.sysid, expected_revis
 - Dados de formulário entram como tupla de pares `(campo, valor)`, aceitando somente campos declarados na etapa e na transição selecionada.
 - `InstanceInfo.data` e `ActivityEntry` nunca incluem campos sensíveis. Comentários de etapas aparecem no histórico para quem lê a instância e são redigidos apenas na auditoria.
 - Todas as operações rodam na transação do chamador: em rollback, nenhuma instância, tarefa, job, evento ou notificação persiste.
+
+### Integrações externas: OutboundService, AppSecretService, InboundWebhookService, PublicLinkService e MailService
+
+Desde 0.22.0 ([#1200](https://github.com/alaorneto/skeleton/issues/1200)). Os cinco serviços servem só à app chamadora (`calling_app_label()`), ativa na organização do contexto, e aceitam `actor=None` em `system_context`. O manifesto declara o que a app usa; o guia está em [integrações externas das apps](extending.md#integrações-externas-das-apps).
+
+| Método | Autorização | Erros |
+|---|---|---|
+| `OutboundService.request(*, actor, method, url, headers=(), body=None, max_response_bytes=65536) -> OutboundResponse` | app chamadora, só hosts e portas de `runtime.outbound_hosts`; fora de uma requisição HTTP (job, consumidor, comando) | `Forbidden` (`refused:host_not_declared` antes do DNS; `refused:scheme`, `refused:port`, `refused:blocked_address`, `refused:unresolvable`, `refused:invalid_url` do cliente de saída; `outbound_in_request`; `caller_not_app`), `InvalidInput` (método fora de GET, HEAD, POST, PUT, PATCH e DELETE; cabeçalho com quebra de linha; corpo acima de 1 MiB; limite de resposta fora de 1 byte a 1 MiB), `Unavailable` (app desativada; `network_error`, com nova tentativa do job) |
+| `AppSecretService.get(*, actor, name) -> SealedSecret \| None` | só a app que declarou o segredo em `runtime.secret_fields`, em `system_context` de uma organização | `ContextRequired`, `Forbidden` (`caller_not_app`), `InvalidInput` (segredo não declarado), `Unavailable` |
+| `InboundWebhookService.delivery(*, actor, delivery_id) -> InboundDeliveryData` | só a app dona do webhook, em `system_context` da organização da entrega | `ContextRequired`, `Forbidden` (`caller_not_app`), `InvalidInput`, `NotFound` (outra organização, outra app ou inexistente) |
+| `PublicLinkService.issue(*, actor, scope, table_key, record_id, expires_at, max_uses=1) -> IssuedLink` | app chamadora com o escopo declarado e o handler registrado, numa tabela dela; com `actor`, a pessoa lê o registro | `ContextRequired`, `Forbidden` (`caller_not_app`, `foreign_table`), `InvalidInput` (escopo, validade futura de até 90 dias, 1 a 100 usos), `NotFound`, `Unavailable` |
+| `PublicLinkService.revoke(*, actor, link_id) -> bool` | só a app que emitiu o link; `False` se já estava revogado | `Forbidden`, `InvalidInput`, `NotFound` |
+| `MailService.send(*, actor, to, subject, text, html=None, idempotency_key) -> MailReceipt` | app chamadora, numa organização | `ContextRequired`, `Forbidden` (`caller_not_app`), `InvalidInput` (endereço, quebra de linha no endereço ou assunto, tamanhos, chave), `Conflict("idempotency_mismatch")`, `Unavailable` |
+
+`OutboundResponse` traz `status`, `headers` (pares com nomes em minúsculas), `body_base64` e `truncated`, com `header(name)`, `content()`, `text()` e `json()`; redirecionamentos voltam como 3xx. `SealedSecret` traz o texto cifrado e o keyring, nunca mostra o valor em `repr`/`str` e decifra em `reveal()`. `InboundDeliveryData` traz `sysid`, `code`, `event_id`, `event_type`, `content_type`, `received_at`, `body_base64` (vazio depois da retenção curta) e `body_purged`, com `content()`, `text()` e `json()`. `IssuedLink` traz `sysid`, `scope`, `path`, `url` (vazio sem endereço público), `expires_at`, `max_uses` e `token`, que só existe nesta resposta. `MailReceipt` traz `sysid`, `state` e `duplicate`.
+
+`register_inbound_webhook("<app>.<código>", verifier, job)` e `register_public_link("<app>.<escopo>", handler)` são funções de registro em `ready()`, não métodos de serviço; os contratos do verificador e do handler estão em [webhooks recebidos por apps](webhooks.md#webhooks-recebidos-por-apps) e [links públicos de apps](access-control.md#links-públicos-de-apps). O email está em [notificações](notifications.md#email-enviado-por-apps).
 
 ### Superfícies do núcleo sobre os serviços
 
