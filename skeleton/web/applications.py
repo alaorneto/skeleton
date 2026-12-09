@@ -247,6 +247,11 @@ def application_activate(request, organization_id, app_label):
     return redirect("application-list", organization_id=organization_id)
 
 
+def _printable_secret(value):
+    if any(ord(character) < 32 or ord(character) == 127 for character in value):
+        raise forms.ValidationError(gettext("Use só caracteres imprimíveis."))
+
+
 @tenant_page(capability=_apps_capability)
 @require_http_methods(["GET", "POST"])
 def application_configuration(request, organization_id, app_label):
@@ -265,6 +270,31 @@ def application_configuration(request, organization_id, app_label):
             fields[field.name] = forms.BooleanField(required=False, **options)
         else:
             fields[field.name] = forms.IntegerField(**options)
+    # Secrets (#1202): write-only, never sent back; an empty field keeps the stored value.
+    from skeleton.system.app_secrets import MAX_SECRET_LENGTH, secret_states
+
+    from .form_widgets import SecretInput
+
+    stored_secrets = secret_states(app_label) if manifest.secret_fields else {}
+    for secret in manifest.secret_fields:
+        status_text = gettext("Definido.") if stored_secrets.get(secret.name) else gettext("Não definido.")
+        fields[f"secret_{secret.name}"] = forms.CharField(
+            required=False,
+            strip=False,
+            max_length=MAX_SECRET_LENGTH,
+            label=secret.label,
+            help_text=" ".join(
+                part
+                for part in (
+                    secret.help_text,
+                    status_text,
+                    gettext("Em branco mantém o valor gravado."),
+                )
+                if part
+            ),
+            widget=SecretInput(),
+            validators=[_printable_secret],
+        )
     dependencies = _dependency_states(service, request.user, manifest)
     fields["enabled"].help_text = gettext("Desativar preserva os registros e a configuração. ") + (
         gettext("Dependências: ")
@@ -315,6 +345,9 @@ def application_configuration(request, organization_id, app_label):
         elif form.is_valid():
             data = dict(form.cleaned_data)
             enabled, revision = data.pop("enabled"), data.pop("revision")
+            secrets_ = {
+                name.removeprefix("secret_"): data.pop(name) for name in list(data) if name.startswith("secret_")
+            }
             try:
                 service.configure(
                     actor=request.user,
@@ -323,6 +356,11 @@ def application_configuration(request, organization_id, app_label):
                     configuration=tuple(data.items()),
                     expected_revision=revision,
                 )
+                if any(secrets_.values()):
+                    from skeleton.system.app_secrets import write_secrets
+
+                    # Audited as a changed row with the value redacted; never logged.
+                    write_secrets(app_label, user=request.user, values=secrets_)
                 messages.success(request, _activation_message(state.label, was_enabled=state.enabled, enabled=enabled))
                 return redirect("application-admin", organization_id=organization_id, app_label=app_label)
             except service_errors.Conflict as exc:
@@ -371,6 +409,14 @@ def application_configuration(request, organization_id, app_label):
     unassigned = [field.name for field in manifest.configuration_fields if field.section_id is None]
     if unassigned:
         sections.append(section("application-configuration", gettext("Configuração"), unassigned))
+    if manifest.secret_fields:
+        sections.append(
+            section(
+                "application-secrets",
+                gettext("Segredos"),
+                [f"secret_{secret.name}" for secret in manifest.secret_fields],
+            )
+        )
     from django.urls import reverse
 
     return render(

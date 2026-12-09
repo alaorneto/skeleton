@@ -2,12 +2,17 @@ from django.urls import path
 
 from skeleton.tenancy.routing import ORG
 
+from .inbound import views as inbound
+from .public_links import views as public_links
 from .tokens import api_views as token_api
 from .tokens import views as tokens
 from .webhooks import api_views, views
 
 app_name = "integrations"
 urlpatterns = [
+    # External integrations of apps (#1203, #1204): no session, no tenant chosen by the caller.
+    path("hooks/<uuid:organization_id>/<str:app_label>/<str:code>/", inbound.receive, name="inbound-webhook"),
+    path("l/<uuid:organization_id>/<str:token>/", public_links.public_link, name="public-link"),
     path("profile/tokens/", tokens.personal_tokens, name="personal-tokens"),
     path("profile/tokens/<uuid:sysid>/revoke/", tokens.personal_token_revoke, name="personal-token-revoke"),
     path(f"{ORG}integrations/service-accounts/", tokens.service_accounts, name="service-accounts"),

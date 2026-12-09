@@ -3,6 +3,7 @@ import uuid
 from django.db import models
 from django.utils.translation import gettext, gettext_lazy
 
+from skeleton.common.crypto import EncryptedTextField
 from skeleton.common.models import OrganizationRecord, SystemRecord
 
 
@@ -104,6 +105,38 @@ class SuiteConfiguration(OrganizationRecord):
         constraints = OrganizationRecord.Meta.constraints + [
             models.UniqueConstraint(fields=("organization", "suite_id"), name="sk_system_suiteconfiguration_unique"),
         ]
+
+
+APP_SECRET_KEYS = "APP_SECRET_ENCRYPTION_KEYS"  # noqa: S105 - the name of a keyring setting
+
+
+class AppSecret(OrganizationRecord):
+    """A secret one organization keeps for an app (#1202): a provider token, a signing secret.
+
+    The app declares it in ``runtime.secret_fields``; the organization administrator writes it on the
+    app's configuration screen and never sees it again. ``value`` is encrypted with
+    ``APP_SECRET_ENCRYPTION_KEYS`` and redacted from the audit, which records only that the row
+    changed; only the owning app reads it, in a job or consumer (``AppSecretService``). Written
+    only by ``skeleton.system.app_secrets``.
+    """
+
+    app_label = models.CharField(max_length=100)
+    name = models.CharField(max_length=40)
+    value = EncryptedTextField(keyring=APP_SECRET_KEYS, blank=True, default="")
+    immutable_fields = ("app_label", "name")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "app_label", "name"),
+                condition=models.Q(deleted_at__isnull=True),
+                name="sk_system_appsecret_unique",
+                violation_error_code="unique",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.app_label}.{self.name}"
 
 
 class ComponentInstallation(SystemRecord):

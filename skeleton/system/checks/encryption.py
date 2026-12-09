@@ -14,6 +14,7 @@ KEYRINGS = (
     ("BILLING_ENCRYPTION_KEYS", "billing"),
     ("REMOTE_INSTANCE_ENCRYPTION_KEYS", "remote instance"),
     ("FILES_STORAGE_ENCRYPTION_KEYS", "storage location"),
+    ("APP_SECRET_ENCRYPTION_KEYS", "app secret"),
 )
 
 

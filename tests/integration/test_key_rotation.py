@@ -169,4 +169,5 @@ def test_every_keyring_with_data_is_known():
         "BILLING_ENCRYPTION_KEYS",
         "REMOTE_INSTANCE_ENCRYPTION_KEYS",
         "FILES_STORAGE_ENCRYPTION_KEYS",
+        "APP_SECRET_ENCRYPTION_KEYS",
     }

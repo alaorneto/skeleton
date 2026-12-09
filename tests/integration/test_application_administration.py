@@ -157,7 +157,12 @@ def test_disabled_app_retains_parameters_but_blocks_business_routes(actor, app_s
     assert form["heading"].value() == "Saved heading"
     assert form.fields["heading"].label == "Tenant heading"
     assert form.fields["heading"].help_text == "Displayed in tenant notes"
-    assert [section["id"] for section in configuration.context["sections"]] == ["application-activation", "general"]
+    # example_notes declares the secret provider_token (#1202): its section follows the configuration.
+    assert [section["id"] for section in configuration.context["sections"]] == [
+        "application-activation",
+        "general",
+        "application-secrets",
+    ]
     with tenant_context(organization_id=organization.pk, actor=user, source="test:read-saved-revision"):
         saved_revision = activation_revision("example_notes")
     assert (

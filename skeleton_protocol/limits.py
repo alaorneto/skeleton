@@ -110,6 +110,17 @@ DEFERRED_PANELS_CORE_MINIMUM = "0.21.0"
 # runtime.document_templates (docs/documents.md, #1189): templates of printable documents shipped
 # with the app, offered to the organizations where it is effective.
 DOCUMENT_TEMPLATES_CORE_MINIMUM = "0.22.0"
+# The external integrations of apps (docs/service-api.md, #1200): runtime.outbound_hosts (#1201),
+# runtime.secret_fields (#1202), runtime.inbound_webhooks (#1203) and runtime.public_links (#1204).
+APP_INTEGRATIONS_CORE_MINIMUM = "0.22.0"
+MAX_OUTBOUND_HOSTS = 16
+MAX_SECRET_FIELDS = 16
+MAX_INBOUND_WEBHOOKS = 8
+MAX_PUBLIC_LINKS = 16
+# One DNS label of an outbound host: lowercase letters, digits and inner hyphens.
+OUTBOUND_HOST_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
+# Names of secrets, codes of inbound webhooks and scopes of public links: lowercase identifiers.
+INTEGRATION_NAME = re.compile(r"[a-z][a-z0-9_]{0,39}\Z")
 MAX_ACCESS_PROFILES = 32
 MAX_PROFILE_PERMISSIONS = 64
 # ``<app_label>.<name>``; at most 64 characters, the length of a role or group code.

@@ -252,7 +252,7 @@ def test_setup_keyrings_match_encryption_checks():
 
     expected = tuple(setting.lower() for setting, _ in encryption.KEYRINGS)
     assert views.KEYRINGS == expected
-    assert len(views.KEYRINGS) == 6
+    assert len(views.KEYRINGS) == 7
     assert set(views.KEYRINGS) <= set(CATALOG)
 
 

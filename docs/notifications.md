@@ -309,6 +309,29 @@ Emails de conta enviados pelo allauth (confirmação de endereço e redefiniçã
 
 A versão em texto simples continua sem marca. Os convites usam `skeleton/tenancy/invitation/{subject,body}.txt` e `body.html`, renderizados no idioma e fuso padrão da organização (e depois da instância), já que a pessoa convidada pode ainda não ter conta.
 
+## Email enviado por apps
+
+Uma app envia um email a um endereço que não é de um membro (o paciente de uma consulta, o tomador de uma nota) pelo `MailService` ([#1205](https://github.com/alaorneto/skeleton/issues/1205)), sem passar pelas notificações:
+
+```python
+from skeleton.service_api.mail import MailService
+
+receipt = MailService().send(
+    actor=None,  # Em system_context; numa requisição, a pessoa que motiva o envio.
+    to="paciente@example.com",
+    subject="Confirme sua consulta",
+    text="Abra o link para confirmar: https://...",
+    html=None,
+    idempotency_key=f"appointment-confirmation:{appointment.sysid}",
+)
+```
+
+- **Validação.** Um único endereço válido (`validate_email`), sem vírgula, espaço nas pontas, quebra de linha ou caractere de controle; assunto de até 200 caracteres sem quebra de linha; texto de até 100 mil caracteres e HTML opcional de até 200 mil; chave de até 200 caracteres. Qualquer violação é `InvalidInput`, nada é gravado.
+- **Idempotência.** A chave vale por app e organização: repetida com o mesmo conteúdo devolve o primeiro recibo (`MailReceipt.duplicate=True`) e não envia de novo; com outro conteúdo, `Conflict("idempotency_mismatch")`.
+- **Envio.** A mensagem e o job `integrations.app_mail` entram na transação do chamador; o job envia depois do commit, pelo `EMAIL_URL` da instância e com o remetente padrão, fora de qualquer transação. Uma falha do backend é repetida com backoff (até 6 tentativas) e a mensagem fecha como `failed`. Diferente de `skeleton.common.mail.schedule_mail`, que só registra a falha, aqui a falha volta ao job para nova tentativa.
+- **Privacidade.** O endereço e o conteúdo ficam em `AppMail` (tabela operacional, sem auditoria, campos pessoais declarados) só até o envio ou a desistência, quando são apagados; o payload do job leva só identificadores, e a falha registra só o nome da exceção, nunca o texto do servidor (que costuma repetir o endereço). Nenhum log, evento ou auditoria contém o endereço. As linhas saem depois de `SKELETON_APP_MAIL_RETENTION_DAYS` (padrão 30) pelo job `integrations.app_mail_retention`.
+- **Fora do escopo.** Anexos e provedores de email próprios da app (que usam o [HTTP de saída](extending.md#integrações-externas-das-apps)).
+
 ## Resumo diário ou semanal
 
 Quem escolhe `daily` ou `weekly` no canal `email` recebe um resumo consolidado em vez de emails individuais. O job periódico `notifications.digest` roda a cada hora, por organização, em transação própria:

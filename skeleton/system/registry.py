@@ -394,6 +394,12 @@ def register_core_specs():
             "global",
             (),
         ),
+        "sk_system.appsecret": (
+            gettext_lazy("Segredos de apps"),
+            gettext_lazy("Token ou segredo que a organização grava para uma app; cifrado, só de escrita (#1202)."),
+            "organization",
+            ("value",),
+        ),
         "sk_system.appinstallation": (
             gettext_lazy("Apps organizacionais"),
             gettext_lazy("Ativação e configuração declarada de extensões por organização."),
@@ -644,6 +650,30 @@ def register_core_specs():
             "organization",
             (),
         ),
+        "sk_integrations.inbounddelivery": (
+            gettext_lazy("Webhooks recebidos por apps"),
+            gettext_lazy(
+                "Chamada verificada de um provedor a uma app, uma vez por evento; corpo cifrado por pouco tempo (#1203)."
+            ),
+            "organization",
+            ("body",),
+        ),
+        "sk_integrations.publiclink": (
+            gettext_lazy("Links públicos de apps"),
+            gettext_lazy(
+                "Link de uso único para um registro de app, sem conta; só o digest do token é guardado (#1204)."
+            ),
+            "organization",
+            ("token_digest",),
+        ),
+        "sk_integrations.appmail": (
+            gettext_lazy("Emails de apps"),
+            gettext_lazy(
+                "Mensagem de uma app até o envio; endereço e conteúdo apagados ao enviar ou desistir (#1205)."
+            ),
+            "organization",
+            (),
+        ),
         "sk_integrations.webhookendpointhealth": (
             gettext_lazy("Saúde dos webhooks"),
             gettext_lazy("Falhas seguidas por endpoint; o limite desativa o endpoint."),
@@ -877,6 +907,8 @@ def register_core_specs():
         "sk_billing.billingaccount": ("legal_name", "billing_email", "tax_id"),
         # The invited address of an external person (#532).
         "sk_tenancy.externalinvitation": ("email",),
+        # The address and content of an app's email until it is sent (#1205).
+        "sk_integrations.appmail": ("recipient", "subject", "text", "html"),
         # The name typed on a member invitation (#1076).
         "sk_tenancy.invitation": ("name",),
         # What an issued document says about a person (#1186).

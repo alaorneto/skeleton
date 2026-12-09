@@ -1,0 +1,150 @@
+"""External integrations in the manifest (#1201-#1204): exact hosts, secrets, inbound webhooks, public links."""
+
+import json
+
+import pytest
+
+from skeleton.system.packages import PackageError, canonical_json, manifest_template, validate_manifest
+from skeleton.system.packaging.limits import APP_INTEGRATIONS_CORE_MINIMUM
+from skeleton.system.packaging.manifest import outbound_host_port
+from skeleton.versioning import version_satisfies
+
+
+def manifest(**runtime):
+    value = manifest_template(
+        app_id="org.test.provider", app_label="acme_provider", package_name="acme_provider", publisher="test-publisher"
+    )
+    value["runtime"].update(runtime)
+    return json.loads(canonical_json(value))
+
+
+SECRET = {"name": "api_token", "label": "Token da API", "help_text": "Fornecido pelo provedor."}
+
+
+def test_the_four_keys_are_accepted_and_read_into_the_registry():
+    accepted = validate_manifest(
+        manifest(
+            outbound_hosts=["api.provider.example", "hooks.provider.example:8443"],
+            secret_fields=[SECRET],
+            inbound_webhooks=[{"code": "status", "label": "Status de mensagens"}],
+            public_links=[{"scope": "confirm", "label": "Confirmar"}, {"scope": "sign"}],
+        )
+    )
+    assert accepted["runtime"]["outbound_hosts"] == ["api.provider.example", "hooks.provider.example:8443"]
+    assert outbound_host_port("api.provider.example") == ("api.provider.example", 443)
+    assert outbound_host_port("hooks.provider.example:8443") == ("hooks.provider.example", 8443)
+    assert APP_INTEGRATIONS_CORE_MINIMUM == "0.22.0"
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "*.provider.example",  # Wildcard.
+        "*",
+        "https://api.provider.example",  # Scheme.
+        "api.provider.example/v1",  # Path.
+        "user@api.provider.example",  # Credentials.
+        "10.0.0.1",  # IP literal.
+        "[::1]",
+        "127.0.0.1:443",
+        "localhost",  # A single label.
+        "API.provider.example",  # Exact lowercase names only.
+        "api.provider.example:0",  # Invalid port.
+        "api.provider.example:65536",
+        "api.provider.example:080",
+        "api.provider.example:",
+        "api..provider.example",
+        "-api.provider.example",
+        "",
+        42,
+    ],
+)
+def test_wildcards_schemes_addresses_and_invalid_ports_are_refused(host):
+    with pytest.raises(PackageError, match="outbound_hosts"):
+        validate_manifest(manifest(outbound_hosts=[host]))
+
+
+def test_host_list_shape_is_refused():
+    for value in ([], "api.provider.example", ["api.provider.example", "api.provider.example:443"]):
+        with pytest.raises(PackageError, match="outbound_hosts"):
+            validate_manifest(manifest(outbound_hosts=value))
+
+
+@pytest.mark.parametrize(
+    "secrets",
+    [
+        [{**SECRET, "name": "Api-Token"}],  # Invalid name.
+        [{**SECRET, "name": "1token"}],
+        [{**SECRET, "name": "a" * 41}],
+        [SECRET, SECRET],  # Repeated.
+        [{"name": "api_token"}],  # No label.
+        [{**SECRET, "extra": True}],  # Unknown key.
+        [{**SECRET, "help_text": "x" * 501}],
+        [],
+    ],
+)
+def test_secret_names_that_are_invalid_or_repeated_are_refused(secrets):
+    with pytest.raises(PackageError):
+        validate_manifest(manifest(secret_fields=secrets))
+
+
+def test_a_secret_cannot_share_the_name_of_a_configuration_field():
+    value = manifest(secret_fields=[{**SECRET, "name": "heading"}])
+    value["runtime"]["configuration_fields"] = [{"name": "heading", "type": "str", "default": "x", "max_length": 20}]
+    with pytest.raises(PackageError, match="configuration field"):
+        validate_manifest(json.loads(canonical_json(value)))
+
+
+@pytest.mark.parametrize(
+    ("key", "entries"),
+    [
+        ("inbound_webhooks", [{"code": "Status", "label": "x"}]),
+        ("inbound_webhooks", [{"code": "status"}]),  # A webhook has a label.
+        ("inbound_webhooks", [{"code": "status", "label": "x"}, {"code": "status", "label": "y"}]),
+        ("inbound_webhooks", [{"code": f"c{index}", "label": "x"} for index in range(9)]),
+        ("public_links", [{"scope": "confirm.read"}]),
+        ("public_links", [{"scope": "confirm"}, {"scope": "confirm"}]),
+        ("public_links", [{"scope": "confirm", "handler": "x"}]),
+    ],
+)
+def test_invalid_webhook_codes_and_link_scopes_are_refused(key, entries):
+    with pytest.raises(PackageError):
+        validate_manifest(manifest(**{key: entries}))
+
+
+@pytest.mark.posix
+def test_the_build_raises_the_floor_of_an_app_with_integrations(tmp_path):
+    from skeleton.system.packages import build_package, initialize_keys, validate_package
+
+    root = tmp_path / "source"
+    root.mkdir()
+    (root / "__init__.py").write_text("")
+    (root / "apps.py").write_text(
+        "from django.apps import AppConfig\nclass DemoConfig(AppConfig):\n"
+        '    name = __package__\n    label = "acme_provider"\n'
+    )
+    (root / "docs").mkdir()
+    (root / "docs/spec.md").write_text("## Contract\nHosts.\n## Acceptance\nHosts.\n")
+    (root / "docs/adr.md").write_text("## Context\nHosts.\n## Decision\nHosts.\n## Consequences\nHosts.\n")
+    # A new publication declares its service API (build_package refuses one without it).
+    (root / "service_api.py").write_text("class DemoService:\n    pass\n")
+    (root / "docs/service-api.md").write_text(
+        "## Serviços\nDemoService.\n## DTOs\nNenhum.\n## Histórico de versões\n0.1.0.\n", encoding="utf-8"
+    )
+    value = manifest_template(
+        app_id="org.test.provider",
+        app_label="acme_provider",
+        package_name="acme_provider",
+        publisher="test-publisher",
+        app_config_class="DemoConfig",
+        service_classes=["DemoService"],
+    )
+    value["runtime"]["outbound_hosts"] = ["api.provider.example"]
+    value["compatibility"]["skeleton"] = ">=0.9.0,<1.0.0"
+    path = root / "manifest.json"
+    path.write_bytes(canonical_json(value))
+    private, public = initialize_keys(tmp_path / "private.pem", tmp_path / "public.pem")
+    package = build_package(root, path, tmp_path / "provider.skapp", private)
+    published = validate_package(package, {"test-publisher": public}).manifest
+    assert version_satisfies(APP_INTEGRATIONS_CORE_MINIMUM, published["compatibility"]["skeleton"])
+    assert not version_satisfies("0.21.0", published["compatibility"]["skeleton"])

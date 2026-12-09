@@ -8,7 +8,7 @@ from skeleton.system.key_rotation import RotationError, known_keyrings, rotate_k
 class Command(BaseCommand):
     help = (
         "Reencrypt every secret of a keyring (MFA_, IDENTITY_PROVIDER_, INTEGRATION_, BILLING_, "
-        "REMOTE_INSTANCE_ or FILES_STORAGE_ENCRYPTION_KEYS) with its first key. Run with the new key "
+        "REMOTE_INSTANCE_, FILES_STORAGE_ or APP_SECRET_ENCRYPTION_KEYS) with its first key. Run with the new key "
         "first and every old key after it; remove an old key only after this succeeds. Prints only "
         "counts and IDs, never a value."
     )
