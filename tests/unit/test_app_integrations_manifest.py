@@ -126,12 +126,18 @@ def test_the_build_raises_the_floor_of_an_app_with_integrations(tmp_path):
     (root / "docs").mkdir()
     (root / "docs/spec.md").write_text("## Contract\nHosts.\n## Acceptance\nHosts.\n")
     (root / "docs/adr.md").write_text("## Context\nHosts.\n## Decision\nHosts.\n## Consequences\nHosts.\n")
+    # A new publication declares its service API (build_package refuses one without it).
+    (root / "service_api.py").write_text("class DemoService:\n    pass\n")
+    (root / "docs/service-api.md").write_text(
+        "## Serviços\nDemoService.\n## DTOs\nNenhum.\n## Histórico de versões\n0.1.0.\n", encoding="utf-8"
+    )
     value = manifest_template(
         app_id="org.test.provider",
         app_label="acme_provider",
         package_name="acme_provider",
         publisher="test-publisher",
         app_config_class="DemoConfig",
+        service_classes=["DemoService"],
     )
     value["runtime"]["outbound_hosts"] = ["api.provider.example"]
     value["compatibility"]["skeleton"] = ">=0.9.0,<1.0.0"
