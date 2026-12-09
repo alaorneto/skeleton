@@ -336,7 +336,14 @@ def test_system_reasons_open_to_http_are_a_closed_list():
         request_context,
     )
 
-    assert VALIDATED_IDENTITY_REASONS == {"invitation:validated", "sso:validated", "external:validated"}
+    assert VALIDATED_IDENTITY_REASONS == {
+        "invitation:validated",
+        "sso:validated",
+        "external:validated",
+        # The provider's call to an app's inbound webhook (#1203) and an app's public link (#1204).
+        "inbound_webhook:received",
+        "public_link:validated",
+    }
     assert PLATFORM_ADMIN_REASONS == {
         "organization:create",
         "organization:bootstrap",

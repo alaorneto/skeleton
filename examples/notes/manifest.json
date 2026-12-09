@@ -20,6 +20,10 @@
     "navigation": [{"label": "Anotações", "url_name": "example_notes:home", "table_key": "example_notes.note", "action": "read"}],
     "documentation_root": "docs",
     "service_api": {"module": "applications.notes.service_api", "classes": ["NoteService"]},
+    "outbound_hosts": ["api.notes-provider.example"],
+    "secret_fields": [{"name": "provider_token", "label": "Token do provedor", "help_text": "Token que o provedor de anotações forneceu; assina os webhooks e autentica as confirmações."}],
+    "inbound_webhooks": [{"code": "provider", "label": "Provedor de anotações"}],
+    "public_links": [{"scope": "confirm", "label": "Confirmar leitura"}],
     "administration": {
       "configuration_sections": [{"id": "general", "label": "Geral", "order": 10}],
       "sections": [{"id": "parameters", "label": "Parâmetros", "order": 20}],

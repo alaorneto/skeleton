@@ -110,6 +110,24 @@ PUBLIC_CORE_NAMES: dict[str, frozenset[str] | None] = {
     "skeleton.web.setup_wizard": frozenset({"setup_step_context"}),
     # Metrics of an app in the management figures of the instance (#710).
     "skeleton.service_api.insights": frozenset({"register_instance_metric"}),
+    # External integrations of apps (#1200): the services, their DTOs and the registrations in ready();
+    # never the transport seam of the outbound HTTP (tests replace it through skeleton.testing.outbound).
+    "skeleton.service_api.outbound": frozenset({"OutboundService", "OutboundResponse"}),
+    "skeleton.service_api.app_secrets": frozenset({"AppSecretService", "SealedSecret"}),
+    "skeleton.service_api.inbound_webhooks": frozenset(
+        {
+            "InboundDeliveryData",
+            "InboundEvent",
+            "InboundRejected",
+            "InboundRequest",
+            "InboundWebhookService",
+            "register_inbound_webhook",
+        }
+    ),
+    "skeleton.service_api.public_links": frozenset(
+        {"IssuedLink", "PublicLinkPage", "PublicLinkService", "PublicLinkVisit", "register_public_link"}
+    ),
+    "skeleton.service_api.mail": frozenset({"MailReceipt", "MailService"}),
     "skeleton.api.views": frozenset({"TenantAPI", "request_fields"}),
     # Operation and schema builders for the ``openapi`` attribute of an app's API views (#178).
     "skeleton.api.openapi": None,

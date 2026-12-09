@@ -51,6 +51,9 @@ class NotesConfig(AppConfig):
         from .widgets import register as register_widgets
 
         register_widgets()  # The dashboard widget example_notes.recent (#620).
+        from .integrations import register as register_integrations
+
+        register_integrations()  # Webhook, secret, public link, email and outbound HTTP (#1200).
         from .slots import register as register_slots
         from .slots import slots_available
 

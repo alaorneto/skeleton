@@ -37,7 +37,19 @@ IdentityRef = HasSysid | UUID | str | None
 # The only system contexts an HTTP request may open (docs/access-control.md). Each is chosen by
 # server code after its own validation, never by a body or header value.
 # ``external:validated`` (#532): the acceptance of an external invitation, after the token and the verified email.
-VALIDATED_IDENTITY_REASONS = frozenset({"invitation:validated", "sso:validated", "external:validated"})
+# ``inbound_webhook:received`` (#1203): the call of a provider to a webhook an enabled app declared, opened
+# by ``skeleton.integrations.inbound.views`` for the organization in the path before the app's verifier.
+# ``public_link:validated`` (#1204): a public link of an app, opened by
+# ``skeleton.integrations.public_links`` for the organization in the path; the token digest is the proof.
+VALIDATED_IDENTITY_REASONS = frozenset(
+    {
+        "invitation:validated",
+        "sso:validated",
+        "external:validated",
+        "inbound_webhook:received",
+        "public_link:validated",
+    }
+)
 PLATFORM_ADMIN_REASONS = frozenset(
     {
         "organization:create",

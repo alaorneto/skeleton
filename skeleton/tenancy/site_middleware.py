@@ -72,6 +72,9 @@ def allowed_global(path, site):
         f"/join/{site.organization_id}/",
         f"/portal/invite/{site.organization_id}/",
         f"/portal/{site.organization_id}/",
+        # Public links of apps (#1204) and their inbound webhooks (#1203) of this organization.
+        f"/l/{site.organization_id}/",
+        f"/hooks/{site.organization_id}/",
     ]
     prefixes += [prefix for prefix in getattr(settings, "SKELETON_ORGANIZATION_SITE_EXTRA_PREFIXES", ()) if prefix]
     return path in ALLOWED_GLOBAL_PATHS or path.startswith(tuple(prefixes))
