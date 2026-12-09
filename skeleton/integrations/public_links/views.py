@@ -18,9 +18,14 @@ from django.views.decorators.http import require_http_methods
 INVALID_TEMPLATE = "skeleton/integrations/public_links/invalid.html"
 
 
+# The token never leaves in a Referer header to another site. Not "no-referrer": with it the browser
+# sends "Origin: null" on the page's own form, and the CSRF check refuses the POST.
+REFERRER_POLICY = "same-origin"
+
+
 def _refused(request, status):
     response = render(request, INVALID_TEMPLATE, status=status)
-    response["Referrer-Policy"] = "no-referrer"  # The token never leaves in a Referer header.
+    response["Referrer-Policy"] = REFERRER_POLICY
     return response
 
 
@@ -52,5 +57,5 @@ def public_link(request, organization_id: UUID, token: str):
         return _refused(request, 404)
     if not isinstance(answer, HttpResponse):
         raise TypeError("A public link handler returns an HttpResponse or a PublicLinkPage.")
-    answer["Referrer-Policy"] = "no-referrer"
+    answer["Referrer-Policy"] = REFERRER_POLICY
     return answer

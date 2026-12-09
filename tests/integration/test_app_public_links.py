@@ -5,6 +5,7 @@ shows the note title and records the confirmation (examples/notes/integrations.p
 """
 
 import hashlib
+import re
 import threading
 import time
 import uuid
@@ -56,10 +57,16 @@ def stored(organization):
         return list(PublicLink.objects.all())
 
 
+def form_token(page):
+    """The CSRF token of the page's own form, as the browser sends it."""
+    return re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', page.content.decode()).group(1)
+
+
 def confirm(client, path):
     page = client.get(path)
     assert page.status_code == 200, page.status_code
-    return client.post(path, {"csrfmiddlewaretoken": client.cookies["csrftoken"].value})
+    # A browser posts the page's form with the Origin of the page (the Referrer-Policy keeps it).
+    return client.post(path, {"csrfmiddlewaretoken": form_token(page)}, HTTP_ORIGIN="http://testserver")
 
 
 def test_contract():
@@ -78,8 +85,8 @@ def test_issue_stores_only_the_digest_and_the_link_opens_without_login(scenario,
     for _ in range(2):  # A GET (a mail scanner, a preview) never spends the use.
         page = client.get(link.path)
         assert page.status_code == 200 and "Leia esta anotação" in page.content.decode()
-        assert page["Referrer-Policy"] == "no-referrer" and "no-store" in page["Cache-Control"]
-    done = client.post(link.path, {"csrfmiddlewaretoken": client.cookies["csrftoken"].value})
+        assert page["Referrer-Policy"] == "same-origin" and "no-store" in page["Cache-Control"]
+    done = client.post(link.path, {"csrfmiddlewaretoken": form_token(page)}, HTTP_ORIGIN="http://testserver")
     assert done.status_code == 200 and "Leitura confirmada" in done.content.decode()
     [row] = stored(scenario.a)
     assert (row.uses, row.last_used_at is not None) == (1, True)
