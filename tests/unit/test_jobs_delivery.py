@@ -34,4 +34,5 @@ def test_metric_channels_come_from_the_job_registry():
         "notifications.email": "email",
         "notifications.platform_email": "email",
         "notifications.push": "push",
+        "integrations.app_mail": "email",
     }
