@@ -542,6 +542,7 @@ jobs:
           IDENTITY_PROVIDER_ENCRYPTION_KEYS=$(fernet)
           INTEGRATION_ENCRYPTION_KEYS=$(fernet)
           BILLING_ENCRYPTION_KEYS=$(fernet)
+          APP_SECRET_ENCRYPTION_KEYS=$(fernet)
           EOF
           common="SKELETON_INSTANCE_ENV_FILE=$RUNNER_TEMP/instance.env
           SKELETON_RUNTIME_DATABASE_URL=postgres://skeleton_runtime:$SKELETON_RUNTIME_DB_PASSWORD@$db
@@ -815,6 +816,7 @@ jobs:
           IDENTITY_PROVIDER_ENCRYPTION_KEYS=$(fernet)
           INTEGRATION_ENCRYPTION_KEYS=$(fernet)
           BILLING_ENCRYPTION_KEYS=$(fernet)
+          APP_SECRET_ENCRYPTION_KEYS=$(fernet)
           EOF
           # The first start builds the published release with the project files of this tree's images:
           # the example app follows this tree's core and may use what the published one lacks, and the

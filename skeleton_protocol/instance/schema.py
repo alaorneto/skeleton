@@ -363,6 +363,14 @@ _SPECS = (
         True,
     ),
     SettingSpec(
+        "app_secret_encryption_keys",
+        "APP_SECRET_ENCRYPTION_KEYS",
+        "list",
+        "Chaves de cifra dos segredos das apps e dos webhooks que elas recebem",
+        _fernet_keys,
+        True,
+    ),
+    SettingSpec(
         "insights_enabled",
         "SKELETON_INSIGHTS_ENABLED",
         "bool",
@@ -670,6 +678,7 @@ SETTING_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "billing_encryption_keys",
             "remote_instance_encryption_keys",
             "files_storage_encryption_keys",
+            "app_secret_encryption_keys",
         ),
     ),
     (

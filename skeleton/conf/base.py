@@ -458,6 +458,9 @@ BILLING_ENCRYPTION_KEYS = env.list("BILLING_ENCRYPTION_KEYS", default=[])
 SKELETON_INSIGHTS_ENABLED = env.bool("SKELETON_INSIGHTS_ENABLED", default=False)
 # Tokens of the connections of a central instance to remote ones (#712): Fernet keys, the first encrypts.
 REMOTE_INSTANCE_ENCRYPTION_KEYS = env.list("REMOTE_INSTANCE_ENCRYPTION_KEYS", default=[])
+# Secrets of apps per organization and the bodies of their inbound webhooks (#1202, #1203): Fernet
+# keys, the first encrypts. Required when an installed app declares secrets or webhooks (E066).
+APP_SECRET_ENCRYPTION_KEYS = env.list("APP_SECRET_ENCRYPTION_KEYS", default=[])
 MFA_ADAPTER = "skeleton.accounts.adapters.EncryptedMFAAdapter"
 MFA_SUPPORTED_TYPES = ["totp", "recovery_codes"]
 # The code field on a numeric keypad, with an example (#956).

@@ -189,6 +189,7 @@ def test_full_setup_never_keeps_the_owner_credential(setup_mode, caplog, tmp_pat
             "billing_encryption_keys",
             "remote_instance_encryption_keys",
             "files_storage_encryption_keys",
+            "app_secret_encryption_keys",
         }
         assert {"secret_key", *keyrings} <= set(stored)
         # The review before finishing (#956): one section per step with "Editar", never a secret.
