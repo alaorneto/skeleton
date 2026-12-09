@@ -42,6 +42,27 @@ class MenuEntry:
 
 
 @dataclass(frozen=True)
+class SecretField:
+    """A secret the organization's administrator writes for the app (runtime.secret_fields, #1202).
+
+    Only the name, label and help are metadata; the value lives encrypted in ``sk_system.AppSecret``
+    and only the app reads it, in a job or consumer (``AppSecretService``).
+    """
+
+    name: str
+    label: str
+    help_text: str = ""
+
+
+@dataclass(frozen=True)
+class InboundWebhookDeclaration:
+    """A webhook a provider calls on the app (runtime.inbound_webhooks, #1203); its verifier is registered in code."""
+
+    code: str
+    label: str
+
+
+@dataclass(frozen=True)
 class ServiceAPIDeclaration:
     """Module and class names an app publishes to other apps (runtime.service_api)."""
 
@@ -133,6 +154,13 @@ class AppManifest:
     # Access profiles the app offers and its permissions on other apps' profiles (#1059).
     access_profiles: tuple[AccessProfile, ...] = ()
     access_profile_contributions: tuple[ProfileContribution, ...] = ()
+    # External integrations (#1200): the exact (host, port) pairs the app may call (#1201), the
+    # secrets its administrator writes (#1202), the webhooks providers call (#1203) and the scopes
+    # of its single-use public links (#1204).
+    outbound_hosts: tuple[tuple[str, int], ...] = ()
+    secret_fields: tuple[SecretField, ...] = ()
+    inbound_webhooks: tuple[InboundWebhookDeclaration, ...] = ()
+    public_links: tuple[str, ...] = ()
     # Absolute and resolved package directory of the app; never shown, logged or put in a URL.
     root: str | None = None
 
@@ -146,6 +174,7 @@ class AppManifest:
             PackageError,
             load_manifest,
         )
+        from skeleton.system.packaging.manifest import outbound_host_port
 
         contract = load_manifest(path)
         if contract["kind"] not in ("app", *BUNDLED_KINDS):
@@ -251,6 +280,16 @@ class AppManifest:
                 ProfileContribution(entry["profile"], _profile_permissions(entry["table_permissions"]))
                 for entry in runtime.get("access_profile_contributions", ())
             ),
+            outbound_hosts=tuple(outbound_host_port(entry) for entry in runtime.get("outbound_hosts", ())),
+            secret_fields=tuple(
+                SecretField(entry["name"], entry["label"], entry.get("help_text", ""))
+                for entry in runtime.get("secret_fields", ())
+            ),
+            inbound_webhooks=tuple(
+                InboundWebhookDeclaration(entry["code"], entry["label"])
+                for entry in runtime.get("inbound_webhooks", ())
+            ),
+            public_links=tuple(entry["scope"] for entry in runtime.get("public_links", ())),
             root=str(root),
         )
 

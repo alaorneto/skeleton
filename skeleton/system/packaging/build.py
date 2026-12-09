@@ -19,7 +19,12 @@ from skeleton.system.presentation import (
 from . import archive as artifacts
 from . import limits
 from .errors import PackageError, _fail
-from .limits import BUILD_EXCLUDED_DIRECTORIES, PORTAL_CORE_MINIMUM, SERVICE_API_CORE_MINIMUM
+from .limits import (
+    APP_INTEGRATIONS_CORE_MINIMUM,
+    BUILD_EXCLUDED_DIRECTORIES,
+    PORTAL_CORE_MINIMUM,
+    SERVICE_API_CORE_MINIMUM,
+)
 from .manifest import load_manifest, validate_manifest
 from .primitives import _path, _specifier, _stable_id, canonical_json
 from .signing import _private_key
@@ -55,6 +60,9 @@ def build_artifact(manifest, payloads, output_path, private_key_path):
             minimum = max(minimum, SERVICE_API_CORE_MINIMUM, key=Version)
         if any(m["runtime"].get(key) for key in ("portal_urls", "portal_api_urls")):
             minimum = max(minimum, PORTAL_CORE_MINIMUM, key=Version)
+        # Hosts, secrets, inbound webhooks and public links (#1200): only a core that knows them.
+        if any(key in m["runtime"] for key in ("outbound_hosts", "secret_fields", "inbound_webhooks", "public_links")):
+            minimum = max(minimum, APP_INTEGRATIONS_CORE_MINIMUM, key=Version)
         m["compatibility"]["skeleton"] = _specifier(m["compatibility"]["skeleton"] + ",>=" + minimum)
     m["files"] = []
     contents = {}

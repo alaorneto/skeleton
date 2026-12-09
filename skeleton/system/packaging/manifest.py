@@ -38,11 +38,17 @@ from skeleton_protocol.limits import (
     INSTANCE_THEME_RESERVED_DIRECTORIES,
     INSTANCE_THEME_SLUG,
     INSTANCE_THEMES_CORE_MINIMUM,
+    INTEGRATION_NAME,
     MAX_ACCESS_PROFILES,
     MAX_DOCUMENT_TEMPLATES,
+    MAX_INBOUND_WEBHOOKS,
     MAX_INSTANCE_THEMES,
+    MAX_OUTBOUND_HOSTS,
     MAX_PROFILE_PERMISSIONS,
+    MAX_PUBLIC_LINKS,
+    MAX_SECRET_FIELDS,
     NAVIGATION_ICON_CORE_MINIMUM,
+    OUTBOUND_HOST_LABEL,
     PLATFORM_MANAGED_CONFIG_CORE_MINIMUM,
     PORTAL_CORE_MINIMUM,
     PROFILE_ACTIONS,
@@ -147,6 +153,11 @@ def _runtime_fields(m, bundled):
             "document_templates",
             "access_profiles",
             "access_profile_contributions",
+            # The external integrations of the app (#1200).
+            "outbound_hosts",
+            "secret_fields",
+            "inbound_webhooks",
+            "public_links",
         )
         if not _core_floor_at_least(m["compatibility"]["skeleton"], MANIFEST_V2_CORE_MINIMUM):
             _fail("Manifest v2 requires a core minimum of " + MANIFEST_V2_CORE_MINIMUM + ".")
@@ -385,6 +396,107 @@ def _validate_access_profiles(m, r, label):
         _fail("runtime.access_profiles requires a core minimum of " + ACCESS_PROFILES_CORE_MINIMUM + ".")
 
 
+INTEGRATION_KEYS = ("outbound_hosts", "secret_fields", "inbound_webhooks", "public_links")
+
+
+def outbound_host_port(entry):
+    """``(host, port)`` of a ``runtime.outbound_hosts`` entry, the port 443 when omitted; ``None`` if invalid.
+
+    Exact DNS names only (#1201): lowercase, two labels at least, never a wildcard, a scheme, a
+    path, credentials or an IP literal; the optional ``:port`` is a number from 1 to 65535.
+    """
+    if not isinstance(entry, str) or not 4 <= len(entry) <= 259:
+        return None
+    host, separator, port = entry.partition(":")
+    if separator and (not port.isdigit() or port.startswith("0") or not 1 <= int(port) <= 65535):
+        return None
+    labels = host.split(".")
+    if (
+        len(host) > 253
+        or len(labels) < 2
+        or any(not OUTBOUND_HOST_LABEL.fullmatch(part) for part in labels)
+        or labels[-1].isdigit()
+    ):
+        return None
+    return host, int(port) if separator else 443
+
+
+def _validate_outbound_hosts(value):
+    """runtime.outbound_hosts (#1201): the exact hosts the app calls through ``OutboundService``."""
+    if not isinstance(value, list) or not 1 <= len(value) <= MAX_OUTBOUND_HOSTS:
+        _fail(f"runtime.outbound_hosts requires 1 to {MAX_OUTBOUND_HOSTS} hosts.")
+    seen = set()
+    for entry in value:
+        found = outbound_host_port(entry)
+        if found is None:
+            _fail(
+                "runtime.outbound_hosts requires exact DNS names (no scheme, path, wildcard or IP) "
+                "with an optional port from 1 to 65535."
+            )
+        if found in seen:
+            _fail("Duplicate host in runtime.outbound_hosts.")
+        seen.add(found)
+
+
+def _validate_named_entries(value, key, name_key, maximum, fields, required):
+    """A list of objects named by a unique lowercase identifier, with optional texts."""
+    if not isinstance(value, list) or not 1 <= len(value) <= maximum:
+        _fail(f"runtime.{key} requires 1 to {maximum} entries.")
+    names = set()
+    for entry in value:
+        _object(entry, fields, required)
+        name = entry[name_key]
+        if not isinstance(name, str) or not INTEGRATION_NAME.fullmatch(name) or name in names:
+            _fail(f"runtime.{key} requires unique {name_key} values of lowercase letters, digits and underscores.")
+        names.add(name)
+        if "label" in entry:
+            _string(entry["label"], 150)
+        if "help_text" in entry and (not isinstance(entry["help_text"], str) or len(entry["help_text"]) > 500):
+            _fail(f"runtime.{key} help_text is a text of up to 500 characters.")
+    return names
+
+
+def _validate_integrations(m, r):
+    """Hosts, secrets, inbound webhooks and public links of the app (#1200).
+
+    The core floor (``APP_INTEGRATIONS_CORE_MINIMUM``) is written by ``package build`` into the
+    built artifact, as for ``service_api``: a core that predates the keys refuses them as unknown
+    runtime fields, and a checkout loads them on the core under development.
+    """
+    present = [key for key in INTEGRATION_KEYS if key in r]
+    if not present:
+        return
+    if m["kind"] == BUNDLED_LIBRARY_KIND and any(key != "outbound_hosts" for key in present):
+        # A library has no configuration screen nor activation of its own (#792).
+        _fail("A first-party library has no secrets, inbound webhooks nor public links of its own.")
+    if "outbound_hosts" in r:
+        _validate_outbound_hosts(r["outbound_hosts"])
+    if "secret_fields" in r:
+        names = _validate_named_entries(
+            r["secret_fields"],
+            "secret_fields",
+            "name",
+            MAX_SECRET_FIELDS,
+            ("name", "label", "help_text"),
+            ("name", "label"),
+        )
+        if names & {field.get("name") for field in r["configuration_fields"] if isinstance(field, dict)}:
+            _fail("A secret field cannot share its name with a configuration field.")
+    if "inbound_webhooks" in r:
+        _validate_named_entries(
+            r["inbound_webhooks"],
+            "inbound_webhooks",
+            "code",
+            MAX_INBOUND_WEBHOOKS,
+            ("code", "label"),
+            ("code", "label"),
+        )
+    if "public_links" in r:
+        _validate_named_entries(
+            r["public_links"], "public_links", "scope", MAX_PUBLIC_LINKS, ("scope", "label"), ("scope",)
+        )
+
+
 def _validate_runtime(m, label, prefix, bundled):
     r = _object(
         m["runtime"],
@@ -418,6 +530,7 @@ def _validate_runtime(m, label, prefix, bundled):
         _validate_document_templates(m, r["document_templates"])
     if "access_profiles" in r or "access_profile_contributions" in r:
         _validate_access_profiles(m, r, label)
+    _validate_integrations(m, r)
 
 
 def _validate_manifest(value):
