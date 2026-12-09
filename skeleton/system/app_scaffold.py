@@ -163,6 +163,8 @@ STANDALONE_LAYOUT = {
     ".gitattributes": "standalone/gitattributes-tpl",
     ".gitignore": "standalone/gitignore-tpl",
     ".github/workflows/ci.yml": "standalone/ci.yml-tpl",
+    # Shared with the suite repository (#1194): the core wheels checked by the release SHA256SUMS.
+    ".github/install-core.sh": "install-core.sh-tpl",
     "pyproject.toml": "standalone/pyproject.toml-tpl",
     "README.md": "standalone/README.md-tpl",
 }

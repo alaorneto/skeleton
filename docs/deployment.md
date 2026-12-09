@@ -580,7 +580,7 @@ O sandbox não recebe deploy a cada merge (o job `deploy-sandbox` saiu do CI, #6
 
 ## Distribuição do core e adoção de projetos derivados
 
-O `pyproject.toml` é a fonte única da versão do `django-skeleton`. O wheel contém somente `skeleton`, incluindo migrations históricas, templates/static, defaults reutilizáveis e inventário técnico. `config`, `applications`, `examples`, `deployment_agent`, `manage.py`, bancos e secrets não pertencem à distribuição. A biblioteca de protocolo (`skeleton_protocol`, #1152) é um wheel à parte, `skeleton-protocol`, na mesma versão e dependência do núcleo: agentes já instalados recusam um wheel do núcleo com outro pacote de topo, e por isso ela não vai dentro dele. Os imports históricos e os labels `sk_accounts`, `sk_tenancy`, `sk_access`, `sk_system` e `sk_audit` permanecem estáveis.
+O `pyproject.toml` é a fonte única da versão do `django-skeleton`. O wheel contém somente `skeleton`, incluindo migrations históricas, templates/static, defaults reutilizáveis e inventário técnico. `config`, `applications`, `examples`, `deployment_agent`, `manage.py`, bancos e secrets não pertencem à distribuição. A biblioteca de protocolo (`skeleton_protocol`, #1152) é um wheel à parte, `skeleton-protocol`, dependência do núcleo na versão do agente que ele fixa em `skeleton-protocol==` (#1154), não na do núcleo: agentes já instalados recusam um wheel do núcleo com outro pacote de topo, e por isso ela não vai dentro dele. Os imports históricos e os labels `sk_accounts`, `sk_tenancy`, `sk_access`, `sk_system` e `sk_audit` permanecem estáveis.
 
 Os entrypoints de `config/settings` importam `skeleton.conf.base` e aplicam os profiles de `skeleton.conf.profiles`; o overlay de negócio continua em `config/settings/project.py`. O núcleo calcula `BASE_DIR` pelo entrypoint do projeto ou por `SKELETON_PROJECT_ROOT`, nunca pelo diretório site-packages. Templates de branding podem ficar em `<projeto>/templates`; templates do core são descobertos pelos apps instalados. `config/urls.py` usa `skeleton.conf.urls.application_urls("config.urls_project")`, conservando o hook de rotas do derivado.
 
@@ -671,7 +671,7 @@ Cada GitHub Release recebe, sem intervenção, os artefatos assinados (#496). De
 | `django-skeleton-<versão>.skapp` | Pacote do core (pacote de componente). Não entra no índice. |
 | `skeleton-<versão>.release.skapp` | [Pacote de release](#pacote-de-release): a entrada do core no índice. |
 | `django_skeleton-<versão>-py3-none-any.whl` | Wheel do núcleo, que o CI de uma app em repositório próprio instala numa versão fixa (#521); o SHA-256 também vai para o corpo da release. |
-| `skeleton_protocol-<versão do agente>-py3-none-any.whl` | Wheel da biblioteca de protocolo (#1152) na versão que o núcleo fixa (a do agente, #1154), dependência do núcleo: o CI de uma app em repositório próprio o instala junto com o do núcleo, e o SHA-256 também vai para o corpo da release. |
+| `skeleton_protocol-<versão do agente>-py3-none-any.whl` | Wheel da biblioteca de protocolo (#1152) na versão que o núcleo fixa (a do agente, #1154), dependência do núcleo: o CI de uma app ou suíte em repositório próprio o instala junto com o do núcleo, pelo nome listado em `SHA256SUMS` e conferido por ele, e o SHA-256 também vai para o corpo da release. |
 | `skeleton-index.json` | Índice assinado e acumulado, com validade; `artifact` é `<tag>/<asset>`, por exemplo `v0.6.0/skeleton-0.6.0.release.skapp`. |
 | `SHA256SUMS` | SHA-256 de cada asset (conveniência; a confiança vem das assinaturas). |
 
