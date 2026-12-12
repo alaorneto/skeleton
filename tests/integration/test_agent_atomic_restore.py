@@ -135,8 +135,12 @@ def _backend(tmp_path):
     return backend
 
 
-def test_the_checks_before_maintenance_read_the_real_database(tmp_path):
-    """#1007: versions, the size of the schema, the locks and a real pg_dump --schema-only by the owner."""
+def test_the_checks_before_maintenance_read_the_real_database(tmp_path, skeleton_db):
+    """#1007: versions, the size of the schema, the locks and a real pg_dump --schema-only by the owner.
+
+    ``skeleton_db`` gives the migrated schema (#1252): the count of relations never depends on
+    what another test of the same worker left behind.
+    """
     result = _backend(tmp_path).database_checks(tmp_path / "rel")
     assert result["server_major"] >= 13 and result["client_major"] >= result["server_major"]
     assert result["relations"] > 0 and result["lock_capacity"] >= 2 * result["relations"]
