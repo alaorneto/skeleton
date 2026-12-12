@@ -137,6 +137,10 @@ def _backend(tmp_path):
 
 def test_the_checks_before_maintenance_read_the_real_database(tmp_path):
     """#1007: versions, the size of the schema, the locks and a real pg_dump --schema-only by the owner."""
+    # Its own relation, with data: the schema is empty when the test before this one restored into it.
+    with psycopg.connect(OWNER, autocommit=True) as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS skeleton.k1007_probe (id integer PRIMARY KEY, label text NOT NULL)")
+        conn.execute("INSERT INTO skeleton.k1007_probe (id, label) VALUES (1, 'sized') ON CONFLICT DO NOTHING")
     result = _backend(tmp_path).database_checks(tmp_path / "rel")
     assert result["server_major"] >= 13 and result["client_major"] >= result["server_major"]
     assert result["relations"] > 0 and result["lock_capacity"] >= 2 * result["relations"]
