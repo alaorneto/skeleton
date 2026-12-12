@@ -935,7 +935,8 @@ jobs:
             sleep 5
           done
           agent operation "$operation_id"
-          [ "$(agent operation "$operation_id" | jq -r '.state + " " + .rollback')" = "restored restore" ]
+          # Quem restaurou foi o administrador, não a volta automática: `rollback` fica vazio.
+          [ "$(agent operation "$operation_id" | jq -r '.state + " " + .stage + " " + (.rollback // "-")')" = "restored restored -" ]
           ready
           release_is "$(jq -r .next "$STACK/versions.json")"
           [ "$(sql "SELECT to_regclass('skeleton.rehearsal_failure') IS NULL")" = t ]
