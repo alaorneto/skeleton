@@ -205,8 +205,12 @@ def test_several_notices_are_one_reason_to_look():
     listener = Listener()
     assert listener.open()
     try:
-        for _ in range(5):
-            notify()
+        # Five notices in one commit, distinct because PostgreSQL folds identical notices of one
+        # transaction: they reach the listener together, so what is tested is the drain and not
+        # when five separate commits happen to arrive (a late one would be one more harmless look).
+        with transaction.atomic(), connection.cursor() as cursor:
+            for number in range(5):
+                cursor.execute("SELECT pg_notify(%s, %s)", [CHANNEL, str(number)])
         assert listener.wait(LIMIT_S)
         assert not listener.wait(0.05)  # The other four were drained with the first.
     finally:
