@@ -189,7 +189,23 @@ ERROR_TEXT = {
     "cluster_busy": gettext_lazy("Há uma operação em curso no cluster; espere ela terminar."),
     "recovery_or_operation_pending": gettext_lazy(
         "Há uma operação pendente ou interrompida (por exemplo, depois da troca do agente primário). "
-        "O operador precisa concluir a recuperação no servidor antes de outra atualização."
+        "Conclua a recuperação dela no Histórico ou, com o site em manutenção, no console de resgate, "
+        "antes de outra atualização."
+    ),
+    # The rescue console and the agent's own restart and rollback (#1228, #1231).
+    "rescue_code_limit": gettext_lazy(
+        "Já existem cinco códigos de resgate válidos. Revogue um deles antes de gerar outro."
+    ),
+    "rescue_not_on_this_node": gettext_lazy(
+        "Este nó não guarda os códigos de resgate: eles ficam nos nós candidatos do cluster. "
+        "Recarregue a página para chegar a outro nó."
+    ),
+    "rescue_ticket_unavailable": gettext_lazy("Esta operação já terminou: não há o que resgatar."),
+    "agent_rollback_unavailable": gettext_lazy(
+        "O agente não guarda uma versão anterior para voltar: ele ainda não se atualizou neste servidor."
+    ),
+    "deployment_busy": gettext_lazy(
+        "O agente está ocupado com outra tarefa. Aguarde alguns instantes e tente de novo."
     ),
     "rolling_not_eligible": gettext_lazy("Este plano não pode trocar nó a nó: ele precisa da janela de manutenção."),
     "follower_prepare_failed": gettext_lazy("Um nó não conseguiu receber o release; nada mudou."),
@@ -333,7 +349,8 @@ BLOCKED_TEXT = {
 RECOVERY_TEXT = {
     "restore_database_and_previous_release_before_new_writes; operator_repair_to_complete": gettext_lazy(
         "Se algo falhar antes de o tráfego voltar, o agente restaura o banco e a versão anterior sozinho. "
-        "Depois que o tráfego volta, a recuperação é feita pelo operador no servidor (veja o guia)."
+        "Se ele não conseguir, ou depois que o tráfego volta, você decide a recuperação na página da operação "
+        "ou, com o site em manutenção, no console de resgate (veja o guia)."
     ),
 }
 

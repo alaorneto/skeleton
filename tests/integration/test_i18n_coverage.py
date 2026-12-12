@@ -158,8 +158,9 @@ def fixture_words(scenario) -> set[str]:
     return words
 
 
-def assert_translated(client, url, allowed):
-    response = client.get(url, follow=True)
+def assert_translated(client, url, allowed, *, post=None):
+    """``post`` is the form of a page that answers a POST with a page (the search, #1245)."""
+    response = client.get(url, follow=True) if post is None else client.post(url, post)
     assert response.status_code == 200, url
     page = response.content.decode()
     missing = leftovers(page, allowed)
@@ -176,7 +177,6 @@ def test_organization_pages_are_translated(scenario, pseudo):
         reverse("web:dashboard", kwargs={"organization_id": organization}),
         reverse("web:catalog", kwargs={"organization_id": organization}),
         reverse("web:search", kwargs={"organization_id": organization}),
-        reverse("web:search", kwargs={"organization_id": organization}) + "?q=contr",
         reverse("web:audit", kwargs={"organization_id": organization}),
         reverse("web:organization-settings", kwargs={"organization_id": organization}),
         reverse("application-list", kwargs={"organization_id": organization}),
@@ -189,6 +189,11 @@ def test_organization_pages_are_translated(scenario, pseudo):
         pages.append(reverse("web:access-list", kwargs={"organization_id": organization, "resource": resource}))
     for url in pages:
         assert_translated(client, url, allowed)
+    # The results of the search come by POST (#1245): groups of a table, of an app's provider and
+    # of the core's own ("Pessoas"), the footer of a group with more results, and the empty answer.
+    search = reverse("web:search", kwargs={"organization_id": organization})
+    for form in ({"q": "contr"}, {"q": "example.test", "limit": "1"}, {"q": "inexistente"}):
+        assert_translated(client, search, allowed, post=form)
 
 
 @pytest.mark.needs_example_app

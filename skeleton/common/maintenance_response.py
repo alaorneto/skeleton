@@ -16,6 +16,9 @@ from django.utils.translation import gettext
 
 DEPLOYMENT_DEFAULT = "O sistema está sendo atualizado. Tente novamente em instantes."
 RETRY_AFTER_S = 60
+# Where the platform administrator handles an update that stopped (#1229): the agent's rescue
+# console, relayed by the deployment gate. The page only links to it.
+RESCUE_PATH = "/deployment-rescue/"
 
 
 def wants_json(request: HttpRequest) -> bool:
@@ -36,7 +39,8 @@ def maintenance_response(request: HttpRequest) -> HttpResponse:
             # The API error envelope (docs/api.md); ends_at stays null: an update has no scheduled end.
             response = JsonResponse({"code": "maintenance", "detail": detail, "ends_at": None}, status=503)
         else:
-            html = render_to_string("skeleton/maintenance.html", {"language": language, "detail": detail})
+            context = {"language": language, "detail": detail, "rescue_path": RESCUE_PATH}
+            html = render_to_string("skeleton/maintenance.html", context)
             response = HttpResponse(html, status=503, content_type="text/html; charset=utf-8")
     response["Cache-Control"] = "no-store"
     response["Retry-After"] = str(RETRY_AFTER_S)
