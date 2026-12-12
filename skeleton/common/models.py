@@ -9,7 +9,7 @@ from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext, gettext_lazy
 
-from .context import access_changed, is_app_global_table, is_tenant_model
+from .context import access_changed, is_app_global_table, is_tenant_model, record_written
 from .exceptions import (
     ConcurrentUpdate,
     ImmutableRecord,
@@ -311,6 +311,7 @@ class SystemRecord(models.Model):
                 raise ValueError("update_fields must contain existing non-primary-key concrete fields.")
         if self.invalidates_access_memo:
             access_changed()
+        record_written()  # What the request memoized from reads is dropped (#1222).
         with transaction.atomic(using=using):
             if self._state.adding:
                 if force_update:
@@ -616,6 +617,7 @@ class OperationalRecord(models.Model):
         if args:
             raise TypeError("Use keyword arguments for record save().")
         using = kwargs.get("using") or router.db_for_write(type(self), instance=self)
+        record_written()  # What the request memoized from reads is dropped (#1222).
         if self._state.adding:
             self._validate_context()
             self.created_at = self.updated_at = timezone.now()
@@ -645,3 +647,7 @@ class OperationalRecord(models.Model):
                 raise ConcurrentUpdate("The operational record no longer exists.")
         identity = {name: getattr(self, name) for name in self._identity_names()}
         self._loaded_values = {**getattr(self, "_loaded_values", {}), **identity}
+
+    def delete(self, using: Any = None, keep_parents: bool = False) -> tuple[int, dict[str, int]]:
+        record_written()  # What the request memoized from reads is dropped (#1222).
+        return super().delete(using=using, keep_parents=keep_parents)

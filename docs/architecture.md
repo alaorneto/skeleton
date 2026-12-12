@@ -113,6 +113,7 @@ Depois do middleware de contexto vêm o `AccountMiddleware` (allauth), o `skelet
 **Custo fixo de uma página autenticada** ([#1168](https://github.com/alaorneto/skeleton/issues/1168)). Toda página paga sessão, usuário, `BEGIN`, as GUCs do contexto, o vínculo, o perfil e o cabeçalho antes do próprio conteúdo. Para isso caber com folga no orçamento de ~300 ms:
 
 - O acesso é decidido uma vez por requisição: vínculo, papéis, capacidades e permissões de tabela, reutilizados até o fim dela e nunca entre requisições ([decisão por requisição](access-control.md#decisão-por-requisição)).
+- As apps guardam as próprias leituras pelo tempo da requisição com `request_memo` (`skeleton/service_api/memo.py`, [#1222](https://github.com/alaorneto/skeleton/issues/1222)): o valor fica no mesmo memo da requisição, sob banco, organização, ator e tipo de contexto, e toda gravação de registro o encerra (`record_written` em `skeleton/common/context.py`, chamado pelas bases de registro) ([memo de leitura por requisição](service-api.md#memo-de-leitura-por-requisição)).
 - Contextos aninhados com os mesmos valores não regravam as GUCs.
 - Os três contadores do cabeçalho (notificações, tarefas e alertas da plataforma) saem numa instrução só (`skeleton.common.db.count_together`).
 

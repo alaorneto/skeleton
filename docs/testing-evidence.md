@@ -56,6 +56,33 @@ Rodada de 2026-12-06. Windows 11 com PostgreSQL de `tools/dev_postgres.py` (role
 
 Cobertos no agente: 409 `overridable` com os dois digests, tamanho e fonte, sem guardar o pacote; aceite do digest certo grava `digest-overrides.json` e devolve `digest_override`; outro digest aceito é recusado sem instalar; assinatura, publicador e identidade divergentes continuam recusados com `accept_digest`; `accept_digest` malformado; o agente não se atualiza de um pacote aceito; o inventário ganha `digest_override` só no componente aceito; `fetch_set` passa o aceite só ao download correspondente; `/catalog/fetch` exige `actor_id` com `accept_digest`. Na web: detalhes saneados, tela com os dois digests, confirmação errada ou adulterada sem contato com o agente, aceite que busca de novo com o digest e o ator e gera o alerta da plataforma, aceite dentro de um plano em montagem, novo digest mostrado de novo, conjunto do catálogo pedido de novo com os aceites anteriores, preparação de conjunto que falhou por digest, CSRF, reautenticação (`test_platform_boundary.py`) e selo na lista de apps. A tela foi renderizada e conferida no navegador. Não executado: smoke com agente Linux real e índice alterado de propósito, e o cluster com seguidor real (coberto só pelo registro da origem com o digest encontrado).
 
+## Memo de leitura por requisição para as apps (#1222)
+
+Rodada de 2026-12-12. Windows 11, PostgreSQL local de `tools/dev_postgres.py` com a role runtime, `SKELETON_ENABLE_EXAMPLE_APP=true`.
+
+| Comando | Resultado |
+|---|---|
+| `pytest tests/unit/test_request_memo.py` | 32 passaram, 36 subtests: uma carga por chave e contexto; outro ator, outra organização, portal, sistema, plataforma, escopos de token e outro banco não recebem o valor; gravação encerra o memo; fora de requisição o `loader` roda sempre; modelo, queryset, lista, dicionário, `float` e DTO mutável recusados; `namespace` e chave inválidos; a fronteira de imports aceita `request_memo` e recusa os nomes internos |
+| `pytest tests/integration/test_request_memo_records.py` | 10 passaram, 15 subtests: leitura repetida sem ir ao banco; a mesma pessoa em duas organizações; duas pessoas na mesma organização; membro e portal da mesma pessoa na mesma requisição; criar, editar, `update()`, excluir, restaurar, `delete()` de queryset e `bulk_create` encerram o memo; valor lido dentro de um savepoint desfeito não responde depois; unidade de trabalho sem requisição; modelo e queryset recusados; gravação abaixo dos modelos de registro (limite documentado); painel, catálogo, lista, registro e perfil não gravam registro |
+| `pytest tests/unit/test_documentation_references.py tests/unit/test_check_reference.py tests/unit/test_core_layering.py tests/unit/test_import_boundary.py tests/unit/test_common_context.py` | 202 passaram, 1 skipped (link simbólico não permitido nesta máquina) |
+| `pytest tests -n 8` | 6027 passaram, 319 skipped; 8 falhas e 7 erros. Sete falhas e os sete erros são de cinco arquivos sem relação com a mudança (`sentry-sdk` 2 no ambiente virtual, barramento e rollout do agente e um caso do provedor OIDC), iguais no commit de base neste ambiente Windows. A oitava falha era a marca `needs_example_app` ausente no arquivo de integração novo (`tests/unit/test_example_app_requirement.py`); corrigida, e os dois arquivos repetidos: 15 passaram |
+| `manage.py makemigrations --check --dry-run`, `manage.py check --fail-level WARNING` | sem mudanças; sem problemas |
+| `ruff check`, `ruff format` (0.17.4) | limpos |
+| `mypy skeleton/service_api/memo.py skeleton/common/context.py skeleton/common/models.py` | sem erros |
+
+Instruções SQL de oito leituras autorizadas do mesmo registro numa requisição (a forma de uma página que chama oito métodos de serviço sobre ele), no mesmo banco:
+
+| Medida | Sem o memo | Com o memo |
+|---|---|---|
+| Oito leituras do mesmo registro | 13 | 6 |
+| Da segunda leitura em diante | 1 cada | 0 |
+
+As 6 instruções são as da primeira leitura: vínculo, papéis, permissões de tabela e o registro.
+
+O desenho mudou em relação à issue num ponto. A issue previa um contador de geração: a gravação descartava o que estava guardado e o memo voltava a guardar. Dentro de uma requisição a transação só termina no fim, então um valor lido depois da gravação poderia ser o de um savepoint desfeito mais adiante. Ficou a regra mais simples: depois da primeira gravação de registro, o `loader` roda a cada chamada até a requisição terminar. Gravações em tabelas operacionais do núcleo também encerram o memo.
+
+Não verificado aqui: o ganho numa app real com várias telas; as apps só podem usar a função depois de uma versão do núcleo publicada com ela.
+
 ## Várias sugestões incluídas no plano de uma vez (#1155)
 
 Rodada de 2026-12-06. Windows 11, PostgreSQL de `tools/dev_postgres.py` com a role runtime.

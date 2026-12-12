@@ -51,6 +51,28 @@ def access_changed() -> None:
         cache[ACCESS_CHANGED] = True
 
 
+# A record was written in the request (#1222). Read by ``skeleton.service_api.request_memo``.
+RECORD_WRITTEN = "skeleton.records.written"
+
+
+def record_written() -> None:
+    """A record is being written: what the request memoized from reads is no longer true (#1222).
+
+    Called by every write of the record bases; a no-op outside a request. The mark stays until
+    the request ends, because the request is one transaction: a value read after the write
+    could be the value of a savepoint that is rolled back later.
+    """
+    cache = _request_cache.get()
+    if cache is not None:
+        cache[RECORD_WRITTEN] = True
+
+
+def record_was_written() -> bool:
+    """Whether a record was written since the request (or the unit of work) began."""
+    cache = _request_cache.get()
+    return bool(cache and cache.get(RECORD_WRITTEN))
+
+
 def in_context() -> bool:
     """Whether any request, tenant or system context is open in this execution context."""
     return _context.get() is not None
