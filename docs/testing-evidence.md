@@ -4,6 +4,57 @@ Registro do que rodou em cada rodada, com os comandos da época. As rodadas ante
 
 As rodadas anteriores à primeira release publicada (`v0.1.0`, #569) citam números de versão do desenvolvimento ("core/agente 0.3.0", "0.4.0", "0.5.0"), que nunca foram publicados e não correspondem às releases de mesmo número: são marcos internos daquela época, conservados como foram registrados. As versões publicadas e o que cada uma trouxe estão no [CHANGELOG](../CHANGELOG.md).
 
+## Menos idas ao banco na gravação de um registro (#1220)
+
+Rodada de 2026-12-12. Windows 11, PostgreSQL local de `tools/dev_postgres.py` com a role runtime, `SKELETON_ENABLE_EXAMPLE_APP=true`.
+
+| Comando | Resultado |
+|---|---|
+| `pytest tests/integration/test_record_write_cost.py -s` | 3 passaram, 17 subtests; números abaixo |
+| `pytest tests/integration/test_record_validation.py` | 11 passaram, 76 subtests: os erros iguais aos da validação do Django, a condição em memória igual à do banco, o banco recusando o SQL direto e a edição de um filho contra a exclusão do pai em duas conexões |
+| `pytest tests/unit/test_validation_in_memory.py` | 12 passaram, 51 subtests |
+| `pytest tests/integration/test_record_contract.py tests/integration/test_record_persistence_guards.py tests/integration/test_soft_delete_concurrency.py tests/integration/test_sealed_records.py tests/integration/test_record_seal_service.py tests/integration/test_form_locks_and_restore.py tests/integration/test_app_global_tables.py tests/integration/test_operational_records.py tests/integration/test_request_cost.py tests/unit/test_core_layering.py -n 8` | 79 passaram |
+| `pytest tests -n 8` | 6011 passaram, 319 skipped; 7 falhas e 7 erros, todos também presentes no código anterior neste ambiente (abaixo) |
+| `manage.py makemigrations --check --dry-run` | nenhuma mudança: a issue não tem migration |
+| `manage.py check --fail-level WARNING` | sem problemas |
+| `ruff check`, `ruff format` (0.17.4) | limpos |
+| `mypy skeleton/common/models.py skeleton/common/validation.py` | sem erros |
+
+Instruções SQL por gravação, pelo mesmo teste (`tests/integration/test_record_write_cost.py -s`) no código anterior e no desta issue:
+
+| Gravação | Antes | Depois |
+|---|---|---|
+| Registro com responsável e uma unicidade entre vivos: criar | 22 | 7 |
+| Editar um campo de texto | 21 | 4 |
+| Editar o campo da unicidade | 21 | 5 |
+| Salvar sem mudar nada | 21 | 4 |
+| Excluir | 20 | 6 |
+| Restaurar | 23 | 9 |
+| `QuerySet.update` de três registros | 58 | 7 |
+| O mesmo registro com um pai a mais: criar | 24 | 8 |
+| Editar um campo de texto | 23 | 4 |
+| Trocar de pai | 23 | 5 |
+| Registro organizacional sem responsável: criar | 16 | 5 |
+| Editar um campo de texto | 15 | 3 |
+| Excluir (quatro tabelas o referenciam) | 20 | 10 |
+| Restaurar | 17 | 7 |
+
+Nos 99 modelos de registro instalados nesta rodada, 285 condições (`CheckConstraint`) são calculadas em memória e 25 seguem para o banco (expressão regular, comparação entre colunas e datas).
+
+As falhas e os erros da suíte completa aparecem iguais no código anterior, rodando os mesmos cinco arquivos numa cópia do commit de base (7 falhas e 8 erros lá):
+
+- `tests/unit/test_observability_sentry.py` (4 falhas) e `tests/integration/test_sentry_envelope.py` (2 erros): o ambiente virtual tem o `sentry-sdk` 2 e o código pede o 3;
+- `tests/integration/test_agent_rollout.py` (2 falhas): `insecure_storage_root`, a conferência de permissões do diretório no Windows;
+- `tests/integration/test_agent_bus.py` (5 erros): a trava do agente não é obtida na preparação do teste; quais testes erram muda de uma rodada para outra;
+- `tests/integration/test_oidc_provider.py` (1 falha): o caso do código de autorização depois da troca de `auth_version`. A causa não foi investigada nesta rodada.
+
+Tempo de gravar pelo modelo, mediana de 300 gravações no mesmo banco local: criar caiu de 8,3–8,6 ms para 3,3–3,4 ms e editar um campo de texto de 8,4 ms para 1,9–2,0 ms.
+
+Não verificado aqui:
+
+- o tempo em produção: o tempo acima é de um banco local na mesma máquina. O ganho em cada instalação depende do tempo de ida e volta ao banco;
+- o CI: nada foi enviado nesta rodada.
+
 ## Páginas rápidas: orçamento de 300 ms (epic #1171: #1162–#1170)
 
 Rodada de 2026-12-06. Windows 11, PostgreSQL local de `tools/dev_postgres.py` com a role runtime, `SKELETON_ENABLE_EXAMPLE_APP=true`.

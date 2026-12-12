@@ -746,7 +746,7 @@ class Note(SecuredRecord):
         ordering = ("created_at", "sysid")
 ```
 
-O campo `body` pode ser vazio (até 10 000 caracteres) e é marcado como sensível: usuários autorizados leem seu conteúdo normalmente, mas a auditoria grava `[REDACTED]` preservando o registro de que houve alteração (isso não cifra a coluna na tabela de negócio). A unicidade em `(organization, code)` vale apenas entre registros vivos: organizações diferentes podem usar o mesmo código, e excluir logicamente uma nota libera o código para outra — nesse caso, tentar restaurar a nota antiga retorna conflito sem sobrescrever a nova.
+O campo `body` pode ser vazio (até 10 000 caracteres) e é marcado como sensível: usuários autorizados leem seu conteúdo normalmente, mas a auditoria grava `[REDACTED]` preservando o registro de que houve alteração (isso não cifra a coluna na tabela de negócio). A unicidade em `(organization, code)` vale apenas entre registros vivos: organizações diferentes podem usar o mesmo código, e excluir logicamente uma nota libera o código para outra — nesse caso, tentar restaurar a nota antiga retorna conflito sem sobrescrever a nova. Cada gravação valida o registro antes de escrever e só pergunta ao banco o que ainda não sabe; uma condição (`CheckConstraint`) de comparações simples não custa nenhuma instrução ([validação na gravação](data-model.md#validação-na-gravação)).
 
 ### Spec allowlist
 
