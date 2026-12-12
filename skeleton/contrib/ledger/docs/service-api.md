@@ -4,7 +4,7 @@
 `LedgerService` é o contrato em processo do livro contábil. Outras apps o utilizam para gerar lançamentos a partir de seus registros, criar e baixar títulos e consultar saldos, sempre respeitando a autorização do ator no contexto. O livro é uma biblioteca e não tem telas de membro ([#1112](https://github.com/alaorneto/skeleton/issues/1112)): a app que o usa desenha lançamentos, títulos, recorrências e relatórios com estes métodos; as telas de configuração do livro consomem o mesmo serviço.
 
 ## Dependência
-`app_id`: `org.skeleton.ledger`. Faixa recomendada: `{"org.skeleton.ledger": ">=0.22.0,<0.23.0"}` (a versão acompanha a do núcleo e a faixa é atualizada na release; a primeira versão publicada com o livro é a 0.1.0, veja [histórico](#histórico-de-versões)). Importe exclusivamente `skeleton.contrib.ledger.service_api`.
+`app_id`: `org.skeleton.ledger`. Faixa recomendada: `{"org.skeleton.ledger": ">=0.23.0,<0.24.0"}` (a versão acompanha a do núcleo e a faixa é atualizada na release; a primeira versão publicada com o livro é a 0.1.0, veja [histórico](#histórico-de-versões)). Importe exclusivamente `skeleton.contrib.ledger.service_api`.
 
 O livro contábil é uma biblioteca first-party: declarar a dependência basta para instalá-lo, ele não possui disponibilidade nem ativação próprias e fica efetivo em uma organização enquanto houver uma app ativa ali que dependa dele. Consulte o guia de consumo em `docs/extending.md` ("Depender do livro contábil").
 
