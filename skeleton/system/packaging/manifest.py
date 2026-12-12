@@ -52,6 +52,7 @@ from skeleton_protocol.limits import (
     PLATFORM_MANAGED_CONFIG_CORE_MINIMUM,
     PORTAL_CORE_MINIMUM,
     PROFILE_ACTIONS,
+    SECRET_SCOPES,
     SERVICE_API_CORE_MINIMUM,
     SERVICE_CLASS,
 )
@@ -477,11 +478,15 @@ def _validate_integrations(m, r):
             "secret_fields",
             "name",
             MAX_SECRET_FIELDS,
-            ("name", "label", "help_text"),
+            ("name", "label", "help_text", "scope"),
             ("name", "label"),
         )
         if names & {field.get("name") for field in r["configuration_fields"] if isinstance(field, dict)}:
             _fail("A secret field cannot share its name with a configuration field.")
+        # Who writes it (#1208): each organization (default) or the platform operator, for the
+        # whole instance. Names stay unique across both scopes, so a name means one secret.
+        if any(entry.get("scope", "organization") not in SECRET_SCOPES for entry in r["secret_fields"]):
+            _fail('runtime.secret_fields scope is "organization" or "instance".')
     if "inbound_webhooks" in r:
         _validate_named_entries(
             r["inbound_webhooks"],

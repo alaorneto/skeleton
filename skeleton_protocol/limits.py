@@ -113,6 +113,11 @@ DOCUMENT_TEMPLATES_CORE_MINIMUM = "0.22.0"
 # The external integrations of apps (docs/service-api.md, #1200): runtime.outbound_hosts (#1201),
 # runtime.secret_fields (#1202), runtime.inbound_webhooks (#1203) and runtime.public_links (#1204).
 APP_INTEGRATIONS_CORE_MINIMUM = "0.22.0"
+# ``"scope": "instance"`` in runtime.secret_fields (#1208): a secret of the whole instance, written
+# by the platform operator; ``package build`` writes this floor when an app declares one.
+INSTANCE_SECRETS_CORE_MINIMUM = "0.23.0"
+# Who writes a secret of runtime.secret_fields: each organization (the default) or the platform.
+SECRET_SCOPES = ("organization", "instance")
 MAX_OUTBOUND_HOSTS = 16
 MAX_SECRET_FIELDS = 16
 MAX_INBOUND_WEBHOOKS = 8

@@ -275,8 +275,10 @@ def application_configuration(request, organization_id, app_label):
 
     from .form_widgets import SecretInput
 
-    stored_secrets = secret_states(app_label) if manifest.secret_fields else {}
-    for secret in manifest.secret_fields:
+    # Only the organization's secrets: one of the instance is written on the platform (#1208).
+    organization_secrets = [secret for secret in manifest.secret_fields if secret.scope == "organization"]
+    stored_secrets = secret_states(app_label) if organization_secrets else {}
+    for secret in organization_secrets:
         status_text = gettext("Definido.") if stored_secrets.get(secret.name) else gettext("Não definido.")
         fields[f"secret_{secret.name}"] = forms.CharField(
             required=False,
@@ -409,12 +411,12 @@ def application_configuration(request, organization_id, app_label):
     unassigned = [field.name for field in manifest.configuration_fields if field.section_id is None]
     if unassigned:
         sections.append(section("application-configuration", gettext("Configuração"), unassigned))
-    if manifest.secret_fields:
+    if organization_secrets:
         sections.append(
             section(
                 "application-secrets",
                 gettext("Segredos"),
-                [f"secret_{secret.name}" for secret in manifest.secret_fields],
+                [f"secret_{secret.name}" for secret in organization_secrets],
             )
         )
     from django.urls import reverse

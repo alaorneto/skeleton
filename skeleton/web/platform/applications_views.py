@@ -99,6 +99,7 @@ def app_detail(request, app_label):
             "library": manifest.library,
             "used_by": _app_labels(dependent_app_labels(manifest.app_label)) if manifest.library else [],
             "has_documentation": bool(manifest.documentation_root),
+            "instance_secrets": _instance_secret_rows(manifest),
             "sections": screen_sections(manifest, user=request.user, scope="platform"),
             "tenant_screens": sorted(
                 (screen for screen in manifest.administration.screens if screen.scope == "organization"),
@@ -107,6 +108,17 @@ def app_detail(request, app_label):
             **_access_profiles(manifest),
         },
     )
+
+
+def _instance_secret_rows(manifest):
+    """The app's secrets of the instance (#1208), with whether each is set; never a value."""
+    from skeleton.system.app_secrets import INSTANCE, instance_secret_states
+
+    declared = [secret for secret in manifest.secret_fields if secret.scope == INSTANCE]
+    if not declared:
+        return []
+    states = instance_secret_states(manifest.app_label)
+    return [{"name": secret.name, "label": secret.label, "set": states.get(secret.name, False)} for secret in declared]
 
 
 def _access_profiles(manifest):
@@ -288,6 +300,85 @@ def app_limits(request, app_label):
         return _availability_page(request, manifest, limits_form=form, status=status)
     messages.success(request, gettext("Acréscimos de limite atualizados."))
     return redirect("platform:app-availability", app_label=manifest.app_label)
+
+
+def _instance_secret_form(manifest, data=None):
+    """Write-only fields of the app's secrets of the instance (#1208); the value never comes back."""
+    from django import forms
+
+    from skeleton.system.app_secrets import INSTANCE, MAX_SECRET_LENGTH, instance_secret_states
+    from skeleton.web.form_widgets import SecretInput
+
+    states = instance_secret_states(manifest.app_label)
+    fields = {}
+    for secret in manifest.secret_fields:
+        if secret.scope != INSTANCE:
+            continue
+        status_text = gettext("Definido.") if states.get(secret.name) else gettext("Não definido.")
+        fields[secret.name] = forms.CharField(
+            required=False,
+            strip=False,
+            max_length=MAX_SECRET_LENGTH,
+            label=secret.label,
+            help_text=" ".join(
+                part for part in (secret.help_text, status_text, gettext("Em branco mantém o valor gravado.")) if part
+            ),
+            widget=SecretInput(),
+            validators=[_printable_secret],
+        )
+    if not fields:
+        raise Http404
+    return type("InstanceSecretForm", (forms.Form,), fields)(data), states
+
+
+def _printable_secret(value):
+    from django import forms
+
+    if any(ord(character) < 32 or ord(character) == 127 for character in value):
+        raise forms.ValidationError(gettext("Use só caracteres imprimíveis."))
+
+
+@platform_page
+@require_http_methods(["GET", "POST"])
+@recent_authentication_required(allow_get=True)
+@transaction.atomic
+def app_secrets(request, app_label):
+    """The app's secrets of the instance (#1208): written by the platform operator, never shown again.
+
+    One value for every organization, such as a provider's signing secret. The form never sends a
+    value back; an empty field keeps the stored one. The audit records only that the row changed.
+    """
+    from skeleton.system.administration import application_identity
+    from skeleton.system.app_secrets import write_instance_secrets
+
+    manifest = _manifest(app_label)
+    data = request.POST if request.method == "POST" else None
+    form, states = _instance_secret_form(manifest, data)
+    status = 200
+    if data is not None:
+        if set(data) - (set(form.fields) | {"csrfmiddlewaretoken"}):
+            form.add_error(None, gettext("Campo não permitido."))
+            status = 400
+        elif form.is_valid():
+            try:
+                with transaction.atomic():
+                    changed = write_instance_secrets(manifest.app_label, user=request.user, values=form.cleaned_data)
+            except ValidationError as exc:
+                status = form_error(form, exc)
+            else:
+                if changed:
+                    messages.success(request, gettext("Segredos da instância gravados."))
+                else:
+                    messages.info(request, gettext("Nenhum segredo informado; nada mudou."))
+                return redirect("platform:app-secrets", app_label=manifest.app_label)
+        else:
+            status = 400
+    return render(
+        request,
+        "skeleton/web/platform/app_secrets.html",
+        {"platform_section": "apps", "application": application_identity(manifest), "form": form},
+        status=status,
+    )
 
 
 @platform_page
