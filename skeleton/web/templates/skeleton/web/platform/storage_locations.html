@@ -15,7 +15,7 @@
   <td data-label="{% translate "Tipo" %}">{{ location.get_backend_display }}{% if location.bucket_name %} · <code>{{ location.bucket_name }}</code>{% endif %}</td>
   <td data-label="{% translate "Situação" %}">{% if location.is_active %}{{ "active"|status_badge }}{% else %}{{ "inactive"|status_badge }}{% endif %}</td>
   <td data-label="{% translate "Organizações" %}" class="col-num">{{ row.organizations }}</td>
-</tr>{% endwith %}{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum local: todas as organizações usam o armazenamento da instância.") %}{% endfor %}
+</tr>{% endwith %}{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum local: todas as organizações usam o armazenamento da instância.") icon="storage"|concept_icon %}{% endfor %}
 </tbody></table></div>
 </div>
 {% endblock %}

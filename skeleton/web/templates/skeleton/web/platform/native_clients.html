@@ -10,7 +10,7 @@
   {% for channel in client.channels %}<tr>
     <td data-label="{% translate "Canal" %}"><span class="cell-primary">{{ channel.name }}</span></td>
     <td data-label="{% translate "Versão mínima" %}"><form method="post" action="{% url 'platform:native-client-minimum' client.client_id channel.name %}" class="row-actions">{% csrf_token %}<input type="hidden" name="revision" value="{{ channel.revision }}"><label class="sr-only" for="minimum-{{ client.client_id }}-{{ channel.name }}">{% translate "Versão mínima" %}</label><input id="minimum-{{ client.client_id }}-{{ channel.name }}" type="text" name="minimum_version" value="{{ channel.minimum_version }}" placeholder="1.0.0" maxlength="64"><button type="submit" class="btn btn-secondary btn-sm">{% translate "Salvar" %}</button></form></td>
-  </tr>{% endfor %}
+  </tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=2 message=_("Nenhum canal.") icon="native_clients"|concept_icon %}{% endfor %}
   </tbody></table></div>
   <h3 class="mt-4">{% translate "Versões publicadas" %}</h3>
   <div class="table-scroll table-stack mt-2"><table><thead><tr><th scope="col">{% translate "Canal" %}</th><th scope="col">{% translate "Sistema" %}</th><th scope="col">{% translate "Versão" %}</th><th scope="col" class="col-date">{% translate "Assinado em" %}</th><th scope="col" class="col-date">{% translate "Expira em" %}</th><th scope="col">{% translate "Estado" %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead><tbody>

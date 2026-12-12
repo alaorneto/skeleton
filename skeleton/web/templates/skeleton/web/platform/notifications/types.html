@@ -23,11 +23,11 @@
     <td data-label="{% translate "Quem recebe" %}">{{ row.audience }}</td>
     <td data-label="{% translate "Canais padrão" %}">{{ row.channels }}</td>
     <td data-label="{% translate "Estado" %}">{% if row.enabled %}{{ "enabled"|status_badge:"notifications" }}{% else %}{{ "disabled"|status_badge:"notifications" }}{% endif %}{% if row.kind.mandatory %} {{ "mandatory"|marker }}{% endif %}</td>
-  </tr>{% endfor %}
+  </tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum aviso neste grupo.") icon="notifications"|concept_icon %}{% endfor %}
   </tbody></table></div>
 </section>
 {% empty %}
-<div class="table-scroll table-stack mt-6"><table><tbody>{% include "skeleton/web/components/empty-row.html" with colspan=1 message=_("Nenhum aviso encontrado.") icon="notifications"|concept_icon %}</tbody></table></div>
+<div class="table-scroll table-stack mt-6"><table><thead><tr><th scope="col">{% translate "Aviso" %}</th><th scope="col">{% translate "Quem recebe" %}</th><th scope="col">{% translate "Canais padrão" %}</th><th scope="col">{% translate "Estado" %}</th></tr></thead><tbody>{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum aviso encontrado.") icon="notifications"|concept_icon %}</tbody></table></div>
 {% endfor %}
 </div>
 {% endblock %}

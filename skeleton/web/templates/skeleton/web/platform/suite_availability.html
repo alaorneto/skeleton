@@ -32,11 +32,11 @@
     {% if required_by %}<p class="mt-4 text-sm/6 text-body">{% translate "Revogar é recusado enquanto a organização tiver concedidas as apps que dependem de um membro:" %}</p>
     <ul class="mt-2">{% for app in required_by %}<li class="text-sm"><a href="{% url 'platform:app-availability' app.app_label %}">{{ app.label }}</a></li>{% endfor %}</ul>{% endif %}
   </section>
-  <section class="card lg:col-span-2" aria-labelledby="suite-grants">
-    <h2 id="suite-grants">{% translate "Organizações concedidas" %}</h2>
-    <p class="mt-1 text-sm/6 text-body-subtle">{% translate "Revogar só fecha o portão de todos os membros: a ativação e os parâmetros que a organização escolheu ficam preservados." %}</p>
-    {% if revoke_error %}<p class="errorlist nonfield mt-4" role="alert">{{ revoke_error }}</p>{% endif %}
-    <div class="table-scroll table-stack mt-4"><table><thead><tr><th scope="col">{% translate "Organização" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead><tbody>
+  <section class="lg:col-span-2" aria-labelledby="suite-grants">
+    <h2 id="suite-grants" class="section-heading">{% translate "Organizações concedidas" %}</h2>
+    <p class="mb-4 text-sm/6 text-body-subtle">{% translate "Revogar só fecha o portão de todos os membros: a ativação e os parâmetros que a organização escolheu ficam preservados." %}</p>
+    {% if revoke_error %}<p class="errorlist nonfield mb-4" role="alert">{{ revoke_error }}</p>{% endif %}
+    <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Organização" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead><tbody>
     {% for grant in availability.grants %}<tr>
       <td data-label="{% translate "Organização" %}"><a class="cell-primary" href="{% url 'platform:organization' grant.organization_id %}">{{ grant.name }}</a><span class="cell-secondary"><code class="uuid">{{ grant.slug }}</code></span></td>
       <td data-label="{% translate "Situação" %}">{% if grant.is_active %}{{ "active"|status_badge:"Ativa" }}{% else %}{{ "inactive"|status_badge:"Inativa" }}{% endif %}</td>
@@ -47,7 +47,7 @@
         </form>{% endif %}</td>
     </tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhuma organização concedida.") icon="organization"|concept_icon %}{% endfor %}
     </tbody></table></div>
-    <p class="mt-5"><a class="btn btn-secondary" href="{% url 'platform:suite-grant' suite.suite_id %}">{% translate "Conceder acesso" %}</a></p>
+    <p class="mt-4"><a class="btn btn-secondary" href="{% url 'platform:suite-grant' suite.suite_id %}">{% translate "Conceder acesso" %}</a></p>
   </section>
 </div>
 </div>

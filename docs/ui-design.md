@@ -336,6 +336,14 @@ Uma app reserva lugares nas próprias telas para outras apps preencherem ([encai
 
 Toda listagem tabular usa `<div class="table-scroll table-stack"><table>…</table></div>` ([#469](https://github.com/alaorneto/skeleton/issues/469), [#777](https://github.com/alaorneto/skeleton/issues/777)), evitando rolagem horizontal da página. Abaixo de 640 px, `table-stack` converte cada linha em cartão e exibe o rótulo de cada célula via `data-label` (idêntico ao cabeçalho: `<td data-label="{% translate "Nome" %}">`; a coluna de ações leva `data-label=""`).
 
+**Toda tabela tem o mesmo formato, inclusive vazia** ([#1212](https://github.com/alaorneto/skeleton/issues/1212)), o da caixa da plataforma:
+
+- A tabela é o próprio cartão: nunca fica dentro de um `.card`. O título da seção vai fora, em `<h2 class="section-heading">`, e o formulário que acompanha a tabela vai num `.card` à parte, abaixo dela.
+- O cabeçalho (`<thead>`) aparece sempre, também sem linhas.
+- O laço que gera as linhas termina com a linha vazia do núcleo, com mensagem e o ícone do conceito: `{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhuma conexão.") icon="remote_instances"|concept_icon %}`. Quando há um próximo passo, passe `action_url` e `action_label`. Nunca escreva uma `<td>` própria para dizer que a lista está vazia nem esconda a tabela principal da página com `{% if %}`; só uma seção opcional (que não se aplica, como "Temas de apps" sem nenhuma app com tema) pode sumir inteira.
+
+`tests/unit/test_table_markup.py` confere todos os templates do núcleo, de `skeleton/contrib` e de `examples/` com `skeleton.system.table_markup`, e o aviso [`skeleton.W069`](checks.md) aplica as mesmas regras aos templates das apps instaladas. A grade de horário comercial, com os sete dias fixos, é a única exceção.
+
 Tabelas densas que exigem comparação linha a linha (auditoria, jobs, plano de atualização, relatórios contábeis) ou com colunas condicionais mantêm apenas rolagem horizontal dentro do cartão: elas são listadas com justificativa em `SCROLL_ONLY` de `tests/unit/test_table_stack.py`, que recusa qualquer outra tabela sem `table-stack` ou célula sem `data-label`. Cabeçalhos de linha (`th scope="row"`) quebram normalmente, campos dentro de células respeitam largura mínima e células ficam centralizadas verticalmente sem preservar espaços do template nem quebrar palavras letra a letra.
 
 | Classe | Onde | Uso |
@@ -361,7 +369,7 @@ Regras gerais para tabelas:
 3. Números alinham-se à direita (`col-num`); datas usam `col-date` com o filtro `moment`.
 4. Estados usam sempre `status_badge`, nunca código cru.
 5. Ações ficam na última coluna (`col-actions`), dentro de `<div class="row-actions">`, com `btn btn-secondary btn-sm` e ações destrutivas em `btn btn-danger-outline btn-sm`; o cabeçalho usa `<span class="sr-only">Ações</span>`.
-6. Listas vazias usam `empty-row.html`.
+6. Listas vazias usam `empty-row.html`, com `message` e `icon`, mantendo o cabeçalho.
 7. Nunca use `<br>` para empilhar linhas na célula: use `cell-secondary`.
 
 ### Páginas de erro
