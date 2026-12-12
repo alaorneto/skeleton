@@ -216,6 +216,11 @@ svg[data-icon] {
     }
   }
 
+  /* Aviso com desfazer (#1260): site.js põe .toast na mensagem com data-undo; sem script ela fica na lista. */
+  .message.toast {
+    @apply fixed inset-x-4 bottom-4 z-50 mx-auto max-w-md items-center shadow-pop sm:bottom-6;
+  }
+
   /* Avatar e célula de pessoa (#1259): cor de identidade do tema, nunca a de ação. */
   .avatar {
     @apply inline-grid size-8 shrink-0 place-items-center rounded-full bg-identity-soft text-xs/none font-semibold text-identity select-none;

@@ -254,9 +254,13 @@ for (const form of document.querySelectorAll("form[data-resume-action]")) {
 // Result messages (#1120): each one closes on its "X" and leaves by itself after 30 seconds. The
 // count waits while the pointer or the focus is on the message, so it can be read to the end
 // (WCAG 2.2.1). Closing it on the button puts the focus on the content.
+// A message with "Desfazer" (#1260) becomes a toast at the bottom of the screen and leaves after 6 seconds.
 const flashDelay = 30000;
+const undoDelay = 6000;
 for (const message of document.querySelectorAll("[data-flash]")) {
-  let left = flashDelay;
+  const undo = message.hasAttribute("data-undo");
+  if (undo) message.classList.add("toast");
+  let left = undo ? undoDelay : flashDelay;
   let started = Date.now();
   let timer = null;
   const close = () => {
@@ -268,7 +272,7 @@ for (const message of document.querySelectorAll("[data-flash]")) {
   const run = () => {
     if (timer || !message.isConnected || message.matches(":hover, :focus-within")) return;
     started = Date.now();
-    timer = setTimeout(close, Math.max(left, 3000));
+    timer = setTimeout(close, Math.max(left, undo ? 1500 : 3000));
   };
   const wait = () => {
     if (!timer) return;

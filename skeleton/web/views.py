@@ -64,6 +64,7 @@ from skeleton.web.presentation import (
     list_fields,
     safe_record_label,
 )
+from skeleton.web.undo import undo_message
 
 
 def presented_specs(user):
@@ -1210,6 +1211,17 @@ def record_edit(request, organization_id, table_key, sysid=None, operation="edit
                 else:
                     update_record(item, spec, user=request.user, data=values)
                 if operation == "delete":
+                    if can_action(spec, request.user, "restore"):
+                        # Reversible from the list: a toast with "Desfazer" posts the restore (#1260).
+                        undo_message(
+                            request,
+                            gettext("Registro removido."),
+                            reverse(
+                                "web:record-restore",
+                                kwargs={"organization_id": organization_id, "table_key": table_key, "sysid": item.pk},
+                            ),
+                            fields={"revision": item.revision},
+                        )
                     return redirect("web:records", organization_id=organization_id, table_key=table_key)
                 if operation == "access":
                     try:

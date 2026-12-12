@@ -424,6 +424,15 @@ def split_tabs(tabs, limit=6):
     return {"visible": visible, "more": more}
 
 
+@register.simple_tag(takes_context=True)
+def undo_action(context, message):
+    """``{% undo_action message as undo %}``: the undo of a message (#1260), shown once; or ``None``."""
+    from skeleton.web.undo import pop_undo
+
+    request = context.get("request")
+    return pop_undo(request, message) if request is not None else None
+
+
 @register.filter(name="concept_icon")
 def concept_icon_filter(concept):
     """``with name="billing"|concept_icon``: the one icon of a concept (#768)."""
