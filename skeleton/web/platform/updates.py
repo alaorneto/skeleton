@@ -270,7 +270,8 @@ def _agent_behind(artifact):
     """The agent inventory when this release needs a newer agent before its core; else ``None``.
 
     An agent of #1145 says whether it runs the deployment protocol of the release (one agent per
-    major); an older agent answers nothing about it and keeps the line rule of #500.
+    major); an older agent answers nothing about it and keeps the line rule of #500. A release
+    package that brings a newer transition agent (#1209) needs it first, whatever the protocol.
     """
     from skeleton.versioning import release_line
 
@@ -278,7 +279,7 @@ def _agent_behind(artifact):
         return None
     protocol = (artifact.get("agent") or {}).get("protocol")
     if isinstance(protocol, dict):
-        if protocol.get("supported") is not False:
+        if protocol.get("supported") is not False and not brings_transition_agent(artifact):
             return None
         try:
             return agent_client().inventory().get("agent") or {}
@@ -295,6 +296,27 @@ def _agent_behind(artifact):
     return None
 
 
+def _transition(version):
+    """Whether ``version`` is a transition agent's (#1154): the agent shipped by a core of major 0."""
+    try:
+        return Version(version).major == 0
+    except (InvalidVersion, TypeError):
+        return False
+
+
+def brings_transition_agent(artifact):
+    """Whether a release package brings a transition agent newer than the installed one (#1209).
+
+    While the core is in major 0, its release package carries the agent built from the same
+    source, the only one sure to accept that release's packages: a rule changed inside the same
+    protocol, such as the wheel rules of 0.22.0, already refuses it on an older agent.
+    """
+    offer = artifact.get("agent") if isinstance(artifact, dict) else None
+    if not isinstance(offer, dict) or offer.get("update_required") is not True:
+        return False
+    return _transition(_text(offer.get("version"), 64))
+
+
 def manual_update(agent, digest=None):
     """The closed shape of the agent's ``manual_update`` (#775), or ``None`` for the generic text.
 
@@ -309,15 +331,19 @@ def manual_update(agent, digest=None):
 def _agent_offer(artifact):
     """How the agent of a release package that offers a newer one gets installed here, or ``None``.
 
-    ``{"self_update": bool, "manual": manual_update(...)}``; the inventory is asked only then.
+    ``{"self_update": bool, "manual": manual_update(...), "transition": bool}``; the inventory is asked only then.
     """
     if not (artifact.get("agent") or {}).get("update_required"):
         return None
     try:
         agent = agent_client().inventory().get("agent") or {}
     except (ValueError, RuntimeError, OSError):
-        return {"self_update": False, "manual": None}
-    return {"self_update": bool(agent.get("self_update")), "manual": manual_update(agent, artifact.get("digest"))}
+        return {"self_update": False, "manual": None, "transition": brings_transition_agent(artifact)}
+    return {
+        "self_update": bool(agent.get("self_update")),
+        "manual": manual_update(agent, artifact.get("digest")),
+        "transition": brings_transition_agent(artifact),  # Never optional (#1209).
+    }
 
 
 # The agent update that a core step starts (#773): after the restart, the wait page goes on to the
@@ -392,6 +418,8 @@ def _agent_first(request, artifact, agent, *, identifiers=None, artifacts=None, 
     """
     offer = artifact.get("agent") or {}
     protocol = offer.get("protocol") if isinstance(offer.get("protocol"), dict) else {}
+    if protocol.get("supported") is not False:
+        protocol = {}  # A transition agent (#1209): the release's agent, not a protocol, is what is missing.
     package = None
     if protocol.get("supported") is False and _text(protocol.get("required"), 16):
         package = agent_package_for(protocol["required"])  # One agent per major (#1153).
@@ -1086,7 +1114,8 @@ def mark_agent_first(cards, agent):
     """Mark the core card whose next step needs a newer agent line (#773), as ``_agent_behind`` decides.
 
     An agent that reports its deployment protocol (#1145) is asked to update only by the protocol
-    of a fetched release: a documented step is never marked by its line.
+    of a fetched release: a documented step is never marked by its line, unless the installed
+    agent is a transition agent (#1209), which each core release of major 0 replaces.
     """
     from skeleton.versioning import release_line
 
@@ -1097,7 +1126,7 @@ def mark_agent_first(cards, agent):
             continue
         step = card["steps"][0]["version"]
         try:
-            if by_protocol and Version(step) >= Version(DOCUMENT_CORE):
+            if by_protocol and Version(step) >= Version(DOCUMENT_CORE) and not _transition(installed):
                 continue
             behind = release_line(step) > release_line(installed)
         except (InvalidVersion, TypeError, ValueError):
@@ -1161,7 +1190,8 @@ def agent_upgrade(status, agent):
 
     An agent with its own packages (it reports its protocol) is offered the newest patch of its
     major from the agent index; a newer major waits for a core release that needs it. An older
-    agent is offered, as before, the newest core release (whose package carries an agent).
+    agent, or a transition agent the agent index has no patch for (#1209), is offered, as before,
+    the newest core release (whose package carries an agent).
     """
     current = _text(agent.get("version"), 64) if isinstance(agent, dict) else None
     if current is None or not isinstance(status, dict):
@@ -1177,7 +1207,8 @@ def agent_upgrade(status, agent):
                     "security": row["security"],
                     "package": True,
                 }
-        return None
+        if not _transition(current):
+            return None
     try:
         installed = Version(current)
     except InvalidVersion:
