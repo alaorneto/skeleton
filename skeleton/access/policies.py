@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
 from django.core.exceptions import PermissionDenied
-from django.db.models import Model, Q, QuerySet
+from django.db.models import Exists, Model, OuterRef, Q, QuerySet
 
 from skeleton.accounts.platform import is_platform_admin
 from skeleton.system.registry import get_spec
@@ -112,19 +112,20 @@ class _Subject:
 
     Built by ``_subject``, which keeps it only in the request's memo (``request_cache``) under
     the context and the person; never in a module, a process cache or anything that outlives
-    the request. ``roles()`` and ``group_ids()`` stay subqueries; the role rows, the table
-    definitions and the table permissions are read once and reused for the rest of the request.
+    the request. ``roles()`` and ``group_ids()`` stay subqueries; the role rows and the table
+    permissions of the roles are each read once, at the first decision that needs them, and
+    the permissions answer every table and action for the rest of the request (#1221).
     """
 
-    __slots__ = ("user", "membership", "_admin", "_tables", "_role_rows", "_permits", "_pairs")
+    __slots__ = ("user", "membership", "_admin", "_tables", "_role_rows", "_held", "_pairs")
 
     def __init__(self, user: User) -> None:
         self.user = user
         self.membership = _load_membership(user)  # The only Membership query of the request.
         self._admin: bool | None = None
-        self._tables: dict[str, TableDefinition | None] = {}
+        self._tables: dict[str, UUID | None] = {}
         self._role_rows: tuple[tuple[UUID, str, bool], ...] | None = None
-        self._permits: dict[tuple[str, str], bool] = {}
+        self._held: dict[tuple[str, str], UUID] | None = None
         self._pairs: frozenset[tuple[str, str]] | None = None
 
     def group_ids(self) -> QuerySet[Any, UUID]:
@@ -159,22 +160,56 @@ class _Subject:
             self._admin = "organization_admin" in self.builtin_codes()
         return self._admin
 
-    def table_pairs(self) -> frozenset[tuple[str, str]]:
-        """``(model_label, action)`` the roles hold on available tables, before token scopes."""
+    def held(self) -> dict[tuple[str, str], UUID]:
+        """Every table permission of the roles, as ``(model_label, action)`` and the table's key (#1221).
+
+        One query per request answers every table and action. It counts what ``table_definition``
+        and a permission on that table count: the table is available and not deleted and, should
+        a label have more than one such table, it is the first by key.
+        """
+        from skeleton.system.models import TableDefinition
+
         from .models import TablePermission
 
-        if self._pairs is None:
-            self._pairs = frozenset(
-                TablePermission.objects.filter(
-                    role__in=self.roles(), table__available=True, action__in=ACTIONS
-                ).values_list("table__model_label", "action")
+        if self._held is None:
+            earlier = TableDefinition.objects.filter(
+                model_label=OuterRef("table__model_label"), available=True, pk__lt=OuterRef("table_id")
             )
+            rows = (
+                TablePermission.objects.filter(
+                    role__in=self.roles(), table__available=True, table__deleted_at__isnull=True
+                )
+                .filter(~Exists(earlier))
+                .values_list("table__model_label", "action", "table_id")
+            )
+            self._held = {(label, action): table for label, action, table in rows if label is not None}
+        return self._held
+
+    def permits(self, model: type[Model], action: str) -> bool:
+        """Whether a role of the actor holds ``action`` on the model's table: no permission, no access."""
+        return (model._meta.label_lower, action) in self.held()
+
+    def table_pairs(self) -> frozenset[tuple[str, str]]:
+        """``(model_label, action)`` the roles hold on available tables, before token scopes.
+
+        The decisions of ``permits`` for every table, from the same read.
+        """
+        if self._pairs is None:
+            self._pairs = frozenset(pair for pair in self.held() if pair[1] in ACTIONS)
         return self._pairs
 
-    def table(self, model: type[Model]) -> TableDefinition | None:
+    def table(self, model: type[Model]) -> UUID | None:
+        """The key of the model's table in the catalog; ``None`` when it is unavailable or deleted.
+
+        Known from the permissions the actor holds on it; a table without any is looked up once.
+        """
         label = model._meta.label_lower
         if label not in self._tables:
-            self._tables[label] = table_definition(model)
+            held = next((table for (name, _action), table in self.held().items() if name == label), None)
+            if held is None:
+                definition = table_definition(model)
+                held = None if definition is None else definition.pk
+            self._tables[label] = held
         return self._tables[label]
 
 
@@ -249,23 +284,15 @@ def _scope_allows(model: type[Model], action: str) -> bool:
 
 
 def _permits(subject: _Subject, model: type[Model], action: str) -> bool:
-    from .models import TablePermission
-
-    key = (model._meta.label_lower, action)
-    if key not in subject._permits:
-        table = subject.table(model)
-        subject._permits[key] = (
-            table is not None
-            and TablePermission.objects.filter(table=table, role__in=subject.roles(), action=action).exists()
-        )
-    return subject._permits[key]
+    return subject.permits(model, action)
 
 
 def table_permissions(user: User) -> frozenset[tuple[str, str]]:
-    """``(model_label, action)`` pairs the user's roles hold in the tenant, in one query.
+    """``(model_label, action)`` pairs the user's roles hold in the tenant.
 
     The batch form of ``has_table_permission`` for menus: the same roles, catalog
-    availability and token scopes. Without an active membership the set is empty.
+    availability and token scopes, from the reads the request's decisions share (#1221).
+    Without an active membership the set is empty.
     """
     if external():
         return frozenset()
