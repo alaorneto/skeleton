@@ -43,15 +43,18 @@ class MenuEntry:
 
 @dataclass(frozen=True)
 class SecretField:
-    """A secret the organization's administrator writes for the app (runtime.secret_fields, #1202).
+    """A secret written for the app (runtime.secret_fields, #1202) and read only by it.
 
-    Only the name, label and help are metadata; the value lives encrypted in ``sk_system.AppSecret``
-    and only the app reads it, in a job or consumer (``AppSecretService``).
+    With ``scope="organization"`` (the default) each organization's administrator writes it and the
+    value lives encrypted in ``sk_system.AppSecret``; with ``scope="instance"`` (#1208) the platform
+    operator writes one value for the whole instance, in ``sk_system.InstanceAppSecret``. Only the
+    app reads it, in a job, consumer or webhook verifier (``AppSecretService``).
     """
 
     name: str
     label: str
     help_text: str = ""
+    scope: str = "organization"
 
 
 @dataclass(frozen=True)
@@ -282,7 +285,9 @@ class AppManifest:
             ),
             outbound_hosts=tuple(outbound_host_port(entry) for entry in runtime.get("outbound_hosts", ())),
             secret_fields=tuple(
-                SecretField(entry["name"], entry["label"], entry.get("help_text", ""))
+                SecretField(
+                    entry["name"], entry["label"], entry.get("help_text", ""), entry.get("scope", "organization")
+                )
                 for entry in runtime.get("secret_fields", ())
             ),
             inbound_webhooks=tuple(

@@ -30,6 +30,7 @@ from .applications_views import app_limits as app_limits
 from .applications_views import app_list as app_list
 from .applications_views import app_revoke as app_revoke
 from .applications_views import app_screen as app_screen
+from .applications_views import app_secrets as app_secrets
 from .catalog_views import catalog as catalog
 from .catalog_views import catalog_field as catalog_field
 from .catalog_views import catalog_table as catalog_table

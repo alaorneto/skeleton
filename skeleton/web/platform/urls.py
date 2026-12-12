@@ -268,6 +268,7 @@ urlpatterns = [
     path("apps/<str:app_label>/availability/revoke/", views.app_revoke, name="app-revoke"),
     path("apps/<str:app_label>/availability/limits/", views.app_limits, name="app-limits"),
     path("apps/<str:app_label>/documentation/", views.app_documentation, name="app-documentation"),
+    path("apps/<str:app_label>/secrets/", views.app_secrets, name="app-secrets"),
     path("apps/<str:app_label>/screens/<str:screen_id>/", views.app_screen, name="app-screen"),
     path("native-clients/", native_clients_views.native_clients, name="native-clients"),
     path(

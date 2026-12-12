@@ -38,6 +38,12 @@
     {% if instance_themes %}<p class="mt-4 text-xs font-semibold tracking-wide text-body-subtle uppercase">{% translate "Temas da instância" %}</p><ul class="mt-2">{% for theme in instance_themes %}<li>{% if theme.valid %}{{ theme.name }}{% if theme.active %} {{ "active"|status_badge:_("Em uso") }}{% endif %}{% else %}{{ theme.slug }} — {% translate "Inválido: veja manage.py check" %}{% endif %}</li>{% endfor %}</ul><p class="mt-2"><a href="{% url 'platform:appearance' %}">{% translate "Ver em Aparência" %}</a></p>{% endif %}
   </section>
 </div>
+{% if instance_secrets %}<section class="card mt-5" aria-labelledby="app-instance-secrets">
+  <h2 id="app-instance-secrets" class="mb-2">{% translate "Segredos da instância" %}</h2>
+  <p class="text-sm/6 text-body">{% translate "Valores que a app usa em todas as organizações, gravados pela plataforma e lidos só pela própria app." %}</p>
+  <dl class="meta-list mt-3">{% for secret in instance_secrets %}<div><dt>{{ secret.label }} <code class="uuid">{{ secret.name }}</code></dt><dd>{% if secret.set %}{% translate "Definido" %}{% else %}<span class="text-body-subtle">{% translate "Não definido" %}</span>{% endif %}</dd></div>{% endfor %}</dl>
+  <p class="mt-4"><a class="btn btn-secondary" href="{% url 'platform:app-secrets' application.app_label %}">{% translate "Gravar segredos" %}</a></p>
+</section>{% endif %}
 {% if access_profiles or profile_contributions %}<section class="card mt-5" aria-labelledby="app-profiles">
   <h2 id="app-profiles" class="mb-2">{% translate "Perfis de acesso" %}</h2>
   <p class="text-sm/6 text-body">{% translate "Em cada organização onde a app está ativa, cada perfil vira um papel e um grupo oferecidos por ela, com as permissões abaixo; quem administra a organização só põe e tira pessoas do grupo." %}</p>

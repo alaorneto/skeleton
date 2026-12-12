@@ -400,6 +400,14 @@ def register_core_specs():
             "organization",
             ("value",),
         ),
+        "sk_system.instanceappsecret": (
+            gettext_lazy("Segredos de apps da instância"),
+            gettext_lazy(
+                "Segredo que a plataforma grava para uma app, comum a todas as organizações; cifrado, só de escrita (#1208)."
+            ),
+            "global",
+            ("value",),
+        ),
         "sk_system.appinstallation": (
             gettext_lazy("Apps organizacionais"),
             gettext_lazy("Ativação e configuração declarada de extensões por organização."),

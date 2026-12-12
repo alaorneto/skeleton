@@ -22,6 +22,7 @@ from .errors import PackageError, _fail
 from .limits import (
     APP_INTEGRATIONS_CORE_MINIMUM,
     BUILD_EXCLUDED_DIRECTORIES,
+    INSTANCE_SECRETS_CORE_MINIMUM,
     PORTAL_CORE_MINIMUM,
     SERVICE_API_CORE_MINIMUM,
 )
@@ -63,6 +64,9 @@ def build_artifact(manifest, payloads, output_path, private_key_path):
         # Hosts, secrets, inbound webhooks and public links (#1200): only a core that knows them.
         if any(key in m["runtime"] for key in ("outbound_hosts", "secret_fields", "inbound_webhooks", "public_links")):
             minimum = max(minimum, APP_INTEGRATIONS_CORE_MINIMUM, key=Version)
+        # A secret of the instance (#1208): only a core that stores and shows it.
+        if any(entry.get("scope") == "instance" for entry in m["runtime"].get("secret_fields", ())):
+            minimum = max(minimum, INSTANCE_SECRETS_CORE_MINIMUM, key=Version)
         m["compatibility"]["skeleton"] = _specifier(m["compatibility"]["skeleton"] + ",>=" + minimum)
     m["files"] = []
     contents = {}

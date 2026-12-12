@@ -5,7 +5,7 @@ import json
 import pytest
 
 from skeleton.system.packages import PackageError, canonical_json, manifest_template, validate_manifest
-from skeleton.system.packaging.limits import APP_INTEGRATIONS_CORE_MINIMUM
+from skeleton.system.packaging.limits import APP_INTEGRATIONS_CORE_MINIMUM, INSTANCE_SECRETS_CORE_MINIMUM
 from skeleton.system.packaging.manifest import outbound_host_port
 from skeleton.versioning import version_satisfies
 
@@ -81,11 +81,33 @@ def test_host_list_shape_is_refused():
         [{**SECRET, "extra": True}],  # Unknown key.
         [{**SECRET, "help_text": "x" * 501}],
         [],
+        [{**SECRET, "scope": "platform"}],  # Unknown scope (#1208).
+        [{**SECRET, "scope": "Instance"}],
+        [{**SECRET, "scope": None}],
+        [SECRET, {**SECRET, "scope": "instance"}],  # One name, two scopes.
     ],
 )
 def test_secret_names_that_are_invalid_or_repeated_are_refused(secrets):
     with pytest.raises(PackageError):
         validate_manifest(manifest(secret_fields=secrets))
+
+
+def test_a_secret_is_of_the_organization_or_of_the_instance():
+    from skeleton.system.app_registry import SecretField
+
+    accepted = validate_manifest(
+        manifest(
+            secret_fields=[
+                SECRET,
+                {"name": "webhook_secret", "label": "Segredo do app do provedor", "scope": "instance"},
+                {"name": "account_id", "label": "Conta", "scope": "organization"},
+            ]
+        )
+    )
+    scopes = {entry["name"]: entry.get("scope", "organization") for entry in accepted["runtime"]["secret_fields"]}
+    assert scopes == {"api_token": "organization", "webhook_secret": "instance", "account_id": "organization"}
+    assert SecretField("api_token", "Token").scope == "organization"
+    assert INSTANCE_SECRETS_CORE_MINIMUM == "0.23.0"
 
 
 def test_a_secret_cannot_share_the_name_of_a_configuration_field():
@@ -148,3 +170,10 @@ def test_the_build_raises_the_floor_of_an_app_with_integrations(tmp_path):
     published = validate_package(package, {"test-publisher": public}).manifest
     assert version_satisfies(APP_INTEGRATIONS_CORE_MINIMUM, published["compatibility"]["skeleton"])
     assert not version_satisfies("0.21.0", published["compatibility"]["skeleton"])
+    # A secret of the instance (#1208) raises it to the core that stores one.
+    value["runtime"]["secret_fields"] = [{**SECRET, "scope": "instance"}]
+    path.write_bytes(canonical_json(value))
+    package = build_package(root, path, tmp_path / "provider-instance.skapp", private)
+    published = validate_package(package, {"test-publisher": public}).manifest
+    assert version_satisfies(INSTANCE_SECRETS_CORE_MINIMUM, published["compatibility"]["skeleton"])
+    assert not version_satisfies("0.22.0", published["compatibility"]["skeleton"])

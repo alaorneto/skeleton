@@ -139,6 +139,35 @@ class AppSecret(OrganizationRecord):
         return f"{self.app_label}.{self.name}"
 
 
+class InstanceAppSecret(SystemRecord):
+    """A secret of the whole instance an app declares with ``"scope": "instance"`` (#1208).
+
+    The signing secret of a provider app shared by every organization, such as the app secret of a
+    messaging platform. No organization owns it: the platform operator writes it on the app's
+    platform page and never sees it again. ``value`` is encrypted with ``APP_SECRET_ENCRYPTION_KEYS``
+    and redacted from the audit; only the owning app reads it (``AppSecretService``). Written only
+    by ``skeleton.system.app_secrets.write_instance_secrets``.
+    """
+
+    app_label = models.CharField(max_length=100)
+    name = models.CharField(max_length=40)
+    value = EncryptedTextField(keyring=APP_SECRET_KEYS, blank=True, default="")
+    immutable_fields = ("app_label", "name")
+
+    class Meta(SystemRecord.Meta):
+        constraints = SystemRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("app_label", "name"),
+                condition=models.Q(deleted_at__isnull=True),
+                name="sk_system_instanceappsecret_unique",
+                violation_error_code="unique",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.app_label}.{self.name}"
+
+
 class ComponentInstallation(SystemRecord):
     """Global deployment state; unrelated to an organization's activation."""
 
