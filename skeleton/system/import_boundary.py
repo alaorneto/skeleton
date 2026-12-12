@@ -132,6 +132,8 @@ PUBLIC_CORE_NAMES: dict[str, frozenset[str] | None] = {
         {"IssuedLink", "PublicLinkPage", "PublicLinkService", "PublicLinkVisit", "register_public_link"}
     ),
     "skeleton.service_api.mail": frozenset({"MailReceipt", "MailService"}),
+    # A read kept for the time of one request (#1222).
+    "skeleton.service_api.memo": frozenset({"REQUEST_MEMO_CORE_MINIMUM", "request_memo"}),
     "skeleton.api.views": frozenset({"TenantAPI", "request_fields"}),
     # Operation and schema builders for the ``openapi`` attribute of an app's API views (#178).
     "skeleton.api.openapi": None,

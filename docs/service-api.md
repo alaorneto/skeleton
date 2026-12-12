@@ -206,6 +206,7 @@ Uma app só pode importar do núcleo os nomes listados abaixo. A coluna "Uso" re
 | `skeleton.service_api` e submódulos | Base, erros, DTOs e serviços do núcleo |
 | `skeleton.service_api.insights` | `register_instance_metric`: métricas da app somadas aos números de gestão da instância; recusa prefixos do núcleo (`organizations`, `members`, `storage`, `apps`, `billing`), exige códigos `^[a-z0-9_.]{1,120}$` e isola falhas por coletor ([API de gestão](platform-api.md#resumo-e-métricas-skeletoninsights)) |
 | `skeleton.service_api.outbound`, `skeleton.service_api.app_secrets`, `skeleton.service_api.inbound_webhooks`, `skeleton.service_api.public_links`, `skeleton.service_api.mail` | Integrações externas (desde 0.22.0, [#1200](https://github.com/alaorneto/skeleton/issues/1200)): só os serviços, os DTOs e os registros em `ready()` — `OutboundService`, `OutboundResponse`; `AppSecretService`, `SealedSecret`; `InboundWebhookService`, `InboundDeliveryData`, `InboundRequest`, `InboundEvent`, `InboundRejected`, `register_inbound_webhook`; `PublicLinkService`, `IssuedLink`, `PublicLinkVisit`, `PublicLinkPage`, `register_public_link`; `MailService`, `MailReceipt`. O transporte da saída nunca é contrato: os testes o trocam por `skeleton.testing.outbound` ([integrações externas](extending.md#integrações-externas-das-apps)) |
+| `skeleton.service_api.memo` | `request_memo`, também importável de `skeleton.service_api`: guarda o resultado de uma leitura pelo tempo de uma requisição ([memo de leitura por requisição](#memo-de-leitura-por-requisição), desde 0.24.0, [#1222](https://github.com/alaorneto/skeleton/issues/1222)), e o piso `REQUEST_MEMO_CORE_MINIMUM` |
 | `skeleton.common.models` | Bases `SystemRecord`, `OrganizationRecord`, `SecuredRecord` e o `SealableMixin` dos registros selados |
 | `skeleton.common.money` | Dinheiro em inteiros da menor unidade: `parse`, `format_amount`, `scale`, `percent`, `exponent`, `validate_currency` e a tabela `CURRENCY_EXPONENTS` |
 | `skeleton.common.markdown` | Texto formatado em Markdown ([texto formatado](ui-design.md#texto-formatado-markdown)): `render_html` (HTML já escapado), `to_plain_text` (texto sem marcadores), `validate_features`, a lista `FEATURES`, o limite `MAX_SOURCE_LENGTH` e os erros `MarkdownError` e `MarkdownTooLong`; nos templates, os filtros `markdown` e `markdown_plain` de `{% load skeleton_markdown %}` |
@@ -658,6 +659,60 @@ Desde 0.22.0 ([#1200](https://github.com/alaorneto/skeleton/issues/1200)). Os ci
 `OutboundResponse` traz `status`, `headers` (pares com nomes em minúsculas), `body_base64` e `truncated`, com `header(name)`, `content()`, `text()` e `json()`; redirecionamentos voltam como 3xx. `SealedSecret` traz o texto cifrado e o keyring, nunca mostra o valor em `repr`/`str` e decifra em `reveal()`. `InboundDeliveryData` traz `sysid`, `code`, `event_id`, `event_type`, `content_type`, `received_at`, `body_base64` (vazio depois da retenção curta) e `body_purged`, com `content()`, `text()` e `json()`. `IssuedLink` traz `sysid`, `scope`, `path`, `url` (vazio sem endereço público), `expires_at`, `max_uses` e `token`, que só existe nesta resposta. `MailReceipt` traz `sysid`, `state` e `duplicate`.
 
 `register_inbound_webhook("<app>.<código>", verifier, job)` e `register_public_link("<app>.<escopo>", handler)` são funções de registro em `ready()`, não métodos de serviço; os contratos do verificador e do handler estão em [webhooks recebidos por apps](webhooks.md#webhooks-recebidos-por-apps) e [links públicos de apps](access-control.md#links-públicos-de-apps). O email está em [notificações](notifications.md#email-enviado-por-apps).
+
+### Memo de leitura por requisição
+
+`request_memo(namespace, key, loader)` guarda o resultado de uma leitura até a requisição terminar ([#1222](https://github.com/alaorneto/skeleton/issues/1222), desde 0.24.0). É uma função de `skeleton.service_api`, não um método de serviço.
+
+Cada método de serviço é autossuficiente: autoriza e lê o que precisa. Uma página que chama oito métodos sobre o mesmo registro lê e autoriza esse registro oito vezes. Com o memo, a leitura acontece na primeira chamada e as outras recebem o mesmo valor:
+
+```python
+from skeleton.service_api import ServiceAPI, request_memo, service_method
+
+
+class TaskService(ServiceAPI):
+    app_label = "tasks"
+
+    @service_method(read_only=True, since="1.4")
+    def project(self, *, actor: User, project_id: UUID) -> ProjectInfo:
+        """Devolve um projeto legível pelo ator."""
+        return self._project(actor, project_id)
+
+    @service_method(read_only=True, since="1.4")
+    def open_tasks(self, *, actor: User, project_id: UUID) -> Page[TaskInfo]:
+        """Lista as tarefas abertas de um projeto legível pelo ator."""
+        project = self._project(actor, project_id)  # Não lê de novo na mesma requisição.
+        ...
+
+    def _project(self, actor: User, project_id: UUID) -> ProjectInfo:
+        return request_memo("tasks.project", project_id, lambda: self._read_project(actor, project_id))
+
+    def _read_project(self, actor: User, project_id: UUID) -> ProjectInfo:
+        project = authorized_queryset(Project, user=actor, action="read").get(pk=project_id)
+        return ProjectInfo(sysid=project.pk, name=project.name, revision=project.revision)
+```
+
+| Parte | Regra |
+|---|---|
+| `namespace` | `"<app_label>.<nome>"`, em minúsculas: diz o que está guardado. Outro formato levanta `ValueError` |
+| `key` | Qualquer valor hashable que distingue uma leitura da outra: os identificadores e os filtros de que ela depende. O ator, a organização e o tipo de contexto não precisam entrar: o núcleo já os põe na chave |
+| `loader` | Função sem argumentos que faz a leitura já autorizada. Uma exceção dela sobe para quem chamou e não fica guardada: `NotFound` é decidido de novo na chamada seguinte |
+| Valor | DTO imutável, tupla, `frozenset` ou tipo primitivo, os mesmos tipos que um método de serviço devolve. Modelo, queryset, lista, dicionário, gerador e `float` são recusados com `TypeError` |
+
+Como o valor é isolado e quando deixa de valer:
+
+- **Só nesta requisição.** O valor vive no memo da requisição ou, num job, na unidade de trabalho de uma organização. Nunca fica no processo nem passa para outra requisição. Fora de uma requisição ou de um contexto de organização, o `loader` roda a cada chamada.
+- **Só neste contexto.** A chave junta banco, organização, ator e tipo de contexto (membro, portal, sistema, plataforma, escopos de token). O que foi lido para um ator ou para o portal nunca responde a outro.
+- **Só até a primeira gravação.** Qualquer gravação de registro na requisição encerra o memo: criar, editar, excluir, restaurar, `update()` e `delete()` de queryset, `bulk_create` e gravações em tabelas operacionais do núcleo. O que estava guardado é descartado e o `loader` passa a rodar a cada chamada até a requisição terminar. A requisição é uma transação só; um valor lido depois da gravação poderia ser o de um savepoint desfeito mais adiante. Uma página que só lê não grava nada, e o memo dura a página inteira.
+- **Não concede acesso.** O memo guarda o que o serviço já autorizou para aquele ator naquele contexto. Guarde o resultado depois da autorização, nunca um dado bruto que outro método entregaria sem conferir.
+
+Quando não usar:
+
+- Leitura que uma gravação por SQL direto pode mudar durante a requisição (por exemplo, o próximo número de uma sequência). Esse tipo de gravação não passa pelos modelos de registro e o memo não fica sabendo.
+- Valor que precisa refletir o instante da chamada: relógio, fila de jobs, resposta de serviço externo.
+- Cache entre requisições. O memo não substitui o cache por processo do núcleo nem um índice no banco.
+
+Uma app que usa `request_memo` declara `compatibility.skeleton` com piso `REQUEST_MEMO_CORE_MINIMUM` (0.24.0). Nos testes, cada teste abre o próprio contexto, então o memo nunca passa de um teste para outro.
 
 ### Superfícies do núcleo sobre os serviços
 

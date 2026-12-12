@@ -3,7 +3,7 @@ from django.db.models import F
 from django.db.models.lookups import IsNull
 from django.utils import timezone
 
-from .context import access_changed, current_context, is_tenant_model
+from .context import access_changed, current_context, is_tenant_model, record_written
 from .exceptions import MissingTenantContext, RecordSealed, UnsafeBulkMutation
 
 
@@ -44,6 +44,7 @@ class RecordQuerySet(models.QuerySet):
             return 0
         if getattr(self.model, "invalidates_access_memo", False):
             access_changed()
+        record_written()  # What the request memoized from reads is dropped (#1222).
         with transaction.atomic(using=self.db):
             records = list(self.select_for_update())
             if not records:
@@ -108,6 +109,7 @@ class RecordQuerySet(models.QuerySet):
             raise UnsafeBulkMutation("Audit records are written only by database triggers.")
         if getattr(self.model, "invalidates_access_memo", False):
             access_changed()
+        record_written()  # What the request memoized from reads is dropped (#1222).
         with transaction.atomic(using=self.db):
             for obj in objs:
                 if not obj._state.adding:
@@ -172,7 +174,16 @@ class OperationalQuerySet(models.QuerySet):
         if not kwargs:
             return 0
         kwargs.setdefault("updated_at", timezone.now())
+        record_written()  # What the request memoized from reads is dropped (#1222).
         return super().update(**kwargs)
+
+    def delete(self):
+        record_written()  # What the request memoized from reads is dropped (#1222).
+        return super().delete()
+
+    def bulk_create(self, objs, *args, **kwargs):
+        record_written()  # What the request memoized from reads is dropped (#1222).
+        return super().bulk_create(objs, *args, **kwargs)
 
 
 class OperationalManager(models.Manager.from_queryset(OperationalQuerySet)):
