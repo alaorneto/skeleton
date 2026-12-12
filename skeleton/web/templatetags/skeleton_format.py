@@ -430,7 +430,11 @@ def undo_action(context, message):
     from skeleton.web.undo import pop_undo
 
     request = context.get("request")
-    return pop_undo(request, message) if request is not None else None
+    if request is None:
+        return None
+    undo = pop_undo(request, message)
+    # On the page of the undo itself (the restore form), the page's own form already does it.
+    return None if undo and undo["url"] == request.path else undo
 
 
 @register.filter(name="concept_icon")

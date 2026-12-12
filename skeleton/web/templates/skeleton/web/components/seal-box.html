@@ -3,7 +3,7 @@ Caixa de um registro selado (#1259): cadeado, quem selou e quando, e a impressã
 monoespaçada quando houver. `title` troca o título padrão ("Registro selado").
   {% include "skeleton/web/components/seal-box.html" with by=record.sealed_by_name at=record.sealed_at digest=record.digest %}
 {% endcomment %}<section class="seal-box" aria-label="{{ title|default:_('Registro selado') }}">
-  {% include "skeleton/web/components/icon.html" with name="lock" class="size-5 shrink-0 text-fg-success" %}
+  {% include "skeleton/web/components/icon.html" with name="check-circle" class="size-5 shrink-0 text-fg-success" %}
   <div class="min-w-0">
     <p class="seal-box-title">{{ title|default:_("Registro selado") }}</p>
     <p class="seal-box-text">{% if by %}{% blocktranslate with by=by %}Por {{ by }}{% endblocktranslate %}{% if at %} · {% endif %}{% endif %}{% if at %}{{ at|moment }}{% endif %}{% if text %}{% if by or at %} · {% endif %}{{ text }}{% endif %}</p>
