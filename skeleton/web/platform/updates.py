@@ -31,11 +31,16 @@ from skeleton.system.models import ComponentInstallation, DeploymentOperation
 from skeleton.system.releases import (
     CLOSED_PREVIEW_STATES,
     PUBLISHER_ID,
+    RESCUE_CODE_ID,
+    RESCUE_COOKIE,
+    RESCUE_PATH,
     UPSTREAM_REPOSITORY,
     DeploymentUnavailable,
     accept_catalogue_digest,
+    add_rescue_code,
     add_update_publisher,
     agent_client,
+    approver_rescue_ticket,
     confirm_operation,
     discard_preview,
     invalidate_update_notice,
@@ -53,7 +58,12 @@ from skeleton.system.releases import (
     request_recovery,
     request_set_preview,
     require_release_operator,
+    rescue_codes,
+    restart_agent,
     retry_submission,
+    revoke_rescue_code,
+    revoke_rescue_sessions,
+    rollback_agent,
     save_update_source,
     submission_can_retry,
     update_publishers,
@@ -98,6 +108,8 @@ from .updates_text import (  # noqa: F401 - the facade of #929
 __all__ = [
     "accept_digest",
     "add_dependency",
+    "agent_restart",
+    "agent_rollback",
     "agent_wait",
     "apps_overview",
     "available",
@@ -111,6 +123,11 @@ __all__ = [
     "publishers",
     "remove_publisher",
     "remove_source",
+    "rescue",
+    "rescue_code",
+    "rescue_panel",
+    "rescue_revoke",
+    "rescue_sessions",
     "set_preview",
     "sources",
     "status_link",
@@ -137,6 +154,7 @@ AREAS = {
             ("history", gettext_lazy("Histórico"), "platform:updates-operations", "?area=platform"),
             ("sources", gettext_lazy("Fontes"), "platform:updates-sources", ""),
             ("publishers", gettext_lazy("Publicadores"), "platform:updates-publishers", ""),
+            ("rescue", gettext_lazy("Resgate"), "platform:updates-rescue", ""),
             ("upload", gettext_lazy("Enviar pacote"), "platform:updates-upload", "?area=platform"),
         ),
     },
@@ -2650,6 +2668,7 @@ def operation(request, operation_id):
         if not form.is_valid() or form.cleaned_data["plan_digest"] != row.plan_digest:
             messages.error(request, gettext("A confirmação não corresponde a este plano. Confira o plano de novo."))
             return redirect("platform:updates-operation", operation_id=row.pk)
+        approved = False
         try:
             if request.POST.get("intent") == "retry":
                 retry_submission(user=request.user, operation_id=row.pk, revision=form.cleaned_data["revision"])
@@ -2660,6 +2679,7 @@ def operation(request, operation_id):
                     revision=form.cleaned_data["revision"],
                     force_window=request.POST.get("force_window") == "on",
                 )
+            approved = True
         except ConcurrentUpdate:
             # Inside the shell, never a bare 409 (#821): the page says what changed.
             messages.error(
@@ -2671,7 +2691,10 @@ def operation(request, operation_id):
             )
         except (ValueError, RuntimeError, OSError) as exc:
             _error(request, exc)
-        return redirect("platform:updates-operation", operation_id=row.pk)
+        response = redirect("platform:updates-operation", operation_id=row.pk)
+        if approved:
+            _give_rescue_session(request, response, row.pk)
+        return response
     status_url, stale, summary = None, False, None
     if row.state == "preview":
         # Only reads (#821): a plan of an older generation is shown as expired, never approvable.
@@ -2719,6 +2742,8 @@ def operation(request, operation_id):
                 rolling=(row.plan or {}).get("rollout_mode") == "rolling",
             ),
             status_url=status_url,
+            # Where this goes on if the update leaves the site in maintenance (#1230).
+            rescue_path=RESCUE_PATH if row.state in (*ACTIVE_STATES, "failed") else None,
             can_retry=submission_can_retry(row),
             recovery_form=RecoveryForm(initial={"revision": row.revision})
             if row.state in ("failed", "interrupted")
@@ -2791,3 +2816,303 @@ def status_link(request, operation_id):
         messages.error(request, gettext("O agente não devolveu um endereço de acompanhamento válido."))
         return redirect("platform:updates-operation", operation_id=row.pk)
     return HttpResponseRedirect(url)
+
+
+# --------------------------------------------------------------------------- rescue console (#1230)
+#
+# The agent draws the console at RESCUE_PATH while an update keeps the site in maintenance, and
+# decides by itself who enters: a rescue code, or the session of who approved the operation. Here
+# the platform administrator generates codes (shown once), sees which are valid and what happened in
+# the console, revokes codes and ends sessions. No code or session value is stored by the web.
+
+RESCUE_EVENTS = {
+    "code_added": gettext_lazy("Código gerado"),
+    "code_revoked": gettext_lazy("Código revogado"),
+    "code_used": gettext_lazy("Entrada com código"),
+    "code_refused": gettext_lazy("Código recusado na entrada"),
+    "ticket_issued": gettext_lazy("Sessão dada a quem aprovou"),
+    "sessions_revoked": gettext_lazy("Sessões encerradas"),
+    "action_started": gettext_lazy("Ação iniciada"),
+    "action_refused": gettext_lazy("Ação recusada"),
+    "action_finished": gettext_lazy("Ação concluída"),
+    "action_failed": gettext_lazy("Ação falhou"),
+    "logout": gettext_lazy("Saída do console"),
+}
+RESCUE_ACTIONS = {
+    "abort": gettext_lazy("voltar à versão anterior"),
+    "restore": gettext_lazy("restaurar o backup"),
+    "complete": gettext_lazy("concluir a atualização"),
+    "recheck": gettext_lazy("conferir de novo o release ativo"),
+    "repoint": gettext_lazy("repor o release ativo"),
+    "agent_restart": gettext_lazy("reiniciar o agente"),
+    "agent_rollback": gettext_lazy("voltar o agente à versão anterior"),
+    "agent_update": gettext_lazy("atualizar o agente"),
+}
+RESCUE_RESULT = re.compile(r"[a-z0-9_]{1,80}")
+
+
+def _give_rescue_session(request, response, operation_id):
+    """Who has just approved gets the console's session in this browser (#1230); never required."""
+    try:
+        ticket = approver_rescue_ticket(user=request.user, operation_id=operation_id)
+    except (ValueError, RuntimeError, OSError):
+        return
+    if ticket is None:
+        return
+    response.set_cookie(
+        RESCUE_COOKIE,
+        ticket["value"],
+        max_age=ticket["max_age"],
+        path=RESCUE_PATH,
+        secure=request.is_secure(),
+        httponly=True,
+        samesite="Strict",
+    )
+
+
+def _rescue_code_rows(listing):
+    rows = []
+    for row in (listing.get("codes") or ())[:16]:
+        if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not RESCUE_CODE_ID.fullmatch(row["id"]):
+            continue
+        rows.append(
+            {
+                "id": row["id"],
+                "created_at": _text(row.get("created_at"), 64),
+                "expires_at": _text(row.get("expires_at"), 64),
+            }
+        )
+    return rows
+
+
+def _rescue_event_rows(listing):
+    entries = [entry for entry in (listing.get("events") or ())[:20] if isinstance(entry, dict)]
+    names = _emails([entry.get("actor_id") for entry in entries])
+    rows = []
+    for entry in entries:
+        if entry.get("event") not in RESCUE_EVENTS:
+            continue
+        details = []
+        if entry.get("action") in RESCUE_ACTIONS:
+            details.append(str(RESCUE_ACTIONS[entry["action"]]))
+        code_id = entry.get("code_id")
+        if isinstance(code_id, str) and RESCUE_CODE_ID.fullmatch(code_id):
+            details.append(gettext("código %(code)s") % {"code": code_id})
+        result = entry.get("result")
+        if isinstance(result, str) and RESCUE_RESULT.fullmatch(result):
+            details.append(str(ERROR_TEXT.get(result) or result))
+        rows.append(
+            {
+                "at": _text(entry.get("at"), 64),
+                "label": RESCUE_EVENTS[entry["event"]],
+                "detail": " · ".join(details) or "—",
+                "actor": _actor_label(names, entry.get("actor_id")) or "—",
+            }
+        )
+    return rows
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_safe
+def rescue(request):
+    """Resgate: what the console is and where it opens; the agent's list loads after (#1165)."""
+    return render(
+        request,
+        "skeleton/web/platform/updates/rescue.html",
+        _context(PLATFORM, "rescue", rescue_url=request.build_absolute_uri(RESCUE_PATH)),
+    )
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_safe
+def rescue_panel(request):
+    """The valid codes, never their values, and what happened in the console: the agent's part of the tab."""
+    listing, agent_error, unsupported = {}, None, False
+    try:
+        listing = rescue_codes(user=request.user)
+    except (ValueError, RuntimeError, OSError) as exc:
+        if getattr(exc, "code", None) == "not_found":
+            unsupported = True  # An agent from before the console: the tab says how to get it.
+        else:
+            agent_error = error_text(exc)[0]
+    listing = listing if isinstance(listing, dict) else {}
+    limit = listing.get("limit") if type(listing.get("limit")) is int else 5
+    codes = _rescue_code_rows(listing)
+    return _panel(
+        request,
+        "skeleton/web/platform/updates/rescue-panel.html",
+        _context(
+            PLATFORM,
+            "rescue",
+            agent_error=agent_error,
+            unsupported=unsupported,
+            loaded=bool(listing),
+            codes=codes,
+            limit=limit,
+            days=listing.get("days") if type(listing.get("days")) is int else 7,
+            can_generate=bool(listing) and len(codes) < limit,
+            events=_rescue_event_rows(listing),
+        ),
+        title=gettext("Códigos de resgate"),
+        back="platform:updates-rescue",
+    )
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_http_methods(["POST"])
+@recent_authentication_required
+def rescue_code(request):
+    """Generate a rescue code and show it this once: the agent keeps only its hash, the web nothing."""
+    try:
+        made = add_rescue_code(user=request.user)
+    except (ValueError, RuntimeError, OSError) as exc:
+        _error(request, exc)
+        return redirect("platform:updates-rescue")
+    response = render(
+        request,
+        "skeleton/web/platform/updates/rescue-code.html",
+        _context(
+            PLATFORM,
+            "rescue",
+            code=_text(made["code"], 64),
+            expires_at=_text(made.get("expires_at"), 64),
+            rescue_url=request.build_absolute_uri(RESCUE_PATH),
+        ),
+    )
+    response["Cache-Control"] = "no-store"  # The code is on this page and nowhere else.
+    return response
+
+
+def _describe_revoke_rescue_code(request):
+    code_id = request.GET.get("id", "")
+    if not RESCUE_CODE_ID.fullmatch(code_id):
+        raise Http404
+    return Confirmation(
+        title=gettext("Revogar código de resgate"),
+        subject=code_id,
+        message=gettext(
+            "Este código deixa de abrir o console de resgate. Uma sessão já aberta com ele continua até expirar; "
+            "para encerrá-la agora, use Encerrar sessões."
+        ),
+        submit_label=gettext("Revogar código"),
+        cancel_url=reverse("platform:updates-rescue"),
+        eyebrow=gettext("Atualizações da plataforma"),
+        hidden={"id": code_id},
+        template=PLATFORM_TEMPLATE,
+        context={"platform_section": "updates"},
+    )
+
+
+@platform_page(capability="updates.operate", writes=True)
+@confirmation_step(_describe_revoke_rescue_code)
+@require_http_methods(["POST"])
+@recent_authentication_required
+def rescue_revoke(request):
+    code_id = request.POST.get("id", "")
+    if not RESCUE_CODE_ID.fullmatch(code_id):
+        return HttpResponse(gettext("Identificador de código inválido."), status=400)
+    try:
+        revoke_rescue_code(user=request.user, code_id=code_id)
+        messages.success(request, gettext("Código de resgate revogado."))
+    except (ValueError, RuntimeError, OSError) as exc:
+        if getattr(exc, "code", None) == "not_found":
+            messages.info(request, gettext("Este código já tinha sido usado, revogado ou vencido."))
+        else:
+            _error(request, exc)
+    return redirect("platform:updates-rescue")
+
+
+def _describe_end_rescue_sessions(request):
+    return Confirmation(
+        title=gettext("Encerrar sessões do console de resgate"),
+        message=gettext(
+            "Toda sessão aberta no console de resgate termina agora, inclusive a de quem aprovou uma atualização "
+            "em andamento. Os códigos ainda não usados continuam valendo."
+        ),
+        submit_label=gettext("Encerrar sessões"),
+        cancel_url=reverse("platform:updates-rescue"),
+        eyebrow=gettext("Atualizações da plataforma"),
+        template=PLATFORM_TEMPLATE,
+        context={"platform_section": "updates"},
+    )
+
+
+@platform_page(capability="updates.operate", writes=True)
+@confirmation_step(_describe_end_rescue_sessions)
+@require_http_methods(["POST"])
+@recent_authentication_required
+def rescue_sessions(request):
+    try:
+        revoke_rescue_sessions(user=request.user)
+        messages.success(request, gettext("Sessões do console de resgate encerradas."))
+    except (ValueError, RuntimeError, OSError) as exc:
+        _error(request, exc)
+    response = redirect("platform:updates-rescue")
+    response.delete_cookie(RESCUE_COOKIE, path=RESCUE_PATH)
+    return response
+
+
+# --------------------------------------------------------------------------- the agent itself (#1231)
+
+
+def _describe_agent_restart(request):
+    return Confirmation(
+        title=gettext("Reiniciar o agente"),
+        message=gettext(
+            "O agente de deployment deste nó reinicia e volta em alguns segundos; o site continua no ar. "
+            "Ao subir, ele confere o release ativo de novo e retoma a volta automática de uma operação interrompida."
+        ),
+        submit_label=gettext("Reiniciar o agente"),
+        cancel_url=reverse("platform:updates"),
+        eyebrow=gettext("Atualizações da plataforma"),
+        template=PLATFORM_TEMPLATE,
+        context={"platform_section": "updates"},
+    )
+
+
+@platform_page(capability="updates.operate", writes=True)
+@confirmation_step(_describe_agent_restart)
+@require_http_methods(["POST"])
+@recent_authentication_required
+def agent_restart(request):
+    """Restart this node's agent (#1231); refused only while an operation or a preparation runs."""
+    try:
+        restart_agent(user=request.user)
+        messages.success(
+            request, gettext("O agente está reiniciando. Em alguns segundos esta página volta a mostrá-lo.")
+        )
+    except (ValueError, RuntimeError, OSError) as exc:
+        _error(request, exc)
+    return redirect("platform:updates")
+
+
+def _describe_agent_rollback(request):
+    return Confirmation(
+        title=gettext("Voltar o agente à versão anterior"),
+        message=gettext(
+            "O agente de deployment deste nó volta à versão que tinha antes da última atualização dele e reinicia. "
+            "Use quando o agente novo apresentar defeito. O núcleo e os aplicativos não mudam e o site continua no ar."
+        ),
+        submit_label=gettext("Voltar o agente"),
+        cancel_url=reverse("platform:updates"),
+        eyebrow=gettext("Atualizações da plataforma"),
+        template=PLATFORM_TEMPLATE,
+        context={"platform_section": "updates"},
+    )
+
+
+@platform_page(capability="updates.operate", writes=True)
+@confirmation_step(_describe_agent_rollback)
+@require_http_methods(["POST"])
+@recent_authentication_required
+def agent_rollback(request):
+    """Put this node's agent back on its previous version (#1231): the route of the CLI's agent-rollback."""
+    try:
+        rollback_agent(user=request.user)
+        messages.success(
+            request,
+            gettext("O agente está voltando à versão anterior. Em alguns segundos esta página volta a mostrá-lo."),
+        )
+    except (ValueError, RuntimeError, OSError) as exc:
+        _error(request, exc)
+    return redirect("platform:updates")

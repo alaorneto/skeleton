@@ -41,6 +41,16 @@ release_is() {
   [ "$(echo "$body" | jq -r .core.version)" = "$1" ]
 }
 
+# rescue <path> [curl options]: one request to the rescue console at the address of the site (#1229),
+# the way an administrator's browser makes it: the port of the web, never the agent's socket. The
+# console's cookie is kept between calls. Prints the body and, on the last line, the HTTP status.
+rescue() {
+  rescue_path=$1
+  shift
+  curl -sS -H 'Host: localhost' -b "$RUNNER_TEMP/rescue.jar" -c "$RUNNER_TEMP/rescue.jar" \
+    -w '\n%{http_code}' "$@" "http://127.0.0.1:8000/deployment-rescue/$rescue_path"
+}
+
 # update <package file>: upload, preview, submit and wait; prints the final operation (JSON).
 update() {
   core=$(agent upload "/rehearsal/$1" | jq -r .core.digest)

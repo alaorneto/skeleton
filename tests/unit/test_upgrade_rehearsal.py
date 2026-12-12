@@ -26,6 +26,7 @@ def test_the_next_minor_and_its_patch():
         (["skeleton/flows/migrations/0010_x.py"], True),
         (["compose.yaml"], True),
         (["skeleton/system/management/commands/migrate_atomic.py"], True),
+        (["skeleton/system/rescue.py"], True),
         (["docs/testing.md", "skeleton/web/templates/x.html"], False),
     ],
 )
