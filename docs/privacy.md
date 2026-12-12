@@ -22,6 +22,20 @@ A página inicial pública (`/platform/appearance/home/`, [#622](appearance.md#p
 
 `sk_color_scheme` é um cookie funcional ([#666](https://github.com/alaorneto/skeleton/issues/666)): guarda só `light` ou `dark`, a escolha de tema da pessoa, para as telas antes do login e depois do logout no mesmo navegador. Não carrega identificador, não é lido por terceiros (`HttpOnly`, `SameSite=Lax`, `Secure` como o de sessão) e vale um ano, no mesmo domínio do cookie de sessão. "Seguir o sistema" o apaga; o logout o mantém. A fonte de verdade é o perfil ([modo escuro](ui-design.md#modo-escuro)).
 
+## Termo da busca global
+
+O que a pessoa digita na busca da organização pode ser um dado pessoal (o nome de alguém) e, conforme a app, um dado sensível. Por isso o termo não fica em lugar algum além da requisição que o usa ([#1245](https://github.com/alaorneto/skeleton/issues/1245)):
+
+- **Fora da URL:** a caixa do cabeçalho e a página de busca enviam o termo por `POST` com CSRF, e os resultados são a resposta desse mesmo `POST`. O termo não aparece na barra de endereço, no histórico do navegador, em favoritos nem em link algum da página; `GET /o/<org>/search/` nunca busca. O "Ver mais resultados" de um grupo também é um `POST`.
+- **Fora do `Referer`:** como a URL da página de resultados não tem o termo, o clique num resultado não o leva a outra página, do núcleo ou de uma app.
+- **Fora dos logs:** o log de requisições (`http.request`) grava o padrão da rota, nunca o caminho, a query string ou o corpo. A falha de um [provedor de busca](extending.md#provedores-de-busca) é registrada (`search.provider_failed`) com o nome do provedor, a classe do erro e a pilha sanitizada, sem a mensagem; o descarte de um endereço inválido (`search.provider_discarded`), com o nome do provedor e a quantidade. Métricas e tracing não levam o termo.
+- **Fora dos endereços dos resultados:** o núcleo descarta o resultado de um provedor cujo endereço não é um caminho da mesma origem ou cuja query string repete o termo, e nunca acrescenta o termo ao endereço em que a busca continua.
+- **Não é guardado:** não há histórico de buscas, sugestão de termos anteriores nem tabela com o que foi procurado; os campos usam `autocomplete="off"`.
+
+A exceção é a API REST: `GET /api/v1/o/<org>/search/?q=…` continua `GET` para integrações, e ali o termo viaja na query string. O núcleo não a registra; quem opera a instância configura o proxy para também não registrar a query string dessa rota ([API](api.md#busca-global), [deployment](deployment.md#health-email-e-operação)).
+
+O que um provedor mostra no título e no detalhe de um resultado é dado da app, lido com a autorização dela: só aparece o que a tela aberta pelo resultado já mostra àquela pessoa, e conteúdo sensível nunca entra na busca ([o que não entra](extending.md#provedores-de-busca)). O grupo "Pessoas" do núcleo mostra nome e email dos membros apenas a quem já lê a lista de membros.
+
 ## Exportação dos próprios dados
 
 Em `/profile/privacy/`, a pessoa baixa um ZIP com `dados.json` ([#190](https://github.com/alaorneto/skeleton/issues/190)). O arquivo traz:

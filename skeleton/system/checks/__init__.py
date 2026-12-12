@@ -16,6 +16,7 @@ from . import (
     frozen,  # noqa: F401 - registers its checks
     migrations,  # noqa: F401 - registers its checks
     schema,  # noqa: F401 - registers its checks
+    search_providers,  # noqa: F401 - registers its checks
     service_api,  # noqa: F401 - registers its checks
     setup_wizard,  # noqa: F401 - registers its checks
     shell,  # noqa: F401 - registers its checks

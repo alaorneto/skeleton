@@ -185,7 +185,7 @@ Executar novamente após interrupção conclui sem duplicar registros, e organiz
 
 Em desenvolvimento, `manage.py set_app_availability <app_label> --mode all|selected [--grant SLUG] [--enable SLUG]` libera e ativa a app nas organizações informadas (uma transação por organização). `check_skeleton_schema` avisa quando uma app carregada não possui linha de disponibilidade. Em testes, `skeleton.testing.applications` oferece `open_app`, `activate_app` e `apps_open_by_default`.
 
-Para registrar tipos temporariamente em testes, `skeleton.testing.registries` isola os registries do núcleo e restaura o estado original ao sair (mesmo em falha): `isolated_job_types()` (tipos de job e periódicos), `isolated_event_types()` (copia os do núcleo; consumidores vazios ou preservados com `keep_consumers=True`), `isolated_notification_types()`, `isolated_token_scopes()` e `table_spec_override(table_key, **mudanças)`. Utilize-os em uma fixture com `yield` dentro do bloco `with`, sem misturar com `monkeypatch` no mesmo registry (a ordem de teardown corromperia o estado dos testes seguintes).
+Para registrar tipos temporariamente em testes, `skeleton.testing.registries` isola os registries do núcleo e restaura o estado original ao sair (mesmo em falha): `isolated_job_types()` (tipos de job e periódicos), `isolated_event_types()` (copia os do núcleo; consumidores vazios ou preservados com `keep_consumers=True`), `isolated_notification_types()`, `isolated_token_scopes()`, `isolated_search_providers()` (copia os [provedores de busca](#provedores-de-busca) registrados, ou começa vazio com `keep_existing=False`) e `table_spec_override(table_key, **mudanças)`. Utilize-os em uma fixture com `yield` dentro do bloco `with`, sem misturar com `monkeypatch` no mesmo registry (a ordem de teardown corromperia o estado dos testes seguintes).
 
 Tabelas `SecuredRecord` podem habilitar anexos via `TableSpec(attachments=AttachmentPolicy(max_bytes=..., types=(...)))` — com autorização derivada do registro alvo, contagem na cota da organização e bloqueio de download até passar pelo antivírus quando configurado ([arquivos e anexos](files.md#anexos)) — e comentários via `TableSpec(comments=CommentPolicy())`, permitindo leitura e criação a quem lê o registro, edição apenas ao autor e moderação ao administrador ([comentários](comments.md)).
 
@@ -785,9 +785,76 @@ from skeleton.system.registry import GlobalSearchPolicy, TableSpec
 TableSpec(..., expose_api=True, search_fields=("code", "title"), global_search=GlobalSearchPolicy(order=100))
 ```
 
-Requisitos verificados por `E044`: ser `SecuredRecord` com `expose_api=True`, declarar `search_fields` e possuir campo de título legível (`list.title_field` em `model_ui` ou, na ausência, `title`, `name` ou `code` em `read_fields`). `order` (0 a 9999, padrão 100) define a ordem dos grupos, com desempate pelo rótulo da tabela. A marcação **não** concede acesso: a busca aplica `apply_search` sobre `authorized_queryset` apenas nas tabelas em que o ator tem leitura (`TablePermission`, escopos do token e app ativa) e retorna somente `sysid` e título agrupados por tabela (pois rankings entre tabelas distintas não são comparáveis). Como cada tabela marcada executa uma consulta por busca, marque apenas tabelas onde faz sentido procurar por nome ou código. O gateway fica em `skeleton.records.search.global_search` ([#581](https://github.com/alaorneto/skeleton/issues/581)).
+Requisitos verificados por `E044`: ser `SecuredRecord` com `expose_api=True`, declarar `search_fields` e possuir campo de título legível (`list.title_field` em `model_ui` ou, na ausência, `title`, `name` ou `code` em `read_fields`). `order` (0 a 9999, padrão 100) define a ordem dos grupos, com desempate pelo rótulo da tabela. A marcação **não** concede acesso: a busca aplica `apply_search` sobre `authorized_queryset` apenas nas tabelas em que o ator tem leitura (`TablePermission`, escopos do token e app ativa) e retorna somente `sysid`, título e o endereço da página do registro, agrupados por tabela (pois rankings entre tabelas distintas não são comparáveis). Como cada tabela marcada executa uma consulta por busca, marque apenas tabelas onde faz sentido procurar por nome ou código. O gateway fica em `skeleton.records.search.global_search` ([#581](https://github.com/alaorneto/skeleton/issues/581)).
 
-Com a marcação ativa, a tabela passa a responder em `GET /api/v1/o/<org>/search/` ([busca global na API](api.md#busca-global)), via `SearchService` ([API de serviços](service-api.md#searchservice)) e pela caixa de busca no cabeçalho web em `/o/<org>/search/` ([navegação](ui-design.md#navegação)).
+Com a marcação ativa, a tabela passa a responder em `GET /api/v1/o/<org>/search/` ([busca global na API](api.md#busca-global)), via `SearchService` ([API de serviços](service-api.md#searchservice)) e pela caixa de busca no cabeçalho web em `/o/<org>/search/` ([navegação](ui-design.md#navegação)). Na web, o termo vai sempre por `POST` e nunca aparece numa URL ([privacidade](privacy.md#termo-da-busca-global)).
+
+A marcação só serve a uma tabela `SecuredRecord` exposta e abre sempre a página genérica do registro. O que fica fora disso — o conceito que vive numa [tabela derivada](#contêiner-e-tabelas-derivadas), o resultado que deve abrir a tela da própria app, a busca por um código exato — entra na busca por um [provedor de busca](#provedores-de-busca).
+
+### Provedores de busca
+
+Uma app acrescenta grupos à busca global registrando um `SearchProvider` em `AppConfig.ready()` (desde 0.24.0, [#1245](https://github.com/alaorneto/skeleton/issues/1245)): um provedor para cada conceito que a pessoa procura pelo nome ou pelo código. `skeleton.system.search_providers` é [superfície pública](service-api.md#superfícies-públicas-do-núcleo-para-apps) expondo `SearchProvider`, `ProviderHit`, `ProviderResults` e `register_search_provider`. O grupo do provedor aparece ao lado dos grupos das tabelas marcadas nas três superfícies da busca: a página, o `SearchService` e a API REST. Exemplo completo do provedor `example_notes.codes` em `examples/notes`, que acha a anotação pelo código exato e abre a página da própria app:
+
+```python
+# examples/notes/search.py
+from django.urls import reverse
+from django.utils.translation import gettext_lazy
+
+from skeleton.system.search_providers import ProviderHit, ProviderResults, SearchProvider, register_search_provider
+from skeleton.tenancy.context import current_context
+
+from .service_api import NoteService
+
+
+def notes_by_code(*, actor, term, limit):
+    # Autoriza pela API de serviços da própria app: só o que o ator lê, default deny.
+    page = NoteService().list_notes(actor=actor, code=term, page_size=limit)
+    organization_id = current_context().organization_id
+    hits = tuple(
+        ProviderHit(
+            label=note.title,  # o título: como a pessoa reconhece o resultado
+            url=reverse("example_notes:note", kwargs={"organization_id": organization_id, "note_id": note.sysid}),
+            detail=note.code,  # a segunda linha: um código, um estado
+        )
+        for note in page.items
+    )
+    return ProviderResults(hits=hits, has_more=page.next_cursor is not None)
+
+
+CODES = SearchProvider(
+    name="example_notes.codes",  # "<owner_app>.<slug>", slug [a-z0-9_]{1,40}
+    owner_app="example_notes",  # app_label de quem registra (prefixo de name)
+    label=gettext_lazy("Anotações por código"),  # título do grupo
+    search=notes_by_code,
+    order=50,  # mesma escala de GlobalSearchPolicy.order (0 a 9999, padrão 100)
+    table_key="example_notes.note",  # porta opcional, como a de um quadro do painel
+    action="read",
+)
+
+
+def register():
+    register_search_provider(CODES)  # chamado no NotesConfig.ready()
+```
+
+- **Contrato de `search`:** recebe só argumentos nomeados: `actor`, `term` já normalizado (2 a 200 caracteres, espaços colapsados) e `limit` já validado (1 a 20). Devolve `ProviderResults(hits, has_more=False, more_url="")` com `ProviderHit(label, url, detail="")`. O que vier além de `limit` é cortado (e o grupo passa a ter `has_more`). `label` e `detail` são texto simples, de uma linha e até 200 caracteres, sempre escapados na página. Qualquer outro retorno é erro da app e o grupo fica de fora.
+- **Endereços:** `url` e `more_url` são caminhos da mesma origem, gerados com `reverse` (`/o/<org>/...`). Um resultado com outro endereço (`https://…`, `//host`, `javascript:`, caminho relativo) é descartado, e também o endereço cuja query string repete o termo. O descarte gera o log `search.provider_discarded` só com o nome do provedor e a quantidade.
+- **Nome e validação:** `register_search_provider` nunca levanta exceção, para que uma app não derrube a instância. O registro que não serve (nome fora de `<owner_app>.<slug>`, nome repetido por outro provedor, `search` não chamável ou que não aceita `actor`, `term` e `limit`, `order` fora de 0 a 9999) fica fora da busca e é apontado pelo check [`skeleton.E070`](checks.md#tabela), que também recusa `owner_app` não instalada ou biblioteca first-party, `table_key` sem `TableSpec`, `action` inválida, capacidade desconhecida e rótulo vazio. O dono `skeleton` é reservado ao núcleo.
+- **Quando roda:** o núcleo só chama o provedor com a app dona efetiva na organização (instalada, disponível, ativa e com dependências) e com a porta satisfeita (`(table_key, action)` entre as permissões de tabela da pessoa ou `capability` entre as capacidades dela). Nunca chama para uma pessoa externa nem fora de uma organização. Estados de app e permissões são lidos uma vez por requisição, qualquer que seja o número de provedores. A porta apenas oculta o grupo — nunca concede acesso: `search` roda no contexto de tenant da requisição, com o ator, dentro de um savepoint, nunca em `system_context`, e deve autorizar pela API de serviços da própria app (default deny, `authorized_queryset`). Com token de API, os escopos do token valem pelo mesmo caminho.
+- **Falha isolada:** se `search` levanta uma exceção, só o grupo dele fica de fora; os outros grupos vêm e a resposta continua 200. O erro vai para o log `search.provider_failed` com a classe e a pilha sanitizada, sem a mensagem e sem o termo. Recusas da própria autorização (`Forbidden`, `Unavailable`, `NotFound`, `PermissionDenied`) não são erro: o grupo simplesmente não existe para aquela pessoa.
+- **Ordem:** os grupos saem pela ordem declarada, tabelas e provedores juntos (`order`, depois rótulo e chave). O grupo sem resultado não aparece.
+- **Mais resultados:** com `has_more`, `more_url` leva à tela da app onde a busca continua (uma lista com filtro próprio). O núcleo nunca acrescenta o termo a esse endereço, e a app também não deve. Sem `more_url`, a página oferece "Ver mais resultados", que repete a busca por `POST` só naquele grupo com `limit=20`.
+- **O termo é dado da pessoa:** o provedor não grava o termo em log, evento, mensagem de erro, URL ou nome de arquivo ([privacidade](privacy.md#termo-da-busca-global)).
+- **Tempo:** `search` roda dentro da requisição da busca, sob o [orçamento de tempo das páginas](ui-design.md#orçamento-de-tempo-das-páginas): uma consulta indexada, sem `outbound_http` e sem chamar outra app lenta. Para saber se há mais, peça `limit + 1` linhas.
+- **Núcleo anterior a 0.24.0:** a app declara `compatibility.skeleton` a partir de `0.24.0`, ou protege o import como o exemplo faz (`find_spec("skeleton.system.search_providers")`) para continuar carregando num núcleo sem provedores.
+- **Testes:** `skeleton.testing.registries.isolated_search_providers()` isola o registro para registrar um provedor só do teste. Teste o provedor pela busca (`SearchService().search`) no PostgreSQL com a role runtime: caminho autorizado, default deny, isolamento A/B e app desativada, como qualquer método da API de serviços.
+
+**O que registrar.** Cada app — e cada app de uma [suíte](#criar-uma-suíte-de-apps) — registra os seus conceitos principais, aqueles que a pessoa procura pelo nome ou pelo código: clientes, contratos, pedidos, itens de um cadastro. Um provedor por conceito, com o rótulo no plural que a pessoa usa. Tabelas de apoio e de configuração não entram.
+
+**O que vai no título e no detalhe.** O título (`label`) é como a pessoa reconhece o item: o nome ou o título. O detalhe (`detail`) é uma linha curta que desempata dois itens parecidos: um código, um estado, uma data. Os dois mostram apenas o que a tela aberta pelo resultado já mostra a esse ator.
+
+**O que não entra.** Conteúdo sensível nunca vai para a busca: nenhum campo de `sensitive_fields`, corpo de texto livre, conteúdo de documento ou anexo, nem como critério de procura nem no título ou no detalhe. Dado pessoal só entra quando é o próprio identificador do conceito (o nome de um cliente) e apenas para quem já o lê na tela da app.
+
+O núcleo registra um provedor próprio, `skeleton.people` ("Pessoas", ordem 900): acha um membro da organização pelo nome ou pelo email e abre o vínculo na área de acesso. Só existe para quem lê a lista de membros (capacidade `members.view`, que um token de API nunca tem).
 
 ### Migration de segurança
 

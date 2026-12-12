@@ -6,6 +6,7 @@ from skeleton.testing.registries import (
     isolated_event_types,
     isolated_job_types,
     isolated_notification_types,
+    isolated_search_providers,
     isolated_token_scopes,
     table_spec_override,
 )
@@ -101,6 +102,31 @@ def test_isolated_token_scopes_restores(fail):
                 raise Boom
     assert scopes._named is before and scopes._named == contents
     assert "test.isolated_feed" not in scopes._named
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_isolated_search_providers_restores(fail):
+    from skeleton.system import search_providers
+    from skeleton.system.search_providers import ProviderResults, SearchProvider, register_search_provider
+
+    before = (search_providers._registry, search_providers._rejected)
+    contents = (dict(before[0]), list(before[1]))
+    with pytest.raises(Boom) if fail else _null():
+        with isolated_search_providers():
+            # A copy of the registered ones (the core's own "Pessoas"); the refused ones start empty.
+            assert search_providers._registry == contents[0] and search_providers._registry is not before[0]
+            assert search_providers._rejected == []
+            register_search_provider(
+                SearchProvider("example_notes.isolated", "example_notes", "x", lambda **kwargs: ProviderResults(()))
+            )
+            register_search_provider(SearchProvider("invalid name", "example_notes", "x", _noop))
+            assert "example_notes.isolated" in search_providers._registry and search_providers._rejected
+            if fail:
+                raise Boom
+    assert search_providers._registry is before[0] and search_providers._rejected is before[1]
+    assert (dict(search_providers._registry), list(search_providers._rejected)) == contents
+    with isolated_search_providers(keep_existing=False):
+        assert search_providers._registry == {}
 
 
 @pytest.mark.parametrize("fail", [False, True])
