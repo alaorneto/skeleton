@@ -175,6 +175,24 @@ def site_no_access_response(request, organization_id):
 
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+# Pages that only read but take POST, so what the person types stays out of the URL: the global
+# search (#1245). A restricted organization still reads, so it still searches.
+READ_BY_POST_SEGMENTS = frozenset({"search"})
+
+
+def _reads(request):
+    """A request that changes nothing: a safe method, or the POST of a page that only reads."""
+    if request.method in SAFE_METHODS:
+        return True
+    parts = request.path_info.split("/")
+    # Exactly /o/<id>/<segment>/: no route under it and no API route takes the exemption.
+    return (
+        request.method == "POST"
+        and len(parts) == 5
+        and parts[1] == "o"
+        and parts[3] in READ_BY_POST_SEGMENTS
+        and parts[4] == ""
+    )
 
 
 def _segment(path):
@@ -205,7 +223,7 @@ def limited_access_response(request, organization_id, user):
         return None
     if _segment(request.path_info) in exempt_segments() and may_use_exempt_routes(organization_id, user):
         return None
-    if level is AccessLevel.RESTRICTED and request.method in SAFE_METHODS:
+    if level is AccessLevel.RESTRICTED and _reads(request):
         return None
     return _limited_response(request, limited_code(level))
 

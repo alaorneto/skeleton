@@ -1,7 +1,7 @@
 """Isolate the core registries in a test, and put every original object back on the way out.
 
 The registries are module state filled in ``AppConfig.ready()``. A test that declares its own
-job, event or notification types, token scopes, interface slots and contributions
+job, event or notification types, token scopes, search providers, interface slots and contributions
 (``isolated_slots``, from ``skeleton.testing.slots``) or a different ``TableSpec`` uses one of these
 context managers, so nothing it registers reaches the next test, even when it fails:
 
@@ -30,6 +30,7 @@ __all__ = [
     "isolated_event_types",
     "isolated_job_types",
     "isolated_notification_types",
+    "isolated_search_providers",
     "isolated_setup_steps",
     "isolated_slots",
     "isolated_token_scopes",
@@ -107,6 +108,24 @@ def isolated_setup_steps() -> Iterator[None]:
     from skeleton.system import setup_wizard
 
     with _swapped([(setup_wizard, "_steps", {})]):
+        yield
+
+
+@contextmanager
+def isolated_search_providers(*, keep_existing: bool = True) -> Iterator[None]:
+    """Search providers (#1245) start as a copy of the registered ones, or empty without ``keep_existing``.
+
+    Register the providers of the test inside the block with ``register_search_provider``; the
+    refused registrations (what check ``skeleton.E070`` reports) start empty and are restored too.
+    """
+    from skeleton.system import search_providers
+
+    with _swapped(
+        [
+            (search_providers, "_registry", dict(search_providers._registry) if keep_existing else {}),
+            (search_providers, "_rejected", []),
+        ]
+    ):
         yield
 
 

@@ -766,7 +766,9 @@ def _signed_in_shell(request: HttpRequest, user: Any, site: Any) -> dict[str, An
     values["organization_brand"] = _brand(organization_id, site)
     from skeleton.records.search import global_search_declared
 
-    if global_search_declared():  # No query: only says whether any registered table opted in.
+    # No query: whether any registered table opted in or any search provider (#1245) is registered whose
+    # gate this person passes, by what the shell already read.
+    if global_search_declared(capabilities=capabilities, table_permissions=facts["table_permissions"]):
         values["global_search_url"] = reverse("web:search", kwargs={"organization_id": organization_id})
     if site is None:
         icon = values["organization_brand"].get("icon_key", "")
