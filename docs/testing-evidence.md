@@ -4,6 +4,16 @@ Registro do que rodou em cada rodada, com os comandos da época. As rodadas ante
 
 As rodadas anteriores à primeira release publicada (`v0.1.0`, #569) citam números de versão do desenvolvimento ("core/agente 0.3.0", "0.4.0", "0.5.0"), que nunca foram publicados e não correspondem às releases de mesmo número: são marcos internos daquela época, conservados como foram registrados. As versões publicadas e o que cada uma trouxe estão no [CHANGELOG](../CHANGELOG.md).
 
+## Shell em duas colunas, níveis de navegação, componentes e aviso com desfazer (#1256, #1258, #1259, #1260, #1261)
+
+Rodada de 2026-12-12, Windows, PostgreSQL local de `tools/dev_postgres.py` com a role runtime:
+
+- `npm run build` e `npm run check` em `frontend/`: CSS compilado igual ao gerado.
+- `pytest tests -n 8`: 6023 passaram, 319 ignorados. Das 10 falhas e 7 erros, 2 vinham desta rodada e foram corrigidas (`test_concept_icons.py`: ícones citados pelo nome no avatar e na caixa do selo; `test_http_boundaries.py`: o desfazer aparecia também na página de restaurar); as demais estão na lista conhecida deste ambiente (`test_observability_sentry.py`, `test_sentry_envelope.py`, `test_agent_rollout.py`, `test_agent_bus.py`, um caso de `test_oidc_provider.py`) mais `test_postgres_bootstrap.py`, que confere privilégios do banco local e não é tocado por esta rodada.
+- Depois das correções: `pytest tests/unit/test_concept_icons.py tests/unit/test_ui_components.py tests/unit/test_undo_message.py tests/integration/test_http_boundaries.py tests/integration/test_undo_toast.py -n 8`: 39 passaram; `pytest tests/integration/test_navigation_shell.py tests/integration/test_organization_settings_area.py -n 8`: 18 passaram; `pytest tests/unit/test_documentation_references.py tests/unit/test_action_hierarchy.py tests/unit/test_ui_vocabulary.py tests/unit/test_destructive_confirmation.py`: passaram.
+- Navegador, início da organização sem tema: a 1280 × 800, claro e escuro, o menu lateral é um painel da altura da tela com o seletor de organização no topo (abre sem script e lista o vínculo e "Todas as organizações") e Configuração no pé; Notificações e Tarefas são ícones sem contador em zero; a busca começa na divisória. A 375 px, o seletor e os rótulos de Notificações e Tarefas ficam no menu principal e o menu lateral recolhe atrás do nome da organização. A visão geral da plataforma mostra o mesmo painel lateral.
+- Não conferido no navegador: o aviso com desfazer (coberto por `test_undo_toast.py`), abas com "Mais", segmentado e chips (cobertos por `test_ui_components.py`). `tools/i18n_check.py` não rodou (sem gettext nesta máquina).
+
 ## Escolhas de estilo como tokens do tema (#1255)
 
 Rodada de 2026-12-12, Windows, PostgreSQL local de `tools/dev_postgres.py` com a role runtime:
