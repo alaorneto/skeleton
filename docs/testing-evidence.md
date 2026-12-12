@@ -67,6 +67,33 @@ Rodada de 2026-12-06. Windows 11, PostgreSQL de `tools/dev_postgres.py` com a ro
 
 Cobertos: um único formulário com uma caixa por sugestão (a primeira de cada problema marcada, uma por componente), lote buscado item a item e uma única prévia (`core_update` mantido, plano de app promovido a `update`), falha no meio do lote preservando os digests já buscados sem prévia, e recusas sem contato com o agente (lote vazio, duas versões do mesmo componente, formato, tamanho, fonte inválida, mais de 20 itens, origem `uninstall`/`reinstall`, CSRF). Reautenticação recente segue coberta por `test_platform_boundary.py`. A tela de problemas foi renderizada pelo cliente de testes e conferida no navegador (caixas marcadas e botão "Incluir selecionados no plano"). Smoke com agente Linux real: não executado.
 
+## Worker de jobs acordado pelo enfileiramento (#1223)
+
+Rodada de 2026-12-12. Windows 11, PostgreSQL local de `tools/dev_postgres.py` com a role runtime, `SKELETON_ENABLE_EXAMPLE_APP=true`.
+
+| Comando | Resultado |
+|---|---|
+| `pytest tests/unit/test_jobs_reap_interval.py` | 2 passaram: leases vencidos procurados na primeira volta e depois no máximo a cada 15 s, com relógio controlado; worker pausado ou parando não procura |
+| `pytest tests/integration/test_jobs_wakeup.py` | 10 passaram: job enfileirado com o worker ocioso começa em menos de 200 ms (com `idle_sleep` de 60 s); aviso sem payload e só no commit; job com `run_after` no futuro não avisa e começa na hora; chave de idempotência repetida avisa uma vez; pooler de transação; conexão de escuta perdida; conexão que não abre; aviso sem job; vários avisos numa espera; `--once` não abre conexão de escuta |
+| `pytest tests/integration/test_jobs_worker.py` | 14 passaram, 2 skipped (exigem `fcntl`, só em Linux ou macOS), sem alterar expectativa |
+| `pytest tests/unit/test_gunicorn_settings.py tests/unit/test_documentation_references.py tests/unit/test_check_reference.py tests/unit/test_core_layering.py` | 32 passaram, 9 subtests |
+| `pytest tests -n 8` | 5998 passaram, 319 skipped; 7 falhas e 7 erros em cinco arquivos sem relação com a mudança (`sentry-sdk` 2 no ambiente virtual, barramento e rollout do agente e um caso do provedor OIDC), iguais no commit de base neste ambiente Windows |
+| `ruff check`, `ruff format` (0.17.4) | limpos |
+| `mypy skeleton/jobs/wakeup.py skeleton/jobs/worker.py skeleton/jobs/services.py` | sem erros |
+
+Antes e depois, no mesmo banco:
+
+| Medida | Antes | Depois |
+|---|---|---|
+| Atraso entre enfileirar e o handler começar, worker ocioso, 8 amostras | 83 a 977 ms | 3 a 7 ms |
+| Instruções SQL por volta ociosa do worker (uma por segundo) | 7 | 3 |
+| Instruções SQL do worker para rodar um job sem trabalho | 21 | 17 |
+| Instruções SQL de um enfileiramento | 3 | 4 |
+
+O enfileiramento ganha uma instrução (`pg_notify`). O worker perde quatro por volta porque a procura de leases vencidos deixou de rodar antes de cada job.
+
+Não verificado aqui: o smoke no navegador (disparar uma exportação e ver o início imediato); o custo de vários workers acordando com o mesmo aviso; o worker atrás de um PgBouncer de verdade (o caso do pooler foi testado pela configuração que o pooler liga).
+
 ## Bibliotecas sem menu nem telas de membro (epic #1114: #1111, #1112, #1113)
 
 Rodada de 2026-12-02. Windows 11, PostgreSQL de `tools/dev_postgres.py` com a role runtime, `SKELETON_ENABLE_EXAMPLE_APP=true`.

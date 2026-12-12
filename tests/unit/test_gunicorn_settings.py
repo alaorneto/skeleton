@@ -88,13 +88,13 @@ class _Cursor:
 def test_w061_warns_when_postgresql_cannot_take_every_thread(subtests):
     from skeleton.system.checks.environment import connection_budget_problems
 
-    environ = {"SKELETON_WEB_WORKERS": "3", "SKELETON_WEB_THREADS": "4"}  # 12 threads + worker, scheduler, agent
+    environ = {"SKELETON_WEB_WORKERS": "3", "SKELETON_WEB_THREADS": "4"}  # 12 threads + worker (2), scheduler, agent
     with subtests.test("fits"):
-        assert connection_budget_problems("default", _Cursor(15), environ) == []
+        assert connection_budget_problems("default", _Cursor(16), environ) == []
     with subtests.test("does not fit"):
-        (problem,) = connection_budget_problems("default", _Cursor(14), environ)
+        (problem,) = connection_budget_problems("default", _Cursor(15), environ)
         assert problem.id == "skeleton.W061"
-        assert "need 15 connections" in problem.msg and "14" in problem.msg
+        assert "need 16 connections" in problem.msg and "15" in problem.msg
     with subtests.test("invalid variable"):
         (problem,) = connection_budget_problems("default", _Cursor(100), {"SKELETON_WEB_THREADS": "0"})
         assert problem.id == "skeleton.W061" and "SKELETON_WEB_THREADS" in problem.msg
