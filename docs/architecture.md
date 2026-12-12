@@ -112,7 +112,7 @@ Depois do middleware de contexto vêm o `AccountMiddleware` (allauth), o `skelet
 
 **Custo fixo de uma página autenticada** ([#1168](https://github.com/alaorneto/skeleton/issues/1168)). Toda página paga sessão, usuário, `BEGIN`, as GUCs do contexto, o vínculo, o perfil e o cabeçalho antes do próprio conteúdo. Para isso caber com folga no orçamento de ~300 ms:
 
-- O acesso é decidido uma vez por requisição: vínculo, papéis, capacidades e permissões de tabela, reutilizados até o fim dela e nunca entre requisições ([decisão por requisição](access-control.md#decisão-por-requisição)).
+- O acesso é decidido uma vez por requisição: vínculo, papéis, capacidades e permissões de tabela, reutilizados até o fim dela e nunca entre requisições ([decisão por requisição](access-control.md#decisão-por-requisição)). As permissões de tabela dos papéis do ator saem numa instrução só, que responde a qualquer número de tabelas e ações e também aos menus ([#1221](https://github.com/alaorneto/skeleton/issues/1221)): decidir duas ações em seis tabelas caiu de 19 instruções para 1.
 - Contextos aninhados com os mesmos valores não regravam as GUCs.
 - Os três contadores do cabeçalho (notificações, tarefas e alertas da plataforma) saem numa instrução só (`skeleton.common.db.count_together`).
 

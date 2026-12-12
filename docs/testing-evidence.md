@@ -42,6 +42,39 @@ Não verificado aqui:
 - o diagnóstico de tempo no servidor de produção (Django × proxy × navegador) e o smoke de carga no container (#1169) dependem do ambiente do responsável;
 - as falhas de `test_agent_bus`, `test_agent_rollout` e `test_oidc_provider::test_authorization_code_is_rejected_after_auth_version_change` também ocorrem no commit anterior ao epic neste ambiente.
 
+## Permissões de tabela lidas uma vez por requisição (#1221)
+
+Rodada de 2026-12-12. Windows 11, PostgreSQL local de `tools/dev_postgres.py` com a role runtime, `SKELETON_ENABLE_EXAMPLE_APP=true`.
+
+| Comando | Resultado |
+|---|---|
+| `pytest tests/integration/test_request_cost.py -s` | 2 passaram, 2 subtests; números abaixo |
+| `pytest tests/integration/test_table_permission_load.py` | 6 passaram, 8 subtests: cada decisão igual à da consulta por tabela e ação de antes, tabela indisponível, tabela excluída, segunda tabela do mesmo rótulo, mudança de permissão na mesma requisição, requisição que não decide tabela e A/B |
+| Testes de acesso, tabelas derivadas, memo da requisição, orçamento de consultas e contrato de registros (18 arquivos, `-n 8`) | 116 passaram |
+| `pytest tests -n 8` | 5993 passaram, 319 skipped; 7 falhas e 7 erros em cinco arquivos sem relação com a mudança (`sentry-sdk` 2 no ambiente virtual, barramento e rollout do agente e um caso do provedor OIDC), iguais no commit de base neste ambiente Windows |
+| `ruff check`, `ruff format` (0.17.4) | limpos |
+| `mypy skeleton/access/policies.py` | sem erros |
+
+Instruções SQL, antes e depois, no mesmo banco:
+
+| Medida | Antes | Depois |
+|---|---|---|
+| Decidir duas ações em seis tabelas e ler as permissões dos menus, numa requisição | 19 | 1 |
+| Lista de registros de uma tabela, administrador e membro | 25 | 21 |
+| Detalhe de um registro, administrador | 33 | 28 |
+| Detalhe de um registro, membro | 36 | 30 |
+| Painel da organização (com a app de exemplo) | 23 | 23 |
+| Perfil | 12 | 12 |
+
+As três páginas de registros são as da app de exemplo, medidas com `tools/page_cost.py`. O painel e o perfil não decidem permissão de tabela além dos menus e por isso não mudam; os tetos deles em `tests/integration/test_request_cost.py` seguem os mesmos.
+
+Uma primeira versão lia as tabelas do catálogo e as permissões em duas instruções. Ela fazia o painel subir de 23 para 24, porque uma página que só desenha menus passava a pagar duas leituras em vez de uma, e foi trocada pela leitura única.
+
+Não verificado aqui:
+
+- o tempo em produção: só a contagem de instruções foi medida;
+- o CI: nada foi enviado nesta rodada.
+
 ## Digest divergente aceito pelo administrador (#1139)
 
 Rodada de 2026-12-06. Windows 11 com PostgreSQL de `tools/dev_postgres.py` (role runtime) para a web; testes POSIX do agente numa cópia do checkout no WSL (Debian, Python 3.14).
