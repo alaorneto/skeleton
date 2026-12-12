@@ -41,11 +41,12 @@ else:
 
 POLL_SECONDS = 0.5
 STATUS_FILE = "status.json"  # Written by the agent in the control directory (#1006).
+RESCUE_PATH = "/deployment-rescue/"  # The agent's rescue console, relayed by rescue_proxy (#1229).
 PHASES = {
     "rollback": "A atualização não deu certo e o sistema está voltando sozinho para a versão anterior.",
     "running": "A atualização está em andamento.",
     "back": "A atualização foi desfeita; o site volta na versão anterior em instantes.",
-    "attention": "A atualização precisa da atenção do administrador do servidor.",
+    "attention": "A atualização parou e espera uma decisão do administrador da plataforma.",
     "done": "A atualização terminou; o site volta em instantes.",
     "idle": "O site está em manutenção e volta em instantes.",
 }
@@ -81,15 +82,30 @@ def maintenance_page(status: dict[str, Any] | None) -> bytes:
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<meta http-equiv="refresh" content="15"><title>Em manutenção</title></head>'
         f"<body><main><h1>Em manutenção</h1><p>{html.escape(PHASES[phase])}</p>{detail}"
-        '<p><a href="/deployment-status/">Andamento</a></p></main></body></html>'
+        '<p><a href="/deployment-status/">Andamento</a></p>'
+        f'<p><a href="{RESCUE_PATH}" rel="nofollow">Sou administrador</a></p></main></body></html>'
     ).encode()
+
+
+def rescue_relay() -> Any:
+    """The relay of the rescue console (#1229), or None in an image that does not carry it."""
+    try:
+        if __package__ in (None, ""):
+            from deployment_agent import rescue_proxy
+        else:
+            from . import rescue_proxy
+    except ImportError:
+        return None
+    return rescue_proxy
 
 
 class MaintenanceServer:
     """While the child is not running, the port it serves answers 503 with the maintenance page (#1006).
 
-    Only GET and HEAD; ``/deployment-status/`` is the public status as JSON (stage, state, rollback and
-    when), never an error code, a path or a secret. No request is logged.
+    ``/deployment-status/`` is the public status as JSON (stage, state, rollback and when), never an
+    error code, a path or a secret. ``/deployment-rescue/`` is handed to the agent's rescue console
+    (#1229): the only place a ``POST`` goes anywhere; every other request gets the page. No request
+    is logged.
     """
 
     def __init__(self, bind: str, status_path: Path):
@@ -111,9 +127,28 @@ class MaintenanceServer:
             def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - BaseHTTPRequestHandler's name
                 return  # Never a path, a query or an address in the logs.
 
+            def _rescue(self, body: bool) -> bool:
+                """Answer a request of the rescue console through the agent; False for any other path."""
+                relay = rescue_relay()
+                if relay is None or not relay.is_rescue(self.path):
+                    return False
+                method = "GET" if self.command == "HEAD" else self.command
+                code, headers, payload = relay.handle(method, self.path, self.headers, self.rfile.read)
+                self.send_response(code)
+                for name, value in headers:
+                    self.send_header(name, value)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                if body:
+                    self.wfile.write(payload)
+                self.close_connection = True  # A refused body is never read: the connection ends here.
+                return True
+
             def _answer(self, body: bool) -> None:
                 import json
 
+                if self._rescue(body):
+                    return
                 status = read_json(status_path)
                 if self.path.split("?", 1)[0] == "/deployment-status/":
                     value = {key: (status or {}).get(key) for key in ("stage", "state", "rollback", "updated_at")}
@@ -136,6 +171,10 @@ class MaintenanceServer:
 
             def do_HEAD(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler's name
                 self._answer(False)
+
+            def do_POST(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler's name
+                self.close_connection = True  # Outside the console the body is never read.
+                self._answer(True)
 
         return Handler
 

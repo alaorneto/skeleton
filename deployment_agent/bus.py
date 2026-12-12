@@ -47,9 +47,21 @@ if TYPE_CHECKING:
 CHANNEL = "skeleton_deploy"
 NOTICES = frozenset({"request", "rollout", "agent_target"})
 RESPONSE = re.compile(r"response:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-LOCAL_GETS = frozenset({"/inventory", "/cluster"})
-# The agent code of this node, never the primary's (#1005).
-LOCAL_POSTS = frozenset({"/agent/rollback"})
+# The rescue console (#1228) is answered by the node that received it: the candidates share the
+# codes and the journal in ``storage_root``, and its actions go to the primary as the routes they reuse.
+LOCAL_GETS = frozenset({"/inventory", "/cluster", "/rescue/codes"})
+# The agent code of this node, never the primary's (#1005, #1231).
+LOCAL_POSTS = frozenset(
+    {
+        "/agent/rollback",
+        "/agent/restart",
+        "/rescue/exchange",
+        "/rescue/ticket",
+        "/rescue/codes/add",
+        "/rescue/codes/revoke",
+        "/rescue/sessions/revoke",
+    }
+)
 FORWARD_TIMEOUT_S = 30.0
 POLL_S = 0.25  # The ceiling of a follower's wait for its answer when a notice is lost.
 MAX_CONCURRENT_FORWARDS = 4

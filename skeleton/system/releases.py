@@ -233,6 +233,105 @@ def remove_update_publisher(*, user, publisher_id):
     return result
 
 
+# The agent's rescue console (#1228, #1230): what the administrator reaches at /deployment-rescue/
+# while an update keeps the site in maintenance. The agent keeps the codes and decides who enters;
+# the platform only asks for a code (shown once), lists them without their values and revokes them.
+RESCUE_COOKIE = "skeleton_rescue"
+RESCUE_PATH = "/deployment-rescue/"
+RESCUE_CODE_ID = re.compile(r"[0-9a-f]{8}\Z")
+RESCUE_TICKET = re.compile(r"[A-Za-z0-9_-]{1,900}\.[A-Za-z0-9_-]{1,100}\Z")
+RESCUE_TICKET_MAX_AGE = 24 * 3600
+
+
+def rescue_codes(*, user):
+    """The rescue codes still valid, never their values, and the console's last events."""
+    require_release_operator(user)
+    return agent_client().rescue_codes()
+
+
+def add_rescue_code(*, user):
+    """A new rescue code, in the answer this once; only its short id is ever logged."""
+    from skeleton.common.logging import security_event
+
+    require_release_operator(user)
+    result = agent_client().add_rescue_code(actor_id=user.pk)
+    code_id = result.get("id") if isinstance(result, dict) else None
+    if not isinstance(code_id, str) or not RESCUE_CODE_ID.fullmatch(code_id) or not isinstance(result.get("code"), str):
+        raise DeploymentUnavailable("Invalid rescue code answer.")
+    security_event("deployment.rescue_code_added", reason_code=code_id)
+    return result
+
+
+def revoke_rescue_code(*, user, code_id):
+    from skeleton.common.logging import security_event
+
+    require_release_operator(user)
+    if not isinstance(code_id, str) or not RESCUE_CODE_ID.fullmatch(code_id):
+        raise ValidationError("Invalid rescue code id.")
+    result = agent_client().revoke_rescue_code(code_id, actor_id=user.pk)
+    security_event("deployment.rescue_code_revoked", reason_code=code_id)
+    return result
+
+
+def revoke_rescue_sessions(*, user):
+    """End every session of the rescue console at once (a session someone else may hold)."""
+    from skeleton.common.logging import security_event
+
+    require_release_operator(user)
+    result = agent_client().revoke_rescue_sessions(actor_id=user.pk)
+    security_event("deployment.rescue_sessions_revoked")
+    return result
+
+
+def approver_rescue_ticket(*, user, operation_id):
+    """The console's cookie for who has just approved ``operation_id`` (#1230), or None.
+
+    Asked for with the approval, so the person who approved reaches the console without a code if
+    the update leaves the site in maintenance. It is a convenience: an agent that does not offer
+    the console, is down or answers anything unexpected only means no cookie, never a failed
+    approval. The value goes to the browser and nowhere else: never to the session, a log or the database.
+    """
+    from skeleton.common.logging import security_event
+
+    require_release_operator(user)
+    try:
+        ticket = agent_client().rescue_ticket(operation_id, actor_id=user.pk)
+    except (ValueError, RuntimeError, OSError):
+        return None
+    if (
+        not isinstance(ticket, dict)
+        or ticket.get("name") != RESCUE_COOKIE
+        or ticket.get("path") != RESCUE_PATH
+        or not isinstance(ticket.get("value"), str)
+        or not RESCUE_TICKET.fullmatch(ticket["value"])
+        or type(ticket.get("max_age")) is not int
+        or not 0 < ticket["max_age"] <= RESCUE_TICKET_MAX_AGE
+    ):
+        return None
+    security_event("deployment.rescue_ticket_issued", target_sysid=str(operation_id))
+    return {"value": ticket["value"], "max_age": ticket["max_age"]}
+
+
+def restart_agent(*, user):
+    """Restart this node's agent (#1231); accepted also while a failed update keeps the maintenance on."""
+    from skeleton.common.logging import security_event
+
+    require_release_operator(user)
+    result = agent_client().agent_restart()
+    security_event("deployment.agent_restart_requested")
+    return result
+
+
+def rollback_agent(*, user):
+    """Put this node's agent back on the version it had before its last update (#1231)."""
+    from skeleton.common.logging import security_event
+
+    require_release_operator(user)
+    result = agent_client().agent_rollback()
+    security_event("deployment.agent_rollback_requested")
+    return result
+
+
 NOTICE_CACHE_KEY = "skeleton:update-notice:agent"
 NOTICE_INTERVAL = timedelta(minutes=5)  # The system.update_notice job (#1165).
 NOTICE_TTL = 900  # seconds: three runs of the job, so one missed run never drops the notice.

@@ -408,6 +408,9 @@ def release_response(request, confirmation=None):
     return response
 
 
+RESCUE_PATH = "/deployment-rescue"  # The agent's rescue console (#1229): skeleton.system.rescue.
+
+
 class MaintenanceMiddleware:
     """The deployment gate and the release confirmation, before sessions or DB middleware.
 
@@ -415,6 +418,10 @@ class MaintenanceMiddleware:
     request with ``maintenance_response``; the agent's smoke requests pass it, so the new release
     is checked before public traffic. There is no administrative maintenance mode in the
     application (#674): planned maintenance is done in the infrastructure (proxy, Coolify).
+
+    One address stays open behind the marker: ``/deployment-rescue/`` is handed to the agent's rescue
+    console (#1229, ``skeleton.system.rescue``), which decides by itself who may use it. Without
+    the marker that address only leads to the platform's pages.
     """
 
     def __init__(self, get_response):
@@ -448,6 +455,12 @@ class MaintenanceMiddleware:
             return release_response(request, self.confirmation)
         if self._private_smoke(request):
             return self.get_response(request)
-        if self.marker and Path(self.marker).exists():
+        closed = bool(self.marker and Path(self.marker).exists())
+        if request.path_info.startswith(RESCUE_PATH):
+            from skeleton.system.rescue import is_rescue, rescue_response
+
+            if is_rescue(request.path_info):
+                return rescue_response(request, closed=closed)
+        if closed:
             return maintenance_response(request)
         return self.get_response(request)

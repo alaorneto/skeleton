@@ -109,6 +109,13 @@ class QuietHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+def agent_changeable(service: Any) -> None:
+    """Nothing in flight on this node (#1231): a failed or interrupted operation never blocks it."""
+    check = getattr(service, "ensure_agent_changeable", None)
+    if callable(check):
+        check()
+
+
 class ControlHandler(QuietHandler):
     def authenticate(self) -> None:
         expected = private_file(self.server.service.config["token_file"]).read_text().strip()
@@ -199,6 +206,10 @@ class ControlHandler(QuietHandler):
             return self.server.service.cluster_status()
         if path == "/journal":
             return self.server.service.journal()
+        if path == "/rescue/codes":
+            from .rescue import console
+
+            return console(self.server.service).listing()
         raise AgentError("not_found", 404)
 
     def _status_ticket(self, body: JSON) -> JSON:
@@ -343,10 +354,67 @@ class ControlHandler(QuietHandler):
             raise AgentError("unknown_fields")
         from .selfupdate import rollback
 
+        agent_changeable(self.server.service)
         result = rollback(self.server.service.config)
         result["next_steps"] = []  # The agent restarts on the previous version by itself.
         self.restart_after_response = True
         return result
+
+    def _agent_restart(self, body: JSON) -> JSON:
+        """Restart this node's agent (#1231): exit 75 after the answer; the new start reconciles again."""
+        if body:
+            raise AgentError("unknown_fields")
+        agent_changeable(self.server.service)
+        self.restart_after_response = True
+        return {"state": "restarting"}
+
+    def _rescue_exchange(self, body: JSON) -> JSON:
+        """One browser request of the rescue console (#1228), relayed by the web container."""
+        from .rescue import console
+
+        response, restart = console(self.server.service).exchange(body)
+        if restart:
+            self.restart_after_response = True
+        return response
+
+    def _rescue_ticket(self, body: JSON) -> JSON:
+        if not {"operation_id"} <= set(body) <= {"operation_id", "actor_id"}:
+            raise AgentError("unknown_fields")
+        from .rescue import console
+
+        actor = body.get("actor_id")
+        return console(self.server.service).ticket(
+            identifier(body["operation_id"]), actor_id=identifier(actor) if actor is not None else None
+        )
+
+    def _rescue_codes_add(self, body: JSON) -> JSON:
+        if set(body) - {"actor_id"}:
+            raise AgentError("unknown_fields")
+        from .rescue import console
+
+        actor = body.get("actor_id")
+        found = console(self.server.service)
+        found.require_here()
+        return found.codes.add(actor_id=identifier(actor) if actor is not None else None)
+
+    def _rescue_sessions_revoke(self, body: JSON) -> JSON:
+        if set(body) - {"actor_id"}:
+            raise AgentError("unknown_fields")
+        from .rescue import console
+
+        actor = body.get("actor_id")
+        return console(self.server.service).revoke_sessions(actor_id=identifier(actor) if actor is not None else None)
+
+    def _rescue_codes_revoke(self, body: JSON) -> JSON:
+        if not {"id"} <= set(body) <= {"id", "actor_id"} or not isinstance(body["id"], str):
+            raise AgentError("unknown_fields")
+        from .rescue import console
+
+        actor = body.get("actor_id")
+        found = console(self.server.service)
+        found.require_here()
+        found.codes.revoke(body["id"], actor_id=identifier(actor) if actor is not None else None)
+        return {"state": "revoked"}
 
     def _cluster_restart(self, body: JSON) -> JSON:
         if body:
@@ -370,7 +438,13 @@ class ControlHandler(QuietHandler):
         "/recover": _recover,
         "/prune": _prune,
         "/agent/rollback": _agent_rollback,
+        "/agent/restart": _agent_restart,
         "/cluster/release-archive": _release_archive,
+        "/rescue/exchange": _rescue_exchange,
+        "/rescue/ticket": _rescue_ticket,
+        "/rescue/codes/add": _rescue_codes_add,
+        "/rescue/codes/revoke": _rescue_codes_revoke,
+        "/rescue/sessions/revoke": _rescue_sessions_revoke,
     }
 
     restart_after_response = False

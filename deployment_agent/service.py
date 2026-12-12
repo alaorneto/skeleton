@@ -28,6 +28,7 @@ from . import (
     publishers,
     recipe,
     recovery,
+    rescue,
     selfupdate,
     sources,
 )
@@ -274,7 +275,12 @@ class DeploymentService:
             "version": selfupdate.agent_version(),
             "self_update": bool(self.config.get("agent_root")),
             "protocol": recipe.AGENT_PROTOCOL,  # The deployment protocol this agent runs (#1143).
+            # What this agent offers beyond the routes every agent has (#1228): a closed list.
+            "features": list(rescue.FEATURES),
         }
+        previous = selfupdate.previous_version(self.config)
+        if previous is not None:
+            result["agent"]["previous"] = previous  # What "voltar o agente" returns to (#1231).
         fallback = selfupdate.entry_fallback(self.config)
         if fallback is not None:
             # The volume's version never served three times: this is the image's agent (#1002).
@@ -443,6 +449,22 @@ class DeploymentService:
             record.get("state") == "preparing" and plan_id != ignore_plan for plan_id, record, _ in self.store.plans()
         ):
             raise AgentError("recovery_or_operation_pending", 409)
+
+    def ensure_agent_changeable(self) -> None:
+        """Update, rollback or restart of this node's agent (#1231): refused only while something runs.
+
+        Unlike ``ensure_available``, a failed or interrupted operation and the maintenance marker
+        never refuse it: an agent that left the site in maintenance must be replaceable by a fixed
+        one, and the new start reconciles and rolls back again. An operation in flight, a plan in
+        preparation and a live worker thread still do.
+        """
+        if any(state in ("queued", "running") for state in self.store.operation_states().values()):
+            raise AgentError("recovery_or_operation_pending", 409)
+        if any(record.get("state") == "preparing" for _, record, _ in self.store.plans()):
+            raise AgentError("recovery_or_operation_pending", 409)
+        worker = getattr(self, "worker", None)
+        if worker is not None and worker.is_alive():
+            raise AgentError("deployment_busy", 409)
 
     def plan_status(self, plan_id: str) -> JSON:
         return planning.plan_status(self, plan_id)

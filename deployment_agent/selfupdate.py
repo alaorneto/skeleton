@@ -304,7 +304,8 @@ def update(
         return update_cluster(service, release_digest, actor_id=actor_id, run=run)
     root = agent_root(service.config)
     with deployment_lock(service.store.root):
-        service.ensure_available()
+        # A failed or interrupted operation never refuses it (#1231): the fixed agent must get in.
+        service.ensure_agent_changeable()
         verified = _verified(service.config, service.store.path("uploads", artifact_id(release_digest)))
         target = check_release(service.config, verified, core_publisher=_core_publisher(service))
         directory = build_version(service.config, verified, target, root=root, run=run)
@@ -363,7 +364,9 @@ def update_cluster(
     if coordinator is None:
         raise AgentError("cluster_not_configured")
     with deployment_lock(service.store.root):
-        service.ensure_available()
+        if not coordinator.is_primary:
+            raise AgentError("not_primary", 409)
+        service.ensure_agent_changeable()  # Nothing in flight; a stuck maintenance never refuses it (#1231).
         path = service.store.path("uploads", artifact_id(release_digest))
         verified = _verified(service.config, path)
         target = check_release(service.config, verified, core_publisher=_core_publisher(service))
@@ -445,6 +448,20 @@ def follow_agent_target(service: "DeploymentService", *, run: Runner = subproces
 def manual_update(config: "Config | Mapping[str, Any]", storage_root: StrPath) -> JSON:
     """How this agent is updated when it has no ``agent_root``: always from a new image (#775, #932)."""
     return {"layout": "container"}
+
+
+def previous_version(config: "Config | Mapping[str, Any]") -> str | None:
+    """The version ``agent-rollback`` would return to, or None when there is none ready (#1231)."""
+    if not config.get("agent_root"):
+        return None
+    try:
+        root = agent_root(config)
+        name = _state(root).get("previous")
+    except AgentError:
+        return None
+    if not name or not (root / "versions" / str(name) / "READY").is_file():
+        return None
+    return str(name).rsplit("-", 1)[0]
 
 
 def rollback(config: "Config | Mapping[str, Any]", *, root: StrPath | None = None) -> JSON:
@@ -560,7 +577,7 @@ def entry_fallback(config: "Config | Mapping[str, Any]", *, prefix: StrPath | No
 
 def selfcheck(config: "Config") -> JSON:
     """``selfcheck``: the new agent loads its configuration and modules; writes nothing."""
-    from . import catalogue, environments, paths, planning, releases, server  # noqa: F401 - import check
+    from . import catalogue, environments, paths, planning, releases, rescue, server  # noqa: F401 - import check
 
     if not Path(config["storage_root"]).is_dir():
         raise AgentError("storage_root_missing")

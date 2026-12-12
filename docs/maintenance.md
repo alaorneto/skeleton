@@ -10,7 +10,7 @@ Manutenções planejadas — como trocar o servidor, intervir no banco de dados 
 |---|---|
 | Quem liga e desliga | Apenas o agente de deployment, durante uma atualização ([deployment](deployment.md#inventário-manutenção-e-confirmação)) |
 | Onde fica | No arquivo indicado por `SKELETON_MAINTENANCE_MARKER`, montado somente para leitura no processo web; em um cluster, existe um arquivo por nó, escrito pelo agente local |
-| O que permanece aberto | Sondas de saúde (`/health/live/`, `/health/ready/`, `/health/release/`), `/metrics`, arquivos estáticos e requisições de smoke do agente (autenticadas pelo token de `SKELETON_DEPLOYMENT_SMOKE_TOKEN_FILE`) |
+| O que permanece aberto | Sondas de saúde (`/health/live/`, `/health/ready/`, `/health/release/`), `/metrics`, arquivos estáticos, requisições de smoke do agente (autenticadas pelo token de `SKELETON_DEPLOYMENT_SMOKE_TOKEN_FILE`) e o [console de resgate](updates.md#console-de-resgate) em `/deployment-rescue/`, que o web só repassa ao agente |
 | Jobs | Worker e agendador entram em pausa (heartbeat `paused`) |
 
 O portão protege duas etapas críticas: a execução de migrations (impedindo escritas enquanto o schema muda) e a verificação do novo release pelo agente usando o token de smoke **antes** de reabrir o tráfego público. Nunca remova o marcador manualmente — consulte [recuperação](deployment.md#backup-crash-e-recuperação) para saber quando e como intervir.
@@ -23,6 +23,8 @@ O portão protege duas etapas críticas: a execução de migrations (impedindo e
 - em `/api/` ou quando o cliente envia `Accept` JSON sem HTML: `{"code": "maintenance", "detail": "<mensagem>", "ends_at": null}` ([API](api.md));
 - nos demais casos: a página autônoma `skeleton/maintenance.html`, renderizada sem `request` e sem context processors;
 - requisições `HEAD` respondem com corpo vazio.
+
+A página traz o link "Sou administrador" para o console de resgate. O console não é uma página do web: com o portão fechado, `MaintenanceMiddleware` repassa `GET` e `POST` de `/deployment-rescue/` ao agente pelo socket de controle (`skeleton/system/rescue.py`: formulário `application/x-www-form-urlencoded` de até 64 KiB, só o cookie do console, nunca a sessão do site) e devolve a página que o agente monta. O agente decide quem entra; o web não autentica, não guarda nada e não registra o caminho nem o cookie. Sem resposta do agente, a pessoa vê um aviso com "Tentar de novo". Com o portão aberto, o mesmo endereço redireciona para `/platform/updates/`.
 
 Tokens de API não têm exceção: requisições com `Authorization: Bearer` também recebem `503`. Nas métricas, todas essas respostas recebem o rótulo `route="maintenance"`, nunca o caminho da requisição.
 

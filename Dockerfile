@@ -81,7 +81,7 @@ RUN mkdir -p /instance/keys && chown -R skeleton:skeleton /instance && chmod 700
 RUN mkdir -p /files /releases /control /control-state && chown skeleton:skeleton /files /releases /control /control-state
 # The launcher (#651) runs the agent's active release and obeys its stop and restart requests;
 # only the standard library, outside the managed releases.
-COPY deployment_agent/__init__.py deployment_agent/control.py deployment_agent/launcher.py /opt/launcher/deployment_agent/
+COPY deployment_agent/__init__.py deployment_agent/control.py deployment_agent/launcher.py deployment_agent/rescue_proxy.py /opt/launcher/deployment_agent/
 USER skeleton
 EXPOSE 8000
 CMD ["gunicorn", "-c", "python:skeleton.conf.gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--timeout", "120", "--no-control-socket"]

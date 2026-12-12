@@ -112,7 +112,7 @@ def test_update_cluster_aborts_primary_when_followers_do_not_converge(tmp_path, 
         config={"agent_root": str(root)},
         coordinator=coord,
         store=SimpleNamespace(root=tmp_path, path=lambda col, key: tmp_path / key),
-        ensure_available=lambda: None,
+        ensure_agent_changeable=lambda: None,
         request_restart=lambda: restarts.append(True),
     )
     res = selfupdate.update_cluster(service, "a" * 64)

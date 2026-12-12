@@ -18,7 +18,7 @@ from packaging.markers import default_environment  # noqa: E402
 from deployment_agent import planning, selfupdate  # noqa: E402
 from deployment_agent.storage import AgentError  # noqa: E402
 from skeleton.system.packages import TARGET_ENVIRONMENT_KEYS, build_release  # noqa: E402
-from tests.unit.agent_helpers import bare_service  # noqa: E402
+from tests.unit.agent_helpers import bare_service, journal_operation  # noqa: E402
 from tests.unit.release_helpers import PUBLISHER, core_package, lock_for, make_wheel, private_key  # noqa: E402
 
 pytestmark = pytest.mark.posix
@@ -111,12 +111,15 @@ def test_every_refusal_leaves_the_current_agent(agent, tmp_path, monkeypatch):
     with pytest.raises(AgentError, match="agent_self_update_unavailable"):
         update(agent, "0" * 64)
     agent.service.config["agent_root"] = str(agent.root)
-    Path(agent.service.config["maintenance_marker"]).write_text("{}")
+    running = journal_operation(agent.service, tmp_path, state="running", stage="migration_started")
     with pytest.raises(AgentError, match="recovery_or_operation_pending"):
         update(agent, "0" * 64)
-    Path(agent.service.config["maintenance_marker"]).unlink()
+    # A failed operation that left the maintenance on never refuses it (#1231): the fixed agent gets in.
+    agent.service.store.put("operations", running["id"], {**running, "state": "failed"})
+    Path(agent.service.config["maintenance_marker"]).write_text("{}")
     with pytest.raises(AgentError, match="package_verification_failed"):
         update(agent, "0" * 64)
+    Path(agent.service.config["maintenance_marker"]).unlink()
     with pytest.raises(AgentError, match="release_without_agent"):
         update(agent, uploaded(agent, release(tmp_path, agent=False, name="noagent")))
     with pytest.raises(AgentError, match="agent_target_unavailable"):
@@ -164,6 +167,8 @@ def test_switch_keeps_only_current_and_previous_and_rollback_returns(agent, monk
         update(agent, digest, Runner(version=version))
     versions = sorted(path.name.split("-")[0] for path in (agent.root / "versions").iterdir())
     assert versions == ["0.6.6", "0.7.0"]
+    assert selfupdate.previous_version(agent.service.config) == "0.6.6"
+    assert agent.service.inventory()["agent"]["previous"] == "0.6.6"  # What the page offers to return to (#1231).
     restored = selfupdate.rollback(agent.service.config)
     assert restored["version"] == "0.6.6" and os.readlink(agent.root / "current").startswith("versions/0.6.6-")
     state = json.loads((agent.root / "state.json").read_text())
@@ -171,6 +176,8 @@ def test_switch_keeps_only_current_and_previous_and_rollback_returns(agent, monk
     (agent.root / "state.json").write_text(json.dumps({**state, "previous": None}))
     with pytest.raises(AgentError, match="agent_rollback_unavailable"):
         selfupdate.rollback(agent.service.config)
+    assert selfupdate.previous_version(agent.service.config) is None
+    assert "previous" not in agent.service.inventory()["agent"]
 
 
 def test_agent_install_no_longer_exists(subtests):
@@ -218,7 +225,8 @@ def test_core_update_needs_an_agent_on_the_target_line(monkeypatch):
 
 def test_inventory_and_upload_report_the_agent(agent):
     inventory = agent.service.inventory()
-    assert inventory["agent"] == {"version": "0.6.0", "self_update": True, "protocol": "1.0"}
+    assert inventory["agent"] == {"version": "0.6.0", "self_update": True, "protocol": "1.0", "features": ["rescue"]}
+    assert selfupdate.previous_version(agent.service.config) is None  # Nothing to roll back to yet (#1231).
     result = agent.service.upload(release(agent.tmp, name="offer").read_bytes())
     assert result["agent"] == {"version": "0.7.0", "update_required": True}
 
