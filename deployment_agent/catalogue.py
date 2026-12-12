@@ -1100,7 +1100,7 @@ def _with_suite_dependencies(entries: list[JSON], suites: Sequence[JSON]) -> lis
     version as an app of its own and the preview would refuse it with ``suite_member``. Only the
     same release (component, version and source) gets the dependency.
     """
-    owners: dict[tuple[str, str, str], tuple[str, str]] = {}
+    owners: dict[tuple[str, str, str | None], tuple[str, str]] = {}
     for suite in suites:
         for app_id, version in (*suite["members"].items(), *suite["optional"].items()):
             owners[(app_id, version, suite["source_id"])] = (suite["suite_id"], suite["version"])
