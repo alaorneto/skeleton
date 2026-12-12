@@ -186,8 +186,14 @@ AUDIT_EVENT = obj(
         "changes": OBJECT,
     }
 )
-SEARCH_HIT = obj({"sysid": UUID, "label": string()})
-SEARCH_GROUP = obj({"table_key": string(), "label": string(), "has_more": BOOLEAN, "items": array(SEARCH_HIT)})
+# A provider's group (#1245) has no table: its items carry no sysid and the group no table_key.
+SEARCH_HIT = obj(
+    {"sysid": UUID, "label": string(), "url": string(), "detail": string()}, required=("label", "url", "detail")
+)
+SEARCH_GROUP = obj(
+    {"key": string(), "table_key": string(), "label": string(), "has_more": BOOLEAN, "items": array(SEARCH_HIT)},
+    required=("key", "label", "has_more", "items"),
+)
 
 
 def me_data(me):
@@ -451,12 +457,16 @@ class CatalogView(TenantAPI):
 
 
 class GlobalSearchView(TenantAPI):
-    """``GET /api/v1/o/<org>/search/``: one term over every searchable table the actor reads (#582)."""
+    """``GET /api/v1/o/<org>/search/``: one term over the searchable tables and the providers of apps (#582, #1245).
+
+    The method stays ``GET`` for integrations, so the term travels in the query string: a proxy in
+    front of the instance should not log the query string of this route (docs/api.md).
+    """
 
     token_methods = ("GET",)
     openapi = {
         "GET": Operation(
-            "Busca global nas tabelas pesquisáveis que o ator lê",
+            "Busca global nas tabelas pesquisáveis e nos provedores de busca que o ator pode usar",
             results(SEARCH_GROUP),
             query=(
                 (
@@ -464,11 +474,14 @@ class GlobalSearchView(TenantAPI):
                     string(minLength=2, maxLength=200),
                     "Texto de 2 a 200 caracteres; a última palavra casa por prefixo.",
                 ),
-                ("limit", INTEGER, "Resultados por tabela, de 1 a 20 (padrão 5)."),
+                ("limit", INTEGER, "Resultados por grupo, de 1 a 20 (padrão 5)."),
             ),
             description=(
-                "Um grupo por tabela marcada com global_search em que há resultado. has_more indica que a "
-                "lista da tabela, com o mesmo q, tem mais registros."
+                "Um grupo por tabela marcada com global_search e por provedor de busca de uma app em que há "
+                "resultado, na ordem declarada. key identifica o grupo: o table_key da tabela ou o nome do "
+                "provedor. Grupo de tabela traz table_key e sysid em cada item; grupo de provedor não traz "
+                "nenhum dos dois. url é o caminho da página do resultado na mesma origem e detail a segunda "
+                "linha de um provedor. has_more indica que o grupo tem mais resultados."
             ),
         )
     }
@@ -483,19 +496,27 @@ class GlobalSearchView(TenantAPI):
             raise BoundaryError(
                 "invalid_filter", gettext("Busca inválida: envie q com 2 a 200 caracteres e limit de 1 a 20.")
             ) from None
-        return Response(
+        return Response({"results": [search_group_data(group) for group in groups]})
+
+
+def search_group_data(group):
+    """REST shape of one group of the global search; a provider's group has no table_key nor sysid."""
+    table = {"table_key": group.table_key} if group.table_key else {}
+    return {
+        "key": group.key,
+        **table,
+        "label": group.label,
+        "has_more": group.has_more,
+        "items": [
             {
-                "results": [
-                    {
-                        "table_key": group.table_key,
-                        "label": group.label,
-                        "has_more": group.has_more,
-                        "items": [{"sysid": hit.sysid, "label": hit.label} for hit in group.hits],
-                    }
-                    for group in groups
-                ]
+                **({"sysid": hit.sysid} if hit.sysid is not None else {}),
+                "label": hit.label,
+                "url": hit.url,
+                "detail": hit.detail,
             }
-        )
+            for hit in group.hits
+        ],
+    }
 
 
 class AuditView(TenantAPI):

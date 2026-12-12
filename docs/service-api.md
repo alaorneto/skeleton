@@ -218,6 +218,7 @@ Uma app só pode importar do núcleo os nomes listados abaixo. A coluna "Uso" re
 | `skeleton.system.record_operations` | `RecordOperations`, `register_record_operations` |
 | `skeleton.system.administration` | `register_admin_requirement` em `ready()`: a condição que uma tela `custom` de organização exige em `require`; com motivo, a tela abre só para leitura e recusa gravações ([telas de configuração](application-admin-ui-plan.md#condição-da-tela-require)) |
 | `skeleton.system.dashboard_widgets` | `DashboardWidget`, `register_dashboard_widget` ([quadros do painel da organização](extending.md#quadros-do-painel-da-organização)) |
+| `skeleton.system.search_providers` | `SearchProvider`, `ProviderHit`, `ProviderResults`, `register_search_provider` ([provedores de busca](extending.md#provedores-de-busca), desde 0.24.0, [#1245](https://github.com/alaorneto/skeleton/issues/1245)) |
 | `skeleton.system.navigation_visibility` | `register_navigation_visibility` em `ready()` (desde 0.16.0): o predicado que esconde as entradas da app no menu e na página inicial de quem não tem nada a usar nela ([visibilidade no menu](extending.md#visibilidade-da-app-no-menu)) |
 | `skeleton.system.slots` | Encaixes de interface (desde 0.15.0, [#1051](https://github.com/alaorneto/skeleton/issues/1051)): `Slot` e `declare_slot` para reservar um lugar nas telas da própria app; `SlotContribution` e `contribute` para preencher o encaixe de outra app só pelo nome, sem importá-la nem declará-la em `dependencies`; `Highlight`, `Notice` e `SlotItem`, o que o `context` da contribuição devolve e o que a tela recebe ([encaixes de interface](extending.md#encaixes-de-interface)) |
 | `skeleton.system.setup_wizard` | Assistente de configuração da organização (desde 0.18.0, [#1106](https://github.com/alaorneto/skeleton/issues/1106)): `SetupStep` e `register_setup_step` em `ready()` ([assistente de configuração da organização](extending.md#assistente-de-configuração-da-organização)) |
@@ -525,21 +526,33 @@ Gerencia [comentários](comments.md) em registros de tabelas que declaram `Comme
 
 ### SearchService
 
-Expõe a [busca global](extending.md#busca-global) sobre tabelas marcadas com `GlobalSearchPolicy` para apps que queiram integrá-la às próprias telas (a API REST e a página web chamam o mesmo gateway). Método com `since="0.2.0"`.
+Expõe a [busca global](extending.md#busca-global) sobre tabelas marcadas com `GlobalSearchPolicy` e, desde 0.24.0, sobre os [provedores de busca](extending.md#provedores-de-busca) das apps, para apps que queiram integrá-la às próprias telas (a API REST e a página web chamam o mesmo gateway). Método com `since="0.2.0"`.
 
 ```python
 from skeleton.service_api.search import SearchService
 
 results = SearchService().search(actor=request.user, query="contr", limit=5)  # SearchResults
-for group in results.groups:  # Um SearchGroup por tabela com resultado.
-    print(group.label, [hit.label for hit in group.hits], group.has_more)
+for group in results.groups:  # Um SearchGroup por tabela ou provedor com resultado.
+    print(group.key, group.label, [(hit.label, hit.detail, hit.url) for hit in group.hits], group.has_more)
 ```
 
 | Método | Autorização | Erros |
 |---|---|---|
-| `search(*, actor, query, limit=5) -> SearchResults` | leitura de cada tabela (`TablePermission`, escopos do token e app ativa) e de cada registro (`authorized_queryset`); tabelas ilegíveis não geram grupo, assim como tabelas sem resultados | `InvalidInput` (`query` fora de 2 a 200 caracteres ou não textual, `limit` fora de 1 a 20 ou não inteiro); `Forbidden` (ator divergente); `ContextRequired` (sem organização no contexto) |
+| `search(*, actor, query, limit=5) -> SearchResults` | leitura de cada tabela (`TablePermission`, escopos do token e app ativa) e de cada registro (`authorized_queryset`); cada provedor só roda com a app dona efetiva e a porta dele satisfeita, e autoriza pela API de serviços da própria app; tabelas ilegíveis e provedores recusados não geram grupo, assim como grupos sem resultados | `InvalidInput` (`query` fora de 2 a 200 caracteres ou não textual, `limit` fora de 1 a 20 ou não inteiro); `Forbidden` (ator divergente ou pessoa externa); `ContextRequired` (sem organização no contexto). A falha de um provedor nunca é erro da busca: o grupo dele fica de fora |
 
-`SearchResults` traz `query` (termo normalizado com espaços colapsados) e `groups`; cada `SearchGroup` traz `table_key`, `label` (rótulo da tabela), `hits` e `has_more` (indica haver mais resultados além de `limit`); cada `SearchHit` traz `sysid` e `label` (o campo de título do registro, nunca `__str__`). A operação é puramente de leitura, sem efeitos, commit ou contexto próprio.
+`SearchResults` traz `query` (termo normalizado com espaços colapsados) e `groups`, na ordem declarada (tabelas e provedores juntos). Cada `SearchGroup` traz `table_key`, `label` (rótulo do grupo), `hits` e `has_more` (indica haver mais resultados além de `limit`); cada `SearchHit` traz `sysid` e `label` (o campo de título do registro, nunca `__str__`, ou o título dado pelo provedor). A operação é puramente de leitura, sem efeitos, commit ou contexto próprio.
+
+Campos acrescentados em 0.24.0 ([#1245](https://github.com/alaorneto/skeleton/issues/1245)), todos com valor padrão, sem mudar os anteriores:
+
+| Campo | Grupo de tabela | Grupo de provedor |
+|---|---|---|
+| `SearchGroup.key` | a chave da tabela (igual a `table_key`) | o nome do provedor (`<app>.<slug>`) |
+| `SearchGroup.table_key` (já existia) | a chave da tabela | `""` |
+| `SearchHit.sysid` (já existia; agora `UUID \| None`) | o `sysid` do registro | `None` |
+| `SearchHit.url` | o caminho da página do registro na mesma origem | o caminho da tela da própria app |
+| `SearchHit.detail` | `""` | a segunda linha dada pelo provedor (um código, um estado) |
+
+Uma app que consome a busca e monta links a partir de `table_key` e `sysid` deve passar a usar `url`, que vale para os dois tipos de grupo. O termo é dado da pessoa: não o grave em log nem o ponha numa URL ([privacidade](privacy.md#termo-da-busca-global)).
 
 ### SequenceService
 

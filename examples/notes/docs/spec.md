@@ -22,6 +22,8 @@ O Notes usa manifesto v2 compatível com `>=0.0.0,<1.0.0` e declara layout em `r
 
 Desde `0.6.0`, a app registra o quadro de painel `example_notes.recent` (`widgets.py`), exibindo as cinco anotações mais recentes legíveis pelo usuário via `NoteService.recent_notes`, com link para a lista completa. O portão exige permissão de leitura em `example_notes.note` e app ativa; o serviço continua filtrando apenas registros legíveis. O administrador posiciona o quadro na página inicial interna da organização ([quadros do painel](../../../docs/extending.md#quadros-do-painel-da-organização)).
 
+Num núcleo a partir de 0.24.0, a app registra também o provedor de busca `example_notes.codes` (`search.py`), o grupo "Anotações por código" da busca global: acha a anotação cujo código é exatamente o termo, mostra o código como detalhe e abre a página da própria app (`example_notes:note`), não a página genérica do registro. O provedor consulta `NoteService.list_notes` no contexto da requisição, então só encontra o que o ator lê na organização; o portão exige permissão de leitura em `example_notes.note` e app ativa. Num núcleo anterior o registro é simplesmente omitido ([provedores de busca](../../../docs/extending.md#provedores-de-busca)).
+
 ## Acceptance
 
 Os critérios abaixo definem os comportamentos esperados (não substituem os registros de execução de testes):

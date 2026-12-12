@@ -59,6 +59,11 @@ class NotesConfig(AppConfig):
 
         if slots_available():  # A core before 0.15.0 has no interface slots: the example still loads (#1063).
             register_slots()  # The slot example_notes.note_highlights and its contribution (#1056).
+        from .search import register as register_search
+        from .search import search_available
+
+        if search_available():  # A core before 0.24.0 has no search providers: the example still loads.
+            register_search()  # The provider example_notes.codes of the global search (#1245).
 
 
 def _note_values(note):
