@@ -159,6 +159,41 @@ def test_a_step_that_needs_a_newer_agent_comes_back_to_the_same_set(admin, monke
     assert continuation(client) is None
 
 
+def test_a_newer_transition_agent_comes_first_even_when_the_protocol_is_run(admin, monkeypatch, subtests):
+    """#1209: the release package of 0.22 brings the agent that accepts its wheels; the step updates it first."""
+    protocol = {"required": "1.0", "agent": "1.0", "supported": True}
+    for scope in ("all", "required"):
+        with subtests.test(scope=scope):
+            fetched = {
+                **release_fetch("0.22.0"),
+                "agent": {"version": "0.22.0", "update_required": True, "protocol": protocol},
+            }
+            double = set_agent(
+                monkeypatch, agent={"version": "0.21.0", "protocol": "1.0", "self_update": True}, fetched=fetched
+            )
+            client = support.login(admin, password=PASSWORD, csrf=False)
+            response = client.post(
+                reverse("platform:updates-set"),
+                {"kind": "core_step", "version": "0.22.0", "source_id": "official", "scope": scope},
+            )
+            assert response["Location"] == reverse("platform:updates-agent-wait") and sets(double) == []
+            assert ("update_agent", fetched["digest"]) in double.calls
+    with subtests.test("not newer: straight to the set"):
+        fetched = {
+            **release_fetch("0.22.0"),
+            "agent": {"version": "0.22.0", "update_required": False, "protocol": protocol},
+        }
+        double = set_agent(
+            monkeypatch, agent={"version": "0.22.0", "protocol": "1.0", "self_update": True}, fetched=fetched
+        )
+        client = support.login(admin, password=PASSWORD, csrf=False)
+        response = client.post(
+            reverse("platform:updates-set"),
+            {"kind": "core_step", "version": "0.22.0", "source_id": "official", "scope": "all"},
+        )
+        assert response["Location"] == reverse("platform:updates-preview", args=[PLAN_ID])
+
+
 def test_the_apps_area_updates_everything_and_installs_with_dependencies(admin, monkeypatch, subtests):
     update_all = {"apps": [change("acme_a", "1.0.5", "update", "1.0.0"), change("acme_e", "1.5.0", "update", "1.0.0")]}
     double = set_agent(monkeypatch, status=status([], update_all={**update_all, "problems": []}))

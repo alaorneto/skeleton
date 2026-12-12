@@ -740,7 +740,9 @@ def _suite_directives(
             if change is None or change["source_id"] is None:
                 continue
             entry = evaluation.apps.suite_entry(suite_id, change["version"], change["source_id"])
-            optional = sorted(set(_record_members(record)) & set(entry["optional"]))
+            # Installed: the optional members it has. Not yet (#1210): those installed on their own.
+            having = _record_members(record) if record is not None else evaluation.apps.installed
+            optional = sorted(set(having) & set(entry["optional"]))
             choice = {
                 "suite_id": suite_id,
                 "version": change["version"],
@@ -820,11 +822,12 @@ class AppSets:
         provided: tuple[str, ...],
         suites: Sequence[JSON] = (),
     ):
-        self.entries = entries
         self.python = python
         self.provided = provided
         # Signed suites are components of the set whose dependencies pin each member (#1140).
         self.suite_entries = [suite for suite in suites if suite.get("signed")]
+        entries = _with_suite_dependencies(entries, self.suite_entries)
+        self.entries = entries
         self.installed_suites: dict[str, JSON] = dict(inventory.get("suites") or {})
         self.index: dict[tuple[str, str], JSON] = {}
         for entry in entries:  # Same version from two sources: the first source wins.
@@ -854,9 +857,17 @@ class AppSets:
                 "local": False,
                 "kind": "suite",
             }
-        self.optional_installed = {
-            suite_id: frozenset(record["members"]["optional"]) for suite_id, record in self.installed_suites.items()
-        }
+        # A suite not installed yet takes the optional members already installed on their own (#1210).
+        self.optional_installed: dict[str, frozenset[str]] = {}
+        for suite in self.suite_entries:
+            if suite["suite_id"] not in self.installed_suites:
+                alone = frozenset(app_id for app_id in suite["optional"] if app_id in self.installed)
+                self.optional_installed[suite["suite_id"]] = (
+                    self.optional_installed.get(suite["suite_id"], alone) | alone
+                )
+        self.optional_installed.update(
+            {suite_id: frozenset(record["members"]["optional"]) for suite_id, record in self.installed_suites.items()}
+        )
         self._memo: dict[tuple[object, ...], tuple[SetResolution, dict[str, JSON]]] = {}
 
     def member_suite(self, app_id: str) -> JSON | None:
@@ -1079,6 +1090,29 @@ def _suite_compatibility(compatibility: object) -> JSON:
     """A suite's ranges in the shape the set solver checks; Django is checked by each member."""
     ranges = compatibility if isinstance(compatibility, dict) else {}
     return {"skeleton": ranges.get("skeleton") or ">=0", "python": ranges.get("python") or ">=0", "django": ">=0"}
+
+
+def _with_suite_dependencies(entries: list[JSON], suites: Sequence[JSON]) -> list[JSON]:
+    """Each app release a signed suite pins, depending on that suite at its version (#1210).
+
+    A member never moves alone (#1140), but an app installed before its suite was signed (a v3
+    suite, #1088) has no suite record to pin it: without this, the solver would pick its member
+    version as an app of its own and the preview would refuse it with ``suite_member``. Only the
+    same release (component, version and source) gets the dependency.
+    """
+    owners: dict[tuple[str, str, str | None], tuple[str, str]] = {}
+    for suite in suites:
+        for app_id, version in (*suite["members"].items(), *suite["optional"].items()):
+            owners[(app_id, version, suite["source_id"])] = (suite["suite_id"], suite["version"])
+    if not owners:
+        return entries
+    result = []
+    for entry in entries:
+        owner = owners.get((entry["component_id"], entry["version"], entry.get("source_id")))
+        if owner is not None:
+            entry = {**entry, "dependencies": {**(entry.get("dependencies") or {}), owner[0]: f"=={owner[1]}"}}
+        result.append(entry)
+    return result
 
 
 def _suite_card(

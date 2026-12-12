@@ -11,8 +11,14 @@ def card(version):
 
 def test_a_documented_step_is_never_marked_by_its_line_for_an_agent_with_a_protocol(subtests):
     with subtests.test("agent with a protocol"):
-        cards = updates.mark_agent_first([card("0.22.0"), card("0.19.9")], {"version": "0.18.0", "protocol": "1.0"})
-        assert "agent_first" not in cards[0] and cards[1]["agent_first"]["to"] == "0.19.9"
+        (documented,) = updates.mark_agent_first([card("1.1.0")], {"version": "1.0.0", "protocol": "1.0"})
+        (older,) = updates.mark_agent_first([card("0.19.9")], {"version": "0.18.0", "protocol": "1.0"})
+        assert "agent_first" not in documented and older["agent_first"]["to"] == "0.19.9"
+    with subtests.test("transition agent (#1209): replaced by each core line of major 0"):
+        (marked,) = updates.mark_agent_first([card("0.22.0")], {"version": "0.21.0", "protocol": "1.0"})
+        assert marked["agent_first"] == {"from": "0.21.0", "to": "0.22.0", "self_update": False}
+        (patch,) = updates.mark_agent_first([card("0.21.1")], {"version": "0.21.0", "protocol": "1.0"})
+        assert "agent_first" not in patch  # Same line: the fetched package decides (_agent_behind).
     with subtests.test("agent before #1145"):
         (marked,) = updates.mark_agent_first([card("0.22.0")], {"version": "0.19.1"})
         assert marked["agent_first"] == {"from": "0.19.1", "to": "0.22.0", "self_update": False}
@@ -32,6 +38,35 @@ def test_a_fetched_release_asks_for_the_agent_only_when_its_protocol_is_not_run(
         assert updates._agent_behind(artifact) == {"version": "0.21.0"}
     with subtests.test("agent before #1145: its line"):
         assert updates._agent_behind(release) == {"version": "0.21.0"}
+    with subtests.test("a newer transition agent comes first (#1209)"):
+        offer = {"version": "0.22.0", "update_required": True, "protocol": {"supported": True, "required": "1.0"}}
+        assert updates._agent_behind({**release, "agent": offer}) == {"version": "0.21.0"}
+    with subtests.test("not newer"):
+        offer = {"version": "0.22.0", "update_required": False, "protocol": {"supported": True, "required": "1.0"}}
+        assert updates._agent_behind({**release, "agent": offer}) is None
+    with subtests.test("an agent of its own major stays an optional patch"):
+        offer = {"version": "1.0.1", "update_required": True, "protocol": {"supported": True, "required": "1.0"}}
+        assert updates._agent_behind({**release, "agent": offer}) is None
+
+
+def test_a_transition_agent_first_shows_no_protocol_problem(monkeypatch, rf):
+    """#1209: the page names the agent version the release brings, not a protocol it already runs."""
+    captured = {}
+
+    def render(request, template, context):
+        captured.update(template=template, **context)
+        return context
+
+    monkeypatch.setattr(updates, "render", render)
+    monkeypatch.setattr(updates, "_context", lambda area, **values: values)
+    offer = {
+        "version": "0.22.0",
+        "update_required": True,
+        "protocol": {"supported": True, "required": "1.0", "agent": "1.0"},
+    }
+    artifact = {"kind": "release", "digest": "d" * 64, "agent": offer}
+    updates._agent_first(rf.post("/"), artifact, {"version": "0.21.0", "self_update": False})
+    assert captured["template"].endswith("agent-first.html") and captured["protocol"] == {}
 
 
 def test_a_newer_agent_of_the_same_major_is_an_optional_patch(subtests):
@@ -116,6 +151,21 @@ def test_an_agent_with_its_own_packages_is_offered_only_a_patch_of_its_major(sub
         }
     with subtests.test("a new major waits for a core that needs it"):
         assert updates.agent_upgrade({"agents": [agent_row("2.0.0", "2.0")]}, agent) is None
+    with subtests.test("a transition agent without a package: the newest core release (#1209)"):
+        status = {
+            "agents": [],
+            "releases": [
+                {
+                    "component_id": updates.CORE_COMPONENT,
+                    "state": "available",
+                    "version": "0.22.1",
+                    "source_id": "official",
+                }
+            ],
+        }
+        offer = updates.agent_upgrade(status, {"version": "0.21.0", "protocol": "1.0", "self_update": True})
+        assert (offer["version"], offer["patch"]) == ("0.22.1", True) and "package" not in offer
+        assert updates.agent_upgrade(status, agent) is None  # An agent 1.x is never offered a core release.
 
 
 def test_a_new_major_of_the_agent_is_picked_only_for_the_protocol_a_release_needs(monkeypatch, subtests):

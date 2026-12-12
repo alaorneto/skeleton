@@ -435,6 +435,115 @@ def test_a_dependency_on_a_suite_brings_the_suite_and_its_members():
     ]
 
 
+def standalone_inventory(*app_ids, skeleton=">=0.21.0,<0.22.0"):
+    """Apps installed on their own before their suite was signed (a v3 suite, #1088)."""
+
+    def entry(app_id):
+        manifest = {
+            "app_id": app_id,
+            "version": "1.0.0",
+            "compatibility": {"skeleton": skeleton, "python": ">=3.12", "django": ">=6.0"},
+            "dependencies": {},
+            "conflicts": {},
+        }
+        return {"manifest": manifest, "state": "installed"}
+
+    return {"core": {"version": "0.21.0"}, "apps": [entry(app_id) for app_id in app_ids]}
+
+
+def test_the_core_step_moves_apps_installed_alone_into_their_signed_suite(subtests):
+    """#1210: a member version picked for a core step brings its suite, never the member alone."""
+    old = ">=0.21.0,<0.22.0"
+    entries = [
+        app_entry("acme_a", "1.0.0", old),
+        app_entry("acme_b", "1.0.0", old),
+        app_entry("acme_c", "1.0.0", old),
+        app_entry("other", "1.0.0", old),
+        app_entry("acme_a", "1.1.0"),
+        app_entry("acme_b", "1.1.0"),
+        app_entry("acme_c", "1.1.0"),
+        app_entry("other", "1.1.0"),
+    ]
+    core = [{"version": "0.22.0", "source_id": "local", "from_versions": ">=0.21.0", "compatible": True}]
+    suite = view("1.1.0", ["acme_a", "acme_b"], ">=0.21.0,<0.23.0", optional=["acme_c"])
+
+    def step(inventory, entries=entries):
+        sets = AppSets(inventory, entries, python="3.14.0", provided=(), suites=[suite])
+        path = core_path_with_apps(
+            "django-skeleton",
+            "0.21.0",
+            core,
+            enforce_lines=False,
+            apps_state=sets.installed,
+            solve=lambda version, state, prefer: sets.solve(version, state, prefer, django="6.1.3"),
+        )
+        [found] = path["steps"]
+        return sorted(
+            (change["component_id"], change.get("kind", "app"), change["version"]) for change in found["apps"]
+        )
+
+    with subtests.test("required members and the optional one installed"):
+        assert step(standalone_inventory("acme_a", "acme_b", "acme_c", "other")) == [
+            ("acme", "suite", "1.1.0"),
+            ("acme_a", "app", "1.1.0"),
+            ("acme_b", "app", "1.1.0"),
+            ("acme_c", "app", "1.1.0"),
+            ("other", "app", "1.1.0"),  # Not a member: it still moves on its own.
+        ]
+    with subtests.test("an optional member not installed stays out"):
+        assert step(standalone_inventory("acme_a", "acme_b")) == [
+            ("acme", "suite", "1.1.0"),
+            ("acme_a", "app", "1.1.0"),
+            ("acme_b", "app", "1.1.0"),
+        ]
+    with subtests.test("the same version from another source is not the suite's"):
+        foreign = [
+            {**entry, "source_id": "other-source"} if entry["component_id"] == "other" else entry for entry in entries
+        ]
+        foreign.append({**app_entry("acme_a", "1.2.0"), "source_id": "other-source"})
+        sets = AppSets(standalone_inventory("acme_a"), foreign, python="3.14.0", provided=(), suites=[suite])
+        by_id = {(entry["component_id"], entry["version"]): entry for entry in sets.entries}
+        assert by_id[("acme_a", "1.1.0")]["dependencies"] == {"acme": "==1.1.0"}
+        assert by_id[("acme_a", "1.2.0")]["dependencies"] == {}
+        assert by_id[("other", "1.1.0")]["dependencies"] == {}
+
+
+def test_apps_installed_alone_join_the_signed_suite_in_the_plan(suite_agent, subtests):
+    """#1210: the set of a step that moves members carries the suite directive and passes the preview."""
+    for optional in ((C,), ()):
+        with subtests.test(optional=optional):
+            apps = []
+            for app_id in (A, B, *optional):
+                result = suite_agent.fetch_release(app_id, "1.4.0", "local")
+                apps.append({"manifest": result["manifest"], "digest": result["digest"], "state": "installed"})
+            inventory = {"generation": 3, "core": {"version": CORE}, "apps": apps, "runtime": RUNTIME}
+            write_inventory(suite_agent, inventory)
+            if optional:
+                suite_agent.publish("1.5.0")
+            selection = set_selection(suite_agent, {"kind": "apps_update_all"})
+            assert sorted((change["component_id"], change["kind"]) for change in selection["changes"]) == sorted(
+                [(SUITE_ID, "suite"), *((app_id, "app") for app_id in (A, B, *optional))]
+            )
+            assert [(item["suite_id"], item["version"], item["optional"]) for item in selection["suites"]] == [
+                (SUITE_ID, "1.5.0", list(optional))
+            ]
+            request = fetched_plan(suite_agent, {"kind": "apps_update_all"})
+            suites = preview_suites(
+                suite_agent.store,
+                suite_agent.config,
+                inventory,
+                packages_of(suite_agent, request),
+                request["app_ids"],
+                request["suite_plan"],
+            )
+            assert suites[SUITE_ID]["version"] == "1.5.0"
+            assert suites[SUITE_ID]["members"] == {"required": [A, B], "optional": list(optional)}
+            # The member refusal of the preview (#1140) no longer applies: the plan moves the suite.
+            planning.check_preview(
+                suite_agent, request["action"], request["artifacts"], request["app_ids"], suites=request["suite_plan"]
+            )
+
+
 def test_prepare_builds_the_release_with_the_directives_and_shows_them_in_the_plan(suite_agent, monkeypatch):
     from deployment_agent import assembly
 
