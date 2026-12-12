@@ -68,3 +68,30 @@ def test_absolute_url_parts_keeps_the_scheme_and_host_for_the_caller():
     parts = absolute_url_parts("http://exemplo.test:8000/volta?x=1")
     assert (parts.scheme, parts.hostname, parts.port) == ("http", "exemplo.test", 8000)
     assert has_unsafe_characters("a\\b") and has_unsafe_characters("a\x1fb") and not has_unsafe_characters("a/b")
+
+
+@pytest.mark.parametrize(
+    ("url", "local"),
+    [
+        ("/o/acme/notes/1/", True),
+        ("/o/acme/notes/?page=2#topo", True),
+        ("/", True),
+        ("https://exemplo.test/o/acme/", False),
+        ("http://exemplo.test/", False),
+        ("//evil.test/o/acme/", False),
+        ("/\\evil.test", False),
+        ("/o/acme\\notes/", False),
+        ("javascript:alert(1)", False),
+        ("o/acme/notes/", False),
+        ("/o/acme/\nnotes/", False),
+        ("/o/acme/\x00", False),
+        ("", False),
+        (None, False),
+        (b"/o/acme/", False),
+    ],
+)
+def test_local_paths(url, local):
+    """What a search provider may give as the address of a result (#1245): a path on the same origin."""
+    from skeleton.common.links import is_local_path
+
+    assert is_local_path(url) is local

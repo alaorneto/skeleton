@@ -4,6 +4,86 @@ Registro do que rodou em cada rodada, com os comandos da época. As rodadas ante
 
 As rodadas anteriores à primeira release publicada (`v0.1.0`, #569) citam números de versão do desenvolvimento ("core/agente 0.3.0", "0.4.0", "0.5.0"), que nunca foram publicados e não correspondem às releases de mesmo número: são marcos internos daquela época, conservados como foram registrados. As versões publicadas e o que cada uma trouxe estão no [CHANGELOG](../CHANGELOG.md).
 
+## Provedores de busca e termo fora da URL (#1245)
+
+Rodada de 2026-12-12 na branch `feat/1245-deixar-as-apps-registrarem-provedores-na`, a partir da `main` com a `v0.23.0`. Windows 11, Python 3.14 do `.venv` do checkout principal, PostgreSQL local de `tools/dev_postgres.py` com a role runtime, `SKELETON_ENABLE_EXAMPLE_APP=true`. Somente o que rodou.
+
+- **Registro e check (`tests/unit/test_global_search_specs.py`):** os provedores registrados pelo núcleo e pelo exemplo passam no `E070`; ordem por `(order, nome)` e registro repetido do mesmo objeto sem efeito; onze registros que não servem (nome sem dono, de outra app, com outros caracteres ou não textual; `search` não chamável ou sem os argumentos nomeados; `order` negativa, acima de 9999, `bool` ou texto; portão não textual) e o nome repetido por outro provedor ficam fora da busca e geram um `E070` cada, sem exceção no registro; seis registros que o check reprova depois (app dona não instalada, `table_key` sem `TableSpec`, `action` inválida, capacidade desconhecida, rótulo vazio, dono `skeleton` fora do núcleo) e a app dona que é biblioteca first-party.
+- **Gateway sem banco (mesmo arquivo):** `provider_group` devolve título, detalhe e endereço; corta em `limit` e liga `has_more`; `more_url` só com `has_more`; título e detalhe em uma linha de até 200 caracteres; `TypeError` para o que não é `ProviderResults` de `ProviderHit`; onze endereços descartados (`https://`, `http://`, `//host`, `javascript:`, relativo, com barra invertida ou caractere de controle, vazio, `None` e dois cuja query string repete o termo), cada um com o log `search.provider_discarded` só com o nome do provedor e a quantidade; `global_search_declared` só com provedor e com o portão dele; `parse_page_request` com `group` e o token CSRF; a regra do `POST` de leitura na organização restrita. `is_local_path` em `tests/unit/test_links.py` (15 casos) e a restauração de `isolated_search_providers` em `tests/unit/test_testing_registries.py`.
+- **Gateway com banco (`tests/integration/test_global_search.py`):** o provedor do exemplo devolve o grupo "Anotações por código" com título, código como detalhe e o endereço `example_notes:note` (nunca a página genérica do registro), na ordem `[example_notes.codes, example_notes.note, skeleton.people]` e antes ou depois da tabela conforme `order`; só o grupo pedido com `only`; privado de outra pessoa, organizações A e B, excluído logicamente. Um provedor espião não é chamado com o portão não satisfeito, com a app dona desativada, para pessoa externa (`external_context`), para ator diferente do contexto nem sem organização. Seis provedores que falham (exceção com o termo na mensagem, erro de SQL, retorno fora do contrato, `Forbidden`, `NotFound`, `PermissionDenied`): o grupo da tabela vem, a transação da requisição sobrevive, os três primeiros geram `search.provider_failed` e o log formatado não tem o termo. Endereços fora da origem descartados. "Pessoas": por nome e por email para o administrador, com o email como detalhe e o vínculo na área de acesso; nenhum grupo para quem não tem `members.view`; A e B; `more_url` para a lista de membros; a função recusa sozinha quem não tem a capacidade. O número de consultas não muda de um para seis provedores.
+- **REST (`tests/integration/test_global_search_api.py`):** JSON exato do grupo de tabela com `key`, `url` e `detail`; grupo de provedor sem `table_key` e itens sem `sysid`; ordem; A e B; default deny; app desativada; token com o escopo da tabela recebe o grupo do provedor e token só com `:create` recebe `[]`; provedor com exceção responde 200 com o grupo da tabela; "Pessoas" para a sessão do administrador, nunca para membro comum nem para token; esquema OpenAPI com os campos novos e `table_key` e `sysid` fora de `required`. Toda resposta validada contra o OpenAPI pelo fixture `api_contract`.
+- **`SearchService` (`tests/integration/test_core_search_service.py`):** DTO exato do grupo de tabela e do grupo de provedor, só valores simples, campos novos com padrão, default deny, A e B e privado de outra pessoa.
+- **Web (`tests/integration/test_global_search_web.py`):** formulário por `POST` com CSRF; `GET ?q=` não busca nem ecoa o termo; resultado por `POST` sem redirecionamento e sem o termo em `href`, `action` ou `src` algum, nem na query string da página (o que iria no `Referer`); "Ver mais resultados" repete só o grupo com `limit=20`; no limite máximo, o aviso e "Abrir a lista" sem o termo (tabela) ou só o aviso (provedor); 400 com a mensagem; escape; default deny; anônimo ao login; sem vínculo 404; `PUT` e `DELETE` 405; `POST` sem token CSRF 403 e com token 200; grupo do provedor com o detalhe e o link da app; "Pessoas" com "Ver todos os resultados" para a lista de membros; provedor com exceção não aparece e a página responde 200; endereços inválidos e HTML no título escapado; caixa do cabeçalho por `POST` com CSRF, buscando de outra página; caixa com provedor e sem tabela marcada, ausente sem tabela nem provedor, e só para quem lê a lista de membros quando resta apenas "Pessoas"; mesmo número de consultas no painel nos três casos; organização restrita pela cobrança busca por `POST` e continua recusando os outros `POST`.
+- **Tradução (`tests/integration/test_i18n_coverage.py`):** a página de resultados por `POST`, com grupo "Pessoas", "Ver todos os resultados" e "Nenhum resultado.".
+
+| Execução observada | Resultado |
+|---|---|
+| `python -m django check` (perfil de teste, exemplo ligado; antes e depois da correção) | `System check identified no issues (0 silenced).` |
+| Comando da issue, depois da correção: `SKELETON_ENABLE_EXAMPLE_APP=true python -m pytest tests/unit/test_global_search_specs.py tests/integration/test_global_search.py tests/integration/test_global_search_api.py tests/integration/test_global_search_web.py -q` | 38 passed, 178 subtests passed |
+| `pytest tests/unit/test_links.py tests/unit/test_testing_registries.py tests/integration/test_core_search_service.py tests/integration/test_i18n_coverage.py tests/unit/test_one_form_per_page.py` (depois da correção) | 65 passed, 13 subtests passed |
+| `pytest tests/unit/test_global_search_specs.py tests/unit/test_links.py tests/integration/test_global_search.py tests/integration/test_global_search_api.py tests/integration/test_core_search_service.py tests/integration/test_global_search_web.py tests/integration/test_i18n_coverage.py -n 8` (antes da correção) | 88 passed, 191 subtests passed |
+| `pytest tests/unit/test_check_reference.py tests/unit/test_import_boundary.py tests/unit/test_documentation_references.py tests/unit/test_core_layering.py tests/unit/test_one_form_per_page.py tests/unit/test_table_markup.py tests/unit/test_page_slow_calls.py` | 87 passed, 1 skipped |
+| `pytest tests -n 8` (suíte completa, no commit `ef285730`, já com o `action` explícito) | 6025 passed, 319 skipped, 8 failed, 7 errors. As mesmas 8 falhas e 7 erros se repetem, teste por teste, no commit base `cd2bc221` neste ambiente: `sentry-sdk` 2.74 e `django-allauth` 65.21.1 no `.venv` local (o lock pede 3.0.2 e 65.23.0) e testes do agente e do bootstrap do PostgreSQL que não passam neste Windows (`test_observability_sentry.py`, `test_sentry_envelope.py`, `test_oidc_provider.py`, `test_agent_rollout.py`, `test_agent_bus.py`, `test_postgres_bootstrap.py`). A rodada anterior à correção deu 6023 passed com as mesmas falhas |
+| `uvx ruff@0.17.4 check` e `format --check` nos arquivos Python alterados | sem apontamentos |
+| `SKELETON_BUNDLED_APPS=calendar,ledger python -m mypy` | 1 erro, em `skeleton/observability/sentry.py:255` (o `sentry-sdk` 2 local); nenhum nos módulos novos |
+| Smoke no navegador (`runserver` local, app de exemplo ligada, conta e dados de teste), antes da correção: busca "alfa" pela caixa do cabeçalho | URL depois do envio `/o/<org>/search/`, sem query string; grupo "Anotações por código" antes de "Anotações"; o resultado do provedor abriu `/o/<org>/apps/example_notes/notes/<sysid>/` e o `Referer` não tinha o termo; `GET ?q=contrato` não buscou |
+| Smoke no navegador, depois da correção | Página aberta por `/search/?q=contrato`: formulário vazio, sem pesquisar; enviado "contrato" pelo formulário, a URL ficou `/o/<org>/search/`, sem query string, com cinco resultados e "Ver mais resultados"; o botão trouxe os sete, na mesma URL. "maria" pelo cabeçalho: grupo "Pessoas" com o email como detalhe e o link do vínculo na área de acesso. "alfa" pelo cabeçalho: os dois grupos na ordem, resultado do provedor aberto na página da app, `Referer` `/o/<org>/search/`. Nenhum `href`, `action` ou `src` com o termo em nenhuma das páginas. No log do servidor, as cinco buscas saíram como `http.request` com a rota `<org:organization_id>search/`, de 35 a 143 ms, e nenhuma linha tem "alfa", "maria" ou "contrato" |
+
+O smoke achou um defeito, corrigido nesta entrega: o formulário da página não tinha `action` e, aberto por um link antigo com `?q=`, mantinha essa query string na URL depois do envio. Os dois formulários passaram a apontar para a página sem query string; o teste web cobre isso e o smoke foi repetido depois da correção (linha acima).
+
+**Não rodou:** `tools/i18n_check.py` (sem GNU gettext nesta máquina) e o CI.
+
+## Menos idas ao banco na gravação de um registro (#1220)
+
+Rodada de 2026-12-12. Windows 11, PostgreSQL local de `tools/dev_postgres.py` com a role runtime, `SKELETON_ENABLE_EXAMPLE_APP=true`.
+
+| Comando | Resultado |
+|---|---|
+| `pytest tests/integration/test_record_write_cost.py -s` | 3 passaram, 17 subtests; números abaixo |
+| `pytest tests/integration/test_record_validation.py` | 11 passaram, 76 subtests: os erros iguais aos da validação do Django, a condição em memória igual à do banco, o banco recusando o SQL direto e a edição de um filho contra a exclusão do pai em duas conexões |
+| `pytest tests/unit/test_validation_in_memory.py` | 12 passaram, 51 subtests |
+| `pytest tests/integration/test_record_contract.py tests/integration/test_record_persistence_guards.py tests/integration/test_soft_delete_concurrency.py tests/integration/test_sealed_records.py tests/integration/test_record_seal_service.py tests/integration/test_form_locks_and_restore.py tests/integration/test_app_global_tables.py tests/integration/test_operational_records.py tests/integration/test_request_cost.py tests/unit/test_core_layering.py -n 8` | 79 passaram |
+| `pytest tests -n 8` | 6011 passaram, 319 skipped; 7 falhas e 7 erros, todos também presentes no código anterior neste ambiente (abaixo) |
+| `manage.py makemigrations --check --dry-run` | nenhuma mudança: a issue não tem migration |
+| `manage.py check --fail-level WARNING` | sem problemas |
+| `ruff check`, `ruff format` (0.17.4) | limpos |
+| `mypy skeleton/common/models.py skeleton/common/validation.py` | sem erros |
+
+Instruções SQL por gravação, pelo mesmo teste (`tests/integration/test_record_write_cost.py -s`) no código anterior e no desta issue:
+
+| Gravação | Antes | Depois |
+|---|---|---|
+| Registro com responsável e uma unicidade entre vivos: criar | 22 | 7 |
+| Editar um campo de texto | 21 | 4 |
+| Editar o campo da unicidade | 21 | 5 |
+| Salvar sem mudar nada | 21 | 4 |
+| Excluir | 20 | 6 |
+| Restaurar | 23 | 9 |
+| `QuerySet.update` de três registros | 58 | 7 |
+| O mesmo registro com um pai a mais: criar | 24 | 8 |
+| Editar um campo de texto | 23 | 4 |
+| Trocar de pai | 23 | 5 |
+| Registro organizacional sem responsável: criar | 16 | 5 |
+| Editar um campo de texto | 15 | 3 |
+| Excluir (quatro tabelas o referenciam) | 20 | 10 |
+| Restaurar | 17 | 7 |
+
+Nos 99 modelos de registro instalados nesta rodada, 285 condições (`CheckConstraint`) são calculadas em memória e 25 seguem para o banco (expressão regular, comparação entre colunas e datas).
+
+As falhas e os erros da suíte completa aparecem iguais no código anterior, rodando os mesmos cinco arquivos numa cópia do commit de base (7 falhas e 8 erros lá):
+
+- `tests/unit/test_observability_sentry.py` (4 falhas) e `tests/integration/test_sentry_envelope.py` (2 erros): o ambiente virtual tem o `sentry-sdk` 2 e o código pede o 3;
+- `tests/integration/test_agent_rollout.py` (2 falhas): `insecure_storage_root`, a conferência de permissões do diretório no Windows;
+- `tests/integration/test_agent_bus.py` (5 erros): a trava do agente não é obtida na preparação do teste; quais testes erram muda de uma rodada para outra;
+- `tests/integration/test_oidc_provider.py` (1 falha): o caso do código de autorização depois da troca de `auth_version`. A causa não foi investigada nesta rodada.
+
+Tempo de gravar pelo modelo, mediana de 300 gravações no mesmo banco local: criar caiu de 8,3–8,6 ms para 3,3–3,4 ms e editar um campo de texto de 8,4 ms para 1,9–2,0 ms.
+
+Não verificado aqui:
+
+- o tempo em produção: o tempo acima é de um banco local na mesma máquina. O ganho em cada instalação depende do tempo de ida e volta ao banco;
+- o CI: nada foi enviado nesta rodada.
+
 ## Páginas rápidas: orçamento de 300 ms (epic #1171: #1162–#1170)
 
 Rodada de 2026-12-06. Windows 11, PostgreSQL local de `tools/dev_postgres.py` com a role runtime, `SKELETON_ENABLE_EXAMPLE_APP=true`.
@@ -41,6 +121,39 @@ Não verificado aqui:
 - os testes do agente que exigem `fcntl`, incluindo o novo teste da chave de avaliação com `Config`, rodam só no CI Linux;
 - o diagnóstico de tempo no servidor de produção (Django × proxy × navegador) e o smoke de carga no container (#1169) dependem do ambiente do responsável;
 - as falhas de `test_agent_bus`, `test_agent_rollout` e `test_oidc_provider::test_authorization_code_is_rejected_after_auth_version_change` também ocorrem no commit anterior ao epic neste ambiente.
+
+## Permissões de tabela lidas uma vez por requisição (#1221)
+
+Rodada de 2026-12-12. Windows 11, PostgreSQL local de `tools/dev_postgres.py` com a role runtime, `SKELETON_ENABLE_EXAMPLE_APP=true`.
+
+| Comando | Resultado |
+|---|---|
+| `pytest tests/integration/test_request_cost.py -s` | 2 passaram, 2 subtests; números abaixo |
+| `pytest tests/integration/test_table_permission_load.py` | 6 passaram, 8 subtests: cada decisão igual à da consulta por tabela e ação de antes, tabela indisponível, tabela excluída, segunda tabela do mesmo rótulo, mudança de permissão na mesma requisição, requisição que não decide tabela e A/B |
+| Testes de acesso, tabelas derivadas, memo da requisição, orçamento de consultas e contrato de registros (18 arquivos, `-n 8`) | 116 passaram |
+| `pytest tests -n 8` | 5993 passaram, 319 skipped; 7 falhas e 7 erros em cinco arquivos sem relação com a mudança (`sentry-sdk` 2 no ambiente virtual, barramento e rollout do agente e um caso do provedor OIDC), iguais no commit de base neste ambiente Windows |
+| `ruff check`, `ruff format` (0.17.4) | limpos |
+| `mypy skeleton/access/policies.py` | sem erros |
+
+Instruções SQL, antes e depois, no mesmo banco:
+
+| Medida | Antes | Depois |
+|---|---|---|
+| Decidir duas ações em seis tabelas e ler as permissões dos menus, numa requisição | 19 | 1 |
+| Lista de registros de uma tabela, administrador e membro | 25 | 21 |
+| Detalhe de um registro, administrador | 33 | 28 |
+| Detalhe de um registro, membro | 36 | 30 |
+| Painel da organização (com a app de exemplo) | 23 | 23 |
+| Perfil | 12 | 12 |
+
+As três páginas de registros são as da app de exemplo, medidas com `tools/page_cost.py`. O painel e o perfil não decidem permissão de tabela além dos menus e por isso não mudam; os tetos deles em `tests/integration/test_request_cost.py` seguem os mesmos.
+
+Uma primeira versão lia as tabelas do catálogo e as permissões em duas instruções. Ela fazia o painel subir de 23 para 24, porque uma página que só desenha menus passava a pagar duas leituras em vez de uma, e foi trocada pela leitura única.
+
+Não verificado aqui:
+
+- o tempo em produção: só a contagem de instruções foi medida;
+- o CI: nada foi enviado nesta rodada.
 
 ## Digest divergente aceito pelo administrador (#1139)
 

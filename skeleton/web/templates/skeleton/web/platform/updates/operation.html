@@ -48,6 +48,11 @@
   </section>
   {% endif %}
   {% if status_url %}<section class="card"><p class="text-sm/6"><a href="{{ status_url }}" target="_blank" rel="noopener noreferrer">{% translate "Abrir canal independente de acompanhamento" %}</a></p></section>{% endif %}
+  {% if rescue_path %}<section class="card" aria-labelledby="operation-rescue">
+    <h2 id="operation-rescue" class="mb-3">{% translate "Se o site ficar em manutenção" %}</h2>
+    <p class="text-sm/6 text-body">{% translate "Durante a troca esta página sai do ar por instantes. Se ela não voltar, abra o console de resgate: ele mostra o que aconteceu e permite decidir a recuperação. Quem aprovou esta atualização entra neste navegador sem código enquanto a operação estiver pendente; em outro aparelho, use um código de resgate." %}</p>
+    <p class="mt-3"><code class="uuid break-all">{{ rescue_path }}</code> <span class="text-body-subtle">· <a href="{% url 'platform:updates-rescue' %}">{% translate "Gerar um código de resgate" %}</a></span></p>
+  </section>{% endif %}
   {% if operation.result.release %}
   <section class="card" aria-labelledby="operation-result">
     <h2 id="operation-result" class="mb-3 text-base">{% translate "Resultado" %}</h2>

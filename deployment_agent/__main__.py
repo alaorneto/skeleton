@@ -94,6 +94,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="abort after the operator restored the database to the restore point (#683)",
     )
     commands.add_parser("revoke-status-tickets")
+    commands.add_parser(
+        "rescue-code", help="Print a new single-use code of the rescue console; works with the daemon up (#1228)"
+    )
+    commands.add_parser("revoke-rescue-sessions", help="End every session of the rescue console (#1228)")
     commands.add_parser("selfcheck", help="Load the configuration and the agent modules; print the version")
     control = commands.add_parser(
         "control", help="Ask application containers to stop or restart and wait (service_control, #651)"
@@ -206,6 +210,24 @@ def through_daemon(client: Any, options: argparse.Namespace) -> JSON:
         time.sleep(2)
 
 
+def rescue_command(config: Config, command: str) -> JSON:
+    """``rescue-code`` and ``revoke-rescue-sessions``: the last resort of who lost every code (#1228)."""
+    from pathlib import Path
+
+    from .rescue import PREFIX, RescueCodes, RescueSessions
+
+    root = Path(config["storage_root"])
+    if not root.is_dir():
+        raise AgentError("storage_root_missing")
+    if command == "revoke-rescue-sessions":
+        from .rescue import record_event
+
+        RescueSessions(root).revoke()
+        record_event(root, "sessions_revoked")
+        return {"state": "revoked"}
+    return {**RescueCodes(root).add(), "path": PREFIX}
+
+
 def control_services(config: Config, options: argparse.Namespace) -> JSON:
     """Write one request per service and wait for every confirmation (deployment_agent.control)."""
     from pathlib import Path
@@ -290,6 +312,10 @@ def main() -> int:
         config = Config.load(options.config)
         if options.command == "selfcheck":  # Writes nothing: not even the service's directories.
             print(json.dumps(selfupdate.selfcheck(config), sort_keys=True))
+            return 0
+        if options.command in ("rescue-code", "revoke-rescue-sessions"):
+            # Only the console's own files in storage_root (#1228): with the daemon up or down.
+            print(json.dumps(rescue_command(config, options.command), indent=2, sort_keys=True))
             return 0
         if options.command == "control":  # A fixed hook: no journal, no service state.
             print(json.dumps(control_services(config, options), sort_keys=True))

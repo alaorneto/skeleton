@@ -4,6 +4,7 @@ import shutil
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 from . import rollout
 from .execution import sync_state
@@ -65,6 +66,94 @@ def recoverable(operation: JSON, record: JSON, state: Any) -> bool:
         operation["release"]: record["inventory"]["generation"],
     }
     return state["inventory"]["generation"] == allowed_states.get(state["release"])
+
+
+def pending_operation(service: "DeploymentService", state: Any = None) -> JSON | None:
+    """The newest operation that still waits for an outcome (#1228), or None.
+
+    In flight (``queued``, ``running``), ``interrupted``, or ``failed`` while ``recover`` would
+    still accept it over the active state given. An operation without a plan (a cluster restart)
+    is never recoverable.
+    """
+    for operation in service.store.operations(limit=50):
+        if operation["state"] in ("queued", "running", "interrupted"):
+            return operation
+        if operation["state"] != "failed" or state is None:
+            continue
+        try:
+            record = service.store.get("plans", operation["binding"]["plan_id"])
+            if recoverable(operation, record, state):
+                return operation
+        except (AgentError, KeyError, TypeError):
+            continue
+    return None
+
+
+CONFLICT_STAGE = "active_state_conflict"
+
+
+def repoint_allowed(service: "DeploymentService") -> Any:
+    """The active state when the marker is the one of an active state conflict and nothing waits (#1231).
+
+    ``reconcile_interrupted`` writes that marker at the agent's start when the active pointer or the
+    files of the active release differ from the journal. It is the only marker this module removes
+    without an operation, and only when no operation is pending: a failed operation is recovered
+    first, which puts pointer, release and marker back by itself.
+    """
+    marker = Path(service.config["maintenance_marker"])
+    try:
+        value = load_json(marker) if marker.exists() else None
+    except AgentError:
+        value = None
+    if not isinstance(value, dict) or value.get("stage") != CONFLICT_STAGE:
+        raise AgentError("no_active_state_conflict", 409)
+    state = service.state()
+    if pending_operation(service, state) is not None:
+        raise AgentError("recovery_or_operation_pending", 409)
+    return state
+
+
+def recheck_active(service: "DeploymentService") -> JSON:
+    """Check the active state again and, when pointer and files agree, end the maintenance (#1231).
+
+    Raises ``active_pointer_conflict`` or ``local_file_drift`` when they still differ: the marker stays.
+    """
+    with deployment_lock(service.store.root):
+        state = repoint_allowed(service)
+        if str(service.backend.active()) != state["release"]:
+            raise AgentError("active_pointer_conflict", 409)
+        try:
+            check_drift(state["release"], state["owned_files"])
+        except AgentError:
+            from .releases import file_diff, owned_snapshot
+
+            # Only how many files differ, never which: the console shows the number.
+            count = len(file_diff(state["owned_files"], owned_snapshot(state["release"])))
+            raise AgentError("local_file_drift", 409, {"count": count}) from None
+        Path(service.config["maintenance_marker"]).unlink(missing_ok=True)
+        service.wake_drift_check()
+    return {"state": "cleared"}
+
+
+def repoint_active(service: "DeploymentService") -> JSON:
+    """Point the services back at the release the journal records as active (#1231).
+
+    The recorded release must be intact (``local_file_drift`` otherwise: nothing is switched). The
+    pointer goes back, the services restart on it and the health is checked before the marker is
+    removed; a failed health leaves the maintenance on.
+    """
+    with deployment_lock(service.store.root):
+        state = repoint_allowed(service)
+        release = Path(state["release"])
+        check_drift(release, state["owned_files"])
+        run = str(uuid4())  # Names the command logs and the services' requests of this repair.
+        with service.backend.logging_to(run):
+            service.backend.cutover(release)
+            service.backend.start(release, run)
+            service.health(state["inventory"])
+        Path(service.config["maintenance_marker"]).unlink(missing_ok=True)
+        service.wake_drift_check()
+    return {"state": "repointed"}
 
 
 def prune(

@@ -1,5 +1,5 @@
-{% load static i18n %}<!doctype html>
-{% comment %}Standalone (#446): the deployment gate, rendered before sessions and the database, without a request or context processors.{% endcomment %}
+{% load static i18n skeleton_format %}<!doctype html>
+{% comment %}Standalone (#446): the deployment gate, rendered before sessions and the database, without a request or context processors. It also frames the notices of the rescue console's relay (#1229).{% endcomment %}
 <html lang="{{ language }}">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
@@ -11,6 +11,8 @@
 <p class="page-eyebrow">{% translate "Manutenção" %}</p>
 <h1>{% translate "Sistema em manutenção" %}</h1>
 <p role="status" class="mt-4 whitespace-pre-line text-body">{{ detail }}</p>
+{% if rescue_path %}<p class="mt-8"><a class="btn btn-secondary" href="{{ rescue_path }}" rel="nofollow">{% include "skeleton/web/components/icon.html" with name="security"|concept_icon %}{% translate "Sou administrador" %}</a></p>{% endif %}
+{% if rescue_retry %}<p class="mt-8"><a class="btn btn-secondary" href="{{ rescue_retry }}" rel="nofollow">{% include "skeleton/web/components/icon.html" with name="refresh" %}{% translate "Tentar de novo" %}</a></p>{% endif %}
 </main>
 </body>
 </html>

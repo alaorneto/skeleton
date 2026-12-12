@@ -46,7 +46,7 @@ Os nós de aplicação são descartáveis: todo o estado persistente fica no ser
 | Banco da instância | PostgreSQL do projeto da instância no servidor de dados (`deploy/data-server/compose.yaml`) | **Sim**: backup contínuo (PITR) e dump lógico diário |
 | Anexos | Bucket S3 (`SKELETON_FILES_BACKEND=s3`) ou volume compartilhado (`SKELETON_FILES_SHARED=true`) | **Sim**: versionamento do bucket e replicação para outro bucket ou região, ou snapshot do volume |
 | Configuração da instância | Arquivo apontado por `SKELETON_INSTANCE_ENV_FILE` (gerado por `instance export-env`), igual em todos os nós | **Sim**, no cofre, a cada alteração |
-| Estado do agente | `storage_root`, diretório de `SKELETON_AGENT_STATE_SOURCE` compartilhado entre os candidatos | **Sim**, diário e ao final de cada operação |
+| Estado do agente | `storage_root`, diretório de `SKELETON_AGENT_STATE_SOURCE` compartilhado entre os candidatos. Inclui o que o [console de resgate](updates.md#console-de-resgate) guarda: o hash dos códigos (`rescue-codes.json`), a chave que assina as sessões (`rescue-signing.key`), a época de revogação (`rescue-epoch`) e o histórico (`rescue-events/`) | **Sim**, diário e ao final de cada operação. Depois de restaurar uma cópia, encerre as sessões e revogue os códigos na aba "Resgate": os da cópia voltam a valer até vencerem |
 | Releases | Volume `releases` de cada nó | **Sim, apenas o do primário**, após cada operação bem-sucedida (para casos de perda total); os demais nós sincronizam a partir dele |
 | `agent_private` de cada nó | Gerado na partida pelas variáveis do nó | Não (regenerável); mantenha as variáveis no cofre |
 | Artefatos do cluster | CA privada, certificados dos nós, segredo do canal e certificados TLS do servidor de dados | **Sim**, no cofre |

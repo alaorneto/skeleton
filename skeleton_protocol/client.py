@@ -388,6 +388,36 @@ class AgentClient:
     def agent_rollback(self):
         return self._request("POST", "/agent/rollback", {}, timeout=WEB_TIMEOUT)
 
+    def agent_restart(self):
+        """Restart this node's agent (#1231); the new start reconciles and rolls back again."""
+        return self._request("POST", "/agent/restart", {}, timeout=STATUS_TIMEOUT)
+
+    def rescue_exchange(self, *, method, path, form=None, cookie="", secure=False):
+        """One browser request of the rescue console (#1228): ``{status, headers, html}``, never interpreted."""
+        body = {"method": method, "path": path, "form": form or {}, "cookie": cookie or "", "secure": bool(secure)}
+        return self._request("POST", "/rescue/exchange", body, timeout=WEB_TIMEOUT)
+
+    def rescue_ticket(self, operation_id, *, actor_id):
+        """The console's cookie of who approved ``operation_id``: ``{name, value, path, max_age}``."""
+        body = {"operation_id": str(UUID(str(operation_id))), "actor_id": str(actor_id)}
+        return self._request("POST", "/rescue/ticket", body, timeout=STATUS_TIMEOUT)
+
+    def rescue_codes(self):
+        """The rescue codes still valid, without their values, and the console's last events."""
+        return self._request("GET", "/rescue/codes", timeout=STATUS_TIMEOUT)
+
+    def add_rescue_code(self, *, actor_id):
+        """A new rescue code, in the answer this once: ``{id, code, created_at, expires_at}``."""
+        return self._request("POST", "/rescue/codes/add", {"actor_id": str(actor_id)}, timeout=STATUS_TIMEOUT)
+
+    def revoke_rescue_code(self, code_id, *, actor_id):
+        body = {"id": str(code_id), "actor_id": str(actor_id)}
+        return self._request("POST", "/rescue/codes/revoke", body, timeout=STATUS_TIMEOUT)
+
+    def revoke_rescue_sessions(self, *, actor_id):
+        """End every session of the rescue console at once; the codes still unused keep working."""
+        return self._request("POST", "/rescue/sessions/revoke", {"actor_id": str(actor_id)}, timeout=STATUS_TIMEOUT)
+
     def cluster_restart(self):
         """Restart every node with the same release, one at a time (#682)."""
         return self._request("POST", "/cluster/restart", {}, timeout=WEB_TIMEOUT)
