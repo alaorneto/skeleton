@@ -331,18 +331,18 @@ def manual_update(agent, digest=None):
 def _agent_offer(artifact):
     """How the agent of a release package that offers a newer one gets installed here, or ``None``.
 
-    ``{"self_update": bool, "manual": manual_update(...), "transition": bool}``; the inventory is asked only then.
+    ``{"self_update": bool, "manual": manual_update(...), "before_core": bool}``; the inventory is asked only then.
     """
     if not (artifact.get("agent") or {}).get("update_required"):
         return None
     try:
         agent = agent_client().inventory().get("agent") or {}
     except (ValueError, RuntimeError, OSError):
-        return {"self_update": False, "manual": None, "transition": brings_transition_agent(artifact)}
+        return {"self_update": False, "manual": None, "before_core": brings_transition_agent(artifact)}
     return {
         "self_update": bool(agent.get("self_update")),
         "manual": manual_update(agent, artifact.get("digest")),
-        "transition": brings_transition_agent(artifact),  # Never optional (#1209).
+        "before_core": brings_transition_agent(artifact),  # Never optional (#1209).
     }
 
 
