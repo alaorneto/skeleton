@@ -322,6 +322,9 @@ def test_slug_check_is_rate_limited(change_scenario, monkeypatch):
 
     _platform, _a, admin_b, b, _member = change_scenario
     monkeypatch.setattr(slug_check, "RATE_LIMIT", 2)
+    # A fixed window that never turns during the test: three requests across a minute's edge
+    # would land in two windows and the third one would pass.
+    monkeypatch.setattr(slug_check, "RATE_WINDOW_S", 10**9)
     client = Client()
     client.force_login(admin_b)
     url = reverse("web:organization-slug-check", kwargs={"organization_id": b.pk})

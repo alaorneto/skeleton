@@ -18,6 +18,52 @@ KEY = "example_notes.ticket"
 AT = datetime(2026, 5, 1, tzinfo=UTC)
 
 
+def test_a_counter_committed_between_the_read_and_the_save_is_used(skeleton_db, monkeypatch):
+    """#1263: the other transaction committed first, so the save's validation sees its counter."""
+    from django.db.models import QuerySet
+
+    from skeleton.sequences.models import SequenceCounter
+    from skeleton.sequences.services import next_number
+
+    monkeypatch.setattr(registry, "_sequences", dict(registry._sequences))
+    register_sequence(SequenceSpec("example_notes.late", template="L-{number:04d}"))
+    fixture = build_security_fixture()
+    with actor_tenant(fixture.admin, fixture.a):
+        assert next_number("example_notes.late", at=AT).number == 1
+    original = QuerySet.first
+    missed = []
+
+    def first(queryset):
+        # The first read of the counter runs "before the other commit": it sees nothing.
+        if queryset.model is SequenceCounter and not missed:
+            missed.append(True)
+            return None
+        return original(queryset)
+
+    monkeypatch.setattr(QuerySet, "first", first)
+    with actor_tenant(fixture.alice, fixture.a):
+        assert next_number("example_notes.late", at=AT).number == 2
+    assert missed == [True]
+
+
+def test_only_the_counters_uniqueness_is_taken_as_a_late_counter():
+    from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
+
+    from skeleton.sequences.services import _is_counter_unique_violation
+
+    def unique(fields, code="unique_together"):
+        return ValidationError(
+            {NON_FIELD_ERRORS: [ValidationError("taken", code=code, params={"unique_check": fields})]}
+        )
+
+    assert _is_counter_unique_violation(unique(("organization", "key", "period")))
+    assert _is_counter_unique_violation(unique((), code="unique"))
+    assert not _is_counter_unique_violation(unique(("organization", "key")))
+    assert not _is_counter_unique_violation(ValidationError({"key": ["invalid"]}))
+    assert not _is_counter_unique_violation(ValidationError("plain"))
+    assert not _is_counter_unique_violation(unique(("organization", "key", "period"), code="invalid"))
+
+
 @pytest.mark.parametrize("existing", [False, True], ids=["first-creation", "existing-counter"])
 def test_concurrent_allocations_are_consecutive(skeleton_db, monkeypatch, existing):
     from skeleton.sequences.models import SequenceCounter

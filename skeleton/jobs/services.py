@@ -16,6 +16,7 @@ from django.utils.translation import gettext
 from skeleton.tenancy.context import current_context
 
 from .registry import JobType, get_job_type
+from .wakeup import notify
 
 MAX_PAYLOAD_BYTES = 4096
 MAX_TEXT = 200
@@ -158,4 +159,8 @@ def enqueue(
             job_type=job_type.code, job_organization_id=organization, idempotency_key=idempotency_key
         )
         created = False
+    if created and job.run_after <= timezone.now():
+        # An idle worker looks at the queue when this transaction commits (#1223); a job due
+        # later is found by the worker's periodic look.
+        notify(using)
     return JobReceipt(job.pk, job.job_type, job.state, job.run_after, created)

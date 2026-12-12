@@ -33,10 +33,13 @@ from skeleton.observability.tracing import job_span, record_job_outcome
 
 from .models import Job
 from .registry import get_job_type
+from .wakeup import Listener
 
 LEASE_MARGIN_S = 30
 # A busy or idle worker writes its heartbeat at most this often; a state change writes at once (#243).
 HEARTBEAT_EVERY_S = 15.0
+# A worker looks for expired leases when it starts and then at most this often (#1223).
+REAP_EVERY_S = 15.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -362,6 +365,8 @@ class Worker:
         self.using = using
         self.stopping = False
         self._last_beat: float | None = None
+        self._last_reap: float | None = None
+        self._listener: Listener | None = None
 
     def stop(self, *args: Any) -> None:
         self.stopping = True
@@ -369,11 +374,30 @@ class Worker:
     def run_once(self) -> Outcome | None:
         if self.stopping or maintenance_paused():
             return None
-        reap_expired_leases(using=self.using)
+        self._reap()
         job = claim(self.worker_id, queues=self.queues, using=self.using)
         if job is None:
             return None
         return execute(job, self.worker_id, using=self.using)
+
+    def _reap(self) -> None:
+        """Requeue expired leases at the first turn and then at most every ``REAP_EVERY_S``.
+
+        A lease lasts the job's time limit plus a margin, so looking for expired ones before
+        every job only cost a transaction per job; the interval delays a retake by seconds.
+        """
+        now = time.monotonic()
+        if self._last_reap is not None and now - self._last_reap < REAP_EVERY_S:
+            return
+        reap_expired_leases(using=self.using)
+        self._last_reap = now
+
+    def _idle(self, seconds: float) -> None:
+        """Wait for a job to be enqueued, at most ``seconds`` (#1223)."""
+        if self._listener is None:
+            time.sleep(seconds)
+        else:
+            self._listener.wait(seconds)
 
     def _beat(self, state: str = "running", *, force: bool = False) -> None:
         """Write the heartbeat at most every ``HEARTBEAT_EVERY_S``, or at once when forced."""
@@ -388,6 +412,11 @@ class Worker:
         # used to write its heartbeat only when the queue emptied (#243).
         outcomes: list[Outcome] = []
         self._beat(force=True)
+        if not once and idle_sleep > 0:
+            # Listening starts before the first look at the queue: a job enqueued after that
+            # look is already a notice waiting.
+            self._listener = Listener(self.using)
+            self._listener.open()
         try:
             while not self.stopping and (max_jobs is None or len(outcomes) < max_jobs):
                 if maintenance_paused():
@@ -401,9 +430,12 @@ class Worker:
                 if outcome is None:
                     if once:
                         break
-                    time.sleep(idle_sleep)
+                    self._idle(idle_sleep)
                     continue
                 outcomes.append(outcome)
         finally:
+            if self._listener is not None:
+                self._listener.close()
+                self._listener = None
             self._beat("stopped", force=True)
         return outcomes

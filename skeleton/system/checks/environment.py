@@ -162,9 +162,10 @@ def cluster_isolation_checks(app_configs=None, databases=None, **kwargs):
     return problems
 
 
-# Besides the web threads, each node runs the job worker and the scheduler (one connection each), and
-# the deployment agent holds one more for its lock (#1169).
-OTHER_CONNECTIONS_PER_NODE = 2
+# Besides the web threads, each node runs the job worker (one connection for the jobs and one that
+# listens for enqueued jobs, #1223) and the scheduler (one), and the deployment agent holds one more
+# for its lock (#1169).
+OTHER_CONNECTIONS_PER_NODE = 3
 AGENT_CONNECTIONS = 1
 
 
@@ -189,7 +190,7 @@ def connection_budget_problems(alias, cursor, environ=None) -> list:
             f"DATABASES[{alias!r}]: {workers} web workers x {threads} threads need {needed} connections on this "
             f"node, more than the {available} PostgreSQL accepts.",
             hint="Lower SKELETON_WEB_WORKERS or SKELETON_WEB_THREADS, or raise max_connections to at least "
-            "nodes x (workers x threads + 2) + 1 (docs/deployment.md).",
+            "nodes x (workers x threads + 3) + 1 (docs/deployment.md).",
             id="skeleton.W061",
         )
     ]

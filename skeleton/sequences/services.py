@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from django.core.exceptions import ValidationError
+from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.utils.translation import gettext
@@ -48,6 +48,29 @@ def _is_counter_unique_conflict(exc: IntegrityError) -> bool:
     return constraint == "sk_sequences_counter_period" or "sk_sequences_counter_period" in str(exc)
 
 
+COUNTER_FIELDS = frozenset({"organization", "key", "period"})
+
+
+def _is_counter_unique_violation(exc: ValidationError) -> bool:
+    """The validation of the save saw the counter that another transaction committed meanwhile (#1263).
+
+    Before that commit the ``INSERT`` meets the constraint (``IntegrityError``); after it, the
+    uniqueness check of ``full_clean()`` finds the row first. Only the counter's own uniqueness
+    counts: any other validation error is a real one.
+    """
+    errors = getattr(exc, "error_dict", None)
+    if not errors or set(errors) != {NON_FIELD_ERRORS}:
+        return False
+    for error in errors[NON_FIELD_ERRORS]:
+        check = (error.params or {}).get("unique_check")
+        if error.code == "unique_together" and frozenset(check or ()) == COUNTER_FIELDS:
+            continue
+        if error.code == "unique":  # violation_error_code of sk_sequences_counter_period
+            continue
+        return False
+    return True
+
+
 def next_number(key: str, *, at: datetime | None = None) -> SequenceNumber:
     """The next number of ``key`` for the current organization; tenant context required."""
     from .models import SequenceCounter
@@ -73,6 +96,9 @@ def next_number(key: str, *, at: datetime | None = None) -> SequenceNumber:
                     counter.save(using=alias)
             except IntegrityError as exc:
                 if not _is_counter_unique_conflict(exc):
+                    raise
+            except ValidationError as exc:
+                if not _is_counter_unique_violation(exc):
                     raise
             counter = SequenceCounter.objects.using(alias).select_for_update().get(key=key, period=period)
         counter.last_value += 1
