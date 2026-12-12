@@ -2,6 +2,13 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.22.1](https://github.com/alaorneto/skeleton/compare/v0.22.0...v0.22.1) — 2026-12-12
+
+### Correções
+
+- Atualizar o agente de transição antes do núcleo quando o pacote de release traz um mais novo ([#1209](https://github.com/alaorneto/skeleton/issues/1209)) — PR [#1213](https://github.com/alaorneto/skeleton/pull/1213)
+- Mover a suíte assinada quando o passo do núcleo escolhe versões membros de apps avulsas ([#1210](https://github.com/alaorneto/skeleton/issues/1210)) — PR [#1213](https://github.com/alaorneto/skeleton/pull/1213)
+
 ## [0.22.0](https://github.com/alaorneto/skeleton/compare/v0.21.0...v0.22.0) — 2026-12-09
 
 ### ⚠ Mudanças incompatíveis
