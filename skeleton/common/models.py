@@ -1,4 +1,5 @@
 import uuid
+import weakref
 from collections.abc import Collection, Iterable
 from typing import TYPE_CHECKING, Any, ClassVar, Self
 
@@ -9,6 +10,7 @@ from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext, gettext_lazy
 
+from . import validation
 from .context import access_changed, is_app_global_table, is_tenant_model, record_written
 from .exceptions import (
     ConcurrentUpdate,
@@ -33,6 +35,9 @@ from .querysets import (
 if TYPE_CHECKING:
     from django.db.models.fetch_modes import FetchMode
 
+# Per model: its foreign keys to other records, as (field, target, existence answered by the parent read).
+_REFERENCE_FIELDS: weakref.WeakKeyDictionary[type, tuple[tuple[Any, type, bool], ...]] = weakref.WeakKeyDictionary()
+
 
 class SystemRecord(models.Model):
     sysid = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -55,6 +60,8 @@ class SystemRecord(models.Model):
     # the reuse of access decisions for the rest of the request (``skeleton.common.context``).
     invalidates_access_memo: ClassVar[bool] = False
     _loaded_values: dict[str, Any]
+    # Only during full_clean(): the parents clean_fields() read, by field name, as (key, row or None).
+    _reference_rows: dict[str, tuple[Any, dict[str, Any] | None]]
 
     class Meta:
         abstract = True
@@ -237,6 +244,128 @@ class SystemRecord(models.Model):
             .first()
         )
 
+    @classmethod
+    def _reference_fields(cls) -> tuple[tuple[Any, type["SystemRecord"], bool], ...]:
+        found = _REFERENCE_FIELDS.get(cls)
+        if found is None:
+            found = tuple(
+                (field, field.remote_field.model, validation.plain_reference(field))
+                for field in cls._meta.concrete_fields
+                if field.is_relation
+                and field.remote_field is not None
+                and isinstance(field.remote_field.model, type)
+                and issubclass(field.remote_field.model, SystemRecord)
+            )
+            _REFERENCE_FIELDS[cls] = found
+        return found
+
+    def _live_snapshot(self) -> dict[str, Any] | None:
+        """The loaded values of a live row that stays live; ``None`` for a new, deleted or restored one.
+
+        Only such a write validates just what it changes (#1220): the stored row already satisfies
+        every constraint and holds live parents, and the revision refuses the write if another
+        writer changed the row since it was loaded.
+        """
+        if self._state.adding or self.deleted_at is not None:
+            return None
+        loaded = getattr(self, "_loaded_values", None)
+        if not loaded or loaded.get("deleted_at", True) is not None:
+            return None
+        return loaded
+
+    def _kept(self, snapshot: dict[str, Any], attname: str) -> bool:
+        """Whether a column still holds the value it was loaded with."""
+        return (
+            attname in snapshot
+            and attname in self.__dict__
+            and validation.unchanged(snapshot[attname], self.__dict__[attname])
+        )
+
+    def _references(self) -> list[tuple[Any, type["SystemRecord"], Any]]:
+        """The parents a validation reads, as (field, target, key) in the order they are locked.
+
+        None for a deleted record, as before. A live row that stays live does not read again a
+        parent it already references (#1220): the foreign key holds its existence, the parent's
+        deletion is refused while a live row references it and neither side changes organization.
+        A new or restored row, and any reference that changed, reads the parent.
+        """
+        if self.deleted_at is not None:
+            return []
+        snapshot = self._live_snapshot()
+        found: list[tuple[str, str, Any, type[SystemRecord], Any]] = []
+        for field, target, _ in self._reference_fields():
+            pk = getattr(self, field.attname, None)
+            if not pk:
+                continue
+            if snapshot is not None and self._kept(snapshot, field.attname):
+                continue
+            found.append((target._meta.db_table, str(pk), field, target, pk))
+        # Lock parents in deterministic (table, pk) order so multi-parent saves never deadlock.
+        found.sort(key=lambda item: (item[0], item[1]))
+        return [(field, target, pk) for _, _, field, target, pk in found]
+
+    def full_clean(
+        self,
+        exclude: Iterable[str] | None = None,
+        validate_unique: bool = True,
+        validate_constraints: bool = True,
+    ) -> None:
+        # Within one validation, clean_fields() reads each parent once and clean() reuses the row (#1220).
+        self._reference_rows = {}
+        try:
+            super().full_clean(
+                exclude=exclude, validate_unique=validate_unique, validate_constraints=validate_constraints
+            )
+        finally:
+            self.__dict__.pop("_reference_rows", None)
+
+    def clean_fields(self, exclude: Collection[str] | None = None) -> None:
+        """Field validation with the existence of each parent answered by the read ``clean()`` needs (#1220).
+
+        Django asks ``EXISTS`` for every foreign key and ``clean()`` then reads the same row again
+        for its deletion and organization. Inside ``full_clean()`` the parents are read here, once
+        and in lock order, and a missing one gets the error of the field validator on the same
+        field. A reference that did not change since the row was loaded asks nothing: the foreign
+        key of the stored row holds it. Foreign keys with ``limit_choices_to`` or a validation of
+        their own, and a call outside ``full_clean()``, keep Django's validator.
+        """
+        rows = self.__dict__.get("_reference_rows")
+        if rows is None:
+            super().clean_fields(exclude=exclude)
+            return
+        excluded = set(exclude) if exclude else set()
+        stored = None if self._state.adding else getattr(self, "_loaded_values", None)
+        answered: set[str] = set()
+        errors: dict[str, list[ValidationError]] = {}
+        for field, _, plain in self._reference_fields():
+            if not plain or field.name in excluded or not getattr(self, field.attname, None):
+                continue
+            if self.deleted_at is not None and not (stored is not None and self._kept(stored, field.attname)):
+                continue  # A deleted record reads no parent: Django's validator answers for a new reference.
+            answered.add(field.name)
+            try:
+                validation.clean_reference(field, self)
+            except ValidationError as error:
+                errors[field.name] = error.error_list
+        using = self._state.db or "default"
+        for field, target, pk in self._references():
+            if field.name in errors:
+                continue
+            # Only the two columns the checks read, never the whole target row (#341).
+            row = self._read_parent_reference(
+                target, pk, using=using, has_organization=hasattr(target, "organization_id")
+            )
+            rows[field.name] = (pk, row)
+            if row is None and field.name in answered:
+                errors[field.name] = validation.missing_reference(field, pk).error_list
+        try:
+            super().clean_fields(exclude=excluded | answered)
+        except ValidationError as error:
+            errors = error.update_error_dict(errors)
+        if errors:
+            order = {field.name: position for position, field in enumerate(self._meta.fields)}
+            raise ValidationError(dict(sorted(errors.items(), key=lambda item: order.get(item[0], len(order)))))
+
     def clean(self) -> None:
         super().clean()
         self._validate_context()
@@ -251,36 +380,131 @@ class SystemRecord(models.Model):
                 qs = qs.select_for_update(no_key=True)
             if qs.exists():
                 self._check_live_references(using)
-        if self.deleted_at is None:
-            references: list[tuple[str, str, models.Field[Any, Any], type[SystemRecord], Any]] = []
-            for field in self._meta.concrete_fields:
-                if not field.is_relation:
-                    continue
-                pk = getattr(self, field.attname, None)
-                if not pk:
-                    continue
-                target = field.remote_field.model if field.remote_field is not None else None
-                if not isinstance(target, type) or not issubclass(target, SystemRecord):
-                    continue
-                references.append((target._meta.db_table, str(pk), field, target, pk))
-            # Lock parents in deterministic (table, pk) order so multi-parent saves never deadlock.
-            references.sort(key=lambda item: (item[0], item[1]))
-            for _, _, field, target, pk in references:
+        rows = self.__dict__.get("_reference_rows") or {}
+        for field, target, pk in self._references():
+            has_organization = hasattr(target, "organization_id")
+            read = rows.get(field.name)
+            if read is not None and read[0] == pk:
+                related = read[1]  # clean_fields() read it in this same validation.
+            else:
                 # Only the two columns the checks read, never the whole target row (#341).
-                has_organization = hasattr(target, "organization_id")
                 related = self._read_parent_reference(target, pk, using=using, has_organization=has_organization)
-                if related is None:
-                    continue  # The FK field validator supplies the missing-target error.
-                if related["deleted_at"] is not None and target.soft_delete_reference_policy != "retain":
-                    raise ValidationError({field.name: gettext("O registro referenciado foi excluído.")})
+            if related is None:
+                continue  # The field validation supplies the missing-target error.
+            if related["deleted_at"] is not None and target.soft_delete_reference_policy != "retain":
+                raise ValidationError({field.name: gettext("O registro referenciado foi excluído.")})
+            if (
+                hasattr(self, "organization_id")
+                and has_organization
+                and self.organization_id != related["organization_id"]
+            ):
+                raise ValidationError({field.name: gettext("O registro referenciado pertence a outra organização.")})
+
+    def validate_unique(self, exclude: Collection[str] | None = None) -> None:
+        """Django's uniqueness validation without the statements whose answer is known (#1220).
+
+        The primary key is a new UUID or the row's own, and the table's key holds it. A live row
+        that stays live asks only for the uniqueness of what it changed; a new, deleted or
+        restored row asks for all of them.
+        """
+        django: Any = self  # Django's own helpers of validate_unique(), which its type stubs do not declare.
+        unique_checks, date_checks = django._get_unique_checks(exclude=exclude)
+        snapshot = self._live_snapshot()
+        key = (self._meta.pk.name,)
+        asked = []
+        for model_class, names in unique_checks:
+            if tuple(names) == key:
+                continue
+            if snapshot is not None and all(
+                self._kept(snapshot, django._meta.get_field(name).attname) for name in names
+            ):
+                continue
+            asked.append((model_class, names))
+        errors = django._perform_unique_checks(asked)
+        for name, messages in django._perform_date_checks(date_checks).items():
+            errors.setdefault(name, []).extend(messages)
+        if errors:
+            raise ValidationError(errors)
+
+    def validate_constraints(self, exclude: Collection[str] | None = None) -> None:
+        """Django's constraint validation with fewer statements and the same answers (#1220).
+
+        Django spends one statement on every uniqueness and three on every condition, changed or
+        not. Here a condition of simple comparisons is computed on the values in memory
+        (``skeleton.common.validation``), a uniqueness that contains the primary key is skipped,
+        a live row that stays live validates only the constraints over a column it changed, and
+        the conditions left for the database go in one statement. Errors keep Django's messages,
+        codes, fields and order; every constraint stays in the database.
+        """
+        using = router.db_for_write(type(self), instance=self)
+        if not validation.answers_in_memory(using):
+            super().validate_constraints(exclude=exclude)
+            return
+        snapshot = self._live_snapshot()
+        excluded = None if exclude is None else set(exclude)
+        outcomes: list[list[Any]] = []  # [constraint, its error or None], in the order Django validates
+        asked: dict[type, list[int]] = {}  # per model, the conditions the database must compute
+        for model_class, model_constraints in self.get_constraints():
+            for constraint in model_constraints:
+                plan = validation.constraint_plan(model_class, constraint)
+                if plan.identity:
+                    continue
                 if (
-                    hasattr(self, "organization_id")
-                    and has_organization
-                    and self.organization_id != related["organization_id"]
+                    snapshot is not None
+                    and plan.columns is not None
+                    and all(self._kept(snapshot, name) for name in plan.columns)
                 ):
-                    raise ValidationError(
-                        {field.name: gettext("O registro referenciado pertence a outra organização.")}
+                    continue
+                error = None
+                try:
+                    if plan.kind == "check":
+                        violated = validation.check_violated(constraint, model_class, self, excluded)
+                        if violated is validation.UNSUPPORTED:
+                            asked.setdefault(model_class, []).append(len(outcomes))
+                            violated = False
+                    elif plan.kind == "unique":
+                        violated = validation.unique_among_violated(constraint, model_class, self, excluded, using)
+                        if violated is validation.UNSUPPORTED:
+                            constraint.validate(model_class, self, exclude=excluded, using=using)
+                            violated = False
+                    else:
+                        constraint.validate(model_class, self, exclude=excluded, using=using)
+                        violated = False
+                    if violated:
+                        error = ValidationError(
+                            constraint.get_violation_error_message(), code=constraint.violation_error_code
+                        )
+                except ValidationError as raised:
+                    error = raised
+                outcomes.append([constraint, error])
+        for model_class, positions in asked.items():
+            constraints = [outcomes[position][0] for position in positions]
+            verdicts = (
+                validation.check_violations(constraints, model_class, self, excluded, using)
+                if len(constraints) > 1
+                else None
+            )
+            for index, position in enumerate(positions):
+                constraint = outcomes[position][0]
+                if verdicts is None:  # A single condition, or the database refused them together: Django's way.
+                    try:
+                        constraint.validate(model_class, self, exclude=excluded, using=using)
+                    except ValidationError as raised:
+                        outcomes[position][1] = raised
+                elif verdicts[index]:
+                    outcomes[position][1] = ValidationError(
+                        constraint.get_violation_error_message(), code=constraint.violation_error_code
                     )
+        errors: dict[str, Any] = {}
+        for constraint, error in outcomes:
+            if error is None:
+                continue
+            if getattr(error, "code", None) == "unique" and len(getattr(constraint, "fields", ())) == 1:
+                errors.setdefault(constraint.fields[0], []).append(error)
+            else:
+                errors = error.update_error_dict(errors)
+        if errors:
+            raise ValidationError(errors)
 
     def save(  # type: ignore[override]
         self,

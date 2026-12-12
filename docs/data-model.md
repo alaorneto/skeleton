@@ -50,6 +50,40 @@ Cada entidade própria concreta tem sua tabela e herda os seguintes campos de `S
 
 As restrições herdadas recebem nomes qualificados com app e modelo para evitar colisões entre tabelas. Nas relações próprias, o `related_name` previne colisões nos acessos reversos; os UUIDs de autores históricos não criam relações reversas nem dificultam a preservação do histórico.
 
+## Validação na gravação
+
+Todo `save()`, `QuerySet.update`, exclusão e restauração de um registro valida o registro inteiro antes de escrever (`full_clean`). O banco continua sendo a barreira: toda restrição, chave estrangeira, guard e trigger está na tabela e recusa sozinha um valor inválido, venha de onde vier. A validação existe para devolver um erro legível no campo certo, e por isso só pergunta ao banco o que ainda não sabe ([#1220](https://github.com/alaorneto/skeleton/issues/1220)).
+
+| O que é validado | O que vai ao banco |
+|---|---|
+| Registro pai (chave estrangeira para outro registro) | Uma leitura por pai novo ou alterado: ela diz se o pai existe, se foi excluído e de qual organização é. Um registro vivo que continua vivo não lê de novo o pai que não mudou. |
+| Condição (`CheckConstraint`) de comparações simples | Nada: é calculada sobre os valores em memória. Vale para `isnull`, igualdade, `in` e ordem de números em campos do Django, combinados com E, OU e NÃO, o que inclui as três condições herdadas (revisão, autor da exclusão e grupo da visibilidade). |
+| Condição com expressão regular, `F()`, datas ou outro operador | Uma consulta para todas elas juntas, dentro de um savepoint: três instruções no total, em vez de três por condição. |
+| Unicidade entre registros vivos (`UniqueConstraint` com `condition`) | Um `EXISTS`, e só quando o registro está dentro da condição. |
+| Chave primária e `(organization, sysid)` | Nada: a chave é um UUID novo ou a da própria linha. Um `sysid` informado que já existe é recusado pela tabela (`IntegrityError`), não por `ValidationError`. |
+| Unicidade ou condição sobre colunas que não mudaram | Nada, numa edição de registro vivo. Uma criação e uma restauração validam tudo. |
+
+O responsável de um `SecuredRecord` é conferido em toda gravação de registro vivo: ele precisa manter vínculo ativo na organização mesmo quando o campo não mudou.
+
+Mensagens, códigos e campos dos erros são os mesmos da validação do Django; `tests/integration/test_record_validation.py` compara os dois em PostgreSQL e prova que a condição calculada em memória tem o valor que o banco calcula. Uma chave estrangeira com `limit_choices_to` ou com validação própria, uma classe de restrição própria da app e um banco que não seja PostgreSQL seguem pelo caminho do Django.
+
+Não validar de novo o que não mudou depende do valor lido quando o registro foi carregado. Se outro escritor mudou a linha nesse intervalo, a revisão recusa a gravação (`ConcurrentUpdate`), como em qualquer edição concorrente. Um valor que pode mudar no próprio objeto, como uma lista ou um JSON, é sempre tratado como alterado.
+
+Custo de gravar o registro mais simples com responsável e uma unicidade entre vivos, em instruções SQL (`tests/integration/test_record_write_cost.py` impede que voltem a subir):
+
+| Gravação | Antes | Agora |
+|---|---|---|
+| Criar | 22 | 7 |
+| Editar um campo de texto | 21 | 4 |
+| Editar o campo da unicidade | 21 | 5 |
+| Excluir | 20 | 6 |
+| Restaurar | 23 | 9 |
+| `QuerySet.update` de três registros | 58 | 7 |
+
+Cada pai a mais custa uma instrução quando é definido ou trocado e nenhuma enquanto não muda. A exclusão pergunta, a cada tabela que referencia o registro, se ainda há uma linha viva.
+
+Ao desenhar uma tabela, prefira condições de comparações simples: elas não custam nada na gravação. Use expressão regular ou comparação entre colunas quando a regra pedir, sabendo que essas vão ao banco a cada gravação que mexe nas colunas delas.
+
 ## Entidades globais
 
 | Modelo / label | Campos próprios e significado | Invariantes |
