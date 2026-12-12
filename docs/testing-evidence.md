@@ -4,6 +4,16 @@ Registro do que rodou em cada rodada, com os comandos da época. As rodadas ante
 
 As rodadas anteriores à primeira release publicada (`v0.1.0`, #569) citam números de versão do desenvolvimento ("core/agente 0.3.0", "0.4.0", "0.5.0"), que nunca foram publicados e não correspondem às releases de mesmo número: são marcos internos daquela época, conservados como foram registrados. As versões publicadas e o que cada uma trouxe estão no [CHANGELOG](../CHANGELOG.md).
 
+## Escolhas de estilo como tokens do tema (#1255)
+
+Rodada de 2026-12-12, Windows, PostgreSQL local de `tools/dev_postgres.py` com a role runtime:
+
+- `npm run build` e `npm run check` em `frontend/`: CSS compilado igual ao gerado.
+- `pytest tests/unit -n 8`: 3044 passaram, 285 ignorados; as 4 falhas de `test_observability_sentry.py` são as mesmas da base neste ambiente (sentry-sdk 2.74 no venv, o lock fixa 3.0.2).
+- `pytest tests/unit/test_appearance_themes.py tests/unit/test_documentation_references.py tests/unit/test_table_markup.py`: 34 passaram, 443 subtestes.
+- `pytest tests/integration/test_app_menu_icons.py tests/integration/test_global_search_web.py tests/integration/test_platform_notifications*.py tests/unit/test_documentation_references.py -n 8`: 19 passaram.
+- Navegador (1280 × 800, claro), início da organização: sem tema, rótulos em caixa-alta e item ativo com fundo suave, como antes; com os tokens trocados no `:root` (`--label-transform: none`, `--nav-active-mark: 3px`, `--nav-active-bg: transparent`, `--icon-stroke: 1.75`), rótulos em caixa de frase, marca reta de 3 px sem fundo e traço de 1,75 px, conferidos pelo estilo computado.
+
 ## Menos idas ao banco na gravação de um registro (#1220)
 
 Rodada de 2026-12-12. Windows 11, PostgreSQL local de `tools/dev_postgres.py` com a role runtime, `SKELETON_ENABLE_EXAMPLE_APP=true`.

@@ -16,6 +16,11 @@
   wysiwyg: false;
 }
 
+/* Ícones do núcleo (components/icon.html sem `stroke`): traço pelo token do tema (#1255). */
+svg[data-icon] {
+  stroke-width: var(--icon-stroke);
+}
+
 /* Fontes de classes: somente templates e JS do próprio projeto. */
 @source "../../skeleton/**/templates/**/*.html";
 @source "../../skeleton/contrib";
@@ -147,6 +152,12 @@
 /* ------------------------------------------------------------------ */
 /* Componentes reutilizados pelos templates do núcleo e das apps.       */
 /* ------------------------------------------------------------------ */
+/* Rótulo curto: caixa e espaçamento vêm dos tokens do tema (#1255). */
+@utility label-case {
+  text-transform: var(--label-transform);
+  letter-spacing: var(--label-tracking);
+}
+
 @utility btn {
   @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-base border px-4 py-2.5 text-center text-sm/5 font-medium whitespace-nowrap no-underline shadow-xs transition-colors select-none disabled:cursor-not-allowed disabled:opacity-55 aria-disabled:pointer-events-none aria-disabled:opacity-55;
   & svg {
@@ -280,7 +291,7 @@
     @apply z-40 max-md:static! max-md:block! max-md:transform-none! md:rounded-card md:border md:border-default md:bg-neutral-primary-soft md:p-1.5 md:shadow-pop;
   }
   .dropdown-heading {
-    @apply px-3 pt-2 pb-1.5 text-xs/5 font-semibold tracking-wide text-body-subtle uppercase;
+    @apply px-3 pt-2 pb-1.5 text-xs/5 font-semibold text-body-subtle label-case;
   }
   .dropdown-list {
     @apply flex flex-col gap-0.5;
@@ -312,7 +323,7 @@
     @apply mb-2 border-b border-default px-3 pt-1 pb-3 max-lg:hidden;
   }
   .sidebar-heading {
-    @apply mt-5 mb-1 px-3 text-xs/5 font-semibold tracking-wide text-body-subtle uppercase;
+    @apply mt-5 mb-1 px-3 text-xs/5 font-semibold text-body-subtle label-case;
   }
   .sidebar-list {
     @apply flex flex-col gap-0.5;
@@ -324,7 +335,15 @@
     }
   }
   .sidebar-link[aria-current] {
-    @apply bg-brand-softer font-semibold text-fg-brand;
+    @apply relative font-semibold text-fg-brand;
+    background-color: var(--nav-active-bg);
+    /* Marca reta na borda inicial; com --nav-active-mark 0 não aparece (#1255). */
+    &::before {
+      content: "";
+      @apply absolute inset-y-1.5 start-0 rounded-full;
+      width: var(--nav-active-mark);
+      background-color: var(--color-brand);
+    }
     & svg {
       @apply text-fg-brand;
     }
@@ -362,7 +381,7 @@
     @apply min-w-0 rounded-card border border-default bg-neutral-primary-soft p-4 shadow-card;
   }
   .stat-label {
-    @apply text-xs/5 font-medium tracking-wide text-body-subtle uppercase;
+    @apply text-xs/5 font-medium text-body-subtle label-case;
   }
   .stat-value {
     @apply mt-1 text-2xl/8 font-semibold text-heading tabular-nums;
@@ -411,7 +430,7 @@
     @apply mb-2;
   }
   .page-eyebrow {
-    @apply mb-1 text-xs/5 font-semibold tracking-wide text-fg-brand uppercase;
+    @apply mb-1 text-xs/5 font-semibold text-fg-brand label-case;
   }
   .page-description {
     @apply mt-1.5 text-sm/6 text-body sm:text-base/7;
@@ -433,7 +452,7 @@
     @apply mt-8 mb-3;
   }
   .section-heading {
-    @apply mb-3 text-sm/6 font-semibold tracking-wide text-body-subtle uppercase;
+    @apply mb-3 text-sm/6 font-semibold text-body-subtle label-case;
   }
 
   /* Cartões */
@@ -724,7 +743,7 @@
     @apply cursor-not-allowed opacity-55;
   }
   .combobox-group {
-    @apply px-3 pt-2 pb-1 text-xs/5 font-semibold tracking-wide text-body-subtle uppercase;
+    @apply px-3 pt-2 pb-1 text-xs/5 font-semibold text-body-subtle label-case;
   }
   .combobox-empty {
     @apply px-3 py-2 text-sm/5 text-body-subtle;
@@ -830,7 +849,7 @@
     @apply btn btn-secondary;
   }
   .divider {
-    @apply my-6 flex items-center gap-3 text-xs font-medium tracking-wide text-body-subtle uppercase before:h-px before:flex-1 before:bg-default after:h-px after:flex-1 after:bg-default;
+    @apply my-6 flex items-center gap-3 text-xs font-medium text-body-subtle label-case before:h-px before:flex-1 before:bg-default after:h-px after:flex-1 after:bg-default;
   }
 
   /* Pack crispy skeleton_crud */
@@ -850,7 +869,7 @@
     @apply mb-1.5 block;
   }
   .field dt {
-    @apply text-xs/5 font-medium tracking-wide text-body-subtle uppercase;
+    @apply text-xs/5 font-medium text-body-subtle label-case;
   }
   .field dd {
     @apply mt-1 text-sm/6 break-words whitespace-pre-wrap text-heading [overflow-wrap:anywhere] sm:text-base/7;
@@ -874,7 +893,7 @@
       @apply text-base/7 font-semibold text-heading;
     }
     & h3 {
-      @apply text-sm/6 font-semibold tracking-wide text-heading uppercase;
+      @apply text-sm/6 font-semibold text-heading label-case;
     }
     & ul {
       @apply list-disc ps-6;
@@ -1088,7 +1107,7 @@
     @apply w-full min-w-[36rem] border-collapse text-left text-sm/5 text-body tabular-nums;
   }
   .table-scroll thead {
-    @apply border-b border-default bg-neutral-secondary-soft text-xs/5 tracking-wide text-body-subtle uppercase;
+    @apply border-b border-default bg-neutral-secondary-soft text-xs/5 text-body-subtle label-case;
   }
   .table-scroll th {
     @apply px-4 py-2.5 font-semibold whitespace-nowrap sm:px-5;
@@ -1097,6 +1116,12 @@
      longa faz a tabela rolar dentro do cartão em vez de quebrar letra a letra (#469). */
   .table-scroll td {
     @apply px-4 py-3 align-middle break-words sm:px-5;
+    height: var(--row-height);
+  }
+  /* Tabela densa: linhas mais baixas para listas longas de consulta (#1255). */
+  .table-dense td {
+    @apply py-2;
+    height: var(--row-height-dense);
   }
   .table-scroll tbody tr {
     @apply border-b border-default-subtle last:border-b-0;
@@ -1150,7 +1175,7 @@
       content: attr(data-label);
       grid-column: 1;
       grid-row: 1 / span 9;
-      @apply text-xs/5 font-medium tracking-wide text-body-subtle uppercase;
+      @apply text-xs/5 font-medium text-body-subtle label-case;
     }
     .table-stack td[data-label=""],
     .table-stack td:not([data-label]) {
@@ -1296,7 +1321,7 @@
 
   /* Distintivos (Flowbite badge) */
   .badge {
-    @apply inline-flex items-center gap-1 rounded-sm border border-default bg-neutral-tertiary px-1.5 py-0.5 text-xs/4 font-medium whitespace-nowrap text-heading;
+    @apply inline-flex items-center gap-1 rounded-marker border border-default bg-neutral-tertiary px-1.5 py-0.5 text-xs/4 font-medium whitespace-nowrap text-heading;
   }
   .badge-brand {
     @apply border-brand-subtle bg-brand-softer text-fg-brand-strong;
@@ -1466,7 +1491,7 @@
   .meta-list {
     @apply grid gap-x-6 gap-y-4 sm:grid-cols-2;
     & dt {
-      @apply text-xs/5 font-medium tracking-wide text-body-subtle uppercase;
+      @apply text-xs/5 font-medium text-body-subtle label-case;
     }
     & dd {
       @apply mt-0.5 text-sm/6 break-words whitespace-pre-wrap text-heading [overflow-wrap:anywhere];

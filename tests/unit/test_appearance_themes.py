@@ -133,3 +133,42 @@ def test_without_fonts_the_css_is_the_same_as_before():
     for values in (*BUILTIN_THEMES.values(), ThemeValues("Mar", "#0f766e", "round", "system", ".a{}")):
         assert "@font-face" not in theme_css(values)
     assert theme_css(ThemeValues("X", font_family="Ninguém")) == ""  # A family without its font is ignored.
+
+
+STYLE_TOKENS = {
+    "--label-transform": "uppercase",
+    "--label-tracking": ".025em",
+    "--nav-active-mark": "0px",
+    "--row-height": "auto",
+    "--row-height-dense": "auto",
+    "--icon-stroke": "1.6",
+    "--radius-marker": ".25rem",
+    "--color-identity": "var(--color-slate-700)",
+    "--color-identity-soft": "var(--color-slate-100)",
+}
+TEMPLATES = Path(__file__).resolve().parents[2] / "skeleton"
+
+
+def test_style_choices_are_tokens_with_the_core_defaults(subtests):
+    """#1255: the theme swaps label case, active mark, marker radius, row height, stroke and identity."""
+    css = SITE_CSS.read_text(encoding="utf-8")
+    for name, default in STYLE_TOKENS.items():
+        with subtests.test(token=name):
+            assert f"{name}:{default}" in css
+    with subtests.test("rules read the tokens"):
+        assert "text-transform:var(--label-transform)" in css
+        assert "letter-spacing:var(--label-tracking)" in css
+        assert "border-radius:var(--radius-marker)" in css
+        assert "svg[data-icon]{stroke-width:var(--icon-stroke)}" in css
+        assert "width:var(--nav-active-mark)" in css
+        assert "height:var(--row-height)" in css
+
+
+def test_no_core_template_or_rule_fixes_uppercase_labels(subtests):
+    """Short labels use label-case, so a theme can turn them into sentence case (#1255)."""
+    source = (TEMPLATES.parent / "frontend" / "src" / "site.css").read_text(encoding="utf-8")
+    with subtests.test("site.css"):
+        assert not re.search(r"\buppercase\b", source)
+    for template in TEMPLATES.rglob("templates/**/*.html"):
+        with subtests.test(template=str(template.relative_to(TEMPLATES))):
+            assert not re.search(r'class="[^"]*\buppercase\b', template.read_text(encoding="utf-8"))

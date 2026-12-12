@@ -3,8 +3,9 @@
   {% include "skeleton/web/components/icon.html" with name="table" class="size-5" %}
 Decorativos por padrão: o texto ao lado ou um aria-label no controle nomeia a ação.
 `app_icon_markup` é o ícone de traço de uma app (#842), já validado e reconstruído por
-skeleton.system.app_icons; com ele, `name` é ignorado.
-{% endcomment %}<svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="{{ stroke|default:'1.6' }}" stroke-linecap="round" stroke-linejoin="round" class="{{ class|default:'size-5' }}">
+skeleton.system.app_icons; com ele, `name` é ignorado. Sem `stroke`, o traço segue o token
+--icon-stroke do tema (#1255); com `stroke`, o valor passado vale sempre.
+{% endcomment %}<svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="{{ stroke|default:'1.6' }}"{% if not stroke %} data-icon{% endif %} stroke-linecap="round" stroke-linejoin="round" class="{{ class|default:'size-5' }}">
 {% if app_icon_markup %}{{ app_icon_markup }}
 {% elif name == "logo" %}<path d="M12 2.75 20.25 7.5v9L12 21.25 3.75 16.5v-9L12 2.75Z"/><path d="M12 12 20.25 7.5M12 12v9.25M12 12 3.75 7.5"/>
 {% elif name == "home" %}<path d="m2.25 12 8.954-8.955c.44-.439 1.152-.439 1.591 0L21.75 12M4.5 9.75v10.125c0 .621.504 1.125 1.125 1.125H9.75v-4.875c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21h4.125c.621 0 1.125-.504 1.125-1.125V9.75M8.25 21h8.25"/>

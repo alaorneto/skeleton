@@ -56,8 +56,9 @@ O processador `organization_shell` expõe `instance_brand` em todo contexto com 
 
 Para criar um tema a partir de um sistema de design, siga [criar e publicar um tema](themes.md). O **contrato estável para CSS personalizado** inclui:
 
-- tokens `--color-*` (escalas `cobalt-*` e `ink-*` e tokens semânticos `brand*`, `fg-*`, `neutral-*`, `default*`, `success*`, `warning*`, `danger*`, `focus`), `--radius-base`, `--radius-card`, `--font-sans` e `--font-body` (pacotes com fontes inserem sua família no início de `--font-sans`);
-- classes de componente documentadas nesta página (`.card`, `.btn`, `.btn-primary`, `.btn-secondary`, `.btn-danger`, `.badge*`, `.counter`, `.attention-dot`, `.activity-pill`, `.spinner`, `.danger-zone*`, `.create-panel`, `.message` + `.info`, `.alert*`, `.page-header`, `.page-eyebrow`, `.page-description`, `.sidebar*`, `.link-tabs`, `.table-scroll`, `.table-stack`, `.form-stack`, `.form-actions`, `.error-summary`, `.app-header`, `.app-footer`).
+- tokens `--color-*` (escalas `cobalt-*` e `ink-*` e tokens semânticos `brand*`, `fg-*`, `neutral-*`, `default*`, `success*`, `warning*`, `danger*`, `focus`), `--color-identity` e `--color-identity-soft`, `--radius-base`, `--radius-card`, `--radius-marker`, `--font-sans` e `--font-body` (pacotes com fontes inserem sua família no início de `--font-sans`);
+- escolhas de estilo ([#1255](https://github.com/alaorneto/skeleton/issues/1255)): `--label-transform` e `--label-tracking` (rótulos curtos, aplicados pela classe `label-case`), `--nav-active-mark` e `--nav-active-bg` (item ativo do menu lateral), `--row-height` e `--row-height-dense` (linhas de tabela; `.table-dense`) e `--icon-stroke` (traço dos ícones de `components/icon.html` sem `stroke`). Os valores padrão mantêm a aparência do núcleo;
+- classes de componente documentadas nesta página (`.card`, `.btn`, `.btn-primary`, `.btn-secondary`, `.btn-danger`, `.badge*`, `.counter`, `.attention-dot`, `.activity-pill`, `.spinner`, `.danger-zone*`, `.create-panel`, `.message` + `.info`, `.alert*`, `.page-header`, `.page-eyebrow`, `.page-description`, `.sidebar*`, `.link-tabs`, `.table-scroll`, `.table-stack`, `.table-dense`, `.form-stack`, `.form-actions`, `.error-summary`, `.app-header`, `.app-footer`).
 
 Classes utilitárias do Tailwind e a estrutura interna dos templates não são contrato estável e podem mudar entre versões.
 
