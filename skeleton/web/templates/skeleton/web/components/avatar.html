@@ -1,0 +1,5 @@
+{% load skeleton_format %}{% spaceless %}{% comment %}
+Avatar de pessoa (#1259): iniciais de `name` sobre a cor de identidade do tema, nunca a de ação.
+Decorativo: o nome aparece ao lado. Sem nome, o ícone de pessoa. `size`: "sm" (24px), padrão
+32px ou "lg" (40px).
+{% endcomment %}<span class="avatar{% if size %} avatar-{{ size }}{% endif %}" aria-hidden="true">{% with letters=name|initials %}{% if letters %}{{ letters }}{% else %}{% include "skeleton/web/components/icon.html" with name="user" class="size-4" %}{% endif %}{% endwith %}</span>{% endspaceless %}

@@ -29,6 +29,8 @@ svg[data-icon] {
 @source "./markdown-editor";
 @source "../../skeleton/system/app_template/*.html-tpl";
 @source "../../examples/notes/templates";
+/* Variantes montadas por nome em components/icon-button.html e usadas por apps (#1259). */
+@source inline("btn-secondary btn-ghost btn-soft btn-danger-outline");
 
 
 /* ------------------------------------------------------------------ */
@@ -183,7 +185,132 @@ svg[data-icon] {
   @apply gap-1.5 px-3 py-1.5 text-xs/5;
 }
 
+/* Ação forte de uma linha de tabela (#1259): fundo suave da cor de ação, sem competir com o primário da tela. */
+@utility btn-soft {
+  @apply border-transparent bg-brand-softer text-fg-brand shadow-none hover:bg-brand-soft;
+}
+/* Botão só de ícone (components/icon-button.html): quadrado, nome no aria-label e na dica. */
+@utility btn-icon {
+  @apply relative size-10 shrink-0 px-0 py-0;
+  &.btn-sm {
+    @apply size-8 px-0 py-0;
+  }
+  & .counter {
+    @apply absolute -end-1.5 -top-1.5 min-w-4 px-1 py-0 text-[0.6875rem]/4 ring-2 ring-neutral-primary-soft;
+  }
+}
+
 @layer components {
+  /* Dica de um controle só de ícone (data-tooltip): aparece no hover e no foco, sem script (#1259). */
+  [data-tooltip]::after {
+    content: attr(data-tooltip);
+    @apply pointer-events-none invisible absolute top-full left-1/2 z-50 mt-1.5 -translate-x-1/2 rounded-sm bg-heading px-2 py-1 text-xs/4 font-medium whitespace-nowrap text-canvas opacity-0 transition-opacity;
+  }
+  [data-tooltip]:hover::after,
+  [data-tooltip]:focus-visible::after {
+    @apply visible opacity-100 delay-300;
+  }
+  @media (hover: none) {
+    [data-tooltip]::after {
+      display: none;
+    }
+  }
+
+  /* Avatar e célula de pessoa (#1259): cor de identidade do tema, nunca a de ação. */
+  .avatar {
+    @apply inline-grid size-8 shrink-0 place-items-center rounded-full bg-identity-soft text-xs/none font-semibold text-identity select-none;
+  }
+  .avatar-sm {
+    @apply size-6 text-[0.625rem];
+  }
+  .avatar-lg {
+    @apply size-10 text-sm/none;
+  }
+  .cell-person {
+    @apply flex min-w-0 items-center gap-3;
+  }
+  .cell-person-name {
+    @apply block truncate text-sm/5 font-medium text-heading;
+  }
+  .cell-person-meta {
+    @apply block truncate text-xs/5 text-body-subtle;
+  }
+
+  /* Grade de horários (#1259): <label class="slot"><input type="radio" class="sr-only">…</label>. */
+  .slot-grid {
+    @apply grid grid-cols-[repeat(auto-fill,minmax(5.5rem,1fr))] gap-2;
+  }
+  .slot {
+    @apply flex min-h-11 cursor-pointer items-center justify-center rounded-base border border-default-medium bg-neutral-primary-soft px-3 py-2 text-sm/5 font-medium text-heading tabular-nums transition-colors hover:border-default-strong has-[:checked]:border-brand has-[:checked]:bg-brand-softer has-[:checked]:font-semibold has-[:checked]:text-fg-brand has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-55 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus;
+  }
+
+  /* Caixa de registro selado (components/seal-box.html, #1259). */
+  .seal-box {
+    @apply flex items-start gap-3 rounded-card border border-success-subtle bg-success-soft px-4 py-3;
+  }
+  .seal-box-title {
+    @apply text-sm/5 font-semibold text-fg-success-strong;
+  }
+  .seal-box-text {
+    @apply mt-0.5 text-sm/5 text-body;
+  }
+  .seal-box-digest {
+    @apply mt-1 font-mono text-xs/5 break-all text-body-subtle;
+  }
+
+  /* Item destrutivo de menu (#1259): sempre o último, depois de .dropdown-separator. */
+  .dropdown-separator {
+    @apply my-1 border-t border-default;
+  }
+  .nav-link.menu-item-danger,
+  .menu-item-danger {
+    @apply text-fg-danger hover:bg-danger-soft hover:text-fg-danger-strong;
+    & svg {
+      @apply text-fg-danger;
+    }
+  }
+
+  /* Partes de um total (components/distribution.html, #1259). */
+  .distribution-bar {
+    @apply block h-2 w-full overflow-hidden rounded-full bg-neutral-tertiary;
+  }
+  .distribution-legend {
+    @apply mt-3 flex flex-col gap-1.5 text-sm/5 text-body;
+    & li {
+      @apply flex items-center gap-2;
+    }
+  }
+  .distribution-value {
+    @apply ms-auto font-medium text-heading tabular-nums;
+  }
+  .distribution-swatch {
+    @apply size-2.5 shrink-0 rounded-full;
+  }
+  :is(rect, .distribution-swatch):is(.distribution-1, .distribution-brand) {
+    fill: var(--color-brand);
+    background-color: var(--color-brand);
+  }
+  :is(rect, .distribution-swatch):is(.distribution-2, .distribution-identity) {
+    fill: var(--color-identity);
+    background-color: var(--color-identity);
+  }
+  :is(rect, .distribution-swatch):is(.distribution-3, .distribution-neutral) {
+    fill: var(--color-default-strong);
+    background-color: var(--color-default-strong);
+  }
+  :is(rect, .distribution-swatch):is(.distribution-4, .distribution-success) {
+    fill: var(--color-success);
+    background-color: var(--color-success);
+  }
+  :is(rect, .distribution-swatch):is(.distribution-5, .distribution-warning) {
+    fill: var(--color-warning);
+    background-color: var(--color-warning);
+  }
+  :is(rect, .distribution-swatch):is(.distribution-danger) {
+    fill: var(--color-danger);
+    background-color: var(--color-danger);
+  }
+
   /* Legado: `.button` era o botão primário único. */
   .button {
     @apply btn btn-primary;
@@ -388,6 +515,29 @@ svg[data-icon] {
   }
   .stat-hint {
     @apply mt-0.5 text-xs/5 text-body-subtle;
+  }
+  /* Indicador com ladrilho de ícone e indicador que filtra a lista (#1259). */
+  .stat-with-icon {
+    @apply relative ps-16;
+  }
+  .stat-icon {
+    @apply absolute start-4 top-4 grid size-9 place-items-center rounded-base bg-identity-soft text-identity;
+  }
+  .stat-link {
+    @apply relative transition-colors hover:border-default-strong has-[.stat-anchor:focus-visible]:outline-2 has-[.stat-anchor:focus-visible]:outline-offset-2 has-[.stat-anchor:focus-visible]:outline-focus;
+  }
+  .stat-anchor {
+    @apply text-inherit no-underline outline-none;
+    &::after {
+      content: "";
+      @apply absolute inset-0 rounded-card;
+    }
+  }
+  .stat-link:has(.stat-anchor[aria-current]) {
+    @apply border-brand bg-brand-softer;
+  }
+  .stat-filtering {
+    @apply mt-0.5 inline-flex items-center gap-1 text-xs/5 font-medium text-fg-brand;
   }
   /* Filtro em linha (#476): form method=get, um .field por campo e .filter-actions no fim. */
   .filter-bar {

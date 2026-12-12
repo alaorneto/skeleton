@@ -1,0 +1,7 @@
+{% spaceless %}{% comment %}
+Botão só de ícone (#1259): quadrado, com o nome no aria-label e a mesma dica ao passar o mouse
+ou focar. `label` é obrigatório: sem ele o componente não desenha nada. Com `href` vira link;
+sem, um <button> (`type` padrão "button"; `name`/`value`/`form` repassados). `variant`:
+"secondary" (padrão), "ghost", "soft" ou "danger-outline".
+  {% include "skeleton/web/components/icon-button.html" with icon="pencil" label=_("Editar") href=edit_url %}
+{% endcomment %}{% if label %}{% if href %}<a class="btn btn-{{ variant|default:'secondary' }} btn-icon{% if small %} btn-sm{% endif %}" href="{{ href }}" aria-label="{{ label }}" data-tooltip="{{ label }}"{% if current %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name=icon class="size-4" %}{% if count %}<span class="counter" aria-hidden="true">{{ count }}</span>{% endif %}</a>{% else %}<button type="{{ type|default:'button' }}" class="btn btn-{{ variant|default:'secondary' }} btn-icon{% if small %} btn-sm{% endif %}" aria-label="{{ label }}" data-tooltip="{{ label }}"{% if name %} name="{{ name }}"{% endif %}{% if value %} value="{{ value }}"{% endif %}{% if form %} form="{{ form }}"{% endif %}>{% include "skeleton/web/components/icon.html" with name=icon class="size-4" %}</button>{% endif %}{% endif %}{% endspaceless %}

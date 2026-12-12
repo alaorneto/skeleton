@@ -159,12 +159,19 @@ Use estas classes nos templates do núcleo e das apps; elas encapsulam os padrõ
 | Classe | Uso |
 |---|---|
 | `page-header`, `page-eyebrow`, `page-description`, `section-heading` | Cabeçalho de página e rótulos de seção. |
-| `btn` + `btn-primary` / `btn-secondary` / `btn-danger` / `btn-danger-outline` / `btn-ghost`, `btn-sm` | Botões e links estilizados como botão (`.button` permanece como alias do primário). |
+| `btn` + `btn-primary` / `btn-secondary` / `btn-soft` / `btn-danger` / `btn-danger-outline` / `btn-ghost`, `btn-sm` | Botões e links estilizados como botão (`.button` permanece como alias do primário); intenção de cada um em [ações pela intenção](#ações-pela-intenção). |
+| `components/icon-button.html` (`btn-icon`) | Botão só de ícone ([#1259](https://github.com/alaorneto/skeleton/issues/1259)): `{% include "skeleton/web/components/icon-button.html" with icon="pencil" label=_("Editar") href=url %}`. `label` é obrigatório (sem ele nada é desenhado) e vira `aria-label` e a dica (`data-tooltip`, no hover e no foco, sem script); sem `href` é um `<button>` (`type`, `name`, `value`, `form`); `variant` aceita `secondary`, `ghost`, `soft` e `danger-outline`; `small` usa 32 px. |
+| `components/avatar.html`, `components/person-cell.html` (`avatar`, `cell-person`) | Avatar com as iniciais (filtro `initials`) sobre a cor de identidade do tema, nunca a de ação, e a célula de pessoa de uma tabela: avatar, nome (link com `href`) e linha secundária `meta`. Sem nome, o ícone de pessoa. |
+| `components/seal-box.html` (`seal-box`) | Registro selado: cadeado, `by`, `at` e a impressão digital `digest` em fonte monoespaçada. |
+| `components/distribution.html` | Partes de um total numa barra (`parts=[{label, value, percent, tone?}]`); a legenda traz cada valor em texto, então a leitura não depende de cor. |
+| `slot-grid`, `slot` | Grade de horários: `<label class="slot"><input type="radio" class="sr-only" …>09:00</label>`; o escolhido ganha a borda e o fundo da ação. |
+| `dropdown-separator`, `menu-item-danger` | Num menu, a ação destrutiva fica por último, depois de um separador, em vermelho. |
 | `card`, `link-card` (+ `link-card-icon`, `link-card-title`, `link-card-text`) | Superfícies e atalhos navegáveis. Em grades (`<ul class="grid ..."><li>`), todos os `link-card` compartilham a altura mínima de título + duas linhas de descrição e acompanham a linha quando um vizinho cresce. |
 | `table-scroll` | Tabela responsiva que rola dentro do cartão, nunca na página; classes de coluna e célula em [Tabelas](#tabelas). Lista vazia usa `components/empty-row.html` (tabela) ou `components/empty-state.html` (cartão ou lista); veja [Retorno ao usuário](#retorno-ao-usuário). |
 | `pagination` | Componente `skeleton/web/pagination.html` (resumo "Mostrando X–Y de N" e botões Anterior/Próxima). |
 | `components/cursor-pagination.html` | Paginação por cursor (`next_url`, `label`): exibe "Carregar mais" apenas quando há próxima página. A view monta `next_url` com `urlencode` preservando os demais parâmetros. |
-| `stat-grid`, `stat` | Indicadores: `<dl class="stat-grid">` com `{% include "skeleton/web/components/stat.html" with label=… value=… hint=… key=… %}` (`key` vira `data-count`). Duas colunas no celular, quatro a partir de 640 px. |
+| `stat-grid`, `stat` | Indicadores: `<dl class="stat-grid">` com `{% include "skeleton/web/components/stat.html" with label=… value=… hint=… key=… %}` (`key` vira `data-count`). Duas colunas no celular, quatro a partir de 640 px. Opcionais ([#1259](https://github.com/alaorneto/skeleton/issues/1259)): `icon` (ladrilho na cor de identidade), `href` (o cartão inteiro é o link que filtra a lista, com o estado no endereço) e `active` (`aria-current` e o rótulo "Filtrando"). |
+| `table-dense` | Tabela de consulta com linhas mais baixas (`--row-height-dense`). |
 | `filter-bar` | Filtro em linha: `<form method="get" class="filter-bar" aria-label="Filtros">`, um `<div class="field">` por campo com rótulo visível e `<div class="filter-actions">` com "Filtrar" e, apenas com filtro ativo, "Limpar" (`href="?"`). |
 | `breadcrumbs`, `toolbar`, `filter-panel`, `record-tabs` | Navegação estrutural, barra de ações, painel de filtros e abas de registro (pílulas, como `link-tabs`). |
 | `header-search` | Caixa de [busca global](#navegação) no cabeçalho (`<form class="header-search" method="get" role="search">` com rótulo `sr-only`, `input type="search"` e botão `btn btn-secondary btn-sm` com ícone). Uso exclusivo do cabeçalho; entre `md` e `xl` dá lugar a `header-link header-search-link`. |
@@ -238,6 +245,9 @@ A cor de um botão expressa sua intenção, nunca sua posição na tela ([#769](
 | `btn-danger-outline` | **Entrada** de uma ação destrutiva: ação em linha de tabela, link para confirmação ou botão em zona de perigo ("Sair da organização", "Remover", "Revogar", "Desativar", "Anular"). |
 | `btn-danger` | Exclusivamente o **envio final** de uma ação destrutiva na página de confirmação. |
 | `btn-ghost` | Ação terciária (como "Limpar" filtros). |
+| `btn-soft` | A ação que avança uma linha de tabela ("Chamar", "Receber"); as demais ações da linha ficam como links ou no menu "…". |
+
+- **Hierarquia:** cada tela tem no máximo um primário e até duas secundárias à vista; o restante vai para um menu ("Novo" para criar, "…" para o raro), com a ação destrutiva por último ([#1259](https://github.com/alaorneto/skeleton/issues/1259)).
 
 - **Barra de ações do cabeçalho** (`components/toolbar.html`): cada item define `url`, `label`, `kind` (`primary`, `secondary` ou `danger`) e `icon` (nome já resolvido). No detalhe de registro, "Editar" é `primary`, "Gerenciar acesso" é `secondary` e "Remover" é `danger`.
 - **Zona de perigo** (`components/danger-zone.html`, classes `danger-zone`, `danger-zone-title`, `danger-zone-text`): isola ações destrutivas do restante do formulário, explicando a consequência em uma frase e oferecendo o botão `btn-danger-outline` que leva à confirmação: `{% url 'web:leave-organization' organization_id as leave_url %}{% include "skeleton/web/components/danger-zone.html" with heading_id="membership-leave" title=_("Sair da organização") text=_("…") url=leave_url label=_("Sair da organização") %}`. Utilizada em "Seu vínculo" (Configuração › Você), remoção de webhook, desativação de conta de serviço e exclusão de calendário.

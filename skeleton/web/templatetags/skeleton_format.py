@@ -374,6 +374,37 @@ def marker(code, label=None):
     return format_html('<span class="badge badge-{}">{}</span>', tone, text if label is None else label)
 
 
+@register.filter
+def initials(name):
+    """Up to two letters of a person's name for ``components/avatar.html`` (#1259).
+
+    The first letter or digit of the first and of the last word, upper case: "Ana Maria Souza" → "AS",
+    "ana" → "A". Empty, ``None`` or a name without letters gives "", and the avatar shows the icon.
+    """
+    words = [word for word in str(name or "").split() if any(char.isalnum() for char in word)]
+    if not words:
+        return ""
+    picked = [words[0], words[-1]] if len(words) > 1 else words[:1]
+    return "".join(next(char for char in word if char.isalnum()) for word in picked).upper()
+
+
+@register.filter
+def with_offsets(parts):
+    """The parts of ``components/distribution.html`` with ``offset``: the sum of the previous percents.
+
+    A part without a number counts as zero; the result never passes 100, so the bar never overflows.
+    """
+    rows, offset = [], 0.0
+    for part in parts or ():
+        try:
+            percent = max(0.0, min(float(part.get("percent") or 0), 100.0 - offset))
+        except (TypeError, ValueError):
+            percent = 0.0
+        rows.append({**part, "percent": round(percent, 3), "offset": round(offset, 3)})
+        offset += percent
+    return rows
+
+
 @register.filter(name="concept_icon")
 def concept_icon_filter(concept):
     """``with name="billing"|concept_icon``: the one icon of a concept (#768)."""
