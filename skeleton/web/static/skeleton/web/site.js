@@ -11,6 +11,22 @@ const enhance = root => {
   for (const run of enhancers) run(root);
 };
 
+// Segmented views (#1258): the arrow keys move between the options of the same <nav>.
+enhancer(root => { for (const navigation of within(root, "[data-segmented]")) {
+  const links = [...navigation.querySelectorAll("a")];
+  for (const link of links) {
+    link.addEventListener("keydown", event => {
+      const index = links.indexOf(link);
+      let next;
+      if (event.key === "ArrowRight") next = (index + 1) % links.length;
+      else if (event.key === "ArrowLeft") next = (index + links.length - 1) % links.length;
+      else return;
+      event.preventDefault();
+      links[next].focus();
+    });
+  }
+} });
+
 // Native sections are the no-JavaScript interface; tabs are progressive only.
 enhancer(root => { for (const navigation of within(root, "[data-tabs]")) {
   const container = navigation.parentElement;

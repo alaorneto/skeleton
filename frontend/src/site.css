@@ -476,24 +476,47 @@ svg[data-icon] {
     }
   }
 
-  /* Abas de navegação entre telas irmãs (links, não role=tab), em pílulas (#1096): sem linha
-   * de base; a aba atual recebe o fundo suave da marca. O respiro de 4px (compensado pela
-   * margem negativa) evita que a rolagem horizontal corte o contorno de foco. */
+  /* Abas de navegação entre telas irmãs (links, não role=tab). Sem tema, pílulas (#1096): a aba
+   * atual recebe o fundo suave da marca. Os tokens --tab-* deixam o tema trocar por sublinhado
+   * (#1258). O respiro de 4px (compensado pela margem negativa) evita que a rolagem horizontal
+   * corte o contorno de foco. */
   .link-tabs {
-    @apply -mx-1 -mt-1 mb-5 flex gap-1 overflow-x-auto overflow-y-hidden p-1 [scrollbar-width:thin];
+    @apply -mx-1 -mt-1 mb-5 flex items-center gap-1 overflow-x-auto overflow-y-hidden p-1 [scrollbar-width:thin];
+    box-shadow: inset 0 calc(-1 * var(--tab-rule)) 0 var(--color-default);
   }
-  .link-tabs a,
-  .link-tabs .link-tab-disabled {
-    @apply inline-flex shrink-0 items-center gap-2 rounded-full px-3 py-1.5 text-sm/5 font-medium whitespace-nowrap text-body no-underline transition-colors;
+  /* No celular, a borda final esmaece para mostrar que há mais abas ao rolar. */
+  @media (width < 40rem) {
+    .link-tabs {
+      mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+    }
+  }
+  .link-tabs > a,
+  .link-tabs .link-tab-disabled,
+  .link-tabs-more > summary {
+    @apply inline-flex shrink-0 items-center gap-2 px-3 py-1.5 text-sm/5 font-medium whitespace-nowrap text-body no-underline transition-colors;
+    border-radius: var(--tab-radius);
     & svg {
       @apply size-4 shrink-0;
     }
   }
-  .link-tabs a {
+  .link-tabs > a,
+  .link-tabs-more > summary {
     @apply hover:bg-neutral-tertiary hover:text-heading;
   }
-  .link-tabs a[aria-current] {
-    @apply bg-brand-softer text-fg-brand;
+  .link-tabs > a[aria-current] {
+    @apply text-fg-brand;
+    background-color: var(--tab-active-bg);
+    box-shadow: inset 0 calc(-1 * var(--tab-mark)) 0 var(--color-brand);
+  }
+  /* "Mais" (components/link-tabs.html): as abas que não cabem, num <details> sem script. */
+  .link-tabs-more {
+    @apply relative shrink-0;
+    & > summary {
+      @apply cursor-pointer list-none [&::-webkit-details-marker]:hidden;
+    }
+    & > ul {
+      @apply absolute end-0 top-full z-40 mt-1 w-56 rounded-card border border-default bg-neutral-primary-soft p-1.5 shadow-pop;
+    }
   }
   /* Aba de uma contribuição de encaixe que a app mostra desabilitada (#1052): texto, não link. */
   .link-tabs .link-tab-disabled {
@@ -553,15 +576,43 @@ svg[data-icon] {
     @apply flex items-center gap-2;
   }
 
-  /* Alternância de um filtro dentro da mesma tela (links, uma opção ativa; #472). */
+  /* Alternância de vista dentro da mesma tela (links, uma opção ativa; #472). Trilho e opção
+   * ativa pelos tokens --segmented-* (#1258). */
   .segmented {
-    @apply inline-flex max-w-full overflow-x-auto rounded-base border border-default-medium bg-neutral-primary-soft p-0.5 shadow-xs;
+    @apply inline-flex max-w-full overflow-x-auto rounded-base border p-0.5 shadow-xs;
+    border-color: var(--segmented-border);
+    background-color: var(--segmented-track);
   }
   .segmented a {
-    @apply rounded-[calc(var(--radius-base)-2px)] px-3 py-1.5 text-sm/5 font-medium whitespace-nowrap text-body no-underline transition-colors hover:bg-neutral-tertiary hover:text-heading;
+    @apply rounded-[calc(var(--radius-base)-2px)] px-3 py-1.5 text-sm/5 font-medium whitespace-nowrap text-body no-underline transition-colors hover:text-heading;
+  }
+  .segmented a:not([aria-current]) {
+    @apply hover:bg-neutral-tertiary;
   }
   .segmented a[aria-current] {
-    @apply bg-brand-softer font-semibold text-fg-brand;
+    @apply font-semibold shadow-xs;
+    background-color: var(--segmented-active-bg);
+    color: var(--segmented-active-fg);
+  }
+
+  /* Chips que filtram a lista (components/filter-chips.html, #1258). */
+  .filter-chips {
+    @apply mb-4 flex flex-wrap items-center gap-2;
+  }
+  .chip {
+    @apply inline-flex min-h-8 items-center gap-1.5 rounded-full border border-default-medium bg-neutral-primary-soft px-3 py-1 text-sm/5 font-medium text-body no-underline transition-colors hover:border-default-strong hover:text-heading;
+    & svg {
+      @apply size-3.5 shrink-0;
+    }
+  }
+  .chip[aria-current] {
+    @apply border-brand-subtle bg-brand-softer text-fg-brand;
+  }
+  .chip-count {
+    @apply text-xs/4 text-body-subtle tabular-nums;
+  }
+  .chip[aria-current] .chip-count {
+    @apply text-fg-brand;
   }
 
   /* Página. Todo cabeçalho de tela segue o mesmo ritmo:

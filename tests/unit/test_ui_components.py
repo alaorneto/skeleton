@@ -104,3 +104,49 @@ def test_seal_box_and_distribution(subtests):
             assert 'x="0.0" y="0" width="62.5"' in html
             assert 'class="distribution-neutral" x="62.5"' in html
             assert "R$ 10,00" in html and "Cartão" in html
+
+
+def _tabs(count, current=None):
+    return [{"label": f"T{i}", "url": f"/t{i}/", "current": i == current} for i in range(count)]
+
+
+def test_split_tabs_keeps_the_current_in_the_row(subtests):
+    from skeleton.web.templatetags.skeleton_format import split_tabs
+
+    with subtests.test("six fit"):
+        assert split_tabs(_tabs(6)) == {"visible": _tabs(6), "more": []}
+    with subtests.test("seven: five in the row"):
+        result = split_tabs(_tabs(7))
+        assert [t["label"] for t in result["visible"]] == ["T0", "T1", "T2", "T3", "T4"]
+        assert [t["label"] for t in result["more"]] == ["T5", "T6"]
+    with subtests.test("current in the overflow takes the last place"):
+        result = split_tabs(_tabs(8, current=7))
+        assert [t["label"] for t in result["visible"]] == ["T0", "T1", "T2", "T3", "T7"]
+        assert [t["label"] for t in result["more"]] == ["T4", "T5", "T6"]
+    with subtests.test("empty"):
+        assert split_tabs(None) == {"visible": [], "more": []}
+
+
+def test_link_tabs_chips_and_segmented(subtests):
+    with translation.override("pt-br"):
+        with subtests.test("tabs with Mais, without script"):
+            html = render_to_string(C + "link-tabs.html", {"tabs": _tabs(8, current=1), "label": "Agenda"})
+            assert '<nav class="link-tabs" aria-label="Agenda">' in html
+            assert '<a href="/t1/" aria-current="page">T1</a>' in html
+            assert '<details class="link-tabs-more"><summary>Mais' in html
+            assert '<a class="nav-link" href="/t7/">T7</a>' in html
+        with subtests.test("few tabs have no Mais"):
+            assert "Mais" not in render_to_string(C + "link-tabs.html", {"tabs": _tabs(3), "label": "x"})
+        with subtests.test("chips: the one on has aria-current, check and count"):
+            chips = [
+                {"label": "Dra. A", "url": "?a=1", "current": True, "count": 3},
+                {"label": "Dr. B", "url": "?b=1", "count": 0},
+            ]
+            html = render_to_string(C + "filter-chips.html", {"chips": chips, "label": "Agenda"})
+            assert '<a class="chip" href="?a=1" aria-current="true"><svg' in html
+            assert '<a class="chip" href="?b=1">Dr. B<span class="chip-count">0</span></a>' in html
+        with subtests.test("segmented has the keyboard hook"):
+            html = render_to_string(
+                C + "segmented.html", {"options": [{"label": "Dia", "url": "?d", "current": True}], "label": "Vista"}
+            )
+            assert 'data-segmented><a href="?d" aria-current="true">Dia</a>' in html

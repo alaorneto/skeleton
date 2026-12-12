@@ -1,0 +1,6 @@
+{% load i18n %}{% comment %}
+Chips que filtram uma lista (#1258): `chips=[{label, url, current, count?}]` e `label`. Cada chip é
+um link cujo endereço liga ou desliga o filtro, então voltar e compartilhar funcionam; o ligado
+tem aria-current, visto e fundo suave. Até quatro opções; acima disso, use um filtro de campo.
+  {% include "skeleton/web/components/filter-chips.html" with chips=agenda_chips label=_("Agenda") %}
+{% endcomment %}{% if chips %}<nav class="filter-chips" aria-label="{{ label }}">{% for chip in chips %}<a class="chip" href="{{ chip.url }}"{% if chip.current %} aria-current="true"{% endif %}>{% if chip.current %}{% include "skeleton/web/components/icon.html" with name="check" %}{% endif %}{{ chip.label }}{% if chip.count is not None and chip.count != "" %}<span class="chip-count">{{ chip.count }}</span>{% endif %}</a>{% endfor %}</nav>{% endif %}

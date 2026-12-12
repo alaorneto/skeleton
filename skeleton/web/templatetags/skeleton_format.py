@@ -405,6 +405,25 @@ def with_offsets(parts):
     return rows
 
 
+@register.filter
+def split_tabs(tabs, limit=6):
+    """``{"visible": [...], "more": [...]}`` for ``components/link-tabs.html`` (#1258).
+
+    Up to ``limit`` tabs stay in the row; with more, the row keeps ``limit - 1`` and the rest go to
+    "Mais". The current tab is always in the row: when it would be hidden, it takes the last place.
+    """
+    tabs = list(tabs or ())
+    if len(tabs) <= limit:
+        return {"visible": tabs, "more": []}
+    visible, more = tabs[: limit - 1], tabs[limit - 1 :]
+    current = next((tab for tab in more if tab.get("current")), None)
+    if current is not None:
+        more.remove(current)
+        more.insert(0, visible.pop())
+        visible.append(current)
+    return {"visible": visible, "more": more}
+
+
 @register.filter(name="concept_icon")
 def concept_icon_filter(concept):
     """``with name="billing"|concept_icon``: the one icon of a concept (#768)."""
