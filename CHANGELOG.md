@@ -2,6 +2,16 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.23.0](https://github.com/alaorneto/skeleton/compare/v0.22.1...v0.23.0) — 2026-12-12
+
+### Funcionalidades
+
+- Guardar segredos de app da instância, gravados pela plataforma ([#1208](https://github.com/alaorneto/skeleton/issues/1208)) — PR [#1214](https://github.com/alaorneto/skeleton/pull/1214)
+
+### Melhorias
+
+- Padronizar todas as tabelas no formato da caixa da plataforma, inclusive vazias ([#1212](https://github.com/alaorneto/skeleton/issues/1212)) — PR [#1216](https://github.com/alaorneto/skeleton/pull/1216)
+
 ## [0.22.1](https://github.com/alaorneto/skeleton/compare/v0.22.0...v0.22.1) — 2026-12-12
 
 ### Correções
