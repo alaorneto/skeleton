@@ -18,11 +18,11 @@
     <td data-label="{% translate "Aviso" %}"><a class="cell-primary" href="{% url 'notifications:organization-setting' organization_id config.kind.code %}">{{ config.kind.label }}</a>{% if config.kind.description %}<span class="cell-secondary">{{ config.kind.description }}</span>{% endif %}</td>
     <td data-label="{% translate "Estado" %}">{% if config.enabled %}{{ "enabled"|status_badge:"notifications" }}{% else %}{{ "disabled"|status_badge:"notifications" }}{% endif %}{% if config.kind.mandatory %} {{ "mandatory"|marker }}{% endif %}{% if config.locked_enabled %} {{ "platform_defined"|marker }}{% endif %}{% if config.reason == "instance_disabled" %}<span class="cell-secondary">{% translate "Desligado pela plataforma" %}</span>{% endif %}</td>
     <td data-label="{% translate "Texto" %}">{% if not config.can_edit_text %}{% translate "Da plataforma" %}{% elif config.has_text %}{% translate "Da organização" %}{% else %}{% translate "Padrão" %}{% endif %}</td>
-  </tr>{% endfor %}
+  </tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhum aviso neste grupo.") icon="notifications"|concept_icon %}{% endfor %}
   </tbody></table></div>
 </section>
 {% empty %}
-<div class="table-scroll table-stack mt-6"><table><tbody>{% include "skeleton/web/components/empty-row.html" with colspan=1 message=_("Nenhum aviso disponível.") icon="notifications"|concept_icon %}</tbody></table></div>
+<div class="table-scroll table-stack mt-6"><table><thead><tr><th scope="col">{% translate "Aviso" %}</th><th scope="col">{% translate "Estado" %}</th><th scope="col">{% translate "Texto" %}</th></tr></thead><tbody>{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhum aviso disponível.") icon="notifications"|concept_icon %}</tbody></table></div>
 {% endfor %}
 </div>
 {% endblock %}

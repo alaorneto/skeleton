@@ -18,6 +18,7 @@ from django.contrib import messages
 from django.http import Http404
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.utils.http import urlencode
 from django.utils.translation import gettext, ngettext
 from django.views.decorators.http import require_POST, require_safe
 
@@ -93,6 +94,7 @@ def consumption(request, organization_id):
     data = service.consumption(actor=actor)
     names = _app_names()
     owned = {addon.code for addon in data.packages.addons}
+    here = consumption_url(organization_id)
     offers = service.packages(actor=actor) if data.billing else ()
     ends = dict(data.packages.addon_ends)
     return render(
@@ -121,7 +123,8 @@ def consumption(request, organization_id):
             "can_manage": data.billing and has_capability(actor, BILLING_MANAGE),
             "contracted_monthly": _contracted_monthly(data),
             "storage_cap_mb": None if data.storage.cap is None else data.storage.cap // MB,
-            "here": consumption_url(organization_id),
+            "here": here,
+            "choose_package_url": f"{reverse('billing-package', args=[organization_id])}?{urlencode({'next': here})}",
         },
     )
 

@@ -80,7 +80,7 @@
   {% if next_invoice %}
   <p class="mb-3 text-sm/6 text-body">{% blocktranslate with date=next_invoice.issue_at|moment:"date" %}Emitida em {{ date }}.{% endblocktranslate %}</p>
   <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Descrição" %}</th><th scope="col" class="col-num">{% translate "Valor" %}</th></tr></thead><tbody>
-  {% for line in next_invoice.lines %}<tr><td data-label="{% translate "Descrição" %}">{{ line.description }}</td><td data-label="{% translate "Valor" %}" class="col-num">{{ line.amount|money:next_invoice.currency }}</td></tr>{% endfor %}
+  {% for line in next_invoice.lines %}<tr><td data-label="{% translate "Descrição" %}">{{ line.description }}</td><td data-label="{% translate "Valor" %}" class="col-num">{{ line.amount|money:next_invoice.currency }}</td></tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=2 message=_("Nenhum item na próxima fatura.") icon="billing"|concept_icon %}{% endfor %}
   </tbody></table></div>
   <dl class="card mt-3 space-y-1.5 text-sm/6">
     <div class="flex justify-between gap-3"><dt>{% translate "Subtotal" %}</dt><dd class="tabular-nums">{{ next_invoice.subtotal|money:next_invoice.currency }}</dd></div>

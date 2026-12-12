@@ -2,13 +2,11 @@
 {% block content %}
 <div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Configurações" %}</p><h1>{% translate "Livro contábil" %}</h1><p class="page-description">{% translate "Livros da organização, cada um numa moeda e num regime. Lançamentos, títulos e relatórios ficam nas telas das apps que usam o livro." %}</p></div></div>
 {% if used_by %}<p class="mb-4 text-sm text-body-subtle">{% blocktranslate with apps=used_by|join:", " %}Usado por: {{ apps }}.{% endblocktranslate %}</p>{% endif %}
-{% if books %}
 <div class="table-scroll table-stack"><table>
   <caption class="sr-only">{% translate "Livros" %}</caption>
   <thead><tr><th scope="col">{% translate "Livro" %}</th><th scope="col">{% translate "Moeda" %}</th><th scope="col">{% translate "Regime" %}</th><th scope="col" class="col-date">{% translate "Travado até" %}</th></tr></thead>
-  <tbody>{% for item in books %}<tr><td data-label="{% translate "Livro" %}">{{ item.name }}{% if item.is_default %} {{ "default"|marker }}{% endif %}</td><td data-label="{% translate "Moeda" %}">{{ item.currency }}</td><td data-label="{% translate "Regime" %}">{% if item.basis == "cash" %}{% translate "Caixa" %}{% else %}{% translate "Competência" %}{% endif %}</td><td data-label="{% translate "Travado até" %}" class="col-date">{% if item.locked_until %}<time datetime="{{ item.locked_until|date:'Y-m-d' }}">{{ item.locked_until|date:"SHORT_DATE_FORMAT" }}</time>{% else %}—{% endif %}</td></tr>{% endfor %}</tbody>
+  <tbody>{% for item in books %}<tr><td data-label="{% translate "Livro" %}">{{ item.name }}{% if item.is_default %} {{ "default"|marker }}{% endif %}</td><td data-label="{% translate "Moeda" %}">{{ item.currency }}</td><td data-label="{% translate "Regime" %}">{% if item.basis == "cash" %}{% translate "Caixa" %}{% else %}{% translate "Competência" %}{% endif %}</td><td data-label="{% translate "Travado até" %}" class="col-date">{% if item.locked_until %}<time datetime="{{ item.locked_until|date:'Y-m-d' }}">{{ item.locked_until|date:"SHORT_DATE_FORMAT" }}</time>{% else %}—{% endif %}</td></tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum livro nesta organização.") icon="billing"|concept_icon %}{% endfor %}</tbody>
 </table></div>
-{% endif %}
 {% if book and book.writable %}
 <section class="card mt-6" aria-labelledby="lock-heading">
   <h2 id="lock-heading">{% translate "Trava de período" %}</h2>

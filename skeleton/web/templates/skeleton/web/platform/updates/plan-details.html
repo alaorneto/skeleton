@@ -1,27 +1,27 @@
 {% load i18n skeleton_format %}{% comment %}O detalhe técnico de um plano (#823), recolhido; o "summary" de cada parte diz quanto há nela.{% endcomment %}<section aria-labelledby="plan-details-title">
   <h2 id="plan-details-title" class="section-heading">{% translate "Detalhes do plano" %}</h2>
   <div class="space-y-3">
-  <details class="card">
+  <details>
     <summary class="font-medium text-heading">{% blocktranslate count counter=plan.components|length %}Componentes resultantes ({{ counter }}){% plural %}Componentes resultantes ({{ counter }}){% endblocktranslate %}</summary>
     <div class="table-scroll mt-3"><table><thead><tr><th scope="col">{% translate "Componente" %}</th><th scope="col">{% translate "Versão" %}</th><th scope="col">{% translate "Publicador" %}</th></tr></thead><tbody>{% for component in plan.components %}<tr><td class="font-medium text-heading">{{ component.component_id }}</td><td>{{ component.version }}</td><td>{{ component.publisher }}</td></tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Sem componentes.") icon="updates"|concept_icon %}{% endfor %}</tbody></table></div>
   </details>
-  <details class="card">
+  <details>
     <summary class="font-medium text-heading">{% blocktranslate count counter=plan.migrations|length %}Migrations ({{ counter }}){% plural %}Migrations ({{ counter }}){% endblocktranslate %}</summary>
     <div class="table-scroll mt-3"><table><thead><tr><th scope="col">{% translate "App" %}</th><th scope="col">{% translate "Migration" %}</th><th scope="col">{% translate "Atômica" %}</th><th scope="col">{% translate "Operações" %}</th></tr></thead><tbody>{% for migration in plan.migrations %}<tr><td>{{ migration.app_label }}</td><td>{{ migration.name }}</td><td>{{ migration.atomic|yesno:_("Sim,Não") }}</td><td>{% for step in migration.operations %}{{ step.type }} ({% translate "reversível:" %} {{ step.reversible|yesno:_("Sim,Não") }}){% if not forloop.last %}; {% endif %}{% endfor %}</td></tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhuma migration pendente.") icon="updates"|concept_icon %}{% endfor %}</tbody></table></div>
   </details>
-  <details class="card">
+  <details>
     <summary class="font-medium text-heading">{% blocktranslate count counter=plan.files|length %}Arquivos e integrações ({{ counter }}){% plural %}Arquivos e integrações ({{ counter }}){% endblocktranslate %}</summary>
     <div class="table-scroll mt-3"><table><thead><tr><th scope="col">{% translate "Ação" %}</th><th scope="col">{% translate "Proprietário" %}</th><th scope="col">{% translate "Arquivo/recurso" %}</th><th scope="col">{% translate "Hash anterior" %}</th><th scope="col">{% translate "Hash novo" %}</th></tr></thead><tbody>{% for file in plan.files %}<tr><td>{{ file.action }}</td><td>{{ file.owner }}</td><td>{{ file.path }}</td><td><code class="uuid">{{ file.before|default:"—" }}</code></td><td><code class="uuid">{{ file.after|default:"—" }}</code></td></tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Sem alterações de arquivos.") icon="updates"|concept_icon %}{% endfor %}</tbody></table></div>
   </details>
-  <details class="card">
+  <details>
     <summary class="font-medium text-heading">{% blocktranslate count counter=plan.resources|length %}Recursos compartilhados ({{ counter }}){% plural %}Recursos compartilhados ({{ counter }}){% endblocktranslate %}</summary>
     <div class="table-scroll mt-3"><table><thead><tr><th scope="col">{% translate "Ação" %}</th><th scope="col">{% translate "Proprietário" %}</th><th scope="col">{% translate "Recurso" %}</th><th scope="col">{% translate "Antes" %}</th><th scope="col">{% translate "Depois" %}</th></tr></thead><tbody>{% for resource in plan.resources %}<tr><td>{{ resource.action }}</td><td>{{ resource.owner }}</td><td>{{ resource.resource }}</td><td>{{ resource.before|default:"—" }}</td><td>{{ resource.after|default:"—" }}</td></tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Sem alterações de recursos compartilhados.") icon="updates"|concept_icon %}{% endfor %}</tbody></table></div>
   </details>
-  <details class="card">
+  <details>
     <summary class="font-medium text-heading">{% blocktranslate count counter=plan.presentation_changes|length %}Administração, layouts e configuração ({{ counter }}){% plural %}Administração, layouts e configuração ({{ counter }}){% endblocktranslate %}</summary>
     <div class="table-scroll mt-3"><table><thead><tr><th scope="col">{% translate "App" %}</th><th scope="col">{% translate "Recurso" %}</th><th scope="col">{% translate "Identificador" %}</th><th scope="col">{% translate "Ação" %}</th><th scope="col">{% translate "Compatibilidade" %}</th></tr></thead><tbody>{% for change in plan.presentation_changes %}<tr><td>{{ change.app_id }}</td><td>{{ change.resource }}</td><td>{{ change.id }}</td><td>{{ change.action }}</td><td>{% if change.incompatible %}{% translate "Exige migration explícita da configuração persistida antes do cutover." %}{% else %}{% translate "Preserva valores persistidos." %}{% endif %}</td></tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Sem alterações declaradas de apresentação/configuração.") icon="updates"|concept_icon %}{% endfor %}</tbody></table></div>
   </details>
-  {% if plan.dropped_dependencies %}<details class="card">
+  {% if plan.dropped_dependencies %}<details>
     <summary class="font-medium text-heading">{% blocktranslate count counter=plan.dropped_dependencies|length %}Dependências que deixam de ser instaladas ({{ counter }}){% plural %}Dependências que deixam de ser instaladas ({{ counter }}){% endblocktranslate %}</summary>
     <ul class="mt-3 space-y-1 text-sm/6">{% for name in plan.dropped_dependencies %}<li><code>{{ name }}</code></li>{% endfor %}</ul>
   </details>{% endif %}

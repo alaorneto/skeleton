@@ -23,7 +23,8 @@ SCROLL_ONLY = {
     # Not a data table: allauth's slot wrapper.
     "skeleton/web/templates/allauth/elements/table.html": "elemento do allauth",
 }
-TABLE = re.compile(r'<div class="table-scroll(?P<cls>[^"]*)"[^>]*><table[^>]*>(?P<body>.*?)</table>', re.S)
+# The wrapper's classes in any order ("mt-4 table-scroll" escaped the first version of this test, #1212).
+TABLE = re.compile(r'<div class="(?P<cls>[^"]*\btable-scroll\b[^"]*)"[^>]*><table[^>]*>(?P<body>.*?)</table>', re.S)
 
 
 def _tables():

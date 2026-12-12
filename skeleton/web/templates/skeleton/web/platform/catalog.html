@@ -7,7 +7,7 @@
 {% include "skeleton/web/platform/search.html" with placeholder=_("Buscar por tabela, rótulo ou modelo") %}
 <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Tabela" %}</th><th scope="col">{% translate "Modelo" %}</th><th scope="col">{% translate "Origem / escopo" %}</th><th scope="col">{% translate "Auditoria" %}</th><th scope="col">{% translate "Disponível" %}</th></tr></thead><tbody>
 {% for row in rows %}<tr><td data-label="{% translate "Tabela" %}"><a class="cell-primary" href="{% url 'platform:catalog-table' row.pk %}">{{ row.label }}</a><span class="cell-secondary"><span class="uuid">{{ row.database_alias }} / {{ row.schema_name }} / {{ row.db_table }}</span></span></td><td data-label="{% translate "Modelo" %}">{{ row.model_label|default_if_none:'—' }}</td><td data-label="{% translate "Origem / escopo" %}">{{ row.origin|code_label:"table_origin" }}<span class="cell-secondary">{{ row.scope|code_label:"table_scope" }}</span></td><td data-label="{% translate "Auditoria" %}">{{ row.audit_mode|code_label:"audit_mode" }}</td><td data-label="{% translate "Disponível" %}">{% if row.available %}{{ "available"|status_badge }}{% else %}{{ "unavailable"|status_badge }}{% endif %}</td></tr>
-{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhuma tabela catalogada.") %}{% endfor %}
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhuma tabela catalogada.") icon="tables"|concept_icon %}{% endfor %}
 </tbody></table></div>
 {% include "skeleton/web/pagination.html" %}
 {% endblock %}

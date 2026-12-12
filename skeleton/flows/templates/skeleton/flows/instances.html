@@ -9,7 +9,7 @@
   <td data-label="{% translate "Estado" %}">{{ instance.status|status_badge:"flows" }}{% if instance.outcome %} {{ instance.outcome|status_badge }}{% endif %}</td>
   <td data-label="{% translate "Etapas ativas" %}">{% for step in instance.active_steps %}{{ step.label }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</td>
   <td data-label="{% translate "Iniciado em" %}" class="col-date">{{ instance.created_at|moment }}</td>
-</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum processo.") %}{% endfor %}
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum processo.") icon="flows"|concept_icon %}{% endfor %}
 </tbody></table></div>
 {% include "skeleton/web/components/cursor-pagination.html" with next_url=page.next_url label=_("Mais processos") %}
 {% endblock %}
