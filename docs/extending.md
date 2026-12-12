@@ -238,6 +238,32 @@ A declaração no manifesto é obrigatória para novos releases:
 
 O módulo deve estar dentro do pacote da app e `classes` deve conter nomes simples. Declarar o campo exige `compatibility.skeleton` com piso mínimo `SERVICE_API_CORE_MINIMUM` (suportado por todo núcleo publicado; `package build` grava o piso no artefato). Os checks `E018`/`E019` e o `package doctor` validam o contrato, enquanto o [kit de testes](service-api.md#kit-de-testes-de-contrato) comprova autorização, isolamento e CAS. O exemplo Notes (`examples/notes/service_api.py`) e o gerador já seguem esse padrão. Imports dinâmicos (`importlib`, `__import__`) escapam da análise estática e continuam sendo verificados em revisão de código.
 
+#### Leituras repetidas na mesma página
+
+Uma tela costuma chamar vários métodos de serviço sobre o mesmo registro: o cabeçalho, as abas, um painel, uma contagem. Cada método autoriza e lê por conta própria, e a página paga a mesma leitura várias vezes. Para isso existe o [memo de leitura por requisição](service-api.md#memo-de-leitura-por-requisição) ([#1222](https://github.com/alaorneto/skeleton/issues/1222), núcleo 0.24.0 em diante):
+
+```python
+from skeleton.service_api import request_memo
+
+
+def _project(self, actor, project_id):
+    return request_memo("tasks.project", project_id, lambda: self._read_project(actor, project_id))
+```
+
+Use o memo para:
+
+- o registro que vários métodos da mesma página leem e autorizam (o contêiner de uma tela de detalhe);
+- configuração da organização que toda tela da app consulta;
+- o resultado de outro serviço que a página pede mais de uma vez.
+
+Não use o memo para:
+
+- passar modelo ou queryset entre métodos: o valor guardado é DTO imutável, tupla, `frozenset` ou tipo primitivo, e o resto é recusado;
+- leitura que muda por SQL direto na mesma requisição, como o próximo número de uma sequência;
+- guardar valor entre requisições, em atributo de módulo ou em `request`: o memo termina com a requisição.
+
+Depois da primeira gravação de registro, o memo não guarda mais nada até a requisição terminar. Numa ação que grava, leia antes o que precisar ou passe o valor adiante dentro do próprio serviço. Antes de espalhar o memo, meça a página (`tools/page_cost.py` ou o teste de orçamento da app): ele tira a releitura, não a consulta lenta.
+
 ### Apps first-party do núcleo (`skeleton/contrib`)
 
 Algumas apps genéricas — como a agenda e o livro contábil — são distribuídas **dentro do wheel do núcleo**, em `skeleton/contrib/<pacote>`, evitando pacotes `.skapp` separados e matrizes de compatibilidade com o core. Agenda e livro contábil são **bibliotecas** (`kind: "bundled_library"`): capacidades consumidas por outras apps via API de serviços, nunca escolhidas isoladamente pela organização.
