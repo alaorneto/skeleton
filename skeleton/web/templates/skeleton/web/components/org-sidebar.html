@@ -1,9 +1,10 @@
 {% load i18n skeleton_format %}{% comment %}
 Menu lateral da organização. No desktop fica fixo à esquerda; no celular vira um
 painel recolhível (Flowbite collapse) e, sem JavaScript, permanece aberto.
-Fora da área de configuração: só o Início e as telas dos apps ativos; a engrenagem ao lado do
-nome leva à área (#621), aberta a todo membro pelo grupo pessoal "Você" (#1029). Nas rotas da
-área, o menu de configuração.
+Fora da área de configuração: só o Início e as telas dos apps ativos; "Configuração", no pé do
+trilho, leva à área (#621, #1256), aberta a todo membro pelo grupo pessoal "Você" (#1029). Nas
+rotas da área, o menu de configuração. No topo, o seletor de organização (a partir de lg; abaixo
+dele o cabeçalho mantém o seu), num <details> sem script.
 Links não concedem acesso: cada tela revalida a autorização no servidor.
 {% endcomment %}
 {% url 'web:dashboard' organization_id as dashboard_url %}{% url 'web:organization-admin' organization_id as settings_hub_url %}
@@ -12,13 +13,18 @@ Links não concedem acesso: cada tela revalida a autorização no servidor.
     <span class="flex min-w-0 items-center gap-2">{% include "skeleton/web/components/icon.html" with name="organization"|concept_icon %}<span class="truncate">{{ current_organization.organization_name|default:_("Organização") }}</span></span>
     <span class="sr-only">— {% if settings_area %}{% translate "menu de configuração" %}{% else %}{% translate "menu da organização" %}{% endif %}</span>{% include "skeleton/web/components/icon.html" with name="chevron-down" class="size-4 transition-transform group-aria-expanded:rotate-180" %}
   </button>
-  <nav id="org-sidebar" aria-label="{% if settings_area %}{% translate "Configuração" %}{% else %}{% translate "Organização" %}{% endif %}" class="sidebar hidden lg:block! max-lg:noscript:block! max-lg:mb-6">
-    <div class="sidebar-org flex items-start justify-between gap-2">
-      <div class="min-w-0">
-        <p class="page-eyebrow">{% if settings_area %}{% translate "Configuração" %}{% else %}{% translate "Organização" %}{% endif %}</p>
-        <p class="truncate text-sm font-semibold text-heading">{{ current_organization.organization_name|default:"—" }}</p>
-      </div>
-      {% if can_open_settings and not settings_area %}<a class="btn btn-ghost btn-sm shrink-0 px-2" href="{{ settings_hub_url }}" aria-label="{% translate "Configuração" %}" title="{% translate "Configuração" %}">{% include "skeleton/web/components/icon.html" with name="configuration"|concept_icon %}</a>{% endif %}
+  <nav id="org-sidebar" aria-label="{% if settings_area %}{% translate "Configuração" %}{% else %}{% translate "Organização" %}{% endif %}" class="sidebar hidden lg:flex! max-lg:noscript:block! max-lg:mb-6">
+    <div class="sidebar-org">
+      {% if site_mode %}<p class="org-switcher-current">{% include "skeleton/web/components/avatar.html" with name=current_organization.organization_name size="sm" %}<span class="min-w-0 truncate">{{ current_organization.organization_name|default:"—" }}</span></p>
+      {% else %}<details class="org-switcher">
+        <summary><span class="sr-only">{% translate "Organização atual:" %} </span>{% include "skeleton/web/components/avatar.html" with name=current_organization.organization_name size="sm" %}<span class="min-w-0 flex-1 truncate">{{ current_organization.organization_name|default:"—" }}</span><span class="sr-only"> — {% translate "trocar de organização" %}</span>{% include "skeleton/web/components/icon.html" with name="chevron-down" class="size-4 shrink-0 text-body-subtle" %}</summary>
+        <div class="org-switcher-panel">
+          <p class="dropdown-heading">{% translate "Suas organizações" %}</p>
+          <ul class="dropdown-list">{% for membership in organization_memberships %}{% url 'web:dashboard' membership.organization_id as organization_url %}<li><a class="nav-link" href="{{ organization_url }}"{% if membership.organization_id == current_organization.organization_id %} aria-current="true"{% endif %}>{% include "skeleton/web/components/avatar.html" with name=membership.organization_name size="sm" %}<span class="min-w-0 truncate">{{ membership.organization_name }}</span>{% if membership.organization_id == current_organization.organization_id %}{% include "skeleton/web/components/icon.html" with name="check" class="ms-auto size-4 text-fg-brand" %}{% endif %}</a></li>{% endfor %}</ul>
+          {% url 'web:home' as home_url %}<div class="dropdown-footer"><a class="nav-link" href="{{ home_url }}">{% include "skeleton/web/components/icon.html" with name="organization"|concept_icon %}{% translate "Todas as organizações" %}</a></div>
+        </div>
+      </details>{% endif %}
+      {% if settings_area %}<p class="sidebar-area">{% translate "Configuração" %}</p>{% endif %}
     </div>
     {% if settings_area %}
     <ul class="sidebar-list">
@@ -47,5 +53,6 @@ Links não concedem acesso: cada tela revalida a autorização no servidor.
     <p class="px-3 text-sm/6 text-body-subtle">{% if organization_without_apps and can_manage_applications %}{% translate "Nenhum aplicativo em uso." %} <a href="{{ dashboard_url }}#apps-getting-started">{% translate "Comece por aqui" %}</a>{% elif organization_without_apps %}{% translate "Peça a quem administra a organização para liberar os aplicativos." %}{% else %}{% translate "Nenhum aplicativo disponível." %}{% endif %}</p>
     {% endif %}
     {% endif %}
+    {% if can_open_settings and not settings_area %}<div class="sidebar-foot"><a class="sidebar-link" href="{{ settings_hub_url }}">{% include "skeleton/web/components/icon.html" with name="configuration"|concept_icon %}{% translate "Configuração" %}</a></div>{% endif %}
   </nav>
 </div>

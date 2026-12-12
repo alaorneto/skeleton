@@ -341,7 +341,7 @@ svg[data-icon] {
   /* Cabeçalho: menus da organização, da plataforma e da conta. Dropdowns do
    * Flowbite no desktop; listas empilhadas no menu principal do celular. */
   .primary-nav {
-    @apply max-md:absolute max-md:inset-x-0 max-md:top-16 max-md:z-30 max-md:max-h-[calc(100dvh-4rem)] max-md:overflow-y-auto max-md:border-b max-md:border-default max-md:bg-neutral-primary-soft max-md:px-4 max-md:pt-2 max-md:pb-4 max-md:shadow-pop md:ms-2 md:flex-1 md:items-center md:gap-2;
+    @apply max-md:absolute max-md:inset-x-0 max-md:top-16 max-md:z-30 max-md:max-h-[calc(100dvh-4rem)] max-md:overflow-y-auto max-md:border-b max-md:border-default max-md:bg-neutral-primary-soft max-md:px-4 max-md:pt-2 max-md:pb-4 max-md:shadow-pop md:ms-2 md:flex-1 md:items-center md:gap-2 lg:ms-0;
   }
   .header-end {
     @apply flex flex-col max-md:mt-2 max-md:border-t max-md:border-default max-md:pt-2 md:ms-auto md:flex-row md:items-center md:gap-2;
@@ -361,14 +361,38 @@ svg[data-icon] {
   /* Busca global no cabeçalho (#584): só dentro de uma organização com tabela marcada. A caixa
      aparece no menu do celular e a partir de xl; entre md e xl, onde o cabeçalho não tem espaço
      para ela, um link só com o ícone leva à página de busca. */
+  /* A partir de lg a caixa começa na divisória do trilho e ocupa o espaço livre (#1256). */
   .header-search {
-    @apply flex items-center gap-2 max-md:px-3 max-md:py-2 md:max-xl:hidden;
+    @apply flex items-center gap-2 max-md:px-3 max-md:py-2 md:max-lg:hidden lg:max-w-xl lg:flex-1;
     & input {
-      @apply min-w-0 flex-1 py-1.5 text-sm/5 md:w-48;
+      @apply min-w-0 flex-1 py-1.5 text-sm/5;
     }
   }
   .header-search-link {
-    @apply max-md:hidden xl:hidden;
+    @apply max-md:hidden lg:hidden;
+  }
+  /* Notificações e Tarefas (#1256): botão de ícone com contador no canto, que some em zero. No menu
+     do celular, o rótulo aparece ao lado do ícone. */
+  .header-icon {
+    @apply relative flex items-center gap-2 rounded-base px-3 py-2 text-sm/5 font-medium text-body no-underline transition-colors hover:bg-neutral-tertiary hover:text-heading md:size-9 md:justify-center md:px-0 md:py-0;
+    & svg {
+      @apply text-body-subtle;
+    }
+    & .counter {
+      @apply max-md:ms-auto md:absolute md:-end-1 md:-top-1 md:min-w-4 md:px-1 md:py-0 md:text-[0.6875rem]/4 md:ring-2 md:ring-neutral-primary-soft;
+    }
+    & .counter-empty {
+      @apply hidden;
+    }
+  }
+  .header-icon[aria-current] {
+    @apply bg-brand-softer text-fg-brand;
+    & svg {
+      @apply text-fg-brand;
+    }
+  }
+  .header-icon-label {
+    @apply md:sr-only;
   }
   .header-link[aria-current] {
     @apply bg-brand-softer text-fg-brand md:border-brand-subtle md:bg-brand-softer;
@@ -448,11 +472,34 @@ svg[data-icon] {
   }
 
   /* Menu lateral da organização e da plataforma (Flowbite sidebar). */
+  /* O trilho é um painel próprio (#1256): no desktop ocupa a altura da tela, com o seletor de
+     organização no topo e Configuração no pé. */
   .sidebar {
-    @apply max-lg:rounded-card max-lg:border max-lg:border-default max-lg:bg-neutral-primary-soft max-lg:p-2 max-lg:shadow-card lg:sticky lg:top-24;
+    @apply rounded-card border border-default bg-neutral-primary-soft p-2 shadow-card lg:sticky lg:top-24 lg:flex lg:max-h-[calc(100dvh-8rem)] lg:min-h-[calc(100dvh-8rem)] lg:flex-col lg:overflow-y-auto;
   }
   .sidebar-org {
-    @apply mb-2 border-b border-default px-3 pt-1 pb-3 max-lg:hidden;
+    @apply mb-1 border-b border-default pb-2 max-lg:hidden;
+  }
+  .sidebar-area {
+    @apply mt-2 px-3 text-xs/5 font-semibold text-fg-brand label-case;
+  }
+  .org-switcher {
+    @apply relative;
+    & > summary {
+      @apply flex cursor-pointer list-none items-center gap-2.5 rounded-base px-2 py-2 text-sm/5 font-semibold text-heading transition-colors hover:bg-neutral-tertiary [&::-webkit-details-marker]:hidden;
+    }
+    &[open] > summary {
+      @apply bg-neutral-tertiary;
+    }
+  }
+  .org-switcher-current {
+    @apply flex items-center gap-2.5 px-2 py-2 text-sm/5 font-semibold text-heading;
+  }
+  .org-switcher-panel {
+    @apply mt-1 rounded-base border border-default bg-neutral-secondary-soft p-1;
+  }
+  .sidebar-foot {
+    @apply mt-auto border-t border-default pt-2 max-lg:mt-4;
   }
   .sidebar-heading {
     @apply mt-5 mb-1 px-3 text-xs/5 font-semibold text-body-subtle label-case;

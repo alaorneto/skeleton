@@ -175,7 +175,7 @@ python manage.py runserver 0.0.0.0:8000
 1. Abra `http://skeleton.test:8000/` e faça login. **Esperado:** exibição de "Minhas organizações", como de costume.
 2. Em `/o/<uuid da acme>/settings/`, ative o endereço próprio. **Esperado:** aviso sobre os dados que ficarão públicos; após salvar, a opção permanece marcada.
 3. Abra `http://acme.skeleton.test:8000/` em outra aba. **Esperado:** sessão já autenticada (cookie compartilhado), painel da organização sem seletor de organização nem link "Plataforma", e URLs sem o prefixo `/o/`.
-4. Navegue por uma app, um registro, Notificações e Tarefas; pela engrenagem ao lado do nome da organização, acesse a área de configuração (`/admin/`), Tabelas e Configurações gerais. **Esperado:** URLs limpas (`/admin/`, `/catalog/`, `/settings/`), contadores restritos à organização e menu lateral com "Voltar para a organização".
+4. Navegue por uma app, um registro, Notificações e Tarefas; por "Configuração", no pé do menu lateral, acesse a área de configuração (`/admin/`), Tabelas e Configurações gerais. **Esperado:** URLs limpas (`/admin/`, `/catalog/`, `/settings/`), contadores restritos à organização e menu lateral com "Voltar para a organização".
 5. Acesse `http://acme.skeleton.test:8000/o/<uuid de outra organização>/`. **Esperado:** 404 "Not found.".
 6. Acesse `http://naoexiste.skeleton.test:8000/` e `http://www.skeleton.test:8000/`. **Esperado:** o mesmo 404 "Not found.".
 7. Faça logout e abra `http://acme.skeleton.test:8000/accounts/login/`. **Esperado:** nome, cores e logo da organização, com título "Entrar · `<nome>`".
