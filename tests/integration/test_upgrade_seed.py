@@ -42,4 +42,16 @@ def test_the_seed_creates_people_and_organizations_and_the_fingerprint_sees_them
         operator = User.objects.get(email=rehearsal.OPERATOR_EMAIL)
         assert is_platform_admin(operator) and has_totp(operator)
         assert Authenticator.objects.filter(user=operator).count() == 1
+    # Each login of the operator through the screens moves its last_login: not the seeded data.
+    with owner_connection() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            "UPDATE skeleton.sk_accounts_user SET last_login = now(), revision = revision + 1 WHERE email = %s",
+            [rehearsal.OPERATOR_EMAIL],
+        )
+    assert fingerprint() == after
+    with owner_connection() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            "UPDATE skeleton.sk_accounts_user SET last_login = now(), revision = revision + 1 WHERE email LIKE 'ana@%%'"
+        )
+    assert fingerprint() != after
     connections["default"].close()

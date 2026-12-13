@@ -147,12 +147,22 @@ def migration_leaf(directory: Path) -> str:
     return names[-1]
 
 
+# The operator's own rows change with each login through the screens (``last_login``), so the
+# fingerprint leaves them out (#1244): it proves the data the update must not touch stays the same.
+FINGERPRINT_EXCLUDED = {
+    "sk_accounts_user": f"t.email <> '{OPERATOR_EMAIL}'",
+    "account_emailaddress": f"t.email <> '{OPERATOR_EMAIL}'",
+}
+
+
 def fingerprint_sql() -> str:
     """One line: md5 of the seeded rows, of django_migrations and of the schema's columns."""
-    parts = [
-        f"(SELECT coalesce(md5(string_agg(md5(t::text), ',' ORDER BY md5(t::text))), '') FROM skeleton.{table} t)"  # noqa: S608 - fixed table names
-        for table in SEEDED_TABLES
-    ]
+    parts = []
+    for table in SEEDED_TABLES:
+        where = f" WHERE {FINGERPRINT_EXCLUDED[table]}" if table in FINGERPRINT_EXCLUDED else ""
+        parts.append(
+            f"(SELECT coalesce(md5(string_agg(md5(t::text), ',' ORDER BY md5(t::text))), '') FROM skeleton.{table} t{where})"  # noqa: S608 - fixed table names
+        )
     parts.append("(SELECT md5(string_agg(app || '.' || name, ',' ORDER BY app, name)) FROM skeleton.django_migrations)")
     parts.append(
         "(SELECT md5(string_agg(table_name || '.' || column_name || ':' || data_type, ','"
