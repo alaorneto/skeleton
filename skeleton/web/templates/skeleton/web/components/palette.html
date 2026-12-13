@@ -9,8 +9,8 @@ submits this same form to the search page, also by POST.
     <label class="sr-only" id="search-palette-label" for="search-palette-q">{% translate "Buscar na organização" %}</label>
     {% include "skeleton/web/components/icon.html" with name="search" class="size-5 shrink-0 text-body-subtle" %}
     <input id="search-palette-q" type="search" name="q" minlength="2" maxlength="200" required autocomplete="off" role="combobox" aria-expanded="false" aria-controls="search-palette-results" aria-autocomplete="list" placeholder="{% translate "Buscar registros e telas" %}">
-    <kbd>Esc</kbd>
+    <kbd>{% translate "Esc" %}</kbd>
   </form>
   <div class="palette-results" id="search-palette-results" role="listbox" aria-label="{% translate "Resultados" %}" aria-live="polite"></div>
-  <p class="palette-footer"><span><kbd>↑</kbd><kbd>↓</kbd> {% translate "andar" %}</span><span><kbd>Enter</kbd> {% translate "abrir" %}</span><span><kbd>Esc</kbd> {% translate "fechar" %}</span></p>
+  <p class="palette-footer"><span><kbd>↑</kbd><kbd>↓</kbd> {% translate "andar" %}</span><span><kbd>{% translate "Enter" %}</kbd> {% translate "abrir" %}</span><span><kbd>{% translate "Esc" %}</kbd> {% translate "fechar" %}</span></p>
 </dialog>

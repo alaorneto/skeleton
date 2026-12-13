@@ -1228,7 +1228,7 @@ enhance(document);
   const results = dialog.querySelector(".palette-results");
   const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
   for (const hint of document.querySelectorAll("[data-palette-hint]")) {
-    hint.textContent = mac ? "⌘ K" : "Ctrl K";
+    if (mac) hint.textContent = "⌘ K";  // Elsewhere the translated "Ctrl K" of the template.
     hint.hidden = false;
   }
   let opener = null;
