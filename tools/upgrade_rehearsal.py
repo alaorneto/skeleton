@@ -52,6 +52,9 @@ RELEVANT = (
     ".github/workflows/ci.yml",
     "skeleton/system/management/commands/migrate_atomic.py",
     "skeleton/common/migration_operations.py",
+    # The rescue console at the address of the site (#1229): the gate of the web and its relay.
+    "skeleton/deployment.py",
+    "skeleton/system/rescue.py",
 )
 SEED_PREFIX = "rehearsal"
 SEEDED_TABLES = (

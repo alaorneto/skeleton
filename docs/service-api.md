@@ -195,7 +195,7 @@ O manifesto de `billing` declara `com.example.tasks` em `dependencies`. Não exi
 
 Apps da mesma [suíte](concepts.md#suíte-de-apps) seguem exatamente essas regras: estar no mesmo repositório não libera nenhum import além do `service_api`, e a dependência é declarada como qualquer outra. Como as apps da suíte sobem de versão juntas, a faixa costuma cobrir a linha *major* da suíte (`">=1.4.0,<2.0.0"`); uma quebra de contrato em qualquer app é *major* da suíte inteira, e `package suite-version` recusa uma versão que alguma dessas faixas deixaria de aceitar ([criar uma suíte](extending.md#criar-uma-suíte-de-apps)).
 
-Apps first-party, como a agenda, são declaradas da mesma maneira — pelo `app_id` com a faixa correspondente à versão do core: `"dependencies": {"org.skeleton.calendar": ">=0.23.0,<0.24.0"}`. Como a agenda e o livro contábil são bibliotecas first-party, a dependência é sempre satisfeita (a biblioteca é instalada junto com a app) e fica automaticamente efetiva nas organizações em que a app está ativa, sem exigir ativação própria — tanto em apps do projeto quanto em pacotes `.skapp` ([extensão](extending.md#apps-first-party-do-núcleo-skeletoncontrib)).
+Apps first-party, como a agenda, são declaradas da mesma maneira — pelo `app_id` com a faixa correspondente à versão do core: `"dependencies": {"org.skeleton.calendar": ">=0.24.0,<0.25.0"}`. Como a agenda e o livro contábil são bibliotecas first-party, a dependência é sempre satisfeita (a biblioteca é instalada junto com a app) e fica automaticamente efetiva nas organizações em que a app está ativa, sem exigir ativação própria — tanto em apps do projeto quanto em pacotes `.skapp` ([extensão](extending.md#apps-first-party-do-núcleo-skeletoncontrib)).
 
 ## Superfícies públicas do núcleo para apps
 
@@ -206,6 +206,7 @@ Uma app só pode importar do núcleo os nomes listados abaixo. A coluna "Uso" re
 | `skeleton.service_api` e submódulos | Base, erros, DTOs e serviços do núcleo |
 | `skeleton.service_api.insights` | `register_instance_metric`: métricas da app somadas aos números de gestão da instância; recusa prefixos do núcleo (`organizations`, `members`, `storage`, `apps`, `billing`), exige códigos `^[a-z0-9_.]{1,120}$` e isola falhas por coletor ([API de gestão](platform-api.md#resumo-e-métricas-skeletoninsights)) |
 | `skeleton.service_api.outbound`, `skeleton.service_api.app_secrets`, `skeleton.service_api.inbound_webhooks`, `skeleton.service_api.public_links`, `skeleton.service_api.mail` | Integrações externas (desde 0.22.0, [#1200](https://github.com/alaorneto/skeleton/issues/1200)): só os serviços, os DTOs e os registros em `ready()` — `OutboundService`, `OutboundResponse`; `AppSecretService`, `SealedSecret`; `InboundWebhookService`, `InboundDeliveryData`, `InboundRequest`, `InboundEvent`, `InboundRejected`, `register_inbound_webhook`; `PublicLinkService`, `IssuedLink`, `PublicLinkVisit`, `PublicLinkPage`, `register_public_link`; `MailService`, `MailReceipt`. O transporte da saída nunca é contrato: os testes o trocam por `skeleton.testing.outbound` ([integrações externas](extending.md#integrações-externas-das-apps)) |
+| `skeleton.service_api.memo` | `request_memo`, também importável de `skeleton.service_api`: guarda o resultado de uma leitura pelo tempo de uma requisição ([memo de leitura por requisição](#memo-de-leitura-por-requisição), desde 0.24.0, [#1222](https://github.com/alaorneto/skeleton/issues/1222)), e o piso `REQUEST_MEMO_CORE_MINIMUM` |
 | `skeleton.common.models` | Bases `SystemRecord`, `OrganizationRecord`, `SecuredRecord` e o `SealableMixin` dos registros selados |
 | `skeleton.common.money` | Dinheiro em inteiros da menor unidade: `parse`, `format_amount`, `scale`, `percent`, `exponent`, `validate_currency` e a tabela `CURRENCY_EXPONENTS` |
 | `skeleton.common.markdown` | Texto formatado em Markdown ([texto formatado](ui-design.md#texto-formatado-markdown)): `render_html` (HTML já escapado), `to_plain_text` (texto sem marcadores), `validate_features`, a lista `FEATURES`, o limite `MAX_SOURCE_LENGTH` e os erros `MarkdownError` e `MarkdownTooLong`; nos templates, os filtros `markdown` e `markdown_plain` de `{% load skeleton_markdown %}` |
@@ -218,6 +219,7 @@ Uma app só pode importar do núcleo os nomes listados abaixo. A coluna "Uso" re
 | `skeleton.system.record_operations` | `RecordOperations`, `register_record_operations` |
 | `skeleton.system.administration` | `register_admin_requirement` em `ready()`: a condição que uma tela `custom` de organização exige em `require`; com motivo, a tela abre só para leitura e recusa gravações ([telas de configuração](application-admin-ui-plan.md#condição-da-tela-require)) |
 | `skeleton.system.dashboard_widgets` | `DashboardWidget`, `register_dashboard_widget` ([quadros do painel da organização](extending.md#quadros-do-painel-da-organização)) |
+| `skeleton.system.search_providers` | `SearchProvider`, `ProviderHit`, `ProviderResults`, `register_search_provider` ([provedores de busca](extending.md#provedores-de-busca), desde 0.24.0, [#1245](https://github.com/alaorneto/skeleton/issues/1245)) |
 | `skeleton.system.navigation_visibility` | `register_navigation_visibility` em `ready()` (desde 0.16.0): o predicado que esconde as entradas da app no menu e na página inicial de quem não tem nada a usar nela ([visibilidade no menu](extending.md#visibilidade-da-app-no-menu)) |
 | `skeleton.system.slots` | Encaixes de interface (desde 0.15.0, [#1051](https://github.com/alaorneto/skeleton/issues/1051)): `Slot` e `declare_slot` para reservar um lugar nas telas da própria app; `SlotContribution` e `contribute` para preencher o encaixe de outra app só pelo nome, sem importá-la nem declará-la em `dependencies`; `Highlight`, `Notice` e `SlotItem`, o que o `context` da contribuição devolve e o que a tela recebe ([encaixes de interface](extending.md#encaixes-de-interface)) |
 | `skeleton.system.setup_wizard` | Assistente de configuração da organização (desde 0.18.0, [#1106](https://github.com/alaorneto/skeleton/issues/1106)): `SetupStep` e `register_setup_step` em `ready()` ([assistente de configuração da organização](extending.md#assistente-de-configuração-da-organização)) |
@@ -526,21 +528,33 @@ Gerencia [comentários](comments.md) em registros de tabelas que declaram `Comme
 
 ### SearchService
 
-Expõe a [busca global](extending.md#busca-global) sobre tabelas marcadas com `GlobalSearchPolicy` para apps que queiram integrá-la às próprias telas (a API REST e a página web chamam o mesmo gateway). Método com `since="0.2.0"`.
+Expõe a [busca global](extending.md#busca-global) sobre tabelas marcadas com `GlobalSearchPolicy` e, desde 0.24.0, sobre os [provedores de busca](extending.md#provedores-de-busca) das apps, para apps que queiram integrá-la às próprias telas (a API REST e a página web chamam o mesmo gateway). Método com `since="0.2.0"`.
 
 ```python
 from skeleton.service_api.search import SearchService
 
 results = SearchService().search(actor=request.user, query="contr", limit=5)  # SearchResults
-for group in results.groups:  # Um SearchGroup por tabela com resultado.
-    print(group.label, [hit.label for hit in group.hits], group.has_more)
+for group in results.groups:  # Um SearchGroup por tabela ou provedor com resultado.
+    print(group.key, group.label, [(hit.label, hit.detail, hit.url) for hit in group.hits], group.has_more)
 ```
 
 | Método | Autorização | Erros |
 |---|---|---|
-| `search(*, actor, query, limit=5) -> SearchResults` | leitura de cada tabela (`TablePermission`, escopos do token e app ativa) e de cada registro (`authorized_queryset`); tabelas ilegíveis não geram grupo, assim como tabelas sem resultados | `InvalidInput` (`query` fora de 2 a 200 caracteres ou não textual, `limit` fora de 1 a 20 ou não inteiro); `Forbidden` (ator divergente); `ContextRequired` (sem organização no contexto) |
+| `search(*, actor, query, limit=5) -> SearchResults` | leitura de cada tabela (`TablePermission`, escopos do token e app ativa) e de cada registro (`authorized_queryset`); cada provedor só roda com a app dona efetiva e a porta dele satisfeita, e autoriza pela API de serviços da própria app; tabelas ilegíveis e provedores recusados não geram grupo, assim como grupos sem resultados | `InvalidInput` (`query` fora de 2 a 200 caracteres ou não textual, `limit` fora de 1 a 20 ou não inteiro); `Forbidden` (ator divergente ou pessoa externa); `ContextRequired` (sem organização no contexto). A falha de um provedor nunca é erro da busca: o grupo dele fica de fora |
 
-`SearchResults` traz `query` (termo normalizado com espaços colapsados) e `groups`; cada `SearchGroup` traz `table_key`, `label` (rótulo da tabela), `hits` e `has_more` (indica haver mais resultados além de `limit`); cada `SearchHit` traz `sysid` e `label` (o campo de título do registro, nunca `__str__`). A operação é puramente de leitura, sem efeitos, commit ou contexto próprio.
+`SearchResults` traz `query` (termo normalizado com espaços colapsados) e `groups`, na ordem declarada (tabelas e provedores juntos). Cada `SearchGroup` traz `table_key`, `label` (rótulo do grupo), `hits` e `has_more` (indica haver mais resultados além de `limit`); cada `SearchHit` traz `sysid` e `label` (o campo de título do registro, nunca `__str__`, ou o título dado pelo provedor). A operação é puramente de leitura, sem efeitos, commit ou contexto próprio.
+
+Campos acrescentados em 0.24.0 ([#1245](https://github.com/alaorneto/skeleton/issues/1245)), todos com valor padrão, sem mudar os anteriores:
+
+| Campo | Grupo de tabela | Grupo de provedor |
+|---|---|---|
+| `SearchGroup.key` | a chave da tabela (igual a `table_key`) | o nome do provedor (`<app>.<slug>`) |
+| `SearchGroup.table_key` (já existia) | a chave da tabela | `""` |
+| `SearchHit.sysid` (já existia; agora `UUID \| None`) | o `sysid` do registro | `None` |
+| `SearchHit.url` | o caminho da página do registro na mesma origem | o caminho da tela da própria app |
+| `SearchHit.detail` | `""` | a segunda linha dada pelo provedor (um código, um estado) |
+
+Uma app que consome a busca e monta links a partir de `table_key` e `sysid` deve passar a usar `url`, que vale para os dois tipos de grupo. O termo é dado da pessoa: não o grave em log nem o ponha numa URL ([privacidade](privacy.md#termo-da-busca-global)).
 
 ### SequenceService
 
@@ -646,6 +660,60 @@ Desde 0.22.0 ([#1200](https://github.com/alaorneto/skeleton/issues/1200)). Os ci
 `OutboundResponse` traz `status`, `headers` (pares com nomes em minúsculas), `body_base64` e `truncated`, com `header(name)`, `content()`, `text()` e `json()`; redirecionamentos voltam como 3xx. `SealedSecret` traz o texto cifrado e o keyring, nunca mostra o valor em `repr`/`str` e decifra em `reveal()`. `InboundDeliveryData` traz `sysid`, `code`, `event_id`, `event_type`, `content_type`, `received_at`, `body_base64` (vazio depois da retenção curta) e `body_purged`, com `content()`, `text()` e `json()`. `IssuedLink` traz `sysid`, `scope`, `path`, `url` (vazio sem endereço público), `expires_at`, `max_uses` e `token`, que só existe nesta resposta. `MailReceipt` traz `sysid`, `state` e `duplicate`.
 
 `register_inbound_webhook("<app>.<código>", verifier, job)` e `register_public_link("<app>.<escopo>", handler)` são funções de registro em `ready()`, não métodos de serviço; os contratos do verificador e do handler estão em [webhooks recebidos por apps](webhooks.md#webhooks-recebidos-por-apps) e [links públicos de apps](access-control.md#links-públicos-de-apps). O email está em [notificações](notifications.md#email-enviado-por-apps).
+
+### Memo de leitura por requisição
+
+`request_memo(namespace, key, loader)` guarda o resultado de uma leitura até a requisição terminar ([#1222](https://github.com/alaorneto/skeleton/issues/1222), desde 0.24.0). É uma função de `skeleton.service_api`, não um método de serviço.
+
+Cada método de serviço é autossuficiente: autoriza e lê o que precisa. Uma página que chama oito métodos sobre o mesmo registro lê e autoriza esse registro oito vezes. Com o memo, a leitura acontece na primeira chamada e as outras recebem o mesmo valor:
+
+```python
+from skeleton.service_api import ServiceAPI, request_memo, service_method
+
+
+class TaskService(ServiceAPI):
+    app_label = "tasks"
+
+    @service_method(read_only=True, since="1.4")
+    def project(self, *, actor: User, project_id: UUID) -> ProjectInfo:
+        """Devolve um projeto legível pelo ator."""
+        return self._project(actor, project_id)
+
+    @service_method(read_only=True, since="1.4")
+    def open_tasks(self, *, actor: User, project_id: UUID) -> Page[TaskInfo]:
+        """Lista as tarefas abertas de um projeto legível pelo ator."""
+        project = self._project(actor, project_id)  # Não lê de novo na mesma requisição.
+        ...
+
+    def _project(self, actor: User, project_id: UUID) -> ProjectInfo:
+        return request_memo("tasks.project", project_id, lambda: self._read_project(actor, project_id))
+
+    def _read_project(self, actor: User, project_id: UUID) -> ProjectInfo:
+        project = authorized_queryset(Project, user=actor, action="read").get(pk=project_id)
+        return ProjectInfo(sysid=project.pk, name=project.name, revision=project.revision)
+```
+
+| Parte | Regra |
+|---|---|
+| `namespace` | `"<app_label>.<nome>"`, em minúsculas: diz o que está guardado. Outro formato levanta `ValueError` |
+| `key` | Qualquer valor hashable que distingue uma leitura da outra: os identificadores e os filtros de que ela depende. O ator, a organização e o tipo de contexto não precisam entrar: o núcleo já os põe na chave |
+| `loader` | Função sem argumentos que faz a leitura já autorizada. Uma exceção dela sobe para quem chamou e não fica guardada: `NotFound` é decidido de novo na chamada seguinte |
+| Valor | DTO imutável, tupla, `frozenset` ou tipo primitivo, os mesmos tipos que um método de serviço devolve. Modelo, queryset, lista, dicionário, gerador e `float` são recusados com `TypeError` |
+
+Como o valor é isolado e quando deixa de valer:
+
+- **Só nesta requisição.** O valor vive no memo da requisição ou, num job, na unidade de trabalho de uma organização. Nunca fica no processo nem passa para outra requisição. Fora de uma requisição ou de um contexto de organização, o `loader` roda a cada chamada.
+- **Só neste contexto.** A chave junta banco, organização, ator e tipo de contexto (membro, portal, sistema, plataforma, escopos de token). O que foi lido para um ator ou para o portal nunca responde a outro.
+- **Só até a primeira gravação.** Qualquer gravação de registro na requisição encerra o memo: criar, editar, excluir, restaurar, `update()` e `delete()` de queryset, `bulk_create` e gravações em tabelas operacionais do núcleo. O que estava guardado é descartado e o `loader` passa a rodar a cada chamada até a requisição terminar. A requisição é uma transação só; um valor lido depois da gravação poderia ser o de um savepoint desfeito mais adiante. Uma página que só lê não grava nada, e o memo dura a página inteira.
+- **Não concede acesso.** O memo guarda o que o serviço já autorizou para aquele ator naquele contexto. Guarde o resultado depois da autorização, nunca um dado bruto que outro método entregaria sem conferir.
+
+Quando não usar:
+
+- Leitura que uma gravação por SQL direto pode mudar durante a requisição (por exemplo, o próximo número de uma sequência). Esse tipo de gravação não passa pelos modelos de registro e o memo não fica sabendo.
+- Valor que precisa refletir o instante da chamada: relógio, fila de jobs, resposta de serviço externo.
+- Cache entre requisições. O memo não substitui o cache por processo do núcleo nem um índice no banco.
+
+Uma app que usa `request_memo` declara `compatibility.skeleton` com piso `REQUEST_MEMO_CORE_MINIMUM` (0.24.0). Nos testes, cada teste abre o próprio contexto, então o memo nunca passa de um teste para outro.
 
 ### Superfícies do núcleo sobre os serviços
 

@@ -185,7 +185,7 @@ Executar novamente após interrupção conclui sem duplicar registros, e organiz
 
 Em desenvolvimento, `manage.py set_app_availability <app_label> --mode all|selected [--grant SLUG] [--enable SLUG]` libera e ativa a app nas organizações informadas (uma transação por organização). `check_skeleton_schema` avisa quando uma app carregada não possui linha de disponibilidade. Em testes, `skeleton.testing.applications` oferece `open_app`, `activate_app` e `apps_open_by_default`.
 
-Para registrar tipos temporariamente em testes, `skeleton.testing.registries` isola os registries do núcleo e restaura o estado original ao sair (mesmo em falha): `isolated_job_types()` (tipos de job e periódicos), `isolated_event_types()` (copia os do núcleo; consumidores vazios ou preservados com `keep_consumers=True`), `isolated_notification_types()`, `isolated_token_scopes()` e `table_spec_override(table_key, **mudanças)`. Utilize-os em uma fixture com `yield` dentro do bloco `with`, sem misturar com `monkeypatch` no mesmo registry (a ordem de teardown corromperia o estado dos testes seguintes).
+Para registrar tipos temporariamente em testes, `skeleton.testing.registries` isola os registries do núcleo e restaura o estado original ao sair (mesmo em falha): `isolated_job_types()` (tipos de job e periódicos), `isolated_event_types()` (copia os do núcleo; consumidores vazios ou preservados com `keep_consumers=True`), `isolated_notification_types()`, `isolated_token_scopes()`, `isolated_search_providers()` (copia os [provedores de busca](#provedores-de-busca) registrados, ou começa vazio com `keep_existing=False`) e `table_spec_override(table_key, **mudanças)`. Utilize-os em uma fixture com `yield` dentro do bloco `with`, sem misturar com `monkeypatch` no mesmo registry (a ordem de teardown corromperia o estado dos testes seguintes).
 
 Tabelas `SecuredRecord` podem habilitar anexos via `TableSpec(attachments=AttachmentPolicy(max_bytes=..., types=(...)))` — com autorização derivada do registro alvo, contagem na cota da organização e bloqueio de download até passar pelo antivírus quando configurado ([arquivos e anexos](files.md#anexos)) — e comentários via `TableSpec(comments=CommentPolicy())`, permitindo leitura e criação a quem lê o registro, edição apenas ao autor e moderação ao administrador ([comentários](comments.md)).
 
@@ -238,6 +238,32 @@ A declaração no manifesto é obrigatória para novos releases:
 
 O módulo deve estar dentro do pacote da app e `classes` deve conter nomes simples. Declarar o campo exige `compatibility.skeleton` com piso mínimo `SERVICE_API_CORE_MINIMUM` (suportado por todo núcleo publicado; `package build` grava o piso no artefato). Os checks `E018`/`E019` e o `package doctor` validam o contrato, enquanto o [kit de testes](service-api.md#kit-de-testes-de-contrato) comprova autorização, isolamento e CAS. O exemplo Notes (`examples/notes/service_api.py`) e o gerador já seguem esse padrão. Imports dinâmicos (`importlib`, `__import__`) escapam da análise estática e continuam sendo verificados em revisão de código.
 
+#### Leituras repetidas na mesma página
+
+Uma tela costuma chamar vários métodos de serviço sobre o mesmo registro: o cabeçalho, as abas, um painel, uma contagem. Cada método autoriza e lê por conta própria, e a página paga a mesma leitura várias vezes. Para isso existe o [memo de leitura por requisição](service-api.md#memo-de-leitura-por-requisição) ([#1222](https://github.com/alaorneto/skeleton/issues/1222), núcleo 0.24.0 em diante):
+
+```python
+from skeleton.service_api import request_memo
+
+
+def _project(self, actor, project_id):
+    return request_memo("tasks.project", project_id, lambda: self._read_project(actor, project_id))
+```
+
+Use o memo para:
+
+- o registro que vários métodos da mesma página leem e autorizam (o contêiner de uma tela de detalhe);
+- configuração da organização que toda tela da app consulta;
+- o resultado de outro serviço que a página pede mais de uma vez.
+
+Não use o memo para:
+
+- passar modelo ou queryset entre métodos: o valor guardado é DTO imutável, tupla, `frozenset` ou tipo primitivo, e o resto é recusado;
+- leitura que muda por SQL direto na mesma requisição, como o próximo número de uma sequência;
+- guardar valor entre requisições, em atributo de módulo ou em `request`: o memo termina com a requisição.
+
+Depois da primeira gravação de registro, o memo não guarda mais nada até a requisição terminar. Numa ação que grava, leia antes o que precisar ou passe o valor adiante dentro do próprio serviço. Antes de espalhar o memo, meça a página (`tools/page_cost.py` ou o teste de orçamento da app): ele tira a releitura, não a consulta lenta.
+
 ### Apps first-party do núcleo (`skeleton/contrib`)
 
 Algumas apps genéricas — como a agenda e o livro contábil — são distribuídas **dentro do wheel do núcleo**, em `skeleton/contrib/<pacote>`, evitando pacotes `.skapp` separados e matrizes de compatibilidade com o core. Agenda e livro contábil são **bibliotecas** (`kind: "bundled_library"`): capacidades consumidas por outras apps via API de serviços, nunca escolhidas isoladamente pela organização.
@@ -265,7 +291,7 @@ O contrato:
 
 O núcleo nunca importa `skeleton.contrib` (garantido em CI por `tests/unit/test_bundled_apps.py`), e a suíte do núcleo roda sem nenhuma app first-party instalada.
 
-**Depender de uma app first-party.** Declare a first-party em `dependencies` pelo `app_id` com uma faixa compatível com a versão do core (pois ela acompanha sempre a versão do core): `"dependencies": {"org.skeleton.calendar": ">=0.23.0,<0.24.0"}`. Bibliotecas sempre satisfazem a dependência por serem instaladas junto com a app; já `bundled_app` exige presença em `SKELETON_BUNDLED_APPS`. O mapa `nome → app_id` é fixo em `skeleton/conf/bundled.py` (`BUNDLED_APP_IDS`). A organização ativa apenas a sua app — a biblioteca acompanha automaticamente. Startup (`load_deployment_inventory`), plano do agente e `package doctor --bundled-app` produzem os mesmos diagnósticos (`missing_dependency` se ausente; `incompatible_dependency_version` se fora da faixa). Nenhuma app de terceiro pode reutilizar o `app_id` de uma first-party instalada (`identity_collision`), e apps first-party entram em `INSTALLED_APPS` antes das apps gerenciadas.
+**Depender de uma app first-party.** Declare a first-party em `dependencies` pelo `app_id` com uma faixa compatível com a versão do core (pois ela acompanha sempre a versão do core): `"dependencies": {"org.skeleton.calendar": ">=0.24.0,<0.25.0"}`. Bibliotecas sempre satisfazem a dependência por serem instaladas junto com a app; já `bundled_app` exige presença em `SKELETON_BUNDLED_APPS`. O mapa `nome → app_id` é fixo em `skeleton/conf/bundled.py` (`BUNDLED_APP_IDS`). A organização ativa apenas a sua app — a biblioteca acompanha automaticamente. Startup (`load_deployment_inventory`), plano do agente e `package doctor --bundled-app` produzem os mesmos diagnósticos (`missing_dependency` se ausente; `incompatible_dependency_version` se fora da faixa). Nenhuma app de terceiro pode reutilizar o `app_id` de uma first-party instalada (`identity_collision`), e apps first-party entram em `INSTALLED_APPS` antes das apps gerenciadas.
 
 **Calendário gerenciado por uma app.** Uma app que cria calendários na agenda mantendo o controle de acesso por regras próprias (por exemplo, espelhando equipe de atendimento) informa seu label em `CalendarService.create_shared_calendar(..., source_app="<label>", source_path="apps/<label>/...")`. O calendário torna-se **gerenciado**: renomeação, compartilhamento e exclusão pela API de serviços da agenda ou pelo gateway são recusados (`Conflict("managed_calendar")`) — apenas a app dona o altera, e a notificação de um evento gerenciado leva à página de origem enquanto a app dona estiver efetiva. Calendários preexistentes podem ser assumidos de forma idempotente com `claim_calendar(..., source_app="<label>", expected_revision=...)` sem migration de dados na app (calendários de outra app retornam `Conflict("managed_calendar")`). Para que a pessoa baixe um calendário ou o assine num cliente de calendário, a app usa `export_calendar` (texto iCalendar) e `issue_calendar_link` (endereço do feed, mostrado uma vez) na sua própria tela; renomear, compartilhar e excluir calendários não gerenciados usam `rename_calendar`, `calendar_sharing`/`set_calendar_sharing` e `delete_calendar`. `calendar_links` está depreciado ([API de serviços da agenda](../skeleton/contrib/calendar/docs/service-api.md)).
 
@@ -276,7 +302,7 @@ O livro contábil é a biblioteca first-party de partidas dobradas (livros, plan
 1. **Manifesto.** Declare a dependência — o livro contábil é instalado automaticamente com a app, inclusive no CI de repositório próprio com `SKELETON_DEV_APPS`:
 
    ```json
-   "dependencies": {"org.skeleton.ledger": ">=0.23.0,<0.24.0"}
+   "dependencies": {"org.skeleton.ledger": ">=0.24.0,<0.25.0"}
    ```
 
 2. **Registro em `ready()`.** Chaves de conta e regras de lançamento são declaradas em código com o prefixo `<app_label>.`; cada organização mapeia as chaves às contas de seu plano. A regra informa a tabela de origem e a ação exigida no registro (validada por `E041`), aceitando tabelas expostas ou [tabelas derivadas](access-control.md#tabelas-derivadas) (como linhas de um documento, autorizadas pela âncora com a ação mapeada):
@@ -547,7 +573,7 @@ acme_clientes/            <- checkout; o nome do diretório é o nome do pacote
 
 **Fixar a versão do núcleo no CI da app.** Cada release do núcleo publica `django_skeleton-<versão>-py3-none-any.whl` e o wheel da biblioteca de protocolo de que ele depende, `skeleton_protocol-<versão do agente>-py3-none-any.whl` (a versão que o núcleo fixa em `skeleton-protocol==`, não a do núcleo), como assets, com SHA-256 no corpo da release e em `SHA256SUMS` ([workflow](workflow.md#artefatos-de-cada-release-496)). O `ci.yml` gerado lê `SKELETON_VERSION` e roda o script `install-core.sh`, gerado em `.github/` do repositório da app: ele baixa o `SHA256SUMS` de `https://github.com/<repositório do núcleo>/releases/download/v<versão>/` (repositório público, sem token), pega o wheel do núcleo e o único `skeleton_protocol-*.whl` listado, confere os dois com `sha256sum --check --strict` e só então instala; um checksum divergente, um wheel ausente ou dois wheels do protocolo param o CI. Atualize `SKELETON_VERSION` em uma mudança dedicada da app acompanhada do ajuste em `compatibility.skeleton`. Repositórios gerados antes da 0.22.0 montam o nome do wheel do protocolo com `SKELETON_VERSION` e falham com 404 a partir da 0.21.0: gere uma app nova com `skeleton_startapp --standalone` (ou uma suíte com `skeleton_startsuite`) e copie para o repositório o `install-core.sh` de `.github/` e o passo "Instalar o núcleo da release" do `ci.yml`.
 
-**Depender de uma app first-party.** Declare o `app_id` em `dependencies` (por exemplo `"org.skeleton.calendar": ">=0.23.0,<0.24.0"`, veja [Apps first-party](#apps-first-party-do-núcleo-skeletoncontrib)) e habilite a app no CI via `SKELETON_BUNDLED_APPS` no `env` do job (como `SKELETON_BUNDLED_APPS: calendar`); sem ela instalada, o startup recusa a dependência. Importe apenas o `service_api` dela.
+**Depender de uma app first-party.** Declare o `app_id` em `dependencies` (por exemplo `"org.skeleton.calendar": ">=0.24.0,<0.25.0"`, veja [Apps first-party](#apps-first-party-do-núcleo-skeletoncontrib)) e habilite a app no CI via `SKELETON_BUNDLED_APPS` no `env` do job (como `SKELETON_BUNDLED_APPS: calendar`); sem ela instalada, o startup recusa a dependência. Importe apenas o `service_api` dela.
 
 **`AGENTS.md` da app.** Instruções específicas da app para agentes ficam em um `AGENTS.md` na raiz do repositório, referenciando o `AGENTS.md` do núcleo na versão de `compatibility.skeleton` sem repetir regras gerais ([contrato](../AGENTS.md#contrato-de-agentes-em-apps-e-projetos-derivados)). Como o gerador não cria esse arquivo, ao adicioná-lo inclua `AGENTS.md export-ignore` em `.gitattributes`.
 
@@ -785,9 +811,76 @@ from skeleton.system.registry import GlobalSearchPolicy, TableSpec
 TableSpec(..., expose_api=True, search_fields=("code", "title"), global_search=GlobalSearchPolicy(order=100))
 ```
 
-Requisitos verificados por `E044`: ser `SecuredRecord` com `expose_api=True`, declarar `search_fields` e possuir campo de título legível (`list.title_field` em `model_ui` ou, na ausência, `title`, `name` ou `code` em `read_fields`). `order` (0 a 9999, padrão 100) define a ordem dos grupos, com desempate pelo rótulo da tabela. A marcação **não** concede acesso: a busca aplica `apply_search` sobre `authorized_queryset` apenas nas tabelas em que o ator tem leitura (`TablePermission`, escopos do token e app ativa) e retorna somente `sysid` e título agrupados por tabela (pois rankings entre tabelas distintas não são comparáveis). Como cada tabela marcada executa uma consulta por busca, marque apenas tabelas onde faz sentido procurar por nome ou código. O gateway fica em `skeleton.records.search.global_search` ([#581](https://github.com/alaorneto/skeleton/issues/581)).
+Requisitos verificados por `E044`: ser `SecuredRecord` com `expose_api=True`, declarar `search_fields` e possuir campo de título legível (`list.title_field` em `model_ui` ou, na ausência, `title`, `name` ou `code` em `read_fields`). `order` (0 a 9999, padrão 100) define a ordem dos grupos, com desempate pelo rótulo da tabela. A marcação **não** concede acesso: a busca aplica `apply_search` sobre `authorized_queryset` apenas nas tabelas em que o ator tem leitura (`TablePermission`, escopos do token e app ativa) e retorna somente `sysid`, título e o endereço da página do registro, agrupados por tabela (pois rankings entre tabelas distintas não são comparáveis). Como cada tabela marcada executa uma consulta por busca, marque apenas tabelas onde faz sentido procurar por nome ou código. O gateway fica em `skeleton.records.search.global_search` ([#581](https://github.com/alaorneto/skeleton/issues/581)).
 
-Com a marcação ativa, a tabela passa a responder em `GET /api/v1/o/<org>/search/` ([busca global na API](api.md#busca-global)), via `SearchService` ([API de serviços](service-api.md#searchservice)) e pela caixa de busca no cabeçalho web em `/o/<org>/search/` ([navegação](ui-design.md#navegação)).
+Com a marcação ativa, a tabela passa a responder em `GET /api/v1/o/<org>/search/` ([busca global na API](api.md#busca-global)), via `SearchService` ([API de serviços](service-api.md#searchservice)) e pela caixa de busca no cabeçalho web em `/o/<org>/search/` ([navegação](ui-design.md#navegação)). Na web, o termo vai sempre por `POST` e nunca aparece numa URL ([privacidade](privacy.md#termo-da-busca-global)).
+
+A marcação só serve a uma tabela `SecuredRecord` exposta e abre sempre a página genérica do registro. O que fica fora disso — o conceito que vive numa [tabela derivada](#contêiner-e-tabelas-derivadas), o resultado que deve abrir a tela da própria app, a busca por um código exato — entra na busca por um [provedor de busca](#provedores-de-busca).
+
+### Provedores de busca
+
+Uma app acrescenta grupos à busca global registrando um `SearchProvider` em `AppConfig.ready()` (desde 0.24.0, [#1245](https://github.com/alaorneto/skeleton/issues/1245)): um provedor para cada conceito que a pessoa procura pelo nome ou pelo código. `skeleton.system.search_providers` é [superfície pública](service-api.md#superfícies-públicas-do-núcleo-para-apps) expondo `SearchProvider`, `ProviderHit`, `ProviderResults` e `register_search_provider`. O grupo do provedor aparece ao lado dos grupos das tabelas marcadas nas três superfícies da busca: a página, o `SearchService` e a API REST. Exemplo completo do provedor `example_notes.codes` em `examples/notes`, que acha a anotação pelo código exato e abre a página da própria app:
+
+```python
+# examples/notes/search.py
+from django.urls import reverse
+from django.utils.translation import gettext_lazy
+
+from skeleton.system.search_providers import ProviderHit, ProviderResults, SearchProvider, register_search_provider
+from skeleton.tenancy.context import current_context
+
+from .service_api import NoteService
+
+
+def notes_by_code(*, actor, term, limit):
+    # Autoriza pela API de serviços da própria app: só o que o ator lê, default deny.
+    page = NoteService().list_notes(actor=actor, code=term, page_size=limit)
+    organization_id = current_context().organization_id
+    hits = tuple(
+        ProviderHit(
+            label=note.title,  # o título: como a pessoa reconhece o resultado
+            url=reverse("example_notes:note", kwargs={"organization_id": organization_id, "note_id": note.sysid}),
+            detail=note.code,  # a segunda linha: um código, um estado
+        )
+        for note in page.items
+    )
+    return ProviderResults(hits=hits, has_more=page.next_cursor is not None)
+
+
+CODES = SearchProvider(
+    name="example_notes.codes",  # "<owner_app>.<slug>", slug [a-z0-9_]{1,40}
+    owner_app="example_notes",  # app_label de quem registra (prefixo de name)
+    label=gettext_lazy("Anotações por código"),  # título do grupo
+    search=notes_by_code,
+    order=50,  # mesma escala de GlobalSearchPolicy.order (0 a 9999, padrão 100)
+    table_key="example_notes.note",  # porta opcional, como a de um quadro do painel
+    action="read",
+)
+
+
+def register():
+    register_search_provider(CODES)  # chamado no NotesConfig.ready()
+```
+
+- **Contrato de `search`:** recebe só argumentos nomeados: `actor`, `term` já normalizado (2 a 200 caracteres, espaços colapsados) e `limit` já validado (1 a 20). Devolve `ProviderResults(hits, has_more=False, more_url="")` com `ProviderHit(label, url, detail="")`. O que vier além de `limit` é cortado (e o grupo passa a ter `has_more`). `label` e `detail` são texto simples, de uma linha e até 200 caracteres, sempre escapados na página. Qualquer outro retorno é erro da app e o grupo fica de fora.
+- **Endereços:** `url` e `more_url` são caminhos da mesma origem, gerados com `reverse` (`/o/<org>/...`). Um resultado com outro endereço (`https://…`, `//host`, `javascript:`, caminho relativo) é descartado, e também o endereço cuja query string repete o termo. O descarte gera o log `search.provider_discarded` só com o nome do provedor e a quantidade.
+- **Nome e validação:** `register_search_provider` nunca levanta exceção, para que uma app não derrube a instância. O registro que não serve (nome fora de `<owner_app>.<slug>`, nome repetido por outro provedor, `search` não chamável ou que não aceita `actor`, `term` e `limit`, `order` fora de 0 a 9999) fica fora da busca e é apontado pelo check [`skeleton.E070`](checks.md#tabela), que também recusa `owner_app` não instalada ou biblioteca first-party, `table_key` sem `TableSpec`, `action` inválida, capacidade desconhecida e rótulo vazio. O dono `skeleton` é reservado ao núcleo.
+- **Quando roda:** o núcleo só chama o provedor com a app dona efetiva na organização (instalada, disponível, ativa e com dependências) e com a porta satisfeita (`(table_key, action)` entre as permissões de tabela da pessoa ou `capability` entre as capacidades dela). Nunca chama para uma pessoa externa nem fora de uma organização. Estados de app e permissões são lidos uma vez por requisição, qualquer que seja o número de provedores. A porta apenas oculta o grupo — nunca concede acesso: `search` roda no contexto de tenant da requisição, com o ator, dentro de um savepoint, nunca em `system_context`, e deve autorizar pela API de serviços da própria app (default deny, `authorized_queryset`). Com token de API, os escopos do token valem pelo mesmo caminho.
+- **Falha isolada:** se `search` levanta uma exceção, só o grupo dele fica de fora; os outros grupos vêm e a resposta continua 200. O erro vai para o log `search.provider_failed` com a classe e a pilha sanitizada, sem a mensagem e sem o termo. Recusas da própria autorização (`Forbidden`, `Unavailable`, `NotFound`, `PermissionDenied`) não são erro: o grupo simplesmente não existe para aquela pessoa.
+- **Ordem:** os grupos saem pela ordem declarada, tabelas e provedores juntos (`order`, depois rótulo e chave). O grupo sem resultado não aparece.
+- **Mais resultados:** com `has_more`, `more_url` leva à tela da app onde a busca continua (uma lista com filtro próprio). O núcleo nunca acrescenta o termo a esse endereço, e a app também não deve. Sem `more_url`, a página oferece "Ver mais resultados", que repete a busca por `POST` só naquele grupo com `limit=20`.
+- **O termo é dado da pessoa:** o provedor não grava o termo em log, evento, mensagem de erro, URL ou nome de arquivo ([privacidade](privacy.md#termo-da-busca-global)).
+- **Tempo:** `search` roda dentro da requisição da busca, sob o [orçamento de tempo das páginas](ui-design.md#orçamento-de-tempo-das-páginas): uma consulta indexada, sem `outbound_http` e sem chamar outra app lenta. Para saber se há mais, peça `limit + 1` linhas.
+- **Núcleo anterior a 0.24.0:** a app declara `compatibility.skeleton` a partir de `0.24.0`, ou protege o import como o exemplo faz (`find_spec("skeleton.system.search_providers")`) para continuar carregando num núcleo sem provedores.
+- **Testes:** `skeleton.testing.registries.isolated_search_providers()` isola o registro para registrar um provedor só do teste. Teste o provedor pela busca (`SearchService().search`) no PostgreSQL com a role runtime: caminho autorizado, default deny, isolamento A/B e app desativada, como qualquer método da API de serviços.
+
+**O que registrar.** Cada app — e cada app de uma [suíte](#criar-uma-suíte-de-apps) — registra os seus conceitos principais, aqueles que a pessoa procura pelo nome ou pelo código: clientes, contratos, pedidos, itens de um cadastro. Um provedor por conceito, com o rótulo no plural que a pessoa usa. Tabelas de apoio e de configuração não entram.
+
+**O que vai no título e no detalhe.** O título (`label`) é como a pessoa reconhece o item: o nome ou o título. O detalhe (`detail`) é uma linha curta que desempata dois itens parecidos: um código, um estado, uma data. Os dois mostram apenas o que a tela aberta pelo resultado já mostra a esse ator.
+
+**O que não entra.** Conteúdo sensível nunca vai para a busca: nenhum campo de `sensitive_fields`, corpo de texto livre, conteúdo de documento ou anexo, nem como critério de procura nem no título ou no detalhe. Dado pessoal só entra quando é o próprio identificador do conceito (o nome de um cliente) e apenas para quem já o lê na tela da app.
+
+O núcleo registra um provedor próprio, `skeleton.people` ("Pessoas", ordem 900): acha um membro da organização pelo nome ou pelo email e abre o vínculo na área de acesso. Só existe para quem lê a lista de membros (capacidade `members.view`, que um token de API nunca tem).
 
 ### Migration de segurança
 

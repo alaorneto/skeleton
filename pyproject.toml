@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "django-skeleton"
-version = "0.23.0"
+version = "0.24.0"
 description = "Núcleo Django reutilizável com identidade e autorização por registros"
 requires-python = ">=3.12,<3.15"
 dependencies = [
@@ -197,6 +197,10 @@ files = [
     "skeleton/tenancy",
     "skeleton/accounts/idp",
     "skeleton/accounts/ldap",
+    # #1245: the search providers of apps, the core's own provider and the gateway that calls them.
+    "skeleton/system/search_providers.py",
+    "skeleton/access/people_search.py",
+    "skeleton/records/search.py",
 ]
 # The deployment agent is POSIX only (fcntl, O_DIRECTORY): checking for Linux everywhere makes a
 # local run on Windows see what the typecheck job sees (#347).

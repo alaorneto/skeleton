@@ -14,7 +14,8 @@ configuration is read:
 The core is thread safe: the request, tenant and timing state lives in ``ContextVar`` (one per
 thread), Django opens one database connection per thread, and the per-process caches only ever
 swap a whole value. Each thread is one database connection: size ``max_connections`` for
-``nodes x (workers x threads + worker + scheduler) + agent`` (``skeleton.W061`` warns on deploy).
+``nodes x (workers x threads + 3) + 1``: two for the job worker, one for the scheduler and one
+for the agent (``skeleton.W061`` warns on deploy).
 
 A command-line flag still wins over this file. An invalid value stops Gunicorn with a message
 naming the variable, before any worker starts.

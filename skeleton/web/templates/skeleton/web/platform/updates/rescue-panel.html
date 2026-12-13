@@ -1,0 +1,22 @@
+{% load i18n skeleton_format %}{% comment %}The agent's part of Resgate (#1230): a deferred region. The valid codes without their values (the agent keeps only the hash) and what happened in the console. With the agent down, or one from before the console, only this panel says so.{% endcomment %}{% if agent_error %}{% include "skeleton/web/components/deferred-error.html" with message=agent_error %}{% elif unsupported %}<div class="message warning" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% translate "O agente de deployment instalado é anterior ao console de resgate. Atualize o agente para ter o console e os códigos." %} <a href="{% url 'platform:updates' %}">{% translate "Ver o agente em Visão geral" %}</a></div></div>{% else %}
+<section aria-labelledby="rescue-codes">
+  <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
+    <h2 id="rescue-codes" class="section-heading">{% translate "Códigos válidos" %}</h2>
+    <div class="flex flex-wrap items-center gap-2">
+      <form method="post" action="{% url 'platform:updates-rescue-code' %}">{% csrf_token %}<button type="submit" class="btn btn-primary btn-sm"{% if not can_generate %} disabled{% endif %} data-busy-label="{% translate "Gerando…" %}">{% include "skeleton/web/components/icon.html" with name="plus" %}{% translate "Gerar código" %}</button></form>
+      <a class="btn btn-danger-outline btn-sm" href="{% url 'platform:updates-rescue-sessions' %}">{% translate "Encerrar sessões" %}</a>
+    </div>
+  </div>
+  <p class="mb-4 text-sm/6 text-body">{% blocktranslate trimmed count counter=limit with days=days %}Pode haver {{ counter }} código válido por vez. Cada um vale {{ days }} dias, abre uma sessão de 2 horas e deixa de valer no primeiro uso. O valor só aparece quando o código é gerado.{% plural %}Pode haver até {{ counter }} códigos válidos por vez. Cada um vale {{ days }} dias, abre uma sessão de 2 horas e deixa de valer no primeiro uso. O valor só aparece quando o código é gerado.{% endblocktranslate %}</p>
+  <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Identificador" %}</th><th scope="col">{% translate "Gerado em" %}</th><th scope="col">{% translate "Vale até" %}</th><th scope="col">{% translate "Ação" %}</th></tr></thead><tbody>
+  {% for code in codes %}<tr><td data-label="{% translate "Identificador" %}"><code class="uuid">{{ code.id }}</code></td><td data-label="{% translate "Gerado em" %}">{{ code.created_at|moment }}</td><td data-label="{% translate "Vale até" %}">{{ code.expires_at|moment }}</td><td data-label="{% translate "Ação" %}"><a class="btn btn-danger-outline btn-sm" href="{% url 'platform:updates-rescue-revoke' %}?id={{ code.id|urlencode }}">{% translate "Revogar" %}<span class="sr-only"> {{ code.id }}</span></a></td></tr>
+  {% empty %}{% translate "Nenhum código de resgate válido. Gere um antes da próxima atualização." as empty_message %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=empty_message icon="security"|concept_icon %}{% endfor %}
+  </tbody></table></div>
+</section>
+<section class="mt-8" aria-labelledby="rescue-history">
+  <h2 id="rescue-history" class="section-heading">{% translate "Histórico do console" %}</h2>
+  <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Quando" %}</th><th scope="col">{% translate "O que aconteceu" %}</th><th scope="col">{% translate "Detalhe" %}</th><th scope="col">{% translate "Quem" %}</th></tr></thead><tbody>
+  {% for entry in events %}<tr><td data-label="{% translate "Quando" %}">{{ entry.at|moment }}</td><td data-label="{% translate "O que aconteceu" %}" class="font-medium text-heading">{{ entry.label }}</td><td data-label="{% translate "Detalhe" %}">{{ entry.detail }}</td><td data-label="{% translate "Quem" %}">{{ entry.actor }}</td></tr>
+  {% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nada aconteceu no console de resgate ainda.") icon="security"|concept_icon %}{% endfor %}
+  </tbody></table></div>
+</section>{% endif %}

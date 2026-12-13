@@ -1,4 +1,4 @@
-"""REST global search: ``GET /api/v1/o/<org>/search/`` (#582)."""
+"""REST global search: ``GET /api/v1/o/<org>/search/`` (#582), with the search providers of apps (#1245)."""
 
 from datetime import timedelta
 from uuid import uuid4
@@ -12,6 +12,7 @@ from skeleton.testing.service_api import FIXTURE_PASSWORD, build_service_scenari
 
 pytestmark = [pytest.mark.usefixtures("skeleton_db"), pytest.mark.needs_example_app]
 KEY = "example_notes.note"
+CODES = "example_notes.codes"
 NOTE_READ = "example_notes.note:read"
 
 
@@ -57,13 +58,19 @@ def test_session_search(scenario, subtests):
     with subtests.test("authorized member, prefix of the last word"):
         response = member.get(url(scenario.a), {"q": "contr"})
         assert response.status_code == 200 and response.headers["X-Request-ID"]
+        record = reverse(
+            "web:record", kwargs={"organization_id": scenario.a.pk, "table_key": KEY, "sysid": scenario.locacao.pk}
+        )
         assert response.json() == {
             "results": [
                 {
+                    "key": KEY,
                     "table_key": KEY,
                     "label": "Anotações",
                     "has_more": False,
-                    "items": [{"sysid": str(scenario.locacao.pk), "label": "Contrato de locação"}],
+                    "items": [
+                        {"sysid": str(scenario.locacao.pk), "label": "Contrato de locação", "url": record, "detail": ""}
+                    ],
                 }
             ]
         }
@@ -112,8 +119,86 @@ def test_token_scopes_limit_the_tables(scenario):
     assert response.status_code == 200 and response.json() == {"results": []}
 
 
+def groups_by_key(response):
+    assert response.status_code == 200
+    return {group["key"]: group for group in response.json()["results"]}
+
+
+def test_provider_group_of_the_example_app(scenario, subtests):
+    """``example_notes.codes``: the note by its exact code, opening the app's own page (#1245)."""
+    member = login(scenario.member)
+    note = reverse("example_notes:note", kwargs={"organization_id": scenario.a.pk, "note_id": scenario.locacao.pk})
+    with subtests.test("group of the provider: no table_key, no sysid, with detail and the app's address"):
+        response = member.get(url(scenario.a), {"q": "S-1"})
+        results = response.json()["results"]
+        assert results[0] == {
+            "key": CODES,
+            "label": "Anotações por código",
+            "has_more": False,
+            "items": [{"label": "Contrato de locação", "url": note, "detail": "S-1"}],
+        }
+        records = reverse("web:records", kwargs={"organization_id": scenario.a.pk, "table_key": KEY})
+        assert not note.startswith(records) and member.get(note).status_code == 200  # Never the generic record page.
+    with subtests.test("in its order, before the group of the table"):
+        scenario.create(scenario.a, owner=scenario.member, code="alfa", title="Alfa em andamento")
+        assert list(groups_by_key(member.get(url(scenario.a), {"q": "alfa"}))) == [CODES, KEY]
+    with subtests.test("A/B and private of another person"):
+        assert CODES not in groups_by_key(member.get(url(scenario.a), {"q": "B-1"}))
+        assert CODES not in groups_by_key(member.get(url(scenario.a), {"q": "S-3"}))
+        assert CODES in groups_by_key(login(scenario.admin_a).get(url(scenario.a), {"q": "S-3"}))
+    with subtests.test("default deny"):
+        response = login(scenario.denied).get(url(scenario.a), {"q": "S-1"})
+        assert response.status_code == 200 and response.json() == {"results": []}
+    with subtests.test("application disabled"):
+        with scenario.application_disabled():
+            assert member.get(url(scenario.a), {"q": "S-1"}).json() == {"results": []}
+    with subtests.test("token with the scope of the table"):
+        reader = token_client(scenario.member, [NOTE_READ])
+        assert groups_by_key(reader.get(url(scenario.a), {"q": "S-1"}))[CODES]["items"][0]["url"] == note
+    with subtests.test("token without the scope of the table: the provider returns nothing"):
+        writer = token_client(scenario.member, ["example_notes.note:create"])
+        response = writer.get(url(scenario.a), {"q": "S-1"})
+        assert response.status_code == 200 and response.json() == {"results": []}
+
+
+def test_a_failing_provider_does_not_fail_the_request(scenario):
+    from skeleton.system.search_providers import SearchProvider, register_search_provider
+    from skeleton.testing.registries import isolated_search_providers
+
+    def broken(*, actor, term, limit):
+        raise RuntimeError(f"failed for {term}")
+
+    with isolated_search_providers():
+        register_search_provider(
+            SearchProvider(name="example_notes.broken", owner_app="example_notes", label="Quebrado", search=broken)
+        )
+        response = login(scenario.member).get(url(scenario.a), {"q": "contrato"})
+    assert response.status_code == 200 and list(groups_by_key(response)) == [KEY]
+    assert "failed for" not in response.content.decode()
+
+
+def test_people_group_needs_the_member_list(scenario, subtests):
+    """A session of who reads the member list finds a member; a token never has the capability."""
+    with subtests.test("administrator"):
+        people = groups_by_key(login(scenario.admin_a).get(url(scenario.a), {"q": "denied@"}))["skeleton.people"]
+        assert people["label"] == "Pessoas" and "table_key" not in people
+        # A person without a name is shown by the e-mail, which is then not repeated as the detail.
+        assert [(item["label"], item["detail"]) for item in people["items"]] == [(scenario.denied.email, "")]
+        assert all("sysid" not in item and item["url"].startswith("/") for item in people["items"])
+    with subtests.test("member without members.view"):
+        assert login(scenario.member).get(url(scenario.a), {"q": "denied@"}).json() == {"results": []}
+    with subtests.test("token of the administrator"):
+        token = token_client(scenario.admin_a, [NOTE_READ])
+        assert token.get(url(scenario.a), {"q": "denied@"}).json() == {"results": []}
+
+
 def test_operation_is_in_the_openapi_schema(scenario):
     schema = login(scenario.member).get(reverse("api:openapi")).json()
     operation = schema["paths"]["/api/v1/o/{organization_id}/search/"]["get"]
     assert {parameter["name"] for parameter in operation["parameters"]} >= {"q", "limit"}
     assert "x-skeleton-undocumented" not in operation
+    group = operation["responses"]["200"]["content"]["application/json"]["schema"]["properties"]["results"]["items"]
+    assert set(group["properties"]) == {"key", "table_key", "label", "has_more", "items"}
+    assert "table_key" not in group["required"] and "key" in group["required"]  # Added, never removed (#1245).
+    item = group["properties"]["items"]["items"]
+    assert set(item["properties"]) == {"sysid", "label", "url", "detail"} and "sysid" not in item["required"]

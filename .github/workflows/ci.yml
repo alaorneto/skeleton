@@ -732,6 +732,8 @@ jobs:
     # é atualizada para este PR pelo agente (preview e submit). Depois, duas falhas forçadas: uma
     # migration que falha na transação única (a volta não restaura) e uma não atômica (a volta restaura
     # o backup, com o cliente 18 da imagem contra o PostgreSQL 16). Os dados conferem nos três pontos.
+    # Por fim (#1229), a mesma falha com a volta automática desligada: o site fica em manutenção e a
+    # recuperação é feita pelo console de resgate, na porta do web, com um código, sem a CLI do agente.
     # Num PR, só roda quando ele mexe no que o ensaio cobre (tools/upgrade_rehearsal.py RELEVANT).
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -888,6 +890,60 @@ jobs:
           release_is "$(jq -r .next "$STACK/versions.json")"
           [ "$(sql "SELECT to_regclass('skeleton.rehearsal_failure') IS NULL")" = t ]
           [ "$(sql "$(python tools/upgrade_rehearsal.py fingerprint-sql)")" = "$(cat "$RUNNER_TEMP/fingerprint")" ]
+      - name: Volta impedida se resolve pelo console de resgate, na porta do web (#1229)
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          set -eu
+          . tools/upgrade_rehearsal.sh
+          # Sem a volta automática, a falha deixa o site em manutenção à espera de uma decisão.
+          node exec -T agent python -c 'import json, pathlib; path = pathlib.Path("/agent/private/agent.json"); config = json.loads(path.read_text()); config["auto_rollback"] = False; path.write_text(json.dumps(config, indent=2, sort_keys=True))'
+          node restart agent
+          healthy agent
+          operation=$(update fail-restore.release.skapp)
+          echo "$operation"
+          [ "$(echo "$operation" | jq -r '.state + " " + .error')" = "failed migration_failed" ]
+          operation_id=$(echo "$operation" | jq -r .id)
+          # O site responde a página de manutenção, com a entrada do administrador; o resto segue fechado.
+          page=$(curl -sS -H 'Host: localhost' -w '\n%{http_code}' http://127.0.0.1:8000/)
+          [ "$(echo "$page" | tail -n 1)" = 503 ]
+          echo "$page" | grep -q 'href="/deployment-rescue/"'
+          [ "$(curl -sS -o /dev/null -H 'Host: localhost' -w '%{http_code}' -X POST http://127.0.0.1:8000/platform/updates/)" = 503 ]
+          # Sem sessão, o console pede o código e não mostra nada da instalação.
+          page=$(rescue "")
+          [ "$(echo "$page" | tail -n 1)" = 200 ]
+          echo "$page" | grep -q 'name="code"'
+          if echo "$page" | grep -q migration_failed; then exit 1; fi
+          [ "$(rescue login --data-urlencode "code=AAAAA-AAAAA-AAAAA-AAAAA-AAAAA-AAAAA" | tail -n 1)" = 403 ]
+          # O código nasce na CLI só aqui, para o ensaio não depender da tela; ele vale uma entrada.
+          code=$(agent rescue-code | jq -r .code)
+          [ "$(rescue login --data-urlencode "code=$code" | tail -n 1)" = 303 ]
+          [ "$(curl -sS -o /dev/null -H 'Host: localhost' -w '%{http_code}' --data-urlencode "code=$code" http://127.0.0.1:8000/deployment-rescue/login)" = 403 ]
+          page=$(rescue "")
+          [ "$(echo "$page" | tail -n 1)" = 200 ]
+          echo "$page" | grep -q migration_failed
+          echo "$page" | grep -q 'value="restore"'
+          csrf=$(echo "$page" | grep -o 'name="csrf" value="[^"]*"' | head -n 1 | cut -d '"' -f 4)
+          [ -n "$csrf" ]
+          # Sem o CSRF da sessão nada roda (o console volta ao painel); com ele, a restauração do backup começa.
+          [ "$(rescue run --data-urlencode "csrf=errado" --data-urlencode "action=restore" -o /dev/null -w '%{http_code} %{redirect_url}')" = "303 http://127.0.0.1:8000/deployment-rescue/?r=refused_invalid_csrf" ]
+          [ "$(agent operation "$operation_id" | jq -r .state)" = failed ]
+          [ "$(rescue confirm --data-urlencode "csrf=$csrf" --data-urlencode "action=restore" | tail -n 1)" = 200 ]
+          [ "$(rescue run --data-urlencode "csrf=$csrf" --data-urlencode "action=restore" | tail -n 1)" = 303 ]
+          for _ in $(seq 1 120); do
+            state=$(agent operation "$operation_id" | jq -r .state)
+            [ "$state" = failed ] || [ "$state" = running ] || break
+            sleep 5
+          done
+          agent operation "$operation_id"
+          # Quem restaurou foi o administrador, não a volta automática: `rollback` fica vazio.
+          [ "$(agent operation "$operation_id" | jq -r '.state + " " + .stage + " " + (.rollback // "-")')" = "restored restored -" ]
+          ready
+          release_is "$(jq -r .next "$STACK/versions.json")"
+          [ "$(sql "SELECT to_regclass('skeleton.rehearsal_failure') IS NULL")" = t ]
+          [ "$(sql "$(python tools/upgrade_rehearsal.py fingerprint-sql)")" = "$(cat "$RUNNER_TEMP/fingerprint")" ]
+          # Com o site no ar o console se fecha: o endereço só redireciona (para https e, dali, às telas de atualização).
+          status=$(rescue "" -o /dev/null -w '%{http_code}')
+          [ "$status" = 301 ] || [ "$status" = 302 ]
       - name: Logs do ensaio
         if: failure() && steps.scope.outputs.run == 'true'
         run: |

@@ -21,7 +21,7 @@ Métodos que alteram estado (`POST`, `PATCH`, `PUT` e `DELETE`) autenticados por
 | `o/<org>/join-links/`, `join-links/<id>/revoke/` | GET, POST; POST com `If-Match` | Capacidade `invitations.manage`. A lista nunca traz token nem resumo. `POST {label, role, mode, days, max_uses}` (exatamente esses campos) cria e devolve `url` com o token uma única vez (201, `Cache-Control: no-store`); papel com capacidade pedido pelo gestor de pessoas retorna 403 `privileged_role`. Revogar exige `If-Match` (412 se desatualizado) |
 | `o/<org>/join-requests/`, `join-requests/<id>/` | GET; POST decisão com `If-Match` | Capacidade `admission.decide`; apenas pedidos abertos da organização. `POST {"decision": "approve"\|"reject"}` (sem campos extras); revisão desatualizada retorna 412; pedido já decidido ou expirado retorna 409 `not_pending`; gestor de pessoas recebe 403 se o papel tiver capacidade |
 | `o/<org>/catalog/` | GET | Apenas tabelas legíveis pelo ator; não expõe inventário técnico global |
-| `o/<org>/search/` | GET | [Busca global](#busca-global) nas tabelas marcadas com `global_search` que o ator lê; aceita `q` e `limit`; sessão ou token |
+| `o/<org>/search/` | GET | [Busca global](#busca-global) nas tabelas marcadas com `global_search` que o ator lê e nos provedores de busca das apps; aceita `q` e `limit`; sessão ou token |
 | `o/<org>/audit/`, `audit/<event>/` | GET | Eventos autorizados; filtros `record_sysid`, `model_label`, `from`, `to` (data ou ISO 8601), `actor`, `operation` e `request_id` na lista; filtro desconhecido ou inválido retorna 400 `invalid_filter`; `table_name` e `db_principal` vêm vazios para quem não administra a organização |
 | `platform/...` | GET | A [API de gestão da instância](platform-api.md): apenas tokens `platform` com o escopo da rota (ou sessão do administrador da plataforma); somente leitura |
 | `o/<org>/membership/` | GET | Vínculo do próprio ator na organização (`sysid`, revisão) com ETag; 404 sem vínculo ativo |
@@ -94,18 +94,27 @@ A API aceita e produz somente JSON. `SKELETON_JSON_MAX_BYTES` limita os bytes ef
 
 ## Busca global
 
-`GET /api/v1/o/<org>/search/?q=<termo>&limit=<n>` pesquisa um termo em todas as tabelas marcadas com `TableSpec.global_search` ([extensão](extending.md#busca-global), [#582](https://github.com/alaorneto/skeleton/issues/582)) que o ator tem permissão para ler na organização. Aceita sessão ou token (somente `GET`).
+`GET /api/v1/o/<org>/search/?q=<termo>&limit=<n>` pesquisa um termo em todas as tabelas marcadas com `TableSpec.global_search` ([extensão](extending.md#busca-global), [#582](https://github.com/alaorneto/skeleton/issues/582)) que o ator tem permissão para ler na organização e, desde 0.24.0, nos [provedores de busca](extending.md#provedores-de-busca) das apps que ele pode usar ([#1245](https://github.com/alaorneto/skeleton/issues/1245)). Aceita sessão ou token (somente `GET`).
 
 - **Parâmetros:** apenas `q` (2 a 200 caracteres, com a mesma busca textual de `?q=` na lista da tabela e última palavra por prefixo) e `limit` (resultados por tabela, de 1 a 20, padrão 5), cada um enviado no máximo uma vez. Ausência de `q`, tamanho fora do intervalo, `limit` inválido, parâmetro desconhecido ou repetido retornam 400 `invalid_filter`.
-- **Resposta:** `{"results": [...]}` com um grupo por tabela que tenha resultados, ordenados por `GlobalSearchPolicy.order` e, em empate, pelo rótulo da tabela. Cada grupo traz `table_key`, `label` (rótulo da tabela), `items` (`sysid` e `label`, o campo de título do registro, nunca `__str__`) e `has_more` (indica que há mais resultados além de `limit`). Não há contagem total nem paginação dentro do grupo: para listar todos, use `tables/<table_key>/records/?q=...`.
+- **Resposta:** `{"results": [...]}` com um grupo por tabela e por provedor que tenha resultados, na ordem declarada (`GlobalSearchPolicy.order` e `SearchProvider.order`, na mesma escala) e, em empate, pelo rótulo do grupo. Cada grupo traz `key`, `label`, `items` e `has_more` (indica que há mais resultados além de `limit`). Não há contagem total nem paginação dentro do grupo: para listar todos os registros de uma tabela, use `tables/<table_key>/records/?q=...`.
+  - **Grupo de tabela:** `key` e `table_key` são a chave da tabela e `label` o rótulo dela. Cada item traz `sysid`, `label` (o campo de título do registro, nunca `__str__`), `url` (o caminho da página do registro na mesma origem) e `detail` vazio.
+  - **Grupo de provedor** (desde 0.24.0): `key` é o nome do provedor (`<app>.<slug>`) e `label` o título do grupo; **não** há `table_key`. Cada item traz `label` (o título), `detail` (a segunda linha: um código, um estado) e `url` (o caminho da tela da própria app na mesma origem); **não** há `sysid`.
+- **Compatibilidade:** `key`, `url` e `detail` foram acrescentados em 0.24.0; nenhum campo anterior mudou. Um cliente que lê `table_key` e `sysid` deve tratá-los como presentes só nos grupos de tabela (antes de 0.24.0 todo grupo era de tabela).
 
 ```json
-{"results": [{"table_key": "example_notes.note", "label": "Anotações", "has_more": false,
-  "items": [{"sysid": "6f1c…", "label": "Contrato de locação"}]}]}
+{"results": [
+  {"key": "example_notes.codes", "label": "Anotações por código", "has_more": false,
+   "items": [{"label": "Contrato de locação", "url": "/o/3f0c…/notes/6f1c…/", "detail": "S-1"}]},
+  {"key": "example_notes.note", "table_key": "example_notes.note", "label": "Anotações", "has_more": false,
+   "items": [{"sysid": "6f1c…", "label": "Contrato de locação", "url": "/o/3f0c…/tables/example_notes.note/6f1c…/", "detail": ""}]}
+]}
 ```
 
-- **Autorização:** aplica as mesmas regras da listagem de cada tabela (`TablePermission` de leitura, escopos do token, app ativa e `authorized_queryset` por registro). Tabelas ilegíveis não geram grupo, de modo idêntico a tabelas sem resultados; sem correspondências, a resposta é `{"results": []}`. Quem não tem vínculo com a organização recebe 404. Apenas `sysid` e o título (em `read_fields`) são retornados; `sensitive_fields` nunca aparecem.
-- **Custo:** executa uma consulta por tabela marcada que o ator lê, cada uma apoiada no índice GIN da tabela.
+- **Autorização:** nas tabelas, aplica as mesmas regras da listagem de cada uma (`TablePermission` de leitura, escopos do token, app ativa e `authorized_queryset` por registro). Um provedor só roda com a app dona efetiva na organização e com a porta dele satisfeita, e autoriza pela API de serviços da própria app, de modo que os escopos do token também valem para ele. Tabelas ilegíveis e provedores recusados não geram grupo, de modo idêntico a grupos sem resultados; sem correspondências, a resposta é `{"results": []}`. Quem não tem vínculo com a organização recebe 404. De uma tabela, apenas `sysid`, o título (em `read_fields`) e o endereço são retornados; `sensitive_fields` nunca aparecem. O grupo "Pessoas" do núcleo exige a capacidade `members.view`, que um token nunca tem.
+- **Falha de um provedor:** nunca é erro da busca. O grupo dele fica de fora, os outros vêm e a resposta continua 200.
+- **Custo:** executa uma consulta por tabela marcada que o ator lê, cada uma apoiada no índice GIN da tabela, mais o que cada provedor visível consulta.
+- **O termo na query string:** a página web envia o termo por `POST` para que ele não apareça em URL alguma ([privacidade](privacy.md#termo-da-busca-global)). Esta rota continua `GET` para integrações, então aqui o termo viaja na query string. O log de requisições do núcleo (`http.request`) grava só o padrão da rota, nunca a query string; configure o proxy à frente da instância para também não registrar a query string de `/api/v1/o/<org>/search/` ([deployment](deployment.md#health-email-e-operação)).
 
 ## Concorrência e erros
 

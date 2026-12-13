@@ -1,0 +1,15 @@
+{% extends "skeleton/web/platform/updates/base.html" %}
+{% load i18n skeleton_format %}{% comment %}O código de resgate recém-gerado (#1230), mostrado só nesta resposta (Cache-Control: no-store): o agente guarda apenas o hash e a web não guarda nada.{% endcomment %}{% block step_title %}{% translate "Código de resgate gerado" %}{% endblock %}
+{% block step %}
+<section class="card" aria-labelledby="rescue-code">
+  <h2 id="rescue-code">{% translate "Código de resgate gerado" %}</h2>
+  <div class="message warning mt-4" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% translate "Copie este código agora e guarde-o fora deste sistema, num gerenciador de senhas, por exemplo. Ele não será mostrado de novo." %}</div></div>
+  <p class="mt-5"><code class="uuid break-all text-lg">{{ code }}</code></p>
+  <dl class="meta-list mt-5 sm:grid-cols-1!">
+    <div><dt>{% translate "Vale até" %}</dt><dd>{{ expires_at|moment }}</dd></div>
+    <div><dt>{% translate "Onde usar" %}</dt><dd><code class="uuid break-all">{{ rescue_url }}</code></dd></div>
+  </dl>
+  <p class="helptext">{% translate "O código abre uma sessão de 2 horas no console de resgate e deixa de valer no primeiro uso. O console só abre enquanto uma atualização mantém o site em manutenção." %}</p>
+  <div class="form-actions"><a class="btn btn-primary" href="{% url 'platform:updates-rescue' %}" autofocus>{% include "skeleton/web/components/icon.html" with name="check" %}{% translate "Já guardei o código" %}</a></div>
+</section>
+{% endblock %}

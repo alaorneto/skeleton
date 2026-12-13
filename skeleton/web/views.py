@@ -964,46 +964,53 @@ def catalog(request, organization_id):
 
 
 @tenant_page()
-@require_http_methods(["GET"])
+@require_http_methods(["GET", "POST"])
 def global_search(request, organization_id):
-    """Search page: the groups of ``skeleton.records.search.global_search`` as links (#584)."""
-    from urllib.parse import urlencode
+    """Search page: the groups of ``skeleton.records.search.global_search`` as links (#584, #1245).
 
+    The term comes only by ``POST`` (with CSRF) and the result is the answer to that very request,
+    without a redirect: what the person typed never reaches the address bar, the browser history,
+    the server log or the ``Referer`` of the click on a result. ``GET`` shows the empty form,
+    whatever its query string, so no link can carry a term.
+    """
+    from skeleton.records.search import MAX_LIMIT, parse_page_request
     from skeleton.records.search import global_search as run_search
-    from skeleton.records.search import parse_request
 
     context = {
         "title": gettext("Busca"),
         "organization_id": organization_id,
-        "term": request.GET.get("q", ""),
+        "term": "",
         "searched": False,
         "error": "",
         "groups": [],
     }
-    if not request.GET:
+    if request.method != "POST":
         return render(request, "skeleton/web/search.html", context)
     try:
-        term, limit = parse_request(request.GET)
-        found = run_search(user=request.user, term=term, limit=limit)
+        term, limit, only = parse_page_request(request.POST)
+        found = run_search(user=request.user, term=term, limit=limit, only=only)
     except ValidationError:
-        context["error"] = gettext("Use de 2 a 200 caracteres.")
+        context.update(term=request.POST.get("q", ""), error=gettext("Use de 2 a 200 caracteres."))
         return render(request, "skeleton/web/search.html", context, status=400)
     groups = []
     for group in found:
-        route = {"organization_id": organization_id, "table_key": group.table_key}
+        # More of a group: the provider's own screen when it gave one; else the same page again by
+        # POST with the largest limit; beyond that, only the table's list, opened without the term.
+        capped = group.has_more and not group.more_url and limit >= MAX_LIMIT
         groups.append(
             {
+                "key": group.key,
                 "label": group.label,
-                "hits": [
-                    {"label": hit.label, "url": reverse("web:record", kwargs={**route, "sysid": hit.sysid})}
-                    for hit in group.hits
-                ],
-                "more_url": reverse("web:records", kwargs=route) + "?" + urlencode({"q": term})
-                if group.has_more
+                "hits": group.hits,
+                "more_url": group.more_url,
+                "expand": group.has_more and not group.more_url and limit < MAX_LIMIT,
+                "capped": capped,
+                "list_url": reverse("web:records", kwargs={"organization_id": organization_id, "table_key": group.key})
+                if capped and group.table_key
                 else "",
             }
         )
-    context.update(term=term, searched=True, groups=groups)
+    context.update(term=term, searched=True, groups=groups, max_limit=MAX_LIMIT)
     return render(request, "skeleton/web/search.html", context)
 
 

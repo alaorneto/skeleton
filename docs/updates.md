@@ -232,6 +232,8 @@ docker exec -i "$AGENT_CONTAINER" python -m deployment_agent.entry --config /age
 
 O agente troca a versão e reinicia nela sozinho (#1005).
 
+**Reiniciar e voltar o agente pela tela (#1231).** O cartão "Agente de deployment" oferece "Reiniciar o agente" e, quando há uma versão anterior pronta no volume, "Voltar o agente para X" (com `updates.operate`, CSRF, autenticação recente e uma confirmação). O site continua no ar; só o agente reinicia. Com o site em manutenção, as mesmas ações estão no [console de resgate](#console-de-resgate). Um agente anterior a este recurso não mostra os botões.
+
 **Em um cluster**, clicar em "Atualizar agente" em qualquer nó encaminha o pedido ao primário, que valida o pacote, grava a versão-alvo para todo o cluster e responde que a atualização entrou em rolagem. Cada outro nó com `agent_root` baixa o pacote do primário, revalida assinatura e publicador, monta o novo ambiente e reinicia; o primário se atualiza por último, após os demais nós vivos informarem a nova versão (ou após 15 minutos). Com o volume `agent_code`, cada nó acompanha automaticamente; sem esse volume, o agente vem da imagem e precisa ser atualizado com uma imagem nova e `docker compose up -d`. A coluna **Agente** do painel de nós mostra a versão e o protocolo de cada nó. Numa release com o documento de implantação, nós em versões diferentes do agente não bloqueiam nada: a atualização começa quando todo nó vivo executa o protocolo da release, senão o primário recusa com `agent_protocol_unsupported`, citando o nó. Numa release anterior a 0.21.0, os nós vivos precisam estar na mesma versão do agente (`agent_versions_differ`).
 
 ### Instância na 0.21.0 (agente de transição)
@@ -325,9 +327,53 @@ O aceite vale para um único digest numa única busca; não vira regra da fonte.
 
 **Nunca pode ser aceito:** assinatura inválida, publicador fora dos confiáveis, outra identidade, quebra da linhagem do núcleo e downgrade continuam recusados sem opção. O agente também nunca se atualiza a partir de um pacote aceito assim (`agent_update_digest_not_indexed`): a atualização do agente exige o digest do índice. O envio manual de pacote não tem digest esperado e não muda.
 
+## Console de resgate
+
+Quando uma atualização falha e deixa o site em manutenção, as telas de atualização ficam fora do ar junto com o resto. O **console de resgate** continua aberto: é uma página do próprio agente de deployment, no endereço do site, em `/deployment-rescue/`. Por ele o administrador da plataforma vê o que aconteceu e decide a recuperação sem acesso ao servidor. As páginas de manutenção trazem o link "Sou administrador", que leva a ele.
+
+**Quando abre.** Só enquanto o portão de manutenção está fechado ou o serviço web está parado ([manutenção](maintenance.md#o-portão-do-deploy)). Com o site no ar, o endereço leva de volta a "Atualizações da plataforma", onde a página da operação oferece **Recuperar** ([solução de problemas](#solução-de-problemas)).
+
+**Quem entra.** O agente decide sozinho, sem depender do banco nem do login do site:
+
+- **Quem aprovou a atualização**, no mesmo navegador. Ao aprovar um plano, o navegador recebe a sessão do console, presa àquela operação. Ela vale por 24 horas e só enquanto a operação estiver pendente (na fila, em andamento, com falha ou interrompida); terminada a operação, deixa de valer.
+- **Quem tem um código de resgate.** Em "Atualizações da plataforma", a aba **Resgate** gera códigos (com `updates.operate`, CSRF e autenticação recente). O código aparece uma única vez, na hora em que é gerado: guarde-o fora do sistema, num gerenciador de senhas, por exemplo. Cada código vale 7 dias, abre uma sessão de 2 horas e deixa de valer no primeiro uso. Pode haver até 5 códigos válidos ao mesmo tempo. Gere um antes de cada atualização importante: quando o site está em manutenção, já não dá para gerar pela tela.
+
+O agente guarda só o SHA-256 de cada código; a web não guarda nem o código nem a sessão. Um código errado é recusado e registrado, sem bloquear a entrada: com 150 bits, adivinhar não é um risco, e um bloqueio deixaria qualquer pessoa trancar o administrador do lado de fora.
+
+**O que mostra.** O release ativo e a geração, se a manutenção está ligada e em que etapa, a operação pendente com a etapa em que parou, o código do erro, o erro da volta automática quando houve e os últimos eventos. Nunca um caminho do servidor, um segredo ou a saída de um comando.
+
+**O que faz.** Só as ações abaixo, e só as que cabem no estado atual. Cada uma pede confirmação e fica registrada.
+
+| Ação | Quando aparece | O que faz |
+|---|---|---|
+| Voltar à versão anterior | Operação com falha ou interrompida | Desfaz a atualização sem restaurar o backup. Só é aceita quando o banco não mudou. |
+| Restaurar o backup | Operação com falha ou interrompida | Restaura o backup feito no início e volta à versão anterior. |
+| Concluir a atualização | Operação com falha ou interrompida | Retoma de onde parou, depois de corrigida a causa, e termina na versão nova. |
+| Conferir de novo | Manutenção por `active_state_conflict`, sem operação pendente | Compara de novo o release em uso com o registro ativo. Se conferem, encerra a manutenção; se não, diz o que difere (`active_pointer_conflict`, ou `local_file_drift` com o número de arquivos). |
+| Repor o release ativo | Manutenção por `active_state_conflict`, sem operação pendente | Aponta os serviços para o release registrado como ativo (que precisa estar íntegro), reinicia-os, confere a saúde e encerra a manutenção. |
+| Reiniciar o agente | Sempre que nada esteja em andamento | Reinicia o agente; ao subir, ele retoma a volta automática de uma operação interrompida. |
+| Voltar o agente à versão anterior | Há uma versão anterior pronta no volume do agente | Troca o agente pela versão de antes da última atualização dele e reinicia. |
+| Atualizar o agente | As fontes já verificadas têm um agente mais novo compatível | Instala esse agente e reinicia. É a saída quando o defeito está no próprio agente. |
+
+As três primeiras são as mesmas de **Recuperar**, com as mesmas recusas. Se o tráfego já tinha voltado quando a operação falhou, "Voltar à versão anterior" e "Restaurar o backup" pedem que você digite `CONFIRMO`: o que foi gravado depois se perde. Com backup externo (PITR), restaure o banco pela infraestrutura antes e marque essa opção ao voltar.
+
+**Aba Resgate.** Lista os códigos válidos pelo identificador (nunca o valor), com a data em que foram gerados e até quando valem, e o histórico do console: código gerado, usado, recusado ou revogado, sessão dada a quem aprovou, ações iniciadas, concluídas, recusadas ou com falha, e quem fez. "Revogar" invalida um código. "Encerrar sessões" termina de uma vez toda sessão aberta no console, inclusive a de quem aprovou; os códigos ainda não usados continuam valendo. Geração, revogação, encerramento de sessões e a sessão de quem aprova também vão ao log de segurança (`deployment.rescue_*`), sempre sem o valor.
+
+**Em um cluster.** Os códigos e as sessões ficam no armazenamento que os nós candidatos compartilham: qualquer candidato atende o console, e a ação de recuperação segue ao primário. Um nó que não é candidato avisa que não guarda os códigos; recarregue a página para chegar a outro nó.
+
+**O que é preciso.** O agente precisa oferecer o console (versão com este recurso; a aba avisa quando o agente instalado é anterior). Com o serviço web parado, quem repassa o console é o inicializador da imagem: instalações com imagem anterior a este recurso ganham o console na janela de manutenção depois de atualizar a imagem. Com o web rodando e o portão fechado, quem repassa é o núcleo ativo.
+
+**Último recurso, pelo servidor.** Se ninguém tem um código nem a sessão de quem aprovou, um código pode ser gerado no container do agente, e as sessões encerradas:
+
+```sh
+AGENT_CONTAINER=$(docker ps -q --filter label=com.docker.compose.service=agent)
+docker exec -i "$AGENT_CONTAINER" python -m deployment_agent.entry --config /agent/private/agent.json rescue-code
+docker exec -i "$AGENT_CONTAINER" python -m deployment_agent.entry --config /agent/private/agent.json revoke-rescue-sessions
+```
+
 ## Solução de problemas
 
-**Quando a atualização falha.** Se algo falha antes de o tráfego voltar, o agente reverte sozinho ([rollback automático](deployment.md#rollback-automático-999)): sem migrations, ou com as migrations numa transação só que foi desfeita, religa a versão anterior; com migrations aplicadas uma a uma, restaura antes o backup que fez no início. A tela "O que muda" diz, antes da aprovação, qual dos dois modos o plano usa e por quê. Na tela, a operação aparece como cancelada ou restaurada, com o código da falha original; a instalação volta a servir a versão anterior e pode ser atualizada de novo assim que a causa for corrigida. Só quando o rollback não se aplica ou falha (`auto_rollback_failed`, tráfego já liberado, backup externo) a manutenção continua e o operador precisa agir. A página da operação com falha mostra então **Recuperar** (#1005): com `updates.operate`, autenticação recente e CSRF, as mesmas exigências da aprovação, escolha restaurar o backup, voltar sem restaurar (quando o banco não mudou) ou concluir depois de corrigir a causa; com o tráfego já liberado, é preciso confirmar que o que foi gravado depois pode se perder. O pedido vai ao agente que já está rodando, fica na auditoria da operação e a página acompanha o resultado. Pelo servidor, o mesmo é `docker exec <container do agente> python -m deployment_agent.entry --config /agent/private/agent.json recover <operação> restore`, sem parar o daemon.
+**Quando a atualização falha.** Se algo falha antes de o tráfego voltar, o agente reverte sozinho ([rollback automático](deployment.md#rollback-automático-999)): sem migrations, ou com as migrations numa transação só que foi desfeita, religa a versão anterior; com migrations aplicadas uma a uma, restaura antes o backup que fez no início. A tela "O que muda" diz, antes da aprovação, qual dos dois modos o plano usa e por quê. Na tela, a operação aparece como cancelada ou restaurada, com o código da falha original; a instalação volta a servir a versão anterior e pode ser atualizada de novo assim que a causa for corrigida. Só quando o rollback não se aplica ou falha (`auto_rollback_failed`, tráfego já liberado, backup externo) a manutenção continua e o administrador precisa agir. Com o site em manutenção, a decisão é tomada no [console de resgate](#console-de-resgate), no endereço do site. Com o site no ar, a página da operação com falha mostra **Recuperar** (#1005): com `updates.operate`, autenticação recente e CSRF, as mesmas exigências da aprovação, escolha restaurar o backup, voltar sem restaurar (quando o banco não mudou) ou concluir depois de corrigir a causa; com o tráfego já liberado, é preciso confirmar que o que foi gravado depois pode se perder. O pedido vai ao agente que já está rodando, fica na auditoria da operação e a página acompanha o resultado. Pelo servidor, o mesmo é `docker exec <container do agente> python -m deployment_agent.entry --config /agent/private/agent.json recover <operação> restore`, sem parar o daemon.
 
 | Código | O que significa | O que fazer |
 |---|---|---|
@@ -347,6 +393,13 @@ O aceite vale para um único digest numa única busca; não vira regra da fonte.
 | `agent_target_unavailable` | O pacote não contempla a plataforma do interpretador do agente. | Solicite o alvo ao publicador ou instale o agente manualmente. |
 | `agent_build_failed` | Falha na montagem ou no `selfcheck` do novo agente; o agente atual permanece ativo. | Consulte o log do agente no servidor. |
 | `agent_rollback_unavailable` | Não existe versão anterior pronta para reversão. | Use o agente da imagem (`SKELETON_AGENT_USE_IMAGE=1`) ou uma imagem nova com a versão desejada. |
+| `recovery_or_operation_pending` | Há uma operação na fila ou em andamento, ou um plano em preparação: o agente não é trocado, revertido nem reiniciado agora. Numa atualização nova, há uma operação com falha ou interrompida à espera de decisão. | Espere a operação terminar, ou decida a recuperação dela na página da operação ou no [console de resgate](#console-de-resgate). |
+| `deployment_busy` | O agente está executando outra tarefa. | Aguarde alguns instantes e tente de novo. |
+| `active_pointer_conflict` | O release em uso não é o registrado como ativo. | No console de resgate, use "Repor o release ativo". |
+| `no_active_state_conflict` | "Conferir de novo" ou "Repor o release ativo" pedido sem a manutenção por `active_state_conflict`. | Nada a fazer; recarregue o console. |
+| `rescue_code_limit` | Já existem 5 códigos de resgate válidos. | Revogue um na aba "Resgate" antes de gerar outro. |
+| `rescue_not_on_this_node` | Num cluster, este nó não é candidato e não guarda os códigos de resgate. | Recarregue a página para chegar a um nó candidato. |
+| `rescue_ticket_unavailable` | A sessão de quem aprovou foi pedida para uma operação que já terminou. | Nada a fazer. |
 | `agent_versions_differ` | Em um cluster, nós vivos rodam versões diferentes do agente e a release não tem documento de implantação (anterior a 0.21.0); novas atualizações ficam bloqueadas. | Atualize o agente (via "Atualizar agente" nos nós com `agent_root`, incluindo containers com `agent_code`; manualmente nos demais). |
 | `agent_update_manual` | Em um cluster, um nó sem `agent_root` (container sem o volume `agent_code`) não acompanha a atualização sozinho. | Atualize o agente manualmente nesse nó (em containers, atualize a imagem e rode `docker compose up -d`). |
 | `release_environment_conflict` | O mesmo núcleo foi recebido com outro conjunto de dependências. | O publicador precisa lançar uma nova versão. |
@@ -379,7 +432,11 @@ O aceite vale para um único digest numa única busca; não vira regra da fonte.
 
 **"O plano mudou ou a instalação mudou desde a prévia" ao aprovar:** a revisão do plano ou a geração da instalação mudou. Recarregue a página do plano e, se tiver vencido, prepare uma nova atualização.
 
-**Agente não sobe após auto-atualização:** depois de 3 partidas sem sucesso, o iniciador volta sozinho ao agente da imagem; para voltar à versão anterior do volume, execute `agent-rollback` (que reinicia o agente na versão de antes) e investigue o log do serviço (`docker logs <container do agente>`).
+**Agente não sobe após auto-atualização:** depois de 3 partidas sem sucesso, o iniciador volta sozinho ao agente da imagem; para voltar à versão anterior do volume, use "Voltar o agente" no cartão do agente ou no [console de resgate](#console-de-resgate), ou execute `agent-rollback` no servidor (que reinicia o agente na versão de antes), e investigue o log do serviço (`docker logs <container do agente>`).
+
+**O agente apresenta defeito com a manutenção presa:** o agente pode ser atualizado, revertido e reiniciado mesmo com uma operação com falha ou interrompida e o site em manutenção (#1231), pelo [console de resgate](#console-de-resgate). Só é recusado enquanto uma operação está na fila ou em andamento ou um plano está em preparação. Depois do reinício, o agente novo retoma a volta automática da operação interrompida.
+
+**Site em manutenção sem operação pendente (`active_state_conflict`):** ao subir, o agente encontrou o release em uso diferente do registrado como ativo, ou arquivos do release alterados, e fechou o portão. No console de resgate, "Conferir de novo" encerra a manutenção quando tudo confere, e "Repor o release ativo" volta os serviços ao release registrado.
 
 ## Clientes nativos (#606)
 

@@ -5,6 +5,8 @@ organization's site); what lives here is only what they used to repeat:
 
 - ``is_allowed_link``: a link in Markdown or in a page of blocks is ``https://`` with a host or a
   local path (``/…``), never ``//host``, a backslash or a control character.
+- ``is_local_path``: an address on the same origin (``/…``), for what must never lead to another
+  site, such as a result of the global search (#1245).
 - ``absolute_url_parts``: the parts of an absolute URL with a host and no credentials, after
   refusing a backslash and control characters, the tricks that make a browser and a parser
   disagree on the host. The caller still checks the scheme and the host it accepts.
@@ -14,7 +16,7 @@ from __future__ import annotations
 
 from urllib.parse import SplitResult, urlsplit
 
-__all__ = ["absolute_url_parts", "has_unsafe_characters", "is_allowed_link"]
+__all__ = ["absolute_url_parts", "has_unsafe_characters", "is_allowed_link", "is_local_path"]
 
 
 def has_unsafe_characters(url: str) -> bool:
@@ -34,6 +36,17 @@ def is_allowed_link(url: str) -> bool:
         return bool(urlsplit(url).hostname)
     except ValueError:
         return False
+
+
+def is_local_path(url: object) -> bool:
+    """A path on the same origin: ``/…`` with no scheme, host, ``//``, backslash or control character."""
+    if not isinstance(url, str) or not url.startswith("/") or url.startswith("//") or has_unsafe_characters(url):
+        return False
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    return not parts.scheme and not parts.netloc
 
 
 def absolute_url_parts(url: object) -> SplitResult | None:
