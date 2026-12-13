@@ -10,7 +10,7 @@ Esta página é a referência técnica do subsistema. Para o passo a passo de au
 |---|---|---|---|---|
 | Nome no título, no cabeçalho e no rodapé | nome de exibição da organização; no endereço próprio, o nome publicado | `product_name` | `brand.product_name` do pacote | "Skeleton" |
 | Rodapé | — | `footer_text` | `brand.footer_text` do pacote | frase do núcleo |
-| Cor | `brand_color` da organização (`<style nonce>`, depois do tema) | — | cor do tema ativo | escala "Cobalto e Ardósia" |
+| Cor | `brand_color` da organização (`<style nonce>`, depois do tema) | — | 12 tokens de cor do tema ativo (7 de marca + 5 de identidade; neutros e 5 tons de estado são fixos na base na v6) | Cobalto e Ardósia |
 | Logo do cabeçalho | logo da organização | logo enviado (com a variante escura enviada) | logo do pacote (com a variante escura do pacote) | ícone do núcleo |
 | Favicon | ícone da organização | ícone enviado | ícone do pacote | `favicon.svg` |
 | Cantos, fonte, fontes e CSS personalizado | — (organizações não escolhem tema) | — | tema ativo | tokens do núcleo |

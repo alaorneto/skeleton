@@ -213,12 +213,12 @@ Declarar uma dependência no manifesto não libera o import livre dos módulos d
 
 ### Rotina e configuração
 
-Toda app separa claramente duas camadas de interface para que quem usa não alterne sem querer entre o trabalho diário e a administração:
+No sistema de design v6 ([interface](ui-design.md#navegação), [#1276](https://github.com/alaorneto/skeleton/issues/1276)), os aplicativos ativos no trilho da organização são agrupados **por assunto/domínio** (de 2 a 5 itens por grupo; grupos de um item se juntam ao assunto mais próximo; aplicativos não contratados não aparecem), **nunca por suíte** — planos, suítes e add-ons ficam em **Configurações › Plano e aplicativos**.
 
-- **Rotina (`runtime.navigation` e abas da app):** telas do trabalho cotidiano — por exemplo, agenda do dia, fila de atendimento, prontuários, pedidos em aberto, movimentação de caixa e relatórios operacionais.
-- **Configuração (`runtime.administration.screens`):** cadastros e parâmetros que mudam raramente — por exemplo, tipos de atendimento, consultórios, profissionais, grades de horário, tabelas de preços, categorias e regras da app. Essas telas vivem dentro da área de configuração da organização (`/o/<org>/admin/`, grupo **Apps**), com `settings_area` ativo também em suas sub-rotas (pelo prefixo da tela ou pela lista `routes` no manifesto) e visíveis a quem passa na porta declarada (`apps.manage`, `capability` ou `permission`).
+Dentro de cada app, separa-se o trabalho diário da administração estrutural:
 
-Quando uma tela de rotina precisar oferecer acesso rápido à configuração (por exemplo, um botão no cabeçalho ou no estado vazio), use um link explícito com rótulo claro (**"Configurar …"**) e o ícone do conceito `configuration`, mostrado somente a quem passa na porta da tela de destino. Nunca inclua rotas de configuração em `runtime.navigation` nem em abas da rotina: o check `skeleton.W059` emite aviso sempre que uma entrada de `navigation` aponta para o `url_name` ou sub-rota de uma tela declarada em `administration.screens`.
+- **Rotina (`runtime.navigation` e abas da app):** telas do trabalho cotidiano — por exemplo, agenda do dia, recepção, prontuários, pedidos em aberto, movimentação de caixa e relatórios operacionais.
+- **Configuração (`runtime.administration.screens`):** cadastros e parâmetros que mudam raramente — por exemplo, tipos de atendimento, consultórios, profissionais, grades de horário, tabelas de preços, categorias e regras da app. Essas telas vivem na área de configuração da organização (`/o/<org>/admin/`, grupo **Apps**, com `settings_area` ativo também em suas sub-rotas), podendo também ser acessadas pela última aba **Configuração** da área da app (sempre restrita a quem passa na porta declarada `apps.manage`, `capability` ou `permission`) ou por atalho explícito (**"Configurar …"** com o ícone `configuration`). O check `skeleton.W059` continua impedindo que a entrada raiz de `runtime.navigation` aponte diretamente para uma tela de configuração.
 
 ### API de serviços da app
 
