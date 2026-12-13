@@ -259,7 +259,9 @@ def test_private_by_default_and_masked_in_ics(scenario):
     )()
     assert seen.busy_only and seen.title == "Ocupado" and seen.source_app == "" and seen.source_path == ""
     with acting_as(scenario.admin_a, scenario.a) as admin:
-        text = calendar_bytes("Agenda", [vevent(admin, Event.objects.select_related("calendar").get(pk=event.sysid))])
+        text = calendar_bytes(
+            "Calendário", [vevent(admin, Event.objects.select_related("calendar").get(pk=event.sysid))]
+        )
     assert b"CLASS:PRIVATE" in text and b"Atendimento" not in text and b"appointments" not in text
 
 

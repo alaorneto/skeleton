@@ -59,7 +59,7 @@ class ManagedEventMethods:
         não é a que chama ou evento da chave fora de um calendário dela;
         Forbidden("external_not_allowed") no portal fora de um método ``allow_external`` de app;
         InvalidInput para ``description``, campo desconhecido, app de origem desconhecida, inativa
-        ou a própria agenda, chave inválida, caminho fora de ``apps/<source_app>/``, horários
+        ou o próprio calendário, chave inválida, caminho fora de ``apps/<source_app>/``, horários
         inválidos, participante que não é membro ativo ou participantes no portal.
         Efeitos: cria ou atualiza o único evento vivo da chave (privado por padrão, sem
         recorrência) e deixa os participantes exatamente em ``attendee_user_ids``, todos
@@ -103,7 +103,7 @@ class ManagedEventMethods:
         Erros: Forbidden se o evento for só legível ou, no portal, para app de origem que não é a
         que chama; Forbidden("external_not_allowed") no portal fora de um método
         ``allow_external`` de app; InvalidInput para app de origem desconhecida, inativa ou a
-        própria agenda, ou chave inválida. Sem evento (ou ilegível, ou no portal fora de um
+        próprio calendário, ou chave inválida. Sem evento (ou ilegível, ou no portal fora de um
         calendário da app): nada muda.
         Efeitos: exclusão lógica do evento e dos participantes, sem notificação.
         """
@@ -137,7 +137,7 @@ class ManagedEventMethods:
         ``source_app``, e só o evento num calendário gerenciado por ela.
         Erros: Forbidden no portal para app de origem que não é a que chama;
         Forbidden("external_not_allowed") no portal fora de um método ``allow_external`` de app;
-        InvalidInput para app de origem desconhecida, inativa ou a própria agenda, ou chave
+        InvalidInput para app de origem desconhecida, inativa ou o próprio calendário, ou chave
         inválida.
         Efeitos: nenhum.
         """

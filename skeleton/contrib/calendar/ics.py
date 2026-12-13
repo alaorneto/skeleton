@@ -17,7 +17,7 @@ from icalendar import vRecur, vText
 
 from .policies import BUSY_TITLE, sees_details
 
-PRODID = "-//Skeleton//Agenda//PT-BR"
+PRODID = "-//Skeleton//Calendario//PT-BR"
 
 
 def _export_rule(event: Any) -> str:

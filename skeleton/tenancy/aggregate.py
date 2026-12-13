@@ -1,7 +1,7 @@
 """Read authorized data of several organizations in one request (#74).
 
 A request normally selects one tenant (``_selected`` in ``skeleton.tenancy.context``). Views
-that show a person's items across organizations, such as "Minha agenda" or a calendar feed,
+that show a person's items across organizations, such as a calendar feed or aggregated OpenAPI,
 are marked with :func:`aggregate_route`: ``TenantContextMiddleware`` then opens no context and
 no transaction for them, and the view calls :func:`for_each_organization`, which runs ``fn``
 once per organization in a **full context of its own**:

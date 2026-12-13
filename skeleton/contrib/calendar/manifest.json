@@ -5,7 +5,7 @@
   "app_label": "skeleton_calendar",
   "package_name": "calendar",
   "app_config": "skeleton.contrib.calendar.apps.CalendarConfig",
-  "name": "Agenda",
+  "name": "Calendário",
   "description": "Calendários pessoais e compartilhados da organização, com eventos, recorrência, convites e lembretes",
   "version": "0.24.0",
   "publisher": "skeleton-core",
@@ -22,8 +22,8 @@
     "service_api": {"module": "skeleton.contrib.calendar.service_api", "classes": ["CalendarService"]},
     "administration": {
       "configuration_sections": [],
-      "sections": [{"id": "calendar", "label": "Agenda", "order": 10}],
-      "screens": [{"id": "settings", "section_id": "calendar", "label": "Agenda", "order": 10, "scope": "organization", "kind": "custom", "organization_admin_only": true, "url_name": "skeleton_calendar:settings", "routes": ["skeleton_calendar:member-access"]}]
+      "sections": [{"id": "calendar", "label": "Calendário", "order": 10}],
+      "screens": [{"id": "settings", "section_id": "calendar", "label": "Calendário", "order": 10, "scope": "organization", "kind": "custom", "organization_admin_only": true, "url_name": "skeleton_calendar:settings", "routes": ["skeleton_calendar:member-access"]}]
     }
   },
   "migrations": {"leaves": ["0009_upgrade_record_guards_v2"], "from_versions": ">=0.0.0", "labels": ["skeleton_calendar"]},

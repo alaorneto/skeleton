@@ -93,7 +93,7 @@ class CalendarMethods:
         (a gestão de acesso do núcleo).
         Erros: Forbidden sem uma das duas; InvalidInput para nome, fuso, dono que não é membro ativo,
         grupo de outra organização, pessoa que não é membro ativo, mais de 20 grupos e pessoas,
-        chave inválida, app de origem desconhecida, inativa ou a própria agenda, ou caminho fora
+        chave inválida, app de origem desconhecida, inativa ou o próprio calendário, ou caminho fora
         de ``apps/<source_app>/``.
         Efeitos: cria o calendário e as concessões na transação do chamador; a mesma
         ``idempotency_key`` do mesmo ator devolve o calendário já criado.
@@ -187,7 +187,7 @@ class CalendarMethods:
         Erros: NotFound para calendário inexistente, ilegível ou de outra organização; Forbidden
         sem ``update`` ou sem a capacidade; Conflict("managed_calendar") para calendário de outra
         app; Conflict("stale_revision") com a revisão desatualizada; InvalidInput para calendário
-        pessoal, app de origem desconhecida, inativa ou a própria agenda, ou caminho fora de
+        pessoal, app de origem desconhecida, inativa ou o próprio calendário, ou caminho fora de
         ``apps/<source_app>/``.
         Efeitos: grava a origem (auditada) na transação do chamador.
         """

@@ -1,17 +1,17 @@
-# API de serviços: Agenda
+# API de serviços: Calendário
 
 ## Visão geral
-`CalendarService` é o contrato em processo da agenda. Outras apps o utilizam para consultar calendários e ocorrências, criar, alterar e cancelar eventos e verificar horários ocupados, sempre respeitando a autorização do ator no contexto. A agenda é uma biblioteca e não tem telas de membro ([#1111](https://github.com/alaorneto/skeleton/issues/1111)): a app que a usa desenha calendários e eventos, e oferece renomear, compartilhar, excluir, baixar e assinar calendários pelos métodos abaixo.
+`CalendarService` é o contrato em processo da biblioteca de calendário. Outras apps o utilizam para consultar calendários e ocorrências, criar, alterar e cancelar eventos e verificar horários ocupados, sempre respeitando a autorização do ator no contexto. O calendário é uma biblioteca e não tem telas de membro ([#1111](https://github.com/alaorneto/skeleton/issues/1111)): a app que a usa desenha calendários e eventos, e oferece renomear, compartilhar, excluir, baixar e assinar calendários pelos métodos abaixo.
 
 ## Dependência
 `app_id`: `org.skeleton.calendar`. Faixa recomendada: `{"org.skeleton.calendar": ">=0.24.0,<0.25.0"}`. Importe exclusivamente `skeleton.contrib.calendar.service_api`.
 
-A agenda é uma biblioteca first-party: ela é instalada automaticamente com a app que a declara, não tem disponibilidade nem ativação próprias e fica efetiva em uma organização enquanto houver uma app ativa ali que dependa dela.
+O calendário é uma biblioteca first-party: ela é instalada automaticamente com a app que a declara, não tem disponibilidade nem ativação próprias e fica efetiva em uma organização enquanto houver uma app ativa ali que dependa dela.
 
 ## Serviços
 
 ### `CalendarService`
-Todos os métodos exigem que a agenda esteja efetiva na organização — ou seja, que exista uma app ativa ali dependendo dela (caso contrário, `Unavailable`) —, que o contexto tenant tenha sido aberto pelo chamador e que `actor` coincida com o ator do contexto (`Forbidden`). Apenas os três métodos de eventos gerenciados e `claim_calendar` também aceitam `actor=None` dentro de `system_context` da organização.
+Todos os métodos exigem que a biblioteca de calendário esteja efetiva na organização — ou seja, que exista uma app ativa ali dependendo dela (caso contrário, `Unavailable`) —, que o contexto tenant tenha sido aberto pelo chamador e que `actor` coincida com o ator do contexto (`Forbidden`). Apenas os três métodos de eventos gerenciados e `claim_calendar` também aceitam `actor=None` dentro de `system_context` da organização.
 
 Nenhum método abre `system_context`, faz commit ou dispara efeito externo. O mascaramento de privacidade também vale aqui: eventos privados, ou qualquer evento no calendário pessoal de outra pessoa sem delegação, são devolvidos apenas como "Ocupado", sem título, descrição nem local.
 
@@ -28,17 +28,17 @@ Devolve todos os calendários que o ator pode ler na organização, sem criar ne
 - **Efeitos:** nenhum.
 
 #### `create_shared_calendar(*, actor, name, owner_user_id, timezone, writer_group_ids=(), reader_group_ids=(), idempotency_key, writer_user_ids=(), reader_user_ids=(), source_app="", source_path="") -> CalendarInfo`
-Cria um calendário compartilhado de atendimento, com visibilidade **privada**, pertencente a `owner_user_id` (membro ativo). Concede `read` e `update` por `RecordGrant` aos grupos de `writer_group_ids` e às pessoas de `writer_user_ids`, e `read` aos grupos de `reader_group_ids` e às pessoas de `reader_user_ids`, usando `AccessService.grant_record_access` do núcleo, até o limite total de 20 grupos e pessoas. Assim, a equipe de apoio pode operar a agenda de quem atende sem acessar o calendário pessoal dessa pessoa. Mesmo com a concessão, cada membro continua precisando da `TablePermission` da agenda (default deny).
+Cria um calendário compartilhado de atendimento, com visibilidade **privada**, pertencente a `owner_user_id` (membro ativo). Concede `read` e `update` por `RecordGrant` aos grupos de `writer_group_ids` e às pessoas de `writer_user_ids`, e `read` aos grupos de `reader_group_ids` e às pessoas de `reader_user_ids`, usando `AccessService.grant_record_access` do núcleo, até o limite total de 20 grupos e pessoas. Assim, a equipe de apoio pode operar o calendário de quem atende sem acessar o calendário pessoal dessa pessoa. Mesmo com a concessão, cada membro continua precisando da `TablePermission` do calendário (default deny).
 
 Quando `source_app` é informado, o calendário nasce **gerenciado** pela app criadora (`source_path` dentro de `apps/<source_app>/` aponta para a página dele na origem): `rename_calendar`, `set_calendar_sharing` e `delete_calendar` respondem `Conflict("managed_calendar")`, e o gateway da tabela também recusa alterações e exclusões. A app que espelha o acesso em regras próprias informa seu próprio label e passa a ser a única a gerenciar o calendário.
 - **Autorização:** `create` em `skeleton_calendar.calendar` **e** capacidade `access.manage`.
-- **Erros:** `Forbidden` se faltar uma das duas permissões; `InvalidInput` para nome inválido (incluindo quebras de linha ou caracteres de controle) ou fuso inválido, dono que não seja membro ativo, grupo de outra organização, pessoa que não seja membro ativo, excesso de grupos e pessoas, chave inválida, app de origem desconhecida, inativa ou igual à própria agenda, ou caminho fora de `apps/<source_app>/`.
+- **Erros:** `Forbidden` se faltar uma das duas permissões; `InvalidInput` para nome inválido (incluindo quebras de linha ou caracteres de controle) ou fuso inválido, dono que não seja membro ativo, grupo de outra organização, pessoa que não seja membro ativo, excesso de grupos e pessoas, chave inválida, app de origem desconhecida, inativa ou igual ao próprio calendário, ou caminho fora de `apps/<source_app>/`.
 - **Efeitos:** cria o calendário e as concessões na transação do chamador. Repetir a mesma `idempotency_key` com o mesmo ator devolve o calendário já criado (o `sysid` é derivado da organização, do ator e da chave). O administrador continua impedido de escrever em calendários **pessoais** alheios.
 
 #### `claim_calendar(*, actor, calendar_id, source_app, source_path="", expected_revision) -> CalendarInfo`
 Marca como gerenciado pela app um calendário compartilhado criado antes da existência desse marcador, sem exigir migration de dados na app consumidora: ela apenas percorre os calendários guardados e chama o método para cada um. Como a API é em processo, apenas a app dona do calendário deve passar o próprio label (verificado em revisão de código). Repetir a chamada com a mesma app e o mesmo caminho devolve o calendário sem alterações, independentemente da revisão; informar outro caminho pela mesma app atualiza o caminho.
 - **Autorização:** `update` no calendário e capacidade `access.manage`; também aceito em `system_context` da organização (`actor=None`).
-- **Erros:** `NotFound` (calendário inexistente, ilegível ou de outra organização); `Forbidden` sem `update` ou sem a capacidade; `Conflict("managed_calendar")` se o calendário pertencer a outra app; `Conflict("stale_revision")`; `InvalidInput` (calendário pessoal, app de origem desconhecida, inativa ou igual à própria agenda, ou caminho fora de `apps/<source_app>/`).
+- **Erros:** `NotFound` (calendário inexistente, ilegível ou de outra organização); `Forbidden` sem `update` ou sem a capacidade; `Conflict("managed_calendar")` se o calendário pertencer a outra app; `Conflict("stale_revision")`; `InvalidInput` (calendário pessoal, app de origem desconhecida, inativa ou igual ao próprio calendário, ou caminho fora de `apps/<source_app>/`).
 - **Efeitos:** grava a origem (auditada) na transação do chamador.
 
 #### `rename_calendar(*, actor, calendar_id, name, expected_revision) -> CalendarInfo` (desde 0.19.0)
@@ -84,7 +84,7 @@ Emite o feed pessoal com tudo o que a pessoa lê em todas as organizações, vá
 - **Efeitos:** grava o token (só o digest do segredo) na transação do chamador.
 
 #### `calendar_links(*, actor, calendar_id) -> CalendarLinks` (depreciado desde 0.19.0)
-A agenda não tem mais páginas: devolve `calendar_path` igual ao `source_path` do calendário (vazio nos não gerenciados) e `subscription_path` vazio, e emite `DeprecationWarning`. Use `issue_calendar_link` e `export_calendar` na tela da sua app. Será removido numa versão futura.
+A biblioteca de calendário não tem mais páginas: devolve `calendar_path` igual ao `source_path` do calendário (vazio nos não gerenciados) e `subscription_path` vazio, e emite `DeprecationWarning`. Use `issue_calendar_link` e `export_calendar` na tela da sua app. Será removido numa versão futura.
 - **Autorização:** leitura do calendário.
 - **Erros:** `NotFound` (calendário inexistente, ilegível ou de outra organização).
 - **Efeitos:** nenhum.
@@ -226,8 +226,8 @@ Os métodos gerais (`update_event`, `cancel_event`, `delete_event`, `edit_occurr
 - `ReminderInfo`: `sysid`, `event_id`, `minutes_before`, `channel_hint`, `revision`.
 
 ## Histórico de versões
-- **0.19.0:** a agenda deixa de ter páginas de membro e menu ([#1111](https://github.com/alaorneto/skeleton/issues/1111)) — acréscimo de `rename_calendar`, `delete_calendar`, `calendar_sharing`, `set_calendar_sharing`, `export_calendar`, `issue_calendar_link` e `issue_personal_feed` (`CalendarSharing`, `FeedLink`); `calendar_links` fica depreciado e não aponta mais para páginas da agenda.
-- **0.7.0:** a agenda passa a ser uma biblioteca first-party — os métodos exigem uma app ativa na organização que dependa dela, em vez de ativação própria; contratos e DTOs não mudam.
+- **0.19.0:** a biblioteca de calendário deixa de ter páginas de membro e menu ([#1111](https://github.com/alaorneto/skeleton/issues/1111)) — acréscimo de `rename_calendar`, `delete_calendar`, `calendar_sharing`, `set_calendar_sharing`, `export_calendar`, `issue_calendar_link` e `issue_personal_feed` (`CalendarSharing`, `FeedLink`); `calendar_links` fica depreciado e não aponta mais para páginas da biblioteca.
+- **0.7.0:** o calendário passa a ser uma biblioteca first-party — os métodos exigem uma app ativa na organização que dependa dela, em vez de ativação própria; contratos e DTOs não mudam.
 - **0.6.0:** suporte a eventos gerenciados pelo portal — `put_managed_event`, `remove_managed_event` e `managed_event` passam a aceitar contexto externo exclusivamente a partir de um método `allow_external` da app gerenciadora do calendário; nada muda fora do portal.
 - **0.4.0:** calendários gerenciados — acréscimo de `writer_user_ids`, `reader_user_ids`, `source_app` e `source_path` em `create_shared_calendar` (com padrões compatíveis), introdução de `claim_calendar` e `calendar_links` (`CalendarLinks`) e adição de `source_app`/`source_path` em `CalendarInfo` (com valores padrão).
 - **0.1.0 (primeira versão do núcleo):** `my_calendars`, `upcoming`, `create_event`, `update_event`, `cancel_event`, `free_busy` (inclusive `include_attending`), `calendar_busy` (`CalendarBusyBlock`), `calendars`, `create_shared_calendar`, `event`, `delete_event`, `edit_occurrence`, `cancel_occurrence`, `attendees`, `invite`, `remove_attendee`, `respond`, `reminders`, `add_reminder`, `remove_reminder` (`AttendeeInfo` e `ReminderInfo`), `EventOccurrence.start_date`/`end_date`, `CalendarInfo.writable`, idempotência sob corrida em `idempotency_key`, e eventos gerenciados (`put_managed_event`, `remove_managed_event`, `managed_event`, `source_app`/`source_path` em `EventInfo` e `EventOccurrence`, e `Conflict("managed_event")` nos métodos gerais).

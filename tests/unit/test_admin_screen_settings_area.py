@@ -27,7 +27,7 @@ def _screen(**changes):
     value = {
         "id": "schedule_config",
         "section_id": "parameters",
-        "label": "Configurar agenda",
+        "label": "Configurar calendário",
         "scope": "organization",
         "kind": "custom",
         "url_name": "acme_orders:config",

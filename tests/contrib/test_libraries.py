@@ -48,7 +48,7 @@ def setup(monkeypatch):
         notes,
         app_label=USER,
         app_id="org.example.calendar-user",
-        label="Usa a agenda",
+        label="Usa o calendário",
         dependencies=(CALENDAR,),
         dependency_versions=(),
         canonical=None,
@@ -171,7 +171,7 @@ def test_bundles_and_billing_take_apps_only(setup):
         paid = paid_apps()
     assert USER in paid and CALENDAR not in paid
     with pytest.raises(ValidationError) as refused:
-        Product(code="agenda", name="Agenda", kind=Product.Kind.APP, app_label=CALENDAR).clean()
+        Product(code="calendario", name="Calendário", kind=Product.Kind.APP, app_label=CALENDAR).clean()
     assert code_of(refused) == {"kind"}
 
 
@@ -194,6 +194,7 @@ def test_the_platform_shows_libraries_read_only(setup):
     assert [item["app_label"] for item in listing.context["libraries"]] == [CALENDAR, LEDGER]
     assert CALENDAR not in {item["app_label"] for item in listing.context["applications"]}
     calendar = next(item for item in listing.context["libraries"] if item["app_label"] == CALENDAR)
+    assert calendar["label"] == "Calendário"
     assert [item["app_label"] for item in calendar["used_by"]] == [USER]
     # One card for both kinds (#807): the app names its kind and its dependencies, and the library
     # has an icon of its own.
@@ -232,9 +233,11 @@ def test_a_library_is_never_in_the_menu_and_its_screens_are_settings(setup):
     page = client.get(calendar_settings)
     assert page.status_code == 200 and page.context["settings_area"]
     apps_group = next(group for group in page.context["settings_navigation"] if group["id"] == "apps")
-    assert calendar_settings in {item["url"] for item in apps_group["items"]}
+    calendar_entry = next(item for item in apps_group["items"] if item["url"] == calendar_settings)
+    assert calendar_entry["label"] == "Calendário"
     assert ledger_settings not in {item["url"] for item in apps_group["items"]}  # Nothing in A uses the ledger.
-    assert "Usada por: Usa a agenda." in page.content.decode()
+    body = page.content.decode()
+    assert "<h1>Calendário</h1>" in body and "Usada por: Usa o calendário." in body
     # Where no app uses it, the library and its settings screen are closed (B).
     other = login(admin_b)
     assert other.get(reverse("skeleton_calendar:settings", kwargs={"organization_id": org_b.pk})).status_code in (
