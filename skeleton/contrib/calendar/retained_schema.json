@@ -297,6 +297,7 @@
     "immutable_fields": [
      "kind"
     ],
+    "list_index": true,
     "scope": "organization",
     "sensitive_fields": []
    },

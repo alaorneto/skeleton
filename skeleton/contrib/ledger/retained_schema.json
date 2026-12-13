@@ -704,6 +704,7 @@
      "currency",
      "basis"
     ],
+    "list_index": true,
     "scope": "organization",
     "sensitive_fields": []
    },

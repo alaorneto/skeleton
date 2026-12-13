@@ -142,6 +142,36 @@ def _catalog_state(cursor):
     }
 
 
+LIST_INDEX = (["organization_id", "created_at", "sysid"], "(deleted_at IS NULL)", "btree", True)
+
+
+def _list_indexes(cursor):
+    """The listing indexes of the schema by table: (columns, predicate, method, valid) (#1224)."""
+    cursor.execute(
+        r"""
+        SELECT t.relname,
+               ARRAY(SELECT a.attname FROM unnest(x.indkey) WITH ORDINALITY k(num,position)
+                     JOIN pg_attribute a ON a.attrelid=x.indrelid AND a.attnum=k.num ORDER BY k.position),
+               pg_get_expr(x.indpred,x.indrelid), am.amname, x.indisvalid
+        FROM pg_index x JOIN pg_class i ON i.oid=x.indexrelid JOIN pg_class t ON t.oid=x.indrelid
+        JOIN pg_namespace n ON n.oid=t.relnamespace JOIN pg_am am ON am.oid=i.relam
+        WHERE n.nspname='skeleton' AND i.relname = t.relname || '_sk_list'
+        """
+    )
+    return {row[0]: (list(row[1]), row[2], row[3], row[4]) for row in cursor.fetchall()}
+
+
+def _list_index_problems(name, operation, list_indexes):
+    """An exposed table frozen with ``list_index`` has exactly that index; any other has none (#1224)."""
+    actual = list_indexes.get(name)
+    if operation.specification.get("list_index"):
+        if actual != LIST_INDEX:
+            return [f"{name}: listing index missing or different from the frozen specification."]
+    elif actual is not None:
+        return [f"{name}: listing index present but absent from the frozen specification."]
+    return []
+
+
 RELATION_KINDS = {"v": "view", "m": "materialized view", "f": "foreign table"}
 # Functions of the schema outside the per-table infrastructure: the user lifecycle guard and the
 # search wrapper of #180 (verified by search_problems).
@@ -263,6 +293,7 @@ def check_deployed_schema(*, using="default"):
         policies = {}
         for row in cursor.fetchall():
             policies.setdefault(row[0], {})[row[1]] = row[2:]
+        list_indexes = _list_indexes(cursor)
         catalog_state = _catalog_state(cursor)
         # Objects the inventory does not classify (#299).
         errors.extend(_unclassified_relations(cursor))
@@ -356,6 +387,7 @@ def check_deployed_schema(*, using="default"):
                     or not actual_policy[4]
                 ):
                     errors.append(f"{name}.{policy}: RLS expression/command/role mismatch.")
+            errors.extend(_list_index_problems(name, operation, list_indexes))
             relation = relations.get(name)
             if not relation or relation[:2] != (bool(expected), bool(expected)) or relation[2] != "skeleton_owner":
                 errors.append(f"{name}: RLS/FORCE/ownership mismatch.")

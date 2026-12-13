@@ -28,7 +28,7 @@
       ]
     }
   },
-  "migrations": {"leaves": ["0007_upgrade_record_guards_v2"], "from_versions": ">=0.0.0", "labels": ["skeleton_ledger"]},
+  "migrations": {"leaves": ["0008_list_index"], "from_versions": ">=0.0.0", "labels": ["skeleton_ledger"]},
   "files": [],
   "python_dependencies": [],
   "lifecycle": {"data_retention": "retain", "maintenance": true, "backup": true},

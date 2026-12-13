@@ -26,7 +26,7 @@
       "screens": [{"id": "settings", "section_id": "calendar", "label": "Calendário", "order": 10, "scope": "organization", "kind": "custom", "organization_admin_only": true, "url_name": "skeleton_calendar:settings", "routes": ["skeleton_calendar:member-access"]}]
     }
   },
-  "migrations": {"leaves": ["0009_upgrade_record_guards_v2"], "from_versions": ">=0.0.0", "labels": ["skeleton_calendar"]},
+  "migrations": {"leaves": ["0010_list_index"], "from_versions": ">=0.0.0", "labels": ["skeleton_calendar"]},
   "files": [],
   "python_dependencies": [],
   "lifecycle": {"data_retention": "retain", "maintenance": true, "backup": true},

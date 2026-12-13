@@ -4,6 +4,71 @@ Registro do que rodou em cada rodada, com os comandos da época. As rodadas ante
 
 As rodadas anteriores à primeira release publicada (`v0.1.0`, #569) citam números de versão do desenvolvimento ("core/agente 0.3.0", "0.4.0", "0.5.0"), que nunca foram publicados e não correspondem às releases de mesmo número: são marcos internos daquela época, conservados como foram registrados. As versões publicadas e o que cada uma trouxe estão no [CHANGELOG](../CHANGELOG.md).
 
+## Índice de listagem das tabelas expostas (#1224)
+
+Rodada de 2026-12-13. Windows 11, PostgreSQL 16 local de `tools/dev_postgres.py` (servidor próprio do worktree), `SKELETON_ENABLE_EXAMPLE_APP=true`. Banco migrado do zero, fixture de segurança (`tools/security_fixtures.py`) e 100 000 notas na organização A, todas de `alice` e privadas, mais as três notas da fixture. `ANALYZE` depois da carga. Os planos foram tirados com a role runtime (RLS ativa), montando a consulta da view (`record_queryset(...).order_by("created_at", "sysid")`) no contexto de cada pessoa; os tempos de página, com `tools/page_cost.measure` (mediana de 10 requisições depois do aquecimento). Três pessoas: o administrador (vê tudo), `alice` (dona de todas) e `bob` (membro que só vê 2 notas, pela visibilidade de organização e de grupo).
+
+**Antes (passo 1).** Toda página faz `Seq Scan` da tabela da organização e ordena as 100 mil linhas: `top-N heapsort` na página 1 e `external merge` em disco (cerca de 10 MB) numa página do meio. Isso confirmou o problema e a decisão foi seguir com o índice.
+
+**Depois (passo 3).** O índice `example_notes_note_sk_list`, criado pela migration `example_notes.0005_list_index`, é percorrido em ordem (`Index Scan`) e nenhuma página ordena.
+
+| SQL da lista (`EXPLAIN ANALYZE`) | Antes | Depois |
+|---|---|---|
+| Página 1, administrador | 29–34 ms (`Seq Scan` + ordenação) | 0,03 ms |
+| Página 1, `alice` | 32 ms | 0,08 ms |
+| Página 1, `bob` (2 notas visíveis) | 32 ms | 9,7 ms |
+| Página 2000 (offset 49 975), administrador | 47–53 ms (ordenação em disco) | 8 ms |
+| Página 2000, `alice` | 51 ms | 7 ms |
+| Contagem, administrador | 13 ms | 12 ms |
+| Contagem, `alice` e `bob` | 31–33 ms | 30–34 ms |
+
+| Página inteira (`/o/<org>/tables/example_notes.note/`) | Antes | Depois |
+|---|---|---|
+| Página 1, administrador | 58,6 ms | 28,8 ms |
+| Página 2000, administrador | 58,8 ms | 30,1 ms |
+| Página 1, `alice` | 89,3 ms | 61,5 ms |
+| Página 1, `bob` | 85,4 ms | 56,7 ms |
+
+Todas as páginas fazem 20 instruções SQL, antes e depois.
+
+O que continua crescendo com o número de linhas:
+
+- **A contagem do total.** Ela continua varrendo as linhas legíveis da organização (12 a 34 ms com 100 mil). Remover ou estimar a contagem estava fora do escopo de #1224.
+- **Páginas profundas.** Com `OFFSET`, a página 2000 percorre 50 mil entradas do índice (7–8 ms). Paginação por cursor estava fora do escopo.
+- **Quem vê poucos registros numa tabela grande** (`bob`): o índice é percorrido filtrando cada linha pela autorização até achar 25 visíveis ou chegar ao fim (9,7 ms). Antes, a varredura e a ordenação custavam 32 ms.
+
+**Custo de escrita.** Criar uma nota pelo gateway (`create_record`, mediana de 300 criações, com a tabela já com 100 mil linhas), alternando com e sem o índice no mesmo banco: com o índice 8,6 e 9,4 ms; sem o índice 8,7 e 8,9 ms. A diferença fica dentro da variação entre rodadas. A carga inicial de 100 mil notas por `bulk_create` levou 210 s na primeira rodada (sem o índice) e 464 s na segunda (com o índice), mas outras sessões usavam a máquina ao mesmo tempo; a medição alternada acima é a que vale.
+
+**Banco já migrado.** Com as 100 mil notas: `migrate example_notes 0004` (desfazer) removeu só o índice e manteve os 2 triggers da tabela, porque a operação nova leva a especificação anterior em `replaces=`; `migrate example_notes 0005` recriou o índice. Cada comando levou cerca de 3 s, contando a partida do Django. A medição tomou duas voltas completas.
+
+| Comando | Resultado |
+|---|---|
+| `pytest tests/integration_postgres/test_list_index_schema.py -v` | 5 passaram: só as tabelas expostas têm o índice; a lista percorre o índice sem ordenar; índice ausente, índice de outra forma e índice em tabela não exposta reprovam `check_deployed_schema` |
+| `pytest tests/unit/test_list_index_specification.py tests/integration/test_extension_consistency.py tests/integration/test_record_infrastructure_command.py` | passaram: a chave congelada segue `expose_api` em toda tabela registrada; `list_index` recusado em especificação operacional, global ou com valor diferente de `true`; `W074` nos dois sentidos; `record_infrastructure --write` leva `replaces=` quando a tabela já tem especificação congelada |
+| `pytest tests/unit/test_record_infrastructure_sql.py` | passou com o snapshot novo só de `example_notes.note` (o `CREATE INDEX` a mais); o SQL das demais tabelas não mudou |
+| `pytest tests -n 8` com `SKELETON_BUNDLED_APPS=calendar,ledger,helpcenter,support` | 6667 passaram, 333 ignorados, 28 falhas e 5 erros. Quatro eram desta issue e foram corrigidas: o snapshot de SQL de `skeleton_calendar.calendar` e `skeleton_ledger.book` e o `retained_schema.json` do calendário, do livro contábil e do suporte, regenerados por `export_record_schema` (a única diferença é `"list_index": true`). Depois disso, `pytest tests/contrib tests/unit/test_record_infrastructure_sql.py tests/integration/test_retained_schema.py tests/integration/test_export_commands.py tests/integration_postgres/test_list_index_schema.py tests/integration_postgres/test_schema_assurance.py -n 8` com as quatro apps: 442 passaram. As demais falhas aparecem também na `main` (cópia do commit de base, mesmos arquivos, mesmo ambiente): `test_agent_bus.py` e `test_agent_rollout.py` (erros e falhas que mudam de uma rodada para outra), `test_app_activation_upgrade.py`, `test_application_settings_screens.py`, `test_access_profiles.py`, `test_core_organization_service.py`, `test_global_search_web.py`, `test_i18n_coverage.py`, `test_platform_roles.py` e `test_bundled_apps.py` (as quatro apps ligadas na suíte geral, que o CI roda separada) e `test_format_filters.py`, `test_help_package.py`, `test_mailers.py`, `test_setup_mode.py` (acentos no console do Windows) |
+| `manage.py makemigrations --check --dry-run`, `manage.py check --fail-level WARNING` (com as quatro apps) | sem mudanças; sem problemas |
+| `ruff check`, `ruff format --check` (0.17.4); `mypy` como no CI | limpos; "no issues found in 436 source files" |
+
+Não verificado aqui: o tempo em produção (banco local na mesma máquina); a lista da API (`/api/v1/`), que usa a mesma consulta, não foi medida em separado; o tempo de criar o índice numa tabela de produção grande, que trava as escritas da tabela durante a migration.
+
+## Revisão de performance do núcleo: resumo (epic #1219)
+
+O epic tratou as idas ao banco por operação e as esperas fixas que sobraram depois de [#1171](#páginas-rápidas-orçamento-de-300-ms-epic-1171-11621170). Os números de cada item estão na seção dele; aqui, o principal de cada um, todos medidos no mesmo tipo de ambiente local:
+
+| Item | Antes | Depois |
+|---|---|---|
+| [#1220](#menos-idas-ao-banco-na-gravação-de-um-registro-1220) Criar um registro com responsável | 22 instruções, 8,3–8,6 ms | 7 instruções, 3,3–3,4 ms |
+| #1220 Editar um campo de texto | 21 instruções, 8,4 ms | 4 instruções, 1,9–2,0 ms |
+| [#1221](#permissões-de-tabela-lidas-uma-vez-por-requisição-1221) Decidir duas ações em seis tabelas e os menus | 19 instruções | 1 |
+| [#1222](#memo-de-leitura-por-requisição-para-as-apps-1222) Oito leituras do mesmo registro por serviços | 13 instruções | 6 |
+| [#1223](#worker-de-jobs-acordado-pelo-enfileiramento-1223) Atraso até o job começar, worker ocioso | 83 a 977 ms | 3 a 7 ms |
+| [#1225](#perfil-junto-do-usuário-fonte-pré-carregada-e-estáticos-em-brotli-1225) Painel da organização / perfil | 21 / 10 instruções | 20 / 9 |
+| #1225 Três maiores estáticos (gzip → Brotli) | 64,6 KiB | 55,3 KiB |
+| [#1224](#índice-de-listagem-das-tabelas-expostas-1224) Lista genérica com 100 mil linhas, página 1 | 58,6 ms | 28,8 ms |
+
+Nenhuma barreira do banco foi afrouxada: guard, RLS, FKs compostas, restrições e auditoria ficaram como estavam. Tudo foi medido em banco local; o tempo em produção depende do tempo de ida e volta ao banco e da CPU do servidor, e o diagnóstico do tempo fora do servidor é o de [#1226](https://github.com/alaorneto/skeleton/issues/1226).
+
 ## Corridas em SiteDomainClaim e na parada do worker em Listener.wait (#1293)
 
 Rodada de 2026-12-13, Windows, PostgreSQL local de `tools/dev_postgres.py` com a role runtime:

@@ -25,7 +25,7 @@ Um `OrganizationRecord` não exposto que pertence a um registro de negócio — 
 
 Existe ainda uma quarta base, **`OperationalRecord`**, reservada ao estado de pipelines do núcleo (jobs, outbox, entregas e estado de leitura de notificações). Ela não deve ser usada para dados de negócio; veja a seção [Tabelas operacionais (ADR)](#tabelas-operacionais-adr).
 
-Herdar a classe base não instala automaticamente a proteção no banco de dados: é necessário registrar o `TableSpec` e criar a migration com `InstallRecordInfrastructure`. Consulte [catálogo](table-catalog.md#migration-e-checks) e [extensão](extending.md).
+Herdar a classe base não instala automaticamente a proteção no banco de dados: é necessário registrar o `TableSpec` e criar a migration com `InstallRecordInfrastructure`. Consulte [catálogo](table-catalog.md#migration-e-checks) e [extensão](extending.md). Uma tabela exposta (`expose_api=True`) recebe também o [índice de listagem](table-catalog.md#índice-de-listagem) por organização em `created_at, sysid`, que a lista genérica percorre em ordem.
 
 ## Identificador não é código comercial
 

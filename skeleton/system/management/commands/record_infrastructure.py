@@ -29,7 +29,7 @@ def _differences(frozen, specification, model):
         reasons.append("immutable_fields")
     if frozen._append_only(model) != generated._append_only(model):
         reasons.append("append_only")
-    for key in ("seal", "seal_parent", "writes"):  # #526, #528, #576
+    for key in ("seal", "seal_parent", "writes", "list_index"):  # #526, #528, #576, #1224
         if current.get(key) != specification.get(key):
             reasons.append(key)
     if frozen.guard_version() != specification.get("guard_version", 1):
@@ -97,6 +97,7 @@ class Command(BaseCommand):
             raise CommandError(f"{app_label} has conflicting leaf migrations; run makemigrations --merge first.")
         leaf = leaves[0]
         state = loader.project_state(leaf)
+        frozen = frozen_operations(from_migrations=True)[0]
         operations = []
         for spec, specification, _ in pending:
             model = spec.model
@@ -108,7 +109,17 @@ class Command(BaseCommand):
                 column["name"] for column in specification["columns"]
             }:
                 raise CommandError(f"{model._meta.label}: model changes pending; run makemigrations first.")
-            operations.append(InstallRecordInfrastructure(app_label, model._meta.model_name, specification))
+            # Superseding a frozen specification: undoing the new migration reinstalls the previous one
+            # instead of removing the table's protection (#1224).
+            previous = frozen.get(model._meta.label_lower)
+            operations.append(
+                InstallRecordInfrastructure(
+                    app_label,
+                    model._meta.model_name,
+                    specification,
+                    replaces=previous.specification if previous is not None else None,
+                )
+            )
         number = (MigrationAutodetector.parse_number(leaf[1]) or 0) + 1
         name = f"{number:04d}_record_infrastructure"
         if (app_label, name) in loader.disk_migrations:

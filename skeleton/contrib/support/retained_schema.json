@@ -364,6 +364,7 @@
      "queue",
      "idempotency_key"
     ],
+    "list_index": true,
     "scope": "organization",
     "sensitive_fields": [
      "body"
