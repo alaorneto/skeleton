@@ -24,7 +24,7 @@ import json
 import os
 import sys
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from .storage import AgentError, atomic_json, identifier, load_json, now
 
@@ -217,7 +217,7 @@ def update(service: DeploymentService, key: str, value: Any, *, revision: Any, a
             new = file_values.get(key, DEFAULTS[key])
         else:
             new = value
-        running = service.config.values if hasattr(service.config, "values") else service.config
+        running = cast("dict[str, Any]", getattr(service.config, "values", service.config))
         check(dict(running), key, new)
         before = service.config.get(key, DEFAULTS[key])
         values = dict(stored["values"])

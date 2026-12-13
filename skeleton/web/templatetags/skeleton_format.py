@@ -236,6 +236,9 @@ STATUS = {
     "releases:installed": (_("Instalada"), "success"),
     "sources:available": (_("Respondendo"), "success"),
     # The agent's checks of a node (#1233) and the outcome of a repair (#1234).
+    "ok": (_("Sem problemas"), "success"),
+    "warning": (_("Atenção"), "warning"),
+    "error": (_("Problema"), "danger"),
     "diagnostics:ok": (_("Sem problemas"), "success"),
     "diagnostics:warning": (_("Atenção"), "warning"),
     "diagnostics:error": (_("Problema"), "danger"),

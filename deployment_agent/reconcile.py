@@ -128,10 +128,10 @@ def reconcile(config_path: Path, values: dict[str, Any], files: dict[str, str]) 
         payload = content.encode("utf-8")
         wanted = _digest(payload)
         have_bytes = _bytes(private / name)
-        have = _digest(have_bytes) if have_bytes is not None else None
-        if have == wanted:
+        have_file = _digest(have_bytes) if have_bytes is not None else None
+        if have_file == wanted:
             record["files"][name] = wanted
-        elif have is None or legacy or have == last_files.get(name):
+        elif have_file is None or legacy or have_file == last_files.get(name):
             writes[private / name] = payload
             changed.append(name)
             record["files"][name] = wanted
@@ -148,12 +148,12 @@ def reconcile(config_path: Path, values: dict[str, Any], files: dict[str, str]) 
 
             Config.load(config_path)
         except (AgentError, OSError) as error:
-            for path, payload in previous.items():
+            for path, saved in previous.items():
                 try:
-                    if payload is None:
+                    if saved is None:
                         path.unlink(missing_ok=True)
                     else:
-                        atomic_write(path, payload, 0o600)
+                        atomic_write(path, saved, 0o600)
                 except OSError:
                     pass
             code = getattr(error, "code", None) or "config_write_failed"

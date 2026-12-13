@@ -116,6 +116,21 @@ def agent_changeable(service: Any) -> None:
         check()
 
 
+def _repair(kind: str, fields: frozenset[str] = frozenset()) -> Callable[["ControlHandler", JSON], JSON]:
+    """A repair of #1234: only ``actor_id`` and the repair's own fields, checked closed."""
+
+    def route(self: "ControlHandler", body: JSON) -> JSON:
+        if set(body) - {"actor_id", *fields}:
+            raise AgentError("unknown_fields")
+        plan_id = identifier(body["plan_id"]) if body.get("plan_id") is not None else None
+        actor = body.get("actor_id")
+        return self.server.service.repair(
+            kind, actor_id=identifier(actor) if actor is not None else None, plan_id=plan_id
+        )
+
+    return route
+
+
 class ControlHandler(QuietHandler):
     def authenticate(self) -> None:
         expected = private_file(self.server.service.config["token_file"]).read_text().strip()
@@ -315,20 +330,6 @@ class ControlHandler(QuietHandler):
         if set(body) - {"actor_id"}:
             raise AgentError("unknown_fields")
         return self.server.service.restore_publishers(actor_id=body.get("actor_id"))
-
-    def _repair(kind: str, fields: frozenset[str] = frozenset()) -> Callable[["ControlHandler", JSON], JSON]:
-        """A repair of #1234: only ``actor_id`` and the repair's own fields, checked closed."""
-
-        def route(self: "ControlHandler", body: JSON) -> JSON:
-            if set(body) - {"actor_id", *fields}:
-                raise AgentError("unknown_fields")
-            plan_id = identifier(body["plan_id"]) if body.get("plan_id") is not None else None
-            actor = body.get("actor_id")
-            return self.server.service.repair(
-                kind, actor_id=identifier(actor) if actor is not None else None, plan_id=plan_id
-            )
-
-        return route
 
     def _settings_set(self, body: JSON) -> JSON:
         """One operational setting from the screen (#1238): the key is checked against the closed list."""
