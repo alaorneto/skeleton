@@ -46,6 +46,26 @@ STEP_OF_STATUS = {
 }
 
 
+# The engine's history, as the requester and the agents read it: the milestones only. The actions
+# themselves are the conversation's messages, and the engine's other entries (signals, gateways,
+# completed steps) only repeat what the next step already says.
+HISTORY_LABELS = {
+    "instance_started": gettext_lazy("Chamado aberto"),
+    "step_entered": gettext_lazy("Passou para esta etapa"),
+    "instance_completed": gettext_lazy("Chamado encerrado"),
+    "instance_cancelled": gettext_lazy("Chamado cancelado"),
+}
+
+
+def process_history(entries: Iterable[Any]) -> list[dict[str, Any]]:
+    """The milestones of the ticket's process, labelled, oldest first."""
+    return [
+        {"occurred_at": entry.occurred_at, "step_label": entry.step_label, "label": HISTORY_LABELS[entry.kind]}
+        for entry in entries
+        if entry.kind in HISTORY_LABELS
+    ]
+
+
 def markdown(text: str) -> SafeString:
     """The only place the text of a ticket becomes HTML: the core's renderer escapes everything else."""
     return mark_safe(render_html(text))  # noqa: S308 - render_html escapes the text and allows no raw HTML

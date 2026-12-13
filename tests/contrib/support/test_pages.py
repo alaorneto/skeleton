@@ -48,6 +48,7 @@ def test_the_organization_opens_follows_and_answers(desk, login):
     assert page.status_code == 200
     assert ticket.code in page.text and "Não entro na conta" in page.text
     assert "&lt;script&gt;" in page.text and "<script>alert" not in page.text  # Markdown, always escaped.
+    assert "Chamado aberto" in page.text and "instance_started" not in page.text  # Milestones, labelled.
     listing = client.get(org_url("home", desk.a))
     assert listing.status_code == 200 and ticket.code in listing.text
     answered = client.post(

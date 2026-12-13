@@ -23,7 +23,7 @@ from django.views.decorators.http import require_POST
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 from skeleton.web.views import tenant_page
 
-from .presentation import ACTION_LABELS, action_buttons, conversation, ticket_steps
+from .presentation import ACTION_LABELS, action_buttons, conversation, process_history, ticket_steps
 from .service_api import QueueInfo, SupportService
 
 PAGE_SIZE = 25
@@ -187,7 +187,7 @@ def _detail(request: HttpRequest, organization_id: UUID, ticket_id: UUID, form: 
             "ticket": found,
             "conversation": conversation(found, service.messages(actor=person(request), ticket_id=ticket_id)),
             "steps": ticket_steps(found.status),
-            "history": history,
+            "history": process_history(history),
             "form": form,
             "actions": action_buttons(
                 found.actions, lambda name: _url("action", organization_id, ticket_id=ticket_id, action=name)

@@ -155,6 +155,6 @@ def register_platform_queue() -> None:
                 ("cobranca", gettext_lazy("Cobrança")),
                 ("sugestao", gettext_lazy("Sugestão")),
             ),
-            description=gettext_lazy("Chamados das administradoras da organização para a equipe da plataforma."),
+            description=gettext_lazy("Chamados da administração da organização para a equipe da plataforma."),
         )
     )
