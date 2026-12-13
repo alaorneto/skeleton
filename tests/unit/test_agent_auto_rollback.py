@@ -324,6 +324,9 @@ def test_the_failure_is_final_only_once_no_rollback_will_follow(approved_deploym
     """
     service, values, _ = approved_deployment
     service.backend.backup = lambda *args: backup_file(tmp_path)
+    control = tmp_path / "control"
+    control.mkdir()
+    service.config["service_control"] = {"control_root": str(control)}  # Where the launcher reads the status.
 
     def manage(release, arguments, profile, **kwargs):
         if arguments[0] == "migrate":
@@ -350,3 +353,6 @@ def test_the_failure_is_final_only_once_no_rollback_will_follow(approved_deploym
     row = service.store.get("operations", values["operation_id"])
     assert (row["state"], row["stage"], row["error"]) == ("failed", "failed", "migration_failed")
     assert [event["stage"] for event in row["events"]].count("failed") == 1
+    # The maintenance page reads the final state too: it waits for a decision, it is not "in progress".
+    public = json.loads((control / "status.json").read_text())
+    assert (public["state"], public["stage"]) == ("failed", "failed")
