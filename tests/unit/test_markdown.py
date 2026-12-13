@@ -171,3 +171,23 @@ def test_markdown_filter_refuses_an_unknown_feature():
 
 def test_markdown_plain_filter_is_autoescaped():
     assert _template("{{ v|markdown_plain }}", v="**<b>** x") == "&lt;b&gt; x"
+
+
+def test_headings_give_unique_ascii_anchors_and_render_ids():
+    """#1278: the table of contents of a help article, from its headings, without changing the dialect."""
+    from skeleton.common.markdown import Heading, headings, render_html
+
+    text = "# Primeiros passos\n\n## Configuração\n\n## Configuração\n\n#### Fundo <b>\n\n## Configuração-2\n"
+    found = headings(text)
+    assert found == (
+        Heading(1, "Primeiros passos", "secao-primeiros-passos"),
+        Heading(2, "Configuração", "secao-configuracao"),
+        Heading(2, "Configuração", "secao-configuracao-2"),
+        Heading(3, "Fundo <b>", "secao-fundo-b"),  # Clamped to h3; the text stays text.
+        Heading(2, "Configuração-2", "secao-configuracao-2-2"),
+    )
+    html = render_html(text, anchors=True)
+    assert '<h2 id="secao-configuracao-2">' in html and "&lt;b&gt;" in html and "<b>" not in html
+    assert "id=" not in render_html(text)  # Without anchors the output is the one it always was.
+    assert headings(text, features=("emphasis",)) == ()  # No heading feature: no heading.
+    assert headings("# !!!")[0].anchor == "secao-topico"

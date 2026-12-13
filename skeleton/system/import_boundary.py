@@ -36,8 +36,10 @@ PUBLIC_CORE_NAMES: dict[str, frozenset[str] | None] = {
         {
             "FEATURES",
             "MAX_SOURCE_LENGTH",
+            "Heading",
             "MarkdownError",
             "MarkdownTooLong",
+            "headings",
             "render_html",
             "to_plain_text",
             "validate_features",
@@ -48,6 +50,18 @@ PUBLIC_CORE_NAMES: dict[str, frozenset[str] | None] = {
         {"InstallRecordInfrastructure", "InstallSearchIndex", "UpgradeRecordGuards"}
     ),
     "skeleton.system.app_registry": frozenset({"AppManifest", "register_app"}),
+    # Help (#1278): the articles apps declare (runtime.help) and the one help center of the instance.
+    "skeleton.system.help": frozenset(
+        {
+            "HelpArticle",
+            "HelpCategory",
+            "HelpCatalog",
+            "HelpCenter",
+            "effective_help_catalog",
+            "help_catalog",
+            "register_help_center",
+        }
+    ),
     "skeleton.system.registry": frozenset(
         {
             "TableSpec",

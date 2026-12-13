@@ -62,6 +62,8 @@ def application_urls(project_urls=()):
     routes.append(path("", include("skeleton.integrations.urls")))
     # Process flows (docs/flows.md): also before api/v1/, for the same reason.
     routes.append(path("", include("skeleton.flows.urls")))
+    # The help center (#1278): /o/<org>/help/, served by the app that registered it.
+    routes.append(path("", include("skeleton.web.help_urls")))
     routes.extend(
         [
             path("api/v1/", include("skeleton.api.urls")),

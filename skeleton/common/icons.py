@@ -28,6 +28,9 @@ CONCEPT_ICONS: dict[str, str] = {
     "account": "user",
     "notifications": "bell",
     "tasks": "clipboard-check",
+    # The help center (#1278) and the support tickets of the platform (#1285).
+    "help": "question-mark-circle",
+    "support": "lifebuoy",
     # People and access.
     "people": "users",
     "groups": "user-group",

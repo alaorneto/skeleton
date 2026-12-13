@@ -91,6 +91,8 @@ O `id` é `<app_label>.<nome>` da própria app, com até 64 caracteres e único 
 
 **Templates de documento embarcados.** No formato 2, `runtime.document_templates` declara até 8 modelos de documento para impressão (`{"slug": "recibo", "path": "document_templates/recibo"}`), com `slug` único em `[a-z][a-z0-9-]{0,39}` e as mesmas regras de `path` dos temas. Exige piso `DOCUMENT_TEMPLATES_CORE_MINIMUM` (0.22.0) em `compatibility.skeleton`. O formato do diretório está em [modelos trazidos por apps](documents.md#modelos-trazidos-por-apps); modelos inválidos são bloqueados em `package build`, reportados em `package doctor` (`document_template_invalid`) e convertidos em `skeleton.E064` na carga.
 
+**Artigos de ajuda.** No formato 2, `runtime.help` declara o diretório dos artigos de uso da app (`{"root": "help"}`), dentro da app e fora de `migrations/`, `templates/`, `static/`, `docs/` e `wheels/`. Exige piso `HELP_CORE_MINIMUM` (0.25.0) em `compatibility.skeleton`. O formato do diretório e a central que os mostra estão em [artigos de ajuda e central de Ajuda](#artigos-de-ajuda-e-central-de-ajuda); artigos inválidos são bloqueados em `package build`, reportados em `package doctor` (`help_invalid`) e convertidos em `skeleton.E071` na carga.
+
 **Integrações externas.** No formato 2, quatro chaves declaram o que a app troca com o mundo de fora ([integrações externas das apps](#integrações-externas-das-apps)): `runtime.outbound_hosts` (até 16 nomes DNS exatos, minúsculos, com `:porta` opcional de 1 a 65535; sem curinga, esquema, caminho, credencial nem IP), `runtime.secret_fields` (até 16 segredos `{"name", "label", "help_text", "scope"}`, `name` único em `[a-z][a-z0-9_]{0,39}` nos dois escopos e diferente dos campos de configuração; `scope` é `"organization"`, o padrão, ou `"instance"`, desde 0.23.0), `runtime.inbound_webhooks` (até 8 `{"code", "label"}`) e `runtime.public_links` (até 16 `{"scope", "label"}`). Uma biblioteca first-party só declara `outbound_hosts`. `package build` grava em `compatibility.skeleton` o piso `APP_INTEGRATIONS_CORE_MINIMUM` (0.22.0) quando a app usa qualquer uma delas; um núcleo anterior recusa a chave como desconhecida. Um segredo com `"scope": "instance"` eleva o piso a `INSTANCE_SECRETS_CORE_MINIMUM` (0.23.0).
 
 **Temas da instância embarcados.** No formato 2, `runtime.instance_themes` declara até 4 temas trazidos pela app (`{"slug": "aurora", "path": "themes/aurora"}`), com `slug` único em `[a-z][a-z0-9-]{0,31}` e `path` dentro da app (fora de `migrations/`, `templates/`, `static/`, `docs/` e `wheels/`, sem sobreposição entre temas), no formato do [pacote de tema](appearance.md#pacote-de-tema). Exige piso `INSTANCE_THEMES_CORE_MINIMUM` (0.3.0) em `compatibility.skeleton`. O `theme.json` deve declarar `id` igual a `<app_id>.theme.<slug>` e faixa `compatibility.skeleton` cobrindo a menor versão do núcleo aceita pela app. Temas inválidos são bloqueados em `package build`, reportados em `package doctor` (`instance_theme_invalid`) e convertidos em `skeleton.E047` na carga (ficando fora do catálogo sem derrubar o processo). O roteiro completo de autoria — incluindo `skeleton_startapp --with-theme <slug>` e `skeleton.testing.appearance.assert_app_themes_valid` — está em [criar e publicar um tema](themes.md#publicar-junto-de-uma-app), com exemplo em `examples/themes/caderno/`.
@@ -1206,6 +1208,64 @@ def process_provider(*, delivery_id):  # job run_as="system", owner_app="example
 - **Links públicos.** O handler recebe um `PublicLinkVisit` (organização, escopo, tabela, registro, método, campos do formulário) e devolve um `HttpResponse` ou um `PublicLinkPage`; nunca vê a requisição, a sessão nem um membro. Um GET não gasta uso; um POST cuja resposta não é erro gasta um, sob lock. `skeleton.E068` confere o par manifesto e handler. Regras completas em [controle de acesso](access-control.md#links-públicos-de-apps).
 - **Email.** Um destinatário por mensagem, sem quebra de linha no endereço ou no assunto, idempotente pela chave da app ([notificações](notifications.md#email-enviado-por-apps)).
 - **Testes.** `skeleton.testing.outbound.outbound_double()` troca o transporte de saída por respostas preparadas e bloqueia a rede no bloco: uma chamada não preparada ou um socket aberto reprova o teste com `NetworkAccessBlocked`. O CI nunca chama um serviço real.
+
+## Artigos de ajuda e central de Ajuda
+
+Disponível desde 0.25.0 ([#1278](https://github.com/alaorneto/skeleton/issues/1278)). O cabeçalho de toda página tem o botão **Ajuda**, entre Tarefas e a conta, que abre a central de Ajuda da instância: a documentação de uso das apps, com busca, categorias e navegação por tópicos. O núcleo dá o botão, as rotas fixas e dois contratos; quem desenha a central é uma app (a first-party `skeleton_docs`, [#1284](https://github.com/alaorneto/skeleton/issues/1284)).
+
+**Publicar artigos.** A app declara `"help": {"root": "help"}` em `runtime` e entrega o diretório:
+
+```text
+help/
+  index.json
+  visao-geral.md
+  criar-anotacao.md
+```
+
+```json
+{
+  "categories": [{"id": "primeiros-passos", "label": "Primeiros passos", "order": 10}],
+  "articles": [
+    {
+      "slug": "visao-geral",
+      "title": "Visão geral das anotações",
+      "category": "primeiros-passos",
+      "file": "visao-geral.md",
+      "summary": "O que a app faz e por onde começar.",
+      "keywords": ["anotação", "nota"],
+      "audience": "member",
+      "routes": ["example_notes:home"],
+      "order": 10
+    }
+  ]
+}
+```
+
+- **Categorias** (`id` em `[a-z0-9][a-z0-9-]{0,59}`, `label` até 80 caracteres, `order`) são compartilhadas: duas apps que declaram o mesmo `id` aparecem na mesma categoria, com o rótulo da primeira app (por label) e a menor ordem.
+- **Artigos** (até 200 por app): `slug` único na app, `title` até 120 caracteres, `category` declarada no mesmo `index.json`, `file` com o `.md` diretamente no diretório, `summary` até 300, até 20 `keywords`, `audience` (`member`, o padrão; `organization_admin`, só para quem administra a organização; `platform`, só na Ajuda da plataforma), até 20 `routes` e `order`.
+- **Texto:** Markdown do [dialeto do núcleo](ui-design.md#texto-formatado-markdown), renderizado só no servidor por `skeleton.common.markdown.render_html`: sem HTML, imagens ou tabelas, links só `https://` ou caminhos locais. Os títulos viram os tópicos do artigo (`skeleton.common.markdown.headings` e `render_html(..., anchors=True)`).
+- **Ajuda contextual:** `routes` são nomes de rota (`url_name`) das páginas que o artigo explica. Numa página assim, o botão Ajuda leva `?from=<nome da rota>` e a central mostra "Sobre a página em que você estava". Só um nome de rota que algum artigo declara passa; endereço ou nome desconhecido é ignorado, então o parâmetro nunca redireciona.
+- **Nada além de dados:** o diretório tem só o `index.json` e os `.md` que ele nomeia; chave desconhecida, arquivo sobrando, link simbólico ou caminho para fora são recusados (`skeleton.E071`, `help_invalid`).
+
+**Ler o catálogo.** `skeleton.system.help` é [superfície pública](service-api.md#superfícies-públicas-do-núcleo-para-apps): `help_catalog()` devolve `HelpCatalog` (`categories`, `articles`, `article(key)`, `category(id)`, `route_keys`, `only(apps=..., audiences=...)`) com os artigos de todas as apps instaladas, lidos uma vez por processo; `effective_help_catalog(audiences=...)` mantém, dentro de uma organização, só as apps efetivas ali. Cada `HelpArticle` tem `key` (`<app_label>/<slug>`), app, título, categoria, resumo, palavras-chave, audiência, rotas, ordem e o Markdown em `body`.
+
+**Registrar a central.** Uma única app registra a central no `ready()`:
+
+```python
+from skeleton.system.help import HelpCenter, register_help_center
+
+register_help_center(
+    HelpCenter(
+        owner_app="skeleton_docs",
+        urls="skeleton.contrib.docs.help_urls",  # montado em /o/<org>/help/, namespace "help"
+        platform_urls="skeleton.contrib.docs.platform_help_urls",  # /platform/help/, namespace "platform:help"
+    )
+)
+```
+
+- Cada módulo nomeia uma rota `home`, o destino do botão. O núcleo clona as rotas com uma guarda em cada view: na organização, login, contexto de tenant, a app dona efetiva ali (senão 404) e o MFA administrativo; na plataforma, `platform_page` para quem tem um papel da plataforma.
+- Sem central registrada, ou com a dona não efetiva na organização, não há botão e as duas rotas respondem 404.
+- Uma segunda central diferente, uma dona que não é app instalada ou é biblioteca, e um módulo fora do pacote da dona são recusados e apontados por `skeleton.E072`.
 
 ## Visibilidade da app no menu
 
