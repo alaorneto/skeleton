@@ -1,0 +1,18 @@
+{% load i18n %}{% comment %}
+Linha do dia (#1279): o dia por recurso em quartos de hora, recolhida por padrão (<details>, sem script).
+`timeline` vem de skeleton.web.day_timeline.day_timeline(); `id` distingue duas linhas na mesma tela.
+As posições são inteiros calculados no servidor, escritos num <style> com o nonce da CSP.
+  {% include "skeleton/web/components/day-timeline.html" with timeline=timeline id="agenda-hoje" %}
+{% endcomment %}{% with tid=id|default:"day-timeline" %}<style nonce="{{ csp_nonce }}">#{{ tid }} .timeline-track,#{{ tid }} .timeline-hours{grid-template-columns:repeat({{ timeline.columns }},minmax(0,1fr))}{% for row in timeline.rows %}{% for block in row.blocks %}#{{ tid }} .{{ block.css }}{grid-column:{{ block.column }}/{{ block.until }}}{% endfor %}{% endfor %}{% for hour in timeline.hours %}#{{ tid }} .h{{ forloop.counter0 }}{grid-column:{{ hour.column }}}{% endfor %}{% if timeline.now_column %}#{{ tid }} .timeline-now{grid-column:{{ timeline.now_column }}}{% endif %}</style>
+<details class="day-timeline" id="{{ tid }}">
+  <summary><span class="day-timeline-title">{% translate "Linha do dia" %}</span>{% if timeline.now_column %}<span class="timeline-now-pill">{% blocktranslate trimmed with time=timeline.now|time:"H:i" %}Agora · {{ time }}{% endblocktranslate %}</span>{% endif %}<span class="day-timeline-summary">{% for row in timeline.rows %}<span><strong>{{ row.label }}</strong> {{ row.free_label }}</span>{% endfor %}</span><span class="day-timeline-toggle"><span class="day-timeline-expand">{% translate "Expandir" %}</span><span class="day-timeline-collapse">{% translate "Recolher" %}</span></span></summary>
+  <div class="day-timeline-body">
+    {% if timeline.legend %}<ul class="timeline-legend" aria-label="{% translate "Legenda" %}">{% for item in timeline.legend %}<li><span class="timeline-swatch timeline-{{ item.state }}" aria-hidden="true"></span>{{ item.label }}</li>{% endfor %}</ul>{% endif %}
+    {% for row in timeline.rows %}<div class="timeline-row">
+      <p class="timeline-resource"><strong>{{ row.label }}</strong>{% if row.detail %} <span>· {{ row.detail }}</span>{% endif %}</p>
+      <div class="timeline-track">{% for block in row.blocks %}<span class="timeline-block timeline-{{ block.state }} {{ block.css }}">{{ block.label }}<span class="sr-only">{% if block.label %} — {% endif %}{{ block.state_label }}, {{ block.start|time:"H:i" }}–{{ block.end|time:"H:i" }}</span></span>{% endfor %}{% if timeline.now_column %}<span class="timeline-now" aria-hidden="true"></span>{% endif %}</div>
+      <p class="timeline-count">{{ row.free_label }}</p>
+    </div>{% endfor %}
+    <div class="timeline-row timeline-axis" aria-hidden="true"><span></span><div class="timeline-hours">{% for hour in timeline.hours %}<span class="h{{ forloop.counter0 }}">{{ hour.label }}</span>{% endfor %}</div><span></span></div>
+  </div>
+</details>{% endwith %}

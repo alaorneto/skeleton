@@ -136,22 +136,22 @@ def test_without_fonts_the_css_is_the_same_as_before():
 
 
 STYLE_TOKENS = {
-    "--label-transform": "uppercase",
-    "--label-tracking": ".025em",
-    "--nav-active-mark": "0px",
-    "--row-height": "auto",
+    "--label-transform": "none",
+    "--label-tracking": "normal",
+    "--nav-active-mark": "3px",
+    "--row-height": "3.25rem",
     "--row-height-dense": "auto",
-    "--icon-stroke": "1.6",
+    "--icon-stroke": "1.75",
     "--location-color": "var(--color-fg-brand)",
-    "--radius-marker": ".25rem",
-    "--color-identity": "var(--color-slate-700)",
-    "--color-identity-soft": "var(--color-slate-100)",
+    "--radius-marker": ".375rem",
+    "--color-identity": "#334155",
+    "--color-identity-soft": "#eef2f7",
 }
 TEMPLATES = Path(__file__).resolve().parents[2] / "skeleton"
 
 
 def test_style_choices_are_tokens_with_the_core_defaults(subtests):
-    """#1255: the theme swaps label case, active mark, marker radius, row height, stroke and identity."""
+    """#1255, #1275: style choices stay tokens, with the design library values as the core defaults."""
     css = SITE_CSS.read_text(encoding="utf-8")
     for name, default in STYLE_TOKENS.items():
         with subtests.test(token=name):

@@ -9,6 +9,7 @@
     <p class="page-description">{% translate "O que toda organização criada a partir de agora recebe: um valor inicial (que pode ser travado) ou um valor informado na criação. Uma regra de valor inicial também pode ser aplicada às organizações existentes; as que já têm a configuração travada ficam como estão." %}</p>
   </div>
 </div>
+{% include "skeleton/web/platform/area-tabs.html" %}
 {% if error %}<p class="errorlist nonfield mb-4" role="alert">{{ error }}</p>{% endif %}
 <section class="mb-5" aria-labelledby="policy-rules">
   <h2 id="policy-rules" class="section-heading">{% translate "Regras" %}</h2>

@@ -1,0 +1,6 @@
+{% load i18n %}{% comment %}
+Indicador de dados ao vivo (#1279): ponto verde e "Ao vivo · atualizado às HH:MM" enquanto a região se
+atualiza; com `offline`, ponto âmbar e "Sem conexão · dados das HH:MM". `at` é o momento dos dados.
+Só texto: não é clicável e não anima.
+  {% include "skeleton/web/components/live-status.html" with at=checked_at offline=not reachable %}
+{% endcomment %}<p class="live-status{% if offline %} live-status-offline{% endif %}"><span class="live-dot" aria-hidden="true"></span>{% if offline %}{% if at %}{% blocktranslate trimmed with time=at|time:"H:i" %}Sem conexão · dados das {{ time }}{% endblocktranslate %}{% else %}{% translate "Sem conexão" %}{% endif %}{% elif at %}{% blocktranslate trimmed with time=at|time:"H:i" %}Ao vivo · atualizado às {{ time }}{% endblocktranslate %}{% else %}{% translate "Ao vivo" %}{% endif %}</p>

@@ -42,7 +42,7 @@ Depois de mudar o gerador:
 3. Rode `design.audit` no documento e trate o que for de contraste, grade e nomes.
 4. Commit do gerador e do `.figcraft` juntos, no mesmo PR.
 
-Os tokens do CSS ainda não seguem todos os valores da v6 ([#1275](https://github.com/alaorneto/skeleton/issues/1275)). Até lá, os valores da biblioteca seguem a documentação. Exemplo: `base/strong` no modo escuro é `#CBD5E1`.
+Os tokens do CSS (`frontend/src/tokens.css`) têm os mesmos valores da biblioteca, nos dois modos: cada cor de `design/tools/tokens.py` traz a propriedade CSS que a carrega, e `tests/unit/test_design_tokens.py` reprova a divergência ([#1275](https://github.com/alaorneto/skeleton/issues/1275)). Mudou uma cor? Mude nos dois lados no mesmo PR.
 
 ## Como um produto estende o Skeleton
 

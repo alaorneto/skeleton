@@ -52,7 +52,7 @@ svg[data-icon] {
     text-size-adjust: 100%;
   }
   body {
-    @apply flex min-h-dvh flex-col bg-canvas font-sans text-base/6 text-body antialiased;
+    @apply flex min-h-dvh flex-col bg-canvas font-sans text-sm/5 text-body antialiased;
   }
   [hidden] {
     display: none !important;
@@ -66,13 +66,13 @@ svg[data-icon] {
     color: var(--color-heading);
   }
   h1 {
-    @apply text-2xl/8 font-semibold tracking-tight text-heading sm:text-[1.75rem]/9;
+    @apply text-2xl/8 font-semibold tracking-[-0.015em] text-heading sm:text-[1.75rem]/9;
   }
   h2 {
-    @apply text-lg/7 font-semibold text-heading;
+    @apply text-lg/7 font-semibold tracking-[-0.3px] text-heading;
   }
   h3 {
-    @apply text-base/6 font-semibold text-heading;
+    @apply text-[1.0625rem]/6 font-semibold text-heading;
   }
   strong, b, dt {
     @apply font-semibold text-heading;
@@ -108,19 +108,19 @@ svg[data-icon] {
 
   /* Controles de formulário. */
   label {
-    @apply text-sm/5 font-medium text-heading;
+    @apply text-[0.8125rem]/[1.125rem] font-medium text-heading;
   }
   input:not([type="checkbox"], [type="radio"], [type="hidden"], [type="file"], [type="range"], [type="color"], [type="submit"], [type="button"], [type="reset"], [type="image"]),
   select,
   textarea {
-    @apply block w-full min-w-0 rounded-base border border-default-medium bg-neutral-secondary-medium px-3 py-2.5 text-base/6 text-heading shadow-xs transition-[border-color,box-shadow] placeholder:text-body-subtle sm:text-sm/5;
+    @apply block min-h-11 w-full min-w-0 rounded-base border border-default-medium bg-neutral-secondary-medium px-3 py-2 text-base/6 text-heading shadow-xs transition-[border-color,box-shadow] placeholder:text-body-subtle sm:min-h-10 sm:text-sm/5;
   }
   :is(input, select, textarea):hover:not(:disabled, :focus) {
     border-color: var(--color-default-strong);
   }
   :is(input, select, textarea):focus-visible {
     border-color: var(--color-brand);
-    box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-brand) 22%, transparent);
+    box-shadow: 0 0 0 2px var(--color-neutral-primary-soft), 0 0 0 4px var(--color-focus);
     outline: 2px solid transparent;
   }
   :is(input, select, textarea):disabled {
@@ -130,11 +130,11 @@ svg[data-icon] {
     border-color: var(--color-danger);
   }
   :is(input, select, textarea)[aria-invalid="true"]:focus-visible {
-    box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-danger) 22%, transparent);
+    box-shadow: 0 0 0 2px var(--color-neutral-primary-soft), 0 0 0 4px var(--color-danger);
   }
   select:not([multiple], [size]) {
     @apply appearance-none bg-[length:1rem] bg-[right_0.65rem_center] bg-no-repeat pe-9;
-    background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3e%3cpath stroke='%2364748b' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.6' d='m6 8 4 4 4-4'/%3e%3c/svg%3e");
+    background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3e%3cpath stroke='%237c8ba1' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.75' d='m6 8 4 4 4-4'/%3e%3c/svg%3e");
   }
   textarea {
     @apply resize-y;
@@ -144,7 +144,7 @@ svg[data-icon] {
     accent-color: var(--color-brand);
   }
   input[type="file"] {
-    @apply block w-full rounded-base border border-default-medium bg-neutral-secondary-medium text-sm text-body file:me-3 file:cursor-pointer file:border-0 file:border-e file:border-default-medium file:bg-neutral-tertiary file:px-3 file:py-2.5 file:font-medium file:text-heading;
+    @apply block min-h-10 w-full rounded-base border border-default-medium bg-neutral-secondary-medium text-sm text-body file:me-3 file:cursor-pointer file:border-0 file:border-e file:border-default-medium file:bg-neutral-tertiary file:px-3 file:py-2.5 file:font-medium file:text-heading;
   }
   button:not([class], [data-tab]), input[type="submit"]:not([class]) {
     @apply btn btn-primary;
@@ -161,7 +161,7 @@ svg[data-icon] {
 }
 
 @utility btn {
-  @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-base border px-4 py-2.5 text-center text-sm/5 font-medium whitespace-nowrap no-underline shadow-xs transition-colors select-none disabled:cursor-not-allowed disabled:opacity-55 aria-disabled:pointer-events-none aria-disabled:opacity-55;
+  @apply inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-base border px-4 py-2 text-center text-sm/5 font-medium whitespace-nowrap max-sm:min-h-11 no-underline shadow-xs transition-colors select-none disabled:cursor-not-allowed disabled:opacity-55 aria-disabled:pointer-events-none aria-disabled:opacity-55;
   & svg {
     @apply size-4 shrink-0;
   }
@@ -182,7 +182,7 @@ svg[data-icon] {
   @apply border-transparent bg-transparent text-fg-brand shadow-none hover:bg-brand-softer;
 }
 @utility btn-sm {
-  @apply gap-1.5 px-3 py-1.5 text-xs/5;
+  @apply min-h-8 gap-1.5 px-3 py-1 text-[0.8125rem]/5 max-sm:min-h-8;
 }
 
 /* Ação forte de uma linha de tabela (#1259): fundo suave da cor de ação, sem competir com o primário da tela. */
@@ -191,9 +191,9 @@ svg[data-icon] {
 }
 /* Botão só de ícone (components/icon-button.html): quadrado, nome no aria-label e na dica. */
 @utility btn-icon {
-  @apply relative size-10 shrink-0 px-0 py-0;
+  @apply relative size-10 shrink-0 px-0 py-0 max-sm:size-11;
   &.btn-sm {
-    @apply size-8 px-0 py-0;
+    @apply size-8 px-0 py-0 max-sm:size-8;
   }
   & .counter {
     @apply absolute -end-1.5 -top-1.5 min-w-4 px-1 py-0 text-[0.6875rem]/4 ring-2 ring-neutral-primary-soft;
@@ -204,7 +204,7 @@ svg[data-icon] {
   /* Dica de um controle só de ícone (data-tooltip): aparece no hover e no foco, sem script (#1259). */
   [data-tooltip]::after {
     content: attr(data-tooltip);
-    @apply pointer-events-none invisible absolute top-full left-1/2 z-50 mt-1.5 -translate-x-1/2 rounded-sm bg-heading px-2 py-1 text-xs/4 font-medium whitespace-nowrap text-canvas opacity-0 transition-opacity;
+    @apply pointer-events-none invisible absolute top-full left-1/2 z-50 mt-1.5 -translate-x-1/2 rounded-marker bg-inverse px-2 py-1 text-xs/4 font-medium whitespace-nowrap text-on-inverse opacity-0 transition-opacity;
   }
   [data-tooltip]:hover::after,
   [data-tooltip]:focus-visible::after {
@@ -218,7 +218,10 @@ svg[data-icon] {
 
   /* Aviso com desfazer (#1260): site.js põe .toast na mensagem com data-undo; sem script ela fica na lista. */
   .message.toast {
-    @apply fixed inset-x-4 bottom-4 z-50 mx-auto max-w-md items-center shadow-pop sm:bottom-6;
+    @apply fixed inset-x-4 bottom-4 z-50 mx-auto max-w-md items-center border-transparent bg-inverse text-on-inverse shadow-pop sm:bottom-6;
+  }
+  .message.toast :is(a, button:not(.message-close)) {
+    @apply text-on-inverse underline decoration-current underline-offset-2;
   }
 
   /* Avatar e célula de pessoa (#1259): cor de identidade do tema, nunca a de ação. */
@@ -342,6 +345,13 @@ svg[data-icon] {
   .app-header {
     @apply sticky top-0 z-30 border-b border-default bg-neutral-primary-soft/90 backdrop-blur supports-[backdrop-filter]:bg-neutral-primary-soft/80;
   }
+  /* Com trilho, a marca ocupa a largura dele e a divisória do trilho sobe até o topo (#1276). */
+  body:has(.with-sidebar) .app-header-inner {
+    @apply lg:max-w-none lg:ps-0;
+  }
+  body:has(.with-sidebar) .app-header .brand {
+    @apply lg:me-0 lg:h-16 lg:w-64 lg:rounded-none lg:border-e lg:border-default lg:px-4;
+  }
   .nav-link {
     @apply flex items-center gap-2 rounded-base px-3 py-2 text-sm/5 font-medium text-body no-underline transition-colors hover:bg-neutral-tertiary hover:text-heading;
     & svg {
@@ -367,7 +377,14 @@ svg[data-icon] {
     @apply max-md:mt-2 max-md:border-t max-md:border-default max-md:pt-2;
   }
   .header-trigger {
-    @apply inline-flex cursor-pointer items-center gap-2 rounded-base border border-default bg-neutral-primary-soft px-2.5 py-1.5 text-sm/5 font-medium text-heading transition-colors hover:bg-neutral-tertiary aria-expanded:bg-neutral-tertiary max-md:hidden;
+    @apply inline-flex cursor-pointer items-center gap-2 rounded-base border border-default bg-neutral-primary-soft px-2.5 py-1.5 text-sm/5 font-medium text-heading transition-colors hover:bg-neutral-secondary-soft aria-expanded:bg-neutral-secondary-soft max-md:hidden;
+  }
+  /* Conta: só o avatar de 36px, como na biblioteca; o email fica no painel e no leitor de tela. */
+  .account-trigger {
+    @apply size-9 justify-center rounded-full border-0 bg-transparent p-0 hover:bg-neutral-secondary-soft;
+    & .avatar {
+      @apply size-8 text-xs;
+    }
   }
   .header-link {
     @apply flex items-center gap-2 rounded-base px-3 py-2 text-sm/5 font-medium text-body no-underline transition-colors hover:bg-neutral-tertiary hover:text-heading md:border md:border-default md:bg-neutral-primary-soft md:py-1.5 md:text-heading;
@@ -379,15 +396,19 @@ svg[data-icon] {
      aparece no menu do celular e a partir de xl; entre md e xl, onde o cabeçalho não tem espaço
      para ela, um link só com o ícone leva à página de busca. */
   /* A partir de lg a caixa começa na divisória do trilho e ocupa o espaço livre (#1256). */
+  /* Caixa de 320px sobre o fundo lavado, com a lupa (o botão de enviar) dentro, à esquerda. */
   .header-search {
-    @apply flex items-center gap-2 max-md:px-3 max-md:py-2 md:max-lg:hidden lg:max-w-xl lg:flex-1;
+    @apply relative flex items-center max-md:px-3 max-md:py-2 md:max-lg:hidden lg:w-80;
     & input {
-      @apply min-w-0 flex-1 py-1.5 text-sm/5;
+      @apply min-h-10 min-w-0 flex-1 border-default bg-neutral-secondary-soft ps-9 pe-14 text-sm/5;
+    }
+    & .header-search-submit {
+      @apply absolute start-1 top-1/2 grid size-8 -translate-y-1/2 cursor-pointer place-items-center rounded-marker text-body-subtle hover:text-heading max-md:start-4;
     }
   }
   /* Dica do atalho da paleta (#1257): site.js mostra só onde o atalho existe. */
   .header-kbd {
-    @apply hidden shrink-0 rounded-sm border border-default bg-neutral-secondary-soft px-1.5 py-0.5 font-sans text-[0.6875rem]/4 font-medium text-body-subtle xl:inline-block;
+    @apply pointer-events-none absolute end-2 top-1/2 hidden shrink-0 -translate-y-1/2 rounded-sm border border-default bg-neutral-primary-soft px-1.5 py-0.5 font-sans text-[0.6875rem]/4 font-medium text-body-subtle xl:inline-block;
   }
   /* Paleta de comandos (#1257): diálogo modal sobre a busca global. */
   .palette {
@@ -438,7 +459,7 @@ svg[data-icon] {
   /* Notificações e Tarefas (#1256): botão de ícone com contador no canto, que some em zero. No menu
      do celular, o rótulo aparece ao lado do ícone. */
   .header-icon {
-    @apply relative flex items-center gap-2 rounded-base px-3 py-2 text-sm/5 font-medium text-body no-underline transition-colors hover:bg-neutral-tertiary hover:text-heading md:size-9 md:justify-center md:px-0 md:py-0;
+    @apply relative flex items-center gap-2 rounded-base px-3 py-2 text-sm/5 font-medium text-body no-underline transition-colors hover:bg-neutral-secondary-soft hover:text-heading md:size-9 md:justify-center md:px-0 md:py-0;
     & svg {
       @apply text-body-subtle;
     }
@@ -536,18 +557,27 @@ svg[data-icon] {
   }
 
   /* Áreas com menu lateral (organização, plataforma). */
+  /* A partir de lg a tela é a grade da biblioteca (design/skeleton.figcraft): trilho de 256px na
+     altura inteira, colado à borda, e o conteúdo com 32px de respiro, sem largura máxima. */
   .with-sidebar {
-    @apply lg:grid lg:grid-cols-[14rem_minmax(0,1fr)] lg:gap-10;
+    @apply lg:grid lg:max-w-none! lg:grid-cols-[16rem_minmax(0,1fr)] lg:px-0!;
+    & > .app-main {
+      @apply lg:px-8;
+    }
+  }
+  .with-sidebar > .sidebar-wrapper {
+    @apply lg:border-e lg:border-default lg:bg-neutral-primary-soft lg:p-0!;
   }
 
   /* Menu lateral da organização e da plataforma (Flowbite sidebar). */
   /* O trilho é um painel próprio (#1256): no desktop ocupa a altura da tela, com o seletor de
      organização no topo e Configuração no pé. */
   .sidebar {
-    @apply rounded-card border border-default bg-neutral-primary-soft p-2 shadow-card lg:sticky lg:top-24 lg:flex lg:max-h-[calc(100dvh-8rem)] lg:min-h-[calc(100dvh-8rem)] lg:flex-col lg:overflow-y-auto;
+    @apply rounded-card border border-default bg-neutral-primary-soft p-2 shadow-card lg:sticky lg:top-16 lg:flex lg:h-[calc(100dvh-4rem)] lg:flex-col lg:overflow-y-auto lg:rounded-none lg:border-0 lg:px-3 lg:py-3 lg:shadow-none;
   }
+  /* Seletor de contexto no topo do trilho: cartão com a organização (ou a plataforma) atual. */
   .sidebar-org {
-    @apply mb-1 border-b border-default pb-2 max-lg:hidden;
+    @apply mb-2 max-lg:hidden;
   }
   .sidebar-area {
     @apply mt-2 px-3 text-xs/5 font-semibold text-fg-brand label-case;
@@ -555,14 +585,23 @@ svg[data-icon] {
   .org-switcher {
     @apply relative;
     & > summary {
-      @apply flex cursor-pointer list-none items-center gap-2.5 rounded-base px-2 py-2 text-sm/5 font-semibold text-heading transition-colors hover:bg-neutral-tertiary [&::-webkit-details-marker]:hidden;
+      @apply flex min-h-14 cursor-pointer list-none items-center gap-2.5 rounded-base border border-default bg-neutral-primary-soft px-2.5 py-2 text-sm/5 font-semibold text-heading transition-colors hover:bg-neutral-secondary-soft [&::-webkit-details-marker]:hidden;
     }
     &[open] > summary {
-      @apply bg-neutral-tertiary;
+      @apply bg-neutral-secondary-soft;
     }
   }
   .org-switcher-current {
-    @apply flex items-center gap-2.5 px-2 py-2 text-sm/5 font-semibold text-heading;
+    @apply flex min-h-14 items-center gap-2.5 rounded-base border border-default px-2.5 py-2 text-sm/5 font-semibold text-heading;
+  }
+  .switcher-name {
+    @apply flex min-w-0 flex-1 flex-col;
+    & > span:first-child {
+      @apply line-clamp-2 leading-5;
+    }
+  }
+  .switcher-kind {
+    @apply truncate text-xs/4 font-normal text-body-subtle;
   }
   .org-switcher-panel {
     @apply mt-1 rounded-base border border-default bg-neutral-secondary-soft p-1;
@@ -571,29 +610,29 @@ svg[data-icon] {
     @apply mt-auto border-t border-default pt-2 max-lg:mt-4;
   }
   .sidebar-heading {
-    @apply mt-5 mb-1 px-3 text-xs/5 font-semibold text-body-subtle label-case;
+    @apply mt-5 mb-1 px-3 text-xs/4 font-semibold text-body-subtle label-case;
   }
   .sidebar-list {
     @apply flex flex-col gap-0.5;
   }
   .sidebar-link {
-    @apply flex items-center gap-2.5 rounded-base px-3 py-2 text-sm/5 font-medium text-body no-underline transition-colors hover:bg-neutral-tertiary hover:text-heading;
+    @apply flex min-h-10 items-center gap-3 rounded-base px-3 py-2 text-sm/5 font-medium text-body no-underline transition-colors hover:bg-neutral-secondary-soft hover:text-heading;
     & svg {
-      @apply size-[1.125rem] shrink-0 text-body-subtle;
+      @apply size-5 shrink-0 text-body-subtle;
     }
   }
   .sidebar-link[aria-current] {
-    @apply relative font-semibold text-fg-brand;
+    @apply relative font-semibold text-fg-brand-strong;
     background-color: var(--nav-active-bg);
     /* Marca reta na borda inicial; com --nav-active-mark 0 não aparece (#1255). */
     &::before {
       content: "";
-      @apply absolute inset-y-1.5 start-0 rounded-full;
+      @apply absolute inset-y-1.5 start-0 rounded-e-full;
       width: var(--nav-active-mark);
       background-color: var(--color-brand);
     }
     & svg {
-      @apply text-fg-brand;
+      @apply text-fg-brand-strong;
     }
   }
 
@@ -602,7 +641,7 @@ svg[data-icon] {
    * (#1258). O respiro de 4px (compensado pela margem negativa) evita que a rolagem horizontal
    * corte o contorno de foco. */
   .link-tabs {
-    @apply -mx-1 -mt-1 mb-5 flex items-center gap-1 overflow-x-auto overflow-y-hidden p-1 [scrollbar-width:thin];
+    @apply -mx-1 -mt-1 mb-6 flex items-end gap-1 overflow-x-auto overflow-y-hidden px-1 pt-1 [scrollbar-width:thin];
     box-shadow: inset 0 calc(-1 * var(--tab-rule)) 0 var(--color-default);
   }
   /* No celular, a borda final esmaece para mostrar que há mais abas ao rolar. */
@@ -614,7 +653,7 @@ svg[data-icon] {
   .link-tabs > a,
   .link-tabs .link-tab-disabled,
   .link-tabs-more > summary {
-    @apply inline-flex shrink-0 items-center gap-2 px-3 py-1.5 text-sm/5 font-medium whitespace-nowrap text-body no-underline transition-colors;
+    @apply inline-flex min-h-10 shrink-0 items-center gap-2 px-3 py-2 text-sm/5 font-medium whitespace-nowrap text-body-subtle no-underline transition-colors;
     border-radius: var(--tab-radius);
     & svg {
       @apply size-4 shrink-0;
@@ -622,7 +661,7 @@ svg[data-icon] {
   }
   .link-tabs > a,
   .link-tabs-more > summary {
-    @apply hover:bg-neutral-tertiary hover:text-heading;
+    @apply hover:bg-neutral-secondary-soft hover:text-heading;
   }
   .link-tabs > a[aria-current] {
     @apply text-fg-brand;
@@ -652,7 +691,7 @@ svg[data-icon] {
     @apply min-w-0 rounded-card border border-default bg-neutral-primary-soft p-4 shadow-card;
   }
   .stat-label {
-    @apply text-xs/5 font-medium text-body-subtle label-case;
+    @apply text-[0.8125rem]/[1.125rem] font-medium text-body-subtle label-case;
   }
   .stat-value {
     @apply mt-1 text-2xl/8 font-semibold text-heading tabular-nums;
@@ -665,7 +704,7 @@ svg[data-icon] {
     @apply relative ps-16;
   }
   .stat-icon {
-    @apply absolute start-4 top-4 grid size-9 place-items-center rounded-base bg-identity-soft text-identity;
+    @apply absolute start-4 top-4 grid size-10 place-items-center rounded-base bg-identity-soft text-identity;
   }
   .stat-link {
     @apply relative transition-colors hover:border-default-strong has-[.stat-anchor:focus-visible]:outline-2 has-[.stat-anchor:focus-visible]:outline-offset-2 has-[.stat-anchor:focus-visible]:outline-focus;
@@ -683,9 +722,264 @@ svg[data-icon] {
   .stat-filtering {
     @apply mt-0.5 inline-flex items-center gap-1 text-xs/5 font-medium text-fg-brand;
   }
-  /* Filtro em linha (#476): form method=get, um .field por campo e .filter-actions no fim. */
+  /* Carregando (#1279): barras cinza na forma do conteúdo, pulsando devagar; sem movimento quando
+     a pessoa pede menos animação. O texto vai para o leitor de tela. */
+  .skeleton-block {
+    @apply flex flex-col gap-3 rounded-card border border-default bg-neutral-primary-soft p-5;
+  }
+  .skeleton-line {
+    @apply block h-3 w-full rounded-full bg-neutral-secondary-soft motion-safe:animate-pulse;
+  }
+  /* Não carregou (#1279): cartão com o título em vermelho, o que aconteceu e "Tentar de novo". */
+  .load-error {
+    @apply flex flex-col items-start gap-2 rounded-card border border-default bg-neutral-primary-soft p-5 text-sm/5 text-body;
+  }
+  .load-error-title {
+    @apply flex items-center gap-2 font-semibold text-heading;
+    & svg {
+      @apply size-5 shrink-0 text-fg-danger;
+    }
+  }
+  /* Ao vivo / Sem conexão (#1279): ponto de 8px no tom de Feito ou de Atenção e o texto de apoio. */
+  .live-status {
+    @apply inline-flex items-center gap-2 text-[0.8125rem]/[1.125rem] text-body-subtle;
+  }
+  .live-dot {
+    @apply size-2 shrink-0 rounded-full bg-fg-success-strong ring-4 ring-success-soft;
+  }
+  .live-status-offline .live-dot {
+    @apply bg-warning ring-warning-soft;
+  }
+  /* O que muda, e não se desfaz (#1279): fundo de Atenção com faixa de 4px na borda inicial. */
+  .consequences {
+    @apply mt-4 rounded-base border-s-4 border-warning bg-warning-soft px-4 py-3 text-sm/5 text-fg-warning;
+    & ul {
+      @apply mt-1 list-disc ps-5;
+    }
+  }
+  .consequences-title {
+    @apply flex items-center gap-2 font-semibold;
+    & svg {
+      @apply size-5 shrink-0;
+    }
+  }
+  /* Painel lateral (#1279): diálogo modal colado à direita, 448px, altura inteira; o formulário
+     de dentro tem a barra de ações no pé. Aberto por site.js a partir de a[data-side-panel]. */
+  .side-panel {
+    @apply fixed inset-y-0 start-auto end-0 m-0 h-dvh max-h-none w-[min(28rem,100vw)] max-w-none overflow-y-auto border-s border-default bg-neutral-primary-soft p-6 text-body shadow-pop backdrop:bg-heading/30;
+    & > section > h2 {
+      @apply pe-10 text-[1.0625rem]/6;
+    }
+    & form .form-actions,
+    & form > .toolbar:last-child {
+      @apply sticky -bottom-6 -mx-6 mt-6 border-t border-default bg-neutral-primary-soft px-6 py-4;
+    }
+  }
+  .side-panel-close {
+    @apply absolute end-4 top-4 grid size-9 cursor-pointer place-items-center rounded-base text-xl text-body-subtle hover:bg-neutral-secondary-soft hover:text-heading;
+  }
+  /* Categoria (#1279): ponto de 8px no matiz fixo e o nome. */
+  .category {
+    @apply inline-flex items-center gap-2 text-sm/5 text-body;
+  }
+  .category-dot {
+    @apply size-2 shrink-0 rounded-full;
+  }
+  .category-blue { background-color: var(--color-category-blue); }
+  .category-green { background-color: var(--color-category-green); }
+  .category-amber { background-color: var(--color-category-amber); }
+  .category-red { background-color: var(--color-category-red); }
+  .category-purple { background-color: var(--color-category-purple); }
+  .category-teal { background-color: var(--color-category-teal); }
+  .category-gray { background-color: var(--color-category-gray); }
+  .category-pink { background-color: var(--color-category-pink); }
+  /* Horário (#1279): os horários livres são botões; só o escolhido leva a marca (aria-pressed ou
+     o rádio marcado); o ocupado fica desabilitado. */
+  .slots {
+    @apply flex flex-wrap gap-2;
+  }
+  .slot {
+    @apply inline-flex min-h-10 min-w-20 cursor-pointer items-center justify-center rounded-base border border-default bg-neutral-primary-soft px-3 text-sm/5 font-medium text-heading tabular-nums transition-colors hover:border-default-medium max-sm:min-h-11;
+  }
+  .slot[aria-pressed="true"],
+  .slot:has(input:checked) {
+    @apply border-brand bg-brand-softer text-fg-brand-strong ring-1 ring-brand;
+  }
+  .slot:disabled,
+  .slot[aria-disabled="true"],
+  .slot:has(input:disabled) {
+    @apply cursor-not-allowed border-neutral-subtle bg-neutral-soft text-fg-disabled line-through;
+  }
+  .slot input {
+    @apply sr-only;
+  }
+  /* Linha do dia (#1279): components/day-timeline.html. */
+  .day-timeline {
+    @apply rounded-card border border-default bg-neutral-primary-soft;
+    & > summary {
+      @apply flex cursor-pointer list-none flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-sm/5 [&::-webkit-details-marker]:hidden;
+    }
+    &[open] .day-timeline-summary,
+    &[open] .day-timeline-expand,
+    &:not([open]) .day-timeline-collapse {
+      @apply hidden;
+    }
+  }
+  .day-timeline-title {
+    @apply font-semibold text-heading;
+  }
+  .timeline-now-pill {
+    @apply rounded-full bg-inverse px-2 py-0.5 text-xs/4 font-medium text-on-inverse tabular-nums;
+  }
+  .day-timeline-summary {
+    @apply flex flex-wrap items-center gap-x-4 gap-y-1 text-body-subtle;
+    & strong {
+      @apply font-semibold text-heading;
+    }
+  }
+  .day-timeline-toggle {
+    @apply ms-auto font-medium text-fg-brand;
+  }
+  .day-timeline-body {
+    @apply overflow-x-auto px-4 pb-4;
+  }
+  .timeline-legend {
+    @apply mb-3 flex flex-wrap justify-end gap-x-4 gap-y-1 text-xs/4 text-body-subtle;
+    & li {
+      @apply flex items-center gap-1.5;
+    }
+  }
+  .timeline-swatch {
+    @apply size-2.5 rounded-sm;
+  }
+  .timeline-row {
+    @apply grid min-w-[44rem] grid-cols-[11rem_minmax(0,1fr)_5rem] items-center gap-3 py-1;
+  }
+  .timeline-resource {
+    @apply truncate text-sm/5 text-heading;
+    & span {
+      @apply text-xs text-body-subtle;
+    }
+  }
+  .timeline-track,
+  .timeline-hours {
+    @apply relative grid h-7 gap-px;
+  }
+  .timeline-hours {
+    @apply h-5 text-xs/5 text-body-subtle tabular-nums;
+  }
+  .timeline-count {
+    @apply text-end text-xs/4 font-medium text-heading;
+  }
+  .timeline-block {
+    @apply row-start-1 flex min-w-0 items-center justify-center truncate rounded-marker px-1 text-xs/4;
+  }
+  .timeline-now {
+    @apply pointer-events-none row-start-1 -my-1 w-0.5 bg-heading;
+  }
+  .timeline-done { @apply bg-neutral-subtle; }
+  .timeline-waiting { @apply bg-warning; }
+  .timeline-running { @apply bg-info; }
+  .timeline-reserved { @apply bg-default-medium; }
+  .timeline-free { @apply border border-default bg-neutral-primary-soft; }
+  .timeline-unavailable { @apply border border-neutral-subtle bg-neutral-soft text-body-subtle; }
+  /* "Mostrar:" e os chips ao lado da busca de uma lista (#1305). */
+  .filter-bar:has(.filter-show) {
+    @apply items-center;
+  }
+  .filter-show {
+    @apply flex flex-wrap items-center gap-2;
+    & .filter-chips {
+      @apply mb-0;
+    }
+  }
+  .filter-show-label {
+    @apply text-sm/5 text-body-subtle;
+  }
+  /* Detalhe com linha do tempo (#1301): os dados à esquerda e o histórico num cartão à direita,
+     a partir de 1280px; abaixo disso, o histórico desce para depois dos dados. */
+  .record-layout {
+    @apply grid gap-6 xl:grid-cols-[minmax(0,1fr)_22rem] xl:items-start;
+  }
+  .record-main {
+    @apply min-w-0;
+  }
+  .record-history {
+    @apply rounded-card border border-default bg-neutral-primary-soft p-5 shadow-card max-xl:mt-2;
+  }
+  .record-history-title {
+    @apply mb-4 text-base/6 font-semibold text-heading;
+  }
+  .history {
+    @apply flex flex-col gap-4;
+    & > li {
+      @apply grid grid-cols-[5.5rem_minmax(0,1fr)] gap-3;
+    }
+  }
+  .history-when {
+    @apply text-xs/4 text-body-subtle tabular-nums;
+  }
+  .history-what {
+    @apply relative min-w-0 border-s border-default ps-4;
+    &::before {
+      content: "";
+      @apply absolute -start-1 top-1.5 size-2 rounded-full bg-default-medium;
+    }
+  }
+  li:first-child > .history-what::before {
+    @apply bg-brand;
+  }
+  .history-title {
+    @apply text-sm/5 font-medium text-heading;
+  }
+  .history-who,
+  .history-detail {
+    @apply text-xs/5 text-body-subtle;
+  }
+  /* Gaveta no celular (#1276): o botão com o ícone de menu abre o trilho por cima da página, colado
+     à esquerda, com fundo escurecido; X, Esc ou o mesmo botão fecham (site.js). Sem JavaScript, o
+     trilho continua aberto no fluxo da página. */
+  .sidebar-toggle {
+    @apply mb-4 flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-base border border-default bg-neutral-primary-soft px-3 text-sm/5 font-medium text-heading shadow-xs hover:bg-neutral-secondary-soft;
+  }
+  .sidebar-close {
+    @apply ms-auto mb-2 grid size-10 cursor-pointer place-items-center rounded-base text-body-subtle hover:bg-neutral-secondary-soft hover:text-heading;
+  }
+  @media (width < 64rem) {
+    .sidebar-wrapper > .sidebar:not(.hidden) {
+      @apply fixed inset-y-0 start-0 z-50 m-0 flex! w-[min(20rem,85vw)] flex-col overflow-y-auto border-e border-default bg-neutral-primary-soft p-4 shadow-pop;
+      box-shadow: 0 0 0 100vmax rgb(15 23 42 / 0.45);
+    }
+  }
+  /* Diálogo curto (#1279, nível 2): até 400px, título, o que muda e o verbo; aberto por site.js a
+     partir de form[data-confirm-title]. */
+  .confirm-dialog {
+    @apply m-auto w-[min(25rem,calc(100vw-2rem))] rounded-card border border-default bg-neutral-primary-soft p-5 text-body shadow-pop backdrop:bg-heading/30;
+    & h2 {
+      @apply text-base/6 font-semibold text-heading;
+    }
+    & p {
+      @apply mt-2 text-sm/5 text-body;
+    }
+  }
+  .confirm-dialog-actions {
+    @apply mt-5 flex justify-end gap-2;
+  }
+  /* Filtro em linha (#476): form method=get, um .field por campo e .filter-actions no fim. Na
+     biblioteca a barra fica solta sobre a tela, sem cartão (#1279). */
   .filter-bar {
-    @apply mb-5 flex flex-wrap items-end gap-3 rounded-card border border-default bg-neutral-primary-soft p-4 shadow-card;
+    @apply mb-5 flex flex-wrap items-end gap-3;
+  }
+  /* Busca de uma lista (#1279): campo de 320px com a lupa dentro, à esquerda; a lupa é o botão
+     de enviar, e Enter também envia. O rótulo fica para o leitor de tela. */
+  .search-field {
+    @apply relative w-full sm:w-80;
+    & input {
+      @apply ps-9;
+    }
+    & .search-field-submit {
+      @apply absolute start-1 top-1/2 grid size-8 -translate-y-1/2 cursor-pointer place-items-center rounded-marker text-body-subtle hover:text-heading;
+    }
   }
   .filter-bar .field {
     @apply min-w-40 flex-1 sm:max-w-xs;
@@ -700,18 +994,18 @@ svg[data-icon] {
   /* Alternância de vista dentro da mesma tela (links, uma opção ativa; #472). Trilho e opção
    * ativa pelos tokens --segmented-* (#1258). */
   .segmented {
-    @apply inline-flex max-w-full overflow-x-auto rounded-base border p-0.5 shadow-xs;
+    @apply inline-flex max-w-full gap-0.5 overflow-x-auto rounded-base border border-transparent p-1;
     border-color: var(--segmented-border);
     background-color: var(--segmented-track);
   }
   .segmented a {
-    @apply rounded-[calc(var(--radius-base)-2px)] px-3 py-1.5 text-sm/5 font-medium whitespace-nowrap text-body no-underline transition-colors hover:text-heading;
+    @apply inline-flex min-h-[1.875rem] items-center rounded-marker px-3 text-[0.8125rem]/[1.125rem] font-medium whitespace-nowrap text-body-subtle no-underline transition-colors hover:text-heading;
   }
   .segmented a:not([aria-current]) {
     @apply hover:bg-neutral-tertiary;
   }
   .segmented a[aria-current] {
-    @apply font-semibold shadow-xs;
+    @apply font-medium shadow-card;
     background-color: var(--segmented-active-bg);
     color: var(--segmented-active-fg);
   }
@@ -721,13 +1015,13 @@ svg[data-icon] {
     @apply mb-4 flex flex-wrap items-center gap-2;
   }
   .chip {
-    @apply inline-flex min-h-8 items-center gap-1.5 rounded-full border border-default-medium bg-neutral-primary-soft px-3 py-1 text-sm/5 font-medium text-body no-underline transition-colors hover:border-default-strong hover:text-heading;
+    @apply inline-flex min-h-8 items-center gap-1.5 rounded-full border border-default bg-neutral-primary-soft px-3 py-1 text-[0.8125rem]/[1.125rem] font-medium text-body no-underline transition-colors hover:border-default-medium hover:text-heading;
     & svg {
       @apply size-3.5 shrink-0;
     }
   }
   .chip[aria-current] {
-    @apply border-brand-subtle bg-brand-softer text-fg-brand;
+    @apply border-brand-subtle bg-brand-softer text-fg-brand-strong;
   }
   .chip-count {
     @apply text-xs/4 text-body-subtle tabular-nums;
@@ -752,11 +1046,11 @@ svg[data-icon] {
     @apply mb-2;
   }
   .page-eyebrow {
-    @apply mb-1 text-xs/5 font-semibold label-case;
+    @apply mb-1.5 text-[0.8125rem]/[1.125rem] font-medium label-case;
     color: var(--location-color);
   }
   .page-description {
-    @apply mt-1.5 text-sm/6 text-body sm:text-base/7;
+    @apply mt-1.5 text-[0.9375rem]/[1.375rem] text-body-subtle;
   }
   /* Telas de apps derivadas que ainda usam h1/p soltos recebem o mesmo ritmo. */
   .app-main > :where(h1) {
@@ -766,7 +1060,7 @@ svg[data-icon] {
     @apply mb-0;
   }
   .app-main > :where(h1) + :where(p) {
-    @apply mt-1.5 mb-6 max-w-3xl text-sm/6 sm:mb-8 sm:text-base/7;
+    @apply mt-1.5 mb-6 max-w-prose text-[0.9375rem]/[1.375rem] text-body-subtle sm:mb-8;
   }
   .app-main > :where(p, ul, ol, dl, form, details, .table-scroll, .card) + :where(p, ul, ol, dl, form, details, .table-scroll, .card, a) {
     @apply mt-4;
@@ -775,7 +1069,7 @@ svg[data-icon] {
     @apply mt-8 mb-3;
   }
   .section-heading {
-    @apply mb-3 text-sm/6 font-semibold text-body-subtle label-case;
+    @apply mb-3 text-[1.0625rem]/6 font-semibold text-heading;
   }
 
   /* Cartões */
@@ -812,7 +1106,7 @@ svg[data-icon] {
 
   /* Breadcrumb (Flowbite) */
   .breadcrumbs ol {
-    @apply m-0 mb-3 flex list-none flex-wrap p-0 items-center gap-x-1.5 gap-y-1 text-sm/5;
+    @apply m-0 mb-3 flex list-none flex-wrap p-0 items-center gap-x-1.5 gap-y-1 text-[0.8125rem]/[1.125rem];
   }
   .breadcrumbs li {
     @apply inline-flex min-w-0 items-center gap-1.5 text-body-subtle;
@@ -824,7 +1118,7 @@ svg[data-icon] {
       center / contain no-repeat;
   }
   .breadcrumbs a {
-    @apply rounded-xs font-medium text-body no-underline hover:text-fg-brand;
+    @apply rounded-xs font-medium text-fg-brand no-underline hover:text-fg-brand-strong hover:underline;
   }
   .breadcrumbs [aria-current="page"] {
     @apply truncate font-medium text-heading;
@@ -845,9 +1139,9 @@ svg[data-icon] {
   /* Alertas e mensagens (Flowbite alert) */
   .alert,
   .message {
-    @apply flex items-start gap-3 rounded-base border border-brand-subtle bg-brand-softer p-4 text-sm/6 text-fg-brand-strong;
+    @apply flex items-start gap-2.5 rounded-base border border-info-subtle bg-info-soft px-4 py-3 text-sm/5 text-fg-info;
     & > svg {
-      @apply mt-0.5 size-4 shrink-0;
+      @apply size-5 shrink-0;
     }
   }
   /* Fechar uma mensagem de resultado (#1120): só com JavaScript (data-nojs-hide). */
@@ -864,7 +1158,7 @@ svg[data-icon] {
   /* info é o tom padrão (#776); alert* continua só como alias do contrato de temas. */
   .message.info,
   .alert-info {
-    @apply border-brand-subtle bg-brand-softer text-fg-brand-strong;
+    @apply border-info-subtle bg-info-soft text-fg-info;
   }
   .message.success,
   .alert-success {
@@ -879,7 +1173,7 @@ svg[data-icon] {
     @apply border-danger-subtle bg-danger-soft text-fg-danger-strong;
   }
   .error-summary {
-    @apply rounded-base border border-danger-subtle bg-danger-soft p-4 text-sm/6 text-fg-danger-strong;
+    @apply rounded-base border border-danger-subtle bg-danger-soft px-4 py-3.5 text-sm/5 text-fg-danger-strong;
     & h2 {
       @apply flex items-center gap-2 text-sm/6 font-semibold text-fg-danger-strong;
     }
@@ -887,14 +1181,14 @@ svg[data-icon] {
       @apply mt-1 list-disc space-y-0.5 ps-6;
     }
     & a {
-      @apply font-medium text-inherit underline underline-offset-2;
+      @apply font-normal text-fg-danger underline underline-offset-2;
     }
   }
   .error-summary:focus-visible {
     outline-color: var(--color-danger);
   }
   .confirmation {
-    @apply rounded-base border border-warning-subtle border-s-4 border-s-warning bg-warning-soft p-4 text-sm/6 text-fg-warning;
+    @apply rounded-base border border-warning-subtle border-s-4 border-s-warning bg-warning-soft px-4 py-3.5 text-sm/5 text-fg-warning;
   }
 
   /* Formulários */
@@ -1152,8 +1446,10 @@ svg[data-icon] {
   .form-actions {
     @apply mt-6 flex flex-wrap items-center gap-3 border-t border-default pt-5;
   }
+  /* Barra de ações do formulário da página (#1279): fixa no pé da tela enquanto o formulário
+     rola, com a ação primária à esquerda, sobre o fundo da tela. */
   .record-form > .form-actions {
-    @apply border-0 pt-0;
+    @apply sticky bottom-0 z-20 -mx-1 mb-0 border-t border-default bg-canvas/95 px-1 py-3 backdrop-blur;
   }
   /* Formulários do renderer dentro de um cartão (Minha conta): sem cartão aninhado. */
   .account-form .record-section {
@@ -1430,15 +1726,15 @@ svg[data-icon] {
     @apply w-full min-w-[36rem] border-collapse text-left text-sm/5 text-body tabular-nums;
   }
   .table-scroll thead {
-    @apply border-b border-default bg-neutral-secondary-soft text-xs/5 text-body-subtle label-case;
+    @apply border-b border-default bg-neutral-primary-soft text-xs/4 text-body-subtle label-case;
   }
   .table-scroll th {
-    @apply px-4 py-2.5 font-semibold whitespace-nowrap sm:px-5;
+    @apply h-10 px-4 py-3 font-semibold whitespace-nowrap sm:px-4;
   }
   /* Sem pre-wrap nem overflow-wrap:anywhere: o espaço do template não vira conteúdo e uma palavra
      longa faz a tabela rolar dentro do cartão em vez de quebrar letra a letra (#469). */
   .table-scroll td {
-    @apply px-4 py-3 align-middle break-words sm:px-5;
+    @apply px-4 py-2 align-middle break-words;
     height: var(--row-height);
   }
   /* Tabela densa: linhas mais baixas para listas longas de consulta (#1255). */
@@ -1447,7 +1743,7 @@ svg[data-icon] {
     height: var(--row-height-dense);
   }
   .table-scroll tbody tr {
-    @apply border-b border-default-subtle last:border-b-0;
+    @apply border-b border-default last:border-b-0;
   }
   .table-scroll tbody tr:hover {
     @apply bg-neutral-secondary-soft;
@@ -1536,6 +1832,32 @@ svg[data-icon] {
   }
   .table-scroll a.cell-primary {
     @apply no-underline hover:text-fg-brand hover:underline;
+  }
+  /* Linha que abre o registro (#1279): o link principal cobre a linha inteira e, sem ações na
+     linha, a última célula termina no chevron da biblioteca. Links, botões e formulários da linha
+     ficam por cima do link, clicáveis. Sem script: é só o link da primeira célula esticado. */
+  .table-scroll tbody tr:has(> td a.cell-primary) {
+    @apply relative cursor-pointer;
+  }
+  .table-scroll tbody tr a.cell-primary::after {
+    content: "";
+    @apply absolute inset-0;
+  }
+  .table-scroll tbody tr a.cell-primary:focus-visible {
+    @apply outline-none;
+    &::after {
+      @apply rounded-marker ring-2 ring-focus ring-inset;
+    }
+  }
+  .table-scroll tbody tr:has(> td a.cell-primary) :is(a:not(.cell-primary), button, form, input, select, label, details) {
+    @apply relative z-10;
+  }
+  .table-scroll tbody tr:has(> td a.cell-primary):not(:has(> td.col-actions)) > td:last-child {
+    @apply pe-11;
+    background: var(--row-chevron) no-repeat right 1rem center / 1rem 1rem;
+  }
+  .table-scroll table:has(tbody a.cell-primary):not(:has(td.col-actions)) thead th:last-child {
+    @apply pe-11;
   }
   .table-scroll .cell-secondary {
     @apply mt-0.5 block text-xs/5 text-body-subtle;
@@ -1644,10 +1966,11 @@ svg[data-icon] {
 
   /* Distintivos (Flowbite badge) */
   .badge {
-    @apply inline-flex items-center gap-1 rounded-marker border border-default bg-neutral-tertiary px-1.5 py-0.5 text-xs/4 font-medium whitespace-nowrap text-heading;
+    @apply inline-flex items-center gap-1 rounded-marker border border-neutral-subtle bg-neutral-soft px-2 py-0.5 text-xs/4 font-medium whitespace-nowrap text-fg-neutral;
   }
-  .badge-brand {
-    @apply border-brand-subtle bg-brand-softer text-fg-brand-strong;
+  .badge-brand,
+  .badge-info {
+    @apply border-info-subtle bg-info-soft text-fg-info;
   }
   .badge-success {
     @apply border-success-subtle bg-success-soft text-fg-success-strong;
@@ -1659,11 +1982,11 @@ svg[data-icon] {
     @apply border-danger-subtle bg-danger-soft text-fg-danger-strong;
   }
   .badge-neutral {
-    @apply border-default bg-neutral-secondary-soft text-body;
+    @apply border-neutral-subtle bg-neutral-soft text-fg-neutral;
   }
   /* Estado (status_badge): pílula redonda com ponto. Marcador (marker): retângulo sem ponto (#767). */
   .badge-dot {
-    @apply rounded-full ps-2 pe-2;
+    @apply gap-1.5 rounded-full ps-2 pe-2.5;
   }
   .badge-dot::before {
     content: "";

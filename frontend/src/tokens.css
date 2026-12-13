@@ -66,62 +66,71 @@
   --font-body: var(--font-sans);
   --font-mono: ui-monospace, "Cascadia Mono", "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 
-  /* Cobalto: marca. Matiz 268 (entre azul e índigo), croma alto nos tons médios. */
-  --color-cobalt-50: oklch(0.97 0.014 268);
-  --color-cobalt-100: oklch(0.933 0.033 268);
-  --color-cobalt-200: oklch(0.882 0.06 268);
-  --color-cobalt-300: oklch(0.808 0.105 268);
-  --color-cobalt-400: oklch(0.707 0.163 268);
-  --color-cobalt-500: oklch(0.618 0.205 268);
-  --color-cobalt-600: oklch(0.535 0.225 268);
-  --color-cobalt-700: oklch(0.477 0.21 268);
-  --color-cobalt-800: oklch(0.414 0.175 268);
-  --color-cobalt-900: oklch(0.36 0.135 268);
-  --color-cobalt-950: oklch(0.262 0.09 268);
+  /*
+   * Valores do sistema de design versionado em design/ (design/tools/tokens.py, DESIGN.md, #1275).
+   * Base fixa: neutros, cinco tons de estado e paleta categórica; nenhum tema os troca.
+   * Tema: a escala --color-cobalt-* (a marca) e os tokens de identidade, os únicos que mudam.
+   * tests/unit/test_design_tokens.py confere estes valores contra design/tools/tokens.py.
+   */
 
-  /* Ardósia: neutros frios, levemente tingidos pela marca. */
-  --color-slate-25: oklch(0.987 0.003 268);
-  --color-ink-950: oklch(0.155 0.014 268);
-  --color-ink-900: oklch(0.192 0.016 268);
-  --color-ink-850: oklch(0.218 0.017 268);
-  --color-ink-800: oklch(0.245 0.019 268);
-  --color-ink-750: oklch(0.275 0.02 268);
-  --color-ink-700: oklch(0.31 0.021 268);
-  --color-ink-600: oklch(0.38 0.022 268);
-  --color-ink-500: oklch(0.47 0.022 268);
+  /* Cobalto: marca do tema padrão. 600 marca, 700 hover e link, 800 tinta, 50 névoa, 200 linha da névoa,
+   * 400 link e foco no escuro, 300 tinta no escuro. Um tema troca a escala inteira (skeleton/appearance/themes.py). */
+  --color-cobalt-50: #f1f5ff;
+  --color-cobalt-100: #e2eaff;
+  --color-cobalt-200: #c7d8ff;
+  --color-cobalt-300: #a9bbff;
+  --color-cobalt-400: #759aff;
+  --color-cobalt-500: #5274f4;
+  --color-cobalt-600: #3859ed;
+  --color-cobalt-700: #2d49d0;
+  --color-cobalt-800: #253ca8;
+  --color-cobalt-900: #1f3285;
+  --color-cobalt-950: #151b3d;
 
-  /* Superfícies e texto (claro). */
-  --color-canvas: var(--color-slate-25);
-  --color-body: var(--color-slate-600);
-  --color-body-subtle: var(--color-slate-500);
-  --color-heading: var(--color-slate-900);
+  /* Ardósia noturna: superfícies do modo escuro. */
+  --color-slate-25: #fafbfd;
+  --color-ink-950: #0a0c12;
+  --color-ink-900: #11141c;
+  --color-ink-850: #161a25;
+  --color-ink-800: #1b2030;
+  --color-ink-750: #222838;
+  --color-ink-700: #2a3142;
+  --color-ink-600: #3a4357;
+  --color-ink-500: #4b5568;
+
+  /* Neutros fixos (claro): chão, cartão, wash, linha, contorno, secundário, forte, desabilitado, corpo e título. */
+  --color-canvas: #fafbfd;
+  --color-body: #0f172a;
+  --color-body-subtle: #5b6b82;
+  --color-heading: #0f172a;
   --color-focus: var(--color-cobalt-600);
 
   --color-fg-brand-subtle: var(--color-cobalt-200);
   --color-fg-brand: var(--color-cobalt-700);
   --color-fg-brand-strong: var(--color-cobalt-800);
-  --color-fg-success: var(--color-emerald-700);
-  --color-fg-success-strong: var(--color-emerald-800);
-  --color-fg-danger: var(--color-rose-700);
-  --color-fg-danger-strong: var(--color-rose-800);
-  --color-fg-warning-subtle: var(--color-amber-600);
-  --color-fg-warning: var(--color-amber-800);
-  --color-fg-disabled: var(--color-slate-400);
+  --color-fg-success: #15803d;
+  --color-fg-success-strong: #14532d;
+  --color-fg-danger: #b91c1c;
+  --color-fg-danger-strong: #991b1b;
+  --color-fg-warning-subtle: #d97706;
+  --color-fg-warning: #92400e;
+  --color-fg-info: #1e40af;
+  --color-fg-disabled: #94a3b8;
 
-  --color-neutral-primary-soft: var(--color-white);
-  --color-neutral-primary: var(--color-white);
-  --color-neutral-primary-medium: var(--color-white);
-  --color-neutral-primary-strong: var(--color-white);
-  --color-neutral-secondary-soft: var(--color-slate-50);
-  --color-neutral-secondary: var(--color-slate-50);
-  --color-neutral-secondary-medium: var(--color-white);
-  --color-neutral-secondary-strong: var(--color-slate-50);
-  --color-neutral-secondary-strongest: var(--color-slate-100);
-  --color-neutral-tertiary-soft: var(--color-slate-50);
-  --color-neutral-tertiary: var(--color-slate-100);
-  --color-neutral-tertiary-medium: var(--color-slate-100);
-  --color-neutral-quaternary: var(--color-slate-200);
-  --color-neutral-quaternary-medium: var(--color-slate-200);
+  --color-neutral-primary-soft: #ffffff;
+  --color-neutral-primary: #ffffff;
+  --color-neutral-primary-medium: #ffffff;
+  --color-neutral-primary-strong: #ffffff;
+  --color-neutral-secondary-soft: #f1f5f9;
+  --color-neutral-secondary: #f8fafc;
+  --color-neutral-secondary-medium: #ffffff;
+  --color-neutral-secondary-strong: #f8fafc;
+  --color-neutral-secondary-strongest: #f1f5f9;
+  --color-neutral-tertiary-soft: #f8fafc;
+  --color-neutral-tertiary: #f1f5f9;
+  --color-neutral-tertiary-medium: #f1f5f9;
+  --color-neutral-quaternary: #e2e8f0;
+  --color-neutral-quaternary-medium: #e2e8f0;
 
   --color-brand-softer: var(--color-cobalt-50);
   --color-brand-soft: var(--color-cobalt-100);
@@ -131,155 +140,201 @@
   --color-brand-subtle: var(--color-cobalt-200);
   --color-brand-light: var(--color-cobalt-500);
 
-  --color-success-soft: var(--color-emerald-50);
-  --color-success: var(--color-emerald-600);
-  --color-success-medium: var(--color-emerald-100);
-  --color-success-strong: var(--color-emerald-700);
-  --color-success-subtle: var(--color-emerald-200);
-  --color-danger-soft: var(--color-rose-50);
-  --color-danger: var(--color-rose-600);
-  --color-danger-medium: var(--color-rose-100);
-  --color-danger-strong: var(--color-rose-700);
-  --color-danger-subtle: var(--color-rose-200);
-  --color-warning-soft: var(--color-amber-50);
-  --color-warning: var(--color-amber-500);
-  --color-warning-medium: var(--color-amber-100);
-  --color-warning-strong: var(--color-amber-700);
-  --color-warning-subtle: var(--color-amber-200);
-  --color-disabled: var(--color-slate-100);
-  --color-dark-backdrop: var(--color-slate-950);
+  /* Cinco tons de estado (fundo, texto, borda e sólido): Feito, Em andamento, Atenção, Falha, Neutro. */
+  --color-success-soft: #dcfce7;
+  --color-success: #16a34a;
+  --color-success-medium: #bbf7d0;
+  --color-success-strong: #15803d;
+  --color-success-subtle: #bbf7d0;
+  --color-info-soft: #eff6ff;
+  --color-info: #2563eb;
+  --color-info-strong: #1d4ed8;
+  --color-info-subtle: #bfdbfe;
+  --color-danger-soft: #fee2e2;
+  --color-danger: #dc2626;
+  --color-danger-medium: #fecaca;
+  --color-danger-strong: #b91c1c;
+  --color-danger-subtle: #fecaca;
+  --color-warning-soft: #fef3c7;
+  --color-warning: #d97706;
+  --color-warning-medium: #fde68a;
+  --color-warning-strong: #b45309;
+  --color-warning-subtle: #fde68a;
+  --color-neutral-soft: #f8fafc;
+  --color-fg-neutral: #0f172a;
+  --color-neutral-subtle: #e2e8f0;
+  --color-disabled: #f1f5f9;
+  --color-dark-backdrop: #0f172a;
 
-  --color-muted: var(--color-slate-50);
-  --color-light-subtle: var(--color-slate-100);
-  --color-light: var(--color-slate-100);
-  --color-light-medium: var(--color-slate-100);
-  --color-default-subtle: var(--color-slate-100);
-  --color-default: var(--color-slate-200);
-  --color-default-medium: var(--color-slate-300);
-  --color-default-strong: var(--color-slate-400);
+  /* Fundo inverso do aviso Desfazer e da dica, e o texto sobre ele. */
+  --color-inverse: #0f172a;
+  --color-on-inverse: #ffffff;
 
-  /* Raios: controles 8px, cartões 12px, marcadores 4px. */
+  /* Paleta categórica: ponto ao lado do nome, nunca fundo; o significado é do produto. */
+  --color-category-blue: #2563eb;
+  --color-category-green: #16a34a;
+  --color-category-amber: #d97706;
+  --color-category-red: #e11d48;
+  --color-category-purple: #7c3aed;
+  --color-category-teal: #0d9488;
+  --color-category-gray: #64748b;
+  --color-category-pink: #db2777;
+
+  --color-muted: #f8fafc;
+  --color-light-subtle: #f1f5f9;
+  --color-light: #f1f5f9;
+  --color-light-medium: #f1f5f9;
+  --color-default-subtle: #f1f5f9;
+  --color-default: #e2e8f0;
+  --color-default-medium: #7c8ba1;
+  --color-default-strong: #475569;
+
+  /* Raios: marcador e dica 6px, controles 8px, cartões 12px. */
   --radius-base: 0.5rem;
   --radius-card: 0.75rem;
-  --radius-marker: 0.25rem;
+  --radius-marker: 0.375rem;
 
-  --shadow-xs: 0 1px 2px 0 oklch(0.3 0.03 268 / 0.06);
-  --shadow-card: 0 1px 2px 0 oklch(0.3 0.03 268 / 0.05), 0 1px 3px 0 oklch(0.3 0.03 268 / 0.04);
-  --shadow-pop: 0 10px 30px -8px oklch(0.25 0.04 268 / 0.22), 0 2px 6px -2px oklch(0.25 0.04 268 / 0.1);
+  --shadow-xs: 0 1px 2px 0 rgb(15 23 42 / 0.05);
+  --shadow-card: 0 1px 2px 0 rgb(15 23 42 / 0.04);
+  --shadow-pop: 0 12px 32px -8px rgb(15 23 42 / 0.2), 0 2px 6px -2px rgb(15 23 42 / 0.08);
 }
 
-/* Identidade (avatares, ladrilhos de ícone): nunca usada em ação; o tema escolhe o tom (#1255).
- * "static" emite os valores mesmo antes de um componente usar as classes bg-identity/text-identity. */
+/* Identidade (avatares, ladrilhos de ícone, medidores e séries de gráficos): nunca usada em ação; os cinco
+ * tokens de identidade do tema. "static" emite os valores mesmo antes de um componente usar as classes. */
 @theme static {
-  --color-identity-soft: var(--color-slate-100);
-  --color-identity: var(--color-slate-700);
+  --color-identity-soft: #eef2f7;
+  --color-identity: #334155;
+  --color-identity-line: #cbd5e1;
+  --color-identity-medium: #64748b;
+  --color-identity-subtle: #94a3b8;
 }
 
 /*
- * Escolhas de estilo que o tema troca sem reescrever as classes estáveis (#1255).
- * Os valores abaixo são a aparência do núcleo; contrato em docs/themes.md.
- * - --label-transform e --label-tracking: rótulos curtos (cabeçalho de tabela, título de grupo
- *   do menu, rótulo de indicador); "none" e "normal" deixam em caixa de frase.
- * - --nav-active-mark: largura da marca na borda inicial do item ativo do menu lateral;
- *   --nav-active-bg: fundo desse item.
- * - --row-height e --row-height-dense: altura mínima das linhas de tabela (auto: pelo conteúdo).
- * - --icon-stroke: espessura do traço dos ícones do núcleo.
- * - --location-color: cor da linha de localização acima do título (page-eyebrow).
- * - --tab-* e --segmented-*: forma das abas e do segmentado (#1258).
+ * Formas fixas da base (#1275). Continuam como propriedades para temas antigos que as redefinem
+ * (docs/themes.md), mas os valores abaixo são os do sistema de design e o tema de produto não os troca.
+ * - --label-transform e --label-tracking: rótulos curtos em caixa de frase.
+ * - --nav-active-mark e --nav-active-bg: marca de 3px na borda inicial do item ativo do trilho.
+ * - --row-height e --row-height-dense: linha de tabela de 52px (inteira clicável) e densa pelo conteúdo.
+ * - --icon-stroke: traço de 1,75 dos ícones.
+ * - --location-color: trilha de localização acima do título.
+ * - --tab-* e --segmented-*: abas sublinhadas (marca de 3px, linha de base de 1px) e segmentado em cartão.
  */
 :root {
-  --label-transform: uppercase;
-  --label-tracking: 0.025em;
-  --nav-active-mark: 0px;
+  --label-transform: none;
+  --label-tracking: normal;
+  --nav-active-mark: 3px;
   --nav-active-bg: var(--color-brand-softer);
-  --row-height: auto;
+  --row-height: 3.25rem;
   --row-height-dense: auto;
-  --icon-stroke: 1.6;
+  --icon-stroke: 1.75;
   --location-color: var(--color-fg-brand);
-  /* Abas entre telas (#1258): pílula por padrão; um tema faz sublinhado com fundo transparente,
-   * raio 0, marca de 3px e linha de base de 1px. */
-  --tab-active-bg: var(--color-brand-softer);
-  --tab-radius: 9999px;
-  --tab-mark: 0px;
-  --tab-rule: 0px;
-  /* Segmentado: trilho e opção ativa. */
-  --segmented-track: var(--color-neutral-primary-soft);
-  --segmented-border: var(--color-default-medium);
-  --segmented-active-bg: var(--color-brand-softer);
-  --segmented-active-fg: var(--color-fg-brand);
+  --tab-active-bg: transparent;
+  --tab-radius: 0;
+  --tab-mark: 3px;
+  --tab-rule: 1px;
+  --segmented-track: var(--color-neutral-secondary-soft);
+  --segmented-border: var(--color-default);
+  --segmented-active-bg: var(--color-neutral-primary-soft);
+  --segmented-active-fg: var(--color-heading);
+  /* Chevron da linha que abre o registro (#1279), na cor de base/strong-medium. */
+  --row-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237c8ba1' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 5 7 7-7 7'/%3E%3C/svg%3E");
 }
 
-/* Superfícies e texto (escuro). Mesmos nomes, valores trocados. */
+/* Modo escuro: mesmos nomes, valores do modo Escuro da biblioteca. */
 :root {
   @variant dark {
-    --color-canvas: var(--color-ink-950);
-    --color-body: var(--color-slate-300);
-    --color-body-subtle: var(--color-slate-400);
-    --color-heading: var(--color-slate-50);
+    --color-canvas: #0a0c12;
+    --color-body: #e2e8f0;
+    --color-body-subtle: #94a3b8;
+    --color-heading: #f1f5f9;
     --color-focus: var(--color-cobalt-400);
 
-    --color-fg-brand-subtle: var(--color-cobalt-800);
-    --color-fg-brand: var(--color-cobalt-300);
-    --color-fg-brand-strong: var(--color-cobalt-200);
-    --color-fg-success: var(--color-emerald-400);
-    --color-fg-success-strong: var(--color-emerald-300);
-    --color-fg-danger: var(--color-rose-400);
-    --color-fg-danger-strong: var(--color-rose-300);
-    --color-fg-warning-subtle: var(--color-amber-400);
-    --color-fg-warning: var(--color-amber-300);
-    --color-fg-disabled: var(--color-slate-500);
+    --color-fg-brand-subtle: #27306b;
+    --color-fg-brand: var(--color-cobalt-400);
+    --color-fg-brand-strong: var(--color-cobalt-300);
+    --color-fg-success: #4ade80;
+    --color-fg-success-strong: #86efac;
+    --color-fg-danger: #f87171;
+    --color-fg-danger-strong: #fca5a5;
+    --color-fg-warning-subtle: #fbbf24;
+    --color-fg-warning: #fbbf24;
+    --color-fg-info: #93c5fd;
+    --color-fg-disabled: #64748b;
 
-    --color-neutral-primary-soft: var(--color-ink-900);
-    --color-neutral-primary: var(--color-ink-950);
-    --color-neutral-primary-medium: var(--color-ink-850);
-    --color-neutral-primary-strong: var(--color-ink-800);
-    --color-neutral-secondary-soft: var(--color-ink-850);
-    --color-neutral-secondary: var(--color-ink-900);
-    --color-neutral-secondary-medium: var(--color-ink-850);
-    --color-neutral-secondary-strong: var(--color-ink-800);
-    --color-neutral-secondary-strongest: var(--color-ink-750);
-    --color-neutral-tertiary-soft: var(--color-ink-850);
-    --color-neutral-tertiary: var(--color-ink-800);
-    --color-neutral-tertiary-medium: var(--color-ink-750);
-    --color-neutral-quaternary: var(--color-ink-750);
-    --color-neutral-quaternary-medium: var(--color-ink-700);
+    --color-neutral-primary-soft: #11141c;
+    --color-neutral-primary: #0a0c12;
+    --color-neutral-primary-medium: #161a25;
+    --color-neutral-primary-strong: #1b2030;
+    --color-neutral-secondary-soft: #1b2030;
+    --color-neutral-secondary: #11141c;
+    --color-neutral-secondary-medium: #11141c;
+    --color-neutral-secondary-strong: #1b2030;
+    --color-neutral-secondary-strongest: #222838;
+    --color-neutral-tertiary-soft: #161a25;
+    --color-neutral-tertiary: #1b2030;
+    --color-neutral-tertiary-medium: #222838;
+    --color-neutral-quaternary: #2a3142;
+    --color-neutral-quaternary-medium: #3a4357;
 
-    --color-brand-softer: oklch(0.25 0.06 268);
-    --color-brand-soft: oklch(0.3 0.085 268);
+    --color-brand-softer: #151b3d;
+    --color-brand-soft: #1c2450;
     --color-brand: var(--color-cobalt-600);
-    --color-brand-medium: oklch(0.4 0.12 268);
+    --color-brand-medium: #27306b;
     --color-brand-strong: var(--color-cobalt-700);
-    --color-brand-subtle: oklch(0.38 0.1 268);
+    --color-brand-subtle: #27306b;
     --color-brand-light: var(--color-cobalt-400);
 
-    --color-success-soft: oklch(0.24 0.045 165);
-    --color-success: var(--color-emerald-600);
-    --color-success-strong: var(--color-emerald-500);
-    --color-success-subtle: oklch(0.36 0.07 165);
-    --color-danger-soft: oklch(0.24 0.05 15);
-    --color-danger: var(--color-rose-600);
-    --color-danger-strong: var(--color-rose-500);
-    --color-danger-subtle: oklch(0.38 0.09 15);
-    --color-warning-soft: oklch(0.25 0.045 75);
-    --color-warning: var(--color-amber-500);
-    --color-warning-strong: var(--color-amber-400);
-    --color-warning-subtle: oklch(0.4 0.08 75);
-    --color-disabled: var(--color-ink-800);
+    --color-success-soft: #052e16;
+    --color-success: #16a34a;
+    --color-success-strong: #22c55e;
+    --color-success-subtle: #14532d;
+    --color-info-soft: #0f1f3d;
+    --color-info: #3b82f6;
+    --color-info-strong: #60a5fa;
+    --color-info-subtle: #1e3a8a;
+    --color-danger-soft: #3f0d0d;
+    --color-danger: #dc2626;
+    --color-danger-strong: #ef4444;
+    --color-danger-subtle: #7f1d1d;
+    --color-warning-soft: #3b2a06;
+    --color-warning: #d97706;
+    --color-warning-strong: #f59e0b;
+    --color-warning-subtle: #78350f;
+    --color-neutral-soft: #0d1018;
+    --color-fg-neutral: #e2e8f0;
+    --color-neutral-subtle: #2a3142;
+    --color-disabled: #1b2030;
+    --color-dark-backdrop: #000000;
 
-    --color-muted: var(--color-ink-900);
-    --color-light-subtle: var(--color-ink-850);
-    --color-light: var(--color-ink-800);
-    --color-light-medium: var(--color-ink-750);
-    --color-default-subtle: var(--color-ink-800);
-    --color-default: var(--color-ink-750);
-    --color-default-medium: var(--color-ink-700);
-    --color-default-strong: var(--color-ink-600);
+    --color-inverse: #e2e8f0;
+    --color-on-inverse: #0f172a;
 
-    --color-identity-soft: var(--color-ink-750);
-    --color-identity: var(--color-slate-200);
+    --color-category-blue: #60a5fa;
+    --color-category-green: #4ade80;
+    --color-category-amber: #fbbf24;
+    --color-category-red: #fb7185;
+    --color-category-purple: #a78bfa;
+    --color-category-teal: #2dd4bf;
+    --color-category-gray: #94a3b8;
+    --color-category-pink: #f472b6;
 
-    --shadow-xs: 0 1px 2px 0 oklch(0 0 0 / 0.3);
-    --shadow-card: 0 1px 2px 0 oklch(0 0 0 / 0.35);
-    --shadow-pop: 0 12px 32px -8px oklch(0 0 0 / 0.6), 0 2px 6px -2px oklch(0 0 0 / 0.4);
+    --color-muted: #11141c;
+    --color-light-subtle: #161a25;
+    --color-light: #1b2030;
+    --color-light-medium: #222838;
+    --color-default-subtle: #1b2030;
+    --color-default: #2a3142;
+    --color-default-medium: #64748b;
+    --color-default-strong: #cbd5e1;
+
+    --color-identity-soft: #1b2030;
+    --color-identity: #cbd5e1;
+    --color-identity-line: #334155;
+    --color-identity-medium: #64748b;
+    --color-identity-subtle: #475569;
+
+    --shadow-xs: none;
+    --shadow-card: none;
+    --shadow-pop: 0 12px 32px -8px rgb(0 0 0 / 0.6), 0 2px 6px -2px rgb(0 0 0 / 0.4);
   }
 }

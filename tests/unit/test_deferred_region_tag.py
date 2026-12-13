@@ -16,11 +16,12 @@ def render(source, **context):
 def test_region_points_at_the_reversed_route_and_starts_busy():
     html = render('{% deferred_region "web:profile" %}')
     assert f'data-deferred-url="{reverse("web:profile")}"' in html
-    assert 'aria-busy="true"' in html and 'role="status"' in html and "spinner" in html
+    # The loading state is the skeleton of the library (#1279), not a spinner.
+    assert 'aria-busy="true"' in html and 'role="status"' in html and "skeleton-block" in html
     assert 'data-deferred-timeout="15000"' in html and "data-deferred-refresh" not in html
     # The error block waits in a template, with its retry button; the link works without JavaScript.
     assert "<template data-deferred-failure>" in html and "data-deferred-retry" in html
-    assert f'<noscript> <a class="btn btn-secondary btn-sm ms-2" href="{reverse("web:profile")}">' in html
+    assert f'<noscript><a class="btn btn-secondary btn-sm" href="{reverse("web:profile")}">' in html
 
 
 def test_region_options_label_title_timeout_and_refresh():

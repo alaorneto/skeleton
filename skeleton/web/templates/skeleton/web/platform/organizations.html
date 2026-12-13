@@ -2,12 +2,17 @@
 {% load i18n skeleton_format %}{% block page_title %}{% translate "Organizações" %}{% endblock %}
 {% block content %}
 <div class="page-header">
-  <div class="min-w-0"><p class="page-eyebrow">{% translate "Identidade" %}</p><h1>{% translate "Organizações" %}</h1><p class="page-description">{% translate "Crie organizações e acompanhe a situação de cada uma. Pessoas e dados são administrados dentro de cada organização." %}</p></div>
+  <div class="min-w-0">{% include "skeleton/web/platform/area-eyebrow.html" %}<h1>{% translate "Organizações" %}</h1><p class="page-description">{% translate "Crie organizações e acompanhe a situação de cada uma. Pessoas e dados são administrados dentro de cada organização." %}</p></div>
   <nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-secondary" href="{% url 'platform:organization-policy' %}">{% translate "Política das novas" %}</a><a class="btn btn-primary" href="{% url 'platform:organization-create' %}">{% include "skeleton/web/components/icon.html" with name="plus" %}{% translate "Nova organização" %}</a></nav>
 </div>
+{% include "skeleton/web/platform/area-tabs.html" %}
 {% if signup_blocked %}<p class="message warning mb-4" role="status">{% translate "O cadastro de organizações está ligado, mas uma regra da política das organizações novas exige um valor que só a plataforma informa: as pessoas não conseguem criar organizações." %} <a href="{% url 'platform:organization-policy' %}">{% translate "Ver a política" %}</a></p>{% endif %}
-{% include "skeleton/web/platform/search.html" with placeholder=_("Buscar por nome ou identificador") %}
-{% if signup_enabled %}<p class="mb-4 text-sm">{% if by_signup %}<a href="{% url 'platform:organizations' %}">{% translate "Todas as organizações" %}</a>{% else %}<a href="?signup=1">{% translate "Criadas por cadastro" %}</a>{% endif %}</p>{% endif %}
+<dl class="stat-grid sm:grid-cols-3">{% url 'platform:users' as users_url %}
+  {% include "skeleton/web/components/stat.html" with label=_("Organizações ativas") value=stats.active icon="organization"|concept_icon %}
+  {% include "skeleton/web/components/stat.html" with label=_("Inativas") value=stats.inactive icon="organization"|concept_icon href="?show=inactive" active=showing_inactive %}
+  {% include "skeleton/web/components/stat.html" with label=_("Pessoas com conta ativa") value=stats.people icon="people"|concept_icon href=users_url %}
+</dl>
+{% include "skeleton/web/platform/search.html" with placeholder=_("Buscar por nome ou identificador") chips=chips %}
 <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Nome" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col" class="col-date">{% translate "Criada em" %}</th></tr></thead><tbody>
 {% for organization in rows %}<tr><td data-label="{% translate "Nome" %}"><a class="cell-primary" href="{% url 'platform:organization' organization.pk %}">{{ organization.name }}</a><span class="cell-secondary"><code class="uuid">{{ organization.slug }}</code></span></td><td data-label="{% translate "Situação" %}">{% if organization.is_active %}{{ "active"|status_badge:_("Ativa") }}{% else %}{{ "inactive"|status_badge:_("Inativa") }}{% endif %}</td><td data-label="{% translate "Criada em" %}" class="col-date">{{ organization.created_at|moment }}</td></tr>
 {% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhuma organização encontrada.") hint=_("Mude a busca ou crie uma organização.") icon="organization"|concept_icon %}{% endfor %}

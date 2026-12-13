@@ -5,7 +5,7 @@
   "app_label": "skeleton_support",
   "package_name": "support",
   "app_config": "skeleton.contrib.support.apps.SupportConfig",
-  "name": "Chamados de suporte",
+  "name": "Suporte",
   "description": "Chamados das organizações para a plataforma, com código, conversa e ciclo de vida pelo motor de fluxos; base para filas de atendimento de outras apps",
   "version": "0.25.0",
   "publisher": "skeleton-core",
@@ -39,7 +39,7 @@
     "administration": {
       "sections": [{"id": "support", "label": "Suporte", "order": 10}],
       "screens": [
-        {"id": "queue", "section_id": "support", "label": "Chamados das organizações", "order": 10, "scope": "platform", "kind": "custom", "handler_id": "queue"}
+        {"id": "queue", "section_id": "support", "label": "Chamados", "order": 10, "scope": "platform", "kind": "custom", "handler_id": "queue"}
       ]
     }
   },

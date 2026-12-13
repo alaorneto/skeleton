@@ -11,6 +11,7 @@
   </div>
   {% include 'skeleton/web/components/toolbar.html' %}
 </div>
+<div class="record-layout"><div class="record-main">
 <div class="record-detail">
 {% include 'skeleton/web/components/tabs.html' %}
 {% crud_detail_fields sections %}
@@ -21,6 +22,8 @@
   {% deferred_region "documents:record-panel" organization_id table_key record.sysid label=_("Carregando os documentos…") title=_("Ver os documentos") %}
 </section>{% endif %}
 {% if comments %}{% include 'skeleton/comments/panel.html' %}{% endif %}
+</div>
 {% include 'skeleton/web/components/timeline.html' %}
+</div>
 </div>
 {% endblock %}

@@ -1,0 +1,4 @@
+{% load i18n %}{% comment %}
+As telas de uma organização na plataforma (#1305), em controle segmentado sob as abas da área:
+Resumo, Limites e Cobrança. `org` é a organização e `current` a tela (summary, limits, billing).
+{% endcomment %}{% url 'platform:organization' org.pk as summary_url %}{% url 'platform:organization-limits' org.pk as limits_url %}{% url 'platform:organization-billing' org.pk as billing_url %}<div class="mb-6"><nav class="segmented" aria-label="{{ org.name }}" data-segmented><a href="{{ summary_url }}"{% if current == "summary" %} aria-current="true"{% endif %}>{% translate "Resumo" %}</a><a href="{{ limits_url }}"{% if current == "limits" %} aria-current="true"{% endif %}>{% translate "Limites" %}</a><a href="{{ billing_url }}"{% if current == "billing" %} aria-current="true"{% endif %}>{% translate "Cobrança" %}</a></nav></div>

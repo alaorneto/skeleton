@@ -1,3 +1,4 @@
 {% extends "skeleton/web/error_base.html" %}{% load i18n %}{% block title %}{% translate "Página não encontrada" %}{% endblock %}
+{% block icon_tone %}bg-neutral-secondary-soft text-body-subtle{% endblock %}{% block icon %}{% include "skeleton/web/components/icon.html" with name="search" class="size-6" %}{% endblock %}
 {% block heading %}{% translate "Página não encontrada" %}{% endblock %}
 {% block message %}{% translate "O endereço não existe, ou você não tem acesso a ele." %}{% endblock %}

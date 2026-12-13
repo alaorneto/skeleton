@@ -4,10 +4,11 @@
 {% block content %}
 <div>
 <div class="page-header"><div class="min-w-0">
-  <p class="page-eyebrow">{% translate "Operação" %}</p>
+  {% include "skeleton/web/platform/area-eyebrow.html" %}
   <h1>{% translate "Nós da instância" %}</h1>
   <p class="page-description">{% translate "Os servidores de aplicação da instância, o agente de cada um e o estado dos serviços. Cada nó dá sinal a cada 10 segundos; sem sinal por 60 segundos, ele aparece como sem sinal." %}</p>
 </div></div>
+{% include "skeleton/web/platform/area-tabs.html" %}
 {% deferred_region "platform:nodes-panel" refresh=15 label=_("Consultando o agente de deployment…") title=_("Ver os nós") %}
 </div>
 {% endblock %}

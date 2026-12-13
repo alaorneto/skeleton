@@ -1,0 +1,5 @@
+{% comment %}
+Categoria (#1279): o ponto de um dos oito matizes fixos ao lado do nome, nunca fundo nem faixa. `color`:
+blue, green, amber, red, purple, teal, gray ou pink; o significado de cada matiz é da app.
+  {% include "skeleton/web/components/category.html" with color="teal" label=_("Retorno") %}
+{% endcomment %}<span class="category"><span class="category-dot category-{{ color|default:"gray" }}" aria-hidden="true"></span>{{ label }}</span>

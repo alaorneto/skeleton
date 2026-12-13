@@ -5,7 +5,7 @@ from django.utils.translation import gettext_lazy
 class SupportConfig(AppConfig):
     name = "skeleton.contrib.support"
     label = "skeleton_support"
-    verbose_name = gettext_lazy("Chamados de suporte")
+    verbose_name = gettext_lazy("Suporte")
     default_auto_field = "django.db.models.BigAutoField"
 
     def ready(self) -> None:

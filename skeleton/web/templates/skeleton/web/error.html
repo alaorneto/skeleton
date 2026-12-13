@@ -1,10 +1,13 @@
 {% extends 'skeleton/web/base.html' %}{% load i18n skeleton_format %}{% block title %}{{ title|default:_("Não foi possível concluir") }} · {{ site_name }}{% endblock %}
 {% block content %}
-<div class="mx-auto max-w-xl py-8 text-center sm:py-12">
-  {% if status == 409 or status == 429 %}<span class="mx-auto mb-5 grid size-12 place-items-center rounded-full bg-warning-soft text-fg-warning ring-1 ring-warning-subtle">{% include "skeleton/web/components/icon.html" with name="warning" class="size-6" %}</span>
-  {% else %}<span class="mx-auto mb-5 grid size-12 place-items-center rounded-full bg-danger-soft text-fg-danger ring-1 ring-danger-subtle">{% include "skeleton/web/components/icon.html" with name="error" class="size-6" %}</span>{% endif %}
+{% comment %}Estado de erro da biblioteca (#1300) dentro do shell: cartão, ladrilho de 48px no tom do caso; 403 é o "Sem acesso".{% endcomment %}
+<div class="card mx-auto mt-4 max-w-2xl px-6 py-12 text-center sm:mt-8 sm:px-12">
+  {% if status == 403 %}<span class="mx-auto mb-5 grid size-12 place-items-center rounded-base bg-warning-soft text-fg-warning">{% include "skeleton/web/components/icon.html" with name="no_access"|concept_icon class="size-6" %}</span>
+  {% elif status == 404 %}<span class="mx-auto mb-5 grid size-12 place-items-center rounded-base bg-neutral-secondary-soft text-body-subtle">{% include "skeleton/web/components/icon.html" with name="search" class="size-6" %}</span>
+  {% elif status == 409 or status == 429 %}<span class="mx-auto mb-5 grid size-12 place-items-center rounded-base bg-warning-soft text-fg-warning">{% include "skeleton/web/components/icon.html" with name="warning" class="size-6" %}</span>
+  {% else %}<span class="mx-auto mb-5 grid size-12 place-items-center rounded-base bg-danger-soft text-fg-danger">{% include "skeleton/web/components/icon.html" with name="error" class="size-6" %}</span>{% endif %}
   <h1>{{ title|default:_("Não foi possível concluir") }}</h1>
-  <p role="alert" class="mt-2 text-body">{{ detail }}</p>
+  <p role="alert" class="mx-auto mt-2 max-w-prose text-body-subtle">{{ detail }}</p>
   <p class="mt-6 flex flex-wrap justify-center gap-3">{% if back_url %}<a class="btn btn-primary" href="{{ back_url }}">{% include "skeleton/web/components/icon.html" with name="arrow-left" %}{{ back_label }}</a>{% endif %}<a class="btn btn-secondary" href="{% url 'web:home' %}">{% include "skeleton/web/components/icon.html" with name="home"|concept_icon %}{% translate "Ir para o início" %}</a></p>
 </div>
 {% endblock %}

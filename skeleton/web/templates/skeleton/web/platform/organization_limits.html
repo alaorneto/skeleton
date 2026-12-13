@@ -9,6 +9,8 @@
     <p class="page-description">{% translate "O limite de cada métrica é o padrão da instância somado ao que as apps em uso, a cobrança e o bônus da plataforma acrescentam. Um limite fixo substitui o cálculo. Reduzir o limite não remove ninguém: só bloqueia novas entradas." %}</p>
   </div>
 </div>
+{% include "skeleton/web/platform/area-tabs.html" %}
+{% include "skeleton/web/platform/organization-nav.html" with org=subject current="limits" %}
 {% if error %}<p class="errorlist nonfield mb-4" role="alert">{{ error }}</p>{% endif %}
 <section aria-labelledby="limits-breakdown">
   <h2 id="limits-breakdown" class="section-heading">{% translate "Detalhamento" %}</h2>
@@ -23,20 +25,20 @@
       <span class="cell-secondary">{{ row.override.reason }}{% if row.override.expires_at %} · {% if row.expired %}{% translate "vencido em" %}{% else %}{% translate "até" %}{% endif %} {{ row.override.expires_at|moment }}{% endif %}</span>{% else %}—{% endif %}</td>
     <td data-label="{% translate "Limite" %}">{% if status.limit is None %}{% translate "Ilimitado" %}{% else %}{{ status.limit }}{% endif %}{% if status.fixed %} {{ "fixed"|marker }}{% endif %}</td>
     <td data-label="{% translate "Em uso" %}">{{ status.used }}{% if status.over_limit %} {{ "over_limit"|status_badge }}{% endif %}</td>
-    <td data-label="" class="col-actions"><a class="btn btn-secondary btn-sm" href="?metric={{ status.metric|urlencode }}#limits-adjust">{% translate "Ajustar" %}<span class="sr-only"> {{ row.label }}</span></a>{% if row.override %}
+    <td data-label="" class="col-actions"><a class="btn btn-secondary btn-sm" href="?metric={{ status.metric|urlencode }}#limits-adjust" data-side-panel data-side-panel-close="{% translate "Fechar" %}">{% translate "Ajustar" %}<span class="sr-only"> {{ row.label }}</span></a>{% if row.override %}
       <form method="post" class="row-actions" data-reversible>{% csrf_token %}<input type="hidden" name="action" value="remove"><input type="hidden" name="metric" value="{{ status.metric }}"><input type="hidden" name="expected_revision" value="{{ row.override.revision }}">
         <button type="submit" class="btn btn-danger-outline btn-sm">{% translate "Remover ajuste" %}<span class="sr-only"> {{ row.label }}</span></button></form>{% endif %}</td>
   </tr>{% endwith %}{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=7 message=_("Nenhuma métrica com limite.") hint=_("Defina um limite para conter o uso desta organização.") icon="organization"|concept_icon %}{% endfor %}
   </tbody></table></div>
 </section>
-<section class="card mt-5" aria-labelledby="limits-adjust">
+<section class="card mt-5" aria-labelledby="limits-adjust" data-side-panel-content>
   <h2 id="limits-adjust">{% translate "Ajustar um limite" %}</h2>
   <p class="mt-1 text-sm/6 text-body-subtle">{% translate "Use \"Ajustar\" numa linha para editar o ajuste dela. A mudança é auditada e exige autenticação recente." %}</p>
   <form method="post" class="mt-5">
     {% csrf_token %}
     {% include "skeleton/web/components/form-errors.html" %}
     {% include "skeleton/web/components/form-fields.html" %}
-    <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar ajuste" %}</button><a class="btn btn-secondary" href="{% url 'platform:organization' subject.pk %}">{% translate "Voltar" %}</a></div>
+    <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar ajuste" %}</button><a class="btn btn-secondary" href="{% url 'platform:organization' subject.pk %}" data-side-panel-cancel>{% translate "Voltar" %}</a></div>
   </form>
 </section>
 </div>

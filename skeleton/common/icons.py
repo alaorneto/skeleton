@@ -38,6 +38,8 @@ CONCEPT_ICONS: dict[str, str] = {
     "external_people": "user-plus",
     "security": "shield",
     "password": "lock",
+    # "Sem acesso" (#1300): the 403 page and the read-only or suspended organization.
+    "no_access": "no-symbol",
     "email": "envelope",
     "api_tokens": "ticket",
     "connected_devices": "signal",

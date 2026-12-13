@@ -1,4 +1,5 @@
-{% load i18n skeleton_format %}{% comment %}The nodes of the instance (#939), as the local agent last saw them: a deferred region that refreshes itself (#1165).{% endcomment %}{% if not reachable %}<div class="message warning" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% translate "O agente de deployment deste nó não respondeu: não é possível mostrar os nós agora. O site continua no ar." %}</div></div>
+{% load i18n skeleton_format %}{% comment %}The nodes of the instance (#939), as the local agent last saw them: a deferred region that refreshes itself (#1165).{% endcomment %}{% include "skeleton/web/components/live-status.html" with at=checked_at offline=reachable|yesno:",1" %}
+{% if not reachable %}<div class="message warning mt-3" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% translate "O agente de deployment deste nó não respondeu: não é possível mostrar os nós agora. O site continua no ar." %}</div></div>
 {% else %}
 <dl class="meta-list mb-5">{% if checked_at %}
   <div><dt>{% translate "Estado de" %}</dt><dd>{{ checked_at|moment }}</dd></div>{% endif %}

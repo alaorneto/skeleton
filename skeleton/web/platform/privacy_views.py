@@ -48,9 +48,17 @@ def _describe_decision(request: Any, sysid: Any) -> Confirmation | None:
     """Approving erases an identity for good: it is confirmed first. Refusing needs no step."""
     from skeleton.accounts.models import ErasureRequest
 
-    if request.GET.get("decision") != "approve":
+    # On the POST the decision comes in the form: the level-4 word is checked whatever the URL says.
+    decision = request.POST.get("decision") if request.method == "POST" else request.GET.get("decision")
+    if decision != "approve":
         return None
-    row = get_object_or_404(ErasureRequest.objects.select_related("user"), pk=sysid, status__in=ErasureRequest.OPEN)
+    rows = ErasureRequest.objects.select_related("user").filter(pk=sysid, status__in=ErasureRequest.OPEN)
+    if request.method == "POST":
+        row = rows.first()
+        if row is None:
+            return None  # A request already decided: the view answers "Pedido indisponível", as before.
+    else:
+        row = get_object_or_404(rows)
     return Confirmation(
         title=gettext("Aprovar a eliminação"),
         subject=row.user.email,
@@ -59,6 +67,11 @@ def _describe_decision(request: Any, sysid: Any) -> Confirmation | None:
             "notificações e preferências dela são apagadas. Os registros de negócio continuam, ligados a uma "
             "identidade anônima. Não há como desfazer."
         ),
+        consequences=(
+            gettext("Logins, sessões e tokens da pessoa deixam de funcionar agora."),
+            gettext("Email e nomes são substituídos; notificações e preferências são apagadas."),
+        ),
+        confirm_word=gettext("ELIMINAR"),  # Level 4 (#1279): destroys the data of a person.
         submit_label=gettext("Aprovar e eliminar"),
         cancel_url=reverse("platform:privacy"),
         eyebrow=gettext("Pedidos de eliminação"),
@@ -69,7 +82,7 @@ def _describe_decision(request: Any, sysid: Any) -> Confirmation | None:
 
 
 @platform_page()
-@confirmation_step(_describe_decision)
+@confirmation_step(_describe_decision, word=True)
 @require_POST
 @recent_authentication_required
 def privacy_decide(request: Any, sysid: Any) -> HttpResponse:

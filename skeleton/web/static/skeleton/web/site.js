@@ -254,9 +254,19 @@ for (const form of document.querySelectorAll("form[data-resume-action]")) {
 // Result messages (#1120): each one closes on its "X" and leaves by itself after 30 seconds. The
 // count waits while the pointer or the focus is on the message, so it can be read to the end
 // (WCAG 2.2.1). Closing it on the button puts the focus on the content.
-// A message with "Desfazer" (#1260) becomes a toast at the bottom of the screen and leaves after 6 seconds.
+// A message with "Desfazer" (#1260) becomes a toast at the bottom of the screen and leaves after 8 seconds;
+// while it is on screen, Ctrl Z (Cmd Z on a Mac) presses its button, unless the focus is in a field (#1275).
 const flashDelay = 30000;
-const undoDelay = 6000;
+const undoDelay = 8000;
+document.addEventListener("keydown", (event) => {
+  if (event.key.toLowerCase() !== "z" || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
+  if (event.target.closest("input, textarea, select, [contenteditable]")) return;
+  const toast = document.querySelector("[data-flash][data-undo]");
+  const submit = toast && toast.querySelector("form button[type=submit], form button:not([type])");
+  if (!submit) return;
+  event.preventDefault();
+  submit.click();
+});
 for (const message of document.querySelectorAll("[data-flash]")) {
   const undo = message.hasAttribute("data-undo");
   if (undo) message.classList.add("toast");
@@ -1217,6 +1227,118 @@ enhance(document);
   if (action && action.matches(".btn-danger")) action = (action.closest(".form-actions, form") || main).querySelector(".btn-secondary");
   if (action && onScreen(action)) place(action);
 })();
+
+// Short dialog (#1279, level 2): a form with data-confirm-title asks once, in a dialog, before it
+// posts: the title, data-confirm-text, "Cancelar" and the verb of data-confirm-submit (never "OK").
+// Only for what is costly to redo; what cannot be undone has its own confirmation page. Without
+// JavaScript the form posts as it would, and the server validates it the same way.
+document.addEventListener("submit", (event) => {
+  const form = event.target;
+  if (!(form instanceof HTMLFormElement) || !form.dataset.confirmTitle || form.dataset.confirmed === "1") return;
+  if (typeof HTMLDialogElement !== "function") return;
+  event.preventDefault();
+  const submitter = event.submitter;
+  const dialog = document.createElement("dialog");
+  dialog.className = "confirm-dialog";
+  const title = document.createElement("h2");
+  title.id = "confirm-dialog-title";
+  title.textContent = form.dataset.confirmTitle;
+  dialog.setAttribute("aria-labelledby", title.id);
+  dialog.append(title);
+  if (form.dataset.confirmText) {
+    const text = document.createElement("p");
+    text.textContent = form.dataset.confirmText;
+    dialog.append(text);
+  }
+  const actions = document.createElement("div");
+  actions.className = "confirm-dialog-actions";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "btn btn-secondary";
+  cancel.textContent = form.dataset.confirmCancel || "Cancelar";
+  const confirm = document.createElement("button");
+  confirm.type = "button";
+  confirm.className = form.dataset.confirmTone === "danger" ? "btn btn-danger" : "btn btn-primary";
+  confirm.textContent = form.dataset.confirmSubmit || (submitter && submitter.textContent.trim()) || title.textContent;
+  actions.append(cancel, confirm);
+  dialog.append(actions);
+  cancel.addEventListener("click", () => dialog.close());
+  confirm.addEventListener("click", () => {
+    form.dataset.confirmed = "1";
+    dialog.close();
+    form.requestSubmit(submitter && submitter.form === form ? submitter : undefined);
+  });
+  dialog.addEventListener("close", () => {
+    dialog.remove();
+    if (form.dataset.confirmed !== "1" && submitter) submitter.focus();
+  });
+  document.body.append(dialog);
+  dialog.showModal();
+  cancel.focus();
+});
+
+// Mobile drawer (#1276): the X inside the trilho and Esc close it through its own collapse toggle,
+// so Flowbite keeps a single state; the focus goes back to the toggle.
+const drawerToggle = id => document.querySelector(`[data-collapse-toggle="${CSS.escape(id)}"]`);
+document.addEventListener("click", (event) => {
+  const close = event.target.closest("[data-drawer-close]");
+  const toggle = close && drawerToggle(close.dataset.drawerClose);
+  if (!toggle) return;
+  toggle.click();
+  toggle.focus();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || window.matchMedia("(min-width: 64rem)").matches) return;
+  for (const close of document.querySelectorAll("[data-drawer-close]")) {
+    const toggle = drawerToggle(close.dataset.drawerClose);
+    if (toggle && toggle.getAttribute("aria-expanded") === "true") {
+      toggle.click();
+      toggle.focus();
+    }
+  }
+});
+
+// Side panel (#1279): a link with data-side-panel opens, over the page, the part of its target page
+// marked data-side-panel-content (a short form: adjust a limit). Only a path of this same site is
+// fetched; the form inside posts as usual, with its own CSRF token and revision, and the answer is a
+// normal page. Without JavaScript, or if the fetch fails, the link simply opens the page.
+const panelPath = value => typeof value === "string" && value.startsWith("/") && !value.startsWith("//") && !value.includes("\\");
+document.addEventListener("click", async (event) => {
+  const link = event.target.closest("a[data-side-panel]");
+  if (!link || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const href = link.getAttribute("href") || "";
+  const url = new URL(href, location.href);
+  if (url.origin !== location.origin || !panelPath(url.pathname) || typeof HTMLDialogElement !== "function") return;
+  event.preventDefault();
+  try {
+    const response = await fetch(url, {credentials: "same-origin", headers: {Accept: "text/html"}});
+    if (!response.ok || response.redirected) throw new Error(String(response.status));
+    const page = new DOMParser().parseFromString(await response.text(), "text/html");
+    const content = page.querySelector("[data-side-panel-content]");
+    if (!content) throw new Error("content");
+    const dialog = document.createElement("dialog");
+    dialog.className = "side-panel";
+    const heading = content.querySelector("h2, h1");
+    dialog.setAttribute("aria-label", heading ? heading.textContent.trim() : link.textContent.trim());
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "side-panel-close";
+    close.setAttribute("aria-label", link.dataset.sidePanelClose || "Fechar");
+    close.textContent = "\u00d7";
+    close.addEventListener("click", () => dialog.close());
+    content.removeAttribute("data-side-panel-content");
+    content.classList.remove("card", "mt-5");
+    dialog.append(close, document.importNode(content, true));
+    dialog.addEventListener("close", () => { dialog.remove(); link.focus(); });
+    document.body.append(dialog);
+    dialog.showModal();
+    for (const cancel of dialog.querySelectorAll("[data-side-panel-cancel]")) {
+      cancel.addEventListener("click", (e) => { e.preventDefault(); dialog.close(); });
+    }
+  } catch {
+    location.assign(url.href);
+  }
+});
 
 // Command palette (#1257): Ctrl K / Cmd K opens the dialog over the global search. The term goes by
 // POST with CSRF to the fragment route and never reaches an address; the server renders the list.

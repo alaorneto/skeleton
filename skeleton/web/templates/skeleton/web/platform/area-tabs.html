@@ -1,0 +1,4 @@
+{% load i18n skeleton_platform %}{% comment %}
+Abas de nível 1 da área da plataforma (#1277), logo abaixo do cabeçalho da tela: as telas irmãs da
+área, filtradas pelas guardas de skeleton/web/platform/areas.py. Uma área de uma tela só não tem abas.
+{% endcomment %}{% platform_navigation as platform_nav %}{% if platform_nav.tabs %}<nav class="link-tabs" aria-label="{{ platform_nav.area.label }}">{% for tab in platform_nav.tabs %}<a href="{{ tab.url }}"{% if tab.current %} aria-current="page"{% endif %}>{{ tab.label }}{% if tab.attention %}<span class="attention-dot" aria-hidden="true"></span><span class="sr-only">— {% translate "há atualização disponível" %}</span>{% endif %}</a>{% endfor %}</nav>{% endif %}
