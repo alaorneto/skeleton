@@ -51,8 +51,8 @@ A versão do projeto é a versão do core (`django-skeleton`), determinada a par
 | Arquivo | O que muda |
 |---|---|
 | `pyproject.toml` | `version` do core |
-| `skeleton/contrib/calendar/manifest.json`, `skeleton/contrib/ledger/manifest.json`, `skeleton/contrib/helpcenter/manifest.json` | `version` (apps first-party precisam acompanhar exatamente a versão do core; o startup recusa divergências) e a faixa `compatibility.skeleton`, presa ao minor corrente |
-| `skeleton/contrib/calendar/docs/service-api.md`, `skeleton/contrib/ledger/docs/service-api.md`, `skeleton/contrib/helpcenter/docs/service-api.md` | Faixa recomendada para quem consome a agenda, o livro contábil e a central de Ajuda |
+| `skeleton/contrib/calendar/manifest.json`, `skeleton/contrib/ledger/manifest.json`, `skeleton/contrib/helpcenter/manifest.json`, `skeleton/contrib/support/manifest.json` | `version` (apps first-party precisam acompanhar exatamente a versão do core; o startup recusa divergências) e a faixa `compatibility.skeleton`, presa ao minor corrente |
+| `skeleton/contrib/calendar/docs/service-api.md`, `skeleton/contrib/ledger/docs/service-api.md`, `skeleton/contrib/helpcenter/docs/service-api.md`, `skeleton/contrib/support/docs/service-api.md` | Faixa recomendada para quem consome a agenda, o livro contábil, a central de Ajuda e os chamados de suporte |
 | `docs/deployment.md`, `docs/extending.md`, `docs/service-api.md` | Exemplos de dependência de apps first-party (`"org.skeleton.calendar": ">=X.Y.0,<X.Y+1.0"`), presos ao minor corrente |
 | `CHANGELOG.md` | Nova seção por versão, agrupada por tipo e com links para issues e PRs |
 

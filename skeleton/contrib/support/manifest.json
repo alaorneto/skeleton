@@ -1,0 +1,51 @@
+{
+  "manifest_version": 2,
+  "kind": "bundled_app",
+  "app_id": "org.skeleton.support",
+  "app_label": "skeleton_support",
+  "package_name": "support",
+  "app_config": "skeleton.contrib.support.apps.SupportConfig",
+  "name": "Chamados de suporte",
+  "description": "Chamados das organizações para a plataforma, com código, conversa e ciclo de vida pelo motor de fluxos; base para filas de atendimento de outras apps",
+  "version": "0.24.0",
+  "publisher": "skeleton-core",
+  "compatibility": {"skeleton": ">=0.24.0,<0.25.0", "python": ">=3.12,<3.15", "django": ">=6.1,<6.2"},
+  "dependencies": {},
+  "conflicts": {},
+  "runtime": {
+    "default_enabled": false,
+    "configuration_fields": [],
+    "navigation": [
+      {"label": "Chamados", "url_name": "skeleton_support:home", "table_key": "skeleton_support.ticket", "action": "read", "icon": "support"}
+    ],
+    "urls": "skeleton.contrib.support.urls",
+    "documentation_root": "docs",
+    "help": {"root": "help"},
+    "service_api": {"module": "skeleton.contrib.support.service_api", "classes": ["SupportService"]},
+    "access_profiles": [
+      {
+        "id": "skeleton_support.requesters",
+        "label": "Solicitantes de atendimento",
+        "description": "Abrem chamados nas filas de atendimento das apps da organização e acompanham os seus",
+        "table_permissions": [{"table_key": "skeleton_support.ticket", "actions": ["read", "create"]}]
+      },
+      {
+        "id": "skeleton_support.agents",
+        "label": "Atendentes",
+        "description": "Leem e respondem os chamados das filas de atendimento das apps da organização",
+        "table_permissions": [{"table_key": "skeleton_support.ticket", "actions": ["read", "update"]}]
+      }
+    ],
+    "administration": {
+      "sections": [{"id": "support", "label": "Suporte", "order": 10}],
+      "screens": [
+        {"id": "queue", "section_id": "support", "label": "Chamados das organizações", "order": 10, "scope": "platform", "kind": "custom", "handler_id": "queue"}
+      ]
+    }
+  },
+  "migrations": {"labels": ["skeleton_support"], "leaves": ["0001_initial"], "from_versions": ">=0.0.0"},
+  "files": [],
+  "python_dependencies": [],
+  "lifecycle": {"data_retention": "retain", "maintenance": true, "backup": true},
+  "release_notes": "Chamados de suporte: abertura com código, conversa, ciclo de vida pelo motor de fluxos, fila da plataforma e filas de atendimento de outras apps."
+}

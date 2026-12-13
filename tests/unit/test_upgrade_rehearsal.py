@@ -74,6 +74,8 @@ VERSIONED = (
     "skeleton/contrib/ledger/docs/service-api.md",
     "skeleton/contrib/helpcenter/manifest.json",
     "skeleton/contrib/helpcenter/docs/service-api.md",
+    "skeleton/contrib/support/manifest.json",
+    "skeleton/contrib/support/docs/service-api.md",
     "docs/deployment.md",
     "docs/extending.md",
     "docs/service-api.md",

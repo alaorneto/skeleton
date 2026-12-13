@@ -1,0 +1,8 @@
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format skeleton_slots %}{% block title %}{{ ticket.code }} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0">{% include "skeleton/web/components/breadcrumbs.html" %}<h1>{{ ticket.subject }}</h1><p class="page-description"><code>{{ ticket.code }}</code></p></div>
+{% if ticket.flow_instance and history %}<div class="toolbar"><a class="btn btn-secondary" href="{% url 'flows:instance' organization_id ticket.flow_instance %}">{% translate "Ver o processo" %}</a></div>{% endif %}</div>
+{% include "skeleton_support/ticket-body.html" %}
+{% render_slot "skeleton_support.ticket_panels" ticket_id=ticket.sysid %}
+{% if history %}<section class="mt-8" aria-labelledby="ticket-history"><h2 id="ticket-history" class="section-heading">{% translate "Histórico do processo" %}</h2><div class="table-scroll table-stack mt-3"><table><thead><tr><th scope="col">{% translate "Quando" %}</th><th scope="col">{% translate "Etapa" %}</th><th scope="col">{% translate "O que aconteceu" %}</th></tr></thead><tbody>{% for item in history %}<tr><td data-label="{% translate "Quando" %}">{{ item.occurred_at|date:"SHORT_DATETIME_FORMAT" }}</td><td data-label="{% translate "Etapa" %}">{{ item.step_label|default:"—" }}</td><td data-label="{% translate "O que aconteceu" %}">{{ item.kind|status_badge:"flows" }}</td></tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Sem histórico.") hint=_("Cada passo do chamado aparece aqui.") icon="flows"|concept_icon %}{% endfor %}</tbody></table></div></section>{% endif %}
+{% endblock %}

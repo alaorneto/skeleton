@@ -182,6 +182,20 @@ path = "skeleton/contrib/helpcenter/docs/service-api.md"
 regex = '"org\.skeleton\.helpcenter": ">=\d+\.\d+\.\d+,<\d+\.\d+\.\d+"'
 replace = '"org.skeleton.helpcenter": ">={new_major}.{new_minor}.0,<{new_next_minor}"'
 
+[[versioning.files]]
+path = "skeleton/contrib/support/manifest.json"
+search = '"version": "{current}"'
+
+[[versioning.files]]
+path = "skeleton/contrib/support/manifest.json"
+regex = '"skeleton": ">=\d+\.\d+\.\d+,<\d+\.\d+\.\d+"'
+replace = '"skeleton": ">={new_major}.{new_minor}.0,<{new_next_minor}"'
+
+[[versioning.files]]
+path = "skeleton/contrib/support/docs/service-api.md"
+regex = '"org\.skeleton\.support": ">=\d+\.\d+\.\d+,<\d+\.\d+\.\d+"'
+replace = '"org.skeleton.support": ">={new_major}.{new_minor}.0,<{new_next_minor}"'
+
 # Os exemplos de dependência de uma first-party nos guias seguem a linha corrente (#658).
 [[versioning.files]]
 path = "docs/deployment.md"

@@ -81,8 +81,9 @@ def test_platform_help_shows_every_audience(helpdesk, login):
 def test_help_service_contract(helpdesk):
     service = HelpService()
     with acting_as(helpdesk.alice, helpdesk.a) as actor:
-        assert [item.id for item in service.categories(actor=actor)] == ["primeiros-passos"]
-        assert [item.key for item in service.articles(actor=actor)] == [MEMBER_ARTICLE]
+        # Other first-party apps installed with the center may add their own categories and articles.
+        assert "primeiros-passos" in [item.id for item in service.categories(actor=actor)]
+        assert [item.key for item in service.articles(actor=actor, app_label="skeleton_helpcenter")] == [MEMBER_ARTICLE]
         data = service.article(actor=actor, key=MEMBER_ARTICLE)
         assert data.toc[0].anchor == "secao-navegar-pelas-categorias" and data.next is None
         assert f'id="{data.toc[0].anchor}"' in data.html
@@ -95,7 +96,10 @@ def test_help_service_contract(helpdesk):
             service.search(actor=actor, query="busca", limit=0)
         assert service.contextual(actor=actor, route_key="nada:aqui") == ()
     with acting_as(helpdesk.admin, helpdesk.a) as actor:
-        assert {item.key for item in service.articles(actor=actor)} == {MEMBER_ARTICLE, ADMIN_ARTICLE}
+        assert {item.key for item in service.articles(actor=actor, app_label="skeleton_helpcenter")} == {
+            MEMBER_ARTICLE,
+            ADMIN_ARTICLE,
+        }
     with acting_as(helpdesk.bob, helpdesk.b) as actor, pytest.raises(Unavailable):
         service.categories(actor=actor)  # The app is off in B.
 

@@ -1,0 +1,14 @@
+{% extends "skeleton/web/base.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "Chamados" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div class="min-w-0"><p class="page-eyebrow">{% translate "Suporte" %}</p><h1>{% translate "Chamados" %}</h1><p class="page-description">{% translate "Pedidos de ajuda à plataforma e às filas de atendimento da organização, com a conversa e o andamento de cada um." %}</p></div>
+  {% if can_open %}<div class="toolbar"><a class="btn btn-primary" href="{% url 'skeleton_support:new' organization_id %}">{% translate "Abrir chamado" %}</a></div>{% endif %}
+</div>
+{% include "skeleton/web/components/link-tabs.html" with tabs=tabs label=_("Filtrar chamados") %}
+<p class="mb-4 text-sm"><a href="{{ mine_url }}">{% if mine %}{% translate "Mostrar todos os chamados que posso ver" %}{% else %}{% translate "Mostrar só os abertos por mim" %}{% endif %}</a></p>
+<div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Código" %}</th><th scope="col">{% translate "Assunto" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col">{% translate "Última atividade" %}</th></tr></thead><tbody>
+{% for ticket in tickets %}<tr><td data-label="{% translate "Código" %}"><code>{{ ticket.code }}</code></td><td data-label="{% translate "Assunto" %}"><a class="cell-primary" href="{% url 'skeleton_support:ticket' organization_id ticket.sysid %}">{{ ticket.subject }}</a></td><td data-label="{% translate "Situação" %}">{{ ticket.status|status_badge:"skeleton_support.ticket" }}</td><td data-label="{% translate "Última atividade" %}">{{ ticket.last_activity_at|date:"SHORT_DATETIME_FORMAT" }}</td></tr>
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum chamado.") hint=_("Os chamados que você abrir ou atender aparecem aqui.") icon="support"|concept_icon %}{% endfor %}
+</tbody></table></div>
+{% include "skeleton/web/components/cursor-pagination.html" %}
+{% endblock %}

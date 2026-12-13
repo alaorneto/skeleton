@@ -74,8 +74,9 @@ PUBLIC_CORE_NAMES: dict[str, frozenset[str] | None] = {
         }
     ),
     "skeleton.system.record_operations": frozenset({"RecordOperations", "register_record_operations"}),
-    # The condition an organization custom screen may require (#1058): registration in AppConfig.ready().
-    "skeleton.system.administration": frozenset({"register_admin_requirement"}),
+    # The condition an organization custom screen may require (#1058) and the handler of a custom
+    # screen, the platform's included (#1285): registration in AppConfig.ready().
+    "skeleton.system.administration": frozenset({"register_admin_handler", "register_admin_requirement"}),
     # Widgets of the organization dashboard (#620): registration in AppConfig.ready().
     "skeleton.system.dashboard_widgets": frozenset({"DashboardWidget", "register_dashboard_widget"}),
     # Providers of the global search (#1245): one per concept of the app, registered in AppConfig.ready().

@@ -18,6 +18,7 @@ BUNDLED_APPS: dict[str, str] = {
     "calendar": "skeleton.contrib.calendar.apps.CalendarConfig",
     "ledger": "skeleton.contrib.ledger.apps.LedgerConfig",
     "helpcenter": "skeleton.contrib.helpcenter.apps.HelpCenterConfig",
+    "support": "skeleton.contrib.support.apps.SupportConfig",
 }
 # name -> app label, and the frozen schema snapshot shipped in the wheel (relative to skeleton/),
 # used when the app is opted out after migrating (SKELETON_BUNDLED_RETAINED, #67).
@@ -26,22 +27,26 @@ BUNDLED_LABELS: dict[str, str] = {
     "calendar": "skeleton_calendar",
     "ledger": "skeleton_ledger",
     "helpcenter": "skeleton_helpcenter",
+    "support": "skeleton_support",
 }
 BUNDLED_SNAPSHOTS: dict[str, str] = {
     "calendar": "contrib/calendar/retained_schema.json",
     "ledger": "contrib/ledger/retained_schema.json",
+    "support": "contrib/support/retained_schema.json",
 }
 # name -> stable app_id of the manifest shipped in skeleton/contrib/<package>/manifest.json (#254).
 BUNDLED_APP_IDS: dict[str, str] = {
     "calendar": "org.skeleton.calendar",
     "ledger": "org.skeleton.ledger",
     "helpcenter": "org.skeleton.helpcenter",
+    "support": "org.skeleton.support",
 }
 # name -> manifest shipped in the wheel (relative to skeleton/).
 BUNDLED_MANIFESTS: dict[str, str] = {
     "calendar": "contrib/calendar/manifest.json",
     "ledger": "contrib/ledger/manifest.json",
     "helpcenter": "contrib/helpcenter/manifest.json",
+    "support": "contrib/support/manifest.json",
 }
 LIBRARY_KIND = "bundled_library"  # skeleton.system.packaging.limits.BUNDLED_LIBRARY_KIND, without the import.
 

@@ -419,6 +419,7 @@ def test_g3_closes_all_static_boundary_gaps(tmp_path, subtests):
         (repo / "skeleton" / "contrib" / "calendar", "skeleton.contrib.calendar", ()),
         (repo / "skeleton" / "contrib" / "ledger", "skeleton.contrib.ledger", ()),
         (repo / "skeleton" / "contrib" / "helpcenter", "skeleton.contrib.helpcenter", ()),
+        (repo / "skeleton" / "contrib" / "support", "skeleton.contrib.support", ()),
     ):
         assert scan_application(app_root, package=pkg, aliases=aliases, providers=[], dependencies=[]) == [], pkg
 

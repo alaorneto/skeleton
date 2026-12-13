@@ -194,6 +194,7 @@ files = [
     "skeleton/contrib/calendar",
     "skeleton/contrib/ledger",
     "skeleton/contrib/helpcenter",
+    "skeleton/contrib/support",
     # #930: the audit, the tenancy and the identity provider and directory adapters.
     "skeleton/audit",
     "skeleton/tenancy",
@@ -250,6 +251,7 @@ module = [
     "skeleton.contrib.calendar.*",
     "skeleton.contrib.ledger.*",
     "skeleton.contrib.helpcenter.*",
+    "skeleton.contrib.support.*",
     # #930: tenancy stays at check_untyped_defs (84 functions to annotate) until it is split.
     "skeleton.audit.*",
     "skeleton.accounts.idp.*",
