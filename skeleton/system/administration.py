@@ -12,7 +12,7 @@ from skeleton.tenancy.context import current_context
 
 from .app_registry import get_app
 from .applications import require_application_enabled
-from .presentation import register_admin_requirement
+from .presentation import register_admin_handler, register_admin_requirement
 
 __all__ = [
     "application_identity",
@@ -20,6 +20,7 @@ __all__ = [
     "effective_organization_screens",
     "guard_application_screen",
     "platform_screens",
+    "register_admin_handler",
     "register_admin_requirement",
     "require_apps_manager",
     "resolve_application_screen",

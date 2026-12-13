@@ -242,6 +242,10 @@ def build_package(app_root, manifest_path, output_path, private_key_path, wheels
 
     for slug, code, message, path in document_template_problems(root, manifest):
         _fail(f"Document template {slug} is invalid ({code}{': ' + path if path else ''}): {message}")
+    from .help_articles import help_problems
+
+    for code, message, path in help_problems(root, manifest):
+        _fail(f"Help articles are invalid ({code}{': ' + path if path else ''}): {message}")
     for wheel in wheels:
         wheel = Path(wheel)
         name = "wheels/" + wheel.name

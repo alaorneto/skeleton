@@ -1,0 +1,51 @@
+{
+  "categories": [
+    {"id": "suporte", "label": "Suporte", "order": 20}
+  ],
+  "articles": [
+    {
+      "slug": "abrir-um-chamado",
+      "title": "Abrir um chamado para a plataforma",
+      "category": "suporte",
+      "file": "abrir-um-chamado.md",
+      "summary": "Quem abre, o que escrever e como o chamado recebe o código.",
+      "keywords": ["chamado", "suporte", "plataforma", "abrir", "código"],
+      "audience": "organization_admin",
+      "routes": ["skeleton_support:new"],
+      "order": 10
+    },
+    {
+      "slug": "acompanhar-um-chamado",
+      "title": "Acompanhar um chamado",
+      "category": "suporte",
+      "file": "acompanhar-um-chamado.md",
+      "summary": "As situações do chamado, quem responde em cada uma e como confirmar ou reabrir a solução.",
+      "keywords": ["chamado", "situação", "resolvido", "reabrir", "cancelar", "fechado"],
+      "audience": "member",
+      "routes": ["skeleton_support:home", "skeleton_support:ticket"],
+      "order": 20
+    },
+    {
+      "slug": "atender-chamados",
+      "title": "Atender chamados de uma fila",
+      "category": "suporte",
+      "file": "atender-chamados.md",
+      "summary": "Como os atendentes de uma fila da organização respondem e resolvem chamados.",
+      "keywords": ["atendente", "fila", "atendimento", "responder", "resolver"],
+      "audience": "member",
+      "routes": [],
+      "order": 30
+    },
+    {
+      "slug": "fila-da-plataforma",
+      "title": "Fila de chamados da plataforma",
+      "category": "suporte",
+      "file": "fila-da-plataforma.md",
+      "summary": "Como a equipe da plataforma lê e responde os chamados das organizações.",
+      "keywords": ["fila", "plataforma", "organizações", "responder"],
+      "audience": "platform",
+      "routes": [],
+      "order": 40
+    }
+  ]
+}

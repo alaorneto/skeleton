@@ -510,6 +510,12 @@ def register_core_specs():
             "global",
             (),
         ),
+        "sk_support.supportticketindex": (
+            gettext_lazy("Índice de chamados da plataforma"),
+            gettext_lazy("Código, título, status e vez de cada chamado dirigido à plataforma; sem texto nem pessoas."),
+            "global",
+            (),
+        ),
         "sk_integrations.remoteinstanceconnection": (
             gettext_lazy("Conexões com instâncias remotas"),
             gettext_lazy("API de gestão de outra instância lida pela central; o token é cifrado e nunca exibido."),

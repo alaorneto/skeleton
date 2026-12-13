@@ -730,7 +730,9 @@ def _signed_in_shell(request: HttpRequest, user: Any, site: Any) -> dict[str, An
     }
     organization_id = current_context().organization_id
     if organization_id is None:
+        values["help_url"] = _platform_help_url(request, user)
         return values
+    values["help_url"] = _organization_help_url(request, organization_id)
     values["current_organization"] = next(
         (item for item in memberships if item["organization_id"] == organization_id),
         {"organization_id": organization_id, "organization_name": None},
@@ -778,6 +780,33 @@ def _signed_in_shell(request: HttpRequest, user: Any, site: Any) -> dict[str, An
                 reverse("web:organization-icon", kwargs={"organization_id": organization_id}) + f"?v={icon[-12:]}"
             )
     return values
+
+
+def _organization_help_url(request: HttpRequest, organization_id: Any) -> str:
+    """The header's Ajuda button inside an organization (#1278): only where the help center is effective."""
+    from skeleton.system.help import help_center
+
+    from .help import center_effective, help_link
+
+    center = help_center()
+    if center is None or not center_effective(center):
+        return ""
+    return help_link(request, organization_id=organization_id)
+
+
+def _platform_help_url(request: HttpRequest, user: Any) -> str:
+    """On the platform's pages, the Ajuda button for whoever holds a platform role (#1278)."""
+    from skeleton.accounts.platform import is_platform_admin, platform_capabilities
+    from skeleton.system.help import help_center
+
+    from .help import help_link
+
+    center = help_center()
+    if center is None or not center.platform_urls or not request.path.startswith("/platform/"):
+        return ""
+    if not (is_platform_admin(user) or platform_capabilities(user)):
+        return ""
+    return help_link(request, platform=True)
 
 
 def _navigation_facts(request: HttpRequest, user: Any, organization_id: Any) -> dict[str, Any]:

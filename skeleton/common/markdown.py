@@ -13,6 +13,9 @@ is therefore safe to place in a page as is.
 
 from __future__ import annotations
 
+import re
+import unicodedata
+from dataclasses import dataclass
 from functools import cache
 from typing import Literal
 
@@ -25,8 +28,10 @@ from .links import is_allowed_link
 __all__ = [
     "FEATURES",
     "MAX_SOURCE_LENGTH",
+    "Heading",
     "MarkdownError",
     "MarkdownTooLong",
+    "headings",
     "render_html",
     "to_plain_text",
     "validate_features",
@@ -51,6 +56,19 @@ _FEATURE_RULES = {
 # Always on: paragraphs, text, line breaks, backslash escapes and entities.
 _BASE_RULES = ("paragraph", "text", "newline", "escape", "entity")
 _PLUS = 0x2B
+# Anchors of headings (#1278): ``secao-`` + an ASCII slug, so they never collide with the ids of a page.
+ANCHOR_PREFIX = "secao-"
+_ANCHOR_MAX = 60
+_NOT_SLUG = re.compile(r"[^a-z0-9]+")
+
+
+@dataclass(frozen=True)
+class Heading:
+    """A heading of a text: its level (1 to 3, after clamping), plain text and anchor."""
+
+    level: int
+    text: str
+    anchor: str
 
 
 class MarkdownError(ValueError):
@@ -76,9 +94,57 @@ def validate_features(features=None) -> tuple[str, ...]:
     return tuple(name for name in FEATURES if name in names)
 
 
-def render_html(text: str, *, features=None) -> str:
-    """Render ``text`` as escaped HTML with only the given features (default: all)."""
-    return _parser(validate_features(features)).render(_source(text))
+def render_html(text: str, *, features=None, anchors: bool = False) -> str:
+    """Render ``text`` as escaped HTML with only the given features (default: all).
+
+    With ``anchors``, each heading gets the ``id`` that :func:`headings` gives it, for a table of
+    contents and links to a topic of the text. The anchor is derived from the heading's own text:
+    nothing else of the dialect changes.
+    """
+    md = _parser(validate_features(features))
+    if not anchors:
+        return md.render(_source(text))
+    env: dict = {}
+    tokens = md.parse(_source(text), env)
+    for token, heading in _heading_tokens(tokens):
+        token.attrSet("id", heading.anchor)
+    return md.renderer.render(tokens, md.options, env)
+
+
+def headings(text: str, *, features=None) -> tuple[Heading, ...]:
+    """The headings of ``text`` in order, with unique anchors; empty without the ``heading`` feature."""
+    md = _parser(validate_features(features))
+    return tuple(heading for _token, heading in _heading_tokens(md.parse(_source(text))))
+
+
+def _heading_tokens(tokens: list[Token]) -> list[tuple[Token, Heading]]:
+    found = []
+    used: set[str] = set()
+    for index, token in enumerate(tokens):
+        if token.type != "heading_open":
+            continue
+        inline = tokens[index + 1] if index + 1 < len(tokens) else None
+        label = " ".join(_inline_text(inline).split()) if inline is not None else ""
+        slug = _slug(label)
+        anchor, count = ANCHOR_PREFIX + slug, 1
+        while anchor in used:  # The same title twice (or a title that looks like a numbered one).
+            count += 1
+            anchor = f"{ANCHOR_PREFIX}{slug}-{count}"
+        used.add(anchor)
+        found.append((token, Heading(int(token.tag[1:]), label, anchor)))
+    return found
+
+
+def _inline_text(token: Token) -> str:
+    return "".join(
+        child.content for child in token.children or () if child.type in ("text", "code_inline", "softbreak")
+    )
+
+
+def _slug(text: str) -> str:
+    ascii_text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii").lower()
+    slug = _NOT_SLUG.sub("-", ascii_text).strip("-")[:_ANCHOR_MAX].strip("-")
+    return slug or "topico"
 
 
 def to_plain_text(text: str, *, features=None) -> str:

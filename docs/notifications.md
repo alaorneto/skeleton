@@ -212,6 +212,7 @@ A plataforma monitora automaticamente condições operacionais e avisa os respon
 | `platform.update_digest_accepted` | Um administrador aceita um pacote cujo digest difere do índice assinado da fonte (#1139), na própria requisição | `updates.operate` | Digest aceito |
 | `platform.operation_nodes_out` | Uma atualização de cluster terminou `succeeded` com nós fora do pool (#1001), nas últimas 24 h; o corpo nomeia os nós | `updates.operate` | Operação |
 | `platform.erasure_requested` | Uma pessoa solicita a eliminação dos dados (disparado na própria requisição, sem esperar o vigia) | Administradores | Pedido |
+| `platform.support_ticket` | Um chamado de suporte passa para a vez da plataforma: aberto ou respondido pela organização (disparado depois do commit da escrita do chamado, #1283; [canal de suporte](extending.md#canal-de-suporte-da-plataforma)); o aviso leva só o código e os identificadores | Administradores | Vez da plataforma |
 | `platform.organization_suspended` | O resumo de gestão da organização (`OrganizationSnapshot`) está `suspended` por cobrança | `billing.operate` | Organização e dia |
 | `platform.billing_payment_refunded` | Um pagamento de fatura recebe estorno (parcial ou integral) ou chargeback | `billing.operate` | Pagamento e tipo (`partial` ou `full`) |
 | `platform.billing_payment_duplicated` | Chega um segundo pagamento confirmado para uma fatura já paga | `billing.operate` | Pagamento |

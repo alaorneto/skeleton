@@ -53,6 +53,7 @@ INSTALLED_APPS = [
     "skeleton.documents.apps.DocumentsConfig",
     "skeleton.billing.apps.BillingConfig",
     "skeleton.insights.apps.InsightsConfig",
+    "skeleton.support.apps.SupportConfig",
     "skeleton.appearance.apps.AppearanceConfig",
     "skeleton.instance.apps.InstanceConfig",
     "skeleton.observability.apps.ObservabilityConfig",

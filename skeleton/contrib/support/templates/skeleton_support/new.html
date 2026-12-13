@@ -1,0 +1,6 @@
+{% extends "skeleton/web/base.html" %}{% load i18n %}{% block title %}{% translate "Abrir chamado" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{% url 'skeleton_support:home' organization_id %}">{% translate "Chamados" %}</a></li><li><span aria-current="page">{% translate "Abrir chamado" %}</span></li></ol></nav><h1>{% translate "Abrir chamado" %}</h1><p class="page-description">{% translate "Descreva o pedido. Você acompanha a resposta aqui e recebe um aviso a cada mudança." %}</p></div></div>
+<section class="card"><form method="post">{% csrf_token %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}
+  <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Abrir chamado" %}</button><a class="btn btn-secondary" href="{% url 'skeleton_support:home' organization_id %}">{% translate "Voltar" %}</a></div></form></section>
+{% endblock %}

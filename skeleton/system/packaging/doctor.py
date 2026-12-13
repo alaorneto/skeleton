@@ -123,6 +123,14 @@ def _doctor_document_templates(root, manifest, report):
         report("document_template_invalid", message, template=slug, template_code=code, path=path)
 
 
+def _doctor_help(root, manifest, report):
+    """Every problem of the help articles the app ships (#1278)."""
+    from .help_articles import help_problems
+
+    for code, message, path in help_problems(root, manifest):
+        report("help_invalid", message, help_code=code, path=path)
+
+
 def _doctor_documentation(root, manifest, report):
     documentation = root / manifest["runtime"]["documentation_root"]
     documents = {**required_documents(manifest), SERVICE_API_DOCUMENT: SERVICE_API_HEADINGS}
@@ -223,6 +231,7 @@ def doctor(
     _doctor_source(root, manifest, manifest_file, report)
     _doctor_instance_themes(root, manifest, report)
     _doctor_document_templates(root, manifest, report)
+    _doctor_help(root, manifest, report)
     _doctor_documentation(root, manifest, report)
     _doctor_import_boundary(root, manifest, inventory, report, siblings)
     _doctor_migrations(root, manifest, report)

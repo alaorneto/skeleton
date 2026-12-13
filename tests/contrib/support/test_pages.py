@@ -1,0 +1,133 @@
+"""The pages of the tickets (#1285): the organization's, the platform's screen and the help center's links."""
+
+import re
+
+from django.urls import reverse
+
+from skeleton.contrib.support.models import Ticket
+from skeleton.tenancy.context import system_context
+
+
+def org_url(name, organization, **kwargs):
+    return reverse(f"skeleton_support:{name}", kwargs={"organization_id": organization.pk, **kwargs})
+
+
+def queue_url():
+    return reverse("platform:app-screen", kwargs={"app_label": "skeleton_support", "screen_id": "queue"})
+
+
+def csrf(client):
+    return client.cookies["csrftoken"].value
+
+
+def open_through_the_page(desk, client):
+    page = client.get(org_url("new", desk.a))
+    assert page.status_code == 200
+    token = re.search(r'name="token" value="([^"]+)"', page.text).group(1)
+    data = {
+        "queue": "skeleton_support.platform",
+        "category": "acesso",
+        "priority": "high",
+        "subject": "Não entro na conta",
+        "body": "Depois de trocar a senha <script>alert(1)</script> não entro.",
+        "token": token,
+        "csrfmiddlewaretoken": csrf(client),
+    }
+    created = client.post(org_url("new", desk.a), data)
+    assert created.status_code == 302
+    again = client.post(org_url("new", desk.a), data)  # The same page sent twice: one ticket.
+    assert again.status_code == 302 and again["Location"] == created["Location"]
+    with system_context(reason="test:ticket-pages", organization_id=desk.a.pk):
+        return Ticket.objects.get()
+
+
+def test_the_organization_opens_follows_and_answers(desk, login):
+    client = login(desk.admin)
+    ticket = open_through_the_page(desk, client)
+    page = client.get(org_url("ticket", desk.a, ticket_id=ticket.pk))
+    assert page.status_code == 200
+    assert ticket.code in page.text and "Não entro na conta" in page.text
+    assert "&lt;script&gt;" in page.text and "<script>alert" not in page.text  # Markdown, always escaped.
+    assert "Chamado aberto" in page.text and "instance_started" not in page.text  # Milestones, labelled.
+    listing = client.get(org_url("home", desk.a))
+    assert listing.status_code == 200 and ticket.code in listing.text
+    answered = client.post(
+        org_url("action", desk.a, ticket_id=ticket.pk, action="reply"),
+        {"body": "Mais um detalhe.", "expected_revision": ticket.revision, "csrfmiddlewaretoken": csrf(client)},
+    )
+    assert answered.status_code == 302
+    stale = client.post(
+        org_url("action", desk.a, ticket_id=ticket.pk, action="reply"),
+        {"body": "De novo.", "expected_revision": ticket.revision, "csrfmiddlewaretoken": csrf(client)},
+        follow=True,
+    )
+    assert "mudou desde que você o abriu" in stale.text
+    assert client.post(org_url("action", desk.a, ticket_id=ticket.pk, action="explode"), {}).status_code in (403, 404)
+
+
+def test_members_and_other_organizations_do_not_reach_the_ticket(desk, login):
+    ticket = open_through_the_page(desk, login(desk.admin))
+    alice = login(desk.alice)
+    assert alice.get(org_url("new", desk.a)).status_code == 403
+    assert alice.get(org_url("ticket", desk.a, ticket_id=ticket.pk)).status_code == 404
+    assert alice.get(org_url("ticket", desk.b, ticket_id=ticket.pk)).status_code == 404
+    assert login(desk.bob).get(org_url("ticket", desk.b, ticket_id=ticket.pk)).status_code == 404
+
+
+def test_the_platform_lists_reads_and_answers(desk, login):
+    ticket = open_through_the_page(desk, login(desk.admin))
+    client = login(desk.outsider)
+    queue = client.get(queue_url())
+    assert queue.status_code == 200
+    assert ticket.code in queue.text and "Security A" in queue.text
+    detail_url = f"{queue_url()}?organization={desk.a.pk}&ticket={ticket.pk}"
+    detail = client.get(detail_url)
+    assert detail.status_code == 200 and "Não entro na conta" in detail.text
+    answered = client.post(
+        detail_url,
+        {
+            "action": "resolve",
+            "body": "Senha redefinida.",
+            "expected_revision": ticket.revision,
+            "csrfmiddlewaretoken": csrf(client),
+        },
+    )
+    assert answered.status_code == 302
+    with system_context(reason="test:ticket-pages", organization_id=desk.a.pk):
+        assert Ticket.objects.get().status == "resolved"
+    wrong = f"{queue_url()}?organization={desk.b.pk}&ticket={ticket.pk}"
+    assert client.get(wrong).status_code == 404  # The index names the organization; B has no such ticket.
+    assert client.get(f"{queue_url()}?organization=x&ticket=y").status_code == 404
+    assert login(desk.admin).get(queue_url()).status_code in (403, 404)  # Only the platform.
+
+
+def test_the_help_center_links_follow_the_app(desk, login):
+    from skeleton.testing.applications import activate_app, open_app
+
+    open_app("skeleton_helpcenter")
+    activate_app("skeleton_helpcenter", desk.a.pk)
+    help_home = reverse("help:home", kwargs={"organization_id": desk.a.pk})
+    admin_page = login(desk.admin).get(help_home)
+    assert admin_page.status_code == 200
+    assert org_url("new", desk.a) in admin_page.text and org_url("home", desk.a) in admin_page.text
+    member_page = login(desk.alice).get(help_home)  # A member opens no platform ticket and reads none.
+    assert org_url("new", desk.a) not in member_page.text and org_url("home", desk.a) not in member_page.text
+    from tests.contrib.support.test_tickets import switch_off
+
+    switch_off("skeleton_support", desk.a)
+    without = login(desk.admin).get(help_home)
+    assert without.status_code == 200 and org_url("home", desk.a) not in without.text
+
+
+def test_the_wheel_snapshot_matches_the_installed_models(desk):
+    import json
+    from pathlib import Path
+
+    from skeleton.conf.bundled import retained_snapshot_paths
+    from skeleton.system.retained_schema import export_schema
+
+    [path] = retained_snapshot_paths(["support"])
+    shipped = json.loads(Path(path).read_text(encoding="utf-8"))
+    assert shipped["tables"] == export_schema("skeleton_support")["tables"], (
+        "Regenerate retained_schema.json (export_record_schema)."
+    )

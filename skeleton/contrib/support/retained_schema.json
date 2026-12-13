@@ -1,0 +1,602 @@
+{
+ "app_label": "skeleton_support",
+ "format": 1,
+ "impact": {
+  "organizations": 0,
+  "records": 0,
+  "references": []
+ },
+ "tables": [
+  {
+   "columns": [
+    {
+     "column": "sysid",
+     "label": "sysid",
+     "name": "sysid",
+     "nullable": false,
+     "primary_key": true,
+     "type": "UUIDField"
+    },
+    {
+     "column": "created_at",
+     "label": "created at",
+     "name": "created_at",
+     "nullable": false,
+     "primary_key": false,
+     "type": "DateTimeField"
+    },
+    {
+     "column": "updated_at",
+     "label": "updated at",
+     "name": "updated_at",
+     "nullable": false,
+     "primary_key": false,
+     "type": "DateTimeField"
+    },
+    {
+     "column": "created_by",
+     "label": "created by",
+     "name": "created_by",
+     "nullable": true,
+     "primary_key": false,
+     "type": "UUIDField"
+    },
+    {
+     "column": "updated_by",
+     "label": "updated by",
+     "name": "updated_by",
+     "nullable": true,
+     "primary_key": false,
+     "type": "UUIDField"
+    },
+    {
+     "column": "deleted_by",
+     "label": "deleted by",
+     "name": "deleted_by",
+     "nullable": true,
+     "primary_key": false,
+     "type": "UUIDField"
+    },
+    {
+     "column": "deleted_at",
+     "label": "deleted at",
+     "name": "deleted_at",
+     "nullable": true,
+     "primary_key": false,
+     "type": "DateTimeField"
+    },
+    {
+     "column": "revision",
+     "label": "revision",
+     "name": "revision",
+     "nullable": false,
+     "primary_key": false,
+     "type": "PositiveBigIntegerField"
+    },
+    {
+     "column": "organization_id",
+     "label": "organization",
+     "name": "organization",
+     "nullable": false,
+     "primary_key": false,
+     "relation": {
+      "db_table": "sk_tenancy_organization",
+      "model_label": "sk_tenancy.organization",
+      "organization": false,
+      "target_type": "UUIDField"
+     },
+     "type": "ForeignKey"
+    },
+    {
+     "column": "owner_id",
+     "label": "owner",
+     "name": "owner",
+     "nullable": false,
+     "primary_key": false,
+     "relation": {
+      "db_table": "sk_accounts_user",
+      "model_label": "sk_accounts.user",
+      "organization": false,
+      "target_type": "UUIDField"
+     },
+     "type": "ForeignKey"
+    },
+    {
+     "column": "visibility",
+     "label": "visibility",
+     "name": "visibility",
+     "nullable": false,
+     "primary_key": false,
+     "type": "CharField"
+    },
+    {
+     "column": "owning_group_id",
+     "label": "owning group",
+     "name": "owning_group",
+     "nullable": true,
+     "primary_key": false,
+     "relation": {
+      "db_table": "sk_access_accessgroup",
+      "model_label": "sk_access.accessgroup",
+      "organization": true,
+      "target_type": "UUIDField"
+     },
+     "type": "ForeignKey"
+    },
+    {
+     "column": "code",
+     "label": "code",
+     "name": "code",
+     "nullable": false,
+     "primary_key": false,
+     "type": "CharField"
+    },
+    {
+     "column": "queue",
+     "label": "queue",
+     "name": "queue",
+     "nullable": false,
+     "primary_key": false,
+     "type": "CharField"
+    },
+    {
+     "column": "subject",
+     "label": "subject",
+     "name": "subject",
+     "nullable": false,
+     "primary_key": false,
+     "type": "CharField"
+    },
+    {
+     "column": "body",
+     "label": "body",
+     "name": "body",
+     "nullable": false,
+     "primary_key": false,
+     "type": "TextField"
+    },
+    {
+     "column": "category",
+     "label": "category",
+     "name": "category",
+     "nullable": false,
+     "primary_key": false,
+     "type": "CharField"
+    },
+    {
+     "column": "priority",
+     "label": "priority",
+     "name": "priority",
+     "nullable": false,
+     "primary_key": false,
+     "type": "CharField"
+    },
+    {
+     "column": "status",
+     "label": "status",
+     "name": "status",
+     "nullable": false,
+     "primary_key": false,
+     "type": "CharField"
+    },
+    {
+     "column": "awaiting",
+     "label": "awaiting",
+     "name": "awaiting",
+     "nullable": false,
+     "primary_key": false,
+     "type": "CharField"
+    },
+    {
+     "column": "flow_instance",
+     "label": "flow instance",
+     "name": "flow_instance",
+     "nullable": true,
+     "primary_key": false,
+     "type": "UUIDField"
+    },
+    {
+     "column": "last_activity_at",
+     "label": "last activity at",
+     "name": "last_activity_at",
+     "nullable": false,
+     "primary_key": false,
+     "type": "DateTimeField"
+    },
+    {
+     "column": "resolved_at",
+     "label": "resolved at",
+     "name": "resolved_at",
+     "nullable": true,
+     "primary_key": false,
+     "type": "DateTimeField"
+    },
+    {
+     "column": "closed_at",
+     "label": "closed at",
+     "name": "closed_at",
+     "nullable": true,
+     "primary_key": false,
+     "type": "DateTimeField"
+    },
+    {
+     "column": "idempotency_key",
+     "label": "idempotency key",
+     "name": "idempotency_key",
+     "nullable": false,
+     "primary_key": false,
+     "type": "CharField"
+    }
+   ],
+   "db_table": "skeleton_support_ticket",
+   "description": "Chamados de suporte: \u00e0 plataforma ou \u00e0s filas de atendimento das apps da organiza\u00e7\u00e3o.",
+   "infrastructure": {
+    "columns": [
+     {
+      "name": "sysid",
+      "sensitive": false,
+      "type": "UUIDField"
+     },
+     {
+      "name": "created_at",
+      "sensitive": false,
+      "type": "DateTimeField"
+     },
+     {
+      "name": "updated_at",
+      "sensitive": false,
+      "type": "DateTimeField"
+     },
+     {
+      "name": "created_by",
+      "sensitive": false,
+      "type": "UUIDField"
+     },
+     {
+      "name": "updated_by",
+      "sensitive": false,
+      "type": "UUIDField"
+     },
+     {
+      "name": "deleted_by",
+      "sensitive": false,
+      "type": "UUIDField"
+     },
+     {
+      "name": "deleted_at",
+      "sensitive": false,
+      "type": "DateTimeField"
+     },
+     {
+      "name": "revision",
+      "sensitive": false,
+      "type": "PositiveBigIntegerField"
+     },
+     {
+      "name": "organization_id",
+      "sensitive": false,
+      "type": "UUIDField"
+     },
+     {
+      "name": "owner_id",
+      "sensitive": false,
+      "type": "UUIDField"
+     },
+     {
+      "name": "visibility",
+      "sensitive": false,
+      "type": "CharField"
+     },
+     {
+      "name": "owning_group_id",
+      "sensitive": false,
+      "type": "UUIDField"
+     },
+     {
+      "name": "code",
+      "sensitive": false,
+      "type": "CharField"
+     },
+     {
+      "name": "queue",
+      "sensitive": false,
+      "type": "CharField"
+     },
+     {
+      "name": "subject",
+      "sensitive": false,
+      "type": "CharField"
+     },
+     {
+      "name": "body",
+      "sensitive": true,
+      "type": "TextField"
+     },
+     {
+      "name": "category",
+      "sensitive": false,
+      "type": "CharField"
+     },
+     {
+      "name": "priority",
+      "sensitive": false,
+      "type": "CharField"
+     },
+     {
+      "name": "status",
+      "sensitive": false,
+      "type": "CharField"
+     },
+     {
+      "name": "awaiting",
+      "sensitive": false,
+      "type": "CharField"
+     },
+     {
+      "name": "flow_instance",
+      "sensitive": false,
+      "type": "UUIDField"
+     },
+     {
+      "name": "last_activity_at",
+      "sensitive": false,
+      "type": "DateTimeField"
+     },
+     {
+      "name": "resolved_at",
+      "sensitive": false,
+      "type": "DateTimeField"
+     },
+     {
+      "name": "closed_at",
+      "sensitive": false,
+      "type": "DateTimeField"
+     },
+     {
+      "name": "idempotency_key",
+      "sensitive": false,
+      "type": "CharField"
+     }
+    ],
+    "guard_version": 2,
+    "immutable_fields": [
+     "code",
+     "queue",
+     "idempotency_key"
+    ],
+    "scope": "organization",
+    "sensitive_fields": [
+     "body"
+    ]
+   },
+   "label": "Chamados",
+   "model_label": "skeleton_support.ticket",
+   "scope": "organization",
+   "sensitive_fields": [
+    "body"
+   ]
+  },
+  {
+   "columns": [
+    {
+     "column": "sysid",
+     "label": "sysid",
+     "name": "sysid",
+     "nullable": false,
+     "primary_key": true,
+     "type": "UUIDField"
+    },
+    {
+     "column": "created_at",
+     "label": "created at",
+     "name": "created_at",
+     "nullable": false,
+     "primary_key": false,
+     "type": "DateTimeField"
+    },
+    {
+     "column": "updated_at",
+     "label": "updated at",
+     "name": "updated_at",
+     "nullable": false,
+     "primary_key": false,
+     "type": "DateTimeField"
+    },
+    {
+     "column": "created_by",
+     "label": "created by",
+     "name": "created_by",
+     "nullable": true,
+     "primary_key": false,
+     "type": "UUIDField"
+    },
+    {
+     "column": "updated_by",
+     "label": "updated by",
+     "name": "updated_by",
+     "nullable": true,
+     "primary_key": false,
+     "type": "UUIDField"
+    },
+    {
+     "column": "deleted_by",
+     "label": "deleted by",
+     "name": "deleted_by",
+     "nullable": true,
+     "primary_key": false,
+     "type": "UUIDField"
+    },
+    {
+     "column": "deleted_at",
+     "label": "deleted at",
+     "name": "deleted_at",
+     "nullable": true,
+     "primary_key": false,
+     "type": "DateTimeField"
+    },
+    {
+     "column": "revision",
+     "label": "revision",
+     "name": "revision",
+     "nullable": false,
+     "primary_key": false,
+     "type": "PositiveBigIntegerField"
+    },
+    {
+     "column": "organization_id",
+     "label": "organization",
+     "name": "organization",
+     "nullable": false,
+     "primary_key": false,
+     "relation": {
+      "db_table": "sk_tenancy_organization",
+      "model_label": "sk_tenancy.organization",
+      "organization": false,
+      "target_type": "UUIDField"
+     },
+     "type": "ForeignKey"
+    },
+    {
+     "column": "ticket_id",
+     "label": "ticket",
+     "name": "ticket",
+     "nullable": false,
+     "primary_key": false,
+     "relation": {
+      "db_table": "skeleton_support_ticket",
+      "model_label": "skeleton_support.ticket",
+      "organization": true,
+      "target_type": "UUIDField"
+     },
+     "type": "ForeignKey"
+    },
+    {
+     "column": "side",
+     "label": "side",
+     "name": "side",
+     "nullable": false,
+     "primary_key": false,
+     "type": "CharField"
+    },
+    {
+     "column": "kind",
+     "label": "kind",
+     "name": "kind",
+     "nullable": false,
+     "primary_key": false,
+     "type": "CharField"
+    },
+    {
+     "column": "body",
+     "label": "body",
+     "name": "body",
+     "nullable": false,
+     "primary_key": false,
+     "type": "TextField"
+    },
+    {
+     "column": "author",
+     "label": "author",
+     "name": "author",
+     "nullable": false,
+     "primary_key": false,
+     "type": "UUIDField"
+    }
+   ],
+   "db_table": "skeleton_support_ticketmessage",
+   "description": "Mensagens da conversa de um chamado; a leitura segue a do chamado.",
+   "infrastructure": {
+    "columns": [
+     {
+      "name": "sysid",
+      "sensitive": false,
+      "type": "UUIDField"
+     },
+     {
+      "name": "created_at",
+      "sensitive": false,
+      "type": "DateTimeField"
+     },
+     {
+      "name": "updated_at",
+      "sensitive": false,
+      "type": "DateTimeField"
+     },
+     {
+      "name": "created_by",
+      "sensitive": false,
+      "type": "UUIDField"
+     },
+     {
+      "name": "updated_by",
+      "sensitive": false,
+      "type": "UUIDField"
+     },
+     {
+      "name": "deleted_by",
+      "sensitive": false,
+      "type": "UUIDField"
+     },
+     {
+      "name": "deleted_at",
+      "sensitive": false,
+      "type": "DateTimeField"
+     },
+     {
+      "name": "revision",
+      "sensitive": false,
+      "type": "PositiveBigIntegerField"
+     },
+     {
+      "name": "organization_id",
+      "sensitive": false,
+      "type": "UUIDField"
+     },
+     {
+      "name": "ticket_id",
+      "sensitive": false,
+      "type": "UUIDField"
+     },
+     {
+      "name": "side",
+      "sensitive": false,
+      "type": "CharField"
+     },
+     {
+      "name": "kind",
+      "sensitive": false,
+      "type": "CharField"
+     },
+     {
+      "name": "body",
+      "sensitive": true,
+      "type": "TextField"
+     },
+     {
+      "name": "author",
+      "sensitive": false,
+      "type": "UUIDField"
+     }
+    ],
+    "guard_version": 2,
+    "immutable_fields": [
+     "ticket",
+     "side",
+     "kind",
+     "body",
+     "author"
+    ],
+    "scope": "organization",
+    "sensitive_fields": [
+     "body"
+    ]
+   },
+   "label": "Mensagens de chamados",
+   "model_label": "skeleton_support.ticketmessage",
+   "scope": "organization",
+   "sensitive_fields": [
+    "body"
+   ]
+  }
+ ]
+}

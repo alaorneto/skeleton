@@ -1,0 +1,5 @@
+{% extends "skeleton/web/platform/base.html" %}{% load i18n skeleton_format %}{% block page_title %}{{ ticket.code }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{{ queue_url }}">{% translate "Chamados das organizações" %}</a></li><li><span aria-current="page">{{ ticket.code }}</span></li></ol></nav><h1>{{ ticket.subject }}</h1><p class="page-description"><code>{{ ticket.code }}</code> · {{ entry.organization_name }}</p></div></div>
+{% include "skeleton_support/ticket-body.html" %}
+{% endblock %}

@@ -63,6 +63,9 @@ PLATFORM_ADMIN_REASONS = frozenset(
         "platform:apps",
         # The platform locking a setting of one organization and writing its value (#701).
         "platform:setting-lock",
+        # The platform reading and answering one organization's support ticket, only through the
+        # support channel app (#1283, skeleton.service_api.platform_support.in_organization).
+        "platform:support",
     }
 )
 # Admission by the person (#26, #27): opened by the admission services for one organization,

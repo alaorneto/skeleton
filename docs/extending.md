@@ -91,6 +91,8 @@ O `id` é `<app_label>.<nome>` da própria app, com até 64 caracteres e único 
 
 **Templates de documento embarcados.** No formato 2, `runtime.document_templates` declara até 8 modelos de documento para impressão (`{"slug": "recibo", "path": "document_templates/recibo"}`), com `slug` único em `[a-z][a-z0-9-]{0,39}` e as mesmas regras de `path` dos temas. Exige piso `DOCUMENT_TEMPLATES_CORE_MINIMUM` (0.22.0) em `compatibility.skeleton`. O formato do diretório está em [modelos trazidos por apps](documents.md#modelos-trazidos-por-apps); modelos inválidos são bloqueados em `package build`, reportados em `package doctor` (`document_template_invalid`) e convertidos em `skeleton.E064` na carga.
 
+**Artigos de ajuda.** No formato 2, `runtime.help` declara o diretório dos artigos de uso da app (`{"root": "help"}`), dentro da app e fora de `migrations/`, `templates/`, `static/`, `docs/` e `wheels/`. Exige piso `HELP_CORE_MINIMUM` (0.25.0) em `compatibility.skeleton`. O formato do diretório e a central que os mostra estão em [artigos de ajuda e central de Ajuda](#artigos-de-ajuda-e-central-de-ajuda); artigos inválidos são bloqueados em `package build`, reportados em `package doctor` (`help_invalid`) e convertidos em `skeleton.E071` na carga.
+
 **Integrações externas.** No formato 2, quatro chaves declaram o que a app troca com o mundo de fora ([integrações externas das apps](#integrações-externas-das-apps)): `runtime.outbound_hosts` (até 16 nomes DNS exatos, minúsculos, com `:porta` opcional de 1 a 65535; sem curinga, esquema, caminho, credencial nem IP), `runtime.secret_fields` (até 16 segredos `{"name", "label", "help_text", "scope"}`, `name` único em `[a-z][a-z0-9_]{0,39}` nos dois escopos e diferente dos campos de configuração; `scope` é `"organization"`, o padrão, ou `"instance"`, desde 0.23.0), `runtime.inbound_webhooks` (até 8 `{"code", "label"}`) e `runtime.public_links` (até 16 `{"scope", "label"}`). Uma biblioteca first-party só declara `outbound_hosts`. `package build` grava em `compatibility.skeleton` o piso `APP_INTEGRATIONS_CORE_MINIMUM` (0.22.0) quando a app usa qualquer uma delas; um núcleo anterior recusa a chave como desconhecida. Um segredo com `"scope": "instance"` eleva o piso a `INSTANCE_SECRETS_CORE_MINIMUM` (0.23.0).
 
 **Temas da instância embarcados.** No formato 2, `runtime.instance_themes` declara até 4 temas trazidos pela app (`{"slug": "aurora", "path": "themes/aurora"}`), com `slug` único em `[a-z][a-z0-9-]{0,31}` e `path` dentro da app (fora de `migrations/`, `templates/`, `static/`, `docs/` e `wheels/`, sem sobreposição entre temas), no formato do [pacote de tema](appearance.md#pacote-de-tema). Exige piso `INSTANCE_THEMES_CORE_MINIMUM` (0.3.0) em `compatibility.skeleton`. O `theme.json` deve declarar `id` igual a `<app_id>.theme.<slug>` e faixa `compatibility.skeleton` cobrindo a menor versão do núcleo aceita pela app. Temas inválidos são bloqueados em `package build`, reportados em `package doctor` (`instance_theme_invalid`) e convertidos em `skeleton.E047` na carga (ficando fora do catálogo sem derrubar o processo). O roteiro completo de autoria — incluindo `skeleton_startapp --with-theme <slug>` e `skeleton.testing.appearance.assert_app_themes_valid` — está em [criar e publicar um tema](themes.md#publicar-junto-de-uma-app), com exemplo em `examples/themes/caderno/`.
@@ -126,7 +128,7 @@ O estado das apps de uma organização (`application_states()`: disponibilidade,
 
 Desativar uma app bloqueia suas rotas próprias, o gateway e as policies e remove suas entradas de menu, mas preserva registros, UUIDs e ACLs. Como o bloqueio ocorre na camada de URL (`guard_application_urls` para `runtime.urls` e `guard_application_api_urls` para `runtime.api_urls`), até endpoints que não chamam `authorized_queryset` fecham automaticamente. Com a app (ou dependência transitiva) desativada, a API retorna 404 neutro (`{"code": "not_found"}`), enquanto `/api/v1/o/<org>/apps/<app_label>/configuration/` permanece acessível ao administrador para reativação. Reativar não concede `TablePermission`. Operações globais de instalação, atualização e retirada do código ocorrem em `/platform/updates/` via agente separado; o processo web nunca roda instalador nem DDL, e remoção de dados ou schema é estritamente offline e revisada.
 
-Não existe interface genérica do Django admin: modelos registrados com `@admin.register` não são roteados, evitando contornar serviços de lifecycle, CAS e auditoria. Telas globais de uma app são declaradas em `administration.screens` com `scope: "platform"` e `kind: "custom"` (handler registrado por `register_admin_handler`), montadas em `/platform/apps/<app_label>/` sob o guarda da plataforma (com reautenticação quando `sensitive`). Telas de negócio organizacional vivem no viewer em `/o/<org>/catalog/` e `/o/<org>/tables/<table_key>/`.
+Não existe interface genérica do Django admin: modelos registrados com `@admin.register` não são roteados, evitando contornar serviços de lifecycle, CAS e auditoria. Telas globais de uma app são declaradas em `administration.screens` com `scope: "platform"` e `kind: "custom"` (handler registrado por `register_admin_handler`, de `skeleton.system.administration`), montadas em `/platform/apps/<app_label>/` sob o guarda da plataforma (com reautenticação quando `sensitive`). Telas de negócio organizacional vivem no viewer em `/o/<org>/catalog/` e `/o/<org>/tables/<table_key>/`.
 
 O [contrato de administração e interfaces](application-admin-ui-plan.md) detalha grupos automáticos, telas de parâmetros, layouts e adaptadores de serviço. Manifestos novos usam `manifest_version=2` com compatibilidade a partir do piso de `runtime.service_api` até `<1.0.0`; artefatos assinados v1 e v2 permanecem legíveis sem normalização nem alteração de bytes/digest. Embora `col_span` e `rows` (inclusive `null`) exijam `FIELD_DIMENSIONS_CORE_MINIMUM`, tanto ele quanto o piso v2 são `0.0.0` em todo núcleo publicado. `administration.screens` aceita apenas `configuration` ou `custom` de parâmetros, nunca `model_list` ou metadados de tabela; `TableSpec` — nunca o layout — define leitura, escrita e sensibilidade. Campos em `configuration_fields` do manifesto v2 podem declarar `"managed_by": "platform"` (padrão `"organization"`): a organização apenas lê e o administrador da plataforma grava por organização, exigindo o piso `PLATFORM_MANAGED_CONFIG_CORE_MINIMUM` (0.6.0), verificado no build e no `package doctor` ([configurações geridas pela plataforma](managed-settings.md#campos-de-app-geridos-pela-plataforma)).
 
@@ -266,7 +268,7 @@ Depois da primeira gravação de registro, o memo não guarda mais nada até a r
 
 ### Apps first-party do núcleo (`skeleton/contrib`)
 
-Algumas apps genéricas — como a agenda e o livro contábil — são distribuídas **dentro do wheel do núcleo**, em `skeleton/contrib/<pacote>`, evitando pacotes `.skapp` separados e matrizes de compatibilidade com o core. Agenda e livro contábil são **bibliotecas** (`kind: "bundled_library"`): capacidades consumidas por outras apps via API de serviços, nunca escolhidas isoladamente pela organização.
+Algumas apps genéricas — como a agenda e o livro contábil — são distribuídas **dentro do wheel do núcleo**, em `skeleton/contrib/<pacote>`, evitando pacotes `.skapp` separados e matrizes de compatibilidade com o core. Agenda e livro contábil são **bibliotecas** (`kind: "bundled_library"`): capacidades consumidas por outras apps via API de serviços, nunca escolhidas isoladamente pela organização. A central de Ajuda (`helpcenter`) é uma app (`kind: "bundled_app"`): a organização a ativa e as outras apps a estendem pela API de serviços e pelos encaixes ([central first-party](#artigos-de-ajuda-e-central-de-ajuda)).
 
 **Uma biblioteca não entrega telas ao usuário** ([#1113](https://github.com/alaorneto/skeleton/issues/1113)). Ela provê tabelas fundacionais, serviços, APIs e funções para as apps construídas sobre ela; quem mostra calendários, eventos, lançamentos, títulos ou relatórios é a app. Por isso uma biblioteca:
 
@@ -1206,6 +1208,88 @@ def process_provider(*, delivery_id):  # job run_as="system", owner_app="example
 - **Links públicos.** O handler recebe um `PublicLinkVisit` (organização, escopo, tabela, registro, método, campos do formulário) e devolve um `HttpResponse` ou um `PublicLinkPage`; nunca vê a requisição, a sessão nem um membro. Um GET não gasta uso; um POST cuja resposta não é erro gasta um, sob lock. `skeleton.E068` confere o par manifesto e handler. Regras completas em [controle de acesso](access-control.md#links-públicos-de-apps).
 - **Email.** Um destinatário por mensagem, sem quebra de linha no endereço ou no assunto, idempotente pela chave da app ([notificações](notifications.md#email-enviado-por-apps)).
 - **Testes.** `skeleton.testing.outbound.outbound_double()` troca o transporte de saída por respostas preparadas e bloqueia a rede no bloco: uma chamada não preparada ou um socket aberto reprova o teste com `NetworkAccessBlocked`. O CI nunca chama um serviço real.
+
+## Artigos de ajuda e central de Ajuda
+
+Disponível desde 0.25.0 ([#1278](https://github.com/alaorneto/skeleton/issues/1278)). O cabeçalho de toda página tem o botão **Ajuda**, entre Tarefas e a conta, que abre a central de Ajuda da instância: a documentação de uso das apps, com busca, categorias e navegação por tópicos. O núcleo dá o botão, as rotas fixas e dois contratos; quem desenha a central é uma app (a first-party `skeleton_helpcenter`, [#1284](https://github.com/alaorneto/skeleton/issues/1284)).
+
+**Publicar artigos.** A app declara `"help": {"root": "help"}` em `runtime` e entrega o diretório:
+
+```text
+help/
+  index.json
+  visao-geral.md
+  criar-anotacao.md
+```
+
+```json
+{
+  "categories": [{"id": "primeiros-passos", "label": "Primeiros passos", "order": 10}],
+  "articles": [
+    {
+      "slug": "visao-geral",
+      "title": "Visão geral das anotações",
+      "category": "primeiros-passos",
+      "file": "visao-geral.md",
+      "summary": "O que a app faz e por onde começar.",
+      "keywords": ["anotação", "nota"],
+      "audience": "member",
+      "routes": ["example_notes:home"],
+      "order": 10
+    }
+  ]
+}
+```
+
+- **Categorias** (`id` em `[a-z0-9][a-z0-9-]{0,59}`, `label` até 80 caracteres, `order`) são compartilhadas: duas apps que declaram o mesmo `id` aparecem na mesma categoria, com o rótulo da primeira app (por label) e a menor ordem.
+- **Artigos** (até 200 por app): `slug` único na app, `title` até 120 caracteres, `category` declarada no mesmo `index.json`, `file` com o `.md` diretamente no diretório, `summary` até 300, até 20 `keywords`, `audience` (`member`, o padrão; `organization_admin`, só para quem administra a organização; `platform`, só na Ajuda da plataforma), até 20 `routes` e `order`.
+- **Texto:** Markdown do [dialeto do núcleo](ui-design.md#texto-formatado-markdown), renderizado só no servidor por `skeleton.common.markdown.render_html`: sem HTML, imagens ou tabelas, links só `https://` ou caminhos locais. Os títulos viram os tópicos do artigo (`skeleton.common.markdown.headings` e `render_html(..., anchors=True)`).
+- **Ajuda contextual:** `routes` são nomes de rota (`url_name`) das páginas que o artigo explica. Numa página assim, o botão Ajuda leva `?from=<nome da rota>` e a central mostra "Sobre a página em que você estava". Só um nome de rota que algum artigo declara passa; endereço ou nome desconhecido é ignorado, então o parâmetro nunca redireciona.
+- **Nada além de dados:** o diretório tem só o `index.json` e os `.md` que ele nomeia; chave desconhecida, arquivo sobrando, link simbólico ou caminho para fora são recusados (`skeleton.E071`, `help_invalid`).
+
+**Ler o catálogo.** `skeleton.system.help` é [superfície pública](service-api.md#superfícies-públicas-do-núcleo-para-apps): `help_catalog()` devolve `HelpCatalog` (`categories`, `articles`, `article(key)`, `category(id)`, `route_keys`, `only(apps=..., audiences=...)`) com os artigos de todas as apps instaladas, lidos uma vez por processo; `effective_help_catalog(audiences=...)` mantém, dentro de uma organização, só as apps efetivas ali. Cada `HelpArticle` tem `key` (`<app_label>/<slug>`), app, título, categoria, resumo, palavras-chave, audiência, rotas, ordem e o Markdown em `body`.
+
+**Registrar a central.** Uma única app registra a central no `ready()`:
+
+```python
+from skeleton.system.help import HelpCenter, register_help_center
+
+register_help_center(
+    HelpCenter(
+        owner_app="skeleton_helpcenter",
+        urls="skeleton.contrib.helpcenter.help_urls",  # montado em /o/<org>/help/, namespace "help"
+        platform_urls="skeleton.contrib.helpcenter.platform_help_urls",  # /platform/help/, namespace "platform:help"
+    )
+)
+```
+
+- Cada módulo nomeia uma rota `home`, o destino do botão. O núcleo clona as rotas com uma guarda em cada view: na organização, login, contexto de tenant, a app dona efetiva ali (senão 404) e o MFA administrativo; na plataforma, `platform_page` para quem tem um papel da plataforma.
+- Sem central registrada, ou com a dona não efetiva na organização, não há botão e as duas rotas respondem 404.
+- Uma segunda central diferente, uma dona que não é app instalada ou é biblioteca, e um módulo fora do pacote da dona são recusados e apontados por `skeleton.E072`.
+
+**A central first-party.** A central de Ajuda (`skeleton_helpcenter`, `org.skeleton.helpcenter`, [#1284](https://github.com/alaorneto/skeleton/issues/1284)) é uma app (`bundled_app`), não biblioteca: tem telas e a organização a ativa como qualquer app. Ela é ligada por `SKELETON_BUNDLED_APPS=helpcenter`, liberada pela plataforma e ativada pela organização. Mostra só os artigos das apps efetivas na organização e da audiência da pessoa (`organization_admin` para quem tem `apps.manage` ou `members.manage`; `platform` só em `/platform/help/`), com categorias, sumário de tópicos, anterior e próximo da categoria, relacionados e busca por `POST` num índice em memória por processo (sem acento, sem maiúsculas, por prefixo, o título pesando mais que o texto). Uma app de organização constrói sobre ela sem importar código além do `service_api` ([API de serviços da central](../skeleton/contrib/helpcenter/docs/service-api.md)):
+
+- `HelpService` (`categories`, `articles`, `article`, `search`, `contextual`) lê o mesmo catálogo filtrado, para ajuda dentro das telas da app;
+- `register_article_source(ArticleSource(...))` acrescenta à página inicial e à busca artigos que a app guarda nas próprias tabelas (uma base de conhecimento da organização): a fonte roda no contexto de tenant, num savepoint, autoriza pela própria API de serviços, e a falha dela só omite o grupo dela;
+- os encaixes `skeleton_helpcenter.help_actions` (botões da página inicial, como "Abrir chamado") e `skeleton_helpcenter.article_panels` (quadros ao lado do artigo) recebem contribuições só pelo nome;
+- o provedor de busca global `skeleton_helpcenter.articles` leva os artigos à busca do cabeçalho.
+
+## Canal de suporte da plataforma
+
+Organizações falam com a plataforma por chamados de suporte guardados numa app, o **canal de suporte** ([#1283](https://github.com/alaorneto/skeleton/issues/1283); a app first-party é a de chamados, `skeleton_support`). O chamado é dado da organização e fica nas tabelas da app. O núcleo dá à app canal só o que ela não alcança sozinha: a fila da plataforma, que atravessa organizações, e um caminho auditado para a plataforma ler e responder um chamado ([decisão](access-control.md#decisão-suporte-da-plataforma)).
+
+1. **Registro.** Em `AppConfig.ready()`, a app chama `register_support_channel(SupportChannel(owner_app="<app_label>", screen_id="<id>"))`, de `skeleton.service_api.platform_support`. `screen_id` é uma tela da plataforma da própria app (`administration.screens` com `scope: "platform"` e `kind: "custom"`): ela mostra a fila e cada chamado, pelos parâmetros `organization` e `ticket`, e é o destino do aviso da plataforma. Só há um canal por instalação; registro inválido ou repetido aparece no check `skeleton.E073`, sem derrubar a instância.
+2. **Publicação.** A cada escrita de um chamado dirigido à plataforma, na mesma transação, a app chama `PlatformSupportService().publish(actor=..., ticket_id=..., code=..., title=..., status=..., awaiting=..., opened_at=..., priority=..., category=..., closed_at=...)`. `awaiting` diz quem deve agir (`platform`, `organization` ou `nobody`). O índice nunca recebe o texto, as mensagens nem as pessoas. Quando o chamado passa para a vez da plataforma, os administradores dela recebem o aviso `platform.support_ticket`, depois do commit.
+3. **Fila.** Na tela da plataforma, `queue(actor=..., awaiting=..., include_closed=..., cursor=...)` e `queue_entry(actor=..., organization_id=..., ticket_id=...)` leem o índice, só para o administrador da plataforma e fora de organização.
+4. **Atendimento.** Para ler e responder um chamado, a tela abre `with in_organization(actor=request.user, organization_id=...)`: um `system_context(reason="platform:support")` para aquela organização, onde a app canal está efetiva. Lá dentro a app usa os próprios serviços com `actor=None` (ou o ator do contexto) e só toca chamados que o índice lista para a plataforma. Cada linha gravada é auditada com o administrador da plataforma como ator.
+
+Os testes usam a role runtime e trocam a app chamadora como em `tests/integration/test_platform_support_channel.py`.
+
+**Os chamados first-party e as filas de atendimento.** A app de chamados (`skeleton_support`, `org.skeleton.support`, [#1285](https://github.com/alaorneto/skeleton/issues/1285)) é o canal registrado: uma app (`bundled_app`) ligada por `SKELETON_BUNDLED_APPS=support`, liberada pela plataforma e ativada pela organização. A administração da organização abre chamados para a plataforma (código `CH-<ano>-<número>` por organização, sem lacunas), a conversa e o ciclo de vida (aberto, em atendimento, aguardando a organização, resolvido, fechado, cancelado) correm pelo motor de fluxos, e a plataforma trata a fila na tela `queue` ([especificação](../skeleton/contrib/support/docs/spec.md)). Com a central de Ajuda efetiva, os botões "Abrir chamado" e "Meus chamados" aparecem na página inicial dela. Uma app de organização monta o próprio atendimento sobre ela sem importar código além do `service_api` ([API de serviços dos chamados](../skeleton/contrib/support/docs/service-api.md)):
+
+- `register_queue(QueueSpec(key="<app>.<nome>", owner_app="<app>", label=..., prefix="AB", categories=...))` em `ready()` cria uma fila da organização, numerada `AB-<ano>-<número>`; abre quem está no perfil **Solicitantes de atendimento** e responde quem está no grupo do perfil **Atendentes** (os perfis de acesso da app de chamados), enquanto a app dona da fila está efetiva;
+- `SupportService` abre, lista, lê e conduz os chamados, sempre decidindo o lado do ator (quem abriu, atendente ou plataforma) e exigindo `expected_revision`;
+- os eventos `skeleton_support.ticket_opened` e `skeleton_support.ticket_changed` levam código, fila, situação e quem deve agir, e o encaixe `skeleton_support.ticket_panels` recebe quadros abaixo da conversa.
 
 ## Visibilidade da app no menu
 

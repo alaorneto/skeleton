@@ -154,6 +154,9 @@ class AppManifest:
     instance_themes: tuple[AppThemeDeclaration, ...] = ()
     # Templates of printable documents shipped with the app (#1189); read by skeleton.documents.app_templates.
     document_templates: tuple[AppDocumentTemplateDeclaration, ...] = ()
+    # The help articles directory of the app (#1278): absolute and resolved, inside the app root; read
+    # by skeleton.system.help, never shown, logged or put in a URL.
+    help_root: str | None = None
     # Access profiles the app offers and its permissions on other apps' profiles (#1059).
     access_profiles: tuple[AccessProfile, ...] = ()
     access_profile_contributions: tuple[ProfileContribution, ...] = ()
@@ -211,6 +214,12 @@ class AppManifest:
             if not directory.is_relative_to(root):
                 raise PackageError("Application document template escapes its root.")
             document_templates.append(AppDocumentTemplateDeclaration(entry["slug"], str(directory)))
+        help_root = None
+        if runtime.get("help") is not None:
+            help_directory = (root / runtime["help"]["root"]).resolve()  # A symbolic link out of the root is refused.
+            if not help_directory.is_relative_to(root):
+                raise PackageError("Application help articles escape its root.")
+            help_root = str(help_directory)
 
         def module(name):
             return app_config.name + name[len(managed) :] if name else None
@@ -270,6 +279,7 @@ class AppManifest:
             portal_api_urls=module(runtime.get("portal_api_urls")),
             instance_themes=tuple(themes),
             document_templates=tuple(document_templates),
+            help_root=help_root,
             access_profiles=tuple(
                 AccessProfile(
                     profile["id"],

@@ -1,0 +1,10 @@
+{% extends "skeleton/web/platform/base.html" %}{% load i18n skeleton_format %}{% block page_title %}{% translate "Chamados das organizações" %}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Suporte" %}</p><h1>{% translate "Chamados das organizações" %}</h1><p class="page-description">{% translate "Chamados que a administração de cada organização abriu para a plataforma. Abrir um chamado lê só aquela organização." %}</p></div></div>
+{% include "skeleton/web/components/link-tabs.html" with tabs=tabs label=_("Filtrar chamados") %}
+<div class="table-scroll table-stack mt-4"><table><thead><tr><th scope="col">{% translate "Código" %}</th><th scope="col">{% translate "Assunto" %}</th><th scope="col">{% translate "Organização" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col">{% translate "Prioridade" %}</th><th scope="col">{% translate "Última atividade" %}</th></tr></thead><tbody>
+{% for item in entries %}<tr><td data-label="{% translate "Código" %}"><code>{{ item.entry.code }}</code></td><td data-label="{% translate "Assunto" %}"><a class="cell-primary" href="{{ item.url }}">{{ item.entry.title }}</a></td><td data-label="{% translate "Organização" %}">{{ item.entry.organization_name }}</td><td data-label="{% translate "Situação" %}">{{ item.entry.status|status_badge:"skeleton_support.ticket" }}</td><td data-label="{% translate "Prioridade" %}">{{ item.entry.priority|marker:"skeleton_support.priority" }}</td><td data-label="{% translate "Última atividade" %}">{{ item.entry.last_activity_at|date:"SHORT_DATETIME_FORMAT" }}</td></tr>
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=6 message=_("Nenhum chamado.") hint=_("Os chamados que as organizações abrirem para a plataforma aparecem aqui.") icon="support"|concept_icon %}{% endfor %}
+</tbody></table></div>
+{% include "skeleton/web/components/cursor-pagination.html" %}
+{% endblock %}
