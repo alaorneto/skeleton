@@ -238,6 +238,31 @@ Rodada de 2026-12-06. Windows 11, PostgreSQL de `tools/dev_postgres.py` com a ro
 
 Cobertos: um único formulário com uma caixa por sugestão (a primeira de cada problema marcada, uma por componente), lote buscado item a item e uma única prévia (`core_update` mantido, plano de app promovido a `update`), falha no meio do lote preservando os digests já buscados sem prévia, e recusas sem contato com o agente (lote vazio, duas versões do mesmo componente, formato, tamanho, fonte inválida, mais de 20 itens, origem `uninstall`/`reinstall`, CSRF). Reautenticação recente segue coberta por `test_platform_boundary.py`. A tela de problemas foi renderizada pelo cliente de testes e conferida no navegador (caixas marcadas e botão "Incluir selecionados no plano"). Smoke com agente Linux real: não executado.
 
+## Perfil junto do usuário, fonte pré-carregada e estáticos em Brotli (#1225)
+
+Rodada de 2026-12-13. Windows 11, PostgreSQL local de `tools/dev_postgres.py` com a role runtime, `SKELETON_ENABLE_EXAMPLE_APP=true`.
+
+| Comando | Resultado |
+|---|---|
+| `pytest tests/integration/test_request_cost.py` | passou com os tetos novos: painel 20 (antes 21) e perfil 9 (antes 10) |
+| `pytest tests/integration/test_shell_first_visit.py` | 3 passaram, 3 subtests: o perfil vem na mesma instrução do usuário; pessoa sem linha de perfil entra e abre a página inicial; o shell pré-carrega a fonte com o tema do núcleo e com um tema embutido, e não pré-carrega com um tema `font: serif` (inclusive na página de erro); a CSP continua `font-src 'self'` |
+| `pytest tests/unit/test_font_preload_and_brotli.py` | 7 passaram, 20 subtests: o arquivo pré-carregado é o do primeiro `@font-face` normal de `site.css`; casos de tema (tokens `system` e `serif`, família do pacote, família sem arquivo, arquivo inválido, CSS adicional com `--font-sans`, com `font-family` e só com cores, temas embutidos); páginas de erro; `site.css` comprimido em `.gz` e `.br` e servido pelo WhiteNoise com `Content-Encoding: br`, `gzip` ou sem codificação conforme `Accept-Encoding` |
+| `pytest tests/unit/test_documentation_references.py tests/unit/test_core_layering.py tests/unit/test_workflow_pins.py tests/unit/test_workflow_dependabot_locks.py tests/unit/test_table_markup.py` | 60 passaram, 2 subtests |
+| `pytest tests -n 8` | 6154 passaram, 321 skipped; 2 falhas e 5 erros em `test_agent_rollout.py` e `test_agent_bus.py`, conhecidos neste ambiente Windows; 1 falha em `test_organization_home_page.py`, que contava exatamente 23 instruções na página inicial e agora são 22 (constante atualizada, arquivo rodado de novo: 6 passaram) |
+| `uv 0.12.7 pip compile` dos três locks (comandos do `README.md`) | `brotli` 1.2.1 já estava em `requirements.txt` e `requirements-dev.txt` (via `fonttools`); agora também via `whitenoise`; nenhuma versão mudou |
+| `uv pip install -r requirements.txt` num ambiente novo com Python 3.14 e `uv pip check` | 49 pacotes compatíveis |
+| `ruff check`, `ruff format` (0.17.4); `mypy` nos módulos alterados; `manage.py check --fail-level WARNING`; `makemigrations --check --dry-run` | limpos |
+
+Tamanho dos três maiores estáticos, comprimidos pelo `Compressor` do WhiteNoise com os níveis padrão:
+
+| Arquivo | Original | gzip | Brotli | Redução |
+|---|---|---|---|---|
+| `site.css` | 156 KiB | 20,5 KiB | 16,8 KiB | 18 % |
+| `flowbite.min.js` | 131 KiB | 29,0 KiB | 25,5 KiB | 12 % |
+| `site.js` | 53 KiB | 15,1 KiB | 13,0 KiB | 14 % |
+
+Não verificado: o smoke no navegador (aba de rede com a fonte pré-carregada e os estáticos em `br`); o ganho de tempo da pré-carga, que depende da rede de quem abre a página. A pessoa sem perfil abrindo `/profile/` falha com 500 igual antes desta mudança (conferido com o backend da `main`); o login pelo allauth sempre cria o perfil.
+
 ## Worker de jobs acordado pelo enfileiramento (#1223)
 
 Rodada de 2026-12-12. Windows 11, PostgreSQL local de `tools/dev_postgres.py` com a role runtime, `SKELETON_ENABLE_EXAMPLE_APP=true`.

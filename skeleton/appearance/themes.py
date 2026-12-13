@@ -127,6 +127,20 @@ def _font_faces(fonts: tuple[ThemeFont, ...]) -> tuple[str, set[str]]:
     return "".join(rules), families
 
 
+def replaces_core_font(values: ThemeValues) -> bool:
+    """Whether the theme puts another font in front of the core one (#1225).
+
+    The shell preloads the core font only when the page will use it: a family of the package, a
+    font token (``system``, ``serif``) or a free CSS that sets ``--font-sans`` or ``font-family``
+    replace it, and a preloaded file nobody uses is only wasted bandwidth.
+    """
+    _, families = _font_faces(values.fonts)
+    if values.font_family and values.font_family in families:
+        return True
+    css = (values.custom_css or "").lower()
+    return values.font in FONT_TOKENS or "--font-sans" in css or "font-family" in css
+
+
 def theme_css_tokens(values: ThemeValues) -> str:
     """The generated part only (tokens and fonts), without the free CSS; ``""`` for the core theme."""
     from skeleton.tenancy.branding import HEX

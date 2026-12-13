@@ -15,7 +15,10 @@ class SkeletonAuthenticationBackend(AuthenticationBackend):
         from django.contrib.auth import get_user_model
 
         try:
-            user = get_user_model().objects.get(pk=user_id)
+            # The profile comes in the same statement: the language, time zone and colour scheme of
+            # every authenticated request read it right after (#1225). A person without a profile
+            # row reads as before: ``user.profile`` raises, and its readers treat that as "none".
+            user = get_user_model().objects.select_related("profile").get(pk=user_id)
         except get_user_model().DoesNotExist:
             return None
         # A service account never holds a session, even one forged or left over.

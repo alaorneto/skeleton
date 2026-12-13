@@ -118,6 +118,8 @@ O pacote aceita apenas arquivos `.woff2` (com cabeçalho WOFF2 de 48 bytes valid
 
 Fontes variáveis declaram a faixa de pesos (`"weight": "100 900"`); fontes estáticas declaram um peso por arquivo (`"400"`, `"600"`). O núcleo gera automaticamente o `@font-face` (com `font-display: swap`) apontando para `/brand/fonts/<arquivo>`, mantendo a IBM Plex Sans do núcleo como fallback na pilha tipográfica.
 
+As páginas pré-carregam a IBM Plex Sans do núcleo, para o texto aparecer na fonte final sem esperar o CSS ([#1225](https://github.com/alaorneto/skeleton/issues/1225)). Um tema que troca a fonte deixa de pré-carregá-la, porque um arquivo que ninguém usa só gasta banda: `tokens.font_family` com a fonte no pacote, `tokens.font` `system` ou `serif`, ou um `theme.css` que define `--font-sans` ou `font-family` (mesmo que só para os títulos). A fonte do próprio tema não é pré-carregada.
+
 ## Logos e ícone
 
 - **Logo:** SVG "simples" ou "otimizado" (sem `<script>`, `<style>`, imagens embutidas, referências externas ou metadados de editor como `sodipodi:*`), ou PNG/JPEG/WebP de até 512 KB. Veja os elementos aceitos em [logos em SVG](appearance.md#logos-em-svg).

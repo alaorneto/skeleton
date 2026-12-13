@@ -74,7 +74,7 @@ Cada pessoa pode escolher **Claro**, **Escuro** ou **Seguir o sistema** (padrão
 
 ### Tipografia
 
-- **IBM Plex Sans Variable** (OFL 1.1), auto-hospedada em `static/skeleton/web/vendor/ibm-plex-sans-5.3.0/` (subsets `latin` e `latin-ext`, normal e itálico verdadeiro, pesos 100 a 700, `font-display: swap`), sem requisições externas. O desenho distingue claramente `l`, `I` e `1`. Temas com `font: default` herdam essa fonte; `system` e `serif` usam pilhas do sistema.
+- **IBM Plex Sans Variable** (OFL 1.1), auto-hospedada em `static/skeleton/web/vendor/ibm-plex-sans-5.3.0/` (subsets `latin` e `latin-ext`, normal e itálico verdadeiro, pesos 100 a 700, `font-display: swap`), sem requisições externas. O desenho distingue claramente `l`, `I` e `1`. Temas com `font: default` herdam essa fonte; `system` e `serif` usam pilhas do sistema. Os shells (`base.html`, portal e páginas de erro) pré-carregam o arquivo `latin` normal com `<link rel="preload" as="font" crossorigin>` e o mesmo endereço do manifesto que `site.css` usa ([#1225](https://github.com/alaorneto/skeleton/issues/1225), `components/font-preload.html`): o texto aparece na fonte final sem esperar o CSS. Um tema que troca a fonte não a pré-carrega ([temas](themes.md#fontes)).
 - Monoespaçada do sistema (`ui-monospace`, Cascadia Mono, SF Mono…) para UUIDs, digests e códigos.
 - Escala tipográfica: H1 28/36 semibold (24/32 no celular), H2 18/28, H3 16/24, corpo 16/24, tabelas e metadados 14/20, rótulos de seção 12–14 em maiúsculas com tracking. Tabelas utilizam algarismos tabulares.
 - Campos de entrada usam 16 px no celular (evitando zoom automático no iOS) e 14 px a partir de 640 px.
