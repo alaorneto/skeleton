@@ -107,6 +107,9 @@ class Backend:
         ) as process:
             with self._child_lock:
                 self._child = process
+                # A cancel() between the check above and this point found no child to kill (#1272).
+                if run_id is not None and run_id in self._cancelled:
+                    process.kill()
             try:
                 output, _ = process.communicate(timeout=self.config.get("command_timeout", 1800))
             except subprocess.TimeoutExpired:

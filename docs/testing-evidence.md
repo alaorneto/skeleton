@@ -4,6 +4,13 @@ Registro do que rodou em cada rodada, com os comandos da época. As rodadas ante
 
 As rodadas anteriores à primeira release publicada (`v0.1.0`, #569) citam números de versão do desenvolvimento ("core/agente 0.3.0", "0.4.0", "0.5.0"), que nunca foram publicados e não correspondem às releases de mesmo número: são marcos internos daquela época, conservados como foram registrados. As versões publicadas e o que cada uma trouxe estão no [CHANGELOG](../CHANGELOG.md).
 
+## Corridas na reivindicação de domínio e no cancelamento do agente (#1272)
+
+- `tests/integration/test_verified_domains.py::test_a_claim_committed_after_the_lookup_is_unavailable_not_an_error`: falhou com o código da `main` (o `ValidationError` da restrição `sk_tenancy_domainclaim_live` escapava) e passou com a correção; o arquivo inteiro passou (14 testes).
+- `pytest tests/integration -k "domain or admission or site_domain" -n 8`, duas vezes seguidas: 78 passaram, 1 ignorado, em ambas, inclusive a corrida com duas threads.
+- `tests/unit/test_agent_repair.py` só roda em POSIX e não rodou nesta máquina (Windows). A mesma lógica do teste novo, num script com o `Backend` real e um armazenamento mínimo: com o código da `main`, o comando cancelado viveu os 30 s inteiros; com a correção, morreu em 0,1 s com `preparation_cancelled`. O teste novo roda no CI.
+- `pytest tests/unit -k "agent or backend or deployment" -n 8`: 165 passaram, 110 ignorados (POSIX).
+
 ## Paleta de comandos (#1257)
 
 Rodada de 2026-12-13, Windows, PostgreSQL local de `tools/dev_postgres.py` com a role runtime, depois do merge da `main` com #1245:
