@@ -384,3 +384,26 @@ def test_concurrent_domain_claim_returns_domain_unavailable_without_500(orgs):
     t1.join(timeout=15)
     t2.join(timeout=15)
     assert sorted(outcomes) == ["unavailable", "verified"]
+
+
+def test_a_claim_committed_after_the_lookup_is_unavailable_not_an_error(orgs, monkeypatch):
+    """The other organization's claim lands between our lookup and our insert (#1272).
+
+    The lookup cannot lock a claim that does not exist yet; the model's own validation of the live
+    constraint then refuses ours before the database does, and that is the same neutral failure.
+    """
+    from skeleton.tenancy.models import DomainClaim
+
+    owner_a, a, owner_b, b = orgs["owner_a"], orgs["a"], orgs["owner_b"], orgs["b"]
+    enable(owner_a, a)
+    enable(owner_b, b)
+    rec_a = add(owner_a, a, "late-claim.example.test")
+    rec_b = add(owner_b, b, "late-claim.example.test")
+    dns = FakeDNS()
+    dns.records[domains.CHALLENGE_PREFIX + "late-claim.example.test"] = [rec_a.challenge, rec_b.challenge]
+    verify(owner_b, b, rec_b, dns)
+    claims = DomainClaim.objects
+    # The lookup sees the domain as free, as it does when the other claim commits right after it.
+    monkeypatch.setattr(claims, "select_for_update", lambda *args, **kwargs: claims.none())
+    with pytest.raises(domains.DomainUnavailable):
+        verify(owner_a, a, rec_a, dns)

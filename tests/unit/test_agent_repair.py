@@ -3,6 +3,8 @@
 import hashlib
 import json
 import shutil
+import subprocess
+import sys
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -93,6 +95,28 @@ def test_a_cancelled_run_stops_its_command_and_every_one_after(tmp_path):
     thread.join(10)
     assert outcome == {"first": "preparation_cancelled", "second": "preparation_cancelled"}
     assert not backend.cancelled(run)  # The run ended: nothing lingers.
+
+
+def test_a_cancel_between_the_check_and_the_start_kills_the_command_as_it_starts(tmp_path, monkeypatch):
+    """The window between the cancelled() check and registering the child (#1272): no timing."""
+    from deployment_agent import backends
+
+    store = Store(tmp_path / "journal")
+    backend = Backend({"storage_root": str(store.root), "command_timeout": 60}, store)
+    run = str(uuid4())
+    started = []
+    real_popen = subprocess.Popen
+
+    def cancel_then_start(*args, **kwargs):
+        assert backend.cancel(run)  # Lands after the check, before the child exists.
+        process = real_popen(*args, **kwargs)
+        started.append(process)
+        return process
+
+    monkeypatch.setattr(backends.subprocess, "Popen", cancel_then_start)
+    with backend.logging_to(run), pytest.raises(AgentError, match="preparation_cancelled"):
+        backend.run([sys.executable, "-c", "import time; time.sleep(30)"], env={"PATH": "/usr/bin:/bin"})
+    assert started and started[0].returncode not in (None, 0)  # Killed, not left to finish.
 
 
 # ------------------------------------------------------------------------------- restart and prune
