@@ -4,6 +4,9 @@ The app's own articles stand in for any app's: "usar-a-ajuda" (member) and "publ
 (organization_admin). The center is active in A only.
 """
 
+import logging
+from dataclasses import replace
+
 import pytest
 from django.urls import reverse
 
@@ -146,3 +149,74 @@ def test_sources_and_slot_actions(helpdesk, login):
         for source in sources:
             content.unregister_article_source(source.name)
         uncontribute(action.name)
+
+
+def test_previous_and_next_follow_the_category(helpdesk):
+    service = HelpService()
+    with acting_as(helpdesk.admin, helpdesk.a) as actor:
+        first = service.article(actor=actor, key=MEMBER_ARTICLE)
+        second = service.article(actor=actor, key=ADMIN_ARTICLE)
+    assert (first.previous, first.next) == (None, ADMIN_ARTICLE)
+    assert (second.previous, second.next) == (MEMBER_ARTICLE, None)
+
+
+def test_a_known_origin_shows_the_articles_of_that_page(helpdesk, login):
+    from skeleton.system import help as help_module
+
+    catalog = help_module.help_catalog()
+    routed = replace(catalog.article(MEMBER_ARTICLE), routes=("help:category",))
+    articles = tuple(routed if item.key == MEMBER_ARTICLE else item for item in catalog.articles)
+    help_module._CACHE.update(catalog=replace(catalog, articles=articles), problems={})
+    try:
+        member = login(helpdesk.alice)
+        page = member.get(home(helpdesk.a) + "?from=help%3Acategory")
+        assert "Sobre a página em que você estava" in page.text
+        with acting_as(helpdesk.alice, helpdesk.a) as actor:
+            assert [item.key for item in HelpService().contextual(actor=actor, route_key="help:category")] == [
+                MEMBER_ARTICLE
+            ]
+        unknown = member.get(home(helpdesk.a) + "?from=help%3Asearch")
+        assert "Sobre a página em que você estava" not in unknown.text
+    finally:
+        help_module.forget()
+
+
+class _Records(logging.Handler):
+    def __init__(self):
+        super().__init__(level=logging.DEBUG)
+        self.lines = []
+
+    def emit(self, record):
+        self.lines.append(f"{record.getMessage()} {record.__dict__}")
+
+
+def test_the_term_reaches_no_log_and_leaves_the_global_search_with_the_app(helpdesk, login):
+    term = "Ajuda"
+    handler = _Records()
+    # The core's loggers at their most verbose; "django" keeps its configured level (it does not
+    # propagate, and its template DEBUG lines never run with the shipped settings).
+    loggers = [logging.getLogger(), logging.getLogger("skeleton"), logging.getLogger("django")]
+    levels = [logger.level for logger in loggers]
+    for logger in loggers:
+        logger.addHandler(handler)
+    for logger in loggers[:2]:
+        logger.setLevel(logging.DEBUG)
+    try:
+        member = login(helpdesk.alice)
+        url = reverse("help:search", kwargs={"organization_id": helpdesk.a.pk})
+        found = member.post(url, {"q": "zqxhelpterm", "csrfmiddlewaretoken": member.cookies["csrftoken"].value})
+        assert found.status_code == 200
+    finally:
+        for logger, level in zip(loggers, levels, strict=True):
+            logger.removeHandler(handler)
+            logger.setLevel(level)
+    assert handler.lines and not [line for line in handler.lines if "zqxhelpterm" in line]
+
+    def global_search(client, organization):
+        url = reverse("web:search", kwargs={"organization_id": organization.pk})
+        return client.post(url, {"q": term, "csrfmiddlewaretoken": client.cookies["csrftoken"].value})
+
+    active = global_search(member, helpdesk.a)
+    assert active.status_code == 200 and "Como usar a Ajuda" in active.text
+    off = global_search(login(helpdesk.bob), helpdesk.b)  # The center is off in B.
+    assert off.status_code == 200 and "Como usar a Ajuda" not in off.text
