@@ -1,5 +1,5 @@
 /*
- * Fonte do CSS da interface SSR do skeleton (Tailwind CSS 4 + Flowbite 4).
+ * Fonte do CSS da interface SSR do skeleton (Tailwind CSS 4 + Flowbite 5).
  * O arquivo compilado fica em skeleton/web/static/skeleton/web/site.css e é
  * versionado: o wheel não depende de Node. Gere com `npm run build` em
  * frontend/ e confira com `npm run check` (o CI falha se estiver desatualizado).

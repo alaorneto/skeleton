@@ -37,6 +37,7 @@ const EXTRA = [
   "* a\n* b\n\n1. x",
   "- a\n  - b\n    - c\n- d",
   "> - a\n> - b\n>\n> texto",
+  "> linha\n> \\\n> outra",
   "[r](https://exemplo.test/a b) [p](https://exemplo.test/(x))",
   "`a` **`b`** *c `d` e*",
   "_a_b_ snake_case_name",

@@ -424,7 +424,7 @@ THE SOFTWARE.
 
 ------------------------------------------------------------------------
 
-prosemirror-history 1.5.2 (MIT)
+prosemirror-history 1.5.3 (MIT)
 
 Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 
@@ -496,7 +496,7 @@ THE SOFTWARE.
 
 ------------------------------------------------------------------------
 
-prosemirror-markdown 1.14.0 (MIT)
+prosemirror-markdown 1.14.1 (MIT)
 
 Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 
@@ -616,7 +616,7 @@ THE SOFTWARE.
 
 ------------------------------------------------------------------------
 
-prosemirror-view 1.44.0 (MIT)
+prosemirror-view 1.44.3 (MIT)
 
 Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 

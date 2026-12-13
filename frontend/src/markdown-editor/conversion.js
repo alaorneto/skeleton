@@ -68,9 +68,11 @@ export function createSerializer(schema) {
       for (let i = index + 1; i < parent.childCount; i++) {
         if (parent.child(i).type !== node.type) {
           // Com `breaks`, uma quebra é só a troca de linha; duas seguidas precisam do `\`, senão
-          // a linha em branco viraria outro parágrafo.
+          // a linha em branco viraria outro parágrafo. Usa `state.text(..., false)` em vez de
+          // `state.write(...)`: no prosemirror-markdown 1.14.1, `write("\n")` altera `startOfLine`
+          // dentro do `inlineContext` e duplica o delimitador de bloco (`> `) no `endInline()`.
           const afterBreak = index > 0 && parent.child(index - 1).type === node.type;
-          state.write(afterBreak ? "\\\n" : "\n");
+          state.text(afterBreak ? "\\\n" : "\n", false);
           return;
         }
       }
