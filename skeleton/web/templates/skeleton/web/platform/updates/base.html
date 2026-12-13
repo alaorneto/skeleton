@@ -9,6 +9,8 @@
   </div>
   <nav class="toolbar" aria-label="{% translate "Ações" %}">{% block toolbar %}{% endblock %}<a class="btn btn-ghost" href="{{ updates_help }}" rel="noopener noreferrer">{% include "skeleton/web/components/icon.html" with name="documentation"|concept_icon %}{% translate "Como funciona" %}</a></nav>
 </div>
-{% if flow_steps %}{% include "skeleton/web/components/flow-steps.html" with steps=flow_steps %}{% else %}<nav class="link-tabs" aria-label="{{ area_meta.title }}">{% for tab in area_meta.tabs %}<a href="{{ tab.url }}"{% if tab.current %} aria-current="page"{% endif %}>{{ tab.label }}</a>{% endfor %}</nav>{% endif %}
+{% include "skeleton/web/platform/area-tabs.html" %}
+{# Subvisões da aba (#1277): segmentado de nível 2 abaixo das abas da área. #}
+{% if flow_steps %}{% include "skeleton/web/components/flow-steps.html" with steps=flow_steps %}{% elif area_meta.tabs|length > 1 %}<div class="mb-6">{% include "skeleton/web/components/segmented.html" with options=area_meta.tabs label=area_meta.title %}</div>{% endif %}
 {% block step %}{% endblock %}
 {% endblock %}

@@ -164,9 +164,11 @@ def test_inbox_pages(people, subtests):
         page = client.get(reverse("platform:notifications")).content.decode()
         assert "Há 3 jobs que falharam" in page and "Para operadores" in page
         assert unread_count(admin) == 2
-    with subtests.test("the header and the menu show a point of attention, not a number (#815)"):
+    with subtests.test("the context switcher and the menu show a point of attention, not a number (#815, #1276)"):
         page = client.get(reverse("platform:jobs")).content.decode()
-        platform_link = re.search(r'<a class="header-link" href="[^"]*/platform/[^"]*"[^>]*>(.*?)</a>', page, re.S)
+        platform_link = re.search(
+            r'<a class="nav-link switcher-platform" href="[^"]*/platform/[^"]*"[^>]*>(.*?)</a>', page, re.S
+        )
         inbox_link = re.search(r'<a class="sidebar-link" href="/platform/notifications/"[^>]*>(.*?)</a>', page, re.S)
         for link in (platform_link, inbox_link):
             assert link and 'class="attention-dot' in link[1] and "há avisos não lidos" in link[1]

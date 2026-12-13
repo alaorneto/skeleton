@@ -151,6 +151,7 @@ def sidebar(client, url):
     html = client.get(url).content.decode()
     start = html.index('<nav id="platform-sidebar"')
     nav = html[start : html.index("</nav>", start)]
+    nav = nav[nav.index("</details>") :]  # After the context switcher (#1276): only the areas.
     groups, heading = [], None
     for match in re.finditer(
         r'class="sidebar-heading"[^>]*>([^<]+)<|<ul class="sidebar-list"|href="/platform/([^"]*)"', nav
@@ -165,28 +166,24 @@ def sidebar(client, url):
 
 
 def test_platform_sidebar_groups_by_subject_and_hides_empty_groups(setup):
-    """The menu order of #799; each link keeps its visibility, and a role never sees an empty heading."""
+    """The ten areas of #1277; each area opens its first tab the role can see, and a role never sees an empty heading."""
     admin_menu = sidebar(login(setup["admin"]), reverse("platform:overview"))
     assert admin_menu == [
-        (None, ["", "instance", "updates", "organizations", "api-clients", "remote-instances", "notifications"]),
-        ("Identidade", ["users", "identity-providers", "privacy"]),
-        ("Aplicativos", ["apps", "packages", "updates/apps", "native-clients"]),
-        ("Dados", ["catalog", "storage", "audit"]),
-        ("Operação", ["insights", "nodes", "domains", "billing", "appearance", "jobs"]),
+        (None, [""]),
+        ("Gestão", ["organizations", "users", "apps", "billing"]),
+        ("Operação", ["instance", "catalog", "api-clients", "insights", "notifications"]),
     ]
     assert sidebar(login(setup["auditor"]), reverse("platform:notifications")) == [
-        (None, ["notifications"]),
-        ("Dados", ["catalog", "audit"]),
-        ("Operação", ["insights", "nodes"]),
+        ("Operação", ["nodes", "catalog", "insights", "notifications"]),
     ]
     assert sidebar(login(setup["operator"]), reverse("platform:notifications")) == [
-        (None, ["updates", "notifications"]),
-        ("Aplicativos", ["updates/apps", "native-clients"]),
+        ("Gestão", ["updates/apps"]),
+        ("Operação", ["updates", "notifications"]),
     ]
     billing = person("billing-operator@example.test")
     with request_context(actor=setup["admin"], request_id=uuid4(), source="test:platform-sidebar-billing"):
         grant_platform_role(actor=setup["admin"], user=billing, role="billing")
     assert sidebar(login(billing), reverse("platform:notifications")) == [
-        (None, ["notifications"]),
-        ("Operação", ["billing"]),
+        ("Gestão", ["billing"]),
+        ("Operação", ["notifications"]),
     ]

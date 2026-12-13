@@ -9,6 +9,7 @@
   </div>
   <nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-primary" href="{% url 'platform:storage-create' %}">{% include "skeleton/web/components/icon.html" with name="plus" %}{% translate "Novo local" %}</a></nav>
 </div>
+{% include "skeleton/web/platform/area-tabs.html" %}
 <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Local" %}</th><th scope="col">{% translate "Tipo" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col" class="col-num">{% translate "Organizações" %}</th></tr></thead><tbody>
 {% for row in rows %}{% with location=row.location %}<tr>
   <td data-label="{% translate "Local" %}"><a class="cell-primary" href="{% url 'platform:storage-location' location.pk %}">{{ location.label }}</a><span class="cell-secondary"><code>{{ location.code }}</code>{% if location.is_default %} · {% translate "padrão" %}{% endif %}</span></td>

@@ -254,9 +254,19 @@ for (const form of document.querySelectorAll("form[data-resume-action]")) {
 // Result messages (#1120): each one closes on its "X" and leaves by itself after 30 seconds. The
 // count waits while the pointer or the focus is on the message, so it can be read to the end
 // (WCAG 2.2.1). Closing it on the button puts the focus on the content.
-// A message with "Desfazer" (#1260) becomes a toast at the bottom of the screen and leaves after 6 seconds.
+// A message with "Desfazer" (#1260) becomes a toast at the bottom of the screen and leaves after 8 seconds;
+// while it is on screen, Ctrl Z (Cmd Z on a Mac) presses its button, unless the focus is in a field (#1275).
 const flashDelay = 30000;
-const undoDelay = 6000;
+const undoDelay = 8000;
+document.addEventListener("keydown", (event) => {
+  if (event.key.toLowerCase() !== "z" || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
+  if (event.target.closest("input, textarea, select, [contenteditable]")) return;
+  const toast = document.querySelector("[data-flash][data-undo]");
+  const submit = toast && toast.querySelector("form button[type=submit], form button:not([type])");
+  if (!submit) return;
+  event.preventDefault();
+  submit.click();
+});
 for (const message of document.querySelectorAll("[data-flash]")) {
   const undo = message.hasAttribute("data-undo");
   if (undo) message.classList.add("toast");

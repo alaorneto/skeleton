@@ -5,6 +5,7 @@
   <div class="min-w-0"><p class="page-eyebrow">{% translate "Aplicativos" %}</p><h1>{% translate "Aplicativos instalados" %}</h1><p class="page-description">{% translate "Aplicativos instalados nesta instância. Cada organização ativa os que usa; instalar, atualizar e retirar fica em Atualizações de aplicativos." %}</p></div>
   <nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-primary" href="{% url 'platform:updates-apps' %}">{% include "skeleton/web/components/icon.html" with name="updates"|concept_icon %}{% translate "Instalar e atualizar" %}</a></nav>
 </div>
+{% include "skeleton/web/platform/area-tabs.html" %}
 <ul class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
 {% for app in applications %}
 {% include "skeleton/web/platform/app-card.html" with item=app %}

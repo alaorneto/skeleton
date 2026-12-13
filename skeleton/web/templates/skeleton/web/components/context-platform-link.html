@@ -1,0 +1,6 @@
+{% load i18n skeleton_format %}{% comment %}
+Entrada "Administração da plataforma" do seletor de contexto (#1276): a única ligação para /platform/,
+no seletor do cabeçalho e no do trilho. Aparece só para quem abre alguma área da plataforma, e o
+ponto de atenção diz que há avisos não lidos, sem número. Links não concedem acesso: cada tela da
+plataforma revalida a autorização no servidor.
+{% endcomment %}{% if platform_admin %}{% url 'platform:overview' as platform_url %}{% elif "audit.read" in platform_capabilities %}{% url 'platform:audit' as platform_url %}{% elif "updates.operate" in platform_capabilities %}{% url 'platform:updates' as platform_url %}{% endif %}{% if platform_url and not site_mode %}<div class="dropdown-footer"><a class="nav-link switcher-platform" href="{{ platform_url }}"{% if request.path|slice:":10" == "/platform/" %} aria-current="true"{% endif %}>{% include "skeleton/web/components/icon.html" with name="platform"|concept_icon %}<span class="min-w-0 flex-1 truncate">{% translate "Administração da plataforma" %}</span>{% if platform_unread %}<span class="attention-dot" aria-hidden="true"></span><span class="sr-only">— {% translate "há avisos não lidos" %}</span>{% endif %}</a></div>{% endif %}

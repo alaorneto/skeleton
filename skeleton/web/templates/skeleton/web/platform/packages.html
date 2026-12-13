@@ -6,6 +6,7 @@
   <h1>{% if bundle %}{{ bundle.label }}{% else %}{% translate "Pacotes" %}{% endif %}</h1>
   <p class="page-description">{% if bundle %}{{ bundle.get_kind_display }} · <code>{{ bundle.code }}</code>{% else %}{% translate "O pacote base é o nível que a organização assina; os add-ons acrescentam apps, usuários ou MB. Mudar apps, usuários ou MB vale para todas as organizações que têm o pacote." %}{% if billing %} {% translate "O preço tem versões: as organizações atuais continuam na versão que contrataram." %}{% endif %}{% endif %}</p>
 </div></div>
+{% include "skeleton/web/platform/area-tabs.html" %}
 {% if not bundle %}
 {% for heading_id, heading, rows, empty in sections %}<section class="mb-8" aria-labelledby="{{ heading_id }}"><h2 id="{{ heading_id }}" class="section-heading">{{ heading }}</h2>
 <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Nome" %}</th><th scope="col" class="col-num">{% translate "Apps" %}</th><th scope="col" class="col-num">{% translate "Usuários" %}</th><th scope="col" class="col-num">{% translate "MB" %}</th>{% if billing %}<th scope="col" class="col-num">{% translate "Preço atual" %}</th>{% endif %}<th scope="col" class="col-num">{% translate "Organizações" %}</th><th scope="col">{% translate "Cadastro" %}</th><th scope="col">{% translate "Situação" %}</th></tr></thead><tbody>

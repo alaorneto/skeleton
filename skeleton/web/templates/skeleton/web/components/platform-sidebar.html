@@ -1,54 +1,35 @@
-{% load i18n skeleton_format %}{% comment %}Menu lateral da administração da plataforma (mesmo componente visual do menu da organização).{% endcomment %}
-<div class="sidebar-wrapper pt-6 sm:pt-8 lg:pb-8">
+{% load i18n skeleton_format skeleton_platform %}{% comment %}Menu lateral da administração da plataforma: as dez áreas de skeleton/web/platform/areas.py (#1277), filtradas pelas mesmas guardas das telas, e as telas de plataforma das apps.{% endcomment %}
+<div class="sidebar-wrapper pt-6 sm:pt-8">
   <button type="button" class="group btn btn-secondary mb-4 w-full justify-between lg:hidden noscript:hidden" data-collapse-toggle="platform-sidebar" aria-controls="platform-sidebar" aria-expanded="false">
     <span class="flex min-w-0 items-center gap-2">{% include "skeleton/web/components/icon.html" with name="platform"|concept_icon %}<span class="truncate">{% translate "Administração da plataforma" %}</span></span>
     <span class="sr-only">— {% translate "menu da plataforma" %}</span>{% include "skeleton/web/components/icon.html" with name="chevron-down" class="size-4 transition-transform group-aria-expanded:rotate-180" %}
   </button>
   <nav id="platform-sidebar" aria-label="{% translate "Administração da plataforma" %}" class="sidebar hidden lg:flex! max-lg:noscript:block! max-lg:mb-6">
-    <div class="sidebar-org px-2 pt-1">
-      <p class="page-eyebrow">{% translate "Plataforma" %}</p>
-      <p class="truncate text-sm font-semibold text-heading">{% translate "Administração" %}</p>
+    {# Seletor de contexto (#1276): a plataforma atual e, no painel, as organizações da pessoa. #}
+    <div class="sidebar-org">
+      <details class="org-switcher">
+        <summary><span class="sr-only">{% translate "Contexto atual:" %} </span><span class="avatar" aria-hidden="true">{% include "skeleton/web/components/icon.html" with name="platform"|concept_icon class="size-4" %}</span><span class="switcher-name"><span>{% translate "Administração da plataforma" %}</span><span class="switcher-kind">{% translate "Plataforma" %}</span></span><span class="sr-only"> — {% translate "trocar de contexto" %}</span>{% include "skeleton/web/components/icon.html" with name="chevron-down" class="size-4 shrink-0 text-body-subtle" %}</summary>
+        <div class="org-switcher-panel">
+          <p class="dropdown-heading">{% translate "Suas organizações" %}</p>
+          <ul class="dropdown-list">{% for membership in organization_memberships %}{% url 'web:dashboard' membership.organization_id as organization_url %}<li><a class="nav-link" href="{{ organization_url }}">{% include "skeleton/web/components/avatar.html" with name=membership.organization_name size="sm" %}<span class="min-w-0 truncate">{{ membership.organization_name }}</span></a></li>{% empty %}<li class="px-3 py-2 text-sm text-body-subtle">{% translate "Nenhum vínculo ativo." %}</li>{% endfor %}</ul>
+          {% url 'web:home' as home_url %}<div class="dropdown-footer"><a class="nav-link" href="{{ home_url }}">{% include "skeleton/web/components/icon.html" with name="organization"|concept_icon %}{% translate "Todas as organizações" %}</a></div>
+          {% include "skeleton/web/components/context-platform-link.html" %}
+        </div>
+      </details>
     </div>
-    <ul class="sidebar-list">
-      {% if platform_admin %}<li><a class="sidebar-link" href="{% url 'platform:overview' %}"{% if platform_section == "overview" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="overview"|concept_icon %}{% translate "Visão geral" %}</a></li>{% endif %}
-      {% if platform_admin %}<li><a class="sidebar-link" href="{% url 'platform:instance' %}"{% if platform_section == "instance" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="instance_configuration"|concept_icon %}{% translate "Configuração da instância" %}</a></li>{% endif %}
-      {% if "updates.operate" in platform_capabilities %}<li><a class="sidebar-link" href="{% url 'platform:updates' %}"{% if platform_section == "updates" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="updates"|concept_icon %}{% translate "Atualizações" %}{% if platform_update_notice.mode == "agent" and platform_update_notice.core or platform_update_notice.mode == "informative" %}<span class="attention-dot ms-auto" aria-hidden="true"></span><span class="sr-only">— {% translate "há atualização disponível" %}</span>{% endif %}</a></li>{% endif %}
-      {% if platform_admin %}<li><a class="sidebar-link" href="{% url 'platform:organizations' %}"{% if platform_section == "organizations" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="organization"|concept_icon %}{% translate "Organizações" %}</a></li>{% endif %}
-      {% if platform_admin %}<li><a class="sidebar-link" href="{% url 'platform:api-clients' %}"{% if platform_section == "api-clients" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="api_clients"|concept_icon %}{% translate "Clientes da API" %}</a></li>{% endif %}
-      {% if platform_admin %}<li><a class="sidebar-link" href="{% url 'platform:remote-instances' %}"{% if platform_section == "remote-instances" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="remote_instances"|concept_icon %}{% translate "Instâncias remotas" %}</a></li>{% endif %}
-      <li><a class="sidebar-link" href="{% url 'platform:notifications' %}"{% if platform_section == "notifications" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="notifications"|concept_icon %}{% translate "Notificações" %}{% if platform_unread %}<span class="attention-dot ms-auto" aria-hidden="true"></span><span class="sr-only">— {% translate "há avisos não lidos" %}</span>{% endif %}</a></li>
+    {% platform_navigation as platform_nav %}
+    {% if platform_nav.overview %}<ul class="sidebar-list">
+      <li><a class="sidebar-link" href="{{ platform_nav.overview.url }}"{% if platform_nav.overview.current %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name=platform_nav.overview.icon|concept_icon %}{{ platform_nav.overview.label }}</a></li>
+    </ul>{% endif %}
+    {% for group in platform_nav.groups %}<p class="sidebar-heading" id="platform-group-{{ forloop.counter }}">{{ group.label }}</p>
+    <ul class="sidebar-list" aria-labelledby="platform-group-{{ forloop.counter }}">
+      {% for area in group.areas %}<li><a class="sidebar-link" href="{{ area.url }}"{% if area.current %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name=area.icon|concept_icon %}<span class="min-w-0 flex-1 truncate">{{ area.label }}</span>{% if area.attention %}<span class="attention-dot" aria-hidden="true"></span><span class="sr-only">— {% if area.key == "notifications" %}{% translate "há avisos não lidos" %}{% else %}{% translate "há atualização disponível" %}{% endif %}</span>{% endif %}</a></li>{% endfor %}
     </ul>
-{% if platform_admin %}    <p class="sidebar-heading" id="platform-identity">{% translate "Identidade" %}</p>
-    <ul class="sidebar-list" aria-labelledby="platform-identity">
-      <li><a class="sidebar-link" href="{% url 'platform:users' %}"{% if platform_section == "users" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="people"|concept_icon %}{% translate "Usuários" %}</a></li>
-      <li><a class="sidebar-link" href="{% url 'platform:identity-providers' %}"{% if platform_section == "identity-providers" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="identity"|concept_icon %}{% translate "Provedores de identidade" %}</a></li>
-      <li><a class="sidebar-link" href="{% url 'platform:privacy' %}"{% if platform_section == "privacy" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="privacy"|concept_icon %}{% translate "Pedidos de eliminação" %}</a></li>
-    </ul>
-{% endif %}{% if "updates.operate" in platform_capabilities %}    <p class="sidebar-heading" id="platform-apps">{% translate "Aplicativos" %}</p>
-    <ul class="sidebar-list" aria-labelledby="platform-apps">
-      {% if platform_admin %}<li><a class="sidebar-link" href="{% url 'platform:apps' %}"{% if platform_section == "apps" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="apps"|concept_icon %}{% translate "Aplicativos instalados" %}</a></li>{% endif %}
-      {% if platform_admin %}<li><a class="sidebar-link" href="{% url 'platform:packages' %}"{% if platform_section == "packages" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="bundles"|concept_icon %}{% translate "Pacotes" %}</a></li>{% endif %}
-      <li><a class="sidebar-link" href="{% url 'platform:updates-apps' %}"{% if platform_section == "updates-apps" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="updates"|concept_icon %}{% translate "Atualizações" %}{% if platform_update_notice.mode == "agent" and platform_update_notice.apps %}<span class="attention-dot ms-auto" aria-hidden="true"></span><span class="sr-only">— {% translate "há atualização disponível" %}</span>{% endif %}</a></li>
-      <li><a class="sidebar-link" href="{% url 'platform:native-clients' %}"{% if platform_section == "native-clients" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="native_clients"|concept_icon %}{% translate "Clientes nativos" %}</a></li>
-    </ul>
-{% endif %}{% if platform_app_screens %}    <p class="sidebar-heading" id="platform-app-screens">{% translate "Apps" %}</p>
+    {% endfor %}
+{% if platform_app_screens %}    <p class="sidebar-heading" id="platform-app-screens">{% translate "Apps" %}</p>
     <ul class="sidebar-list" aria-labelledby="platform-app-screens">
       {% for item in platform_app_screens %}<li><a class="sidebar-link" href="{{ item.url }}"{% if item.current %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name=item.icon|concept_icon app_icon_markup=item.icon_svg %}{{ item.label }}</a></li>{% endfor %}
     </ul>
-{% endif %}{% if "inventory.read" in platform_capabilities or "audit.read" in platform_capabilities %}    <p class="sidebar-heading" id="platform-data">{% translate "Dados" %}</p>
-    <ul class="sidebar-list" aria-labelledby="platform-data">
-      {% if "inventory.read" in platform_capabilities %}<li><a class="sidebar-link" href="{% url 'platform:catalog' %}"{% if platform_section == "catalog" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="tables"|concept_icon %}{% translate "Catálogo de tabelas" %}</a></li>{% endif %}
-      {% if platform_admin %}<li><a class="sidebar-link" href="{% url 'platform:storage' %}"{% if platform_section == "storage" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="storage"|concept_icon %}{% translate "Armazenamento" %}</a></li>{% endif %}
-      {% if "audit.read" in platform_capabilities %}<li><a class="sidebar-link" href="{% url 'platform:audit' %}"{% if platform_section == "audit" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="audit"|concept_icon %}{% translate "Auditoria global" %}</a></li>{% endif %}
-    </ul>
-{% endif %}{% if platform_admin or "inventory.read" in platform_capabilities or "billing.operate" in platform_capabilities %}    <p class="sidebar-heading" id="platform-operations">{% translate "Operação" %}</p>
-    <ul class="sidebar-list" aria-labelledby="platform-operations">
-      {% if "inventory.read" in platform_capabilities %}<li><a class="sidebar-link" href="{% url 'platform:insights' %}"{% if platform_section == "insights" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="insights"|concept_icon %}{% translate "Indicadores" %}</a></li>
-      <li><a class="sidebar-link" href="{% url 'platform:nodes' %}"{% if platform_section == "nodes" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="nodes"|concept_icon %}{% translate "Nós" %}</a></li>{% endif %}
-      {% if platform_admin %}<li><a class="sidebar-link" href="{% url 'platform:domains' %}"{% if platform_section == "domains" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="email_domains"|concept_icon %}{% translate "Domínios verificados" %}</a></li>{% endif %}
-      {% if "billing.operate" in platform_capabilities %}<li><a class="sidebar-link" href="{% url 'platform:billing' %}"{% if platform_section == "billing" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="billing"|concept_icon %}{% translate "Cobrança" %}</a></li>{% endif %}
-      {% if platform_admin %}<li><a class="sidebar-link" href="{% url 'platform:appearance' %}"{% if platform_section == "appearance" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="appearance"|concept_icon %}{% translate "Aparência" %}</a></li>{% endif %}
-      {% if platform_admin %}<li><a class="sidebar-link" href="{% url 'platform:jobs' %}"{% if platform_section == "jobs" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="jobs"|concept_icon %}{% translate "Jobs" %}</a></li>{% endif %}
-    </ul>
-{% endif %}  </nav>
+{% endif %}
+  </nav>
 </div>
