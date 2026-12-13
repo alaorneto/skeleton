@@ -140,6 +140,18 @@ def test_manifest_declaration_and_refusals(manifest, subtests):
             validated(low)
 
 
+def test_a_first_party_app_has_the_help_of_its_core():
+    """A bundled app ships at the core's own version (#1284): the floor guards only separate apps."""
+    from pathlib import Path
+
+    import skeleton
+
+    path = Path(skeleton.__file__).parent / "contrib/helpcenter/manifest.json"
+    value = json.loads(path.read_text(encoding="utf-8"))
+    assert value["kind"] == "bundled_app" and value["runtime"]["help"] == {"root": "help"}
+    assert validated(value)["runtime"]["help"] == {"root": "help"}
+
+
 def source(tmp_path, manifest, index=None, files=None):
     root = tmp_path / "source"
     (root / "docs").mkdir(parents=True)

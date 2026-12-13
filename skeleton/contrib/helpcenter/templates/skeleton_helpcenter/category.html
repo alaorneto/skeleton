@@ -1,0 +1,7 @@
+{% extends template %}{% load i18n %}
+{% block page_title %}{{ category.label }} · {% translate "Ajuda" %}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0"><nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{{ help_urls.home }}">{% translate "Ajuda" %}</a></li><li><span aria-current="page">{{ category.label }}</span></li></ol></nav><h1>{{ category.label }}</h1></div></div>
+{% include "skeleton_helpcenter/search-form.html" %}
+<div class="mt-8">{% include "skeleton_helpcenter/article-list.html" %}</div>
+{% endblock %}

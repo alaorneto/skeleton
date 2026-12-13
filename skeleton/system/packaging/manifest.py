@@ -329,15 +329,19 @@ def _validate_document_templates(m, value):
         _fail("runtime.document_templates requires a core minimum of " + DOCUMENT_TEMPLATES_CORE_MINIMUM + ".")
 
 
-def _validate_help(m, value):
-    """runtime.help (#1278): one directory of help articles of the app, with the core floor."""
+def _validate_help(m, value, bundled):
+    """runtime.help (#1278): one directory of help articles of the app, with the core floor.
+
+    A first-party app (#1284) ships inside the core wheel at the core's own version, so it always
+    has the feature its core has: the floor only guards apps released apart from the core.
+    """
     from .help_articles import HELP_CORE_MINIMUM, validate_runtime_help
 
     try:
         validate_runtime_help(value)
     except ValueError as error:
         _fail(str(error))
-    if not _core_floor_at_least(m["compatibility"]["skeleton"], HELP_CORE_MINIMUM):
+    if not bundled and not _core_floor_at_least(m["compatibility"]["skeleton"], HELP_CORE_MINIMUM):
         _fail("runtime.help requires a core minimum of " + HELP_CORE_MINIMUM + ".")
 
 
@@ -548,7 +552,7 @@ def _validate_runtime(m, label, prefix, bundled):
     if "document_templates" in r:
         _validate_document_templates(m, r["document_templates"])
     if "help" in r:
-        _validate_help(m, r["help"])
+        _validate_help(m, r["help"], bundled)
     if "access_profiles" in r or "access_profile_contributions" in r:
         _validate_access_profiles(m, r, label)
     _validate_integrations(m, r)

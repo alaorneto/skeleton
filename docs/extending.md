@@ -268,7 +268,7 @@ Depois da primeira gravação de registro, o memo não guarda mais nada até a r
 
 ### Apps first-party do núcleo (`skeleton/contrib`)
 
-Algumas apps genéricas — como a agenda e o livro contábil — são distribuídas **dentro do wheel do núcleo**, em `skeleton/contrib/<pacote>`, evitando pacotes `.skapp` separados e matrizes de compatibilidade com o core. Agenda e livro contábil são **bibliotecas** (`kind: "bundled_library"`): capacidades consumidas por outras apps via API de serviços, nunca escolhidas isoladamente pela organização.
+Algumas apps genéricas — como a agenda e o livro contábil — são distribuídas **dentro do wheel do núcleo**, em `skeleton/contrib/<pacote>`, evitando pacotes `.skapp` separados e matrizes de compatibilidade com o core. Agenda e livro contábil são **bibliotecas** (`kind: "bundled_library"`): capacidades consumidas por outras apps via API de serviços, nunca escolhidas isoladamente pela organização. A central de Ajuda (`helpcenter`) é uma app (`kind: "bundled_app"`): a organização a ativa e as outras apps a estendem pela API de serviços e pelos encaixes ([central first-party](#artigos-de-ajuda-e-central-de-ajuda)).
 
 **Uma biblioteca não entrega telas ao usuário** ([#1113](https://github.com/alaorneto/skeleton/issues/1113)). Ela provê tabelas fundacionais, serviços, APIs e funções para as apps construídas sobre ela; quem mostra calendários, eventos, lançamentos, títulos ou relatórios é a app. Por isso uma biblioteca:
 
@@ -1211,7 +1211,7 @@ def process_provider(*, delivery_id):  # job run_as="system", owner_app="example
 
 ## Artigos de ajuda e central de Ajuda
 
-Disponível desde 0.25.0 ([#1278](https://github.com/alaorneto/skeleton/issues/1278)). O cabeçalho de toda página tem o botão **Ajuda**, entre Tarefas e a conta, que abre a central de Ajuda da instância: a documentação de uso das apps, com busca, categorias e navegação por tópicos. O núcleo dá o botão, as rotas fixas e dois contratos; quem desenha a central é uma app (a first-party `skeleton_docs`, [#1284](https://github.com/alaorneto/skeleton/issues/1284)).
+Disponível desde 0.25.0 ([#1278](https://github.com/alaorneto/skeleton/issues/1278)). O cabeçalho de toda página tem o botão **Ajuda**, entre Tarefas e a conta, que abre a central de Ajuda da instância: a documentação de uso das apps, com busca, categorias e navegação por tópicos. O núcleo dá o botão, as rotas fixas e dois contratos; quem desenha a central é uma app (a first-party `skeleton_helpcenter`, [#1284](https://github.com/alaorneto/skeleton/issues/1284)).
 
 **Publicar artigos.** A app declara `"help": {"root": "help"}` em `runtime` e entrega o diretório:
 
@@ -1256,9 +1256,9 @@ from skeleton.system.help import HelpCenter, register_help_center
 
 register_help_center(
     HelpCenter(
-        owner_app="skeleton_docs",
-        urls="skeleton.contrib.docs.help_urls",  # montado em /o/<org>/help/, namespace "help"
-        platform_urls="skeleton.contrib.docs.platform_help_urls",  # /platform/help/, namespace "platform:help"
+        owner_app="skeleton_helpcenter",
+        urls="skeleton.contrib.helpcenter.help_urls",  # montado em /o/<org>/help/, namespace "help"
+        platform_urls="skeleton.contrib.helpcenter.platform_help_urls",  # /platform/help/, namespace "platform:help"
     )
 )
 ```
@@ -1266,6 +1266,13 @@ register_help_center(
 - Cada módulo nomeia uma rota `home`, o destino do botão. O núcleo clona as rotas com uma guarda em cada view: na organização, login, contexto de tenant, a app dona efetiva ali (senão 404) e o MFA administrativo; na plataforma, `platform_page` para quem tem um papel da plataforma.
 - Sem central registrada, ou com a dona não efetiva na organização, não há botão e as duas rotas respondem 404.
 - Uma segunda central diferente, uma dona que não é app instalada ou é biblioteca, e um módulo fora do pacote da dona são recusados e apontados por `skeleton.E072`.
+
+**A central first-party.** A central de Ajuda (`skeleton_helpcenter`, `org.skeleton.helpcenter`, [#1284](https://github.com/alaorneto/skeleton/issues/1284)) é uma app (`bundled_app`), não biblioteca: tem telas e a organização a ativa como qualquer app. Ela é ligada por `SKELETON_BUNDLED_APPS=helpcenter`, liberada pela plataforma e ativada pela organização. Mostra só os artigos das apps efetivas na organização e da audiência da pessoa (`organization_admin` para quem tem `apps.manage` ou `members.manage`; `platform` só em `/platform/help/`), com categorias, sumário de tópicos, anterior e próximo da categoria, relacionados e busca por `POST` num índice em memória por processo (sem acento, sem maiúsculas, por prefixo, o título pesando mais que o texto). Uma app de organização constrói sobre ela sem importar código além do `service_api` ([API de serviços da central](../skeleton/contrib/helpcenter/docs/service-api.md)):
+
+- `HelpService` (`categories`, `articles`, `article`, `search`, `contextual`) lê o mesmo catálogo filtrado, para ajuda dentro das telas da app;
+- `register_article_source(ArticleSource(...))` acrescenta à página inicial e à busca artigos que a app guarda nas próprias tabelas (uma base de conhecimento da organização): a fonte roda no contexto de tenant, num savepoint, autoriza pela própria API de serviços, e a falha dela só omite o grupo dela;
+- os encaixes `skeleton_helpcenter.help_actions` (botões da página inicial, como "Abrir chamado") e `skeleton_helpcenter.article_panels` (quadros ao lado do artigo) recebem contribuições só pelo nome;
+- o provedor de busca global `skeleton_helpcenter.articles` leva os artigos à busca do cabeçalho.
 
 ## Canal de suporte da plataforma
 

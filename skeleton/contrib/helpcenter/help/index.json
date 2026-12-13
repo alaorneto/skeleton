@@ -1,0 +1,29 @@
+{
+  "categories": [
+    {"id": "primeiros-passos", "label": "Primeiros passos", "order": 10}
+  ],
+  "articles": [
+    {
+      "slug": "usar-a-ajuda",
+      "title": "Como usar a Ajuda",
+      "category": "primeiros-passos",
+      "file": "usar-a-ajuda.md",
+      "summary": "Encontre artigos por categoria, pela busca ou pela página em que você está.",
+      "keywords": ["ajuda", "busca", "artigos", "suporte"],
+      "audience": "member",
+      "routes": [],
+      "order": 10
+    },
+    {
+      "slug": "publicar-artigos",
+      "title": "Artigos dos aplicativos",
+      "category": "primeiros-passos",
+      "file": "publicar-artigos.md",
+      "summary": "De onde vêm os artigos e por que alguns aparecem só para administradores.",
+      "keywords": ["aplicativos", "administração", "artigos"],
+      "audience": "organization_admin",
+      "routes": [],
+      "order": 20
+    }
+  ]
+}

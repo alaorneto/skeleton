@@ -119,8 +119,8 @@ jobs:
           - { slug: core-5, suite: "núcleo 5/6", paths: tests, shard: "5/6" }
           - { slug: core-6, suite: "núcleo 6/6", paths: tests, shard: "6/6" }
           # The first-party apps: their own suites, with the apps installed.
-          - { slug: apps-1, suite: "agenda e livro contábil 1/2", paths: tests/contrib, shard: "1/2", bundled: "calendar,ledger" }
-          - { slug: apps-2, suite: "agenda e livro contábil 2/2", paths: tests/contrib, shard: "2/2", bundled: "calendar,ledger" }
+          - { slug: apps-1, suite: "apps first-party 1/2", paths: tests/contrib, shard: "1/2", bundled: "calendar,ledger,helpcenter" }
+          - { slug: apps-2, suite: "apps first-party 2/2", paths: tests/contrib, shard: "2/2", bundled: "calendar,ledger,helpcenter" }
     services:
       postgres:
         image: postgres:16.15
@@ -270,7 +270,7 @@ jobs:
       - name: mypy (módulos listados em pyproject.toml)
         # The first-party apps are checked strictly (#348): the Django plugin must load their models.
         env:
-          SKELETON_BUNDLED_APPS: calendar,ledger
+          SKELETON_BUNDLED_APPS: calendar,ledger,helpcenter
         run: python -m mypy
       - name: Catálogo de tradução válido (makemessages e msgfmt --check-format)
         run: python tools/i18n_check.py
