@@ -5,3 +5,5 @@ skeleton/web/static/skeleton/web/vendor/** linguist-vendored
 *.woff2 binary
 # Vetores fixos de formato da biblioteca de protocolo (#1152): bytes publicados, nunca convertidos.
 tests/protocol/vectors/** -text
+# Arquivos do FigCraft (zip): versionados como binários e gerados por design/tools (DESIGN.md).
+*.figcraft binary

@@ -14,6 +14,8 @@ repos:
     hooks:
       - id: check-merge-conflict
       - id: check-added-large-files
+        # Os arquivos do FigCraft em design/ (~1 MB) são gerados e versionados de propósito (DESIGN.md).
+        exclude: ^design/.*\.figcraft$
       - id: check-json
       - id: check-toml
       - id: check-yaml
