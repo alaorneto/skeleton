@@ -1,7 +1,8 @@
 """The fixed cost of an authenticated page (#1168): SQL statements of the dashboard and the profile.
 
 Before #1168 the dashboard ran 31 statements and the profile 15 (``tools/page_cost.py``); the
-ceilings below keep the 30% cut. A page that needs more is a reason to look, not to raise them.
+ceilings below keep the 30% cut, and #1225 took one more off both (the profile comes with the user).
+A page that needs more is a reason to look, not to raise them.
 """
 
 from uuid import uuid4
@@ -18,7 +19,7 @@ from tools.page_cost import measure, render
 
 pytestmark = pytest.mark.usefixtures("skeleton_db")
 PASSWORD = "Request-cost-Password-2026!"
-CEILINGS = {"dashboard": 21, "profile": 10}
+CEILINGS = {"dashboard": 20, "profile": 9}
 # Deciding table permissions, whatever the number of tables and actions (#1221): the permissions
 # of the actor's roles, in one statement that the menus share. Before #1221 it was one statement
 # per table and one per table and action (19 for the six tables below), plus one for the menus.

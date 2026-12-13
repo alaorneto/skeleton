@@ -21,7 +21,8 @@ UNAVAILABLE = "Este quadro não está disponível agora."
 # 31 since #740: the organization settings row is read once per request (the MFA gate reuses it).
 # 23 since #1168: the access decision of the request is taken once and reused until it ends, and the
 # shell's counters go out in one statement.
-DEFAULT_HOME_QUERIES = 23
+# 22 since #1225: the person's profile comes with the user, in the same statement.
+DEFAULT_HOME_QUERIES = 22
 
 
 @pytest.fixture
