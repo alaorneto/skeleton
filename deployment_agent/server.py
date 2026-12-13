@@ -219,6 +219,11 @@ class ControlHandler(QuietHandler):
             return self.server.service.plan_status(identifier(path.removeprefix("/plans/")))
         if path == "/updates/status":
             return self.server.service.update_status()
+        if path == "/updates/advice":
+            # What can be done now (#1242): the screen draws it, the agent decides it.
+            from .advice import advice
+
+            return advice(self.server.service)
         if path == "/sources":
             return self.server.service.sources()
         if path == "/publishers":

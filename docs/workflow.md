@@ -40,6 +40,8 @@ gh api repos/alaorneto/skeleton --jq '.security_and_analysis.dependabot_security
 gh api repos/alaorneto/skeleton/private-vulnerability-reporting --jq .enabled
 ```
 
+**Ensaio de atualização num PR de release (#1244).** Num PR com o label `release`, o job "Ensaio de atualização" roda uma vez para cada uma das três últimas versões publicadas (`tools/upgrade_rehearsal.py bases --release true`), atualizando cada uma para o PR pela tela, como um administrador faria; nos demais PRs, só a partir da última. O ensaio usa apenas chaves geradas no job, nunca as de publicação ([testes](testing.md)).
+
 O check "Verificação do PR" executa o validador e a configuração da branch base, não os do próprio PR: assim, um PR que atualiza o skill é validado pela versão anterior, e a nova entra em vigor após o merge. Os testes [test_workflow_files.py](../tests/unit/test_workflow_files.py) e [test_workflow_pins.py](../tests/unit/test_workflow_pins.py) garantem essa regra, verificam que os workflows instalados coincidem com os modelos do skill e asseguram que toda GitHub Action esteja fixada por SHA.
 
 ## Versão

@@ -725,8 +725,24 @@ jobs:
             find "$RUNNER_TEMP/agent-logs-$project" -name '*.log' -exec sh -c 'echo "== $1"; tail -n 60 "$1"' sh {} \; || true
           done
 
+  rehearsal-bases:
+    name: Versões de partida do ensaio de atualização
+    # #1244: a última versão publicada; num PR de release, as três últimas, cada uma num ensaio.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      bases: ${{ steps.bases.outputs.bases }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0  # As tags.
+      - id: bases
+        env:
+          RELEASE: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'release') }}
+        run: echo "bases=$(python3 tools/upgrade_rehearsal.py bases --release "$RELEASE")" >> "$GITHUB_OUTPUT"
+
   upgrade-rehearsal:
-    name: Ensaio de atualização a partir da última versão
+    name: Ensaio de atualização a partir de ${{ matrix.base }}
     # #1004: a instalação parte do código e do schema da última versão publicada (a tag mais nova,
     # montada pelas ferramentas dela, com uma chave de ensaio), recebe dados pelos serviços públicos e
     # é atualizada para este PR pelo agente (preview e submit). Depois, duas falhas forçadas: uma
@@ -734,7 +750,16 @@ jobs:
     # o backup, com o cliente 18 da imagem contra o PostgreSQL 16). Os dados conferem nos três pontos.
     # Por fim (#1229), a mesma falha com a volta automática desligada: o site fica em manutenção e a
     # recuperação é feita pelo console de resgate, na porta do web, com um código, sem a CLI do agente.
+    # #1244: o caminho do operador. Cada atualização é feita pela tela da versão instalada, na porta do
+    # web (entrar, enviar o pacote, preparar, aprovar e acompanhar: tools/upgrade_rehearsal.py operator);
+    # o rollback automático é desligado e o código de resgate é gerado pela tela, sem `docker exec`.
+    # A CLI do agente só lê, para conferir o resultado.
     # Num PR, só roda quando ele mexe no que o ensaio cobre (tools/upgrade_rehearsal.py RELEVANT).
+    needs: rehearsal-bases
+    strategy:
+      fail-fast: false
+      matrix:
+        base: ${{ fromJSON(needs.rehearsal-bases.outputs.bases) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     env:
@@ -771,7 +796,11 @@ jobs:
         run: |
           set -eu
           python -m pip install --require-hashes -r requirements-dev.txt
-          python tools/upgrade_rehearsal.py packages --from-latest-release --out "$RUNNER_TEMP/rehearsal"
+          python tools/upgrade_rehearsal.py packages --base-tag "${{ matrix.base }}" --out "$RUNNER_TEMP/rehearsal"
+          # The operator's password lives only in this job (#1244).
+          password=$(python -c 'import secrets; print(secrets.token_urlsafe(24))')
+          echo "::add-mask::$password"
+          echo "REHEARSAL_PASSWORD=$password" >> "$GITHUB_ENV"
           stack="$RUNNER_TEMP/rehearsal/stack"
           chmod -R a+rX "$stack"
           cat "$stack/versions.json"
@@ -819,6 +848,8 @@ jobs:
           INTEGRATION_ENCRYPTION_KEYS=$(fernet)
           BILLING_ENCRYPTION_KEYS=$(fernet)
           APP_SECRET_ENCRYPTION_KEYS=$(fernet)
+          DJANGO_TRUST_PROXY=true
+          SKELETON_REQUIRE_ADMIN_MFA=false
           EOF
           # The first start builds the published release with the project files of this tree's images:
           # the example app follows this tree's core and may use what the published one lacks, and the
@@ -850,14 +881,15 @@ jobs:
           healthy agent
           healthy web
           release_is "$(jq -r .base "$STACK/versions.json")"
-          node exec -T web sh -c 'cd /releases/current && SKELETON_PROJECT_ROOT=$PWD SKELETON_DEPLOYMENT_INVENTORY=$PWD/inventory.json PYTHONPATH=$PWD exec .venv/bin/python manage.py shell' < "$STACK/seed.py"
+          node exec -T -e REHEARSAL_PASSWORD="$REHEARSAL_PASSWORD" web sh -c 'cd /releases/current && SKELETON_PROJECT_ROOT=$PWD SKELETON_DEPLOYMENT_INVENTORY=$PWD/inventory.json PYTHONPATH=$PWD exec .venv/bin/python manage.py shell' < "$STACK/seed.py"
           [ "$(sql "SELECT count(*) FROM skeleton.sk_tenancy_organization WHERE slug LIKE 'rehearsal-%'")" = 2 ]
       - name: Atualização para este PR, com os dados
         if: steps.scope.outputs.run == 'true'
         run: |
           set -eu
           . tools/upgrade_rehearsal.sh
-          operation=$(update next.release.skapp)
+          # Pela tela da versão publicada, como o administrador faria (#1244).
+          operation=$(python tools/upgrade_rehearsal.py operator update "$STACK/next.release.skapp")
           echo "$operation"
           [ "$(echo "$operation" | jq -r .state)" = succeeded ]
           ready
@@ -871,9 +903,10 @@ jobs:
         run: |
           set -eu
           . tools/upgrade_rehearsal.sh
-          operation=$(update fail-atomic.release.skapp)
+          operation=$(python tools/upgrade_rehearsal.py operator update "$STACK/fail-atomic.release.skapp")
           echo "$operation"
-          [ "$(echo "$operation" | jq -r '.state + " " + .rollback + " " + .error')" = "cancelled abort migration_failed" ]
+          [ "$(echo "$operation" | jq -r .state)" = cancelled ]
+          [ "$(agent operation "$(echo "$operation" | jq -r .id)" | jq -r '.state + " " + .rollback + " " + .error')" = "cancelled abort migration_failed" ]
           ready
           release_is "$(jq -r .next "$STACK/versions.json")"
           [ "$(sql "SELECT to_regclass('skeleton.rehearsal_failure') IS NULL")" = t ]
@@ -883,9 +916,10 @@ jobs:
         run: |
           set -eu
           . tools/upgrade_rehearsal.sh
-          operation=$(update fail-restore.release.skapp)
+          operation=$(python tools/upgrade_rehearsal.py operator update "$STACK/fail-restore.release.skapp")
           echo "$operation"
-          [ "$(echo "$operation" | jq -r '.state + " " + .rollback + " " + .error')" = "restored restore migration_failed" ]
+          [ "$(echo "$operation" | jq -r .state)" = restored ]
+          [ "$(agent operation "$(echo "$operation" | jq -r .id)" | jq -r '.state + " " + .rollback + " " + .error')" = "restored restore migration_failed" ]
           ready
           release_is "$(jq -r .next "$STACK/versions.json")"
           [ "$(sql "SELECT to_regclass('skeleton.rehearsal_failure') IS NULL")" = t ]
@@ -895,14 +929,16 @@ jobs:
         run: |
           set -eu
           . tools/upgrade_rehearsal.sh
-          # Sem a volta automática, a falha deixa o site em manutenção à espera de uma decisão.
-          node exec -T agent python -c 'import json, pathlib; path = pathlib.Path("/agent/private/agent.json"); config = json.loads(path.read_text()); config["auto_rollback"] = False; path.write_text(json.dumps(config, indent=2, sort_keys=True))'
-          node restart agent
-          healthy agent
-          operation=$(update fail-restore.release.skapp)
+          # Sem a volta automática, a falha deixa o site em manutenção à espera de uma decisão. O ajuste e o
+          # código de resgate saem da tela (#1238, #1230), antes da falha: nada de `docker exec` (#1244).
+          python tools/upgrade_rehearsal.py operator setting auto_rollback false
+          code=$(python tools/upgrade_rehearsal.py operator rescue-code)
+          echo "::add-mask::$code"
+          operation=$(python tools/upgrade_rehearsal.py operator update "$STACK/fail-restore.release.skapp")
           echo "$operation"
-          [ "$(echo "$operation" | jq -r '.state + " " + .error')" = "failed migration_failed" ]
+          [ "$(echo "$operation" | jq -r .state)" = maintenance ]
           operation_id=$(echo "$operation" | jq -r .id)
+          [ "$(agent operation "$operation_id" | jq -r '.state + " " + .error')" = "failed migration_failed" ]
           # O site responde a página de manutenção, com a entrada do administrador; o resto segue fechado.
           page=$(curl -sS -H 'Host: localhost' -w '\n%{http_code}' http://127.0.0.1:8000/)
           [ "$(echo "$page" | tail -n 1)" = 503 ]
@@ -914,8 +950,7 @@ jobs:
           echo "$page" | grep -q 'name="code"'
           if echo "$page" | grep -q migration_failed; then exit 1; fi
           [ "$(rescue login --data-urlencode "code=AAAAA-AAAAA-AAAAA-AAAAA-AAAAA-AAAAA" | tail -n 1)" = 403 ]
-          # O código nasce na CLI só aqui, para o ensaio não depender da tela; ele vale uma entrada.
-          code=$(agent rescue-code | jq -r .code)
+          # O código gerado pela tela vale uma entrada.
           [ "$(rescue login --data-urlencode "code=$code" | tail -n 1)" = 303 ]
           [ "$(curl -sS -o /dev/null -H 'Host: localhost' -w '%{http_code}' --data-urlencode "code=$code" http://127.0.0.1:8000/deployment-rescue/login)" = 403 ]
           page=$(rescue "")
@@ -929,11 +964,8 @@ jobs:
           [ "$(agent operation "$operation_id" | jq -r .state)" = failed ]
           [ "$(rescue confirm --data-urlencode "csrf=$csrf" --data-urlencode "action=restore" | tail -n 1)" = 200 ]
           [ "$(rescue run --data-urlencode "csrf=$csrf" --data-urlencode "action=restore" | tail -n 1)" = 303 ]
-          for _ in $(seq 1 120); do
-            state=$(agent operation "$operation_id" | jq -r .state)
-            [ "$state" = failed ] || [ "$state" = running ] || break
-            sleep 5
-          done
+          # Acompanhada pela tela, que volta quando a restauração termina.
+          [ "$(python tools/upgrade_rehearsal.py operator follow "$operation_id" | jq -r .state)" = restored ]
           agent operation "$operation_id"
           # Quem restaurou foi o administrador, não a volta automática: `rollback` fica vazio.
           [ "$(agent operation "$operation_id" | jq -r '.state + " " + .stage + " " + (.rollback // "-")')" = "restored restored -" ]
@@ -958,7 +990,7 @@ jobs:
     name: CI
     # Um nome estável para exigir na proteção de branch, qualquer que seja a matriz acima.
     if: always()
-    needs: [lint, assets, locks, tests, coverage, typecheck, deploy-check, agent-version, build, compose-stack, upgrade-rehearsal]
+    needs: [lint, assets, locks, tests, coverage, typecheck, deploy-check, agent-version, build, compose-stack, rehearsal-bases, upgrade-rehearsal]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

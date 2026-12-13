@@ -1,0 +1,215 @@
+"""The operator of the CI rehearsal (#1244): a browser of the standard library that drives the screens.
+
+A small HTTP server stands for the web: it sets a CSRF cookie, checks the ``Origin`` and the token of
+each ``POST``, redirects like Django, prepares the plan in two reads and closes the site with the
+maintenance page while the operation runs.
+"""
+
+import re
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs
+
+import pytest
+
+from tools import upgrade_rehearsal as rehearsal
+
+OPERATION = "0b6f5f0e-1111-4222-8333-444455556666"
+PLAN = "9a6f5f0e-1111-4222-8333-444455556666"
+TOKEN = "csrf-token-value"
+CODE = "ABCDE-FGHIJ-KLMNO-PQRST-UVWXY-Z2345"
+
+
+def page(*forms, state=None):
+    states = f'<span data-operation-state="{state}">badge</span>' if state else ""
+    logout = '<form method="post" action="/accounts/logout/"><input name="csrfmiddlewaretoken" value="x"></form>'
+    return f"<html><body>{logout}{states}{''.join(forms)}</body></html>"
+
+
+def form(action, *fields, enctype=""):
+    inputs = "".join(fields)
+    action_attr = f' action="{action}"' if action is not None else ""
+    return f'<form method="post"{action_attr}{enctype}><input type="hidden" name="csrfmiddlewaretoken" value="{TOKEN}">{inputs}</form>'
+
+
+class Web(BaseHTTPRequestHandler):
+    log = []
+    state = {}
+
+    def log_message(self, *args):  # noqa: D102 - quiet
+        pass
+
+    def reply(self, status, body="", location=None, cookie=None):
+        self.send_response(status)
+        if location:
+            self.send_header("Location", location)
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        payload = body.encode()
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def do_GET(self):  # noqa: N802
+        self.log.append(("GET", self.path, self.headers.get("Cookie", "")))
+        path, state = self.path, self.state
+        if path == "/accounts/login/":
+            fields = '<input name="login"><input type="password" name="password">'
+            return self.reply(200, page(form("", fields)), cookie=f"csrftoken={TOKEN}; Secure; HttpOnly")
+        if "sessionid=ok" not in self.headers.get("Cookie", ""):
+            return self.reply(302, location="/accounts/login/")
+        if path == "/platform/updates/upload/":
+            fields = '<input type="file" name="package">'
+            return self.reply(
+                200, page(form("/platform/updates/upload/", fields, enctype=' enctype="multipart/form-data"'))
+            )
+        if path == f"/platform/updates/plan/{PLAN}/":
+            state["preview_reads"] = state.get("preview_reads", 0) + 1
+            if state["preview_reads"] < 2:
+                return self.reply(200, page())  # Still preparing: only the status region.
+            return self.reply(200, page(form(None)))
+        if path == f"/platform/updates/operations/{OPERATION}/":
+            if state.get("approved"):
+                state["reads"] = state.get("reads", 0) + 1
+                if state["reads"] < 3:
+                    return self.reply(503, '<a href="/deployment-rescue/">Sou administrador</a>')
+                return self.reply(200, page(state="succeeded"))
+            fields = '<input type="hidden" name="revision" value="1"><input type="hidden" name="plan_digest" value="d">'
+            retry = '<input type="hidden" name="intent" value="retry">'
+            return self.reply(200, page(form("", fields + retry), form("", fields), state="preview"))
+        if path == "/deployment-status/":
+            phase = state.get("phase")
+            return self.reply(200, f'{{"phase": "{phase}"}}') if phase else self.reply(404, "")
+        if path == "/platform/updates/agent-settings/panel/":
+            select = '<select name="auto_rollback"><option value="true" selected>on</option><option value="false">off</option></select>'
+            fields = '<input type="hidden" name="revision" value="4">' + select
+            return self.reply(200, page(form("/platform/updates/agent-settings/auto_rollback/", fields)))
+        if path == "/platform/updates/agent-settings/":
+            return self.reply(200, page() + "<p>Rollback automático: ajuste salvo.</p>")
+        if path == "/platform/updates/rescue/panel/":
+            return self.reply(200, page(form("/platform/updates/rescue/code/")))
+        return self.reply(404, "")
+
+    def do_POST(self):  # noqa: N802
+        length = int(self.headers.get("Content-Length", "0"))
+        raw = self.rfile.read(length)
+        kind = self.headers.get("Content-Type", "")
+        self.log.append(("POST", self.path, kind))
+        if self.headers.get("Origin") != "https://localhost:8000" or f"csrftoken={TOKEN}" not in self.headers.get(
+            "Cookie", ""
+        ):
+            return self.reply(403, "CSRF")
+        if kind.startswith("multipart/"):
+            if TOKEN.encode() not in raw or b"PACKAGE-BYTES" not in raw:
+                return self.reply(400, "bad upload")
+            fields = '<select name="action"><option value="core_update" selected>c</option></select><textarea name="artifacts">abc</textarea>'
+            return self.reply(
+                200,
+                page(
+                    form("/platform/updates/agent/", '<input name="release" value="x">'),
+                    form("/platform/updates/plan/", fields),
+                ),
+            )
+        values = {key: value[0] for key, value in parse_qs(raw.decode()).items()}
+        if values.get("csrfmiddlewaretoken") != TOKEN:
+            return self.reply(403, "CSRF token")
+        if self.path == "/accounts/login/":
+            if (values.get("login"), values.get("password")) != (rehearsal.OPERATOR_EMAIL, "secret"):
+                return self.reply(200, page(form("", '<input type="password" name="password">')))
+            return self.reply(302, location="/platform/", cookie="sessionid=ok; Secure; HttpOnly; SameSite=Lax")
+        if self.path == "/platform/":
+            return self.reply(200, "home")
+        if self.path == "/platform/updates/plan/":
+            self.state["plan"] = values
+            return self.reply(302, location=f"/platform/updates/plan/{PLAN}/")
+        if self.path == f"/platform/updates/plan/{PLAN}/":
+            return self.reply(302, location=f"https://localhost:8000/platform/updates/operations/{OPERATION}/")
+        if self.path == f"/platform/updates/operations/{OPERATION}/":
+            if "intent" in values:
+                return self.reply(400, "retry is not approval")
+            self.state["approved"] = values
+            return self.reply(302, location=f"/platform/updates/operations/{OPERATION}/")
+        if self.path == "/platform/updates/agent-settings/auto_rollback/":
+            self.state["setting"] = values
+            return self.reply(302, location="/platform/updates/agent-settings/")
+        if self.path == "/platform/updates/rescue/code/":
+            return self.reply(200, page() + f'<code class="uuid">{CODE}</code>')
+        return self.reply(404, "")
+
+
+@pytest.fixture
+def web(monkeypatch):
+    Web.log, Web.state = [], {}
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Web)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setattr(rehearsal.time, "sleep", lambda seconds: None)
+    browser = rehearsal.Browser(f"http://127.0.0.1:{server.server_address[1]}", host="localhost:8000", timeout=5)
+    yield browser
+    server.shutdown()
+
+
+def test_the_operator_updates_through_the_screens(web, tmp_path, subtests):
+    package = tmp_path / "next.release.skapp"
+    package.write_bytes(b"PACKAGE-BYTES")
+    web.login(rehearsal.OPERATOR_EMAIL, "secret")
+    result = rehearsal.operator_update(web, package, timeout=60)
+    with subtests.test("the operation ends as its page says"):
+        assert result == {"id": OPERATION, "state": "succeeded"}
+    with subtests.test("the plan form went with its own values"):
+        assert Web.state["plan"] == {"csrfmiddlewaretoken": TOKEN, "action": "core_update", "artifacts": "abc"}
+    with subtests.test("the approval, never the retry form"):
+        assert Web.state["approved"] == {"csrfmiddlewaretoken": TOKEN, "revision": "1", "plan_digest": "d"}
+    with subtests.test("the agent form of the plan page was not sent"):
+        assert not any(entry[:2] == ("POST", "/platform/updates/agent/") for entry in Web.log)
+
+
+def test_a_refused_login_stops_the_rehearsal(web):
+    with pytest.raises(SystemExit, match="refused"):
+        web.login(rehearsal.OPERATOR_EMAIL, "wrong")
+
+
+def test_settings_and_rescue_codes_come_from_the_screens(web):
+    web.login(rehearsal.OPERATOR_EMAIL, "secret")
+    rehearsal.operator_setting(web, "auto_rollback", "false")
+    assert Web.state["setting"] == {"csrfmiddlewaretoken": TOKEN, "revision": "4", "auto_rollback": "false"}
+    assert rehearsal.operator_rescue_code(web) == CODE
+
+
+def test_a_site_left_closed_is_reported_as_maintenance(web, monkeypatch):
+    clock = iter(range(0, 10_000, 30))
+    monkeypatch.setattr(rehearsal.time, "monotonic", lambda: next(clock))
+    web.login(rehearsal.OPERATOR_EMAIL, "secret")
+    Web.state.update(approved={"plan_digest": "d"}, reads=-100)
+    assert rehearsal.follow(web, OPERATION, timeout=5000) == {"id": OPERATION, "state": "maintenance"}
+
+
+def test_the_launchers_phase_ends_the_wait_at_once(web):
+    web.login(rehearsal.OPERATOR_EMAIL, "secret")
+    Web.state.update(approved={"plan_digest": "d"}, reads=-100, phase="attention")
+    assert rehearsal.follow(web, OPERATION, timeout=60) == {"id": OPERATION, "state": "maintenance"}
+
+
+def test_a_redirect_off_the_site_is_refused(web):
+    web.login(rehearsal.OPERATOR_EMAIL, "secret")
+    web.host = "elsewhere.example"  # The site answers with its own address: never followed elsewhere.
+    body = f"csrfmiddlewaretoken={TOKEN}".encode()
+    with pytest.raises(SystemExit, match="off the site"):
+        web.request(
+            "POST", f"/platform/updates/plan/{PLAN}/", body=body, content_type="application/x-www-form-urlencoded"
+        )
+
+
+def test_the_bases_are_the_latest_or_the_three_latest_on_a_release():
+    tags = ["v0.22.0", "v0.24.0", "v0.23.1", "v0.23.0", "v0.25.0-rc.1", "nightly"]
+    assert rehearsal.rehearsal_bases(tags, release=False) == ["v0.24.0"]
+    assert rehearsal.rehearsal_bases(tags, release=True) == ["v0.24.0", "v0.23.1", "v0.23.0"]
+    with pytest.raises(SystemExit):
+        rehearsal.rehearsal_bases([], release=True)
+
+
+def test_the_seed_creates_the_operator_with_the_jobs_password():
+    assert rehearsal.OPERATOR_EMAIL in rehearsal.SEED
+    assert 'os.environ["REHEARSAL_PASSWORD"]' in rehearsal.SEED
+    assert not re.search(r"password=\"[^\"]*\"\)\n\)", rehearsal.SEED)

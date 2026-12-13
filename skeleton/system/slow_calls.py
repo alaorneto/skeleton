@@ -259,9 +259,13 @@ class SlowCalls:
         return SlowCall(function, call.lineno, f"{inner.what.split(' via ')[0]} via {via}")
 
     def renders_fragment(self, module: str, function: str, _seen: frozenset[str] = frozenset()) -> bool:
-        """Whether ``function`` reaches ``render_fragment`` or ``operation_status_response``."""
+        """Whether ``function`` reaches ``render_fragment`` or ``operation_status_response``.
+
+        A helper of the same module or imported by name from another one (#1243) is followed.
+        """
         node = self.definition(module, function)
-        if node is None or function in _seen:
+        key = f"{module}.{function}"
+        if node is None or key in _seen:
             return False
         parsed = self.module(module)
         for call in ast.walk(node):
@@ -270,12 +274,14 @@ class SlowCalls:
             called = _called_name(call)
             if called in FRAGMENT_CALLS:
                 return True
-            if (
-                isinstance(call.func, ast.Name)
-                and called in parsed.defs
-                and self.renders_fragment(module, called, _seen | {function})
-            ):
+            if not isinstance(call.func, ast.Name):
+                continue
+            if called in parsed.defs and self.renders_fragment(module, called, _seen | {key}):
                 return True
+            if called in parsed.imported:
+                origin, name = parsed.imported[called]
+                if self.renders_fragment(origin, name, _seen | {key}):
+                    return True
         return False
 
     def page_problem(self, module: str, function: str) -> SlowCall | None:

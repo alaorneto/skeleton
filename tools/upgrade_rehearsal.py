@@ -21,6 +21,14 @@ automatic rollback (#999, #1000) with the data intact. The job (``.github/workfl
     seeded rows, ``django_migrations`` and the shape of the schema.
 ``changed``
     ``true`` when the files changed since ``--base`` are ones the rehearsal covers.
+``bases``
+    The published versions to update from, as a JSON list: the latest one, or the three latest on a
+    release pull request (#1244).
+``operator``
+    A person at the screens (#1244), with nothing but the standard library: it logs in, sends a
+    package, prepares and approves the plan and follows the operation through the web's port, the
+    way an administrator's browser does (cookies, CSRF, redirects). It never runs ``docker exec``:
+    the agent's settings and the rescue codes come from the screens too.
 
 Not part of the core: the core never imports ``tools/``.
 """
@@ -28,13 +36,19 @@ Not part of the core: the core never imports ``tools/``.
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import time
+import uuid
 from collections.abc import Iterable
+from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import urlencode, urljoin, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 PUBLISHER = "rehearsal"
@@ -55,8 +69,12 @@ RELEVANT = (
     # The rescue console at the address of the site (#1229): the gate of the web and its relay.
     "skeleton/deployment.py",
     "skeleton/system/rescue.py",
+    # The screens the operator steps drive (#1244).
+    "skeleton/web/platform/updates",
+    "skeleton/web/templates/skeleton/web/platform/updates/",
 )
 SEED_PREFIX = "rehearsal"
+OPERATOR_EMAIL = "operator@operator.example.test"
 SEEDED_TABLES = (
     "sk_accounts_user",
     "account_emailaddress",
@@ -75,6 +93,17 @@ def latest_release_tag(tags: Iterable[str]) -> str:
     if not versions:
         raise SystemExit("No vX.Y.Z tag: fetch the tags (actions/checkout with fetch-depth: 0).")
     return max(versions)[1]
+
+
+def rehearsal_bases(tags: Iterable[str], *, release: bool) -> list[str]:
+    """The tags to update from (#1244): the latest one, or the three latest on a release pull request."""
+    versions = sorted(
+        ((tuple(int(part) for part in match.groups()), tag) for tag in tags if (match := TAG.fullmatch(tag))),
+        reverse=True,
+    )
+    if not versions:
+        raise SystemExit("No vX.Y.Z tag: fetch the tags (actions/checkout with fetch-depth: 0).")
+    return [tag for _version, tag in versions[: 3 if release else 1]]
 
 
 def rehearsal_versions(base: str) -> dict[str, str]:
@@ -131,10 +160,17 @@ def fingerprint_sql() -> str:
 
 SEED = f'''
 """Seeded by tools/upgrade_rehearsal.py (#1004) through the public provisioning services."""
+import os
+
 from allauth.account.models import EmailAddress
 
-from skeleton.accounts.services import create_identity, create_organization
+from skeleton.accounts.services import bootstrap_identity, create_identity, create_organization
 from skeleton.tenancy.context import system_context
+
+# The platform administrator the operator steps log in as (#1244); the password comes from the job.
+bootstrap_identity(
+    email="{OPERATOR_EMAIL}", organization="operator", name="Operator", password=os.environ["REHEARSAL_PASSWORD"]
+)
 
 with system_context(reason="rehearsal:seed"):
     people = []
@@ -297,6 +333,268 @@ def packages(out: Path, base_tag: str | None) -> dict[str, str]:
     return result
 
 
+# --------------------------------------------------------------------------- the operator's screens (#1244)
+
+TERMINAL = frozenset({"succeeded", "failed", "cancelled", "restored", "interrupted", "discarded"})
+OPERATION_PATH = re.compile(r"/platform/updates/operations/([0-9a-f-]{36})/")
+RESCUE_CODE = re.compile(r"\b[A-Z0-9]{5}(?:-[A-Z0-9]{5}){5}\b")
+
+
+class Forms(HTMLParser):
+    """The forms of a page: action, method and the values a browser would send (no script)."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.forms: list[dict] = []
+        self.states: list[str] = []
+        self._select: str | None = None
+        self._textarea: str | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = {name: value or "" for name, value in attrs}
+        if "data-operation-state" in values:
+            self.states.append(values["data-operation-state"])
+        if tag == "form":
+            self.forms.append(
+                {
+                    "action": values.get("action", ""),
+                    "method": values.get("method", "get").lower(),
+                    "fields": {},
+                    "files": [],
+                }
+            )
+            return
+        if not self.forms:
+            return
+        fields = self.forms[-1]["fields"]
+        name = values.get("name")
+        if tag == "input" and name:
+            kind = values.get("type", "text").lower()
+            if kind == "file":
+                self.forms[-1]["files"].append(name)
+            elif kind in ("checkbox", "radio"):
+                if "checked" in values:
+                    fields[name] = values.get("value", "on")
+            elif kind not in ("submit", "button", "image", "reset"):
+                fields[name] = values.get("value", "")
+        elif tag == "select" and name:
+            self._select = name
+            fields.setdefault(name, None)
+        elif tag == "option" and self._select is not None:
+            if fields.get(self._select) is None or "selected" in values:
+                fields[self._select] = values.get("value", "")
+        elif tag == "textarea" and name:
+            self._textarea = name
+            fields[name] = ""
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "select":
+            self._select = None
+        elif tag == "textarea":
+            self._textarea = None
+
+    def handle_data(self, data: str) -> None:
+        if self._textarea is not None and self.forms:
+            self.forms[-1]["fields"][self._textarea] += data
+
+
+class Browser:
+    """A browser at the web's port, over plain HTTP behind a trusted proxy that says https.
+
+    Cookies are kept by name (the ``Secure`` flag is the proxy's business, as for a browser behind
+    TLS), each ``POST`` carries the ``Origin`` of the site, and redirects are followed.
+    """
+
+    def __init__(self, base_url: str, *, host: str, timeout: float = 120.0) -> None:
+        split = urlsplit(base_url)
+        self.address, self.port = split.hostname or "127.0.0.1", split.port or 80
+        self.host, self.timeout = host, timeout
+        self.origin = f"https://{host}"
+        self.cookies: dict[str, str] = {}
+        self.path, self.status, self.body = "/", 0, ""
+
+    def _send(self, method: str, path: str, body: bytes | None, content_type: str | None) -> tuple[int, str, str]:
+        connection = http.client.HTTPConnection(self.address, self.port, timeout=self.timeout)
+        headers = {"Host": self.host, "X-Forwarded-Proto": "https", "Accept": "text/html"}
+        if self.cookies:
+            headers["Cookie"] = "; ".join(f"{name}={value}" for name, value in self.cookies.items())
+        if method == "POST":
+            headers["Origin"] = self.origin
+            headers["Referer"] = self.origin + self.path
+        if content_type:
+            headers["Content-Type"] = content_type
+        try:
+            connection.request(method, path, body=body, headers=headers)
+            response = connection.getresponse()
+            text = response.read().decode("utf-8", "replace")
+            for raw in response.headers.get_all("Set-Cookie") or ():
+                pair, *attributes = raw.split(";")
+                name, _, value = pair.strip().partition("=")
+                expired = any(part.strip().lower() in ("max-age=0", "max-age=-1") for part in attributes)
+                if expired or value in ('""', ""):
+                    self.cookies.pop(name, None)
+                else:
+                    self.cookies[name] = value
+            return response.status, response.getheader("Location") or "", text
+        finally:
+            connection.close()
+
+    def request(self, method: str, path: str, *, body: bytes | None = None, content_type: str | None = None) -> str:
+        for _ in range(10):
+            status, location, text = self._send(method, path, body, content_type)
+            if status in (301, 302, 303, 307, 308) and location:
+                target = urlsplit(urljoin(self.origin + path, location))
+                if target.netloc and target.netloc != self.host:
+                    raise SystemExit(f"Redirected off the site: {location}")
+                path = target.path + (f"?{target.query}" if target.query else "")
+                if status in (301, 302, 303):
+                    method, body, content_type = "GET", None, None
+                continue
+            self.path, self.status, self.body = path, status, text
+            return text
+        raise SystemExit(f"Too many redirects at {path}")
+
+    def get(self, path: str) -> str:
+        return self.request("GET", path)
+
+    def forms(self) -> list[dict]:
+        parser = Forms()
+        parser.feed(self.body)
+        return parser.forms
+
+    def states(self) -> list[str]:
+        parser = Forms()
+        parser.feed(self.body)
+        return parser.states
+
+    def form(self, *, action: str | None = None, field: str | None = None) -> dict:
+        """The first ``POST`` form of the page whose action ends with ``action`` or that has ``field``."""
+        for form in self.forms():
+            target = urlsplit(urljoin(self.origin + self.path, form["action"] or self.path)).path
+            if form["method"] != "post":
+                continue
+            if (action is None or target.endswith(action)) and (field is None or field in form["fields"]):
+                return {**form, "target": target}
+        raise SystemExit(f"No form ({action or field}) at {self.path} (HTTP {self.status})")
+
+    def submit(self, form: dict, values: dict[str, str] | None = None, files: dict[str, Path] | None = None) -> str:
+        fields = {name: value for name, value in {**form["fields"], **(values or {})}.items() if value is not None}
+        if not files:
+            body = urlencode(fields).encode()
+            return self.request("POST", form["target"], body=body, content_type="application/x-www-form-urlencoded")
+        boundary = uuid.uuid4().hex
+        parts = []
+        for name, value in fields.items():
+            parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())
+        for name, path in files.items():
+            head = (
+                f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"; filename="{path.name}"\r\n'
+                "Content-Type: application/octet-stream\r\n\r\n"
+            )
+            parts.append(head.encode() + path.read_bytes() + b"\r\n")
+        parts.append(f"--{boundary}--\r\n".encode())
+        return self.request(
+            "POST", form["target"], body=b"".join(parts), content_type=f"multipart/form-data; boundary={boundary}"
+        )
+
+    def login(self, email: str, password: str) -> None:
+        self.get("/accounts/login/")
+        self.submit(self.form(field="password"), {"login": email, "password": password})
+        if "/accounts/login/" in self.path:
+            raise SystemExit("The login was refused")
+
+
+def public_phase(browser: Browser) -> str | None:
+    """The phase of ``/deployment-status/`` while the launcher holds the port, or None (#1006)."""
+    try:
+        status, _location, text = browser._send("GET", "/deployment-status/", None, None)
+        value = json.loads(text) if status == 200 else None
+    except (OSError, ValueError):
+        return None
+    return value.get("phase") if isinstance(value, dict) and isinstance(value.get("phase"), str) else None
+
+
+def follow(browser: Browser, operation_id: str, *, timeout: float, interval: float = 5.0) -> dict:
+    """Follow the operation on its page until it ends; ``maintenance`` when the site stays closed.
+
+    While the operation runs the site answers its maintenance page (503). A failure that waits for
+    the administrator keeps it so: after two minutes closed with the rescue console offered, the
+    operation is reported as ``maintenance`` and the console is the way on.
+    """
+    deadline, closed_since = time.monotonic() + timeout, None
+    while time.monotonic() < deadline:
+        try:
+            browser.get(f"/platform/updates/operations/{operation_id}/")
+        except OSError:  # The web restarts between releases.
+            time.sleep(interval)
+            continue
+        if browser.status == 200:
+            closed_since = None
+            states = browser.states()
+            if states and states[0] in TERMINAL:
+                return {"id": operation_id, "state": states[0]}
+        elif browser.status == 503 and "/deployment-rescue/" in browser.body:
+            phase = public_phase(browser)
+            if phase == "attention":  # The launcher says the operation stopped and waits for a decision.
+                return {"id": operation_id, "state": "maintenance"}
+            if phase is None:  # The web's own maintenance page says no phase: closed for two minutes.
+                if closed_since is None:
+                    closed_since = time.monotonic()
+                if time.monotonic() - closed_since >= 120:
+                    return {"id": operation_id, "state": "maintenance"}
+        time.sleep(interval)
+    raise SystemExit(f"The operation {operation_id} did not end in {timeout:.0f} s")
+
+
+def operator_update(browser: Browser, package: Path, *, timeout: float) -> dict:
+    """Send ``package``, prepare its plan, approve it and follow the operation, from the screens."""
+    browser.get("/platform/updates/upload/")
+    browser.submit(browser.form(action="/platform/updates/upload/"), files={"package": package})
+    browser.submit(browser.form(action="/platform/updates/plan/"))
+    preview, deadline = browser.path, time.monotonic() + timeout
+    while "/operations/" not in browser.path:  # The plan is prepared in the agent; the page waits for it.
+        if time.monotonic() > deadline:
+            raise SystemExit(f"The plan at {preview} was never ready")
+        forms = [form for form in browser.forms() if form["method"] == "post" and not form["action"]]
+        if forms and set(forms[0]["fields"]) <= {"csrfmiddlewaretoken"}:
+            browser.submit({**forms[0], "target": browser.path})
+            continue
+        time.sleep(5)
+        browser.get(preview)
+    match = OPERATION_PATH.search(browser.path)
+    if match is None:
+        raise SystemExit(f"No operation page after the preview: {browser.path}")
+    operation_id = match.group(1)
+    approval = next(
+        (
+            form
+            for form in browser.forms()
+            if "plan_digest" in form["fields"] and form["fields"].get("intent") != "retry"
+        ),
+        None,
+    )
+    if approval is None:
+        raise SystemExit(f"No approval form at {browser.path}")
+    browser.submit({**approval, "target": browser.path})
+    return follow(browser, operation_id, timeout=timeout)
+
+
+def operator_setting(browser: Browser, key: str, value: str) -> None:
+    browser.get("/platform/updates/agent-settings/panel/")
+    browser.submit(browser.form(action=f"/platform/updates/agent-settings/{key}/"), {key: value})
+    if "ajuste salvo" not in browser.body:
+        raise SystemExit(f"The setting {key} was not saved")
+
+
+def operator_rescue_code(browser: Browser) -> str:
+    browser.get("/platform/updates/rescue/panel/")
+    browser.submit(browser.form(action="/platform/updates/rescue/code/"))
+    match = RESCUE_CODE.search(browser.body)
+    if match is None:
+        raise SystemExit("The rescue code page showed no code")
+    return match.group(0)
+
+
 # --------------------------------------------------------------------------- command line
 
 
@@ -311,6 +609,19 @@ def main(argv: list[str] | None = None) -> int:
     changed.add_argument("--base", required=True)
     commands.add_parser("fingerprint-sql")
     commands.add_parser("seed")
+    bases = commands.add_parser("bases", help="The published versions to update from, as JSON")
+    bases.add_argument("--release", choices=("true", "false"), default="false")
+    operator = commands.add_parser("operator", help="Drive the screens as the platform administrator")
+    operator.add_argument("--url", default="http://127.0.0.1:8000")
+    operator.add_argument("--host", default="localhost:8000")
+    operator.add_argument("--timeout", type=float, default=1200.0)
+    steps = operator.add_subparsers(dest="step", required=True)
+    steps.add_parser("update").add_argument("package", type=Path)
+    steps.add_parser("follow").add_argument("operation_id")
+    setting = steps.add_parser("setting")
+    setting.add_argument("key")
+    setting.add_argument("value")
+    steps.add_parser("rescue-code")
     options = parser.parse_args(argv)
     if options.command == "packages":
         print(json.dumps(packages(options.out, options.base_tag), indent=2, sort_keys=True))
@@ -325,6 +636,20 @@ def main(argv: list[str] | None = None) -> int:
         print("true" if relevant(diff.stdout.split()) else "false")
     elif options.command == "fingerprint-sql":
         print(fingerprint_sql())
+    elif options.command == "bases":
+        tags = subprocess.run(["git", "tag", "--list", "v*"], cwd=ROOT, check=True, capture_output=True, text=True)
+        print(json.dumps(rehearsal_bases(tags.stdout.split(), release=options.release == "true")))
+    elif options.command == "operator":
+        browser = Browser(options.url, host=options.host)
+        browser.login(OPERATOR_EMAIL, os.environ["REHEARSAL_PASSWORD"])
+        if options.step == "update":
+            print(json.dumps(operator_update(browser, options.package, timeout=options.timeout)))
+        elif options.step == "follow":
+            print(json.dumps(follow(browser, options.operation_id, timeout=options.timeout)))
+        elif options.step == "setting":
+            operator_setting(browser, options.key, options.value)
+        else:
+            print(operator_rescue_code(browser))
     else:
         print(SEED)
     return 0

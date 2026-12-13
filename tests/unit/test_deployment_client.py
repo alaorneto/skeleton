@@ -102,7 +102,11 @@ def test_update_status_is_a_short_get(opened, monkeypatch):
 
     monkeypatch.setattr(client, "_request", request)
     client.update_status()
-    assert calls == [("GET", "/updates/status", {"timeout": deployment_client.STATUS_TIMEOUT})]
+    client.advice()
+    assert calls == [
+        ("GET", "/updates/status", {"timeout": deployment_client.STATUS_TIMEOUT}),
+        ("GET", "/updates/advice", {"timeout": deployment_client.STATUS_TIMEOUT}),
+    ]
 
 
 def test_update_agent_waits_like_a_submission(opened, monkeypatch):

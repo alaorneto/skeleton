@@ -233,6 +233,14 @@ def test_update_status_route_is_an_authenticated_get(agent):
     assert agent.calls == ["update_status"]
 
 
+def test_advice_route_is_an_authenticated_get(agent, monkeypatch):
+    from deployment_agent import advice
+
+    monkeypatch.setattr(advice, "advice", lambda service: {"format": 1, "state": "idle"})
+    assert send(agent, http_request("GET", "/updates/advice")) == (200, {"format": 1, "state": "idle"})
+    assert send(agent, http_request("GET", "/updates/advice", token=None)) == (401, {"error": "unauthorized"})
+
+
 def test_agent_update_route_validates_its_body(agent):
     received = []
 
