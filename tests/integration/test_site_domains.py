@@ -339,6 +339,27 @@ def test_concurrent_site_domain_claim_returns_domain_unavailable_without_500(sce
     assert sorted(outcomes) == ["unavailable", "verified"]
 
 
+def test_a_site_claim_committed_after_the_lookup_is_unavailable_not_an_error(scenario, monkeypatch):
+    """The other organization's claim lands between our lookup and our insert (#1293).
+
+    The lookup cannot lock a claim that does not exist yet; the model's own validation of the live
+    constraint then refuses ours before the database does, and that is the same neutral failure.
+    """
+    from skeleton.tenancy.models import SiteDomainClaim
+
+    rec_a = add(scenario, "late-claim.cliente.test", scenario.a)
+    rec_b = add(scenario, "late-claim.cliente.test", scenario.b)
+    dns = FakeDNS()
+    dns.records[site_domains.SITE_CHALLENGE_PREFIX + "late-claim.cliente.test"] = [rec_a.challenge, rec_b.challenge]
+    verify(scenario, rec_b, dns, scenario.b)
+    claims_qs = SiteDomainClaim.objects
+    # The lookup sees the domain as free, as it does when the other claim commits right after it.
+    monkeypatch.setattr(claims_qs, "select_for_update", lambda *args, **kwargs: claims_qs.none())
+    with pytest.raises(site_domains.DomainUnavailable):
+        verify(scenario, rec_a, dns, scenario.a)
+    assert claims()["late-claim.cliente.test"] == scenario.b.pk
+
+
 def test_verify_and_revoke_invalidate_custom_hosts_cache_immediately(scenario):
     dns = FakeDNS()
     record = add(scenario, "cache.cliente.test")

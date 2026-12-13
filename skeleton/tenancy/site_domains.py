@@ -135,7 +135,16 @@ def verify_site_domain(*, actor: Any, domain_id: Any, resolver: Resolver | None 
                 try:
                     with transaction.atomic():
                         models.SiteDomainClaim(domain=record.domain, claiming_organization=organization).save()
-                except IntegrityError:
+                except (IntegrityError, ValidationError) as error:
+                    # Nothing locks a claim that does not exist yet: when the other organization's
+                    # claim commits first, the model's own validation of the live constraint refuses
+                    # ours before the database does (#1293, mirroring #1272). Any other invalid claim
+                    # still raises.
+                    taken = models.SiteDomainClaim.objects.filter(domain=record.domain).exclude(
+                        claiming_organization=organization
+                    )
+                    if isinstance(error, ValidationError) and not taken.exists():
+                        raise
                     record.last_error_code = "unavailable"
                     record.save(update_fields=changed)
                     raise DomainUnavailable from None

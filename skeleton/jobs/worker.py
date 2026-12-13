@@ -14,7 +14,7 @@ import secrets
 import socket
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -367,9 +367,14 @@ class Worker:
         self._last_beat: float | None = None
         self._last_reap: float | None = None
         self._listener: Listener | None = None
+        self._wake_w: socket.socket | None = None
 
     def stop(self, *args: Any) -> None:
         self.stopping = True
+        wake = self._wake_w
+        if wake is not None:
+            with suppress(OSError):
+                wake.send(b"\x00")
 
     def run_once(self) -> Outcome | None:
         if self.stopping or maintenance_paused():
@@ -394,6 +399,8 @@ class Worker:
 
     def _idle(self, seconds: float) -> None:
         """Wait for a job to be enqueued, at most ``seconds`` (#1223)."""
+        if self.stopping:
+            return
         if self._listener is None:
             time.sleep(seconds)
         else:
@@ -412,10 +419,20 @@ class Worker:
         # used to write its heartbeat only when the queue emptied (#243).
         outcomes: list[Outcome] = []
         self._beat(force=True)
+        wake_r: socket.socket | None = None
+        wake_w: socket.socket | None = None
         if not once and idle_sleep > 0:
             # Listening starts before the first look at the queue: a job enqueued after that
-            # look is already a notice waiting.
-            self._listener = Listener(self.using)
+            # look is already a notice waiting. The socketpair lets ``stop()`` (from a signal
+            # handler or another thread) interrupt ``wait()`` at once (#1293).
+            wake_r, wake_w = socket.socketpair()
+            wake_r.setblocking(False)
+            wake_w.setblocking(False)
+            self._wake_w = wake_w
+            if self.stopping:
+                with suppress(OSError):
+                    wake_w.send(b"\x00")
+            self._listener = Listener(self.using, wake_socket=wake_r, should_stop=lambda: self.stopping)
             self._listener.open()
         try:
             while not self.stopping and (max_jobs is None or len(outcomes) < max_jobs):
@@ -423,7 +440,10 @@ class Worker:
                     self._beat("paused", force=True)
                     if once:
                         break
-                    time.sleep(idle_sleep)
+                    if self._listener is None:
+                        time.sleep(idle_sleep)
+                    else:
+                        self._listener.sleep(idle_sleep)
                     continue
                 self._beat()
                 outcome = self.run_once()
@@ -434,8 +454,13 @@ class Worker:
                     continue
                 outcomes.append(outcome)
         finally:
+            self._wake_w = None
             if self._listener is not None:
                 self._listener.close()
                 self._listener = None
+            for sock in (wake_r, wake_w):
+                if sock is not None:
+                    with suppress(OSError):
+                        sock.close()
             self._beat("stopped", force=True)
         return outcomes

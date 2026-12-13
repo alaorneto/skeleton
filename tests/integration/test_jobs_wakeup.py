@@ -74,8 +74,6 @@ def running(worker, **options):
         yield thread
     finally:
         worker.stop()
-        # An idle worker sees the stop only when its wait ends (up to ``idle_sleep``): wake it (#1290).
-        notify()
         thread.join(LIMIT_S)
         assert not thread.is_alive() and failures == []
 
@@ -99,7 +97,7 @@ def test_a_job_enqueued_for_an_idle_worker_starts_at_once(organization):
 
 
 def test_a_worker_back_to_waiting_stops_when_the_block_ends(organization):
-    """``stop()`` alone is seen only when the wait ends (#1290): the block wakes the worker it stops."""
+    """``stop()`` alone interrupts an idle worker already back in ``Listener.wait(60)`` (#1290, #1293)."""
     worker = Worker(worker_id="stop")
     with running(worker, idle_sleep=60.0):
         until(lambda: worker._listener is not None and worker._listener.listening)
@@ -244,3 +242,40 @@ def test_a_worker_that_runs_once_opens_no_listening_connection(organization, mon
     queue(organization)
     worker = Worker(worker_id="once")
     assert len(worker.run(once=True)) == 1 and worker._listener is None and opened == []
+
+
+def test_stop_wakes_an_idle_worker_before_idle_sleep_ends(organization, monkeypatch):
+    """Stopping a worker already blocked in ``Listener.wait(60)`` ends it at once (#1293)."""
+    in_wait = threading.Event()
+    real_wait = Listener.wait
+
+    def wait_and_mark(self, seconds):
+        in_wait.set()
+        return real_wait(self, seconds)
+
+    monkeypatch.setattr(Listener, "wait", wait_and_mark)
+    worker = Worker(worker_id="stop-idle")
+    stopped_at = 0.0
+    with running(worker, idle_sleep=60.0):
+        assert in_wait.wait(LIMIT_S)
+        stopped_at = time.monotonic()
+    assert time.monotonic() - stopped_at < 2.0
+
+
+def test_stop_wakes_a_polling_worker_before_idle_sleep_ends(organization, monkeypatch):
+    """Behind a transaction pooler (no ``LISTEN``), ``stop()`` still interrupts ``idle_sleep`` (#1293)."""
+    monkeypatch.setitem(connection.settings_dict, "DISABLE_SERVER_SIDE_CURSORS", True)
+    in_wait = threading.Event()
+    real_wait = Listener.wait
+
+    def wait_and_mark(self, seconds):
+        in_wait.set()
+        return real_wait(self, seconds)
+
+    monkeypatch.setattr(Listener, "wait", wait_and_mark)
+    worker = Worker(worker_id="stop-pooler")
+    stopped_at = 0.0
+    with running(worker, idle_sleep=60.0):
+        assert in_wait.wait(LIMIT_S)
+        stopped_at = time.monotonic()
+    assert time.monotonic() - stopped_at < 2.0
