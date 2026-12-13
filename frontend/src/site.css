@@ -747,7 +747,8 @@ svg[data-icon] {
     @apply mb-2;
   }
   .page-eyebrow {
-    @apply mb-1 text-xs/5 font-semibold text-fg-brand label-case;
+    @apply mb-1 text-xs/5 font-semibold label-case;
+    color: var(--location-color);
   }
   .page-description {
     @apply mt-1.5 text-sm/6 text-body sm:text-base/7;

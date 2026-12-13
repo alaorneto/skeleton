@@ -79,6 +79,7 @@ A interface do núcleo é construída sobre tokens CSS: basta sobrescrevê-los n
 | Marca do item ativo do menu lateral | `--nav-active-mark` (largura da faixa na borda inicial, padrão `0px`) e `--nav-active-bg` (fundo, padrão o suave da marca) |
 | Altura das linhas de tabela | `--row-height` e `--row-height-dense` (para `.table-dense`); `auto` segue o conteúdo |
 | Traço dos ícones | `--icon-stroke` (padrão `1.6`) |
+| Cor da linha de localização acima do título (`page-eyebrow`) | `--location-color` (padrão `var(--color-fg-brand)`; um tema discreto usa `var(--color-body-subtle)`) |
 | Abas em pílula ou sublinhadas | `--tab-active-bg` (padrão o suave da marca), `--tab-radius` (padrão pílula), `--tab-mark` (marca inferior da aba atual, padrão `0px`) e `--tab-rule` (linha de base, padrão `0px`). Sublinhado: `transparent`, `0`, `3px` e `1px` |
 | Segmentado | `--segmented-track`, `--segmented-border`, `--segmented-active-bg` e `--segmented-active-fg` (por exemplo trilho cinza com a opção ativa em cartão branco) |
 | Modo escuro | `@media (prefers-color-scheme: dark) { :root { … } }` no `theme.css`; nunca use `data-theme`, `[data-color-scheme]` nem script. Quando a pessoa força o modo claro ou escuro, o núcleo serve o mesmo `theme.css` com a media query resolvida para a escolha dela: o tema não precisa conhecer a preferência |
@@ -86,7 +87,7 @@ A interface do núcleo é construída sobre tokens CSS: basta sobrescrevê-los n
 | Logo para fundo escuro | `images.logo_dark` |
 | Símbolo / favicon | `images.icon` (PNG 512 × 512) |
 
-O contrato estável para o CSS do tema compreende os tokens `--color-*`, `--radius-*`, `--font-*`, as escolhas de estilo da tabela acima (`--label-*`, `--nav-active-*`, `--row-height*`, `--icon-stroke`, `--tab-*`, `--segmented-*`) e as classes de componente listadas em [UI](ui-design.md#marca-e-tema-da-instância). Classes utilitárias do Tailwind e a estrutura interna dos templates **não** fazem parte do contrato e podem mudar entre versões.
+O contrato estável para o CSS do tema compreende os tokens `--color-*`, `--radius-*`, `--font-*`, as escolhas de estilo da tabela acima (`--label-*`, `--nav-active-*`, `--row-height*`, `--icon-stroke`, `--location-color`, `--tab-*`, `--segmented-*`) e as classes de componente listadas em [UI](ui-design.md#marca-e-tema-da-instância). Classes utilitárias do Tailwind e a estrutura interna dos templates **não** fazem parte do contrato e podem mudar entre versões.
 
 Exemplo mínimo de `theme.css`:
 

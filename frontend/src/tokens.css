@@ -184,6 +184,7 @@
  *   --nav-active-bg: fundo desse item.
  * - --row-height e --row-height-dense: altura mínima das linhas de tabela (auto: pelo conteúdo).
  * - --icon-stroke: espessura do traço dos ícones do núcleo.
+ * - --location-color: cor da linha de localização acima do título (page-eyebrow).
  * - --tab-* e --segmented-*: forma das abas e do segmentado (#1258).
  */
 :root {
@@ -194,6 +195,7 @@
   --row-height: auto;
   --row-height-dense: auto;
   --icon-stroke: 1.6;
+  --location-color: var(--color-fg-brand);
   /* Abas entre telas (#1258): pílula por padrão; um tema faz sublinhado com fundo transparente,
    * raio 0, marca de 3px e linha de base de 1px. */
   --tab-active-bg: var(--color-brand-softer);

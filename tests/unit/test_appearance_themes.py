@@ -142,6 +142,7 @@ STYLE_TOKENS = {
     "--row-height": "auto",
     "--row-height-dense": "auto",
     "--icon-stroke": "1.6",
+    "--location-color": "var(--color-fg-brand)",
     "--radius-marker": ".25rem",
     "--color-identity": "var(--color-slate-700)",
     "--color-identity-soft": "var(--color-slate-100)",
