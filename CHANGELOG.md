@@ -2,6 +2,61 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.25.0](https://github.com/alaorneto/skeleton/compare/v0.24.0...v0.25.0) — 2026-12-13
+
+### Funcionalidades
+
+- Mostrar o log da operação na tela, com segredos redigidos ([#1232](https://github.com/alaorneto/skeleton/issues/1232)) — PR [#1270](https://github.com/alaorneto/skeleton/pull/1270)
+- Diagnosticar a instalação pelo agente e apontar o remédio de cada problema ([#1233](https://github.com/alaorneto/skeleton/issues/1233)) — PR [#1270](https://github.com/alaorneto/skeleton/pull/1270)
+- Executar pela tela a limpeza, o cancelamento de preparação e a reconstrução do release ativo ([#1234](https://github.com/alaorneto/skeleton/issues/1234)) — PR [#1270](https://github.com/alaorneto/skeleton/pull/1270)
+- Ajustar pela tela a configuração operacional do agente ([#1238](https://github.com/alaorneto/skeleton/issues/1238)) — PR [#1270](https://github.com/alaorneto/skeleton/pull/1270)
+- Esquecer um nó e transferir o primário pela página Nós ([#1239](https://github.com/alaorneto/skeleton/issues/1239)) — PR [#1270](https://github.com/alaorneto/skeleton/pull/1270)
+- Expor aos temas tokens para as escolhas de estilo do núcleo ([#1255](https://github.com/alaorneto/skeleton/issues/1255)) — PR [#1271](https://github.com/alaorneto/skeleton/pull/1271)
+- Organizar o shell em duas colunas, com trilho em painel e cabeçalho com ícones ([#1256](https://github.com/alaorneto/skeleton/issues/1256)) — PR [#1271](https://github.com/alaorneto/skeleton/pull/1271)
+- Abrir a busca global como paleta de comandos com Ctrl K ([#1257](https://github.com/alaorneto/skeleton/issues/1257)) — PR [#1271](https://github.com/alaorneto/skeleton/pull/1271)
+- Dar forma própria a cada nível de navegação: abas, segmentado e chips ([#1258](https://github.com/alaorneto/skeleton/issues/1258)) — PR [#1271](https://github.com/alaorneto/skeleton/pull/1271)
+- Acrescentar os componentes que faltam: botão suave, botão de ícone, avatar, indicador com ladrilho e outros ([#1259](https://github.com/alaorneto/skeleton/issues/1259)) — PR [#1271](https://github.com/alaorneto/skeleton/pull/1271)
+- Confirmar ações reversíveis com um aviso que oferece desfazer ([#1260](https://github.com/alaorneto/skeleton/issues/1260)) — PR [#1271](https://github.com/alaorneto/skeleton/pull/1271)
+- Calcular no agente as ações de atualização possíveis ([#1242](https://github.com/alaorneto/skeleton/issues/1242)) — PR [#1282](https://github.com/alaorneto/skeleton/pull/1282)
+- Adicionar a central de Ajuda e suporte no cabeçalho e no shell (T41–T44 v6) ([#1278](https://github.com/alaorneto/skeleton/issues/1278)) — PR [#1292](https://github.com/alaorneto/skeleton/pull/1292)
+- Adicionar o canal de suporte da plataforma ao núcleo (platform:support, índice de chamados e rotas de plataforma de apps first-party) ([#1283](https://github.com/alaorneto/skeleton/issues/1283)) — PR [#1292](https://github.com/alaorneto/skeleton/pull/1292)
+- Criar a app first-party da central de Ajuda (skeleton_helpcenter) ([#1284](https://github.com/alaorneto/skeleton/issues/1284)) — PR [#1292](https://github.com/alaorneto/skeleton/pull/1292)
+- Criar a app first-party de chamados de suporte da plataforma (skeleton_support) ([#1285](https://github.com/alaorneto/skeleton/issues/1285)) — PR [#1292](https://github.com/alaorneto/skeleton/pull/1292)
+- Permitir que apps publiquem atalhos no cabeçalho e no menu da conta por encaixes do núcleo ([#1289](https://github.com/alaorneto/skeleton/issues/1289)) — PR [#1296](https://github.com/alaorneto/skeleton/pull/1296)
+
+### Melhorias
+
+- Tirar a leitura separada do perfil, pré-carregar a fonte e servir estáticos em Brotli ([#1225](https://github.com/alaorneto/skeleton/issues/1225)) — PR [#1269](https://github.com/alaorneto/skeleton/pull/1269)
+- Registrar por que o agente novo não montou ou não subiu ([#1236](https://github.com/alaorneto/skeleton/issues/1236)) — PR [#1270](https://github.com/alaorneto/skeleton/pull/1270)
+- Reconciliar a configuração do agente com o ambiente a cada partida ([#1237](https://github.com/alaorneto/skeleton/issues/1237)) — PR [#1270](https://github.com/alaorneto/skeleton/pull/1270)
+- Aplicar o shell, os níveis de navegação e a hierarquia de ações nas telas do núcleo ([#1261](https://github.com/alaorneto/skeleton/issues/1261)) — PR [#1271](https://github.com/alaorneto/skeleton/pull/1271)
+- Atualizar o agente antes de preparar qualquer plano ([#1241](https://github.com/alaorneto/skeleton/issues/1241)) — PR [#1282](https://github.com/alaorneto/skeleton/pull/1282)
+- Renomear a biblioteca Agenda para Calendário ([#1288](https://github.com/alaorneto/skeleton/issues/1288)) — PR [#1295](https://github.com/alaorneto/skeleton/pull/1295)
+- Medir e indexar a ordenação das listas genéricas ([#1224](https://github.com/alaorneto/skeleton/issues/1224)) — PR [#1299](https://github.com/alaorneto/skeleton/pull/1299)
+
+### Correções
+
+- Manter o agente no ar com arquivo de estado ilegível ([#1235](https://github.com/alaorneto/skeleton/issues/1235)) — PR [#1270](https://github.com/alaorneto/skeleton/pull/1270)
+- Corrigir duas corridas que fazem testes falharem de vez em quando ([#1272](https://github.com/alaorneto/skeleton/issues/1272)) — PR [#1273](https://github.com/alaorneto/skeleton/pull/1273)
+- Corrigir a corrida que faz os testes de aviso do worker falharem de vez em quando ([#1290](https://github.com/alaorneto/skeleton/issues/1290)) — PR [#1282](https://github.com/alaorneto/skeleton/pull/1282)
+- Corrigir corridas em SiteDomainClaim e na parada do worker em Listener.wait ([#1293](https://github.com/alaorneto/skeleton/issues/1293)) — PR [#1294](https://github.com/alaorneto/skeleton/pull/1294)
+
+### Documentação
+
+- Alinhar a documentação de interface, temas e navegação ao sistema de design v6 ([#1274](https://github.com/alaorneto/skeleton/issues/1274)) — PR [#1281](https://github.com/alaorneto/skeleton/pull/1281)
+- Versionar o sistema de design em FigCraft na pasta design/ ([#1297](https://github.com/alaorneto/skeleton/issues/1297)) — PR [#1298](https://github.com/alaorneto/skeleton/pull/1298)
+
+### Manutenção
+
+- Exigir texto e remédio pela tela para cada código de erro do agente ([#1240](https://github.com/alaorneto/skeleton/issues/1240)) — PR [#1270](https://github.com/alaorneto/skeleton/pull/1270)
+- Desenhar as telas de atualização a partir das ações do agente ([#1243](https://github.com/alaorneto/skeleton/issues/1243)) — PR [#1282](https://github.com/alaorneto/skeleton/pull/1282)
+- Ensaiar a atualização pelo caminho do operador, da versão publicada, com falhas injetadas ([#1244](https://github.com/alaorneto/skeleton/issues/1244)) — PR [#1282](https://github.com/alaorneto/skeleton/pull/1282)
+- Não deixar o repositório da Microsoft da imagem do runner derrubar o apt-get do CI ([#1291](https://github.com/alaorneto/skeleton/issues/1291)) — PR [#1282](https://github.com/alaorneto/skeleton/pull/1282)
+- **deps:** Bump redis from 8.12.0 to 8.12.1 (PR [#1266](https://github.com/alaorneto/skeleton/pull/1266))
+- **deps:** Bump redis from 8.12.0 to 8.12.1 in /deploy/data-server (PR [#1267](https://github.com/alaorneto/skeleton/pull/1267))
+- **deps:** Bump keycloak/keycloak from 26.8.2-3 to 26.8.2-4 (PR [#1265](https://github.com/alaorneto/skeleton/pull/1265))
+- **deps-dev:** Bump the frontend group in /frontend with 5 updates (PR [#1268](https://github.com/alaorneto/skeleton/pull/1268)) — parte de [#1073](https://github.com/alaorneto/skeleton/issues/1073)
+
 ## [0.24.0](https://github.com/alaorneto/skeleton/compare/v0.23.0...v0.24.0) — 2026-12-12
 
 ### ⚠ Mudanças incompatíveis
