@@ -19,7 +19,7 @@ from skeleton.appearance.themes import BUILTIN_THEMES, ThemeFont, ThemeValues, r
 from skeleton.web.instance_brand import instance_brand
 
 STATIC = Path(settings.BASE_DIR) / "skeleton" / "web" / "static"
-FONT = "skeleton/web/vendor/ibm-plex-sans-5.3.0/ibm-plex-sans-latin-wght-normal.woff2"
+FONT = "skeleton/web/vendor/ibm-plex-sans-5.3.1/ibm-plex-sans-latin-wght-normal.woff2"
 COMPONENT = Template('{% include "skeleton/web/components/font-preload.html" %}')
 PRELOAD = re.compile(r'<link rel="preload" href="([^"]+)" as="font" type="font/woff2" crossorigin>')
 FACE = ThemeFont("Aurora Sans", "400 700", "normal", "/brand/fonts/aurora-sans.woff2?v=0123456789ab")
