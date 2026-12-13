@@ -36,6 +36,9 @@ Not part of the core: the core never imports ``tools/``.
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
+import hmac
 import http.client
 import json
 import os
@@ -168,9 +171,15 @@ from skeleton.accounts.services import bootstrap_identity, create_identity, crea
 from skeleton.tenancy.context import system_context
 
 # The platform administrator the operator steps log in as (#1244); the password comes from the job.
-bootstrap_identity(
+# A platform administrator has a second factor (the production profile requires it), so the operator
+# has a TOTP whose secret also comes from the job.
+from allauth.mfa.totp.internal.auth import TOTP
+
+operator, _ = bootstrap_identity(
     email="{OPERATOR_EMAIL}", organization="operator", name="Operator", password=os.environ["REHEARSAL_PASSWORD"]
 )
+with system_context(reason="rehearsal:seed"):
+    TOTP.activate(operator, os.environ["REHEARSAL_TOTP_SECRET"])
 
 with system_context(reason="rehearsal:seed"):
     people = []
@@ -335,6 +344,19 @@ def packages(out: Path, base_tag: str | None) -> dict[str, str]:
 
 # --------------------------------------------------------------------------- the operator's screens (#1244)
 
+TOTP_PERIOD = 30
+
+
+def totp_code(secret: str, at: float | None = None) -> str:
+    """The 6-digit TOTP of ``secret`` (base32, RFC 6238 with SHA-1 and 30 s, as allauth uses)."""
+    key = base64.b32decode(secret.upper() + "=" * (-len(secret) % 8))
+    counter = int((time.time() if at is None else at) // TOTP_PERIOD).to_bytes(8, "big")
+    digest = hmac.new(key, counter, hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    value = int.from_bytes(digest[offset : offset + 4], "big") & 0x7FFFFFFF
+    return f"{value % 1_000_000:06d}"
+
+
 TERMINAL = frozenset({"succeeded", "failed", "cancelled", "restored", "interrupted", "discarded"})
 OPERATION_PATH = re.compile(r"/platform/updates/operations/([0-9a-f-]{36})/")
 RESCUE_CODE = re.compile(r"\b[A-Z0-9]{5}(?:-[A-Z0-9]{5}){5}\b")
@@ -497,11 +519,22 @@ class Browser:
             "POST", form["target"], body=b"".join(parts), content_type=f"multipart/form-data; boundary={boundary}"
         )
 
-    def login(self, email: str, password: str) -> None:
+    def login(self, email: str, password: str, totp_secret: str | None = None) -> None:
+        """Password, then the TOTP challenge; a code already used in this period waits for the next."""
         self.get("/accounts/login/")
         self.submit(self.form(field="password"), {"login": email, "password": password})
         if "/accounts/login/" in self.path:
             raise SystemExit("The login was refused")
+        for _ in range(3):
+            if "/accounts/2fa/" not in self.path:
+                return
+            if totp_secret is None:
+                raise SystemExit("The login asks for a second factor and no TOTP secret was given")
+            challenge = self.form(field="code")
+            self.submit(challenge, {"code": totp_code(totp_secret)})
+            if "/accounts/2fa/" in self.path:
+                time.sleep(TOTP_PERIOD - time.time() % TOTP_PERIOD + 1)
+        raise SystemExit("The TOTP code was refused")
 
 
 def public_phase(browser: Browser) -> str | None:
@@ -641,7 +674,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(rehearsal_bases(tags.stdout.split(), release=options.release == "true")))
     elif options.command == "operator":
         browser = Browser(options.url, host=options.host)
-        browser.login(OPERATOR_EMAIL, os.environ["REHEARSAL_PASSWORD"])
+        browser.login(OPERATOR_EMAIL, os.environ["REHEARSAL_PASSWORD"], os.environ.get("REHEARSAL_TOTP_SECRET"))
         if options.step == "update":
             print(json.dumps(operator_update(browser, options.package, timeout=options.timeout)))
         elif options.step == "follow":

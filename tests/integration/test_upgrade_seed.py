@@ -16,7 +16,13 @@ def fingerprint():
             return cursor.fetchone()[0]
 
 
-def test_the_seed_creates_people_and_organizations_and_the_fingerprint_sees_them(capsys):
+def test_the_seed_creates_people_and_organizations_and_the_fingerprint_sees_them(capsys, monkeypatch, settings):
+    from cryptography.fernet import Fernet
+
+    # The job gives the operator's password and TOTP secret (#1244).
+    monkeypatch.setenv("REHEARSAL_PASSWORD", "Operator-only-2026!")
+    monkeypatch.setenv("REHEARSAL_TOTP_SECRET", "JBSWY3DPEHPK3PXP")
+    settings.MFA_ENCRYPTION_KEYS = [Fernet.generate_key()]
     before = fingerprint()
     exec(rehearsal.SEED, {})  # noqa: S102 - the very text manage.py shell runs in the job
     assert "seeded 3 people and 2 organizations" in capsys.readouterr().out
@@ -25,4 +31,15 @@ def test_the_seed_creates_people_and_organizations_and_the_fingerprint_sees_them
     with owner_connection() as connection, connection.cursor() as cursor:
         cursor.execute("SELECT count(*) FROM skeleton.sk_tenancy_organization WHERE slug LIKE 'rehearsal-%'")
         assert cursor.fetchone() == (2,)
+    from allauth.mfa.models import Authenticator
+
+    from skeleton.accounts.mfa import has_totp
+    from skeleton.accounts.models import User
+    from skeleton.accounts.platform import is_platform_admin
+    from skeleton.tenancy.context import system_context
+
+    with system_context(reason="test:rehearsal-seed"):
+        operator = User.objects.get(email=rehearsal.OPERATOR_EMAIL)
+        assert is_platform_admin(operator) and has_totp(operator)
+        assert Authenticator.objects.filter(user=operator).count() == 1
     connections["default"].close()

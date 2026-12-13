@@ -2,7 +2,7 @@
 
 A small HTTP server stands for the web: it sets a CSRF cookie, checks the ``Origin`` and the token of
 each ``POST``, redirects like Django, prepares the plan in two reads and closes the site with the
-maintenance page while the operation runs.
+maintenance page while the operation runs. The login asks for the TOTP of the platform administrator.
 """
 
 import re
@@ -18,6 +18,8 @@ OPERATION = "0b6f5f0e-1111-4222-8333-444455556666"
 PLAN = "9a6f5f0e-1111-4222-8333-444455556666"
 TOKEN = "csrf-token-value"
 CODE = "ABCDE-FGHIJ-KLMNO-PQRST-UVWXY-Z2345"
+SECRET = "JBSWY3DPEHPK3PXP"
+CHALLENGE = "/accounts/2fa/authenticate/"
 
 
 def page(*forms, state=None):
@@ -57,6 +59,8 @@ class Web(BaseHTTPRequestHandler):
         if path == "/accounts/login/":
             fields = '<input name="login"><input type="password" name="password">'
             return self.reply(200, page(form("", fields)), cookie=f"csrftoken={TOKEN}; Secure; HttpOnly")
+        if path == CHALLENGE and "mfa=pending" in self.headers.get("Cookie", ""):
+            return self.reply(200, page(form("", '<input name="code" autocomplete="one-time-code">')))
         if "sessionid=ok" not in self.headers.get("Cookie", ""):
             return self.reply(302, location="/accounts/login/")
         if path == "/platform/updates/upload/":
@@ -117,6 +121,11 @@ class Web(BaseHTTPRequestHandler):
         if self.path == "/accounts/login/":
             if (values.get("login"), values.get("password")) != (rehearsal.OPERATOR_EMAIL, "secret"):
                 return self.reply(200, page(form("", '<input type="password" name="password">')))
+            return self.reply(302, location=CHALLENGE, cookie="mfa=pending; Secure; HttpOnly")
+        if self.path == CHALLENGE:
+            self.state["codes"] = self.state.get("codes", 0) + 1
+            if values.get("code") != rehearsal.totp_code(SECRET) or self.state.get("refuse_codes"):
+                return self.reply(200, page(form("", '<input name="code">')))
             return self.reply(302, location="/platform/", cookie="sessionid=ok; Secure; HttpOnly; SameSite=Lax")
         if self.path == "/platform/":
             return self.reply(200, "home")
@@ -153,7 +162,7 @@ def web(monkeypatch):
 def test_the_operator_updates_through_the_screens(web, tmp_path, subtests):
     package = tmp_path / "next.release.skapp"
     package.write_bytes(b"PACKAGE-BYTES")
-    web.login(rehearsal.OPERATOR_EMAIL, "secret")
+    web.login(rehearsal.OPERATOR_EMAIL, "secret", SECRET)
     result = rehearsal.operator_update(web, package, timeout=60)
     with subtests.test("the operation ends as its page says"):
         assert result == {"id": OPERATION, "state": "succeeded"}
@@ -171,7 +180,7 @@ def test_a_refused_login_stops_the_rehearsal(web):
 
 
 def test_settings_and_rescue_codes_come_from_the_screens(web):
-    web.login(rehearsal.OPERATOR_EMAIL, "secret")
+    web.login(rehearsal.OPERATOR_EMAIL, "secret", SECRET)
     rehearsal.operator_setting(web, "auto_rollback", "false")
     assert Web.state["setting"] == {"csrfmiddlewaretoken": TOKEN, "revision": "4", "auto_rollback": "false"}
     assert rehearsal.operator_rescue_code(web) == CODE
@@ -180,19 +189,19 @@ def test_settings_and_rescue_codes_come_from_the_screens(web):
 def test_a_site_left_closed_is_reported_as_maintenance(web, monkeypatch):
     clock = iter(range(0, 10_000, 30))
     monkeypatch.setattr(rehearsal.time, "monotonic", lambda: next(clock))
-    web.login(rehearsal.OPERATOR_EMAIL, "secret")
+    web.login(rehearsal.OPERATOR_EMAIL, "secret", SECRET)
     Web.state.update(approved={"plan_digest": "d"}, reads=-100)
     assert rehearsal.follow(web, OPERATION, timeout=5000) == {"id": OPERATION, "state": "maintenance"}
 
 
 def test_the_launchers_phase_ends_the_wait_at_once(web):
-    web.login(rehearsal.OPERATOR_EMAIL, "secret")
+    web.login(rehearsal.OPERATOR_EMAIL, "secret", SECRET)
     Web.state.update(approved={"plan_digest": "d"}, reads=-100, phase="attention")
     assert rehearsal.follow(web, OPERATION, timeout=60) == {"id": OPERATION, "state": "maintenance"}
 
 
 def test_a_redirect_off_the_site_is_refused(web):
-    web.login(rehearsal.OPERATOR_EMAIL, "secret")
+    web.login(rehearsal.OPERATOR_EMAIL, "secret", SECRET)
     web.host = "elsewhere.example"  # The site answers with its own address: never followed elsewhere.
     body = f"csrfmiddlewaretoken={TOKEN}".encode()
     with pytest.raises(SystemExit, match="off the site"):
@@ -212,4 +221,25 @@ def test_the_bases_are_the_latest_or_the_three_latest_on_a_release():
 def test_the_seed_creates_the_operator_with_the_jobs_password():
     assert rehearsal.OPERATOR_EMAIL in rehearsal.SEED
     assert 'os.environ["REHEARSAL_PASSWORD"]' in rehearsal.SEED
+    assert 'TOTP.activate(operator, os.environ["REHEARSAL_TOTP_SECRET"])' in rehearsal.SEED
     assert not re.search(r"password=\"[^\"]*\"\)\n\)", rehearsal.SEED)
+
+
+def test_the_totp_code_is_the_one_of_rfc_6238_and_allauth():
+    # RFC 6238, appendix B (SHA-1), last 6 of the 8 digits.
+    secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"  # base32 of "12345678901234567890"
+    assert rehearsal.totp_code(secret, at=59) == "287082"
+    assert rehearsal.totp_code(secret, at=1111111109) == "081804"
+    assert rehearsal.totp_code(secret, at=2000000000) == "279037"
+    from allauth.mfa.totp.internal.auth import format_hotp_value, hotp_value
+
+    assert rehearsal.totp_code(SECRET, at=1_800_000_000) == format_hotp_value(hotp_value(SECRET, 1_800_000_000 // 30))
+
+
+def test_the_login_answers_the_second_factor(web):
+    with pytest.raises(SystemExit, match="no TOTP secret"):
+        web.login(rehearsal.OPERATOR_EMAIL, "secret")
+    Web.state["refuse_codes"] = True
+    with pytest.raises(SystemExit, match="TOTP code was refused"):
+        web.login(rehearsal.OPERATOR_EMAIL, "secret", SECRET)
+    assert Web.state["codes"] == 3  # A refused code waits for the next period, three times at most.

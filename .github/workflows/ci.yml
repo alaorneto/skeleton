@@ -801,6 +801,10 @@ jobs:
           password=$(python -c 'import secrets; print(secrets.token_urlsafe(24))')
           echo "::add-mask::$password"
           echo "REHEARSAL_PASSWORD=$password" >> "$GITHUB_ENV"
+          # Its second factor too: a platform administrator needs one in production.
+          totp=$(python -c 'import base64, secrets; print(base64.b32encode(secrets.token_bytes(20)).decode())')
+          echo "::add-mask::$totp"
+          echo "REHEARSAL_TOTP_SECRET=$totp" >> "$GITHUB_ENV"
           stack="$RUNNER_TEMP/rehearsal/stack"
           chmod -R a+rX "$stack"
           cat "$stack/versions.json"
@@ -849,7 +853,6 @@ jobs:
           BILLING_ENCRYPTION_KEYS=$(fernet)
           APP_SECRET_ENCRYPTION_KEYS=$(fernet)
           DJANGO_TRUST_PROXY=true
-          SKELETON_REQUIRE_ADMIN_MFA=false
           EOF
           # The first start builds the published release with the project files of this tree's images:
           # the example app follows this tree's core and may use what the published one lacks, and the
@@ -881,7 +884,7 @@ jobs:
           healthy agent
           healthy web
           release_is "$(jq -r .base "$STACK/versions.json")"
-          node exec -T -e REHEARSAL_PASSWORD="$REHEARSAL_PASSWORD" web sh -c 'cd /releases/current && SKELETON_PROJECT_ROOT=$PWD SKELETON_DEPLOYMENT_INVENTORY=$PWD/inventory.json PYTHONPATH=$PWD exec .venv/bin/python manage.py shell' < "$STACK/seed.py"
+          node exec -T -e REHEARSAL_PASSWORD="$REHEARSAL_PASSWORD" -e REHEARSAL_TOTP_SECRET="$REHEARSAL_TOTP_SECRET" web sh -c 'cd /releases/current && SKELETON_PROJECT_ROOT=$PWD SKELETON_DEPLOYMENT_INVENTORY=$PWD/inventory.json PYTHONPATH=$PWD exec .venv/bin/python manage.py shell' < "$STACK/seed.py"
           [ "$(sql "SELECT count(*) FROM skeleton.sk_tenancy_organization WHERE slug LIKE 'rehearsal-%'")" = 2 ]
       - name: Atualização para este PR, com os dados
         if: steps.scope.outputs.run == 'true'
