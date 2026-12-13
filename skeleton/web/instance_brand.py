@@ -22,7 +22,7 @@ PATHS = {
 
 
 def instance_brand(appearance: Any, *, safe: bool = False) -> dict[str, str]:
-    """``{name, footer_text, color, theme_url, logo_url, logo_dark_url, icon_url, manifest_url}`` of ``appearance``."""
+    """``{name, footer_text, color, theme_url, logo_url, logo_dark_url, icon_url, manifest_url, own_font}``."""
     version = appearance.theme_safe_version if safe else appearance.theme_version
     theme_url = ""
     if version:
@@ -44,6 +44,8 @@ def instance_brand(appearance: Any, *, safe: bool = False) -> dict[str, str]:
         "manifest_url": PATHS["manifest"]
         if appearance.product_name or appearance.icon_version or appearance.brand_color
         else "",
+        # #1225: "1" when the active theme replaces the core font; the shell then does not preload it.
+        "own_font": "1" if getattr(appearance, "own_font", False) else "",
     }
 
 

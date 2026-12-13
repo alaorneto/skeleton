@@ -73,12 +73,21 @@ A interface do núcleo é construída sobre tokens CSS: basta sobrescrevê-los n
 | Tipografia do corpo | uma entrada em `fonts` e `tokens.font_family` (passa a ser a primeira família de `--font-sans`) |
 | Tipografia dos títulos | outra entrada em `fonts` e uma regra como `h1, h2, .page-header h1 { font-family: "Aurora Display", var(--font-sans); }` |
 | Sombras | `--shadow-card` e `--shadow-pop` |
+| Cor de identidade (avatares, ladrilhos de ícone; nunca ação) | `--color-identity` (texto) e `--color-identity-soft` (fundo), também no modo escuro |
+| Raio dos marcadores (situação sem ponto) | `--radius-marker` (padrão 4px) |
+| Rótulos curtos em caixa-alta ou em caixa de frase | `--label-transform` (`uppercase` ou `none`) e `--label-tracking` (`0.025em` ou `normal`): cabeçalho de tabela, título de grupo do menu, rótulo de indicador, sobretítulo da página |
+| Marca do item ativo do menu lateral | `--nav-active-mark` (largura da faixa na borda inicial, padrão `0px`) e `--nav-active-bg` (fundo, padrão o suave da marca) |
+| Altura das linhas de tabela | `--row-height` e `--row-height-dense` (para `.table-dense`); `auto` segue o conteúdo |
+| Traço dos ícones | `--icon-stroke` (padrão `1.6`) |
+| Cor da linha de localização acima do título (`page-eyebrow`) | `--location-color` (padrão `var(--color-fg-brand)`; um tema discreto usa `var(--color-body-subtle)`) |
+| Abas em pílula ou sublinhadas | `--tab-active-bg` (padrão o suave da marca), `--tab-radius` (padrão pílula), `--tab-mark` (marca inferior da aba atual, padrão `0px`) e `--tab-rule` (linha de base, padrão `0px`). Sublinhado: `transparent`, `0`, `3px` e `1px` |
+| Segmentado | `--segmented-track`, `--segmented-border`, `--segmented-active-bg` e `--segmented-active-fg` (por exemplo trilho cinza com a opção ativa em cartão branco) |
 | Modo escuro | `@media (prefers-color-scheme: dark) { :root { … } }` no `theme.css`; nunca use `data-theme`, `[data-color-scheme]` nem script. Quando a pessoa força o modo claro ou escuro, o núcleo serve o mesmo `theme.css` com a media query resolvida para a escolha dela: o tema não precisa conhecer a preferência |
 | Logo horizontal | `images.logo` (cabeçalho e e-mails) |
 | Logo para fundo escuro | `images.logo_dark` |
 | Símbolo / favicon | `images.icon` (PNG 512 × 512) |
 
-O contrato estável para o CSS do tema compreende os tokens `--color-*`, `--radius-*`, `--font-*` e as classes de componente listadas em [UI](ui-design.md#marca-e-tema-da-instância). Classes utilitárias do Tailwind e a estrutura interna dos templates **não** fazem parte do contrato e podem mudar entre versões.
+O contrato estável para o CSS do tema compreende os tokens `--color-*`, `--radius-*`, `--font-*`, as escolhas de estilo da tabela acima (`--label-*`, `--nav-active-*`, `--row-height*`, `--icon-stroke`, `--location-color`, `--tab-*`, `--segmented-*`) e as classes de componente listadas em [UI](ui-design.md#marca-e-tema-da-instância). Classes utilitárias do Tailwind e a estrutura interna dos templates **não** fazem parte do contrato e podem mudar entre versões.
 
 Exemplo mínimo de `theme.css`:
 
@@ -108,6 +117,8 @@ Todo CSS personalizado passa pela [barreira do CSS personalizado](appearance.md#
 O pacote aceita apenas arquivos `.woff2` (com cabeçalho WOFF2 de 48 bytes validado: assinatura `wOF2`, `flavor`, tamanho exato, `numTables > 0` e offsets), até 8 por tema, cada um com até 512 KiB, posicionados diretamente em `fonts/`. Converta arquivos `.ttf` ou `.otf` para `.woff2` com a ferramenta de sua preferência e confirme que a licença permite auto-hospedagem (armazene os arquivos de licença em `LICENSES/`).
 
 Fontes variáveis declaram a faixa de pesos (`"weight": "100 900"`); fontes estáticas declaram um peso por arquivo (`"400"`, `"600"`). O núcleo gera automaticamente o `@font-face` (com `font-display: swap`) apontando para `/brand/fonts/<arquivo>`, mantendo a IBM Plex Sans do núcleo como fallback na pilha tipográfica.
+
+As páginas pré-carregam a IBM Plex Sans do núcleo, para o texto aparecer na fonte final sem esperar o CSS ([#1225](https://github.com/alaorneto/skeleton/issues/1225)). Um tema que troca a fonte deixa de pré-carregá-la, porque um arquivo que ninguém usa só gasta banda: `tokens.font_family` com a fonte no pacote, `tokens.font` `system` ou `serif`, ou um `theme.css` que define `--font-sans` ou `font-family` (mesmo que só para os títulos). A fonte do próprio tema não é pré-carregada.
 
 ## Logos e ícone
 

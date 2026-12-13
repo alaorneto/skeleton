@@ -16,6 +16,11 @@
   wysiwyg: false;
 }
 
+/* Ícones do núcleo (components/icon.html sem `stroke`): traço pelo token do tema (#1255). */
+svg[data-icon] {
+  stroke-width: var(--icon-stroke);
+}
+
 /* Fontes de classes: somente templates e JS do próprio projeto. */
 @source "../../skeleton/**/templates/**/*.html";
 @source "../../skeleton/contrib";
@@ -24,6 +29,8 @@
 @source "./markdown-editor";
 @source "../../skeleton/system/app_template/*.html-tpl";
 @source "../../examples/notes/templates";
+/* Variantes montadas por nome em components/icon-button.html e usadas por apps (#1259). */
+@source inline("btn-secondary btn-ghost btn-soft btn-danger-outline");
 
 
 /* ------------------------------------------------------------------ */
@@ -147,6 +154,12 @@
 /* ------------------------------------------------------------------ */
 /* Componentes reutilizados pelos templates do núcleo e das apps.       */
 /* ------------------------------------------------------------------ */
+/* Rótulo curto: caixa e espaçamento vêm dos tokens do tema (#1255). */
+@utility label-case {
+  text-transform: var(--label-transform);
+  letter-spacing: var(--label-tracking);
+}
+
 @utility btn {
   @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-base border px-4 py-2.5 text-center text-sm/5 font-medium whitespace-nowrap no-underline shadow-xs transition-colors select-none disabled:cursor-not-allowed disabled:opacity-55 aria-disabled:pointer-events-none aria-disabled:opacity-55;
   & svg {
@@ -172,7 +185,154 @@
   @apply gap-1.5 px-3 py-1.5 text-xs/5;
 }
 
+/* Ação forte de uma linha de tabela (#1259): fundo suave da cor de ação, sem competir com o primário da tela. */
+@utility btn-soft {
+  @apply border-transparent bg-brand-softer text-fg-brand shadow-none hover:bg-brand-soft;
+}
+/* Botão só de ícone (components/icon-button.html): quadrado, nome no aria-label e na dica. */
+@utility btn-icon {
+  @apply relative size-10 shrink-0 px-0 py-0;
+  &.btn-sm {
+    @apply size-8 px-0 py-0;
+  }
+  & .counter {
+    @apply absolute -end-1.5 -top-1.5 min-w-4 px-1 py-0 text-[0.6875rem]/4 ring-2 ring-neutral-primary-soft;
+  }
+}
+
 @layer components {
+  /* Dica de um controle só de ícone (data-tooltip): aparece no hover e no foco, sem script (#1259). */
+  [data-tooltip]::after {
+    content: attr(data-tooltip);
+    @apply pointer-events-none invisible absolute top-full left-1/2 z-50 mt-1.5 -translate-x-1/2 rounded-sm bg-heading px-2 py-1 text-xs/4 font-medium whitespace-nowrap text-canvas opacity-0 transition-opacity;
+  }
+  [data-tooltip]:hover::after,
+  [data-tooltip]:focus-visible::after {
+    @apply visible opacity-100 delay-300;
+  }
+  @media (hover: none) {
+    [data-tooltip]::after {
+      display: none;
+    }
+  }
+
+  /* Aviso com desfazer (#1260): site.js põe .toast na mensagem com data-undo; sem script ela fica na lista. */
+  .message.toast {
+    @apply fixed inset-x-4 bottom-4 z-50 mx-auto max-w-md items-center shadow-pop sm:bottom-6;
+  }
+
+  /* Avatar e célula de pessoa (#1259): cor de identidade do tema, nunca a de ação. */
+  .avatar {
+    @apply inline-grid size-8 shrink-0 place-items-center rounded-full bg-identity-soft text-xs/none font-semibold text-identity select-none;
+  }
+  .avatar-sm {
+    @apply size-6 text-[0.625rem];
+  }
+  .avatar-lg {
+    @apply size-10 text-sm/none;
+  }
+  .cell-person {
+    @apply flex min-w-0 items-center gap-3;
+  }
+  .cell-person-name {
+    @apply block truncate text-sm/5 font-medium text-heading;
+  }
+  .cell-person-meta {
+    @apply block truncate text-xs/5 text-body-subtle;
+  }
+
+  /* Grade de horários (#1259): <label class="slot"><input type="radio" class="sr-only">…</label>. */
+  .slot-grid {
+    @apply grid grid-cols-[repeat(auto-fill,minmax(5.5rem,1fr))] gap-2;
+  }
+  .slot {
+    @apply flex min-h-11 cursor-pointer items-center justify-center rounded-base border border-default-medium bg-neutral-primary-soft px-3 py-2 text-sm/5 font-medium text-heading tabular-nums transition-colors hover:border-default-strong has-[:checked]:border-brand has-[:checked]:bg-brand-softer has-[:checked]:font-semibold has-[:checked]:text-fg-brand has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-55 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus;
+  }
+
+  /* Caixa de registro selado (components/seal-box.html, #1259). */
+  .seal-box {
+    @apply flex items-start gap-3 rounded-card border border-success-subtle bg-success-soft px-4 py-3;
+  }
+  .seal-box-title {
+    @apply text-sm/5 font-semibold text-fg-success-strong;
+  }
+  .seal-box-text {
+    @apply mt-0.5 text-sm/5 text-body;
+  }
+  .seal-box-digest {
+    @apply mt-1 font-mono text-xs/5 break-all text-body-subtle;
+  }
+
+  /* Menu "…" de ações raras (#1261): <details class="more-menu">, sem script. */
+  .more-menu {
+    @apply relative;
+    & > summary {
+      @apply list-none [&::-webkit-details-marker]:hidden;
+    }
+  }
+  .more-menu-panel {
+    @apply absolute end-0 top-full z-40 mt-1.5 flex min-w-56 flex-col gap-0.5 rounded-card border border-default bg-neutral-primary-soft p-1.5 shadow-pop;
+    & form {
+      @apply contents;
+    }
+    & button.nav-link {
+      @apply w-full cursor-pointer border-0 bg-transparent text-start;
+    }
+  }
+
+  /* Item destrutivo de menu (#1259): sempre o último, depois de .dropdown-separator. */
+  .dropdown-separator {
+    @apply my-1 border-t border-default;
+  }
+  .nav-link.menu-item-danger,
+  .menu-item-danger {
+    @apply text-fg-danger hover:bg-danger-soft hover:text-fg-danger-strong;
+    & svg {
+      @apply text-fg-danger;
+    }
+  }
+
+  /* Partes de um total (components/distribution.html, #1259). */
+  .distribution-bar {
+    @apply block h-2 w-full overflow-hidden rounded-full bg-neutral-tertiary;
+  }
+  .distribution-legend {
+    @apply mt-3 flex flex-col gap-1.5 text-sm/5 text-body;
+    & li {
+      @apply flex items-center gap-2;
+    }
+  }
+  .distribution-value {
+    @apply ms-auto font-medium text-heading tabular-nums;
+  }
+  .distribution-swatch {
+    @apply size-2.5 shrink-0 rounded-full;
+  }
+  :is(rect, .distribution-swatch):is(.distribution-1, .distribution-brand) {
+    fill: var(--color-brand);
+    background-color: var(--color-brand);
+  }
+  :is(rect, .distribution-swatch):is(.distribution-2, .distribution-identity) {
+    fill: var(--color-identity);
+    background-color: var(--color-identity);
+  }
+  :is(rect, .distribution-swatch):is(.distribution-3, .distribution-neutral) {
+    fill: var(--color-default-strong);
+    background-color: var(--color-default-strong);
+  }
+  :is(rect, .distribution-swatch):is(.distribution-4, .distribution-success) {
+    fill: var(--color-success);
+    background-color: var(--color-success);
+  }
+  :is(rect, .distribution-swatch):is(.distribution-5, .distribution-warning) {
+    fill: var(--color-warning);
+    background-color: var(--color-warning);
+  }
+  :is(rect, .distribution-swatch):is(.distribution-danger) {
+    fill: var(--color-danger);
+    background-color: var(--color-danger);
+  }
+
   /* Legado: `.button` era o botão primário único. */
   .button {
     @apply btn btn-primary;
@@ -198,7 +358,7 @@
   /* Cabeçalho: menus da organização, da plataforma e da conta. Dropdowns do
    * Flowbite no desktop; listas empilhadas no menu principal do celular. */
   .primary-nav {
-    @apply max-md:absolute max-md:inset-x-0 max-md:top-16 max-md:z-30 max-md:max-h-[calc(100dvh-4rem)] max-md:overflow-y-auto max-md:border-b max-md:border-default max-md:bg-neutral-primary-soft max-md:px-4 max-md:pt-2 max-md:pb-4 max-md:shadow-pop md:ms-2 md:flex-1 md:items-center md:gap-2;
+    @apply max-md:absolute max-md:inset-x-0 max-md:top-16 max-md:z-30 max-md:max-h-[calc(100dvh-4rem)] max-md:overflow-y-auto max-md:border-b max-md:border-default max-md:bg-neutral-primary-soft max-md:px-4 max-md:pt-2 max-md:pb-4 max-md:shadow-pop md:ms-2 md:flex-1 md:items-center md:gap-2 lg:ms-0;
   }
   .header-end {
     @apply flex flex-col max-md:mt-2 max-md:border-t max-md:border-default max-md:pt-2 md:ms-auto md:flex-row md:items-center md:gap-2;
@@ -218,14 +378,85 @@
   /* Busca global no cabeçalho (#584): só dentro de uma organização com tabela marcada. A caixa
      aparece no menu do celular e a partir de xl; entre md e xl, onde o cabeçalho não tem espaço
      para ela, um link só com o ícone leva à página de busca. */
+  /* A partir de lg a caixa começa na divisória do trilho e ocupa o espaço livre (#1256). */
   .header-search {
-    @apply flex items-center gap-2 max-md:px-3 max-md:py-2 md:max-xl:hidden;
+    @apply flex items-center gap-2 max-md:px-3 max-md:py-2 md:max-lg:hidden lg:max-w-xl lg:flex-1;
     & input {
-      @apply min-w-0 flex-1 py-1.5 text-sm/5 md:w-48;
+      @apply min-w-0 flex-1 py-1.5 text-sm/5;
+    }
+  }
+  /* Dica do atalho da paleta (#1257): site.js mostra só onde o atalho existe. */
+  .header-kbd {
+    @apply hidden shrink-0 rounded-sm border border-default bg-neutral-secondary-soft px-1.5 py-0.5 font-sans text-[0.6875rem]/4 font-medium text-body-subtle xl:inline-block;
+  }
+  /* Paleta de comandos (#1257): diálogo modal sobre a busca global. */
+  .palette {
+    @apply m-auto mt-[12vh] w-[min(40rem,calc(100vw-2rem))] max-w-none overflow-hidden rounded-card border border-default bg-neutral-primary-soft p-0 text-body shadow-pop backdrop:bg-heading/30;
+  }
+  .palette-form {
+    @apply flex items-center gap-3 border-b border-default px-4;
+    & input {
+      @apply min-w-0 flex-1 border-0 bg-transparent px-0 py-4 text-base text-heading shadow-none ring-0 focus:ring-0 focus:outline-none [&::-webkit-search-cancel-button]:hidden;
+    }
+  }
+  .palette :is(kbd) {
+    @apply rounded-sm border border-default bg-neutral-secondary-soft px-1.5 py-0.5 font-sans text-[0.6875rem]/4 font-semibold text-body-subtle;
+  }
+  .palette-results {
+    @apply max-h-[min(60vh,28rem)] overflow-y-auto p-2 empty:hidden;
+  }
+  .palette-group ul {
+    @apply m-0 list-none p-0;
+  }
+  .palette-group + .palette-group {
+    @apply mt-2;
+  }
+  .palette-group-label {
+    @apply px-3 pt-2 pb-1 text-xs/5 font-semibold text-body-subtle label-case;
+  }
+  .palette-option {
+    @apply flex flex-col rounded-base px-3 py-2 text-heading no-underline aria-selected:bg-brand-softer aria-selected:text-fg-brand;
+  }
+  .palette-option-label {
+    @apply truncate text-sm/5 font-medium;
+  }
+  .palette-option-detail {
+    @apply truncate text-xs/5 text-body-subtle;
+  }
+  .palette-empty {
+    @apply px-3 py-6 text-center text-sm text-body-subtle;
+  }
+  .palette-footer {
+    @apply flex gap-4 border-t border-default px-4 py-2 text-xs text-body-subtle max-sm:hidden;
+    & span {
+      @apply flex items-center gap-1;
     }
   }
   .header-search-link {
-    @apply max-md:hidden xl:hidden;
+    @apply max-md:hidden lg:hidden;
+  }
+  /* Notificações e Tarefas (#1256): botão de ícone com contador no canto, que some em zero. No menu
+     do celular, o rótulo aparece ao lado do ícone. */
+  .header-icon {
+    @apply relative flex items-center gap-2 rounded-base px-3 py-2 text-sm/5 font-medium text-body no-underline transition-colors hover:bg-neutral-tertiary hover:text-heading md:size-9 md:justify-center md:px-0 md:py-0;
+    & svg {
+      @apply text-body-subtle;
+    }
+    & .counter {
+      @apply max-md:ms-auto md:absolute md:-end-1 md:-top-1 md:min-w-4 md:px-1 md:py-0 md:text-[0.6875rem]/4 md:ring-2 md:ring-neutral-primary-soft;
+    }
+    & .counter-empty {
+      @apply hidden;
+    }
+  }
+  .header-icon[aria-current] {
+    @apply bg-brand-softer text-fg-brand;
+    & svg {
+      @apply text-fg-brand;
+    }
+  }
+  .header-icon-label {
+    @apply md:sr-only;
   }
   .header-link[aria-current] {
     @apply bg-brand-softer text-fg-brand md:border-brand-subtle md:bg-brand-softer;
@@ -280,7 +511,7 @@
     @apply z-40 max-md:static! max-md:block! max-md:transform-none! md:rounded-card md:border md:border-default md:bg-neutral-primary-soft md:p-1.5 md:shadow-pop;
   }
   .dropdown-heading {
-    @apply px-3 pt-2 pb-1.5 text-xs/5 font-semibold tracking-wide text-body-subtle uppercase;
+    @apply px-3 pt-2 pb-1.5 text-xs/5 font-semibold text-body-subtle label-case;
   }
   .dropdown-list {
     @apply flex flex-col gap-0.5;
@@ -305,14 +536,37 @@
   }
 
   /* Menu lateral da organização e da plataforma (Flowbite sidebar). */
+  /* O trilho é um painel próprio (#1256): no desktop ocupa a altura da tela, com o seletor de
+     organização no topo e Configuração no pé. */
   .sidebar {
-    @apply max-lg:rounded-card max-lg:border max-lg:border-default max-lg:bg-neutral-primary-soft max-lg:p-2 max-lg:shadow-card lg:sticky lg:top-24;
+    @apply rounded-card border border-default bg-neutral-primary-soft p-2 shadow-card lg:sticky lg:top-24 lg:flex lg:max-h-[calc(100dvh-8rem)] lg:min-h-[calc(100dvh-8rem)] lg:flex-col lg:overflow-y-auto;
   }
   .sidebar-org {
-    @apply mb-2 border-b border-default px-3 pt-1 pb-3 max-lg:hidden;
+    @apply mb-1 border-b border-default pb-2 max-lg:hidden;
+  }
+  .sidebar-area {
+    @apply mt-2 px-3 text-xs/5 font-semibold text-fg-brand label-case;
+  }
+  .org-switcher {
+    @apply relative;
+    & > summary {
+      @apply flex cursor-pointer list-none items-center gap-2.5 rounded-base px-2 py-2 text-sm/5 font-semibold text-heading transition-colors hover:bg-neutral-tertiary [&::-webkit-details-marker]:hidden;
+    }
+    &[open] > summary {
+      @apply bg-neutral-tertiary;
+    }
+  }
+  .org-switcher-current {
+    @apply flex items-center gap-2.5 px-2 py-2 text-sm/5 font-semibold text-heading;
+  }
+  .org-switcher-panel {
+    @apply mt-1 rounded-base border border-default bg-neutral-secondary-soft p-1;
+  }
+  .sidebar-foot {
+    @apply mt-auto border-t border-default pt-2 max-lg:mt-4;
   }
   .sidebar-heading {
-    @apply mt-5 mb-1 px-3 text-xs/5 font-semibold tracking-wide text-body-subtle uppercase;
+    @apply mt-5 mb-1 px-3 text-xs/5 font-semibold text-body-subtle label-case;
   }
   .sidebar-list {
     @apply flex flex-col gap-0.5;
@@ -324,30 +578,61 @@
     }
   }
   .sidebar-link[aria-current] {
-    @apply bg-brand-softer font-semibold text-fg-brand;
+    @apply relative font-semibold text-fg-brand;
+    background-color: var(--nav-active-bg);
+    /* Marca reta na borda inicial; com --nav-active-mark 0 não aparece (#1255). */
+    &::before {
+      content: "";
+      @apply absolute inset-y-1.5 start-0 rounded-full;
+      width: var(--nav-active-mark);
+      background-color: var(--color-brand);
+    }
     & svg {
       @apply text-fg-brand;
     }
   }
 
-  /* Abas de navegação entre telas irmãs (links, não role=tab), em pílulas (#1096): sem linha
-   * de base; a aba atual recebe o fundo suave da marca. O respiro de 4px (compensado pela
-   * margem negativa) evita que a rolagem horizontal corte o contorno de foco. */
+  /* Abas de navegação entre telas irmãs (links, não role=tab). Sem tema, pílulas (#1096): a aba
+   * atual recebe o fundo suave da marca. Os tokens --tab-* deixam o tema trocar por sublinhado
+   * (#1258). O respiro de 4px (compensado pela margem negativa) evita que a rolagem horizontal
+   * corte o contorno de foco. */
   .link-tabs {
-    @apply -mx-1 -mt-1 mb-5 flex gap-1 overflow-x-auto overflow-y-hidden p-1 [scrollbar-width:thin];
+    @apply -mx-1 -mt-1 mb-5 flex items-center gap-1 overflow-x-auto overflow-y-hidden p-1 [scrollbar-width:thin];
+    box-shadow: inset 0 calc(-1 * var(--tab-rule)) 0 var(--color-default);
   }
-  .link-tabs a,
-  .link-tabs .link-tab-disabled {
-    @apply inline-flex shrink-0 items-center gap-2 rounded-full px-3 py-1.5 text-sm/5 font-medium whitespace-nowrap text-body no-underline transition-colors;
+  /* No celular, a borda final esmaece para mostrar que há mais abas ao rolar. */
+  @media (width < 40rem) {
+    .link-tabs {
+      mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+    }
+  }
+  .link-tabs > a,
+  .link-tabs .link-tab-disabled,
+  .link-tabs-more > summary {
+    @apply inline-flex shrink-0 items-center gap-2 px-3 py-1.5 text-sm/5 font-medium whitespace-nowrap text-body no-underline transition-colors;
+    border-radius: var(--tab-radius);
     & svg {
       @apply size-4 shrink-0;
     }
   }
-  .link-tabs a {
+  .link-tabs > a,
+  .link-tabs-more > summary {
     @apply hover:bg-neutral-tertiary hover:text-heading;
   }
-  .link-tabs a[aria-current] {
-    @apply bg-brand-softer text-fg-brand;
+  .link-tabs > a[aria-current] {
+    @apply text-fg-brand;
+    background-color: var(--tab-active-bg);
+    box-shadow: inset 0 calc(-1 * var(--tab-mark)) 0 var(--color-brand);
+  }
+  /* "Mais" (components/link-tabs.html): as abas que não cabem, num <details> sem script. */
+  .link-tabs-more {
+    @apply relative shrink-0;
+    & > summary {
+      @apply cursor-pointer list-none [&::-webkit-details-marker]:hidden;
+    }
+    & > ul {
+      @apply absolute end-0 top-full z-40 mt-1 w-56 rounded-card border border-default bg-neutral-primary-soft p-1.5 shadow-pop;
+    }
   }
   /* Aba de uma contribuição de encaixe que a app mostra desabilitada (#1052): texto, não link. */
   .link-tabs .link-tab-disabled {
@@ -362,13 +647,36 @@
     @apply min-w-0 rounded-card border border-default bg-neutral-primary-soft p-4 shadow-card;
   }
   .stat-label {
-    @apply text-xs/5 font-medium tracking-wide text-body-subtle uppercase;
+    @apply text-xs/5 font-medium text-body-subtle label-case;
   }
   .stat-value {
     @apply mt-1 text-2xl/8 font-semibold text-heading tabular-nums;
   }
   .stat-hint {
     @apply mt-0.5 text-xs/5 text-body-subtle;
+  }
+  /* Indicador com ladrilho de ícone e indicador que filtra a lista (#1259). */
+  .stat-with-icon {
+    @apply relative ps-16;
+  }
+  .stat-icon {
+    @apply absolute start-4 top-4 grid size-9 place-items-center rounded-base bg-identity-soft text-identity;
+  }
+  .stat-link {
+    @apply relative transition-colors hover:border-default-strong has-[.stat-anchor:focus-visible]:outline-2 has-[.stat-anchor:focus-visible]:outline-offset-2 has-[.stat-anchor:focus-visible]:outline-focus;
+  }
+  .stat-anchor {
+    @apply text-inherit no-underline outline-none;
+    &::after {
+      content: "";
+      @apply absolute inset-0 rounded-card;
+    }
+  }
+  .stat-link:has(.stat-anchor[aria-current]) {
+    @apply border-brand bg-brand-softer;
+  }
+  .stat-filtering {
+    @apply mt-0.5 inline-flex items-center gap-1 text-xs/5 font-medium text-fg-brand;
   }
   /* Filtro em linha (#476): form method=get, um .field por campo e .filter-actions no fim. */
   .filter-bar {
@@ -384,15 +692,43 @@
     @apply flex items-center gap-2;
   }
 
-  /* Alternância de um filtro dentro da mesma tela (links, uma opção ativa; #472). */
+  /* Alternância de vista dentro da mesma tela (links, uma opção ativa; #472). Trilho e opção
+   * ativa pelos tokens --segmented-* (#1258). */
   .segmented {
-    @apply inline-flex max-w-full overflow-x-auto rounded-base border border-default-medium bg-neutral-primary-soft p-0.5 shadow-xs;
+    @apply inline-flex max-w-full overflow-x-auto rounded-base border p-0.5 shadow-xs;
+    border-color: var(--segmented-border);
+    background-color: var(--segmented-track);
   }
   .segmented a {
-    @apply rounded-[calc(var(--radius-base)-2px)] px-3 py-1.5 text-sm/5 font-medium whitespace-nowrap text-body no-underline transition-colors hover:bg-neutral-tertiary hover:text-heading;
+    @apply rounded-[calc(var(--radius-base)-2px)] px-3 py-1.5 text-sm/5 font-medium whitespace-nowrap text-body no-underline transition-colors hover:text-heading;
+  }
+  .segmented a:not([aria-current]) {
+    @apply hover:bg-neutral-tertiary;
   }
   .segmented a[aria-current] {
-    @apply bg-brand-softer font-semibold text-fg-brand;
+    @apply font-semibold shadow-xs;
+    background-color: var(--segmented-active-bg);
+    color: var(--segmented-active-fg);
+  }
+
+  /* Chips que filtram a lista (components/filter-chips.html, #1258). */
+  .filter-chips {
+    @apply mb-4 flex flex-wrap items-center gap-2;
+  }
+  .chip {
+    @apply inline-flex min-h-8 items-center gap-1.5 rounded-full border border-default-medium bg-neutral-primary-soft px-3 py-1 text-sm/5 font-medium text-body no-underline transition-colors hover:border-default-strong hover:text-heading;
+    & svg {
+      @apply size-3.5 shrink-0;
+    }
+  }
+  .chip[aria-current] {
+    @apply border-brand-subtle bg-brand-softer text-fg-brand;
+  }
+  .chip-count {
+    @apply text-xs/4 text-body-subtle tabular-nums;
+  }
+  .chip[aria-current] .chip-count {
+    @apply text-fg-brand;
   }
 
   /* Página. Todo cabeçalho de tela segue o mesmo ritmo:
@@ -411,7 +747,8 @@
     @apply mb-2;
   }
   .page-eyebrow {
-    @apply mb-1 text-xs/5 font-semibold tracking-wide text-fg-brand uppercase;
+    @apply mb-1 text-xs/5 font-semibold label-case;
+    color: var(--location-color);
   }
   .page-description {
     @apply mt-1.5 text-sm/6 text-body sm:text-base/7;
@@ -433,7 +770,7 @@
     @apply mt-8 mb-3;
   }
   .section-heading {
-    @apply mb-3 text-sm/6 font-semibold tracking-wide text-body-subtle uppercase;
+    @apply mb-3 text-sm/6 font-semibold text-body-subtle label-case;
   }
 
   /* Cartões */
@@ -724,7 +1061,7 @@
     @apply cursor-not-allowed opacity-55;
   }
   .combobox-group {
-    @apply px-3 pt-2 pb-1 text-xs/5 font-semibold tracking-wide text-body-subtle uppercase;
+    @apply px-3 pt-2 pb-1 text-xs/5 font-semibold text-body-subtle label-case;
   }
   .combobox-empty {
     @apply px-3 py-2 text-sm/5 text-body-subtle;
@@ -830,7 +1167,7 @@
     @apply btn btn-secondary;
   }
   .divider {
-    @apply my-6 flex items-center gap-3 text-xs font-medium tracking-wide text-body-subtle uppercase before:h-px before:flex-1 before:bg-default after:h-px after:flex-1 after:bg-default;
+    @apply my-6 flex items-center gap-3 text-xs font-medium text-body-subtle label-case before:h-px before:flex-1 before:bg-default after:h-px after:flex-1 after:bg-default;
   }
 
   /* Pack crispy skeleton_crud */
@@ -850,7 +1187,7 @@
     @apply mb-1.5 block;
   }
   .field dt {
-    @apply text-xs/5 font-medium tracking-wide text-body-subtle uppercase;
+    @apply text-xs/5 font-medium text-body-subtle label-case;
   }
   .field dd {
     @apply mt-1 text-sm/6 break-words whitespace-pre-wrap text-heading [overflow-wrap:anywhere] sm:text-base/7;
@@ -874,7 +1211,7 @@
       @apply text-base/7 font-semibold text-heading;
     }
     & h3 {
-      @apply text-sm/6 font-semibold tracking-wide text-heading uppercase;
+      @apply text-sm/6 font-semibold text-heading label-case;
     }
     & ul {
       @apply list-disc ps-6;
@@ -1088,7 +1425,7 @@
     @apply w-full min-w-[36rem] border-collapse text-left text-sm/5 text-body tabular-nums;
   }
   .table-scroll thead {
-    @apply border-b border-default bg-neutral-secondary-soft text-xs/5 tracking-wide text-body-subtle uppercase;
+    @apply border-b border-default bg-neutral-secondary-soft text-xs/5 text-body-subtle label-case;
   }
   .table-scroll th {
     @apply px-4 py-2.5 font-semibold whitespace-nowrap sm:px-5;
@@ -1097,6 +1434,12 @@
      longa faz a tabela rolar dentro do cartão em vez de quebrar letra a letra (#469). */
   .table-scroll td {
     @apply px-4 py-3 align-middle break-words sm:px-5;
+    height: var(--row-height);
+  }
+  /* Tabela densa: linhas mais baixas para listas longas de consulta (#1255). */
+  .table-dense td {
+    @apply py-2;
+    height: var(--row-height-dense);
   }
   .table-scroll tbody tr {
     @apply border-b border-default-subtle last:border-b-0;
@@ -1150,7 +1493,7 @@
       content: attr(data-label);
       grid-column: 1;
       grid-row: 1 / span 9;
-      @apply text-xs/5 font-medium tracking-wide text-body-subtle uppercase;
+      @apply text-xs/5 font-medium text-body-subtle label-case;
     }
     .table-stack td[data-label=""],
     .table-stack td:not([data-label]) {
@@ -1296,7 +1639,7 @@
 
   /* Distintivos (Flowbite badge) */
   .badge {
-    @apply inline-flex items-center gap-1 rounded-sm border border-default bg-neutral-tertiary px-1.5 py-0.5 text-xs/4 font-medium whitespace-nowrap text-heading;
+    @apply inline-flex items-center gap-1 rounded-marker border border-default bg-neutral-tertiary px-1.5 py-0.5 text-xs/4 font-medium whitespace-nowrap text-heading;
   }
   .badge-brand {
     @apply border-brand-subtle bg-brand-softer text-fg-brand-strong;
@@ -1466,7 +1809,7 @@
   .meta-list {
     @apply grid gap-x-6 gap-y-4 sm:grid-cols-2;
     & dt {
-      @apply text-xs/5 font-medium tracking-wide text-body-subtle uppercase;
+      @apply text-xs/5 font-medium text-body-subtle label-case;
     }
     & dd {
       @apply mt-0.5 text-sm/6 break-words whitespace-pre-wrap text-heading [overflow-wrap:anywhere];

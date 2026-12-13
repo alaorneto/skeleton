@@ -10,13 +10,13 @@
   <p class="mb-4 text-sm/6 text-body">{% blocktranslate trimmed count counter=limit with days=days %}Pode haver {{ counter }} código válido por vez. Cada um vale {{ days }} dias, abre uma sessão de 2 horas e deixa de valer no primeiro uso. O valor só aparece quando o código é gerado.{% plural %}Pode haver até {{ counter }} códigos válidos por vez. Cada um vale {{ days }} dias, abre uma sessão de 2 horas e deixa de valer no primeiro uso. O valor só aparece quando o código é gerado.{% endblocktranslate %}</p>
   <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Identificador" %}</th><th scope="col">{% translate "Gerado em" %}</th><th scope="col">{% translate "Vale até" %}</th><th scope="col">{% translate "Ação" %}</th></tr></thead><tbody>
   {% for code in codes %}<tr><td data-label="{% translate "Identificador" %}"><code class="uuid">{{ code.id }}</code></td><td data-label="{% translate "Gerado em" %}">{{ code.created_at|moment }}</td><td data-label="{% translate "Vale até" %}">{{ code.expires_at|moment }}</td><td data-label="{% translate "Ação" %}"><a class="btn btn-danger-outline btn-sm" href="{% url 'platform:updates-rescue-revoke' %}?id={{ code.id|urlencode }}">{% translate "Revogar" %}<span class="sr-only"> {{ code.id }}</span></a></td></tr>
-  {% empty %}{% translate "Nenhum código de resgate válido. Gere um antes da próxima atualização." as empty_message %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=empty_message icon="security"|concept_icon %}{% endfor %}
+  {% empty %}{% translate "Nenhum código de resgate válido." as empty_message %}{% translate "Gere um antes da próxima atualização." as empty_hint %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=empty_message hint=empty_hint icon="security"|concept_icon %}{% endfor %}
   </tbody></table></div>
 </section>
 <section class="mt-8" aria-labelledby="rescue-history">
   <h2 id="rescue-history" class="section-heading">{% translate "Histórico do console" %}</h2>
   <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Quando" %}</th><th scope="col">{% translate "O que aconteceu" %}</th><th scope="col">{% translate "Detalhe" %}</th><th scope="col">{% translate "Quem" %}</th></tr></thead><tbody>
   {% for entry in events %}<tr><td data-label="{% translate "Quando" %}">{{ entry.at|moment }}</td><td data-label="{% translate "O que aconteceu" %}" class="font-medium text-heading">{{ entry.label }}</td><td data-label="{% translate "Detalhe" %}">{{ entry.detail }}</td><td data-label="{% translate "Quem" %}">{{ entry.actor }}</td></tr>
-  {% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nada aconteceu no console de resgate ainda.") icon="security"|concept_icon %}{% endfor %}
+  {% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nada aconteceu no console de resgate ainda.") hint=_("O que for feito pelo console de resgate fica registrado aqui.") icon="security"|concept_icon %}{% endfor %}
   </tbody></table></div>
 </section>{% endif %}

@@ -13,7 +13,8 @@ from skeleton.testing.people import FIXTURE_PASSWORD, add_member, make_organizat
 from tests.support import login
 
 pytestmark = pytest.mark.usefixtures("skeleton_db")
-GEAR = 'aria-label="Configuração"'
+# "Configuração" at the foot of the rail (#1256), where the gear beside the name used to be.
+GEAR = '<div class="sidebar-foot"><a class="sidebar-link" href="'
 GROUPS = ["personal", "organization", "people", "admission", "applications", "data", "billing"]
 PERSONAL = ["Seu vínculo", "Suas notificações", "Sua conta"]
 
@@ -64,7 +65,7 @@ def test_plain_member_sees_the_gear_with_only_the_personal_entries(org):
     menu = sidebar(response.content.decode())
     assert "Início" in menu and "Nenhum aplicativo disponível." in menu
     hub_url = url("web:organization-admin", organization)
-    assert re.search(rf'<a [^>]*href="{re.escape(hub_url)}"[^>]*{GEAR}', menu)  # Every member has the gear (#1029).
+    assert f'{GEAR}{hub_url}"' in menu  # Every member has the gear (#1029).
     for name in ("web:catalog", "web:audit"):
         assert f'href="{url(name, organization)}"' not in menu
     assert response.context["can_open_settings"]
@@ -123,7 +124,7 @@ def test_administrator_reaches_every_group_through_the_gear(org, settings, subte
     client = login(people["admin"], password=FIXTURE_PASSWORD)
     dashboard = client.get(url("web:dashboard", organization)).content.decode()
     hub_url = url("web:organization-admin", organization)
-    assert re.search(rf'<a [^>]*href="{re.escape(hub_url)}"[^>]*{GEAR}', sidebar(dashboard))
+    assert f'{GEAR}{hub_url}"' in sidebar(dashboard)
     hub = client.get(hub_url)
     assert hub.status_code == 200
     assert [group["id"] for group in hub.context["groups"]] == GROUPS + app_screens_group()

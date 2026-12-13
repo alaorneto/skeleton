@@ -347,15 +347,17 @@ def create_release(
     *,
     skipped_versions: Sequence[str] = (),
     suites: Sequence[JSON] = (),
+    source: Path | None = None,
 ) -> JSON:
     """Compose ``release`` from the active one, the plan's packages and removals.
 
     ``suites`` are the plan's suite directives (#1140, ``deployment_agent.suites``): they write
-    the ``suites`` section of the inventory and mark each member with ``suite_id``.
+    the ``suites`` section of the inventory and mark each member with ``suite_id``. ``source`` is
+    the release built upon, the active one unless a repair rebuilds an older plan (#1234).
     """
     from .suites import apply_suites, directives
 
-    source = backend.active()
+    source = source if source is not None else backend.active()
     release.mkdir(parents=True, exist_ok=False)
     old_entries = {entry["manifest"]["app_id"]: entry for entry in inventory.get("apps", [])}
     managed_packages = {

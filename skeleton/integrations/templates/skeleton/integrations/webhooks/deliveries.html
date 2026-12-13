@@ -15,6 +15,6 @@
 <td data-label="{% translate "Tentativas" %}" class="col-num">{{ delivery.attempts }}</td>
 <td data-label="{% translate "Resposta" %}">{% if delivery.status_code %}<code>{{ delivery.status_code }}</code>{% endif %}{% if delivery.error_code %} <code>{{ delivery.error_code }}</code>{% endif %}{% if delivery.response_snippet %}<pre class="mt-1 max-w-md overflow-x-auto text-xs whitespace-pre-wrap" data-snippet>{{ delivery.response_snippet }}</pre>{% endif %}</td>
 <td data-label="" class="col-actions"><form method="post" action="{% url 'integrations:webhook-delivery-resend' organization_id endpoint.pk delivery.pk %}" class="row-actions">{% csrf_token %}<input type="hidden" name="revision" value="{{ endpoint.revision }}"><button type="submit" class="btn btn-secondary btn-sm"{% if not endpoint.is_enabled %} disabled{% endif %}>{% translate "Reenviar" %}</button></form></td>
-</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=6 message=_("Nenhuma entrega ainda.") icon="webhooks"|concept_icon %}{% endfor %}</tbody></table></div>
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=6 message=_("Nenhuma entrega ainda.") hint=_("Cada evento enviado a este endereço aparece aqui com o resultado.") icon="webhooks"|concept_icon %}{% endfor %}</tbody></table></div>
 {% include 'skeleton/web/pagination.html' %}
 {% endblock %}

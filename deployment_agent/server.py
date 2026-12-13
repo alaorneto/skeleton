@@ -116,6 +116,21 @@ def agent_changeable(service: Any) -> None:
         check()
 
 
+def _repair(kind: str, fields: frozenset[str] = frozenset()) -> Callable[["ControlHandler", JSON], JSON]:
+    """A repair of #1234: only ``actor_id`` and the repair's own fields, checked closed."""
+
+    def route(self: "ControlHandler", body: JSON) -> JSON:
+        if set(body) - {"actor_id", *fields}:
+            raise AgentError("unknown_fields")
+        plan_id = identifier(body["plan_id"]) if body.get("plan_id") is not None else None
+        actor = body.get("actor_id")
+        return self.server.service.repair(
+            kind, actor_id=identifier(actor) if actor is not None else None, plan_id=plan_id
+        )
+
+    return route
+
+
 class ControlHandler(QuietHandler):
     def authenticate(self) -> None:
         expected = private_file(self.server.service.config["token_file"]).read_text().strip()
@@ -192,6 +207,12 @@ class ControlHandler(QuietHandler):
     def _get(self, path: str) -> Any:
         if path == "/inventory":
             return self.server.service.inventory()
+        parts = path.removeprefix("/operations/").split("/") if path.startswith("/operations/") else []
+        if parts[1:2] == ["logs"]:
+            # /operations/<run>/logs[/<NN>] (#1232): the redacted tail of a run's command logs.
+            if len(parts) > 3:
+                raise AgentError("not_found", 404)
+            return self.server.service.operation_logs(parts[0], parts[2] if len(parts) == 3 else None)
         if path.startswith("/operations/"):
             return self.operation(identifier(path.removeprefix("/operations/")))
         if path.startswith("/plans/"):
@@ -210,6 +231,16 @@ class ControlHandler(QuietHandler):
             from .rescue import console
 
             return console(self.server.service).listing()
+        if path == "/diagnostics":
+            return self.server.service.diagnostics()
+        if path == "/settings":
+            from . import settings
+
+            return settings.listing(self.server.service)
+        if path == "/repairs":
+            return self.server.service.repairs()
+        if path == "/repairs/prune":
+            return self.server.service.prune_listing()
         raise AgentError("not_found", 404)
 
     def _status_ticket(self, body: JSON) -> JSON:
@@ -287,6 +318,37 @@ class ControlHandler(QuietHandler):
             raise AgentError("unknown_fields")
         payload = {key: value for key, value in body.items() if key != "actor_id"}
         return self.server.service.add_publisher(payload, actor_id=body.get("actor_id"))
+
+    def _sources_restore(self, body: JSON) -> JSON:
+        """Bring back the last valid list of sources (#1235); refused while the current one validates."""
+        if set(body) - {"actor_id"}:
+            raise AgentError("unknown_fields")
+        return self.server.service.restore_sources(actor_id=body.get("actor_id"))
+
+    def _publishers_restore(self, body: JSON) -> JSON:
+        """Bring back the last valid list of app publishers (#1235); refused while the current one validates."""
+        if set(body) - {"actor_id"}:
+            raise AgentError("unknown_fields")
+        return self.server.service.restore_publishers(actor_id=body.get("actor_id"))
+
+    def _settings_set(self, body: JSON) -> JSON:
+        """One operational setting from the screen (#1238): the key is checked against the closed list."""
+        from . import settings
+
+        if set(body) - {"key", "value", "revision", "actor_id"} or not isinstance(body.get("key"), str):
+            raise AgentError("unknown_fields")
+        return settings.update(
+            self.server.service,
+            body["key"],
+            body.get("value"),
+            revision=body.get("revision"),
+            actor_id=body.get("actor_id"),
+        )
+
+    _repair_prune = _repair("prune")
+    _repair_cancel = _repair("cancel_preparation", frozenset({"plan_id"}))
+    _repair_restart = _repair("restart_services")
+    _repair_release = _repair("repair_release")
 
     def _publishers_remove(self, body: JSON) -> JSON:
         if set(body) - {"id", "actor_id"} or "id" not in body:
@@ -416,6 +478,16 @@ class ControlHandler(QuietHandler):
         found.codes.revoke(body["id"], actor_id=identifier(actor) if actor is not None else None)
         return {"state": "revoked"}
 
+    def _cluster_forget(self, body: JSON) -> JSON:
+        if set(body) - {"node_id", "actor_id"}:
+            raise AgentError("unknown_fields")
+        return self.server.service.cluster_forget(body.get("node_id"), actor_id=body.get("actor_id"))
+
+    def _cluster_handover(self, body: JSON) -> JSON:
+        if set(body) - {"node_id", "actor_id"}:
+            raise AgentError("unknown_fields")
+        return self.server.service.cluster_handover(body.get("node_id"), actor_id=body.get("actor_id"))
+
     def _cluster_restart(self, body: JSON) -> JSON:
         if body:
             raise AgentError("unknown_fields")
@@ -432,9 +504,13 @@ class ControlHandler(QuietHandler):
         "/sources/set": _sources_set,
         "/sources/remove": _sources_remove,
         "/sources/probe": _sources_probe,
+        "/sources/restore": _sources_restore,
         "/publishers/add": _publishers_add,
         "/publishers/remove": _publishers_remove,
+        "/publishers/restore": _publishers_restore,
         "/cluster/restart": _cluster_restart,
+        "/cluster/forget": _cluster_forget,
+        "/cluster/handover": _cluster_handover,
         "/recover": _recover,
         "/prune": _prune,
         "/agent/rollback": _agent_rollback,
@@ -445,6 +521,11 @@ class ControlHandler(QuietHandler):
         "/rescue/codes/add": _rescue_codes_add,
         "/rescue/codes/revoke": _rescue_codes_revoke,
         "/rescue/sessions/revoke": _rescue_sessions_revoke,
+        "/repairs/prune": _repair_prune,
+        "/repairs/cancel-preparation": _repair_cancel,
+        "/repairs/restart-services": _repair_restart,
+        "/repairs/release": _repair_release,
+        "/settings/set": _settings_set,
     }
 
     restart_after_response = False
@@ -535,6 +616,7 @@ class StatusHandler(QuietHandler):
 
 
 UPDATE_CHECK_FIRST_DELAY = 120  # An agent restarting in a loop never hammers the sources.
+UPDATE_CHECK_IDLE = 600  # Seconds between looks at a turned-off update check (#1238).
 
 
 def run_update_checks(
@@ -544,13 +626,22 @@ def run_update_checks(
     interval: float,
     first_delay: float = UPDATE_CHECK_FIRST_DELAY,
 ) -> None:
-    """Check the sources every ``interval`` seconds until ``stop`` is set (#501); waits never block shutdown."""
+    """Check the sources every ``interval`` seconds until ``stop`` is set (#501); waits never block shutdown.
+
+    The interval is read again at each round: a change on the screen (#1238) counts from the next one,
+    and 0 turns the checks off without stopping the thread.
+    """
     from .catalogue import scheduled_check
 
     delay = first_delay
     while not stop.wait(delay):
-        scheduled_check(service)
-        delay = interval
+        config = getattr(service, "config", None)
+        current = config.get("update_check_interval", interval) if config is not None else interval
+        if current and current > 0:
+            scheduled_check(service)
+            delay = current
+        else:
+            delay = UPDATE_CHECK_IDLE  # Off: look at the setting again later.
 
 
 def run_drift_checks(service: "DeploymentService", stop: threading.Event) -> None:
@@ -783,15 +874,14 @@ def serve(service: "DeploymentService") -> int:
         threading.Thread(
             target=run_drift_checks, args=(service, stop_checks), daemon=True, name="deployment-drift"
         ).start()
-    interval = service.config.get("update_check_interval", 21600)
-    if interval and interval > 0:
-        threading.Thread(
-            target=run_update_checks,
-            args=(service, stop_checks),
-            kwargs={"interval": interval},
-            daemon=True,
-            name="deployment-update-check",
-        ).start()
+    # Always running (#1238): the screen may turn the checks on after a start with them off.
+    threading.Thread(
+        target=run_update_checks,
+        args=(service, stop_checks),
+        kwargs={"interval": service.config.get("update_check_interval", 21600)},
+        daemon=True,
+        name="deployment-update-check",
+    ).start()
     coordinator = getattr(service, "coordinator", None)
     if coordinator is not None:
         from .bus import Bus, run_requests

@@ -1,0 +1,5 @@
+{% spaceless %}{% comment %}
+Célula de pessoa numa tabela (#1259): avatar, nome (link quando há `href`) e uma linha secundária
+opcional (`meta`: idade, código, convênio...).
+  <td data-label="...">{% include "skeleton/web/components/person-cell.html" with name=row.name href=row.url meta=row.code %}</td>
+{% endcomment %}<span class="cell-person">{% include "skeleton/web/components/avatar.html" with name=name %}<span class="min-w-0"><span class="cell-person-name">{% if href %}<a href="{{ href }}">{{ name }}</a>{% else %}{{ name }}{% endif %}</span>{% if meta %}<span class="cell-person-meta">{{ meta }}</span>{% endif %}</span></span>{% endspaceless %}

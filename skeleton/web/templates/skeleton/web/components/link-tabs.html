@@ -1,0 +1,6 @@
+{% load i18n skeleton_format %}{% comment %}
+Abas entre telas irmãs (#1258): `tabs=[{label, url, current, icon?}]` e `label` (nome do <nav>).
+A partir de sete abas, as que não cabem vão para "Mais" (<details>, sem script); a aba atual
+fica sempre à vista. A forma (pílula ou sublinhado) vem dos tokens --tab-* do tema.
+  {% include "skeleton/web/components/link-tabs.html" with tabs=section_tabs label=_("Agenda") %}
+{% endcomment %}{% if tabs %}{% with split=tabs|split_tabs %}<nav class="link-tabs" aria-label="{{ label }}">{% for tab in split.visible %}<a href="{{ tab.url }}"{% if tab.current %} aria-current="page"{% endif %}>{% if tab.icon %}{% include "skeleton/web/components/icon.html" with name=tab.icon %}{% endif %}{{ tab.label }}</a>{% endfor %}{% if split.more %}<details class="link-tabs-more"><summary>{% translate "Mais" %}{% include "skeleton/web/components/icon.html" with name="chevron-down" %}</summary><ul class="dropdown-list">{% for tab in split.more %}<li><a class="nav-link" href="{{ tab.url }}">{% if tab.icon %}{% include "skeleton/web/components/icon.html" with name=tab.icon %}{% endif %}{{ tab.label }}</a></li>{% endfor %}</ul></details>{% endif %}</nav>{% endwith %}{% endif %}

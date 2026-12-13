@@ -16,7 +16,7 @@
     {% if option.apps %}<span class="choice-card-text">{% blocktranslate with apps=option.apps|join:", " %}Apps: {{ apps }}{% endblocktranslate %}</span>{% endif %}
     <span class="choice-card-text">{% if option.current %}{% if packages.scheduled_base %}{% blocktranslate with date=packages.scheduled_for|moment:"date" %}Seu pacote atual, até {{ date }}.{% endblocktranslate %}{% else %}{% translate "Seu pacote atual." %}{% endif %}{% elif option.scheduled %}{% blocktranslate with date=packages.scheduled_for|moment:"date" %}Já agendado para {{ date }}.{% endblocktranslate %}{% else %}{{ option.effect }}{% endif %}</span>
   </span></label>{% endwith %}
-  {% empty %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum pacote disponível.") icon="billing"|concept_icon %}{% endfor %}
+  {% empty %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum pacote disponível.") hint=_("Peça a quem administra a plataforma para publicar um pacote.") icon="billing"|concept_icon %}{% endfor %}
   </div></fieldset>
   <label class="mt-4 flex items-center gap-2 text-sm"><input type="checkbox" name="accept_terms" required> {% translate "Aceito os termos de uso" %}</label>
   <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Trocar de pacote" %}</button><a class="btn btn-secondary" href="{{ back_url }}">{% translate "Cancelar" %}</a></div>

@@ -13,6 +13,9 @@ working.
 A private source may carry its own read token (#1043, ``source_tokens.py``): typed once on the
 page, kept by the agent in ``source-tokens/<id>`` and never returned; ``sources.json`` keeps only
 when it changed and by whom (``tokens``). Without one, ``github.token_file`` applies.
+
+Every write also keeps ``sources.valid.json`` (#1235): when ``sources.json`` stops validating, the
+page offers to bring that copy back (``restore``); the unreadable file goes to ``quarantine/``.
 """
 
 import json
@@ -21,7 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import source_tokens
 from .github import REPOSITORY
-from .storage import AgentError, atomic_json, deployment_lock, identifier, load_json, now
+from .storage import AgentError, deployment_lock, identifier, load_json, now, valid_copy, write_with_valid_copy
 from .types import JSON
 
 if TYPE_CHECKING:
@@ -110,7 +113,10 @@ def _validated(
 
 
 def _document(service: "DeploymentService") -> JSON:
-    path = _path(service)
+    return _read_document(_path(service))
+
+
+def _read_document(path: Any) -> JSON:
     if not path.exists():
         return {"version": 1, "sources": [], "history": []}
     try:
@@ -139,7 +145,11 @@ def raw_sources(service: "DeploymentService") -> list[Any]:
 
 def managed_sources(service: "DeploymentService") -> list[JSON]:
     """The registered sources, each validated again; any problem fails closed."""
-    sources = [_validated(service, source, error="invalid_managed_sources") for source in _document(service)["sources"]]
+    return _checked(service, _document(service))
+
+
+def _checked(service: "DeploymentService", document: JSON) -> list[JSON]:
+    sources = [_validated(service, source, error="invalid_managed_sources") for source in document["sources"]]
     if len({source["id"] for source in sources}) != len(sources):
         raise AgentError("invalid_managed_sources", 409)
     return sources
@@ -199,8 +209,14 @@ def listing(service: "DeploymentService") -> JSON:
         rows[-1]["token"] = _token_state(service, rows[-1], None)
         rows[-1]["last_check"] = checks.get(str(source.get("id")))
     approved = approved_publishers(service)
-    tokens = _document(service).get("tokens", {})
-    for source in managed_sources(service):
+    error = None
+    try:
+        tokens = _document(service).get("tokens", {})
+        managed = managed_sources(service)
+    except AgentError as exc:
+        # The page still opens (#1235): the agent file's sources, the error and "restaurar".
+        error, tokens, managed = exc.code, {}, []
+    for source in managed:
         row = {**source, "type": "github", "origin": "managed"}
         token = _token_state(service, row, tokens.get(source["id"]))
         problem = None if source["publisher"] in approved else "publisher_not_approved"
@@ -214,6 +230,7 @@ def listing(service: "DeploymentService") -> JSON:
         "private_available": True,
         "default_token": _default_token(service),
         "limit": MAX_MANAGED_SOURCES,
+        "error": error,
     }
 
 
@@ -224,7 +241,7 @@ def _write(
     tokens = dict(document.get("tokens", {}) if tokens is None else tokens)
     ids = {source["id"] for source in sources}
     tokens = {key: value for key, value in tokens.items() if key in ids}
-    atomic_json(_path(service), {"version": 1, "sources": sources, "history": history, "tokens": tokens}, 0o600)
+    write_with_valid_copy(_path(service), {"version": 1, "sources": sources, "history": history, "tokens": tokens})
     coordinator = getattr(service, "coordinator", None)
     if coordinator is not None and coordinator.is_primary:
         from .assembly import source_mirror
@@ -311,6 +328,40 @@ def remove_source(service: "DeploymentService", source_id: Any, *, actor_id: Any
         }
         _write(service, [item for item in sources if item["id"] != source_id], document, entry)
         source_tokens.remove_token(service.store.root, source_id)  # A secret, not a record of the instance.
+    return listing(service)
+
+
+def restore_sources(service: "DeploymentService", *, actor_id: Any) -> JSON:
+    """Bring back the last valid ``sources.json`` the agent wrote (#1235); only while it does not validate.
+
+    The invalid file goes to ``quarantine/``, never deleted. Without a valid copy (a file broken before
+    copies existed) the list starts empty: the agent file's sources keep working, and the managed ones
+    are registered again. Tokens of sources that are not in the restored list are removed.
+    """
+    actor = _actor(actor_id)
+    with deployment_lock(service.store.root):
+        try:
+            managed_sources(service)
+        except AgentError:
+            pass
+        else:
+            raise AgentError("managed_sources_valid", 409)
+        try:
+            document = _read_document(valid_copy(_path(service)))
+            sources = _checked(service, document)
+            action = "restore" if valid_copy(_path(service)).exists() else "reset"
+        except AgentError:
+            document, sources, action = {"version": 1, "sources": [], "history": []}, [], "reset"
+        path = _path(service)
+        if path.exists():
+            service.store.quarantine(path, "invalid_managed_sources")
+        ids = {source["id"] for source in sources} | _config_ids(service)  # The agent file's keep theirs.
+        token_dir = service.store.root / source_tokens.TOKEN_DIR
+        for token in sorted(token_dir.iterdir()) if token_dir.is_dir() else ():
+            if token.name not in ids and SOURCE_ID.fullmatch(token.name):
+                source_tokens.remove_token(service.store.root, token.name)
+        entry = {"at": now(), "actor_id": actor, "action": action, "count": len(sources)}
+        _write(service, sources, document, entry)
     return listing(service)
 
 

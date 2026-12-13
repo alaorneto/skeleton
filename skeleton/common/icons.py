@@ -82,6 +82,7 @@ ACTION_ICONS: frozenset[str] = frozenset(
         # Actions.
         "plus",
         "pencil",
+        "ellipsis",
         "trash",
         "restore",
         "refresh",

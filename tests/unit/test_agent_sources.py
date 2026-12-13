@@ -180,3 +180,39 @@ def test_removing_and_registering_again_keeps_the_index_cache(service):
 )
 def test_core_and_agent_repository_patterns_agree(value):
     assert bool(REPOSITORY.fullmatch(value)) == bool(GITHUB_REPOSITORY.fullmatch(value))
+
+
+# ---------------------------------------------------------------------------- the last valid copy (#1235)
+
+
+def test_every_write_keeps_a_valid_copy_that_restore_brings_back(service, subtests):
+    sources.set_source(service, FORK, actor_id=ACTOR)
+    path = service.store.root / "sources.json"
+    with subtests.test(case="the copy"):
+        assert json.loads((service.store.root / "sources.valid.json").read_text()) == json.loads(path.read_text())
+    path.write_text("not json")
+    with subtests.test(case="the page still opens"):
+        listing = sources.listing(service)
+        assert listing["error"] == "invalid_managed_sources"
+        assert [row["id"] for row in listing["sources"]] == ["official", "local"]
+    with subtests.test(case="restore"):
+        listing = sources.restore_sources(service, actor_id=ACTOR)
+        assert listing["error"] is None
+        assert [row["id"] for row in listing["sources"] if row["origin"] == "managed"] == ["fork"]
+        assert [row["action"] for row in json.loads(path.read_text())["history"]][-1] == "restore"
+    with subtests.test(case="the broken file is kept"):
+        kept = [entry for entry in service.store.quarantined() if entry["collection"] == "root"]
+        assert [entry["reason"] for entry in kept] == ["invalid_managed_sources"]
+
+
+def test_restore_is_refused_while_the_list_is_valid(service):
+    sources.set_source(service, FORK, actor_id=ACTOR)
+    assert code_of(lambda: sources.restore_sources(service, actor_id=ACTOR)) == ("managed_sources_valid", 409)
+    assert service.store.quarantined() == []
+
+
+def test_without_a_valid_copy_the_list_starts_empty(service):
+    (service.store.root / "sources.json").write_text(json.dumps({"version": 2}))
+    listing = sources.restore_sources(service, actor_id=ACTOR)
+    assert [row["origin"] for row in listing["sources"]] == ["config", "config"]
+    assert json.loads((service.store.root / "sources.json").read_text())["history"][-1]["action"] == "reset"

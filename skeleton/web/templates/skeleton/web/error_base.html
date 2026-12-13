@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
 <meta name="color-scheme" content="light dark">
 <title>{% block title %}{% endblock %} · {{ brand.name|default:"Skeleton" }}</title>
-<link rel="stylesheet" href="{% static 'skeleton/web/site.css' %}">
+{% include "skeleton/web/components/font-preload.html" with instance_brand=brand only %}<link rel="stylesheet" href="{% static 'skeleton/web/site.css' %}">
 {% if brand.theme_url %}<link rel="stylesheet" href="{{ brand.theme_url }}">{% endif %}
 </head>
 <body>

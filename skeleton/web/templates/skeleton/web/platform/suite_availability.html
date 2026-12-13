@@ -45,7 +45,7 @@
           {% csrf_token %}<input type="hidden" name="organization" value="{{ grant.organization_id }}"><input type="hidden" name="expected_revision" value="{{ grant.revision }}">
           <button type="submit" class="btn btn-danger-outline btn-sm">{% translate "Revogar" %}<span class="sr-only"> {{ grant.name }}</span></button>
         </form>{% endif %}</td>
-    </tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhuma organização concedida.") icon="organization"|concept_icon %}{% endfor %}
+    </tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhuma organização concedida.") hint=_("Conceda a suíte às organizações que podem usá-la.") icon="organization"|concept_icon %}{% endfor %}
     </tbody></table></div>
     <p class="mt-4"><a class="btn btn-secondary" href="{% url 'platform:suite-grant' suite.suite_id %}">{% translate "Conceder acesso" %}</a></p>
   </section>

@@ -24,7 +24,7 @@
 <section aria-labelledby="insights-apps">
   <h2 id="insights-apps" class="section-heading">{% translate "Apps por número de organizações" %}</h2>
   <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "App" %}</th><th scope="col" class="col-num">{% translate "Organizações" %}</th></tr></thead><tbody>
-  {% for label, count in apps %}<tr><td data-label="{% translate "App" %}"><code>{{ label }}</code></td><td data-label="{% translate "Organizações" %}" class="col-num">{{ count }}</td></tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=2 message=_("Nenhuma app em uso.") icon="apps"|concept_icon %}{% endfor %}
+  {% for label, count in apps %}<tr><td data-label="{% translate "App" %}"><code>{{ label }}</code></td><td data-label="{% translate "Organizações" %}" class="col-num">{{ count }}</td></tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=2 message=_("Nenhuma app em uso.") hint=_("Os números aparecem quando alguma organização ativar um aplicativo.") icon="apps"|concept_icon %}{% endfor %}
   </tbody></table></div>
 </section>
 </div>

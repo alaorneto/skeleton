@@ -7,12 +7,17 @@ node, ``GET /inventory``) of the agent of this node, through the closed shapes o
 
 from __future__ import annotations
 
-from django.shortcuts import render
+from django.contrib import messages
+from django.http import Http404
+from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils.translation import gettext
-from django.views.decorators.http import require_safe
+from django.views.decorators.http import require_http_methods, require_safe
 
+from skeleton.accounts.reauthentication import recent_authentication_required
 from skeleton.system.deployment_client import SERVICE_NAMES, sanitize_services
+from skeleton.system.releases import FORGET_AFTER_S, NODE_ID, forget_cluster_node, hand_over_primary
+from skeleton.web.confirm import PLATFORM_TEMPLATE, Confirmation, confirmation_step
 from skeleton.web.fragments import render_fragment
 
 from . import updates
@@ -29,11 +34,22 @@ def nodes(request):
 @platform_page(capability="inventory.read")
 @require_safe
 def nodes_panel(request):
-    """The nodes as the local agent last saw them (#1165), for the region of the page."""
+    """The nodes as the local agent last saw them (#1165), for the region of the page.
+
+    With ``updates.operate``, a node without a heartbeat for minutes can be forgotten and an alive
+    candidate on the primary's release can take its role (#1239); the agent checks both again.
+    """
+    from skeleton.accounts.platform import has_platform_capability
+
+    overview = node_overview()
+    operate = overview["mode"] == "cluster" and has_platform_capability(request.user, "updates.operate")
+    for row in overview["rows"]:
+        row["can_forget"] = operate and row["forgettable"]
+        row["can_handover"] = operate and row["handover_ready"]
     return render_fragment(
         request,
         "skeleton/web/platform/nodes-panel.html",
-        {"platform_section": "nodes", **node_overview()},
+        {"platform_section": "nodes", "can_operate": operate, **overview},
         title=gettext("Nós da instância"),
         base_template="skeleton/web/platform/base.html",
         back_url=reverse("platform:nodes"),
@@ -49,7 +65,9 @@ def node_overview():
     if cluster.get("mode") != "cluster":
         return _single_node()
     primary = (cluster.get("primary") or {}).get("node_id")
-    rows = [_row(node, primary=primary) for node in cluster.get("nodes") or ()]
+    nodes = cluster.get("nodes") or ()
+    primary_node = next((node for node in nodes if node.get("node_id") == primary), None)
+    rows = [_row(node, primary=primary, primary_node=primary_node) for node in nodes]
     return {
         "reachable": True,
         "mode": "cluster",
@@ -83,13 +101,29 @@ def _single_node():
         "alive": True,
         "signal": "",
         "problem": "",
+        "forgettable": False,
+        "handover_ready": False,
     }
     return {"reachable": True, "mode": "single", "rows": [row], "alive": 1, "total": 1}
 
 
-def _row(node, *, primary):
+def _row(node, *, primary, primary_node=None):
     code = node.get("problem")
+    is_primary = bool(primary) and node.get("node_id") == primary
+    age = node.get("heartbeat_age_s")
+    silent = isinstance(age, int | float) and not isinstance(age, bool) and age >= FORGET_AFTER_S
+    same_release = primary_node is not None and (node.get("release"), node.get("generation")) == (
+        primary_node.get("release"),
+        primary_node.get("generation"),
+    )
     return {
+        "forgettable": not is_primary and silent and bool(NODE_ID.fullmatch(node.get("node_id") or "")),
+        "handover_ready": not is_primary
+        and node.get("alive") is True
+        and node.get("role") == "candidate"
+        and same_release
+        and not code
+        and bool(NODE_ID.fullmatch(node.get("node_id") or "")),
         "node_id": node.get("node_id", ""),
         "primary": bool(primary) and node.get("node_id") == primary,
         "role": node.get("role", ""),
@@ -129,3 +163,73 @@ def signal_age(seconds):
     if minutes:
         return gettext("há %(h)d h %(m)d min") % {"h": hours, "m": minutes}
     return gettext("há %(h)d h") % {"h": hours}
+
+
+# ------------------------------------------------------------------ forget and handover (#1239)
+
+
+def _node(node_id):
+    if not NODE_ID.fullmatch(node_id or ""):
+        raise Http404
+    return node_id
+
+
+def _describe_forget(request, node_id):
+    return Confirmation(
+        title=gettext("Esquecer o nó"),
+        subject=_node(node_id),
+        message=gettext(
+            "O nó sai da lista do cluster e deixa de bloquear as atualizações. Só um nó sem sinal há mais de 5 minutos "
+            "pode ser esquecido. Se ele voltar a subir, entra de novo sozinho."
+        ),
+        submit_label=gettext("Esquecer o nó"),
+        cancel_url=reverse("platform:nodes"),
+        eyebrow=gettext("Nós da instância"),
+        template=PLATFORM_TEMPLATE,
+        context={"platform_section": "nodes"},
+    )
+
+
+def _describe_handover(request, node_id):
+    return Confirmation(
+        title=gettext("Transferir o primário"),
+        subject=_node(node_id),
+        message=gettext(
+            "O agente primário entrega a trava e o papel a este nó na próxima renovação. Nada é atualizado: o nó "
+            "precisa estar vivo, ser candidato e estar na mesma versão. Durante a troca, atualizações e instalação "
+            "de apps ficam suspensas por alguns segundos; o site continua no ar."
+        ),
+        submit_label=gettext("Transferir o primário"),
+        cancel_url=reverse("platform:nodes"),
+        eyebrow=gettext("Nós da instância"),
+        template=PLATFORM_TEMPLATE,
+        context={"platform_section": "nodes"},
+    )
+
+
+@platform_page(capability="updates.operate", writes=True)
+@confirmation_step(_describe_forget)
+@require_http_methods(["POST"])
+@recent_authentication_required
+def node_forget(request, node_id):
+    try:
+        forget_cluster_node(user=request.user, node_id=_node(node_id))
+        messages.success(request, gettext("Nó %(node)s esquecido.") % {"node": node_id})
+    except (ValueError, RuntimeError, OSError) as exc:
+        updates._error(request, exc)
+    return redirect("platform:nodes")
+
+
+@platform_page(capability="updates.operate", writes=True)
+@confirmation_step(_describe_handover)
+@require_http_methods(["POST"])
+@recent_authentication_required
+def node_handover(request, node_id):
+    try:
+        hand_over_primary(user=request.user, node_id=_node(node_id))
+        messages.success(
+            request, gettext("Transferência pedida: %(node)s assume como primário em instantes.") % {"node": node_id}
+        )
+    except (ValueError, RuntimeError, OSError) as exc:
+        updates._error(request, exc)
+    return redirect("platform:nodes")

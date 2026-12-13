@@ -308,11 +308,18 @@ def follow_preview(client: Any, options: argparse.Namespace) -> Any:
 
 def main() -> int:
     options = build_parser().parse_args()
+    if options.command == "selfcheck":
+        # Writes nothing: not even the service's directories. A refusal is a JSON report on stdout
+        # too, the code the agent that builds this version shows (#1236).
+        try:
+            print(json.dumps(selfupdate.selfcheck(Config.load(options.config)), sort_keys=True))
+        except ValueError as error:
+            code = getattr(error, "code", None)
+            print(json.dumps({"ok": False, "error": code if isinstance(code, str) else "config_invalid"}))
+            return 1
+        return 0
     try:
         config = Config.load(options.config)
-        if options.command == "selfcheck":  # Writes nothing: not even the service's directories.
-            print(json.dumps(selfupdate.selfcheck(config), sort_keys=True))
-            return 0
         if options.command in ("rescue-code", "revoke-rescue-sessions"):
             # Only the console's own files in storage_root (#1228): with the daemon up or down.
             print(json.dumps(rescue_command(config, options.command), indent=2, sort_keys=True))

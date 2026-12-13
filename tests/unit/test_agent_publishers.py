@@ -347,3 +347,32 @@ def test_a_candidate_never_writes_the_shared_file_from_the_bus(service, keys):
     service.coordinator = Coordinator("candidate", [good])
     publishers.sync_mirror(service)
     assert not (service.store.root / "publishers.json").exists()
+
+
+# ---------------------------------------------------------------------------- the last valid copy (#1235)
+
+
+def test_restore_brings_back_the_publishers_the_agent_wrote(service, keys):
+    register(service, keys)
+    path = service.store.root / "publishers.json"
+    path.write_text("not json")
+    assert set(publishers.trust_store(service.store.root, service.config)) == {"org.example"}
+    listing = publishers.restore_publishers(service, actor_id=ACTOR)
+    assert listing["error"] is None
+    assert [row["id"] for row in listing["publishers"]] == ["org.example", MANAGED]
+    assert set(publishers.trust_store(service.store.root, service.config)) == {"org.example", MANAGED}
+    assert [entry["action"] for entry in listing["history"]][:2] == ["restore", "add"]
+    assert [entry["reason"] for entry in service.store.quarantined()] == ["invalid_managed_publishers"]
+
+
+def test_restore_of_publishers_is_refused_while_valid_or_turned_off(service, keys):
+    register(service, keys)
+    assert code_of(lambda: publishers.restore_publishers(service, actor_id=ACTOR)) == (
+        "managed_publishers_valid",
+        409,
+    )
+    service.config["platform_publishers"] = False
+    assert code_of(lambda: publishers.restore_publishers(service, actor_id=ACTOR)) == (
+        "platform_publishers_disabled",
+        409,
+    )

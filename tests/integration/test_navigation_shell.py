@@ -34,7 +34,9 @@ def test_switcher_lists_only_own_memberships_and_marks_current_organization():
     # The sidebar is Início and the apps (#621): data and administration live in the settings area.
     menu = dashboard.content.decode().split('id="org-sidebar"', 1)[1].split("</nav>", 1)[0]
     assert "Início" in menu and "Tabelas" not in menu and "Auditoria" not in menu
-    assert 'aria-label="Configuração"' in menu  # The bootstrap identity administers it.
+    assert '<div class="sidebar-foot"><a class="sidebar-link"' in menu  # The bootstrap identity administers it.
+    # The organization switcher sits on top of the rail (#1256) and lists only own memberships.
+    assert '<details class="org-switcher">' in menu and "Todas as organizações" in menu
     assert "current_organization" not in client.get("/").context
     # The switcher never grants access: a foreign organization stays closed.
     assert client.get(f"/o/{foreign.pk}/").status_code == 404

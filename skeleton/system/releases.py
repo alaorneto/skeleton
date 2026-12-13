@@ -165,6 +165,266 @@ def remove_update_source(*, user, source_id):
     return agent_client().remove_source(source_id, actor_id=user.pk)
 
 
+LOG_STEP_NAME = re.compile(r"\d{2}-[a-z][a-z0-9_]{0,63}\Z")
+MAX_LOG_TEXT = 128 * 1024  # The agent sends at most 64 KiB of a step; anything longer is cut here.
+
+
+def operation_logs(*, user, run_id, step=None):
+    """The steps of a run's command logs and the redacted tail of one (#1232); every read is logged.
+
+    ``run_id`` is an operation, a plan or an agent build. The agent redacts the text before it
+    leaves; the web only bounds the shape: ``{"steps": [{"name", "size"}], "redaction", "step"}``.
+    """
+    from skeleton.common.logging import security_event
+
+    require_release_operator(user)
+    run_id = str(UUID(str(run_id)))
+    raw = agent_client().operation_logs(run_id, step)
+    security_event("deployment.logs_read", target_sysid=run_id, reason_code=step or "last")
+    raw = raw if isinstance(raw, dict) else {}
+    steps = [
+        {"name": row["name"], "size": row["size"] if type(row.get("size")) is int else None}
+        for row in (raw.get("steps") or ())[:99]
+        if isinstance(row, dict) and isinstance(row.get("name"), str) and LOG_STEP_NAME.fullmatch(row["name"])
+    ]
+    shown = raw.get("step") if isinstance(raw.get("step"), dict) else None
+    if shown is not None and (
+        not isinstance(shown.get("name"), str)
+        or not LOG_STEP_NAME.fullmatch(shown["name"])
+        or not isinstance(shown.get("text"), str)
+    ):
+        shown = None
+    return {
+        "id": run_id,
+        "steps": steps,
+        "redaction": "ok" if raw.get("redaction") == "ok" else "unavailable",
+        "step": (
+            {"name": shown["name"], "text": shown["text"][-MAX_LOG_TEXT:], "truncated": shown.get("truncated") is True}
+            if shown is not None
+            else None
+        ),
+    }
+
+
+# Must stay equal to deployment_agent.diagnostics and deployment_agent.repair: the core never imports the agent.
+DIAGNOSTIC_SEVERITIES = ("error", "warning", "ok")
+REMEDIES = (
+    "rescue_console",
+    "prune",
+    "repair_release",
+    "cancel_preparation",
+    "restart_services",
+    "agent_update",
+    "sources",
+    "nodes",
+    "retry",
+    "upload_package",
+    "infrastructure",
+    "none",
+)
+REPAIR_KINDS = ("prune", "cancel_preparation", "restart_services", "repair_release")
+_CODE = re.compile(r"[a-z][a-z0-9_]{0,99}\Z")
+
+
+def _numbers(value):
+    if not isinstance(value, dict):
+        return {}
+    return {
+        key: number
+        for key, number in value.items()
+        if isinstance(key, str) and _CODE.fullmatch(key) and type(number) is int
+    }
+
+
+def installation_diagnostics(*, user):
+    """The agent's checks of this node (#1233), bounded to the closed shape: the problems first."""
+    require_release_operator(user)
+    raw = agent_client().diagnostics()
+    rows = []
+    for row in (raw.get("checks") if isinstance(raw, dict) else None) or ():
+        if not isinstance(row, dict):
+            continue
+        check, code = row.get("check"), row.get("code")
+        if not (isinstance(check, str) and _CODE.fullmatch(check) and isinstance(code, str) and _CODE.fullmatch(code)):
+            continue
+        if row.get("severity") not in DIAGNOSTIC_SEVERITIES or row.get("remedy") not in REMEDIES:
+            continue
+        rows.append(
+            {
+                "check": check,
+                "code": code,
+                "severity": row["severity"],
+                "remedy": row["remedy"],
+                "data": _numbers(row.get("data")),
+            }
+        )
+    rows.sort(key=lambda row: DIAGNOSTIC_SEVERITIES.index(row["severity"]))
+    checked = raw.get("checked_at") if isinstance(raw, dict) and isinstance(raw.get("checked_at"), str) else None
+    return {"checked_at": checked, "checks": rows[:50]}
+
+
+def repair_history(*, user):
+    """The latest repairs (#1234): kind, who asked (a person id), when and the result code."""
+    require_release_operator(user)
+    raw = agent_client().repairs()
+    rows = []
+    for row in (raw.get("repairs") if isinstance(raw, dict) else None) or ():
+        if not isinstance(row, dict) or row.get("kind") not in REPAIR_KINDS:
+            continue
+        result = row.get("result")
+        if not (isinstance(result, str) and _CODE.fullmatch(result)):
+            continue
+        try:
+            actor = str(UUID(str(row["actor_id"]))) if row.get("actor_id") else None
+        except ValueError:
+            actor = None
+        at = row.get("at") if isinstance(row.get("at"), str) else None
+        rows.append(
+            {"kind": row["kind"], "actor_id": actor, "result": result, "at": at, "data": _numbers(row.get("data"))}
+        )
+    return rows[:50]
+
+
+def prune_listing(*, user):
+    """What a prune would remove (#1234): kind, name and size of each item, never a path."""
+    require_release_operator(user)
+    raw = agent_client().prune_listing()
+    items = []
+    for row in (raw.get("items") if isinstance(raw, dict) else None) or ():
+        if not isinstance(row, dict) or row.get("kind") not in ("release", "plan", "backup"):
+            continue
+        name = row.get("name")
+        if not isinstance(name, str) or not name or "/" in name or len(name) > 80 or type(row.get("bytes")) is not int:
+            continue
+        items.append({"kind": row["kind"], "name": name, "bytes": row["bytes"]})
+    return {"items": items[:500], "bytes": sum(item["bytes"] for item in items)}
+
+
+def run_repair(*, user, kind, plan_id=None):
+    """Ask the agent for one repair of #1234; each is logged here and recorded by the agent with who asked."""
+    from skeleton.common.logging import security_event
+
+    require_release_operator(user)
+    if kind not in REPAIR_KINDS:
+        raise ValueError(kind)
+    plan_id = str(UUID(str(plan_id))) if kind == "cancel_preparation" and plan_id else None
+    result = agent_client().repair(kind, actor_id=user.pk, plan_id=plan_id)
+    security_event("deployment.repair_requested", target_sysid=plan_id, reason_code=kind)
+    return result
+
+
+# Must stay equal to deployment_agent.settings.EDITABLE: the core never imports the agent.
+AGENT_SETTING_KEYS = ("auto_rollback", "backup", "recovery_paths", "update_check_interval", "rehearsal_max_bytes")
+
+
+def _setting_value(key, value):
+    """A setting's value in the closed shape of its key, or ``_UNSET`` when the agent sent another."""
+    if key == "auto_rollback":
+        return value if isinstance(value, bool) else _UNSET
+    if key in ("update_check_interval", "rehearsal_max_bytes"):
+        return value if type(value) is int else _UNSET
+    if key == "recovery_paths":
+        if isinstance(value, list) and all(isinstance(item, str) and len(item) <= 4096 for item in value):
+            return value[:16]
+        return _UNSET
+    if key == "backup" and isinstance(value, dict) and value.get("mode") in ("pg_dump", "external"):
+        return {
+            "mode": value["mode"],
+            "restore_point": value.get("restore_point", True) is True,
+            "acknowledge_continuous_backup": value.get("acknowledge_continuous_backup") is True,
+        }
+    return _UNSET
+
+
+_UNSET = object()
+
+
+def agent_settings(*, user):
+    """The agent's operational settings (#1238): value in force, origin and the history of changes."""
+    require_release_operator(user)
+    raw = agent_client().agent_settings()
+    raw = raw if isinstance(raw, dict) else {}
+    rows = []
+    for row in raw.get("settings") or ():
+        if not isinstance(row, dict) or row.get("key") not in AGENT_SETTING_KEYS:
+            continue
+        value = _setting_value(row["key"], row.get("value"))
+        if value is _UNSET or row.get("origin") not in ("screen", "file", "default"):
+            continue
+        rows.append({"key": row["key"], "value": value, "origin": row["origin"]})
+    history = []
+    for entry in raw.get("history") or ():
+        if not isinstance(entry, dict) or entry.get("key") not in AGENT_SETTING_KEYS:
+            continue
+        try:
+            actor = str(UUID(str(entry["actor_id"]))) if entry.get("actor_id") else None
+        except ValueError:
+            actor = None
+        before, after = _setting_value(entry["key"], entry.get("from")), _setting_value(entry["key"], entry.get("to"))
+        history.append(
+            {
+                "key": entry["key"],
+                "from": None if before is _UNSET else before,
+                "to": None if after is _UNSET else after,
+                "actor_id": actor,
+                "at": entry.get("at") if isinstance(entry.get("at"), str) else None,
+            }
+        )
+    revision = raw.get("revision") if type(raw.get("revision")) is int else None
+    return {"revision": revision, "settings": rows, "history": history[:50]}
+
+
+def set_agent_setting(*, user, key, value, revision):
+    """Change one setting with the revision read (CAS); ``None`` gives the key back to ``agent.json``."""
+    from skeleton.common.logging import security_event
+
+    require_release_operator(user)
+    if key not in AGENT_SETTING_KEYS or type(revision) is not int:
+        raise ValueError(key)
+    result = agent_client().set_agent_setting(key=key, value=value, revision=revision, actor_id=user.pk)
+    security_event("deployment.setting_changed", reason_code=key)
+    return result
+
+
+# Must stay equal to NODE_ID and FORGET_AFTER_S in deployment_agent/coordination.py.
+NODE_ID = re.compile(r"[a-z0-9-]{1,40}\Z")
+FORGET_AFTER_S = 300
+
+
+def forget_cluster_node(*, user, node_id):
+    """Take a node without a heartbeat off the cluster (#1239); the agent checks the heartbeat again."""
+    from skeleton.common.logging import security_event
+
+    require_release_operator(user)
+    if not isinstance(node_id, str) or not NODE_ID.fullmatch(node_id):
+        raise ValueError(node_id)
+    result = agent_client().cluster_forget(node_id=node_id, actor_id=user.pk)
+    security_event("deployment.cluster_node_forgotten", reason_code=node_id)
+    return result
+
+
+def hand_over_primary(*, user, node_id):
+    """Ask the idle primary to give its role to ``node_id`` (#1239)."""
+    from skeleton.common.logging import security_event
+
+    require_release_operator(user)
+    if not isinstance(node_id, str) or not NODE_ID.fullmatch(node_id):
+        raise ValueError(node_id)
+    result = agent_client().cluster_handover(node_id=node_id, actor_id=user.pk)
+    security_event("deployment.cluster_handover_requested", reason_code=node_id)
+    return result
+
+
+def restore_update_sources(*, user):
+    """Bring back the last valid list of sources the agent kept (#1235); the agent refuses when nothing is wrong."""
+    from skeleton.common.logging import security_event
+
+    require_release_operator(user)
+    result = agent_client().restore_sources(actor_id=user.pk)
+    security_event("deployment.sources_restored")
+    return result
+
+
 # Must stay equal to PUBLISHER_ID in deployment_agent/publishers.py: the core never imports the agent.
 PUBLISHER_ID = re.compile(r"[a-z][a-z0-9._-]{1,63}\Z")
 MAX_PUBLIC_KEY_BYTES = 4096
@@ -230,6 +490,16 @@ def remove_update_publisher(*, user, publisher_id):
         raise ValidationError("Invalid publisher id.")
     result = agent_client().remove_publisher(publisher_id, actor_id=user.pk)
     security_event("deployment.publisher_removed", reason_code=publisher_id)
+    return result
+
+
+def restore_update_publishers(*, user):
+    """Bring back the last valid list of app publishers the agent kept (#1235)."""
+    from skeleton.common.logging import security_event
+
+    require_release_operator(user)
+    result = agent_client().restore_publishers(actor_id=user.pk)
+    security_event("deployment.publishers_restored")
     return result
 
 

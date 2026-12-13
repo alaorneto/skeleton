@@ -17,7 +17,8 @@ dependencies = [
     "cryptography>=51.0.0",
     "redis>=8.2.0,<9",
     "gunicorn>=27.0.0",
-    "whitenoise==6.12.0",
+    # Brotli: collectstatic also writes .br next to .gz, and WhiteNoise serves it to browsers that ask (#1225).
+    "whitenoise[brotli]==6.12.0",
     "packaging>=24.2,<27",
     # The protocol library (#1152): a wheel of its own, at the core version; each release target carries it.
     "skeleton-protocol==0.20.0",

@@ -47,6 +47,7 @@ A suíte unitária também protege a documentação e os templates:
 - `tests/unit/test_documentation_references.py`: valida links, âncoras, caminhos citados, comandos `manage.py`, o catálogo de serviços do núcleo e as fronteiras de código.
 - `test_docs_app_snippets.py`: valida os exemplos de código de apps na documentação.
 - `test_check_reference.py`: valida a tabela de referência dos checks.
+- `test_updates_codes.py`: extrai por `ast` os códigos de `AgentError` do agente e de `skeleton_protocol` e exige, para cada um, a frase de `ERROR_TEXT` e um remédio do vocabulário fechado de `skeleton/web/platform/updates_codes.py`, ou um lugar justificado em `INFRASTRUCTURE_ONLY` ou `INTERNAL_CODES`, listas que só podem diminuir; confere também que só os códigos da infraestrutura mandam o operador ao servidor e que a tabela de solução de problemas de [atualizações](updates.md#solução-de-problemas) só cita códigos conhecidos (#1240).
 - `test_template_safe_filter.py`: recusa `|safe` e `autoescape off` em componentes e fora da allowlist.
 - `test_form_errors.py`: recusa acesso a `.message_dict` sem guarda em `skeleton/`.
 - `test_parse_revision.py`: fixa o contrato único de parsing de `If-Match`.

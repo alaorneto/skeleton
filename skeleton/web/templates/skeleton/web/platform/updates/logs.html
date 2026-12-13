@@ -1,0 +1,10 @@
+{% extends "skeleton/web/platform/updates/base.html" %}
+{% load i18n skeleton_format skeleton_deferred %}{% comment %}Log (#1232): the command logs of an operation, a plan or an agent build. The page only explains; the steps and the redacted text come from the agent in a deferred region. The agent hides the secrets before the text leaves it; nothing of it is kept in the web.{% endcomment %}{% block step_title %}{% translate "Log" %}{% endblock %}
+{% block step %}
+<section class="card" aria-labelledby="logs-about">
+  <h2 id="logs-about">{% translate "Log dos comandos" %}</h2>
+  <p class="mt-1 text-sm/6 text-body">{% translate "O que os comandos desta execução escreveram, etapa por etapa. Só o final de cada etapa aparece aqui, e o agente troca por [REDACTED] senhas, tokens, chaves e credenciais antes de enviar o texto." %}</p>
+  <p class="helptext"><code class="uuid break-all">{{ run_id }}</code></p>
+</section>
+<div class="mt-6">{% deferred_region "platform:updates-logs-panel" run_id=run_id label=_("Consultando o agente de deployment…") title=_("Ver o log") %}</div>
+{% endblock %}
