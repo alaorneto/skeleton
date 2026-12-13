@@ -6,7 +6,7 @@ Este documento estabelece o contrato normativo para apps que oferecem operaçõe
 
 ## Por que existe
 
-Uma app de agenda precisa notificar participantes; uma app de chamados precisa exibir o nome de quem abriu o registro; uma app de faturamento precisa criar uma tarefa na app de tarefas. Sem um contrato explícito, cada app importaria modelos, managers e funções internas das demais — módulos que mudam sem aviso, expõem instâncias de modelo com campos sensíveis e facilitam contornar a autorização.
+Uma app de calendário precisa notificar participantes; uma app de chamados precisa exibir o nome de quem abriu o registro; uma app de faturamento precisa criar uma tarefa na app de tarefas. Sem um contrato explícito, cada app importaria modelos, managers e funções internas das demais — módulos que mudam sem aviso, expõem instâncias de modelo com campos sensíveis e facilitam contornar a autorização.
 
 A **API de serviços** resolve isso como o contrato em processo entre apps: classes Python com métodos tipados chamadas diretamente por outras apps. Ela cumpre papel distinto da [API REST](api.md):
 
@@ -109,7 +109,7 @@ Um serviço **nunca abre** contexto próprio: ele sempre executa dentro do conte
 
 Em contexto externo, qualquer método sem `allow_external=True` responde `Forbidden(code="external_not_allowed")`. Essa marca aparece em `ServiceMethodSpec.allow_external`, e métodos marcados devem autorizar pela ligação da própria app com a pessoa externa — nunca via `authorized_queryset` ([acesso externo](access-control.md#acesso-externo-portal)).
 
-Dentro de um método `allow_external`, a app pode numerar com sua própria sequência, publicar seu próprio tipo de evento e escrever seu próprio evento gerenciado na agenda: essas superfícies identificam a app chamadora pela cadeia de execução de `service_method` (`skeleton.service_api.base.portal_caller_app`), nunca por argumento, e recusam chamadas diretas vindas de views com `external_not_allowed` ([portal](portal.md#superfícies-do-núcleo-para-os-recursos-da-própria-app-741)).
+Dentro de um método `allow_external`, a app pode numerar com sua própria sequência, publicar seu próprio tipo de evento e escrever seu próprio evento gerenciado no calendário: essas superfícies identificam a app chamadora pela cadeia de execução de `service_method` (`skeleton.service_api.base.portal_caller_app`), nunca por argumento, e recusam chamadas diretas vindas de views com `external_not_allowed` ([portal](portal.md#superfícies-do-núcleo-para-os-recursos-da-própria-app-741)).
 
 O decorador valida que `actor` coincide com `current_context().actor` (`skeleton/tenancy/context.py`) e que existe organização quando o método exige tenant. Uma app não consegue atuar em nome de outra pessoa passando outro `actor`, nunca deve chamar `system_context` para elevar privilégios e nunca troca de organização durante a chamada.
 
@@ -195,7 +195,7 @@ O manifesto de `billing` declara `com.example.tasks` em `dependencies`. Não exi
 
 Apps da mesma [suíte](concepts.md#suíte-de-apps) seguem exatamente essas regras: estar no mesmo repositório não libera nenhum import além do `service_api`, e a dependência é declarada como qualquer outra. Como as apps da suíte sobem de versão juntas, a faixa costuma cobrir a linha *major* da suíte (`">=1.4.0,<2.0.0"`); uma quebra de contrato em qualquer app é *major* da suíte inteira, e `package suite-version` recusa uma versão que alguma dessas faixas deixaria de aceitar ([criar uma suíte](extending.md#criar-uma-suíte-de-apps)).
 
-Apps first-party, como a agenda, são declaradas da mesma maneira — pelo `app_id` com a faixa correspondente à versão do core: `"dependencies": {"org.skeleton.calendar": ">=0.24.0,<0.25.0"}`. Como a agenda e o livro contábil são bibliotecas first-party, a dependência é sempre satisfeita (a biblioteca é instalada junto com a app) e fica automaticamente efetiva nas organizações em que a app está ativa, sem exigir ativação própria — tanto em apps do projeto quanto em pacotes `.skapp` ([extensão](extending.md#apps-first-party-do-núcleo-skeletoncontrib)).
+Apps first-party, como o calendário, são declaradas da mesma maneira — pelo `app_id` com a faixa correspondente à versão do core: `"dependencies": {"org.skeleton.calendar": ">=0.24.0,<0.25.0"}`. Como o calendário e o livro contábil são bibliotecas first-party, a dependência é sempre satisfeita (a biblioteca é instalada junto com a app) e fica automaticamente efetiva nas organizações em que a app está ativa, sem exigir ativação própria — tanto em apps do projeto quanto em pacotes `.skapp` ([extensão](extending.md#apps-first-party-do-núcleo-skeletoncontrib)).
 
 ## Superfícies públicas do núcleo para apps
 
@@ -243,7 +243,7 @@ Uma app só pode importar do núcleo os nomes listados abaixo. A coluna "Uso" re
 | `skeleton.notifications.registry` | `NotificationType`, `NotificationField`, `register_notification_type` em `ready()`; notificar é pelo `NotificationService` ([texto do aviso](notifications.md#texto-do-aviso)) |
 | `skeleton.sequences.registry` | `SequenceSpec`, `register_sequence` em `ready()`; numerar é pelo `SequenceService` |
 | `skeleton.flows.registry` | `FlowSpec` e os construtores de etapas, transições, formulários e condições; `register_flow`, `register_flow_handler`, `register_flow_condition`, `register_flow_assignment` em `ready()`; iniciar e operar é pelo `FlowService` ([fluxos](flows.md)) |
-| `skeleton.integrations.tokens.scopes` | `register_token_scope` em `ready()` (escopos nomeados, como o feed da agenda) |
+| `skeleton.integrations.tokens.scopes` | `register_token_scope` em `ready()` (escopos nomeados, como o feed do calendário) |
 | `skeleton.tenancy.aggregate` | `aggregate_route`, `for_each_organization` (leitura de várias organizações) e `user_context` (contexto global da pessoa na parte sem organização de uma rota agregada; recusa aninhar) |
 | `skeleton.system.applications` | `application_state` e `require_application_enabled`, transitórios até o `ApplicationService` substituí-los |
 | `skeleton.testing` | Kit de contrato e cenários, só em testes; `skeleton.testing.outbound` (desde 0.22.0) traz o dublê da saída HTTP (`outbound_double`, `block_network`) |
@@ -357,7 +357,7 @@ As configurações começam em branco com `revision=0` e passam a existir na pri
 | `granted_record_ids(*, actor, table_key, record_ids, action="read") -> tuple[UUID, ...]` | Quais de `record_ids` têm concessão de registro viva para o vínculo do ator, um grupo dele ou papel efetivo na organização atual; não dispensa `TablePermission` nem confirma existência (inexistentes e de outra organização são omitidos). Em tabela derivada, retorna as linhas cuja âncora tem a concessão, entre as acessíveis ao ator | `InvalidInput` (tabela não exposta, ação fora de `read`/`update`/`delete`, ID inválido ou mais de 500) |
 | `my_groups(*, actor) -> tuple[GroupSummary, ...]` | Grupos vivos do ator na organização | `Forbidden` sem vínculo |
 | `profile_group(*, actor, profile_id) -> GroupSummary \| None` | Desde 0.15.0: o grupo gerido que o [perfil de acesso](access-control.md#perfis-de-acesso-das-apps) `profile_id` (`<app>.<perfil>`) mantém na organização, para o setup da app sugeri-lo ao conceder acesso a registros; `None` antes da primeira ativação da app dona | `Forbidden` sem vínculo; `InvalidInput` (identificador inválido) |
-| `grant_member_table_access(*, actor, table_key, actions) -> tuple[str, ...]` | Concede ao papel interno `member` as ações informadas em uma tabela exposta, pelo serviço de concessão da gestão de acesso (lock e auditoria); retorna apenas as ações efetivamente acrescentadas (idempotente). Usado pela ação "acesso básico" da agenda | `Forbidden` sem `access.manage`; `InvalidInput` (tabela não exposta, ação inválida, catálogo ou papel indisponível) |
+| `grant_member_table_access(*, actor, table_key, actions) -> tuple[str, ...]` | Concede ao papel interno `member` as ações informadas em uma tabela exposta, pelo serviço de concessão da gestão de acesso (lock e auditoria); retorna apenas as ações efetivamente acrescentadas (idempotente). Usado pela ação "acesso básico" do calendário | `Forbidden` sem `access.manage`; `InvalidInput` (tabela não exposta, ação inválida, catálogo ou papel indisponível) |
 | `group_members(*, actor, group_id) -> tuple[GroupMemberInfo, ...]` | Desde 0.18.0: membros vivos de um grupo de acesso da organização atual (até 500, do mais antigo ao mais recente) | `Forbidden` sem `access.manage`; `NotFound` (grupo inexistente ou de outra organização); `InvalidInput` |
 | `add_group_member(*, actor, group_id, user_id) -> GroupMemberInfo` | Desde 0.18.0: inclui um membro ativo da organização em um grupo de acesso pelo serviço da gestão de acesso (lock e auditoria); idempotente quando já pertence ao grupo | `Forbidden` sem `access.manage`; `NotFound` (grupo inexistente ou de outra organização); `InvalidInput` (pessoa sem vínculo ativo ou conta de serviço em grupo privilegiado) |
 | `remove_group_member(*, actor, group_id, user_id, expected_revision) -> None` | Desde 0.18.0: remove um membro de um grupo de acesso com CAS (`expected_revision`), lock, auditoria e proteção do último administrador | `Forbidden` sem `access.manage`; `NotFound` (grupo ou vínculo inexistente ou de outra organização); `Conflict("stale_revision")`; `Conflict("last_administrator")`; `InvalidInput` |
@@ -728,7 +728,7 @@ A REST e as páginas HTML do núcleo atuam como camadas finas sobre estes servi�
 
 Todos os erros de serviço passam por um único mapeamento HTTP (`skeleton.api.errors.service_error_response`), e recursos com `If-Match` usam `if_match_precondition()` para manter 412 `revision_conflict` em revisão desatualizada. Os recursos administrativos de acesso (papéis, grupos, concessões, convites e vínculos) e o gateway genérico de tabelas seguem diretamente sobre `skeleton.access.services` e as policies; o núcleo não expõe página própria de diretório de membros (atendendo apps via `OrganizationService.members`). A cota de armazenamento por organização vem de `StorageQuota` definida pela plataforma ou de `SKELETON_FILES_ORG_QUOTA_BYTES` (desligada por padrão), com reserva sob lock ([#61](https://github.com/alaorneto/skeleton/issues/61)); veja [arquivos e anexos](files.md).
 
-A app de agenda é a implementação de referência de app first-party com `CalendarService` ([#111](https://github.com/alaorneto/skeleton/issues/111)).
+A biblioteca de calendário é a implementação de referência de app first-party com `CalendarService` ([#111](https://github.com/alaorneto/skeleton/issues/111)).
 
 ## Testes obrigatórios
 

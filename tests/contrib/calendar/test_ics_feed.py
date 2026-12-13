@@ -132,11 +132,21 @@ def test_revoked_expired_or_foreign_tokens_answer_404(agenda, series, monkeypatc
 
 def test_the_service_issues_the_personal_feed(agenda, series):
     """``issue_personal_feed`` (#1111): the app built on the calendar shows the address once."""
+    from skeleton.integrations.tokens.models import ApiToken
+    from skeleton.integrations.tokens.scopes import named_scopes
+
     with actor_tenant(agenda.bob, agenda.a):
         link = CalendarService().issue_personal_feed(actor=agenda.bob)
     assert link.path.startswith("/me/apps/skeleton_calendar/feed/skt_") and link.expires_at > timezone.now()
+    with request_context(actor=agenda.bob, request_id=uuid4(), source="test:feed"):
+        assert ApiToken.objects.filter(user=agenda.bob, name="Feed do calendário").exists()
+    descriptions = {scope.name: scope.description for scope in named_scopes()}
+    assert descriptions["calendar.feed"] == "Assinatura do calendário por um cliente de calendário"
     response = Client().get(link.path)
     assert response.status_code == 200 and response["Content-Type"].startswith("text/calendar")
+    parsed = ICalendar.from_ical(response.content)
+    assert str(parsed["PRODID"]) == "-//Skeleton//Calendario//PT-BR"
+    assert str(parsed["X-WR-CALNAME"]) == "Calendário"
     assert {"Semanal", "Movida"} <= {str(item["SUMMARY"]) for item in components(response.content)}
 
 

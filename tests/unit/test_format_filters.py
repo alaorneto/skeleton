@@ -129,7 +129,11 @@ def test_marker(subtests):
         cases = (
             ("mandatory", None, '<span class="badge badge-brand">Obrigatório</span>'),
             ("read_only", None, '<span class="badge badge-warning">Somente leitura</span>'),
-            ("managed", "Gerenciado por Agenda", '<span class="badge badge-neutral">Gerenciado por Agenda</span>'),
+            (
+                "managed",
+                "Gerenciado por Calendário",
+                '<span class="badge badge-neutral">Gerenciado por Calendário</span>',
+            ),
             ("xyz", None, '<span class="badge badge-neutral">xyz</span>'),
             ("<b>x</b>", None, '<span class="badge badge-neutral">&lt;b&gt;x&lt;/b&gt;</span>'),
             (None, None, ""),

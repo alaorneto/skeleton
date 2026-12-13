@@ -14,7 +14,7 @@ Configure `SKELETON_ORGANIZATION_MEMBER_LIMIT` no catálogo da instância (em `/
 
 ## 3. Apps dos níveis: disponibilidade e acréscimos
 
-Instale as apps que compõem os níveis ([extensão](extending.md)). Bibliotecas first-party, como a agenda e o livro contábil, acompanham automaticamente as apps que dependem delas e não possuem disponibilidade, acréscimos, presença em pacotes nem preço próprios.
+Instale as apps que compõem os níveis ([extensão](extending.md)). Bibliotecas first-party, como o calendário e o livro contábil, acompanham automaticamente as apps que dependem delas e não possuem disponibilidade, acréscimos, presença em pacotes nem preço próprios.
 
 Para cada app instalada, acesse `/platform/apps/<app>/availability/` e configure:
 

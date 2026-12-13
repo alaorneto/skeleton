@@ -229,14 +229,14 @@ def test_flow_steps_template_renders_links_only_for_done_and_current():
             "steps": [
                 {"number": 1, "label": "Consultórios", "done": True, "current": False, "url": "/o/1/setup/1/"},
                 {"number": 2, "label": "Equipe", "done": False, "current": True, "url": "/o/1/setup/2/"},
-                {"number": 3, "label": "Agenda", "done": False, "current": False, "url": "/o/1/setup/3/"},
+                {"number": 3, "label": "Calendário", "done": False, "current": False, "url": "/o/1/setup/3/"},
             ]
         },
     )
     assert 'href="/o/1/setup/1/"' in html
     assert 'href="/o/1/setup/2/"' in html
     assert 'href="/o/1/setup/3/"' not in html
-    assert "Agenda" in html
+    assert "Calendário" in html
 
 
 def test_service_contracts_setup_wizard_and_access():

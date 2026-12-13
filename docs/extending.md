@@ -219,7 +219,7 @@ No sistema de design v6 ([interface](ui-design.md#navegação), [#1276](https://
 
 Dentro de cada app, separa-se o trabalho diário da administração estrutural:
 
-- **Rotina (`runtime.navigation` e abas da app):** telas do trabalho cotidiano — por exemplo, agenda do dia, recepção, prontuários, pedidos em aberto, movimentação de caixa e relatórios operacionais.
+- **Rotina (`runtime.navigation` e abas da app):** telas do trabalho cotidiano — por exemplo, calendário do dia, recepção, prontuários, pedidos em aberto, movimentação de caixa e relatórios operacionais.
 - **Configuração (`runtime.administration.screens`):** cadastros e parâmetros que mudam raramente — por exemplo, tipos de atendimento, consultórios, profissionais, grades de horário, tabelas de preços, categorias e regras da app. Essas telas vivem na área de configuração da organização (`/o/<org>/admin/`, grupo **Apps**, com `settings_area` ativo também em suas sub-rotas), podendo também ser acessadas pela última aba **Configuração** da área da app (sempre restrita a quem passa na porta declarada `apps.manage`, `capability` ou `permission`) ou por atalho explícito (**"Configurar …"** com o ícone `configuration`). O check `skeleton.W059` continua impedindo que a entrada raiz de `runtime.navigation` aponte diretamente para uma tela de configuração.
 
 ### API de serviços da app
@@ -268,14 +268,14 @@ Depois da primeira gravação de registro, o memo não guarda mais nada até a r
 
 ### Apps first-party do núcleo (`skeleton/contrib`)
 
-Algumas apps genéricas — como a agenda e o livro contábil — são distribuídas **dentro do wheel do núcleo**, em `skeleton/contrib/<pacote>`, evitando pacotes `.skapp` separados e matrizes de compatibilidade com o core. Agenda e livro contábil são **bibliotecas** (`kind: "bundled_library"`): capacidades consumidas por outras apps via API de serviços, nunca escolhidas isoladamente pela organização. A central de Ajuda (`helpcenter`) é uma app (`kind: "bundled_app"`): a organização a ativa e as outras apps a estendem pela API de serviços e pelos encaixes ([central first-party](#artigos-de-ajuda-e-central-de-ajuda)).
+Algumas apps genéricas — como o calendário e o livro contábil — são distribuídas **dentro do wheel do núcleo**, em `skeleton/contrib/<pacote>`, evitando pacotes `.skapp` separados e matrizes de compatibilidade com o core. Calendário e livro contábil são **bibliotecas** (`kind: "bundled_library"`): capacidades consumidas por outras apps via API de serviços, nunca escolhidas isoladamente pela organização. A central de Ajuda (`helpcenter`) é uma app (`kind: "bundled_app"`): a organização a ativa e as outras apps a estendem pela API de serviços e pelos encaixes ([central first-party](#artigos-de-ajuda-e-central-de-ajuda)).
 
 **Uma biblioteca não entrega telas ao usuário** ([#1113](https://github.com/alaorneto/skeleton/issues/1113)). Ela provê tabelas fundacionais, serviços, APIs e funções para as apps construídas sobre ela; quem mostra calendários, eventos, lançamentos, títulos ou relatórios é a app. Por isso uma biblioteca:
 
 - não tem entrada no menu lateral nem no bloco de aplicativos da página inicial, nem páginas de membro, portal (`portal_urls`, `portal_api_urls`) ou interface declarativa (`model_ui`): o manifesto que declarar `navigation`, portal ou `model_ui` é recusado (`E011`);
 - só tem, em `runtime.urls`, as **telas de configuração** da organização: cada rota é o `url_name` ou uma das `routes` de uma tela `kind: "custom"` de `administration.screens` com `scope: "organization"`, alcançada em Configurações → Apps por quem tem `apps.manage` (`organization_admin_only`); rota fora de uma tela de configuração é recusada (`E013`). Telas de configuração da plataforma seguem as regras comuns;
 - não declara quadros do painel (`E045`), encaixes nem contribuições a encaixes (`E055`/`E056`): eles pertencem à app que usa a biblioteca;
-- mantém `runtime.api_urls` e, em `runtime.user_urls`, só endpoints de dados como os feeds `.ics` da agenda, nunca páginas.
+- mantém `runtime.api_urls` e, em `runtime.user_urls`, só endpoints de dados como os feeds `.ics` do calendário, nunca páginas.
 
 Uma função da biblioteca que deveria estar à mão do usuário vira método da API de serviços, e a app construída sobre ela oferece a tela (por exemplo, `CalendarService.export_calendar` e `issue_calendar_link` para baixar ou assinar um calendário; `LedgerService.entries` e os relatórios para a contabilidade).
 
@@ -295,7 +295,7 @@ O núcleo nunca importa `skeleton.contrib` (garantido em CI por `tests/unit/test
 
 **Depender de uma app first-party.** Declare a first-party em `dependencies` pelo `app_id` com uma faixa compatível com a versão do core (pois ela acompanha sempre a versão do core): `"dependencies": {"org.skeleton.calendar": ">=0.24.0,<0.25.0"}`. Bibliotecas sempre satisfazem a dependência por serem instaladas junto com a app; já `bundled_app` exige presença em `SKELETON_BUNDLED_APPS`. O mapa `nome → app_id` é fixo em `skeleton/conf/bundled.py` (`BUNDLED_APP_IDS`). A organização ativa apenas a sua app — a biblioteca acompanha automaticamente. Startup (`load_deployment_inventory`), plano do agente e `package doctor --bundled-app` produzem os mesmos diagnósticos (`missing_dependency` se ausente; `incompatible_dependency_version` se fora da faixa). Nenhuma app de terceiro pode reutilizar o `app_id` de uma first-party instalada (`identity_collision`), e apps first-party entram em `INSTALLED_APPS` antes das apps gerenciadas.
 
-**Calendário gerenciado por uma app.** Uma app que cria calendários na agenda mantendo o controle de acesso por regras próprias (por exemplo, espelhando equipe de atendimento) informa seu label em `CalendarService.create_shared_calendar(..., source_app="<label>", source_path="apps/<label>/...")`. O calendário torna-se **gerenciado**: renomeação, compartilhamento e exclusão pela API de serviços da agenda ou pelo gateway são recusados (`Conflict("managed_calendar")`) — apenas a app dona o altera, e a notificação de um evento gerenciado leva à página de origem enquanto a app dona estiver efetiva. Calendários preexistentes podem ser assumidos de forma idempotente com `claim_calendar(..., source_app="<label>", expected_revision=...)` sem migration de dados na app (calendários de outra app retornam `Conflict("managed_calendar")`). Para que a pessoa baixe um calendário ou o assine num cliente de calendário, a app usa `export_calendar` (texto iCalendar) e `issue_calendar_link` (endereço do feed, mostrado uma vez) na sua própria tela; renomear, compartilhar e excluir calendários não gerenciados usam `rename_calendar`, `calendar_sharing`/`set_calendar_sharing` e `delete_calendar`. `calendar_links` está depreciado ([API de serviços da agenda](../skeleton/contrib/calendar/docs/service-api.md)).
+**Calendário gerenciado por uma app.** Uma app que cria calendários na biblioteca de calendário mantendo o controle de acesso por regras próprias (por exemplo, espelhando equipe de atendimento) informa seu label em `CalendarService.create_shared_calendar(..., source_app="<label>", source_path="apps/<label>/...")`. O calendário torna-se **gerenciado**: renomeação, compartilhamento e exclusão pela API de serviços do calendário ou pelo gateway são recusados (`Conflict("managed_calendar")`) — apenas a app dona o altera, e a notificação de um evento gerenciado leva à página de origem enquanto a app dona estiver efetiva. Calendários preexistentes podem ser assumidos de forma idempotente com `claim_calendar(..., source_app="<label>", expected_revision=...)` sem migration de dados na app (calendários de outra app retornam `Conflict("managed_calendar")`). Para que a pessoa baixe um calendário ou o assine num cliente de calendário, a app usa `export_calendar` (texto iCalendar) e `issue_calendar_link` (endereço do feed, mostrado uma vez) na sua própria tela; renomear, compartilhar e excluir calendários não gerenciados usam `rename_calendar`, `calendar_sharing`/`set_calendar_sharing` e `delete_calendar`. `calendar_links` está depreciado ([API de serviços do calendário](../skeleton/contrib/calendar/docs/service-api.md)).
 
 #### Depender do livro contábil (`org.skeleton.ledger`)
 
@@ -589,7 +589,7 @@ Uma [suíte](concepts.md#suíte-de-apps) reúne as apps de um produto num reposi
 
 ```bash
 python manage.py skeleton_startsuite acme --suite-id com.example.acme --publisher example-publisher \
-  --app acme_clientes --app acme_agenda=com.example.agenda --optional-app acme_relatorios \
+  --app acme_clientes --app acme_atendimento=com.example.atendimento --optional-app acme_relatorios \
   --display-name "Acme" --description "Apps base da Acme." --directory ..
 ```
 
@@ -617,7 +617,7 @@ acme/
   pyproject.toml      <- pytest com o projeto hospedeiro, sem testpaths (acha os testes de cada app); ruff
   .github/workflows/ci.yml
   acme_clientes/      <- uma app, gerada pelos mesmos modelos do skeleton_startapp, mais o seu AGENTS.md
-  acme_agenda/
+  acme_atendimento/
   acme_relatorios/
 ```
 
@@ -638,7 +638,7 @@ O `suite.json` é um formato fechado (campo desconhecido é recusado), com `kind
   "publisher": "example-publisher",
   "compatibility": {"skeleton": ">=0.21.0,<1.0.0", "python": ">=3.12,<3.15"},
   "members": {
-    "required": ["com.example.acme.acme-clientes", "com.example.agenda"],
+    "required": ["com.example.acme.acme-clientes", "com.example.atendimento"],
     "optional": ["com.example.acme.acme-relatorios"]
   },
   "dependencies": {"com.example.crm": ">=2.0.0,<3.0.0"},
@@ -1309,7 +1309,7 @@ register_navigation_visibility("acme_projects", lambda *, actor: ProjectService(
 - Só esconde: as páginas da app continuam decidindo o acesso no servidor, e a URL direta responde exatamente como antes. O predicado autoriza pela API de serviços da própria app, no contexto de tenant da requisição, nunca em `system_context`.
 - Falha aberta: exceção, resposta que não é booleana ou consulta cancelada pelo orçamento de tempo (`statement_timeout` de 200 ms num savepoint) mostram as entradas, e o log registra só o `app_label` (`navigation_visibility_failed`, `navigation_visibility_slow`). O resultado é lido uma vez por requisição.
 
-As bibliotecas first-party (Agenda, Livro contábil) nunca aparecem no menu nem no bloco de aplicativos ([#1113](https://github.com/alaorneto/skeleton/issues/1113)): suas telas de configuração ficam em Configurações → Apps, com a linha "Usada por <apps>" listando as apps efetivas que dependem delas.
+As bibliotecas first-party (Calendário, Livro contábil) nunca aparecem no menu nem no bloco de aplicativos ([#1113](https://github.com/alaorneto/skeleton/issues/1113)): suas telas de configuração ficam em Configurações → Apps, com a linha "Usada por <apps>" listando as apps efetivas que dependem delas.
 
 ## Quadros do painel da organização
 

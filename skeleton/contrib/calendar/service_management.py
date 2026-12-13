@@ -253,7 +253,7 @@ class CalendarManagementMethods:
         from skeleton.service_api.tokens import FeedTokenService
 
         issued = FeedTokenService().issue(
-            actor=actor, name=gettext("Feed da agenda"), scope=FEED_SCOPE, expires_at=timezone.now() + FEED_LIFETIME
+            actor=actor, name=gettext("Feed do calendário"), scope=FEED_SCOPE, expires_at=timezone.now() + FEED_LIFETIME
         )
         return FeedLink(
             path=reverse("skeleton_calendar_me:feed", kwargs={"token": issued.text}), expires_at=issued.expires_at

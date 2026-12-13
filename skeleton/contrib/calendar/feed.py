@@ -63,7 +63,7 @@ def feed(request: HttpRequest, token: str) -> HttpResponse:
         return calendar_components(user, readable_events(user).filter(recent).filter(soon), busy_only=busy_only)
 
     results = for_each_organization(user, read, source="http:calendar-feed", app_label=APP_LABEL)
-    body = calendar_bytes(gettext("Agenda"), capped([component for row in results for component in row.value]))
+    body = calendar_bytes(gettext("Calendário"), capped([component for row in results for component in row.value]))
     response = HttpResponse(body, content_type="text/calendar; charset=utf-8")
     response["Cache-Control"] = "no-store"
     return response
@@ -124,5 +124,5 @@ calendar_feed.skeleton_token_route = True  # type: ignore[attr-defined]
 def register_feed_scope() -> None:
     from skeleton.integrations.tokens.scopes import register_token_scope
 
-    register_token_scope(FEED_SCOPE, gettext("Assinatura da agenda por um cliente de calendário"), feed=True)
+    register_token_scope(FEED_SCOPE, gettext("Assinatura do calendário por um cliente de calendário"), feed=True)
     register_token_scope(LINK_SCOPE, gettext("Assinatura de um calendário por um cliente de calendário"), feed=True)

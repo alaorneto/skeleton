@@ -5,7 +5,7 @@ from django.utils.translation import gettext_lazy
 class CalendarConfig(AppConfig):
     name = "skeleton.contrib.calendar"
     label = "skeleton_calendar"
-    verbose_name = gettext_lazy("Agenda")
+    verbose_name = gettext_lazy("Calendário")
     default_auto_field = "django.db.models.BigAutoField"
 
     def ready(self) -> None:
