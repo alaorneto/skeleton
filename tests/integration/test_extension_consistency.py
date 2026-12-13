@@ -62,7 +62,7 @@ def test_manifest_leaves_must_match_the_migration_graph(monkeypatch):
     monkeypatch.setitem(app_registry._manifests, "example_notes", replace(manifest, canonical=canonical))
     errors = [error for error in extension_consistency_checks() if error.id == "skeleton.W017"]
     assert len(errors) == 1
-    assert "0099_missing" in errors[0].msg and "0004_upgrade_record_guards_v2" in errors[0].msg
+    assert "0099_missing" in errors[0].msg and "0005_list_index" in errors[0].msg
 
 
 @pytest.mark.parametrize("sensitive", [(), ("body", "title")])
@@ -93,3 +93,27 @@ def test_a_global_app_table_frozen_without_system_writes_is_a_warning(monkeypatc
     warnings = [error for error in extension_consistency_checks() if error.id == "skeleton.W043"]
     assert len(warnings) == 1 and "example_notes.NoteCategory" in warnings[0].msg
     assert not [error for error in extension_consistency_checks() if error.id.startswith("skeleton.E")]
+
+
+@pytest.mark.needs_example_app
+def test_an_exposed_app_table_frozen_without_the_listing_index_is_a_warning(monkeypatch):
+    """#1224: W074 until the app ships the migration with ``list_index``; the list still works."""
+    from skeleton.common.migration_operations import InstallRecordInfrastructure
+    from skeleton.system.checks import extensions
+
+    frozen, *rest = extensions._frozen_operations(from_migrations=True)
+    current = frozen["example_notes.note"]
+    assert current.specification["list_index"] is True
+    stale = {key: value for key, value in current.specification.items() if key != "list_index"}
+    patched = {**frozen, "example_notes.note": InstallRecordInfrastructure("example_notes", "note", stale)}
+    monkeypatch.setattr(extensions, "_frozen_operations", lambda **kwargs: (patched, *rest))
+    warnings = [error for error in extension_consistency_checks() if error.id == "skeleton.W074"]
+    assert len(warnings) == 1 and "example_notes.Note" in warnings[0].msg and "has no listing index" in warnings[0].msg
+    assert not [error for error in extension_consistency_checks() if error.id.startswith("skeleton.E")]
+
+
+@pytest.mark.needs_example_app
+def test_a_table_no_longer_exposed_but_frozen_with_the_listing_index_is_a_warning():
+    with table_spec_override("example_notes.note", expose_api=False):
+        warnings = [error for error in extension_consistency_checks() if error.id == "skeleton.W074"]
+    assert len(warnings) == 1 and "is not exposed" in warnings[0].msg

@@ -43,7 +43,7 @@
       ]
     }
   },
-  "migrations": {"labels": ["skeleton_support"], "leaves": ["0001_initial"], "from_versions": ">=0.0.0"},
+  "migrations": {"labels": ["skeleton_support"], "leaves": ["0002_list_index"], "from_versions": ">=0.0.0"},
   "files": [],
   "python_dependencies": [],
   "lifecycle": {"data_retention": "retain", "maintenance": true, "backup": true},

@@ -96,7 +96,13 @@ def organization_references(model):
 def infrastructure_identifiers(model):
     """Every database identifier InstallRecordInfrastructure may create for ``model``."""
     table = model._meta.db_table
-    names = [table + "_sk_guard", table + "_sk_audit", table + "_sk_guard_fn", table + "_sk_audit_fn"]
+    names = [
+        table + "_sk_guard",
+        table + "_sk_audit",
+        table + "_sk_guard_fn",
+        table + "_sk_audit_fn",
+        list_index_name(table),
+    ]
     for field in organization_references(model):
         names.append(table + "_sk_org_" + field.column)
         names.append(table + "_sk_idx_" + field.column)
@@ -170,6 +176,30 @@ def validate_seal_specification(specification):
         raise ValueError("Operational tables cannot be sealed.")
 
 
+def list_index_name(table):
+    """The listing index of an exposed table (#1224)."""
+    return table + "_sk_list"
+
+
+def list_index_sql(table, quote):
+    """The partial index the generic lists walk in order: live rows of one organization by
+    ``created_at, sysid`` (#1224), so a page reads its rows instead of sorting the whole table."""
+    return (
+        f"CREATE INDEX IF NOT EXISTS {quote(list_index_name(table))} ON skeleton.{quote(table)} "
+        "(organization_id,created_at,sysid) WHERE deleted_at IS NULL"
+    )
+
+
+def validate_list_index_specification(specification):
+    """``list_index`` is ``True`` or absent, and only on a tenant table that is not operational (#1224)."""
+    if "list_index" not in specification:
+        return
+    if specification["list_index"] is not True:
+        raise ValueError("list_index, when present, must be true.")
+    if is_operational(specification) or specification.get("scope") != "organization":
+        raise ValueError("list_index applies only to exposed organization tables.")
+
+
 def build_infrastructure_specification(model, spec):
     """Return the frozen specification to paste into a new migration.
 
@@ -215,6 +245,9 @@ def build_infrastructure_specification(model, spec):
     if parent:
         field = model._meta.get_field(parent)
         specification["seal_parent"] = {"column": field.column, "table": field.related_model._meta.db_table}
+    if getattr(spec, "expose_api", False) and spec.scope == "organization" and "lifecycle" not in specification:
+        # The generic lists page exposed tables by created_at, sysid (#1224).
+        specification["list_index"] = True
     specification["guard_version"] = CURRENT_GUARD_VERSION
     specification["columns"] = columns
     return specification
@@ -232,6 +265,7 @@ class InstallRecordInfrastructure(Operation):
 
     def __init__(self, app_label, model_name, specification, replaces=None):
         validate_seal_specification(specification)
+        validate_list_index_specification(specification)
         if specification.get("writes", "system") != "system":
             raise ValueError('writes, when present, must be "system" (#576).')
         guard_version = specification.get("guard_version", 1)
@@ -283,7 +317,10 @@ class InstallRecordInfrastructure(Operation):
     def database_backwards(self, app_label, schema_editor, from_state, to_state):
         if self.replaces is not None:
             # Superseding operation: restore the previous frozen infrastructure, never drop it.
-            previous = InstallRecordInfrastructure(self.app_label, self.model_name, self.replaces)
+            # Replacing this specification: the listing index goes if only this one had it (#1224).
+            previous = InstallRecordInfrastructure(
+                self.app_label, self.model_name, self.replaces, replaces=self.specification
+            )
             # A column added earlier in this same migration still exists until its AddField is undone,
             # right after: the previous specification may lack it (sk_flows.0009, #1011).
             previous.columns_may_exceed = True
@@ -310,6 +347,7 @@ class InstallRecordInfrastructure(Operation):
                 f"ALTER TABLE skeleton.{q(table)} DROP CONSTRAINT IF EXISTS {q(table + '_sk_org_' + field.column)}"
             )
             editor.execute(f"DROP INDEX IF EXISTS skeleton.{q(table + '_sk_idx_' + field.column)}")
+        editor.execute(f"DROP INDEX IF EXISTS skeleton.{q(list_index_name(table))}")
 
     def operational(self):
         return is_operational(self.specification)
@@ -389,6 +427,7 @@ class InstallRecordInfrastructure(Operation):
         """Install the frozen protection of one table, in a fixed order (decomposed in #316)."""
         self._drop_audited_triggers_of_operational(editor, model)
         self._install_tenant_foreign_keys(editor, model)
+        self._install_list_index(editor, model)
         self._install_guard(editor, model)
         self._install_row_security(editor, model)
         if self._install_grants(editor, model):
@@ -414,6 +453,15 @@ class InstallRecordInfrastructure(Operation):
             editor.execute(
                 f"CREATE INDEX IF NOT EXISTS {q(table + '_sk_idx_' + field.column)} ON skeleton.{q(table)} (organization_id,{q(field.column)})"
             )
+
+    def _install_list_index(self, editor, model):
+        """The listing index of an exposed table (#1224); it goes away when the specification this one
+        replaces had it and this one has not (the table stopped being exposed)."""
+        q, table = editor.quote_name, model._meta.db_table
+        if self.specification.get("list_index"):
+            editor.execute(list_index_sql(table, q))
+        elif (self.replaces or {}).get("list_index"):
+            editor.execute(f"DROP INDEX IF EXISTS skeleton.{q(list_index_name(table))}")
 
     def _guard_body(self, editor, model) -> str:
         """The PL/pgSQL body of the identity/revision guard for this kind of table."""

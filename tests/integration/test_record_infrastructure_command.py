@@ -95,6 +95,10 @@ def test_write_creates_new_valid_migration_for_model_without_infrastructure(
         assert (category_op.app_label, category_op.model_name) == ("example_notes", "notecategory")
         assert note_op.specification == _notes_frozen_operation().specification
         assert category_op.guard_version() == 2
+        # A table without frozen infrastructure has nothing to replace; one that has it is replaced,
+        # so undoing the migration reinstalls the previous specification (#1224).
+        assert note_op.replaces is None
+        assert category_op.replaces is not None and category_op.replaces.get("guard_version", 1) == 1
         operation = note_op
         # Applied with historical states on the real PostgreSQL schema (as the owner, the role
         # that migrates), it reinstalls the exact triggers.

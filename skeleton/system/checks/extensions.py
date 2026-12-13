@@ -101,7 +101,19 @@ def extension_consistency_checks(app_configs=None, **kwargs):
                     id="skeleton.E016",
                 )
             )
-        if operation.specification.get("writes") != build_infrastructure_specification(model, spec).get("writes"):
+        built = build_infrastructure_specification(model, spec)
+        if operation.specification.get("list_index") != built.get("list_index"):
+            # A warning, not an error (#1224): the list still works without the index, only slower
+            # as the table grows; apps published before it get the index with their next migration.
+            wanted = "has no listing index" if built.get("list_index") else "has a listing index but is not exposed"
+            errors.append(
+                Warning(
+                    f"{model._meta.label}: the frozen infrastructure of this table {wanted}; add a migration with "
+                    "record_infrastructure --write.",
+                    id="skeleton.W074",
+                )
+            )
+        if operation.specification.get("writes") != built.get("writes"):
             # A warning, not an error (#576): the model already refuses the write outside a system
             # context; the frozen guard adds the database barrier once the app ships the migration.
             errors.append(
