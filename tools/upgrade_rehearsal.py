@@ -589,6 +589,21 @@ def follow(browser: Browser, operation_id: str, *, timeout: float, interval: flo
     raise SystemExit(f"The operation {operation_id} did not end in {timeout:.0f} s")
 
 
+def wait_open(browser: Browser, *, timeout: float, interval: float = 5.0) -> None:
+    """Wait for the site to answer its login page: closed (503) while an operation or a restore runs."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            browser.get("/accounts/login/")
+        except OSError:  # The web restarts between releases.
+            pass
+        else:
+            if browser.status == 200:
+                return
+        time.sleep(interval)
+    raise SystemExit(f"The site stayed closed for {timeout:.0f} s")
+
+
 def operator_update(browser: Browser, package: Path, *, timeout: float) -> dict:
     """Send ``package``, prepare its plan, approve it and follow the operation, from the screens."""
     browser.get("/platform/updates/upload/")
@@ -684,6 +699,9 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(rehearsal_bases(tags.stdout.split(), release=options.release == "true")))
     elif options.command == "operator":
         browser = Browser(options.url, host=options.host)
+        # Logging in needs the site open: after the rescue console starts a restore, "follow" comes
+        # while the site is still closed, and waits for it to come back (#1244).
+        wait_open(browser, timeout=options.timeout)
         browser.login(OPERATOR_EMAIL, os.environ["REHEARSAL_PASSWORD"], os.environ.get("REHEARSAL_TOTP_SECRET"))
         if options.step == "update":
             print(json.dumps(operator_update(browser, options.package, timeout=options.timeout)))

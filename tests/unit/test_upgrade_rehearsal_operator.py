@@ -5,6 +5,7 @@ each ``POST``, redirects like Django, prepares the plan in two reads and closes 
 maintenance page while the operation runs. The login asks for the TOTP of the platform administrator.
 """
 
+import json
 import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -56,6 +57,9 @@ class Web(BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
         self.log.append(("GET", self.path, self.headers.get("Cookie", "")))
         path, state = self.path, self.state
+        if path == "/accounts/login/" and state.get("closed", 0) > 0:
+            state["closed"] -= 1  # The site is still closed by a restore: the maintenance page.
+            return self.reply(503, '<a href="/deployment-rescue/">Sou administrador</a>')
         if path == "/accounts/login/":
             fields = '<input name="login"><input type="password" name="password">'
             return self.reply(200, page(form("", fields)), cookie=f"csrftoken={TOKEN}; Secure; HttpOnly")
@@ -243,3 +247,20 @@ def test_the_login_answers_the_second_factor(web):
     with pytest.raises(SystemExit, match="TOTP code was refused"):
         web.login(rehearsal.OPERATOR_EMAIL, "secret", SECRET)
     assert Web.state["codes"] == 3  # A refused code waits for the next period, three times at most.
+
+
+def test_follow_waits_for_the_site_to_open_before_logging_in(web, monkeypatch, capsys):
+    # The rescue console started a restore: the site answers 503 for a while, then the operation's page.
+    Web.state.update(closed=2, approved={"plan_digest": "d"}, reads=5)
+    monkeypatch.setenv("REHEARSAL_PASSWORD", "secret")
+    monkeypatch.setenv("REHEARSAL_TOTP_SECRET", SECRET)
+    url = f"http://127.0.0.1:{web.port}"
+    assert rehearsal.main(["operator", "--url", url, "--timeout", "30", "follow", OPERATION]) == 0
+    assert json.loads(capsys.readouterr().out) == {"id": OPERATION, "state": "succeeded"}
+    assert Web.state["closed"] == 0
+
+
+def test_a_site_that_never_opens_stops_the_wait(web):
+    Web.state["closed"] = 10**6
+    with pytest.raises(SystemExit, match="stayed closed"):
+        rehearsal.wait_open(web, timeout=0.2, interval=0)
