@@ -103,6 +103,8 @@ jobs:
       - name: Instalar dependências do sistema
         timeout-minutes: 10
         run: |
+          # The runner image's Microsoft repository is not used here and sometimes refuses (403) (#1291).
+          sudo find /etc/apt/sources.list.d -name '*microsoft*' -delete
           apt_install() { sudo apt-get $APT_OPTIONS update && sudo apt-get $APT_OPTIONS install -y --no-install-recommends $SYSTEM_PACKAGES; }
           apt_install || { echo "::warning::apt-get falhou; nova tentativa em 15 s"; sleep 15; apt_install; }
       - name: Instalar as ferramentas de build
@@ -241,6 +243,8 @@ jobs:
         if: steps.latest.outputs.tag != ''
         timeout-minutes: 10
         run: |
+          # The runner image's Microsoft repository is not used here and sometimes refuses (403) (#1291).
+          sudo find /etc/apt/sources.list.d -name '*microsoft*' -delete
           apt_install() { sudo apt-get $APT_OPTIONS update && sudo apt-get $APT_OPTIONS install -y --no-install-recommends $SYSTEM_PACKAGES; }
           apt_install || { echo "::warning::apt-get falhou; nova tentativa em 15 s"; sleep 15; apt_install; }
       - name: Instalar as dependências

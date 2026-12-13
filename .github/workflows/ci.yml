@@ -168,6 +168,8 @@ jobs:
         # PostgreSQL provisiona o banco e gera o template de schema (pg_dump).
         timeout-minutes: 10
         run: |
+          # The runner image's Microsoft repository is not used here and sometimes refuses (403) (#1291).
+          sudo find /etc/apt/sources.list.d -name '*microsoft*' -delete
           apt_install() { sudo apt-get $APT_OPTIONS update && sudo apt-get $APT_OPTIONS install -y --no-install-recommends $SYSTEM_PACKAGES redis-server postgresql-client; }
           apt_install || { echo "::warning::apt-get falhou; nova tentativa em 15 s"; sleep 15; apt_install; }
       - name: Provisionar bancos descartáveis e roles
@@ -264,6 +266,8 @@ jobs:
         # gettext: makemessages e msgfmt do passo de tradução.
         timeout-minutes: 10
         run: |
+          # The runner image's Microsoft repository is not used here and sometimes refuses (403) (#1291).
+          sudo find /etc/apt/sources.list.d -name '*microsoft*' -delete
           apt_install() { sudo apt-get $APT_OPTIONS update && sudo apt-get $APT_OPTIONS install -y --no-install-recommends $SYSTEM_PACKAGES gettext; }
           apt_install || { echo "::warning::apt-get falhou; nova tentativa em 15 s"; sleep 15; apt_install; }
       - run: python -m pip install --require-hashes -r requirements-dev.txt
@@ -287,6 +291,8 @@ jobs:
       - name: Instalar dependências do sistema
         timeout-minutes: 10
         run: |
+          # The runner image's Microsoft repository is not used here and sometimes refuses (403) (#1291).
+          sudo find /etc/apt/sources.list.d -name '*microsoft*' -delete
           apt_install() { sudo apt-get $APT_OPTIONS update && sudo apt-get $APT_OPTIONS install -y --no-install-recommends $SYSTEM_PACKAGES; }
           apt_install || { echo "::warning::apt-get falhou; nova tentativa em 15 s"; sleep 15; apt_install; }
       - run: python -m pip install --require-hashes -r requirements.txt
@@ -344,6 +350,8 @@ jobs:
       - name: Instalar dependências do sistema
         timeout-minutes: 10
         run: |
+          # The runner image's Microsoft repository is not used here and sometimes refuses (403) (#1291).
+          sudo find /etc/apt/sources.list.d -name '*microsoft*' -delete
           apt_install() { sudo apt-get $APT_OPTIONS update && sudo apt-get $APT_OPTIONS install -y --no-install-recommends $SYSTEM_PACKAGES; }
           apt_install || { echo "::warning::apt-get falhou; nova tentativa em 15 s"; sleep 15; apt_install; }
       - name: Construir wheel do núcleo
@@ -481,6 +489,8 @@ jobs:
       - name: Instalar dependências do sistema
         timeout-minutes: 10
         run: |
+          # The runner image's Microsoft repository is not used here and sometimes refuses (403) (#1291).
+          sudo find /etc/apt/sources.list.d -name '*microsoft*' -delete
           apt_install() { sudo apt-get $APT_OPTIONS update && sudo apt-get $APT_OPTIONS install -y --no-install-recommends $SYSTEM_PACKAGES; }
           apt_install || { echo "::warning::apt-get falhou; nova tentativa em 15 s"; sleep 15; apt_install; }
       - name: Pacote de release de ensaio
@@ -789,6 +799,8 @@ jobs:
         if: steps.scope.outputs.run == 'true'
         timeout-minutes: 10
         run: |
+          # The runner image's Microsoft repository is not used here and sometimes refuses (403) (#1291).
+          sudo find /etc/apt/sources.list.d -name '*microsoft*' -delete
           apt_install() { sudo apt-get $APT_OPTIONS update && sudo apt-get $APT_OPTIONS install -y --no-install-recommends $SYSTEM_PACKAGES; }
           apt_install || { echo "::warning::apt-get falhou; nova tentativa em 15 s"; sleep 15; apt_install; }
       - name: Pacotes da última versão, deste PR e das duas falhas
