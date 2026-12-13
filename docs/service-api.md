@@ -298,6 +298,7 @@ O núcleo expõe sua própria API de serviços em submódulos de `skeleton.servi
 | `OutboundService` | `skeleton.service_api.outbound` | `request` | [#1201](https://github.com/alaorneto/skeleton/issues/1201) |
 | `AppSecretService` | `skeleton.service_api.app_secrets` | `get` | [#1202](https://github.com/alaorneto/skeleton/issues/1202) |
 | `InboundWebhookService` | `skeleton.service_api.inbound_webhooks` | `delivery` | [#1203](https://github.com/alaorneto/skeleton/issues/1203) |
+| `PlatformSupportService` | `skeleton.service_api.platform_support` | `publish`, `queue`, `queue_entry` (só a app canal de suporte; [canal de suporte da plataforma](extending.md#canal-de-suporte-da-plataforma)) | [#1283](https://github.com/alaorneto/skeleton/issues/1283) |
 | `PublicLinkService` | `skeleton.service_api.public_links` | `issue`, `revoke` | [#1204](https://github.com/alaorneto/skeleton/issues/1204) |
 | `MailService` | `skeleton.service_api.mail` | `send` | [#1205](https://github.com/alaorneto/skeleton/issues/1205) |
 

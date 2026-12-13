@@ -1267,6 +1267,17 @@ register_help_center(
 - Sem central registrada, ou com a dona não efetiva na organização, não há botão e as duas rotas respondem 404.
 - Uma segunda central diferente, uma dona que não é app instalada ou é biblioteca, e um módulo fora do pacote da dona são recusados e apontados por `skeleton.E072`.
 
+## Canal de suporte da plataforma
+
+Organizações falam com a plataforma por chamados de suporte guardados numa app, o **canal de suporte** ([#1283](https://github.com/alaorneto/skeleton/issues/1283); a app first-party é a de chamados, `skeleton_support`). O chamado é dado da organização e fica nas tabelas da app. O núcleo dá à app canal só o que ela não alcança sozinha: a fila da plataforma, que atravessa organizações, e um caminho auditado para a plataforma ler e responder um chamado ([decisão](access-control.md#decisão-suporte-da-plataforma)).
+
+1. **Registro.** Em `AppConfig.ready()`, a app chama `register_support_channel(SupportChannel(owner_app="<app_label>", screen_id="<id>"))`, de `skeleton.service_api.platform_support`. `screen_id` é uma tela da plataforma da própria app (`administration.screens` com `scope: "platform"` e `kind: "custom"`): ela mostra a fila e cada chamado, pelos parâmetros `organization` e `ticket`, e é o destino do aviso da plataforma. Só há um canal por instalação; registro inválido ou repetido aparece no check `skeleton.E073`, sem derrubar a instância.
+2. **Publicação.** A cada escrita de um chamado dirigido à plataforma, na mesma transação, a app chama `PlatformSupportService().publish(actor=..., ticket_id=..., code=..., title=..., status=..., awaiting=..., opened_at=..., priority=..., category=..., closed_at=...)`. `awaiting` diz quem deve agir (`platform`, `organization` ou `nobody`). O índice nunca recebe o texto, as mensagens nem as pessoas. Quando o chamado passa para a vez da plataforma, os administradores dela recebem o aviso `platform.support_ticket`, depois do commit.
+3. **Fila.** Na tela da plataforma, `queue(actor=..., awaiting=..., include_closed=..., cursor=...)` e `queue_entry(actor=..., organization_id=..., ticket_id=...)` leem o índice, só para o administrador da plataforma e fora de organização.
+4. **Atendimento.** Para ler e responder um chamado, a tela abre `with in_organization(actor=request.user, organization_id=...)`: um `system_context(reason="platform:support")` para aquela organização, onde a app canal está efetiva. Lá dentro a app usa os próprios serviços com `actor=None` (ou o ator do contexto) e só toca chamados que o índice lista para a plataforma. Cada linha gravada é auditada com o administrador da plataforma como ator.
+
+Os testes usam a role runtime e trocam a app chamadora como em `tests/integration/test_platform_support_channel.py`.
+
 ## Visibilidade da app no menu
 
 Uma entrada de menu da app (`runtime.navigation`) aparece para quem tem a permissão de tabela da entrada. Quando essa permissão não basta para dizer se a pessoa tem algo a usar na app (por exemplo, todos leem a tabela, mas só veem os registros concedidos a eles), a app registra um predicado em `ready()` (desde 0.16.0, [#1078](https://github.com/alaorneto/skeleton/issues/1078)):
