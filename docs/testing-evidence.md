@@ -4,6 +4,14 @@ Registro do que rodou em cada rodada, com os comandos da época. As rodadas ante
 
 As rodadas anteriores à primeira release publicada (`v0.1.0`, #569) citam números de versão do desenvolvimento ("core/agente 0.3.0", "0.4.0", "0.5.0"), que nunca foram publicados e não correspondem às releases de mesmo número: são marcos internos daquela época, conservados como foram registrados. As versões publicadas e o que cada uma trouxe estão no [CHANGELOG](../CHANGELOG.md).
 
+## Corridas em SiteDomainClaim e na parada do worker em Listener.wait (#1293)
+
+Rodada de 2026-12-13, Windows, PostgreSQL local de `tools/dev_postgres.py` com a role runtime:
+
+- Antes das correções: `pytest tests/integration/test_site_domains.py tests/integration/test_jobs_wakeup.py -k "test_a_site_claim_committed_after_the_lookup_is_unavailable_not_an_error or test_stop_wakes" -q` falhou em `test_a_site_claim_committed_after_the_lookup_is_unavailable_not_an_error` (`ValidationError` em `sk_tenancy_sitedomainclaim_live`) e em `test_stop_wakes_a_polling_worker_before_idle_sleep_ends` (`thread.is_alive()` após `join(10)`).
+- Depois das correções (removendo o `notify()` auxiliar de `running()` em `test_jobs_wakeup.py`): `pytest tests/integration/test_site_domains.py tests/integration/test_jobs_wakeup.py tests/integration/test_jobs_worker.py tests/unit/test_jobs_reap_interval.py -q` — 55 passaram, 2 ignorados (POSIX).
+- `mypy` (com `SKELETON_BUNDLED_APPS=calendar,ledger,helpcenter,support`): "Success: no issues found in 433 source files".
+
 ## Corridas na reivindicação de domínio e no cancelamento do agente (#1272)
 
 - `tests/integration/test_verified_domains.py::test_a_claim_committed_after_the_lookup_is_unavailable_not_an_error`: falhou com o código da `main` (o `ValidationError` da restrição `sk_tenancy_domainclaim_live` escapava) e passou com a correção; o arquivo inteiro passou (14 testes).

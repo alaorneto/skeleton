@@ -9,7 +9,11 @@ queue stays as the safety net: a job due in the future, a lost notice, a transac
 from __future__ import annotations
 
 import logging
+import select
+import socket
 import time
+from collections.abc import Callable
+from contextlib import suppress
 from typing import Any
 
 from django.db import connections
@@ -44,15 +48,62 @@ class Listener:
     worker goes on with the periodic look at the queue and tries to listen again later.
     """
 
-    def __init__(self, using: str = "default") -> None:
+    def __init__(
+        self,
+        using: str = "default",
+        *,
+        wake_socket: socket.socket | None = None,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> None:
         self.using = using
         self.enabled = listening_supported(using)
         self._connection: Any = None
         self._retry_at = 0.0
+        self._wake_socket = wake_socket
+        self._should_stop = should_stop
 
     @property
     def listening(self) -> bool:
         return self._connection is not None
+
+    def _stopped(self) -> bool:
+        return bool(self._should_stop and self._should_stop())
+
+    def _drain_wake(self) -> None:
+        if self._wake_socket is None:
+            return
+        with suppress(OSError):
+            self._wake_socket.recv(1024)
+
+    def sleep(self, seconds: float) -> None:
+        """Sleep up to ``seconds``, returning at once when the wake socket fires (#1293)."""
+        if seconds <= 0 or self._stopped():
+            return
+        if self._wake_socket is None:
+            time.sleep(seconds)
+            return
+        deadline = time.monotonic() + seconds
+        while not self._stopped():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            try:
+                ready, _, _ = select.select([self._wake_socket], [], [], remaining)
+            except InterruptedError:
+                continue
+            except (OSError, ValueError):
+                return
+            if not ready:
+                return
+            self._drain_wake()
+
+    @staticmethod
+    def _drain_notifies(connection: Any) -> bool:
+        woke = any(True for _ in connection.notifies(timeout=0, stop_after=1))
+        if woke:  # Several enqueues are one reason to look: drain what else is waiting.
+            for _ in connection.notifies(timeout=0):
+                pass
+        return woke
 
     def open(self) -> bool:
         """Start listening now, so a job enqueued from here on is never missed by ``wait``."""
@@ -74,18 +125,39 @@ class Listener:
 
     def wait(self, seconds: float) -> bool:
         """Wait up to ``seconds`` for a notice; True when one arrived."""
-        if seconds <= 0:
+        if seconds <= 0 or self._stopped():
             return False
         if not self.open():
-            time.sleep(seconds)
+            self.sleep(seconds)
             return False
         connection = self._connection
         try:
-            woke = any(True for _ in connection.notifies(timeout=seconds, stop_after=1))
-            if woke:  # Several enqueues are one reason to look: drain what else is waiting.
-                for _ in connection.notifies(timeout=0):
-                    pass
-            return woke
+            if self._wake_socket is None:
+                woke = any(True for _ in connection.notifies(timeout=seconds, stop_after=1))
+                if woke:  # Several enqueues are one reason to look: drain what else is waiting.
+                    for _ in connection.notifies(timeout=0):
+                        pass
+                return woke
+            if self._drain_notifies(connection):
+                return True
+            deadline = time.monotonic() + seconds
+            while not self._stopped():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                try:
+                    ready, _, _ = select.select([connection.fileno(), self._wake_socket], [], [], remaining)
+                except InterruptedError:
+                    continue
+                if not ready:
+                    return False
+                if self._wake_socket in ready:
+                    self._drain_wake()
+                    if self._stopped():
+                        return False
+                if connection.fileno() in ready and self._drain_notifies(connection):
+                    return True
+            return False
         except Exception as error:  # noqa: BLE001 - see open()
             self._failed(error, connection)
             return False
