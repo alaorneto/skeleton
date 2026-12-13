@@ -187,3 +187,34 @@ def test_platform_sidebar_groups_by_subject_and_hides_empty_groups(setup):
         ("Gestão", ["billing"]),
         ("Operação", ["notifications"]),
     ]
+
+
+def test_platform_screens_say_group_and_area_and_lists_filter_by_chips(setup, subtests):
+    """#1305: the eyebrow repeats the trilho ("Gestão · Identidade"); "Mostrar:" filters on the server."""
+    import re
+
+    from skeleton.accounts.services import deactivate_user
+
+    admin = login(setup["admin"])
+    eyebrow = re.compile(r'<p class="page-eyebrow">([^<]*)</p>')
+    for name, expected in (
+        ("platform:organizations", "Gestão"),
+        ("platform:users", "Gestão · Identidade"),
+        ("platform:nodes", "Operação · Instância"),
+    ):
+        with subtests.test(name):
+            assert eyebrow.search(admin.get(reverse(name)).content.decode()).group(1) == expected
+    gone = person("gone@example.test")
+    with request_context(actor=setup["admin"], request_id=uuid4(), source="test:platform-chips"):
+        deactivate_user(gone, actor=setup["admin"], expected_revision=gone.revision)
+    with subtests.test("users"):
+        emails = lambda show: {u.email for u in admin.get(reverse("platform:users"), {"show": show}).context["rows"]}  # noqa: E731
+        assert emails("inactive") == {"gone@example.test"}
+        assert emails("platform") == {"roles-admin@example.test", "auditor@example.test", "operator@example.test"}
+        assert "gone@example.test" in emails("") and emails("unknown") == emails("")
+    with subtests.test("organizations"):
+        page = admin.get(reverse("platform:organizations"), {"show": "inactive", "q": "x"})
+        assert list(page.context["rows"]) == []
+        assert (
+            'aria-current="true"' in page.content.decode() and 'name="show" value="inactive"' in page.content.decode()
+        )

@@ -32,7 +32,7 @@ from .forms import (
     RevisionForm,
 )
 from .guards import platform_page
-from .helpers import _model, _search
+from .helpers import _model, _search, _show_chips
 
 # --------------------------------------------------------------------------- users
 
@@ -45,10 +45,28 @@ def users(request):
     queryset = _model("sk_accounts.User").objects.filter(account_type="human").order_by("email")
     if query:
         queryset = queryset.filter(Q(email__icontains=query) | Q(first_name__icontains=query))
+    show, chips, filters = _show_chips(
+        request,
+        filters,
+        [("", gettext("Todas")), ("platform", gettext("Com acesso de plataforma")), ("inactive", gettext("Inativas"))],
+    )
+    if show == "platform":
+        # The full administrator (is_staff and is_superuser) or a limited role still granted (#34).
+        queryset = queryset.filter(
+            Q(is_staff=True, is_superuser=True)
+            | Q(pk__in=_model("sk_accounts.PlatformRoleAssignment").objects.values("user_id"))
+        )
+    elif show == "inactive":
+        queryset = queryset.filter(is_active=False)
     return render(
         request,
         "skeleton/web/platform/users.html",
-        {"platform_section": "users", "rows": pagination(request, queryset, validated_filters=filters), "q": query},
+        {
+            "platform_section": "users",
+            "rows": pagination(request, queryset, validated_filters=filters),
+            "q": query,
+            "chips": chips,
+        },
     )
 
 

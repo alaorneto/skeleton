@@ -56,10 +56,10 @@ def ask(client):
 
 def decide(client, record, decision):
     client.get(reverse("platform:privacy"))
-    return client.post(
-        reverse("platform:privacy-decide", args=[record.pk]),
-        {"decision": decision, "revision": record.revision, "csrfmiddlewaretoken": csrf(client)},
-    )
+    data = {"decision": decision, "revision": record.revision, "csrfmiddlewaretoken": csrf(client)}
+    if decision == "approve":
+        data["confirm_word"] = "ELIMINAR"  # Level 4 (#1279): the word typed on the confirmation.
+    return client.post(reverse("platform:privacy-decide", args=[record.pk]), data)
 
 
 def inbox_owners(organization):
@@ -244,9 +244,27 @@ def test_only_the_platform_sees_and_decides(scenario, platform):
     client = login(platform, PLATFORM_PASSWORD)
     page = client.get(reverse("platform:privacy")).content.decode()
     assert "member@erasure.example.test" in page and "Aprovar" in page
+    for word in ("", "eliminar já"):  # Level 4 (#1279): without the typed word, nothing changes.
+        refused = client.post(
+            reverse("platform:privacy-decide", args=[record.pk]),
+            {
+                "decision": "approve",
+                "revision": record.revision,
+                "confirm_word": word,
+                "csrfmiddlewaretoken": csrf(client),
+            },
+        )
+        assert refused.status_code == 400 and "Digite ELIMINAR para confirmar." in refused.content.decode()
+        record.refresh_from_db()
+        assert record.status == "pending"
     stale = client.post(
         reverse("platform:privacy-decide", args=[record.pk]),
-        {"decision": "approve", "revision": record.revision + 1, "csrfmiddlewaretoken": csrf(client)},
+        {
+            "decision": "approve",
+            "revision": record.revision + 1,
+            "confirm_word": "ELIMINAR",
+            "csrfmiddlewaretoken": csrf(client),
+        },
     )
     assert stale.status_code == 302
     record.refresh_from_db()

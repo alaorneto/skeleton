@@ -1,7 +1,7 @@
 {% extends "skeleton/web/platform/base.html" %}
 {% load i18n skeleton_format %}{% block page_title %}{% translate "Jobs" %}{% endblock %}
 {% block content %}
-<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Operação" %}</p><h1>{% translate "Jobs" %}</h1><p class="page-description">{% translate "Tarefas em segundo plano de todas as organizações. Um job esgotado pode ser reenviado ou descartado." %}</p></div></div>
+<div class="page-header"><div class="min-w-0">{% include "skeleton/web/platform/area-eyebrow.html" %}<h1>{% translate "Jobs" %}</h1><p class="page-description">{% translate "Tarefas em segundo plano de todas as organizações. Um job esgotado pode ser reenviado ou descartado." %}</p></div></div>
 {% include "skeleton/web/platform/area-tabs.html" %}
 <dl class="stat-grid">
   {% include "skeleton/web/components/stat.html" with label=_("Na fila") value=counts.queued key="queued" %}

@@ -236,6 +236,8 @@
   --segmented-border: var(--color-default);
   --segmented-active-bg: var(--color-neutral-primary-soft);
   --segmented-active-fg: var(--color-heading);
+  /* Chevron da linha que abre o registro (#1279), na cor de base/strong-medium. */
+  --row-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237c8ba1' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 5 7 7-7 7'/%3E%3C/svg%3E");
 }
 
 /* Modo escuro: mesmos nomes, valores do modo Escuro da biblioteca. */

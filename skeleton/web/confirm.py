@@ -17,6 +17,13 @@ lookup as the view, so a target that does not exist or that the person cannot re
 same neutral 404 on the GET as on the POST. It returns a :class:`Confirmation`, or ``None`` when
 the action needs no confirmation (the GET then falls through to the view, which refuses it).
 
+Four levels (#1279): a reversible action does not ask (it offers "Desfazer"); one costly to redo
+asks in a short dialog; one that cannot be undone has this page, with ``consequences`` in the box
+"O que muda, e não se desfaz"; one that destroys someone's data also asks the person to type
+``confirm_word`` (``ELIMINAR``…). The word is checked on the server on every POST, never only in
+the browser: ``describe`` runs again and a missing or different word shows the confirmation again
+with status 400 and the error on the field. Level 4 always goes with recent authentication.
+
 When the confirmation asks for a reason, the POST runs ``describe`` again and checks the reason
 before the view: a missing required reason, or one longer than ``reason_max_length``, shows the
 confirmation again with status 400, the error on the field and what was typed. The reason is
@@ -59,6 +66,10 @@ class Confirmation:
     # The help below the reason (#966). Empty: "Até N caracteres." when the limit is not the
     # default one, so a service with a shorter limit says it before the person types.
     reason_help: Any = ""
+    # What changes and cannot be undone, one item per line, in the amber box (#1279).
+    consequences: tuple[Any, ...] = ()
+    # Level 4 (#1279): the word the person types to confirm; checked on the server on every POST.
+    confirm_word: Any = ""
     template: str = ORGANIZATION_TEMPLATE
     context: dict[str, Any] = field(default_factory=dict)
 
@@ -71,12 +82,15 @@ def confirmation_page(
     status: int = 200,
     reason: str = "",
     reason_error: Any = "",
+    word_error: Any = "",
 ):
-    context = page_context(confirmation, error=error, reason=reason, reason_error=reason_error)
+    context = page_context(confirmation, error=error, reason=reason, reason_error=reason_error, word_error=word_error)
     return render(request, confirmation.template, context, status=status)
 
 
-def page_context(confirmation: Confirmation, *, error: Any = "", reason: str = "", reason_error: Any = "") -> dict:
+def page_context(
+    confirmation: Confirmation, *, error: Any = "", reason: str = "", reason_error: Any = "", word_error: Any = ""
+) -> dict:
     """What ``confirm.html`` and ``components/confirm-card.html`` read of one confirmation."""
     return {
         "title": confirmation.title,
@@ -92,6 +106,9 @@ def page_context(confirmation: Confirmation, *, error: Any = "", reason: str = "
         "reason_help": _reason_help(confirmation),
         "reason_value": reason,
         "reason_error": reason_error,
+        "consequences": confirmation.consequences,
+        "confirm_word": confirmation.confirm_word,
+        "word_error": word_error,
         "error": error,
         **confirmation.context,
     }
@@ -127,6 +144,15 @@ def reason_error(confirmation: Confirmation, reason: str) -> Any:
     return ""
 
 
+def word_error(confirmation: Confirmation, typed: str) -> Any:
+    """Why the word typed on a level-4 confirmation does not confirm it, or an empty string."""
+    if not confirmation.confirm_word:
+        return ""
+    if typed.strip().casefold() != str(confirmation.confirm_word).strip().casefold():
+        return gettext("Digite %(word)s para confirmar.") % {"word": confirmation.confirm_word}
+    return ""
+
+
 def confirmation_step(describe):
     """On GET, show the confirmation of the POST of this same URL; the POST goes through unchanged."""
 
@@ -137,13 +163,22 @@ def confirmation_step(describe):
                 confirmation = describe(request, *args, **kwargs)
                 if confirmation is not None:
                     return confirmation_page(request, confirmation)
-            elif request.method == "POST" and "reason" in request.POST:
+            elif request.method == "POST":
+                # Always described again: a level-4 word is checked even when the POST leaves it out.
                 confirmation = describe(request, *args, **kwargs)
                 if confirmation is not None:
                     reason = request.POST.get("reason", "")
-                    problem = reason_error(confirmation, reason)
-                    if problem:
-                        return confirmation_page(request, confirmation, status=400, reason=reason, reason_error=problem)
+                    problem = reason_error(confirmation, reason) if "reason" in request.POST else ""
+                    wrong_word = word_error(confirmation, request.POST.get("confirm_word", ""))
+                    if problem or wrong_word:
+                        return confirmation_page(
+                            request,
+                            confirmation,
+                            status=400,
+                            reason=reason,
+                            reason_error=problem,
+                            word_error=wrong_word,
+                        )
             return view(request, *args, **kwargs)
 
         return wrapper

@@ -1,3 +1,4 @@
 {% extends "skeleton/web/error_base.html" %}{% load i18n %}{% block title %}{% translate "Acesso não permitido" %}{% endblock %}
+{% block icon_tone %}bg-warning-soft text-fg-warning{% endblock %}{% block icon %}{% include "skeleton/web/components/icon.html" with name="lock" class="size-6" %}{% endblock %}
 {% block heading %}{% translate "Acesso não permitido" %}{% endblock %}
 {% block message %}{% translate "Você não tem permissão para esta ação. Se precisa dela, fale com quem administra a sua organização." %}{% endblock %}

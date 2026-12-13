@@ -197,7 +197,15 @@ def navigation(
     if current_area:
         group_label = next((g["label"] for g in groups for a in g["areas"] if a is current_area), "")
     tabs = current_area["tabs"] if current_area and len(current_area["tabs"]) > 1 else []
+    # The eyebrow of the screen (#1305): "Grupo · Área", or the group alone when the screen has the
+    # name of its area (Organizações under Gestão), as the boards of the design library show it.
+    eyebrow = group_label
+    if current_area:
+        current_tab = next((tab for tab in current_area["tabs"] if tab["current"]), None)
+        if not current_tab or current_tab["label"] != current_area["label"]:
+            eyebrow = f"{group_label} · {current_area['label']}" if group_label else str(current_area["label"])
     return {
+        "eyebrow": eyebrow,
         "overview": overview,
         "groups": groups,
         "area": current_area,

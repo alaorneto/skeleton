@@ -1,0 +1,4 @@
+{% load skeleton_platform %}{% comment %}
+Sobretítulo das telas da plataforma (#1305): "Grupo · Área" do trilho (só o grupo quando a tela tem o nome da área), de skeleton/web/platform/areas.py,
+para que a tela diga onde está do mesmo jeito que o trilho. Telas com trilha de navegação não o usam.
+{% endcomment %}{% platform_navigation as platform_nav %}{% if platform_nav.eyebrow %}<p class="page-eyebrow">{{ platform_nav.eyebrow }}</p>{% endif %}

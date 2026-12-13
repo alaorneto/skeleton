@@ -722,9 +722,195 @@ svg[data-icon] {
   .stat-filtering {
     @apply mt-0.5 inline-flex items-center gap-1 text-xs/5 font-medium text-fg-brand;
   }
-  /* Filtro em linha (#476): form method=get, um .field por campo e .filter-actions no fim. */
+  /* Carregando (#1279): barras cinza na forma do conteúdo, pulsando devagar; sem movimento quando
+     a pessoa pede menos animação. O texto vai para o leitor de tela. */
+  .skeleton-block {
+    @apply flex flex-col gap-3 rounded-card border border-default bg-neutral-primary-soft p-5;
+  }
+  .skeleton-line {
+    @apply block h-3 w-full rounded-full bg-neutral-secondary-soft motion-safe:animate-pulse;
+  }
+  /* Não carregou (#1279): cartão com o título em vermelho, o que aconteceu e "Tentar de novo". */
+  .load-error {
+    @apply flex flex-col items-start gap-2 rounded-card border border-default bg-neutral-primary-soft p-5 text-sm/5 text-body;
+  }
+  .load-error-title {
+    @apply flex items-center gap-2 font-semibold text-heading;
+    & svg {
+      @apply size-5 shrink-0 text-fg-danger;
+    }
+  }
+  /* Ao vivo / Sem conexão (#1279): ponto de 8px no tom de Feito ou de Atenção e o texto de apoio. */
+  .live-status {
+    @apply inline-flex items-center gap-2 text-[0.8125rem]/[1.125rem] text-body-subtle;
+  }
+  .live-dot {
+    @apply size-2 shrink-0 rounded-full bg-fg-success-strong ring-4 ring-success-soft;
+  }
+  .live-status-offline .live-dot {
+    @apply bg-warning ring-warning-soft;
+  }
+  /* O que muda, e não se desfaz (#1279): fundo de Atenção com faixa de 4px na borda inicial. */
+  .consequences {
+    @apply mt-4 rounded-base border-s-4 border-warning bg-warning-soft px-4 py-3 text-sm/5 text-fg-warning;
+    & ul {
+      @apply mt-1 list-disc ps-5;
+    }
+  }
+  .consequences-title {
+    @apply flex items-center gap-2 font-semibold;
+    & svg {
+      @apply size-5 shrink-0;
+    }
+  }
+  /* Painel lateral (#1279): diálogo modal colado à direita, 448px, altura inteira; o formulário
+     de dentro tem a barra de ações no pé. Aberto por site.js a partir de a[data-side-panel]. */
+  .side-panel {
+    @apply fixed inset-y-0 start-auto end-0 m-0 h-dvh max-h-none w-[min(28rem,100vw)] max-w-none overflow-y-auto border-s border-default bg-neutral-primary-soft p-6 text-body shadow-pop backdrop:bg-heading/30;
+    & > section > h2 {
+      @apply pe-10 text-[1.0625rem]/6;
+    }
+    & form .form-actions,
+    & form > .toolbar:last-child {
+      @apply sticky -bottom-6 -mx-6 mt-6 border-t border-default bg-neutral-primary-soft px-6 py-4;
+    }
+  }
+  .side-panel-close {
+    @apply absolute end-4 top-4 grid size-9 cursor-pointer place-items-center rounded-base text-xl text-body-subtle hover:bg-neutral-secondary-soft hover:text-heading;
+  }
+  /* Categoria (#1279): ponto de 8px no matiz fixo e o nome. */
+  .category {
+    @apply inline-flex items-center gap-2 text-sm/5 text-body;
+  }
+  .category-dot {
+    @apply size-2 shrink-0 rounded-full;
+  }
+  .category-blue { background-color: var(--color-category-blue); }
+  .category-green { background-color: var(--color-category-green); }
+  .category-amber { background-color: var(--color-category-amber); }
+  .category-red { background-color: var(--color-category-red); }
+  .category-purple { background-color: var(--color-category-purple); }
+  .category-teal { background-color: var(--color-category-teal); }
+  .category-gray { background-color: var(--color-category-gray); }
+  .category-pink { background-color: var(--color-category-pink); }
+  /* Horário (#1279): os horários livres são botões; só o escolhido leva a marca (aria-pressed ou
+     o rádio marcado); o ocupado fica desabilitado. */
+  .slots {
+    @apply flex flex-wrap gap-2;
+  }
+  .slot {
+    @apply inline-flex min-h-10 min-w-20 cursor-pointer items-center justify-center rounded-base border border-default bg-neutral-primary-soft px-3 text-sm/5 font-medium text-heading tabular-nums transition-colors hover:border-default-medium max-sm:min-h-11;
+  }
+  .slot[aria-pressed="true"],
+  .slot:has(input:checked) {
+    @apply border-brand bg-brand-softer text-fg-brand-strong ring-1 ring-brand;
+  }
+  .slot:disabled,
+  .slot[aria-disabled="true"],
+  .slot:has(input:disabled) {
+    @apply cursor-not-allowed border-neutral-subtle bg-neutral-soft text-fg-disabled line-through;
+  }
+  .slot input {
+    @apply sr-only;
+  }
+  /* Linha do dia (#1279): components/day-timeline.html. */
+  .day-timeline {
+    @apply rounded-card border border-default bg-neutral-primary-soft;
+    & > summary {
+      @apply flex cursor-pointer list-none flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-sm/5 [&::-webkit-details-marker]:hidden;
+    }
+    &[open] .day-timeline-summary,
+    &[open] .day-timeline-expand,
+    &:not([open]) .day-timeline-collapse {
+      @apply hidden;
+    }
+  }
+  .day-timeline-title {
+    @apply font-semibold text-heading;
+  }
+  .timeline-now-pill {
+    @apply rounded-full bg-inverse px-2 py-0.5 text-xs/4 font-medium text-on-inverse tabular-nums;
+  }
+  .day-timeline-summary {
+    @apply flex flex-wrap items-center gap-x-4 gap-y-1 text-body-subtle;
+    & strong {
+      @apply font-semibold text-heading;
+    }
+  }
+  .day-timeline-toggle {
+    @apply ms-auto font-medium text-fg-brand;
+  }
+  .day-timeline-body {
+    @apply overflow-x-auto px-4 pb-4;
+  }
+  .timeline-legend {
+    @apply mb-3 flex flex-wrap justify-end gap-x-4 gap-y-1 text-xs/4 text-body-subtle;
+    & li {
+      @apply flex items-center gap-1.5;
+    }
+  }
+  .timeline-swatch {
+    @apply size-2.5 rounded-sm;
+  }
+  .timeline-row {
+    @apply grid min-w-[44rem] grid-cols-[11rem_minmax(0,1fr)_5rem] items-center gap-3 py-1;
+  }
+  .timeline-resource {
+    @apply truncate text-sm/5 text-heading;
+    & span {
+      @apply text-xs text-body-subtle;
+    }
+  }
+  .timeline-track,
+  .timeline-hours {
+    @apply relative grid h-7 gap-px;
+  }
+  .timeline-hours {
+    @apply h-5 text-xs/5 text-body-subtle tabular-nums;
+  }
+  .timeline-count {
+    @apply text-end text-xs/4 font-medium text-heading;
+  }
+  .timeline-block {
+    @apply row-start-1 flex min-w-0 items-center justify-center truncate rounded-marker px-1 text-xs/4;
+  }
+  .timeline-now {
+    @apply pointer-events-none row-start-1 -my-1 w-0.5 bg-heading;
+  }
+  .timeline-done { @apply bg-neutral-subtle; }
+  .timeline-waiting { @apply bg-warning; }
+  .timeline-running { @apply bg-info; }
+  .timeline-reserved { @apply bg-default-medium; }
+  .timeline-free { @apply border border-default bg-neutral-primary-soft; }
+  .timeline-unavailable { @apply border border-neutral-subtle bg-neutral-soft text-body-subtle; }
+  /* "Mostrar:" e os chips ao lado da busca de uma lista (#1305). */
+  .filter-bar:has(.filter-show) {
+    @apply items-center;
+  }
+  .filter-show {
+    @apply flex flex-wrap items-center gap-2;
+    & .filter-chips {
+      @apply mb-0;
+    }
+  }
+  .filter-show-label {
+    @apply text-sm/5 text-body-subtle;
+  }
+  /* Filtro em linha (#476): form method=get, um .field por campo e .filter-actions no fim. Na
+     biblioteca a barra fica solta sobre a tela, sem cartão (#1279). */
   .filter-bar {
-    @apply mb-5 flex flex-wrap items-end gap-3 rounded-card border border-default bg-neutral-primary-soft p-4 shadow-card;
+    @apply mb-5 flex flex-wrap items-end gap-3;
+  }
+  /* Busca de uma lista (#1279): campo de 320px com a lupa dentro, à esquerda; a lupa é o botão
+     de enviar, e Enter também envia. O rótulo fica para o leitor de tela. */
+  .search-field {
+    @apply relative w-full sm:w-80;
+    & input {
+      @apply ps-9;
+    }
+    & .search-field-submit {
+      @apply absolute start-1 top-1/2 grid size-8 -translate-y-1/2 cursor-pointer place-items-center rounded-marker text-body-subtle hover:text-heading;
+    }
   }
   .filter-bar .field {
     @apply min-w-40 flex-1 sm:max-w-xs;
@@ -1191,8 +1377,10 @@ svg[data-icon] {
   .form-actions {
     @apply mt-6 flex flex-wrap items-center gap-3 border-t border-default pt-5;
   }
+  /* Barra de ações do formulário da página (#1279): fixa no pé da tela enquanto o formulário
+     rola, com a ação primária à esquerda, sobre o fundo da tela. */
   .record-form > .form-actions {
-    @apply border-0 pt-0;
+    @apply sticky bottom-0 z-20 -mx-1 mb-0 border-t border-default bg-canvas/95 px-1 py-3 backdrop-blur;
   }
   /* Formulários do renderer dentro de um cartão (Minha conta): sem cartão aninhado. */
   .account-form .record-section {
@@ -1575,6 +1763,32 @@ svg[data-icon] {
   }
   .table-scroll a.cell-primary {
     @apply no-underline hover:text-fg-brand hover:underline;
+  }
+  /* Linha que abre o registro (#1279): o link principal cobre a linha inteira e, sem ações na
+     linha, a última célula termina no chevron da biblioteca. Links, botões e formulários da linha
+     ficam por cima do link, clicáveis. Sem script: é só o link da primeira célula esticado. */
+  .table-scroll tbody tr:has(> td a.cell-primary) {
+    @apply relative cursor-pointer;
+  }
+  .table-scroll tbody tr a.cell-primary::after {
+    content: "";
+    @apply absolute inset-0;
+  }
+  .table-scroll tbody tr a.cell-primary:focus-visible {
+    @apply outline-none;
+    &::after {
+      @apply rounded-marker ring-2 ring-focus ring-inset;
+    }
+  }
+  .table-scroll tbody tr:has(> td a.cell-primary) :is(a:not(.cell-primary), button, form, input, select, label, details) {
+    @apply relative z-10;
+  }
+  .table-scroll tbody tr:has(> td a.cell-primary):not(:has(> td.col-actions)) > td:last-child {
+    @apply pe-11;
+    background: var(--row-chevron) no-repeat right 1rem center / 1rem 1rem;
+  }
+  .table-scroll table:has(tbody a.cell-primary):not(:has(td.col-actions)) thead th:last-child {
+    @apply pe-11;
   }
   .table-scroll .cell-secondary {
     @apply mt-0.5 block text-xs/5 text-body-subtle;

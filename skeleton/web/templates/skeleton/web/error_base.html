@@ -11,14 +11,15 @@
 {% comment %}Standalone: no {% templatetag openblock %} url {% templatetag closeblock %} and no context variable, so it renders for 500 and in setup mode (#473). The brand comes from process memory only (#598).{% endcomment %}
 <header class="app-header">
   <div class="mx-auto flex h-16 max-w-7xl items-center gap-2.5 px-4 sm:px-6 lg:px-8">
-    <a class="flex items-center gap-2.5 rounded-base text-heading no-underline" href="/">{% if brand.logo_url %}{% include "skeleton/web/components/instance-logo.html" with logo=brand class="h-8 w-auto max-w-32 rounded-base object-contain" alt="" %}{% else %}<span class="grid size-8 place-items-center rounded-base bg-brand text-white shadow-xs">{% include "skeleton/web/components/icon.html" with name="logo" class="size-5" stroke="1.8" %}</span>{% endif %}<span class="text-base font-semibold tracking-tight">{{ brand.name|default:"Skeleton" }}</span></a>
+    <a class="flex items-center gap-2.5 rounded-base text-heading no-underline" href="/">{% if brand.logo_url %}{% include "skeleton/web/components/instance-logo.html" with logo=brand class="h-8 w-auto max-w-32 rounded-base object-contain" alt="" %}{% else %}<span class="grid size-7 place-items-center rounded-marker bg-brand text-white">{% include "skeleton/web/components/icon.html" with name="logo" class="size-[1.125rem]" %}</span>{% endif %}<span class="text-[0.9375rem] font-semibold tracking-tight">{{ brand.name|default:"Skeleton" }}</span></a>
   </div>
 </header>
-<main id="conteudo" class="mx-auto w-full max-w-xl px-4 py-12 sm:py-16">
-<div class="card text-center">
-  <span class="mx-auto mb-5 grid size-12 place-items-center rounded-full bg-danger-soft text-fg-danger ring-1 ring-danger-subtle">{% block icon %}{% include "skeleton/web/components/icon.html" with name="error" class="size-6" %}{% endblock %}</span>
+{% comment %}Estado de erro e "Sem acesso" da biblioteca (#1300): ladrilho de 48px com o ícone no tom do caso, título, o que aconteceu e a saída.{% endcomment %}
+<main id="conteudo" class="mx-auto w-full max-w-2xl px-4 py-12 sm:py-16">
+<div class="card px-6 py-12 text-center sm:px-12">
+  <span class="mx-auto mb-5 grid size-12 place-items-center rounded-base {% block icon_tone %}bg-danger-soft text-fg-danger{% endblock %}">{% block icon %}{% include "skeleton/web/components/icon.html" with name="error" class="size-6" %}{% endblock %}</span>
   <h1>{% block heading %}{% endblock %}</h1>
-  <p class="mt-2 text-body">{% block message %}{% endblock %}</p>
+  <p class="mx-auto mt-2 max-w-prose text-body-subtle">{% block message %}{% endblock %}</p>
   <p class="mt-6 flex flex-wrap justify-center gap-3">{% block actions %}<a class="btn btn-secondary" href="/" autofocus>{% include "skeleton/web/components/icon.html" with name="home"|concept_icon %}{% translate "Ir para o início" %}</a>{% endblock %}</p>
 </div>
 </main>

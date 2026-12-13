@@ -2,7 +2,7 @@
 {% load i18n skeleton_format %}{% block page_title %}{% translate "Catálogo de tabelas" %}{% endblock %}
 {% block content %}
 <div class="page-header">
-  <div class="min-w-0"><p class="page-eyebrow">{% translate "Dados" %}</p><h1>{% translate "Catálogo de tabelas" %}</h1><p class="page-description">{% translate "As tabelas da instância e a origem de cada uma. Você pode ajustar o rótulo e a descrição de cada tabela." %}</p></div>
+  <div class="min-w-0">{% include "skeleton/web/platform/area-eyebrow.html" %}<h1>{% translate "Catálogo de tabelas" %}</h1><p class="page-description">{% translate "As tabelas da instância e a origem de cada uma. Você pode ajustar o rótulo e a descrição de cada tabela." %}</p></div>
 </div>
 {% include "skeleton/web/platform/area-tabs.html" %}
 {% include "skeleton/web/platform/search.html" with placeholder=_("Buscar por tabela, rótulo ou modelo") %}
