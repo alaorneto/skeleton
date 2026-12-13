@@ -25,7 +25,7 @@
     {% elif group.capped %}<p class="mt-4 text-sm text-body-subtle">{% blocktranslate with count=max_limit %}Estes são os {{ count }} primeiros resultados. Use um termo mais específico para achar os demais.{% endblocktranslate %}{% if group.list_url %} <a href="{{ group.list_url }}">{% translate "Abrir a lista" %}<span class="sr-only"> — {{ group.label }}</span></a>{% endif %}</p>{% endif %}
   </section>
   {% empty %}
-  <div class="card">{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum resultado.") %}</div>
+  <div class="card">{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum resultado.") hint=_("Tente outro termo, com pelo menos dois caracteres.") %}</div>
   {% endfor %}
 </div>
 {% endif %}

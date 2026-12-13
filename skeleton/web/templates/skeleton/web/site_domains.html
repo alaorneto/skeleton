@@ -23,7 +23,7 @@
 <li>{% translate "Aponte o domínio para a instalação: CNAME para" %} <code class="uuid">{{ platform_host }}</code> {% translate "(ou A/AAAA, quando for o domínio raiz)." %}</li>
 <li>{% translate "O certificado é emitido pelo operador da instalação." %}</li>
 </ol></td></tr>{% endif %}
-{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum domínio cadastrado.") icon="site_domains"|concept_icon %}{% endfor %}
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum domínio cadastrado.") hint=_("Cadastre um domínio próprio para abrir a organização no seu endereço.") icon="site_domains"|concept_icon %}{% endfor %}
 </tbody></table></div>
 <section aria-labelledby="site-domains-new"><h2 id="site-domains-new" class="section-heading">{% translate "Adicionar domínio" %}</h2>
 <form method="post" class="card">{% csrf_token %}

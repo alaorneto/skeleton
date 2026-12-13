@@ -11,7 +11,7 @@
   <td data-label="{% translate "Estado" %}">{% if task.status == "open" %}{% if task.assignee_id %}{{ "assigned"|status_badge:"tasks" }}{% else %}{{ "queued"|status_badge:"tasks" }}{% endif %}{% else %}{{ task.status|status_badge:"tasks" }}{% endif %}</td>
   <td data-label="{% translate "Prazo" %}" class="col-date">{{ task.due_at|moment }}</td>
   <td data-label="{% translate "Criada em" %}" class="col-date">{{ task.created_at|moment }}</td>
-</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhuma tarefa.") icon="tasks"|concept_icon %}{% endfor %}
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhuma tarefa.") hint=_("Quando um processo pedir algo a você ou ao seu grupo, a tarefa aparece aqui.") icon="tasks"|concept_icon %}{% endfor %}
 </tbody></table></div>
 {% include "skeleton/web/components/cursor-pagination.html" with next_url=page.next_url label=_("Mais tarefas") %}
 {% endblock %}

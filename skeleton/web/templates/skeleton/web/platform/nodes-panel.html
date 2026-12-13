@@ -21,6 +21,6 @@
   <td data-label="{% translate "Serviços" %}">{% if row.services %}<span class="flex flex-wrap items-center gap-x-2 gap-y-1">{% for service in row.services %}<span class="flex items-center gap-1"><span class="text-sm text-body">{{ service.name }}</span>{{ service.state|status_badge:"services" }}</span>{% endfor %}</span>{% else %}—{% endif %}</td>
   <td data-label="{% translate "Último sinal" %}">{% if row.alive %}{{ "alive"|status_badge }}{% else %}{{ "no_signal"|status_badge }}{% endif %}{% if row.signal %} <span class="text-sm text-body-subtle">{{ row.signal }}</span>{% endif %}</td>
   <td data-label="{% translate "Problema" %}">{{ row.problem|default:"—" }}</td>
-</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=8 message=_("Nenhum nó registrado.") icon="nodes"|concept_icon %}{% endfor %}
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=8 message=_("Nenhum nó registrado.") hint=_("Cada nó registra-se aqui quando o agente dele inicia.") icon="nodes"|concept_icon %}{% endfor %}
 </tbody></table></div>
 {% endif %}

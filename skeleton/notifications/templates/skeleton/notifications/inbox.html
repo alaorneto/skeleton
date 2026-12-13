@@ -16,7 +16,7 @@
     {% else %}<form method="post" action="{% url 'notifications:change' row.organization_id row.sysid 'read' %}">{% csrf_token %}<input type="hidden" name="from" value="{{ scope }}"><button class="btn btn-secondary btn-sm" type="submit">{% translate "Marcar como lida" %}</button></form>{% endif %}
     {% if not row.archived %}<form method="post" action="{% url 'notifications:change' row.organization_id row.sysid 'archive' %}">{% csrf_token %}<input type="hidden" name="from" value="{{ scope }}"><button class="btn btn-secondary btn-sm" type="submit">{% include "skeleton/web/components/icon.html" with name="archive" %}{% translate "Arquivar" %}</button></form>{% endif %}
   </div></td>
-</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhuma notificação.") icon="notifications"|concept_icon %}{% endfor %}
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhuma notificação.") hint=_("Os avisos que chegarem para você aparecem aqui.") icon="notifications"|concept_icon %}{% endfor %}
 </tbody></table></div>
 {% include 'skeleton/web/pagination.html' %}
 {% endblock %}

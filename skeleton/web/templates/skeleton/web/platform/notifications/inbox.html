@@ -22,7 +22,7 @@
     {% else %}<form method="post" action="{% url 'platform:notification-change' row.pk 'read' %}">{% csrf_token %}<button class="btn btn-secondary btn-sm" type="submit">{% translate "Marcar como lida" %}</button></form>{% endif %}
     {% if not row.archived_at %}<form method="post" action="{% url 'platform:notification-change' row.pk 'archive' %}">{% csrf_token %}<button class="btn btn-secondary btn-sm" type="submit">{% include "skeleton/web/components/icon.html" with name="archive" %}{% translate "Arquivar" %}</button></form>{% endif %}
   </div></td>
-</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum aviso da plataforma.") icon="notifications"|concept_icon %}{% endfor %}
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum aviso da plataforma.") hint=_("Os avisos da plataforma para você aparecem aqui.") icon="notifications"|concept_icon %}{% endfor %}
 </tbody></table></div>
 {% if rows.paginator.num_pages > 1 %}{% include 'skeleton/web/pagination.html' %}{% endif %}
 </div>

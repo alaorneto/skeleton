@@ -9,6 +9,6 @@
 {% for row in rows %}<tr><td data-label="{% translate "Provedor" %}"><a class="cell-primary" href="{% url 'platform:identity-provider' row.pk %}">{{ row.name }}</a><span class="cell-secondary"><code class="uuid">{{ row.provider_id }}</code></span></td><td data-label="{% translate "Protocolo" %}">{{ row.get_protocol_display }}</td><td data-label="{% translate "Organização" %}">{{ row.bound_organization.name }}</td>
 <td data-label="{% translate "Situação" %}">{% if row.enabled %}{{ "active"|status_badge }}{% else %}{{ "inactive"|status_badge:"Desligado" }}{% endif %}{% if not row.show_on_login %} {{ "hidden_from_login"|marker }}{% endif %}</td>
 <td data-label="{% translate "Último teste" %}">{{ row.last_check_code|default:"—" }}</td></tr>
-{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message="Nenhum provedor cadastrado no banco." icon="identity"|concept_icon %}{% endfor %}
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message="Nenhum provedor cadastrado no banco." hint=_("Cadastre um provedor OIDC ou SAML para entrar com a conta da empresa.") icon="identity"|concept_icon %}{% endfor %}
 </tbody></table></div>
 {% endblock %}

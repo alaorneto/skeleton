@@ -6,7 +6,7 @@
     <td class="col-num">{{ row.size|filesizeformat }}</td>
     <td>{{ row.state|status_badge:"files" }}</td>
     {% if attachments.can_write %}<td class="col-actions"><div class="row-actions"><a class="btn btn-danger-outline btn-sm" href="{% url 'files:remove' organization_id table_key record.sysid row.sysid %}">{% include "skeleton/web/components/icon.html" with name="trash" %}{% translate "Remover" %}<span class="sr-only"> {{ row.filename }}</span></a></div></td>{% endif %}
-  </tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum anexo.") icon="files"|concept_icon %}{% endfor %}
+  </tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum anexo.") hint=_("Envie um arquivo pelo formulário abaixo para anexá-lo a este registro.") icon="files"|concept_icon %}{% endfor %}
   </tbody></table></div>
   {% if attachments.can_write %}
   <form class="mt-4" method="post" enctype="multipart/form-data" action="{% url 'files:upload' organization_id table_key record.sysid %}">{% csrf_token %}

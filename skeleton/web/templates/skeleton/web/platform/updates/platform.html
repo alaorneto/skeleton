@@ -13,7 +13,7 @@
   <h3 class="mt-6 mb-2 text-sm">{% translate "Componentes confirmados no banco" %}</h3>
   <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Componente" %}</th><th scope="col">{% translate "Versão" %}</th><th scope="col">{% translate "Estado" %}</th><th scope="col">{% translate "Geração" %}</th></tr></thead><tbody>
   {% for component in components %}<tr><td data-label="{% translate "Componente" %}" class="font-medium text-heading">{{ component.component_id }}</td><td data-label="{% translate "Versão" %}">{{ component.version }}</td><td data-label="{% translate "Estado" %}">{{ component.state|status_badge:"components" }}</td><td data-label="{% translate "Geração" %}">{{ component.generation }}</td></tr>
-  {% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum componente confirmado.") icon="updates"|concept_icon %}{% endfor %}
+  {% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum componente confirmado.") hint=_("Os componentes aparecem aqui quando o agente confirmar a versão instalada.") icon="updates"|concept_icon %}{% endfor %}
   </tbody></table></div>
 </details>
 {% endblock %}

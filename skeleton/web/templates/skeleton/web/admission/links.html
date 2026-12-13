@@ -16,7 +16,7 @@
 <td data-label="{% translate "Usos" %}" class="col-num">{% blocktranslate with used=link.use_count limit=link.max_uses %}{{ used }} de {{ limit }}{% endblocktranslate %}</td>
 <td data-label="{% translate "Expira em" %}" class="col-date">{% if link.expires_at <= now %}{{ "expired"|status_badge }}{% else %}{{ link.expires_at|moment }}{% endif %}</td>
 <td data-label="{% translate "Ações" %}" class="col-actions"><div class="row-actions"><a class="btn btn-danger-outline btn-sm" href="{% url 'web:join-link-revoke' organization_id link.pk %}">{% translate "Revogar" %}<span class="sr-only"> {{ link.label }}</span></a></div></td></tr>
-{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=6 message=_("Nenhum link ativo.") icon="join_links"|concept_icon %}{% endfor %}
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=6 message=_("Nenhum link ativo.") hint=_("Crie um link de entrada para compartilhar com quem deve participar.") icon="join_links"|concept_icon %}{% endfor %}
 </tbody></table></div>
 {% if enabled %}<section aria-labelledby="links-new"><h2 id="links-new" class="section-heading">{% translate "Novo link" %}</h2>
 <form method="post" class="card">{% csrf_token %}

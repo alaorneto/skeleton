@@ -17,7 +17,7 @@
   <td data-label="{% translate "Código" %}"><code>{{ row.code }}</code></td>
   <td data-label="{% translate "Papel" %}">{{ row.get_page_size_display }}, {{ row.get_orientation_display|lower }}</td>
   <td data-label="{% translate "Estado" %}">{{ row.state|status_badge }}{% if row.is_default %} {{ "default"|marker }}{% endif %}</td>
-</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum template cadastrado.") icon="documents"|concept_icon %}{% endfor %}
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum template cadastrado.") hint=_("Crie um modelo ou use como base um dos modelos que as apps oferecem.") icon="documents"|concept_icon %}{% endfor %}
 </tbody></table></div>
 {% if models %}<section class="mt-8" aria-labelledby="app-models-heading">
   <h2 id="app-models-heading" class="section-heading">{% translate "Modelos das apps" %}</h2>

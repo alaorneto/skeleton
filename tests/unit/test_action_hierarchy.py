@@ -37,3 +37,15 @@ def test_a_page_header_shows_at_most_three_actions(subtests):
             visible = MORE.sub('<span class="btn more">', toolbar)
             with subtests.test(template=name):
                 assert len(re.findall(r'class="btn ', visible)) <= 3
+
+
+EMPTY = re.compile(r'\{% include "skeleton/web/components/empty-(?:row|state)\.html"([^%]*)%\}')
+
+
+def test_every_empty_list_says_the_next_step(subtests):
+    """An empty list says why it is empty and what to do next: a hint or an action (#1261)."""
+    for template in sorted(ROOT.rglob("templates/**/*.html")):
+        name = template.relative_to(ROOT).as_posix()
+        for args in EMPTY.findall(template.read_text(encoding="utf-8")):
+            with subtests.test(template=name, args=args.strip()[:60]):
+                assert "hint=" in args or "action_url=" in args
