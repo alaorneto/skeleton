@@ -10,10 +10,7 @@ import pytest
 
 pytest.importorskip("fcntl", reason="O agente de deployment exige fcntl (Linux ou macOS).")
 
-from deployment_agent import (
-    releases,  # noqa: E402
-    storage,  # noqa: E402
-)
+from deployment_agent import releases  # noqa: E402
 from deployment_agent import service as service_module  # noqa: E402
 from deployment_agent.releases import owned_snapshot  # noqa: E402
 from deployment_agent.service import DeploymentService  # noqa: E402
@@ -227,8 +224,8 @@ def test_operations_limit_parses_only_requested_files(tmp_path, monkeypatch):
     store = Store(tmp_path / "journal")
     journal_with(store, 200)
     calls = []
-    real = storage.load_json
-    monkeypatch.setattr(storage, "load_json", lambda path: calls.append(path) or real(path))
+    real = Store.listed  # Listings read through it since #1235 (an unreadable file goes to the quarantine).
+    monkeypatch.setattr(Store, "listed", lambda self, path, *args: calls.append(path) or real(self, path, *args))
     rows = store.operations(limit=50)
     assert len(rows) == 50 and len(calls) == 50
     assert [row["created_at"] for row in rows] == sorted((row["created_at"] for row in rows), reverse=True)

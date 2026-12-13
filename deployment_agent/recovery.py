@@ -2,6 +2,7 @@
 
 import shutil
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -92,8 +93,32 @@ def pending_operation(service: "DeploymentService", state: Any = None) -> JSON |
 CONFLICT_STAGE = "active_state_conflict"
 
 
+def unreadable_operation(service: "DeploymentService") -> bool:
+    """An operation file was set aside after the maintenance marker was written (#1235).
+
+    The marker stays (the quarantine never opens the gate): with no readable operation left to
+    recover, the console offers the actions of an active state conflict for it.
+    """
+    try:
+        since = Path(service.config["maintenance_marker"]).stat().st_mtime
+    except OSError:
+        return False
+    for entry in service.store.quarantined():
+        if entry.get("collection") != "operations":
+            continue
+        try:
+            at = datetime.fromisoformat(str(entry.get("at"))).timestamp()
+        except ValueError:
+            continue
+        if at >= since:
+            return True
+    return False
+
+
 def repoint_allowed(service: "DeploymentService") -> Any:
     """The active state when the marker is the one of an active state conflict and nothing waits (#1231).
+
+    Also when the operation that wrote the marker was set aside as unreadable (#1235).
 
     ``reconcile_interrupted`` writes that marker at the agent's start when the active pointer or the
     files of the active release differ from the journal. It is the only marker this module removes
@@ -105,7 +130,7 @@ def repoint_allowed(service: "DeploymentService") -> Any:
         value = load_json(marker) if marker.exists() else None
     except AgentError:
         value = None
-    if not isinstance(value, dict) or value.get("stage") != CONFLICT_STAGE:
+    if not isinstance(value, dict) or (value.get("stage") != CONFLICT_STAGE and not unreadable_operation(service)):
         raise AgentError("no_active_state_conflict", 409)
     state = service.state()
     if pending_operation(service, state) is not None:

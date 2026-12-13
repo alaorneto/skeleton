@@ -1,0 +1,9 @@
+{% extends "skeleton/web/platform/updates/base.html" %}
+{% load i18n skeleton_deferred %}{% comment %}What a prune removes (#1234): the agent lists names and sizes, never paths, in a deferred region; removing asks for a confirmation.{% endcomment %}{% block step_title %}{% translate "Liberar espaço" %}{% endblock %}
+{% block step %}
+<section class="card" aria-labelledby="prune-about">
+  <h2 id="prune-about">{% translate "Liberar espaço" %}</h2>
+  <p class="mt-1 text-sm/6 text-body">{% translate "Versões que não estão em uso nem são a anterior, prévias com mais de 7 dias e backups fora do prazo de retenção. A versão em uso, a anterior e o backup da última atualização nunca entram na lista." %}</p>
+</section>
+<div class="mt-6">{% deferred_region "platform:updates-prune-panel" label=_("Consultando o agente de deployment…") title=_("Ver o que pode ser apagado") %}</div>
+{% endblock %}

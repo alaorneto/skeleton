@@ -60,6 +60,7 @@ RETRY_S = 15.0
 FIRST_WAIT_S = 60.0
 HANDOVER_WAIT_S = 30.0
 ALIVE_S = 60.0
+FORGET_AFTER_S = 300.0  # A node is forgotten from the screen only after five minutes without a heartbeat (#1239).
 STORAGE_GRACE_S = 60.0
 KEEPALIVES = {
     "keepalives": 1,

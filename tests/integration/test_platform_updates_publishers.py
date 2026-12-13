@@ -217,7 +217,9 @@ def test_disabled_by_the_operator_shows_the_list_read_only(admin, monkeypatch, k
 def test_an_invalid_file_on_the_agent_is_said(admin, monkeypatch):
     publishers_agent(monkeypatch, error="invalid_managed_publishers")
     client = support.login(admin, password=PASSWORD, csrf=False)
-    assert "publishers.json" in client.get(reverse(URL)).content.decode()
+    body = client.get(reverse(URL)).content.decode()
+    assert "Restaurar a última versão válida" in body  # #1235: the page offers it, never the server.
+    assert reverse("platform:updates-publishers-restore") in body and "publishers.json" not in body
 
 
 def test_withdraw_is_confirmed_and_warns_about_installed_apps(admin, monkeypatch):
