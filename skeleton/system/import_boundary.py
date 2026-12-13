@@ -104,6 +104,8 @@ PUBLIC_CORE_NAMES: dict[str, frozenset[str] | None] = {
     "skeleton.web.vocabulary": frozenset({"register_marker", "register_status"}),
     # The confirmation step of an irreversible action (#769): the same page and authorization as the core.
     "skeleton.web.confirm": frozenset({"Confirmation", "confirmation_step"}),
+    # The notice with "Desfazer" after a reversible action (#1260).
+    "skeleton.web.undo": frozenset({"undo_message"}),
     # Interface slots drawn on the app's own screens (#1052), for a view that needs them in Python.
     "skeleton.web.slots": frozenset({"render_slot_html", "resolve_slot"}),
     # Deferred regions (#1162): the answer of a region's route, alone or inside the shell.

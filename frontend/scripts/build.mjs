@@ -43,7 +43,10 @@ if (!tokens.includes(`vendor/ibm-plex-sans-${plex}/`)) {
   process.exit(1);
 }
 // Os templates referenciam os assets vendorizados pela versão instalada.
-for (const template of ["skeleton/web/templates/skeleton/web/base.html"]) {
+for (const template of [
+  "skeleton/web/templates/skeleton/web/base.html",
+  "skeleton/web/templates/skeleton/web/components/font-preload.html",
+]) {
   const text = readFileSync(join(repository, ...template.split("/")), "utf8");
   for (const match of text.matchAll(/vendor\/(flowbite|ibm-plex-sans)-([0-9][^/]*)\//g)) {
     const expected = match[1] === "flowbite" ? flowbite : plex;

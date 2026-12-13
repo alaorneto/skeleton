@@ -8,7 +8,7 @@
 <ul class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
 {% for app in applications %}
 {% include "skeleton/web/platform/app-card.html" with item=app %}
-{% empty %}<li class="card sm:col-span-2 xl:col-span-3">{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum aplicativo instalado.") icon="apps"|concept_icon %}</li>{% endfor %}
+{% empty %}<li class="card sm:col-span-2 xl:col-span-3">{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum aplicativo instalado.") hint=_("Instale aplicativos em Atualizações de aplicativos.") icon="apps"|concept_icon %}</li>{% endfor %}
 </ul>
 {% if suites %}
 <section class="mt-8" aria-labelledby="platform-suites">

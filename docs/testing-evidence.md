@@ -4,6 +4,44 @@ Registro do que rodou em cada rodada, com os comandos da época. As rodadas ante
 
 As rodadas anteriores à primeira release publicada (`v0.1.0`, #569) citam números de versão do desenvolvimento ("core/agente 0.3.0", "0.4.0", "0.5.0"), que nunca foram publicados e não correspondem às releases de mesmo número: são marcos internos daquela época, conservados como foram registrados. As versões publicadas e o que cada uma trouxe estão no [CHANGELOG](../CHANGELOG.md).
 
+## Corridas na reivindicação de domínio e no cancelamento do agente (#1272)
+
+- `tests/integration/test_verified_domains.py::test_a_claim_committed_after_the_lookup_is_unavailable_not_an_error`: falhou com o código da `main` (o `ValidationError` da restrição `sk_tenancy_domainclaim_live` escapava) e passou com a correção; o arquivo inteiro passou (14 testes).
+- `pytest tests/integration -k "domain or admission or site_domain" -n 8`, duas vezes seguidas: 78 passaram, 1 ignorado, em ambas, inclusive a corrida com duas threads.
+- `tests/unit/test_agent_repair.py` só roda em POSIX e não rodou nesta máquina (Windows). A mesma lógica do teste novo, num script com o `Backend` real e um armazenamento mínimo: com o código da `main`, o comando cancelado viveu os 30 s inteiros; com a correção, morreu em 0,1 s com `preparation_cancelled`. O teste novo roda no CI.
+- `pytest tests/unit -k "agent or backend or deployment" -n 8`: 165 passaram, 110 ignorados (POSIX).
+
+## Paleta de comandos (#1257)
+
+Rodada de 2026-12-13, Windows, PostgreSQL local de `tools/dev_postgres.py` com a role runtime, depois do merge da `main` com #1245:
+
+- `pytest tests/integration/test_global_search_web.py tests/integration/test_organization_site_shell.py tests/integration/test_navigation_shell.py -n 8`: 35 passaram, 49 subtestes (inclui `test_command_palette`: diálogo só com a caixa do cabeçalho, `POST` com CSRF devolvendo o fragmento sem o shell e com texto escapado, 403 sem token, 405 em `GET`, termo curto, nenhum resultado e 404 para quem não é da organização).
+- `pytest tests -n 8` com o próximo passo nos estados vazios (#1261): 6162 passaram, 321 ignorados; as únicas falhas são as deste ambiente, já listadas abaixo (`test_agent_bus.py`, `test_agent_rollout.py`, `test_postgres_bootstrap.py`). `tests/unit/test_action_hierarchy.py` passou com a regra nova (toda inclusão de `empty-row.html` ou `empty-state.html` com `hint` ou `action_url`). Os textos novos não foram conferidos no navegador.
+- `pytest tests -n 8` com o menu "…" (#1261) já no ramo: 6160 passaram, 321 ignorados. `test_i18n_coverage.py` acusou Ctrl K, Esc e Enter fora do gettext; corrigido e o arquivo passou (4 testes). As demais falhas e erros são deste ambiente e não tocados pelo ramo: `test_agent_bus.py` (5 erros), `test_agent_rollout.py` (2) e `test_postgres_bootstrap.py` (privilégios do banco local).
+- `pytest tests/integration -k "document or transfer or records or record_list or flow_http" -n 8`: 191 passaram, depois do menu "…" na lista de registros e no modelo de documento; `tests/unit/test_action_hierarchy.py`: passou (nenhuma célula com primário, no máximo três ações à vista no cabeçalho). O menu "…" não foi conferido no navegador.
+- `npm run build` e `npm run check` em `frontend/`.
+- Navegador (1280 × 800, claro e escuro), administrador da organização com o provedor de pessoas do núcleo: Ctrl K abre o diálogo com foco no campo; "smoke" mostra o grupo Pessoas; a requisição é `POST /o/<org>/search/palette/` sem query string; Enter abre o vínculo sem termo na URL; Esc fecha na primeira vez e devolve o foco à caixa do cabeçalho. A primeira rodada mostrou que Esc só limpava o campo de busca e que a lista tinha marcador; os dois foram corrigidos antes deste registro.
+
+## Shell em duas colunas, níveis de navegação, componentes e aviso com desfazer (#1256, #1258, #1259, #1260, #1261)
+
+Rodada de 2026-12-12, Windows, PostgreSQL local de `tools/dev_postgres.py` com a role runtime:
+
+- `npm run build` e `npm run check` em `frontend/`: CSS compilado igual ao gerado.
+- `pytest tests -n 8`: 6023 passaram, 319 ignorados. Das 10 falhas e 7 erros, 2 vinham desta rodada e foram corrigidas (`test_concept_icons.py`: ícones citados pelo nome no avatar e na caixa do selo; `test_http_boundaries.py`: o desfazer aparecia também na página de restaurar); as demais estão na lista conhecida deste ambiente (`test_observability_sentry.py`, `test_sentry_envelope.py`, `test_agent_rollout.py`, `test_agent_bus.py`, um caso de `test_oidc_provider.py`) mais `test_postgres_bootstrap.py`, que confere privilégios do banco local e não é tocado por esta rodada.
+- Depois das correções: `pytest tests/unit/test_concept_icons.py tests/unit/test_ui_components.py tests/unit/test_undo_message.py tests/integration/test_http_boundaries.py tests/integration/test_undo_toast.py -n 8`: 39 passaram; `pytest tests/integration/test_navigation_shell.py tests/integration/test_organization_settings_area.py -n 8`: 18 passaram; `pytest tests/unit/test_documentation_references.py tests/unit/test_action_hierarchy.py tests/unit/test_ui_vocabulary.py tests/unit/test_destructive_confirmation.py`: passaram.
+- Navegador, início da organização sem tema: a 1280 × 800, claro e escuro, o menu lateral é um painel da altura da tela com o seletor de organização no topo (abre sem script e lista o vínculo e "Todas as organizações") e Configuração no pé; Notificações e Tarefas são ícones sem contador em zero; a busca começa na divisória. A 375 px, o seletor e os rótulos de Notificações e Tarefas ficam no menu principal e o menu lateral recolhe atrás do nome da organização. A visão geral da plataforma mostra o mesmo painel lateral.
+- Não conferido no navegador: o aviso com desfazer (coberto por `test_undo_toast.py`), abas com "Mais", segmentado e chips (cobertos por `test_ui_components.py`). `tools/i18n_check.py` não rodou (sem gettext nesta máquina).
+
+## Escolhas de estilo como tokens do tema (#1255)
+
+Rodada de 2026-12-12, Windows, PostgreSQL local de `tools/dev_postgres.py` com a role runtime:
+
+- `npm run build` e `npm run check` em `frontend/`: CSS compilado igual ao gerado.
+- `pytest tests/unit -n 8`: 3044 passaram, 285 ignorados; as 4 falhas de `test_observability_sentry.py` são as mesmas da base neste ambiente (sentry-sdk 2.74 no venv, o lock fixa 3.0.2).
+- `pytest tests/unit/test_appearance_themes.py tests/unit/test_documentation_references.py tests/unit/test_table_markup.py`: 34 passaram, 443 subtestes.
+- `pytest tests/integration/test_app_menu_icons.py tests/integration/test_global_search_web.py tests/integration/test_platform_notifications*.py tests/unit/test_documentation_references.py -n 8`: 19 passaram.
+- Navegador (1280 × 800, claro), início da organização: sem tema, rótulos em caixa-alta e item ativo com fundo suave, como antes; com os tokens trocados no `:root` (`--label-transform: none`, `--nav-active-mark: 3px`, `--nav-active-bg: transparent`, `--icon-stroke: 1.75`), rótulos em caixa de frase, marca reta de 3 px sem fundo e traço de 1,75 px, conferidos pelo estilo computado.
+
 ## Provedores de busca e termo fora da URL (#1245)
 
 Rodada de 2026-12-12 na branch `feat/1245-deixar-as-apps-registrarem-provedores-na`, a partir da `main` com a `v0.23.0`. Windows 11, Python 3.14 do `.venv` do checkout principal, PostgreSQL local de `tools/dev_postgres.py` com a role runtime, `SKELETON_ENABLE_EXAMPLE_APP=true`. Somente o que rodou.

@@ -1,6 +1,6 @@
 /*
  * Tokens da interface: fontes, escalas de cor,
- * mapeamento semântico do Flowbite 4 e valores do modo escuro.
+ * mapeamento semântico do Flowbite 5 e valores do modo escuro.
  * Documentação: docs/ui-design.md.
  */
 /*
@@ -25,7 +25,7 @@
   font-style: normal;
   font-display: swap;
   font-weight: 100 700;
-  src: url("vendor/ibm-plex-sans-5.3.0/ibm-plex-sans-latin-wght-normal.woff2") format("woff2-variations");
+  src: url("vendor/ibm-plex-sans-5.3.1/ibm-plex-sans-latin-wght-normal.woff2") format("woff2-variations");
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
     U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
@@ -34,7 +34,7 @@
   font-style: normal;
   font-display: swap;
   font-weight: 100 700;
-  src: url("vendor/ibm-plex-sans-5.3.0/ibm-plex-sans-latin-ext-wght-normal.woff2") format("woff2-variations");
+  src: url("vendor/ibm-plex-sans-5.3.1/ibm-plex-sans-latin-ext-wght-normal.woff2") format("woff2-variations");
   unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
     U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
@@ -43,7 +43,7 @@
   font-style: italic;
   font-display: swap;
   font-weight: 100 700;
-  src: url("vendor/ibm-plex-sans-5.3.0/ibm-plex-sans-latin-wght-italic.woff2") format("woff2-variations");
+  src: url("vendor/ibm-plex-sans-5.3.1/ibm-plex-sans-latin-wght-italic.woff2") format("woff2-variations");
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
     U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
@@ -52,13 +52,13 @@
   font-style: italic;
   font-display: swap;
   font-weight: 100 700;
-  src: url("vendor/ibm-plex-sans-5.3.0/ibm-plex-sans-latin-ext-wght-italic.woff2") format("woff2-variations");
+  src: url("vendor/ibm-plex-sans-5.3.1/ibm-plex-sans-latin-ext-wght-italic.woff2") format("woff2-variations");
   unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
     U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
 /* ------------------------------------------------------------------ */
-/* Tokens. Escalas primitivas + mapeamento semântico do Flowbite 4.     */
+/* Tokens. Escalas primitivas + mapeamento semântico do Flowbite 5.     */
 /* ------------------------------------------------------------------ */
 @theme {
   --font-sans: "IBM Plex Sans Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
@@ -158,13 +158,55 @@
   --color-default-medium: var(--color-slate-300);
   --color-default-strong: var(--color-slate-400);
 
-  /* Raios: controles 8px, cartões 12px. */
+  /* Raios: controles 8px, cartões 12px, marcadores 4px. */
   --radius-base: 0.5rem;
   --radius-card: 0.75rem;
+  --radius-marker: 0.25rem;
 
   --shadow-xs: 0 1px 2px 0 oklch(0.3 0.03 268 / 0.06);
   --shadow-card: 0 1px 2px 0 oklch(0.3 0.03 268 / 0.05), 0 1px 3px 0 oklch(0.3 0.03 268 / 0.04);
   --shadow-pop: 0 10px 30px -8px oklch(0.25 0.04 268 / 0.22), 0 2px 6px -2px oklch(0.25 0.04 268 / 0.1);
+}
+
+/* Identidade (avatares, ladrilhos de ícone): nunca usada em ação; o tema escolhe o tom (#1255).
+ * "static" emite os valores mesmo antes de um componente usar as classes bg-identity/text-identity. */
+@theme static {
+  --color-identity-soft: var(--color-slate-100);
+  --color-identity: var(--color-slate-700);
+}
+
+/*
+ * Escolhas de estilo que o tema troca sem reescrever as classes estáveis (#1255).
+ * Os valores abaixo são a aparência do núcleo; contrato em docs/themes.md.
+ * - --label-transform e --label-tracking: rótulos curtos (cabeçalho de tabela, título de grupo
+ *   do menu, rótulo de indicador); "none" e "normal" deixam em caixa de frase.
+ * - --nav-active-mark: largura da marca na borda inicial do item ativo do menu lateral;
+ *   --nav-active-bg: fundo desse item.
+ * - --row-height e --row-height-dense: altura mínima das linhas de tabela (auto: pelo conteúdo).
+ * - --icon-stroke: espessura do traço dos ícones do núcleo.
+ * - --location-color: cor da linha de localização acima do título (page-eyebrow).
+ * - --tab-* e --segmented-*: forma das abas e do segmentado (#1258).
+ */
+:root {
+  --label-transform: uppercase;
+  --label-tracking: 0.025em;
+  --nav-active-mark: 0px;
+  --nav-active-bg: var(--color-brand-softer);
+  --row-height: auto;
+  --row-height-dense: auto;
+  --icon-stroke: 1.6;
+  --location-color: var(--color-fg-brand);
+  /* Abas entre telas (#1258): pílula por padrão; um tema faz sublinhado com fundo transparente,
+   * raio 0, marca de 3px e linha de base de 1px. */
+  --tab-active-bg: var(--color-brand-softer);
+  --tab-radius: 9999px;
+  --tab-mark: 0px;
+  --tab-rule: 0px;
+  /* Segmentado: trilho e opção ativa. */
+  --segmented-track: var(--color-neutral-primary-soft);
+  --segmented-border: var(--color-default-medium);
+  --segmented-active-bg: var(--color-brand-softer);
+  --segmented-active-fg: var(--color-fg-brand);
 }
 
 /* Superfícies e texto (escuro). Mesmos nomes, valores trocados. */
@@ -232,6 +274,9 @@
     --color-default: var(--color-ink-750);
     --color-default-medium: var(--color-ink-700);
     --color-default-strong: var(--color-ink-600);
+
+    --color-identity-soft: var(--color-ink-750);
+    --color-identity: var(--color-slate-200);
 
     --shadow-xs: 0 1px 2px 0 oklch(0 0 0 / 0.3);
     --shadow-card: 0 1px 2px 0 oklch(0 0 0 / 0.35);

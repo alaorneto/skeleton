@@ -21,7 +21,7 @@ from skeleton.web.color_scheme import profile_scheme
 from tests.integration.appearance_support import PASSWORD, acting, member, platform_admin
 
 pytestmark = pytest.mark.usefixtures("skeleton_db")
-FONT = "skeleton/web/vendor/ibm-plex-sans-5.3.0/ibm-plex-sans-latin-wght-normal.woff2"
+FONT = "skeleton/web/vendor/ibm-plex-sans-5.3.1/ibm-plex-sans-latin-wght-normal.woff2"
 PRELOAD = re.compile(r'<link rel="preload" href="(/static/[^"]+\.woff2)" as="font" type="font/woff2" crossorigin>')
 
 

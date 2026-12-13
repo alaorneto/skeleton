@@ -4,7 +4,12 @@ Este guia mostra como transformar um sistema de design (cores, tipografia, raios
 
 ## Antes de começar
 
-Um tema altera a **aparência**, não a estrutura da aplicação. Ele define tokens de cor, cantos e fonte, fontes próprias, CSS adicional sobre as classes de componente estáveis, logos (claro e escuro), ícone (favicon), nome do produto e rodapé. Ele não altera layout, menus, componentes nem textos das telas — se o sistema de design exigir esse tipo de mudança, o caminho é alterar o núcleo ou uma app, não criar um tema.
+Na arquitetura em três camadas da **v6** ([interface SSR](ui-design.md#arquitetura-em-três-camadas-v6), epic [#1280](https://github.com/alaorneto/skeleton/issues/1280)), um tema altera **apenas a identidade visual do produto**, nunca a estrutura, o layout nem os fundamentos da base:
+
+- **O tema troca apenas 12 tokens de cor (7 de marca + 5 de identidade), o logo (claro e escuro), o ícone (favicon), o nome do produto e o rodapé.**
+- **A base fixa e nenhum tema de produto deve redefinir:** neutros (`ground`, `card`, `wash`, `line`, `edge`, `secondary`, `strong`, `body`), os **cinco tons de estado** (`Feito`, `Em andamento`, `Atenção`, `Falha`, `Neutro`), a paleta categórica de oito matizes, a tipografia (IBM Plex Sans em caixa de frase), o ritmo de espaço, os raios (`6/8/12 px`), os alvos e a forma dos componentes (abas sublinhadas, marca de 3 px no trilho, tabelas clicáveis). Se o produto precisar de um componente, estado ou arranjo novo, o caminho é alterar a base (núcleo) ou criar um componente de domínio na app com peças da base, nunca uma regra de tema.
+
+> **Nota de transição:** o formato técnico do pacote de tema continua suportando `tokens.radius`, `tokens.font`, `fonts` e `theme.css` (inclusive tokens de transição de [#1255](https://github.com/alaorneto/skeleton/issues/1255)) enquanto a base converge integralmente para os padrões v6 em [#1275](https://github.com/alaorneto/skeleton/issues/1275). Novos temas de produto devem seguir estritamente o contrato de 12 tokens abaixo.
 
 A precedência da marca é aplicada campo a campo nesta ordem:
 
@@ -61,36 +66,38 @@ Todas as regras de validação e limites de cada campo constam na tabela de [pac
 
 ## Do sistema de design para os tokens
 
-A interface do núcleo é construída sobre tokens CSS: basta sobrescrevê-los no tema para que os componentes (`.btn`, `.card`, `.badge`…) adotem a nova identidade.
+No contrato v6 (`06 Contrato de tema e extensao`), um tema de produto troca **exclusivamente 12 tokens de cor**, mais logo, ícone e nome:
 
-| No sistema de design | No pacote |
-|---|---|
-| Cor primária da marca | `tokens.brand_color`: tom que atinge contraste AA (4,5:1) com texto branco. Ele vira o passo 600 da escala `--color-cobalt-*` inteira (botões, links, foco e fundos suaves), e o núcleo gera as variantes do modo escuro |
-| Escala de cinzas | `--color-ink-*` no `theme.css` |
-| Cores de estado (sucesso, alerta, erro) | `--color-success*`, `--color-warning*`, `--color-danger*` no `theme.css` |
-| Cor secundária ou de destaque | tokens próprios com prefixo do projeto (por exemplo `--acme-accent`), aplicados sobre as classes estáveis |
-| Raio de controles e cartões | `tokens.radius` (`sharp`, `default`, `round`) ou `--radius-base` e `--radius-card` |
-| Tipografia do corpo | uma entrada em `fonts` e `tokens.font_family` (passa a ser a primeira família de `--font-sans`) |
-| Tipografia dos títulos | outra entrada em `fonts` e uma regra como `h1, h2, .page-header h1 { font-family: "Aurora Display", var(--font-sans); }` |
-| Sombras | `--shadow-card` e `--shadow-pop` |
-| Modo escuro | `@media (prefers-color-scheme: dark) { :root { … } }` no `theme.css`; nunca use `data-theme`, `[data-color-scheme]` nem script. Quando a pessoa força o modo claro ou escuro, o núcleo serve o mesmo `theme.css` com a media query resolvida para a escolha dela: o tema não precisa conhecer a preferência |
-| Logo horizontal | `images.logo` (cabeçalho e e-mails) |
-| Logo para fundo escuro | `images.logo_dark` |
-| Símbolo / favicon | `images.icon` (PNG 512 × 512) |
+| Papel (v6) | Uso | No pacote |
+|---|---|---|
+| **Marca (7 tokens):** `marca`, `marca-hover`, `link`, `marca-tinta`, `marca-névoa`, `marca-névoa-linha`, `foco` | Botão primário, hover, links, abas ativas, item ativo do trilho, opção escolhida, contador, chip ativo, botão suave e anel de foco — **nunca em títulos, ícones em repouso ou fundos decorativos** | `tokens.brand_color` (atinge contraste AA 4,5:1 com branco): gera toda a escala `--color-cobalt-*` e as variantes do modo escuro automaticamente, garantindo que uma organização com cor própria continue vencendo pela ordem do CSS. Nunca fixe `--color-cobalt-*` nem `--color-brand*` em `theme.css` |
+| **Identidade (5 tokens):** `identidade`, `identidade-névoa`, `identidade-linha`, `identidade-média`, `identidade-suave` | Avatares, ladrilhos de ícone, série concluída em faixas, medidores e séries secundária/terciária de gráficos — **nunca em algo clicável** | `--color-identity` e `--color-identity-soft` (além dos três passos de série de gráfico/faixa em [#1275](https://github.com/alaorneto/skeleton/issues/1275)), com variantes no `@media (prefers-color-scheme: dark)` |
+| **Logo horizontal e versão escura** | Cabeçalho e e-mails | `images.logo` e `images.logo_dark` |
+| **Símbolo / favicon** | Favicon e manifesto PWA | `images.icon` (PNG 512 × 512) |
+| **Nome e rodapé** | Título das páginas, cabeçalho (sem logo) e rodapé | `brand.product_name` e `brand.footer_text` |
 
-O contrato estável para o CSS do tema compreende os tokens `--color-*`, `--radius-*`, `--font-*` e as classes de componente listadas em [UI](ui-design.md#marca-e-tema-da-instância). Classes utilitárias do Tailwind e a estrutura interna dos templates **não** fazem parte do contrato e podem mudar entre versões.
+**O que permanece fixo na base (não redefina em temas de produto v6):**
 
-Exemplo mínimo de `theme.css`:
+- **Neutros** (`#FAFBFD`…`#0F172A` no claro; `#0A0C12`…`#F1F5F9` no escuro): mantêm a mesma aparência entre a plataforma e os produtos.
+- **Os cinco tons de estado** (`Feito`, `Em andamento`, `Atenção`, `Falha`, `Neutro`) e a **paleta categórica de 8 matizes**: um tema verde nunca pode confundir "Em andamento" com "Feito".
+- **Tipografia, espaço, raios e forma dos componentes:** IBM Plex Sans (`tokens.font: "default"`, sem arquivos de fonte), caixa de frase, abas sublinhadas, marca de 3 px no trilho, marcador de 6 px e controles de 8 px / cartões de 12 px (`tokens.radius: "default"`).
+
+Para modo escuro em `theme.css`, use sempre `@media (prefers-color-scheme: dark) { :root { … } }` — nunca `data-theme`, `[data-color-scheme]` nem script. Quando a pessoa força o modo claro ou escuro, o núcleo serve o mesmo `theme.css` com a media query resolvida para a escolha dela.
+
+**Compatibilidade técnica e tokens de transição:** o contrato estável aceito pelo validador de pacotes continua compreendendo `--color-*`, `--radius-*`, `--font-*`, as escolhas de estilo de transição ([#1255](https://github.com/alaorneto/skeleton/issues/1255): `--label-*`, `--nav-active-*`, `--row-height*`, `--icon-stroke`, `--location-color`, `--tab-*`, `--segmented-*`, que estão sendo promovidas a padrão fixo da base em [#1275](https://github.com/alaorneto/skeleton/issues/1275)) e as classes de componente listadas em [UI](ui-design.md#marca-e-tema-da-instância). Classes utilitárias do Tailwind e a estrutura interna dos templates **não** fazem parte do contrato e podem mudar entre versões.
+
+Exemplo mínimo de `theme.css` (v6, definindo apenas a identidade e preservando a marca via `tokens.brand_color`):
 
 ```css
 :root {
-  --acme-accent: #2bb673;
-  --color-ink-900: #0b1220;
+  --color-identity: #035258;
+  --color-identity-soft: #e8f3f2;
 }
-.page-header h1 { font-family: "Aurora Sans", var(--font-sans); letter-spacing: -0.01em; }
-.btn-primary { border-radius: 9999px; }
 @media (prefers-color-scheme: dark) {
-  :root { --acme-accent: #5fd39a; }
+  :root {
+    --color-identity: #6cc0b9;
+    --color-identity-soft: #0c2a2c;
+  }
 }
 ```
 

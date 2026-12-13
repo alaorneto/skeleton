@@ -4,6 +4,6 @@
   <td data-label="{% translate "Documento" %}"><a class="cell-primary" href="{% url 'documents:document' organization_id row.pk %}">{{ row.title }}</a>{% if row.number %}<span class="cell-secondary">{{ row.number }}</span>{% endif %}</td>
   <td data-label="{% translate "Estado" %}">{{ row.state|status_badge }}{% if row.sealed_at %} {{ "sealed"|marker }}{% endif %}</td>
   <td data-label="{% translate "Emitido em" %}">{{ row.created_at|moment }}</td>
-</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhum documento emitido.") icon="documents"|concept_icon %}{% endfor %}
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhum documento emitido.") hint=_("Use “Emitir documento” para gerar o primeiro a partir de um modelo.") icon="documents"|concept_icon %}{% endfor %}
 </tbody></table></div>
 {% if more %}<p class="help mt-2">{% blocktranslate count rows=rows|length %}Mostrando o documento mais recente.{% plural %}Mostrando os {{ rows }} documentos mais recentes.{% endblocktranslate %}</p>{% endif %}

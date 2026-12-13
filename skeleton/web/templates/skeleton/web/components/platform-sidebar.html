@@ -4,8 +4,8 @@
     <span class="flex min-w-0 items-center gap-2">{% include "skeleton/web/components/icon.html" with name="platform"|concept_icon %}<span class="truncate">{% translate "Administração da plataforma" %}</span></span>
     <span class="sr-only">— {% translate "menu da plataforma" %}</span>{% include "skeleton/web/components/icon.html" with name="chevron-down" class="size-4 transition-transform group-aria-expanded:rotate-180" %}
   </button>
-  <nav id="platform-sidebar" aria-label="{% translate "Administração da plataforma" %}" class="sidebar hidden lg:block! max-lg:noscript:block! max-lg:mb-6">
-    <div class="sidebar-org">
+  <nav id="platform-sidebar" aria-label="{% translate "Administração da plataforma" %}" class="sidebar hidden lg:flex! max-lg:noscript:block! max-lg:mb-6">
+    <div class="sidebar-org px-2 pt-1">
       <p class="page-eyebrow">{% translate "Plataforma" %}</p>
       <p class="truncate text-sm font-semibold text-heading">{% translate "Administração" %}</p>
     </div>
