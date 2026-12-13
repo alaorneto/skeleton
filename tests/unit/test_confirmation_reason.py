@@ -80,7 +80,7 @@ def test_level_four_word_is_checked_on_every_post_even_when_left_out(monkeypatch
         confirm, "confirmation_page", lambda request, item, **options: shown.append(options) or HttpResponse(status=400)
     )
 
-    @confirmation_step(lambda request: confirmation(confirm_word="ELIMINAR"))
+    @confirmation_step(lambda request: confirmation(confirm_word="ELIMINAR"), word=True)
     def view(request):
         ran.append(True)
         return HttpResponse(status=302)

@@ -72,6 +72,9 @@ class GuidedLoginForm(LoginForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         guide_fields(self, login_field="login")
+        if "remember" in self.fields:
+            # Sentence case, as every label of the interface (allauth's catalog says "Lembrar de Mim").
+            self.fields["remember"].label = gettext_lazy("Lembrar de mim")
 
 
 class GuidedAddEmailForm(GuideFieldsMixin, AddEmailForm):

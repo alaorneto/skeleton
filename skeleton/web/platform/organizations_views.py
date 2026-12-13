@@ -44,6 +44,13 @@ def organizations(request):
     # ?signup=1 is the address before the chips (#715), still honoured.
     requested = request.GET.get("show") or ("signup" if request.GET.get("signup") == "1" else "")
     show, chips, filters = _show_chips(request, filters, options, requested=requested)
+    # The indicators above the list (#1305): two counts of the whole instance, before the search.
+    every = _model("sk_tenancy.Organization").objects
+    stats = {
+        "active": every.filter(is_active=True).count(),
+        "inactive": every.filter(is_active=False).count(),
+        "people": _model("sk_accounts.User").objects.filter(account_type="human", is_active=True).count(),
+    }
     by_signup = show == "signup"
     if by_signup:
         # Created by the self-service signup (#715).
@@ -59,6 +66,8 @@ def organizations(request):
             "q": query,
             "by_signup": by_signup,
             "chips": chips,
+            "showing_inactive": show == "inactive",
+            "stats": stats,
             "signup_enabled": signup.enabled(),
             "signup_blocked": signup.enabled() and signup.unavailable_reason() is not None,
         },

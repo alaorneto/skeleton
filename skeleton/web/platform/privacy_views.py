@@ -82,7 +82,7 @@ def _describe_decision(request: Any, sysid: Any) -> Confirmation | None:
 
 
 @platform_page()
-@confirmation_step(_describe_decision)
+@confirmation_step(_describe_decision, word=True)
 @require_POST
 @recent_authentication_required
 def privacy_decide(request: Any, sysid: Any) -> HttpResponse:

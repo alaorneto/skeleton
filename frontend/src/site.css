@@ -896,6 +896,75 @@ svg[data-icon] {
   .filter-show-label {
     @apply text-sm/5 text-body-subtle;
   }
+  /* Detalhe com linha do tempo (#1301): os dados à esquerda e o histórico num cartão à direita,
+     a partir de 1280px; abaixo disso, o histórico desce para depois dos dados. */
+  .record-layout {
+    @apply grid gap-6 xl:grid-cols-[minmax(0,1fr)_22rem] xl:items-start;
+  }
+  .record-main {
+    @apply min-w-0;
+  }
+  .record-history {
+    @apply rounded-card border border-default bg-neutral-primary-soft p-5 shadow-card max-xl:mt-2;
+  }
+  .record-history-title {
+    @apply mb-4 text-base/6 font-semibold text-heading;
+  }
+  .history {
+    @apply flex flex-col gap-4;
+    & > li {
+      @apply grid grid-cols-[5.5rem_minmax(0,1fr)] gap-3;
+    }
+  }
+  .history-when {
+    @apply text-xs/4 text-body-subtle tabular-nums;
+  }
+  .history-what {
+    @apply relative min-w-0 border-s border-default ps-4;
+    &::before {
+      content: "";
+      @apply absolute -start-1 top-1.5 size-2 rounded-full bg-default-medium;
+    }
+  }
+  li:first-child > .history-what::before {
+    @apply bg-brand;
+  }
+  .history-title {
+    @apply text-sm/5 font-medium text-heading;
+  }
+  .history-who,
+  .history-detail {
+    @apply text-xs/5 text-body-subtle;
+  }
+  /* Gaveta no celular (#1276): o botão com o ícone de menu abre o trilho por cima da página, colado
+     à esquerda, com fundo escurecido; X, Esc ou o mesmo botão fecham (site.js). Sem JavaScript, o
+     trilho continua aberto no fluxo da página. */
+  .sidebar-toggle {
+    @apply mb-4 flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-base border border-default bg-neutral-primary-soft px-3 text-sm/5 font-medium text-heading shadow-xs hover:bg-neutral-secondary-soft;
+  }
+  .sidebar-close {
+    @apply ms-auto mb-2 grid size-10 cursor-pointer place-items-center rounded-base text-body-subtle hover:bg-neutral-secondary-soft hover:text-heading;
+  }
+  @media (width < 64rem) {
+    .sidebar-wrapper > .sidebar:not(.hidden) {
+      @apply fixed inset-y-0 start-0 z-50 m-0 flex! w-[min(20rem,85vw)] flex-col overflow-y-auto border-e border-default bg-neutral-primary-soft p-4 shadow-pop;
+      box-shadow: 0 0 0 100vmax rgb(15 23 42 / 0.45);
+    }
+  }
+  /* Diálogo curto (#1279, nível 2): até 400px, título, o que muda e o verbo; aberto por site.js a
+     partir de form[data-confirm-title]. */
+  .confirm-dialog {
+    @apply m-auto w-[min(25rem,calc(100vw-2rem))] rounded-card border border-default bg-neutral-primary-soft p-5 text-body shadow-pop backdrop:bg-heading/30;
+    & h2 {
+      @apply text-base/6 font-semibold text-heading;
+    }
+    & p {
+      @apply mt-2 text-sm/5 text-body;
+    }
+  }
+  .confirm-dialog-actions {
+    @apply mt-5 flex justify-end gap-2;
+  }
   /* Filtro em linha (#476): form method=get, um .field por campo e .filter-actions no fim. Na
      biblioteca a barra fica solta sobre a tela, sem cartão (#1279). */
   .filter-bar {

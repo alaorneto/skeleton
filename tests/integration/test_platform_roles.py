@@ -168,24 +168,27 @@ def sidebar(client, url):
 def test_platform_sidebar_groups_by_subject_and_hides_empty_groups(setup):
     """The ten areas of #1277; each area opens its first tab the role can see, and a role never sees an empty heading."""
     admin_menu = sidebar(login(setup["admin"]), reverse("platform:overview"))
+    # Avisos (the notices of the platform, #1305) right under Visão geral, open to every role.
     assert admin_menu == [
-        (None, [""]),
+        (None, ["", "notifications"]),
         ("Gestão", ["organizations", "users", "apps", "billing"]),
-        ("Operação", ["instance", "catalog", "api-clients", "insights", "notifications"]),
+        ("Operação", ["instance", "catalog", "api-clients", "insights"]),
     ]
     assert sidebar(login(setup["auditor"]), reverse("platform:notifications")) == [
-        ("Operação", ["nodes", "catalog", "insights", "notifications"]),
+        (None, ["notifications"]),
+        ("Operação", ["nodes", "catalog", "insights"]),
     ]
     assert sidebar(login(setup["operator"]), reverse("platform:notifications")) == [
+        (None, ["notifications"]),
         ("Gestão", ["updates/apps"]),
-        ("Operação", ["updates", "notifications"]),
+        ("Operação", ["updates"]),
     ]
     billing = person("billing-operator@example.test")
     with request_context(actor=setup["admin"], request_id=uuid4(), source="test:platform-sidebar-billing"):
         grant_platform_role(actor=setup["admin"], user=billing, role="billing")
     assert sidebar(login(billing), reverse("platform:notifications")) == [
+        (None, ["notifications"]),
         ("Gestão", ["billing"]),
-        ("Operação", ["notifications"]),
     ]
 
 

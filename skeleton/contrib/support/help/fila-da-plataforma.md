@@ -1,4 +1,4 @@
-Os chamados que as administrações das organizações abrem para a plataforma aparecem em **Plataforma → Aplicativos → Chamados de suporte → Chamados das organizações**. Cada novo chamado, e cada resposta de uma organização, também gera um aviso para as pessoas que administram a plataforma.
+Os chamados que as administrações das organizações abrem para a plataforma aparecem em **Plataforma → Aplicativos → Suporte → Chamados**. Cada novo chamado, e cada resposta de uma organização, também gera um aviso para as pessoas que administram a plataforma.
 
 ## O que a fila mostra
 

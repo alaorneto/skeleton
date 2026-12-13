@@ -1,4 +1,4 @@
-# Chamados de suporte
+# Suporte
 
 A app de chamados (`skeleton_support`, `org.skeleton.support`, [#1285](https://github.com/alaorneto/skeleton/issues/1285)) é uma app first-party do núcleo (`kind: "bundled_app"`), ligada por `SKELETON_BUNDLED_APPS=support` e ativada por organização como qualquer app. Ela é o canal de suporte da plataforma ([decisão](../../../../docs/access-control.md#decisão-suporte-da-plataforma)): a administração de cada organização abre chamados para a equipe da plataforma, e outras apps podem registrar filas de atendimento próprias sobre as mesmas tabelas e o mesmo fluxo.
 

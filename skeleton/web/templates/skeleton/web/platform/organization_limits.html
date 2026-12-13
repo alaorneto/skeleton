@@ -9,6 +9,8 @@
     <p class="page-description">{% translate "O limite de cada métrica é o padrão da instância somado ao que as apps em uso, a cobrança e o bônus da plataforma acrescentam. Um limite fixo substitui o cálculo. Reduzir o limite não remove ninguém: só bloqueia novas entradas." %}</p>
   </div>
 </div>
+{% include "skeleton/web/platform/area-tabs.html" %}
+{% include "skeleton/web/platform/organization-nav.html" with org=subject current="limits" %}
 {% if error %}<p class="errorlist nonfield mb-4" role="alert">{{ error }}</p>{% endif %}
 <section aria-labelledby="limits-breakdown">
   <h2 id="limits-breakdown" class="section-heading">{% translate "Detalhamento" %}</h2>

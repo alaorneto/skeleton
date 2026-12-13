@@ -65,7 +65,9 @@ def tabs(request, current):
         }
     ]
     if is_platform_admin(request.user):
-        items.append({"label": gettext("Avisos"), "url": reverse("platform:notification-types"), "key": "types"})
+        items.append(
+            {"label": gettext("Tipos de aviso"), "url": reverse("platform:notification-types"), "key": "types"}
+        )
         items.append(
             {"label": gettext("Comunicados"), "url": reverse("platform:announcements"), "key": "announcements"}
         )
@@ -285,7 +287,7 @@ def _detail(request, kind, *, errors=None, posted=None, status=200):
             "texts": texts,
             "fields": placeholder_list(kind),
             "breadcrumbs": [
-                {"label": gettext("Avisos"), "url": reverse("platform:notification-types")},
+                {"label": gettext("Tipos de aviso"), "url": reverse("platform:notification-types")},
                 {"label": kind.label},
             ],
             "errors": {} if posted else (errors or {}),
@@ -348,7 +350,7 @@ def notification_type_switch(request, type_code, action):
     channels = list(state.default_channels if state.default_channels is not None else kind.default_channels)
     context = {
         "platform_section": SECTION,
-        "eyebrow": gettext("Avisos"),
+        "eyebrow": gettext("Tipos de aviso"),
         "title": gettext("Desligar aviso"),
         "subject_label": kind.label,
         "message": gettext(
@@ -420,7 +422,7 @@ def notification_type_text_restore(request, type_code, language):
         raise Http404
     context = {
         "platform_section": SECTION,
-        "eyebrow": gettext("Avisos"),
+        "eyebrow": gettext("Tipos de aviso"),
         "title": gettext("Restaurar texto de fábrica"),
         "subject_label": kind.label,
         "message": gettext(

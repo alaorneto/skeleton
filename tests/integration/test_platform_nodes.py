@@ -134,7 +134,8 @@ def test_an_unreachable_agent_shows_a_notice_and_no_error(admin, monkeypatch):
 
 def test_the_menu_links_the_page_and_a_person_without_the_capability_is_refused(admin, monkeypatch):
     agent(monkeypatch)
-    assert reverse("platform:nodes") in admin.get(reverse("platform:insights")).content.decode()
+    # Nós is a tab of the Instância area (#1277): the tabs of any screen of the area link it.
+    assert reverse("platform:nodes") in admin.get(reverse("platform:jobs")).content.decode()
     from tests.integration.appearance_support import login as member_login
     from tests.integration.appearance_support import member
 

@@ -46,6 +46,14 @@ class Group:
 
 
 OVERVIEW = Area("overview", _("Visão geral"), "overview", (Tab(_("Visão geral"), "overview", ADMIN, ("overview",)),))
+# The notices of the platform (#1305): "Avisos", so they are not taken for a person's notifications,
+# right under Visão geral and open to every platform role.
+NOTICES = Area(
+    "notifications",
+    _("Avisos"),
+    "notifications",
+    (Tab(_("Avisos"), "notifications", "", ("notifications",), "unread"),),
+)
 
 GROUPS: tuple[Group, ...] = (
     Group(
@@ -127,12 +135,6 @@ GROUPS: tuple[Group, ...] = (
                 "insights",
                 (Tab(_("Indicadores"), "insights", "inventory.read", ("insights",)),),
             ),
-            Area(
-                "notifications",
-                _("Notificações"),
-                "notifications",
-                (Tab(_("Notificações"), "notifications", "", ("notifications",), "unread"),),
-            ),
         ),
     ),
 )
@@ -186,8 +188,10 @@ def navigation(
         }
 
     overview = area_entry(OVERVIEW)
+    notices = area_entry(NOTICES)
+    top = [entry for entry in (overview, notices) if entry]
     groups = []
-    current_area = overview if overview and overview["current"] else None
+    current_area = next((entry for entry in top if entry["current"]), None)
     for group in GROUPS:
         areas = [entry for entry in (area_entry(area) for area in group.areas) if entry]
         if areas:
@@ -207,6 +211,7 @@ def navigation(
     return {
         "eyebrow": eyebrow,
         "overview": overview,
+        "top": top,
         "groups": groups,
         "area": current_area,
         "group_label": group_label,

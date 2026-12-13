@@ -5,10 +5,12 @@
 <div class="page-header">
   <div class="min-w-0">
     <nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{% url 'platform:organizations' %}">{% translate "Organizações" %}</a></li><li><span aria-current="page">{{ subject.name }}</span></li></ol></nav>
-    <h1>{{ subject.name }}</h1>
-    <p class="mt-2">{% if subject.is_active %}{{ "active"|status_badge:_("Ativa") }}{% else %}{{ "inactive"|status_badge:_("Inativa") }}{% endif %}</p>
+    <h1 class="flex flex-wrap items-center gap-x-3 gap-y-1">{{ subject.name }} {% if subject.is_active %}{{ "active"|status_badge:_("Ativa") }}{% else %}{{ "inactive"|status_badge:_("Inativa") }}{% endif %}</h1>
+    <p class="page-description">{% translate "A plataforma vê só a contagem de membros e o email de quem administra; os dados ficam dentro da organização." %}</p>
   </div>
 </div>
+{% include "skeleton/web/platform/area-tabs.html" %}
+{% include "skeleton/web/platform/organization-nav.html" with org=subject current="summary" %}
 <div class="grid gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
   <section class="card" aria-labelledby="organization-edit">
     <h2 id="organization-edit">{% translate "Dados da organização" %}</h2>

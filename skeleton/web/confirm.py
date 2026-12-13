@@ -21,8 +21,9 @@ Four levels (#1279): a reversible action does not ask (it offers "Desfazer"); on
 asks in a short dialog; one that cannot be undone has this page, with ``consequences`` in the box
 "O que muda, e não se desfaz"; one that destroys someone's data also asks the person to type
 ``confirm_word`` (``ELIMINAR``…). The word is checked on the server on every POST, never only in
-the browser: ``describe`` runs again and a missing or different word shows the confirmation again
-with status 400 and the error on the field. Level 4 always goes with recent authentication.
+the browser: with ``@confirmation_step(describe, word=True)``, ``describe`` runs again on every
+POST and a missing or different word shows the confirmation again with status 400 and the error on
+the field. Level 4 always goes with recent authentication.
 
 When the confirmation asks for a reason, the POST runs ``describe`` again and checks the reason
 before the view: a missing required reason, or one longer than ``reason_max_length``, shows the
@@ -153,8 +154,13 @@ def word_error(confirmation: Confirmation, typed: str) -> Any:
     return ""
 
 
-def confirmation_step(describe):
-    """On GET, show the confirmation of the POST of this same URL; the POST goes through unchanged."""
+def confirmation_step(describe, *, word: bool = False):
+    """On GET, show the confirmation of the POST of this same URL; the POST goes through unchanged.
+
+    ``word=True`` marks a level-4 action (#1279): ``describe`` runs again on every POST, so a
+    ``confirm_word`` missing from the POST is refused like a wrong one. Without it, the POST is
+    described again only when it carries a reason, as before.
+    """
 
     def decorator(view):
         @wraps(view)
@@ -163,8 +169,7 @@ def confirmation_step(describe):
                 confirmation = describe(request, *args, **kwargs)
                 if confirmation is not None:
                     return confirmation_page(request, confirmation)
-            elif request.method == "POST":
-                # Always described again: a level-4 word is checked even when the POST leaves it out.
+            elif request.method == "POST" and (word or "reason" in request.POST):
                 confirmation = describe(request, *args, **kwargs)
                 if confirmation is not None:
                     reason = request.POST.get("reason", "")

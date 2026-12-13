@@ -1,4 +1,4 @@
-# API de serviços: Chamados de suporte
+# API de serviços: Suporte
 
 ## Visão geral
 `SupportService` dá a outras apps os chamados que a pessoa pode ler na organização do contexto e as ações do ciclo de vida, cada uma decidida pelo lado da pessoa (quem abriu, atendente da fila ou a plataforma). Com ele, uma app abre chamados para as próprias pessoas, mostra chamados ao lado das próprias telas ou monta um atendimento próprio registrando uma fila.
