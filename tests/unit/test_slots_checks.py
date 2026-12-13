@@ -300,3 +300,153 @@ def test_deferred_is_only_for_a_member_panel_and_needs_its_core_floor(monkeypatc
             assert [error.id for error in errors] == expected
             if expected:
                 assert "compatibility.skeleton" in errors[0].msg and "0.21.0" in errors[0].hint
+
+
+def test_shell_shortcut_slot_checks_e056_and_listing(monkeypatch, tmp_path, subtests):
+    """#1289: E056 validates icons, method, floor, libraries and icon uniqueness for shell slots."""
+    from types import SimpleNamespace
+
+    from skeleton.system import app_registry
+    from skeleton.system.app_registry import AppManifest, MenuEntry
+    from skeleton.system.shell_slots import HEADER_SLOT, USER_MENU_SLOT
+
+    declare_slot(HEADER_SLOT)
+    declare_slot(USER_MENU_SLOT)
+    declare_slot(slot("customer_actions", "action"))
+
+    text = listing("--app", "skeleton")
+    assert "skeleton.header  owner skeleton, action, member, subject organization_id, limit 3" in text
+    assert "skeleton.user_menu  owner skeleton, action, member, subject organization_id, limit 5" in text
+
+    app_a = tmp_path / "app_a"
+    app_b = tmp_path / "app_b"
+    (app_a / "icons").mkdir(parents=True)
+    (app_b / "icons").mkdir(parents=True)
+    custom_svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/></svg>'
+    bad_svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><script>alert(1)</script></svg>'
+    # Same geometry as core "check" icon (m4.5 12.75 6 6 9-13.5).
+    core_svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m4.5 12.75 6 6 9-13.5"/></svg>'
+    (app_a / "icons" / "custom.svg").write_text(custom_svg, encoding="utf-8")
+    (app_a / "icons" / "bad.svg").write_text(bad_svg, encoding="utf-8")
+    (app_a / "icons" / "core.svg").write_text(core_svg, encoding="utf-8")
+    (app_b / "icons" / "custom.svg").write_text(custom_svg, encoding="utf-8")
+
+    manifest_a = AppManifest(
+        app_label="sk_jobs",
+        label="Jobs",
+        description="Test",
+        root=str(app_a),
+        navigation=(MenuEntry(label="Jobs", url_name="sk_jobs:overview", table_key="", icon_svg="icons/custom.svg"),),
+        canonical={"compatibility": {"skeleton": ">=0.25.0,<1.0.0"}},
+    )
+    manifest_b = AppManifest(
+        app_label="sk_flows",
+        label="Flows",
+        description="Test",
+        root=str(app_b),
+        navigation=(MenuEntry(label="Flows", url_name="sk_jobs:overview", table_key="", icon_svg="icons/custom.svg"),),
+        canonical={"compatibility": {"skeleton": ">=0.25.0,<1.0.0"}},
+    )
+
+    def set_manifests(*items):
+        by_label = {item.app_label: item for item in items}
+        monkeypatch.setattr(app_registry, "all_apps", lambda: tuple(items))
+        monkeypatch.setattr(app_registry, "get_app", lambda label: by_label[label])
+
+    set_manifests(manifest_a)
+
+    with subtests.test("valid header concept icon, user_menu without icon, and icon on other slot"):
+        slots._contributions.clear()
+        contribute(contribution("h_icon", HEADER_SLOT.name, context=None, url_name="sk_jobs:overview", icon="calendar"))
+        contribute(contribution("u_bare", USER_MENU_SLOT.name, context=None, url_name="sk_jobs:overview"))
+        # Same SVG as the app's own menu entry is accepted.
+        contribute(
+            contribution(
+                "h_svg", HEADER_SLOT.name, context=None, url_name="sk_jobs:overview", icon_svg="icons/custom.svg"
+            )
+        )
+        # icon on a non-shell slot is accepted (ignored by rendering).
+        contribute(
+            contribution(
+                "other_act", "sk_flows.customer_actions", context=None, url_name="sk_jobs:points", icon="calendar"
+            )
+        )
+        assert slot_checks() == []
+
+    refusals = {
+        "header without icon": (
+            contribution("h_no_icon", HEADER_SLOT.name, context=None, url_name="sk_jobs:overview"),
+            "só ícone",
+        ),
+        "header method post": (
+            contribution(
+                "h_post", HEADER_SLOT.name, context=None, url_name="sk_jobs:overview", method="post", icon="calendar"
+            ),
+            "method 'post'",
+        ),
+        "user_menu method post": (
+            contribution("u_post", USER_MENU_SLOT.name, context=None, url_name="sk_jobs:overview", method="post"),
+            "method 'post'",
+        ),
+        "unknown icon concept": (
+            contribution("h_bad_icon", HEADER_SLOT.name, context=None, url_name="sk_jobs:overview", icon="nope"),
+            "não existe no núcleo",
+        ),
+        "missing svg": (
+            contribution(
+                "h_missing_svg", HEADER_SLOT.name, context=None, url_name="sk_jobs:overview", icon_svg="icons/none.svg"
+            ),
+            "não existe no pacote",
+        ),
+        "invalid svg": (
+            contribution(
+                "h_bad_svg", HEADER_SLOT.name, context=None, url_name="sk_jobs:overview", icon_svg="icons/bad.svg"
+            ),
+            "ícone de traço 24×24",
+        ),
+        "svg matching core icon": (
+            contribution(
+                "h_core_svg", HEADER_SLOT.name, context=None, url_name="sk_jobs:overview", icon_svg="icons/core.svg"
+            ),
+            "ícone check do núcleo",
+        ),
+    }
+    for case, (item, text_match) in refusals.items():
+        with subtests.test(case):
+            slots._contributions.clear()
+            contribute(item)
+            errors = slot_checks()
+            assert [error.id for error in errors] == ["skeleton.E056"]
+            assert text_match in errors[0].msg and errors[0].hint
+
+    with subtests.test("svg duplicated from another app"):
+        set_manifests(manifest_a, manifest_b)
+        slots._contributions.clear()
+        contribute(
+            contribution(
+                "h_dup", HEADER_SLOT.name, context=None, url_name="sk_jobs:overview", icon_svg="icons/custom.svg"
+            )
+        )
+        errors = slot_checks()
+        assert [error.id for error in errors] == ["skeleton.E056"]
+        assert "mesmo ícone da app sk_flows" in errors[0].msg
+
+    with subtests.test("compatibility.skeleton below 0.25.0"):
+        low = SimpleNamespace(
+            app_label="sk_jobs", root=str(app_a), canonical={"compatibility": {"skeleton": ">=0.24.0,<1.0.0"}}
+        )
+        set_manifests(low)
+        slots._contributions.clear()
+        contribute(contribution("h_low", HEADER_SLOT.name, context=None, url_name="sk_jobs:overview", icon="calendar"))
+        errors = slot_checks()
+        assert [error.id for error in errors] == ["skeleton.E056"]
+        assert "0.25.0" in errors[0].msg and "0.25.0" in errors[0].hint
+
+    with subtests.test("first-party library refused"):
+        set_manifests(manifest_a)
+        monkeypatch.setattr("skeleton.system.checks.slots.is_library", lambda label: label == "sk_jobs")
+        slots._contributions.clear()
+        contribute(contribution("h_lib", HEADER_SLOT.name, context=None, url_name="sk_jobs:overview", icon="calendar"))
+        errors = slot_checks()
+        assert [error.id for error in errors] == ["skeleton.E056"]
+        assert "library" in errors[0].msg

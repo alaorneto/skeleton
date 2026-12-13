@@ -73,6 +73,7 @@ __all__ = [
     "panel_html",
     "render_slot_html",
     "resolve_slot",
+    "shell_shortcuts",
     "slot_panel_url",
 ]
 
@@ -126,6 +127,36 @@ def resolve_slot(request: Any, slot_name: str, *, load_deferred: bool = False, *
     """
     entries = _entries(request, slot_name, subject, load_deferred=load_deferred)
     return tuple(entry.item for entry in entries if entry.item is not None)
+
+
+def shell_shortcuts(request: Any, slot_name: str, organization_id: UUID) -> list[dict[str, Any]]:
+    """Shortcuts declared for a shell slot (``skeleton.header`` or ``skeleton.user_menu``) (#1289).
+
+    Resolves the slot with ``organization_id`` only, drops disabled or non-GET contributions and
+    resolves each icon through ``skeleton.system.app_icons``.
+    """
+    from skeleton.system.app_icons import contribution_icon, icons_shared_between_apps
+
+    items = resolve_slot(request, slot_name, organization_id=organization_id)
+    if not items:
+        return []
+    shared = icons_shared_between_apps() if any(item.contribution.icon_svg for item in items) else None
+    shortcuts: list[dict[str, Any]] = []
+    for item in items:
+        contribution = item.contribution
+        if not item.enabled or contribution.method != "get" or not item.url:
+            continue
+        icon = contribution_icon(contribution, shared=shared)
+        shortcuts.append(
+            {
+                "label": contribution.label,
+                "url": item.url,
+                "concept": icon.concept,
+                "icon_svg": icon.markup,
+                "current": request.path.startswith(item.url),
+            }
+        )
+    return shortcuts
 
 
 def render_slot_html(request: Any, slot_name: str, *, load_deferred: bool = False, **subject: UUID) -> SafeString:
@@ -256,13 +287,16 @@ def _entries(
 def _run(request: Any, slot: Slot, contribution: SlotContribution, subject: dict[str, UUID]) -> _Entry | None:
     """Run ``context`` in a savepoint and resolve the links; ``None`` when the contribution is hidden."""
     try:
-        with transaction.atomic():  # A failed query of the app never breaks the page's transaction.
-            data = None
-            if contribution.context is not None:
-                data = contribution.context(request=request, actor=request.user, **subject)
-            data = _checked(slot, data)
+        if contribution.context is not None:
+            with transaction.atomic():  # A failed query of the app never breaks the page's transaction.
+                data = _checked(slot, contribution.context(request=request, actor=request.user, **subject))
+                if data is None and slot.kind in KINDS_WITH_CONTEXT:
+                    return None  # Nothing to show now: a highlight, notice or panel without data.
+                urls = _urls(slot, contribution, data, subject)
+        else:
+            data = _checked(slot, None)
             if data is None and slot.kind in KINDS_WITH_CONTEXT:
-                return None  # Nothing to show now: a highlight, notice or panel without data.
+                return None
             urls = _urls(slot, contribution, data, subject)
     except REFUSALS:
         return None
@@ -323,8 +357,9 @@ def _reverse(name: str, args: tuple[str, ...], subject: dict[str, UUID]) -> str:
     outside = [arg for arg in args if arg not in subject]
     if outside:
         raise ValueError(f"href_args {outside} are not in the slot's subject.")
-    kwargs: dict[str, Any] = {"organization_id": current_context().organization_id}
-    kwargs.update((arg, subject[arg]) for arg in args)
+    kwargs: dict[str, Any] = {arg: subject[arg] for arg in args}
+    # The organization always comes from the request's tenant context, never overwritten by subject.
+    kwargs["organization_id"] = current_context().organization_id
     return reverse(name, kwargs=kwargs)
 
 
