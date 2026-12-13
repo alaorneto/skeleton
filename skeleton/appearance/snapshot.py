@@ -44,6 +44,8 @@ class Appearance:
     icon_source: str = ""
     logo_mime: str = ""
     theme_assets: tuple[Any, ...] = ()  # AssetRef of the active theme (images and fonts).
+    # The active theme puts another font in front of the core one: the shell does not preload it (#1225).
+    own_font: bool = False
 
     def theme_asset(self, name: str) -> Any:
         return next((ref for ref in self.theme_assets if ref.name == name), None)
@@ -97,7 +99,7 @@ def _load() -> Appearance:
 
     from .assets import package_assets, package_theme_values
     from .models import InstanceBrand
-    from .themes import BUILTIN_THEMES, ThemeValues, theme_css, theme_css_tokens, theme_digest
+    from .themes import BUILTIN_THEMES, ThemeValues, replaces_core_font, theme_css, theme_css_tokens, theme_digest
 
     # A savepoint: a failed read never breaks the transaction of the request that renders the page.
     with transaction.atomic():
@@ -160,4 +162,5 @@ def _load() -> Appearance:
         icon_source=icon_source,
         logo_mime=logo["mime"],
         theme_assets=assets,
+        own_font=values is not None and replaces_core_font(values),
     )

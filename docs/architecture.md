@@ -117,7 +117,7 @@ Depois do middleware de contexto vêm o `AccountMiddleware` (allauth), o `skelet
 - Contextos aninhados com os mesmos valores não regravam as GUCs.
 - Os três contadores do cabeçalho (notificações, tarefas e alertas da plataforma) saem numa instrução só (`skeleton.common.db.count_together`).
 
-O painel da organização caiu de 31 para 21 instruções SQL e o perfil de 15 para 10. `tools/page_cost.py` mede tempo, instruções e perfil de qualquer página, e `tests/integration/test_request_cost.py` impede que esses números voltem a subir.
+O painel da organização caiu de 31 para 21 instruções SQL e o perfil de 15 para 10. Desde [#1225](https://github.com/alaorneto/skeleton/issues/1225), o backend de autenticação lê o perfil da pessoa (idioma, fuso e modo claro/escuro) na mesma instrução do usuário: 20 e 9. `tools/page_cost.py` mede tempo, instruções e perfil de qualquer página, e `tests/integration/test_request_cost.py` impede que esses números voltem a subir.
 
 **Custo de gravar um registro** ([#1220](https://github.com/alaorneto/skeleton/issues/1220)). Uma página ou um job que grava várias linhas paga a validação do registro uma vez por linha. Por isso a validação só pergunta ao banco o que ainda não sabe: lê cada registro pai uma vez, calcula em memória as condições de comparações simples (`skeleton/common/validation.py`) e, na edição de um registro vivo, valida apenas o que mudou. Criar o registro mais simples com responsável caiu de 22 para 7 instruções SQL e editar um campo de texto, de 21 para 4; `tests/integration/test_record_write_cost.py` impede que voltem a subir. As restrições, as chaves estrangeiras e os guards do banco não mudaram ([validação na gravação](data-model.md#validação-na-gravação)).
 

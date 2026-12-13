@@ -2,6 +2,31 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.24.0](https://github.com/alaorneto/skeleton/compare/v0.23.0...v0.24.0) — 2026-12-12
+
+### ⚠ Mudanças incompatíveis
+
+- **search:** provedores de busca das apps e termo fora da URL (PR [#1249](https://github.com/alaorneto/skeleton/pull/1249)) — label `breaking-change`; A busca da web deixa de pesquisar com ?q= na URL (GET /o/<org>/search/?q= mostra o formulário vazio) e o link para a lista da tabela com ?q= saiu; grupos de provedor no SearchService e na REST vêm sem table_key e sysid. Ganha também provedores de busca das apps.
+
+### Funcionalidades
+
+- Deixar as apps registrarem provedores na busca global, com o termo fora da URL ([#1245](https://github.com/alaorneto/skeleton/issues/1245)) — PR [#1249](https://github.com/alaorneto/skeleton/pull/1249)
+- Oferecer no agente um console de resgate com sessão própria ([#1228](https://github.com/alaorneto/skeleton/issues/1228)) — PR [#1248](https://github.com/alaorneto/skeleton/pull/1248)
+- Abrir o console de resgate no endereço do site durante a manutenção ([#1229](https://github.com/alaorneto/skeleton/issues/1229)) — PR [#1248](https://github.com/alaorneto/skeleton/pull/1248)
+- Gerar códigos de resgate pela tela e dar a sessão a quem aprova ([#1230](https://github.com/alaorneto/skeleton/issues/1230)) — PR [#1248](https://github.com/alaorneto/skeleton/pull/1248)
+- Oferecer às apps um memo de leitura por requisição ([#1222](https://github.com/alaorneto/skeleton/issues/1222)) — PR [#1251](https://github.com/alaorneto/skeleton/pull/1251)
+
+### Melhorias
+
+- Reduzir as idas ao banco na gravação de um registro ([#1220](https://github.com/alaorneto/skeleton/issues/1220)) — PR [#1247](https://github.com/alaorneto/skeleton/pull/1247)
+- Carregar as permissões de tabela do ator uma vez por requisição ([#1221](https://github.com/alaorneto/skeleton/issues/1221)) — PR [#1250](https://github.com/alaorneto/skeleton/pull/1250)
+- Permitir trocar, reverter e reiniciar o agente e sair do active_state_conflict com a manutenção presa ([#1231](https://github.com/alaorneto/skeleton/issues/1231)) — PR [#1248](https://github.com/alaorneto/skeleton/pull/1248)
+- Acordar o worker de jobs no enfileiramento e espaçar a retomada de leases ([#1223](https://github.com/alaorneto/skeleton/issues/1223)) — PR [#1262](https://github.com/alaorneto/skeleton/pull/1262)
+
+### Correções
+
+- Tratar a criação concorrente do contador de sequência que já chegou commitada ([#1263](https://github.com/alaorneto/skeleton/issues/1263)) — PR [#1262](https://github.com/alaorneto/skeleton/pull/1262)
+
 ## [0.23.0](https://github.com/alaorneto/skeleton/compare/v0.22.1...v0.23.0) — 2026-12-12
 
 ### Funcionalidades
