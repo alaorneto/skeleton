@@ -351,7 +351,8 @@ def prepare(service: "DeploymentService", plan_id: str) -> Plan | None:
     """Build the release and the plan of a ``preparing`` record; ``ready`` or ``failed`` at the end."""
     if not fetch_set(service, plan_id):
         return None
-    with deployment_lock(service.store.root, blocking=True):
+    # The commands of the preparation write their output under logs/<plan> (#1232), read on the screen.
+    with deployment_lock(service.store.root, blocking=True), service.backend.logging_to(plan_id):
         try:
             request_record = service.store.get("plans", plan_id)
         except AgentError:
@@ -477,6 +478,8 @@ def prepare(service: "DeploymentService", plan_id: str) -> Plan | None:
                 {"resource": "maintenance", "owner": "deployment", "action": "gate_and_drain"},
             ]
             plan["digest"] = digest(plan)
+            if service.store.get("plans", plan_id).get("state") != "preparing":
+                raise AgentError("preparation_cancelled", 409)  # Cancelled while it ran (#1234).
             service.store.put(
                 "plans",
                 plan_id,
@@ -621,6 +624,11 @@ def preparation_failed(service: "DeploymentService", plan_id: str, request_recor
     """Record the error code (AgentError) or the class name; the message never leaves the agent."""
     if not isinstance(error, AgentError):
         log_internal_error(error)
+    try:
+        if service.store.get("plans", plan_id).get("state") != "preparing":
+            return  # Cancelled from the screen (#1234): that outcome stays.
+    except AgentError:
+        return
     details = getattr(error, "details", None)
     service.store.put(
         "plans",

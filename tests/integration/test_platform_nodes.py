@@ -148,3 +148,110 @@ def test_the_updates_page_keeps_one_line_with_a_link_and_the_rolling_restart(adm
     assert "3 de 3 nós vivos" not in html and "2 de 3 nós vivos" in html and "agentes na mesma versão" in html
     assert reverse("platform:nodes") in html and reverse("platform:updates-cluster-restart") in html
     assert "node-c" not in html  # The table moved to /platform/nodes/.
+
+
+# ------------------------------------------------------------------ forget and handover (#1239)
+
+SILENT = {
+    **CLUSTER,
+    "nodes": [
+        *CLUSTER["nodes"][:2],
+        {**CLUSTER["nodes"][2], "heartbeat_age_s": 900.0},
+        {
+            "node_id": "node-d",
+            "role": "candidate",
+            "release": "gen-7",
+            "generation": 7,
+            "agent_version": "0.9.0",
+            "alive": True,
+            "heartbeat_age_s": 3.0,
+            "services": {},
+        },
+        {
+            "node_id": "node-e",
+            "role": "candidate",
+            "release": "gen-6",
+            "generation": 6,
+            "agent_version": "0.9.0",
+            "alive": True,
+            "heartbeat_age_s": 3.0,
+            "services": {},
+        },
+    ],
+}
+
+
+class ClusterActions:
+    def __init__(self, refuse=None):
+        self.calls, self.refuse = [], refuse
+
+    def _answer(self, name, node_id, actor_id):
+        self.calls.append((name, node_id, actor_id))
+        if self.refuse:
+            from skeleton.system.deployment_client import AgentError
+
+            raise AgentError(self.refuse, 409)
+        return {"state": "ok"}
+
+    def cluster_forget(self, *, node_id, actor_id):
+        return self._answer("forget", node_id, actor_id)
+
+    def cluster_handover(self, *, node_id, actor_id):
+        return self._answer("handover", node_id, actor_id)
+
+
+def actions(monkeypatch, **options):
+    from skeleton.system import releases
+
+    double = ClusterActions(**options)
+    monkeypatch.setattr(releases, "agent_client", lambda: double)
+    return double
+
+
+def test_the_panel_offers_forget_for_a_silent_node_and_handover_for_a_ready_candidate(admin, monkeypatch):
+    agent(monkeypatch, cluster=SILENT)
+    html = admin.get(reverse("platform:nodes-panel"), headers={"X-Skeleton-Fragment": "1"}).content.decode()
+    assert reverse("platform:nodes-forget", kwargs={"node_id": "node-c"}) in html  # 15 min without a heartbeat.
+    assert reverse("platform:nodes-handover", kwargs={"node_id": "node-d"}) in html  # Alive candidate, same release.
+    for absent in (
+        reverse("platform:nodes-forget", kwargs={"node_id": "node-a"}),  # The primary.
+        reverse("platform:nodes-forget", kwargs={"node_id": "node-d"}),  # Alive.
+        reverse("platform:nodes-handover", kwargs={"node_id": "node-b"}),  # A follower.
+        reverse("platform:nodes-handover", kwargs={"node_id": "node-e"}),  # Behind.
+    ):
+        assert absent not in html, absent
+    agent(monkeypatch)  # node-c silent for 90 s only.
+    html = admin.get(reverse("platform:nodes-panel"), headers={"X-Skeleton-Fragment": "1"}).content.decode()
+    assert reverse("platform:nodes-forget", kwargs={"node_id": "node-c"}) not in html
+
+
+@pytest.mark.parametrize(
+    ("name", "call"), [("platform:nodes-forget", "forget"), ("platform:nodes-handover", "handover")]
+)
+def test_each_action_is_confirmed_then_asked_with_who_asked(admin, monkeypatch, name, call):
+    double = actions(monkeypatch)
+    url = reverse(name, kwargs={"node_id": "node-c"})
+    confirmation = admin.get(url)
+    assert confirmation.status_code == 200 and "node-c" in confirmation.content.decode() and double.calls == []
+    response = admin.post(url)
+    assert response.status_code == 302 and response["Location"] == reverse("platform:nodes")
+    assert [(entry[0], entry[1]) for entry in double.calls] == [(call, "node-c")]
+
+
+def test_a_refusal_is_said_and_bad_ids_and_people_without_the_capability_are_refused(admin, monkeypatch):
+    double = actions(monkeypatch, refuse="node_recently_seen")
+    page = admin.post(reverse("platform:nodes-forget", kwargs={"node_id": "node-c"}), follow=True).content.decode()
+    assert len(double.calls) == 1 and "node_recently_seen" not in page
+    assert admin.get(reverse("platform:nodes-forget", kwargs={"node_id": "Node_C"})).status_code == 404
+    from tests.integration.test_platform_update_plans import PASSWORD as AUDITOR_PASSWORD
+    from tests.integration.test_platform_update_plans import auditor_of
+
+    owner, _ = bootstrap_identity(
+        email="nodes-owner@example.test", organization="nodes-owner", name="Owner", password=PASSWORD
+    )
+    auditor = auditor_of(owner, "nodes-auditor@example.test")
+    denied = support.login(auditor, password=AUDITOR_PASSWORD, csrf=False)
+    for name in ("platform:nodes-forget", "platform:nodes-handover"):
+        url = reverse(name, kwargs={"node_id": "node-c"})
+        assert denied.get(url).status_code == 403 and denied.post(url).status_code == 403
+    assert len(double.calls) == 1

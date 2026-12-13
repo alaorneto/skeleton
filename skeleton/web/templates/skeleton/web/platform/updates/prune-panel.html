@@ -1,0 +1,11 @@
+{% load i18n skeleton_format %}{% comment %}The agent's list of what a prune removes (#1234): kind, name and size of each item, never a path.{% endcomment %}{% if agent_error %}{% include "skeleton/web/components/deferred-error.html" with message=agent_error %}{% else %}
+<section aria-labelledby="prune-items">
+  <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
+    <h2 id="prune-items" class="section-heading">{% translate "O que pode ser apagado" %}</h2>
+    {% if listing.items %}<a class="btn btn-danger-outline btn-sm" href="{% url 'platform:updates-repair' kind='prune' %}">{% include "skeleton/web/components/icon.html" with name="trash" %}{% translate "Apagar" %} ({{ listing.bytes|filesizeformat }})</a>{% endif %}
+  </div>
+  <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Item" %}</th><th scope="col">{% translate "Tipo" %}</th><th scope="col">{% translate "Tamanho" %}</th></tr></thead><tbody>
+  {% for item in listing.items %}<tr><td data-label="{% translate "Item" %}"><code class="uuid break-all">{{ item.name }}</code></td><td data-label="{% translate "Tipo" %}">{% if item.kind == "release" %}{% translate "Versão" %}{% elif item.kind == "plan" %}{% translate "Prévia" %}{% else %}{% translate "Backup" %}{% endif %}</td><td data-label="{% translate "Tamanho" %}">{{ item.bytes|filesizeformat }}</td></tr>
+  {% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Não há nada a apagar.") icon="updates"|concept_icon %}{% endfor %}
+  </tbody></table></div>
+</section>{% endif %}

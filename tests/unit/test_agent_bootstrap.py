@@ -107,7 +107,7 @@ def test_missing_or_unsafe_variables_are_refused(tmp_path, subtests):
             assert error.value.code == code
 
 
-def test_written_once_private_and_loadable(tmp_path):
+def test_written_private_and_loadable_and_the_token_is_kept(tmp_path):
     from deployment_agent.config import Config
 
     (tmp_path / "publisher.pub.pem").write_text("key")
@@ -118,7 +118,7 @@ def test_written_once_private_and_loadable(tmp_path):
     token = (tmp_path / "control" / "agent.token").read_text()
     assert len(token) == 64 and stat.S_IMODE((tmp_path / "control" / "agent.token").stat().st_mode) == 0o640
     before = path.read_text()
-    write_container_config({**variables, "SKELETON_PUBLIC_HOST": "changed.example"})
+    write_container_config(variables)  # The same variables: nothing changes (#1237 rewrites only changes).
     assert path.read_text() == before and (tmp_path / "control" / "agent.token").read_text() == token
     config = Config.load(path)
     assert config["service_control"]["control_root"] == str(tmp_path / "control" / "services")
@@ -145,8 +145,8 @@ def test_the_code_volume_becomes_agent_root_when_it_exists(tmp_path, subtests):
         assert error.value.code == "invalid_bootstrap_path"
 
 
-def test_an_existing_configuration_only_gains_agent_root(tmp_path):
-    """Installations from before #772 keep every key; a new image adds agent_root and nothing else."""
+def test_an_existing_configuration_gains_agent_root_and_what_the_environment_changed(tmp_path):
+    """Installations from before #772 gain agent_root; a changed variable reaches agent.json (#1237)."""
     from deployment_agent.config import Config
 
     (tmp_path / "publisher.pub.pem").write_text("key")
@@ -158,7 +158,7 @@ def test_an_existing_configuration_only_gains_agent_root(tmp_path):
     code.mkdir()
     write_container_config({**variables, "SKELETON_PUBLIC_HOST": "changed.example"})
     after = json.loads(path.read_text())
-    assert after == {**before, "agent_root": str(code)}
+    assert after == {**before, "agent_root": str(code), "health_host": "changed.example"}
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert Config.load(path)["agent_root"] == str(code)
     # Never replaced once there, not even by another volume path.
@@ -166,6 +166,97 @@ def test_an_existing_configuration_only_gains_agent_root(tmp_path):
     other.mkdir()
     write_container_config({**variables, "SKELETON_AGENT_CODE": str(other)})
     assert json.loads(path.read_text())["agent_root"] == str(code)
+
+
+def started(tmp_path, **changes):
+    (tmp_path / "publisher.pub.pem").write_text("key")
+    return write_container_config(environ(tmp_path, **changes))
+
+
+def private(tmp_path, name):
+    return tmp_path / "agent" / "private" / name
+
+
+def test_a_new_password_reaches_the_environment_files_on_the_next_start(tmp_path, capsys):
+    """Change the variable, restart the agent: the files follow, and the event names them only (#1237)."""
+    from deployment_agent.config import Config
+
+    path = started(tmp_path)
+    capsys.readouterr()
+    new_runtime = RUNTIME.replace("runtime-secret", "rotated-runtime-secret")
+    write_container_config(environ(tmp_path, SKELETON_RUNTIME_DATABASE_URL=new_runtime))
+    assert "rotated-runtime-secret" in private(tmp_path, "runtime.env").read_text()
+    assert stat.S_IMODE(private(tmp_path, "runtime.env").stat().st_mode) == 0o600
+    events = [json.loads(line) for line in capsys.readouterr().err.splitlines() if line.startswith("{")]
+    [event] = [event for event in events if event["event"] == "agent.config_reconciled"]
+    assert event["changed"] == ["runtime.env"] and event["kept"] == []
+    assert "secret" not in json.dumps(events)
+    record = json.loads(private(tmp_path, "config-reconcile.json").read_text())
+    assert record["changed"] == ["runtime.env"] and "secret" not in json.dumps(record)
+    Config.load(path)
+    # Nothing changed: nothing is written and no event says so.
+    write_container_config(environ(tmp_path, SKELETON_RUNTIME_DATABASE_URL=new_runtime))
+    assert "agent.config_reconciled" not in capsys.readouterr().err
+
+
+def test_a_key_edited_by_hand_is_kept(tmp_path):
+    path = started(tmp_path, SKELETON_PUBLIC_HOST="first.example")
+    values = json.loads(path.read_text())
+    values["health_host"] = "by-hand.example"
+    path.write_text(json.dumps(values))
+    write_container_config(environ(tmp_path, SKELETON_PUBLIC_HOST="second.example"))
+    assert json.loads(path.read_text())["health_host"] == "by-hand.example"
+    record = json.loads(private(tmp_path, "config-reconcile.json").read_text())
+    assert record["kept"] == ["health_host"]
+    # A key the environment stops giving goes only when nobody changed it.
+    write_container_config({key: value for key, value in environ(tmp_path).items()})
+    assert json.loads(path.read_text())["health_host"] == "by-hand.example"
+
+
+def test_a_key_the_environment_no_longer_gives_goes(tmp_path):
+    path = started(tmp_path, SKELETON_PUBLIC_HOST="first.example")
+    write_container_config(environ(tmp_path))
+    assert "health_host" not in json.loads(path.read_text())
+
+
+def test_a_configuration_from_before_the_origin_record_keeps_what_differs(tmp_path):
+    path = started(tmp_path, SKELETON_PUBLIC_HOST="first.example")
+    private(tmp_path, "config-origin.json").unlink()  # As an agent.json written before #1237.
+    new_runtime = RUNTIME.replace("runtime-secret", "rotated-runtime-secret")
+    write_container_config(
+        environ(tmp_path, SKELETON_PUBLIC_HOST="second.example", SKELETON_RUNTIME_DATABASE_URL=new_runtime)
+    )
+    assert json.loads(path.read_text())["health_host"] == "first.example"  # Maybe edited by hand.
+    assert "rotated-runtime-secret" in private(tmp_path, "runtime.env").read_text()  # Nobody writes these.
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"SKELETON_RUNTIME_DATABASE_URL": ""},
+        {"SKELETON_RUNTIME_DATABASE_URL": "postgres://a:b c@db/x"},
+        {"SKELETON_MIGRATION_DATABASE_URL": RUNTIME},  # The agent's own check refuses one credential for both.
+    ],
+)
+def test_an_invalid_value_keeps_the_previous_configuration_and_the_agent_starts(tmp_path, changes):
+    from deployment_agent.config import Config
+    from deployment_agent.reconcile import last_reconcile
+
+    path = started(tmp_path)
+    before = {name: private(tmp_path, name).read_bytes() for name in ("agent.json", "runtime.env", "migration.env")}
+    assert write_container_config(environ(tmp_path, **changes)) == path
+    assert {name: private(tmp_path, name).read_bytes() for name in before} == before
+    config = Config.load(path)
+    shown = last_reconcile(config)
+    assert shown["error"] and "secret" not in json.dumps(shown)
+    if changes.get("SKELETON_RUNTIME_DATABASE_URL") == "":
+        assert shown["variable"] == "SKELETON_RUNTIME_DATABASE_URL"
+
+
+def test_the_first_start_still_refuses_an_invalid_value(tmp_path):
+    (tmp_path / "publisher.pub.pem").write_text("key")
+    with pytest.raises(AgentError):
+        write_container_config(environ(tmp_path, SKELETON_RUNTIME_DATABASE_URL=""))
 
 
 # --------------------------------------------------------------------------- the first installation

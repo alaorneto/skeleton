@@ -190,3 +190,103 @@ def test_a_rolling_update_that_fails_on_a_follower_keeps_the_primary_on_the_new_
     cluster["current"] = Cluster(log)
     recovered = service.recover(operation["id"], "complete")
     assert (recovered["state"], recovered["stage"]) == ("succeeded", "ready") and not marker(service)
+
+
+# ------------------------------------------------------------------ forget and handover from the screen (#1239)
+
+
+class Nodes:
+    """The coordination state as the primary reads it; records what the screen asked."""
+
+    is_primary = True
+
+    def __init__(self, nodes):
+        self.rows, self.calls = nodes, []
+
+    def assert_primary(self):
+        pass
+
+    def nodes(self):
+        return self.rows
+
+    def primary(self):
+        return {"node_id": "node-a", "epoch": 4, "handover_to": None, "renewed_age_s": 1.0}
+
+    def forget(self, node_id):
+        self.calls.append(("forget", node_id))
+
+    def request_handover(self, target, *, busy):
+        self.calls.append(("handover", target, busy))
+        return {"state": "requested", "from": "node-a", "to": target, "epoch": 4}
+
+
+def node(node_id, *, age=1.0, release="7-abc", generation=7, role="candidate", problem=""):
+    return {
+        "node_id": node_id,
+        "role": role,
+        "release": release,
+        "generation": generation,
+        "heartbeat_age_s": age,
+        "alive": age < 60,
+        "problem": problem,
+    }
+
+
+@pytest.fixture
+def cluster_service(tmp_path):
+    from tests.unit.agent_helpers import bare_service
+
+    service = bare_service(tmp_path)
+    service.coordinator = Nodes(
+        [
+            node("node-a"),
+            node("node-b"),
+            node("node-c", age=30.0),
+            node("node-d", age=900.0),
+            node("node-e", release="6-old", generation=6),
+            node("node-f", problem="services_failed"),
+        ]
+    )
+    return service
+
+
+def test_only_a_node_without_a_heartbeat_for_minutes_is_forgotten(cluster_service, subtests):
+    with subtests.test("recently seen"), pytest.raises(AgentError, match="node_recently_seen"):
+        cluster_service.cluster_forget("node-c", actor_id="0f8fad5b-d9cb-469f-a165-70867728950e")
+    with subtests.test("unknown and malformed"):
+        with pytest.raises(AgentError, match="node_not_found"):
+            cluster_service.cluster_forget("node-z")
+        with pytest.raises(AgentError, match="invalid_node_id"):
+            cluster_service.cluster_forget("Node A; DROP")
+    with subtests.test("gone for long enough"):
+        assert cluster_service.cluster_forget("node-d")["state"] == "forgotten"
+    assert cluster_service.coordinator.calls == [("forget", "node-d")]
+
+
+def test_the_primary_goes_only_to_a_healthy_node_on_the_same_release(cluster_service, subtests):
+    with subtests.test("behind"), pytest.raises(AgentError, match="handover_target_behind"):
+        cluster_service.cluster_handover("node-e")
+    with subtests.test("with a problem"), pytest.raises(AgentError, match="handover_target_invalid"):
+        cluster_service.cluster_handover("node-f")
+    with subtests.test("healthy"):
+        assert cluster_service.cluster_handover("node-b")["to"] == "node-b"
+    assert cluster_service.coordinator.calls == [("handover", "node-b", False)]
+
+
+def test_forget_and_handover_are_refused_with_an_operation_in_flight(cluster_service, tmp_path):
+    from tests.unit.agent_helpers import journal_operation
+
+    journal_operation(cluster_service, tmp_path, state="running", stage="migrating")
+    for action in (cluster_service.cluster_forget, cluster_service.cluster_handover):
+        with pytest.raises(AgentError, match="cluster_busy"):
+            action("node-d")
+    assert cluster_service.coordinator.calls == []
+
+
+def test_without_a_cluster_both_are_refused(tmp_path):
+    from tests.unit.agent_helpers import bare_service
+
+    service = bare_service(tmp_path)
+    for action in (service.cluster_forget, service.cluster_handover):
+        with pytest.raises(AgentError, match="cluster_not_configured"):
+            action("node-b")

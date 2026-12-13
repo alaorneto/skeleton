@@ -23,7 +23,16 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .storage import AgentError, atomic_json, deployment_lock, identifier, log_internal_error, now
+from .storage import (
+    AgentError,
+    atomic_json,
+    deployment_lock,
+    identifier,
+    log_internal_error,
+    now,
+    valid_copy,
+    write_with_valid_copy,
+)
 from .types import JSON
 
 if TYPE_CHECKING:
@@ -117,7 +126,10 @@ def _record(config: "Config | Mapping[str, Any]", value: Any) -> JSON:
 
 
 def _document(root: Any) -> JSON:
-    path = _path(root)
+    return _read_document(_path(root))
+
+
+def _read_document(path: Path) -> JSON:
     if not path.exists():
         return {"version": 1, "publishers": [], "history": []}
     try:
@@ -143,10 +155,14 @@ def managed_publishers(root: Any, config: "Config | Mapping[str, Any]") -> list[
 
     One whose id the operator has since put in the agent file is shadowed by it, never an error.
     """
+    return _checked(config, _document(root))
+
+
+def _checked(config: "Config | Mapping[str, Any]", document: JSON) -> list[JSON]:
     configured = _config_publishers(config)
     records = [
         _record(config, value)
-        for value in _document(root)["publishers"]
+        for value in document["publishers"]
         if not (isinstance(value, dict) and value.get("id") in configured)
     ]
     if len({record["id"] for record in records}) != len(records):
@@ -254,7 +270,7 @@ def listing(service: "DeploymentService") -> JSON:
 
 def _write(service: "DeploymentService", records: list[JSON], history: list[JSON], entry: JSON) -> None:
     history = [*history, entry][-MAX_HISTORY:]
-    atomic_json(_path(service.store.root), {"version": 1, "publishers": records, "history": history}, 0o600)
+    write_with_valid_copy(_path(service.store.root), {"version": 1, "publishers": records, "history": history})
     coordinator = getattr(service, "coordinator", None)
     if coordinator is not None and coordinator.is_primary:
         coordinator.set_publishers(mirror(records))  # For the followers' verification (#1042).
@@ -321,6 +337,38 @@ def remove_publisher(service: "DeploymentService", publisher_id: Any, *, actor_i
             "fingerprint": removed[0]["fingerprint"],
         }
         _write(service, [record for record in records if record["id"] != publisher_id], document["history"], entry)
+    return listing(service)
+
+
+def restore_publishers(service: "DeploymentService", *, actor_id: Any) -> JSON:
+    """Bring back the last valid ``publishers.json`` this agent wrote (#1235); only while it does not validate.
+
+    The copy is one the agent itself validated and wrote: never a key typed elsewhere. The invalid
+    file goes to ``quarantine/``. Without a valid copy the list starts empty: the agent file's
+    publishers keep working and the app publishers are registered again on the page.
+    """
+    actor = _actor(actor_id)
+    if not enabled(service.config):
+        raise AgentError("platform_publishers_disabled", 409)
+    with deployment_lock(service.store.root):
+        try:
+            managed_publishers(service.store.root, service.config)
+        except AgentError:
+            pass
+        else:
+            raise AgentError("managed_publishers_valid", 409)
+        copy = valid_copy(_path(service.store.root))
+        try:
+            document = _read_document(copy)
+            records = _checked(service.config, document)
+            action = "restore" if copy.exists() else "reset"
+        except AgentError:
+            document, records, action = {"version": 1, "publishers": [], "history": []}, [], "reset"
+        path = _path(service.store.root)
+        if path.exists():
+            service.store.quarantine(path, "invalid_managed_publishers")
+        entry = {"at": now(), "actor_id": actor, "action": action, "count": len(records)}
+        _write(service, records, document["history"], entry)
     return listing(service)
 
 

@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
@@ -63,10 +64,63 @@ def _files(root: Path) -> Iterator[Path]:
 
 
 class Backend:
+    # The command running now and the runs cancelled, so a preparation can be stopped (#1234). One
+    # lock for every backend: a subclass of a test that skips __init__ still has them.
+    _child: "subprocess.Popen[bytes] | None" = None
+    _child_lock = threading.Lock()
+    log_directory: Path | None = None
+
     def __init__(self, config: "Config", store: "Store") -> None:
         self.config = config
         self.store = store
-        self.log_directory: Path | None = None
+        self.log_directory = None
+
+    @property
+    def _cancelled(self) -> set[str]:
+        return self.__dict__.setdefault("_cancelled_runs", set())
+
+    def cancel(self, run_id: str) -> bool:
+        """Stop the command ``run_id`` (a plan's preparation) runs and every one after it.
+
+        True when that run is in progress here; a run that already ended leaves nothing behind.
+        """
+        with self._child_lock:
+            if self.log_directory is None or self.log_directory.name != run_id:
+                return False
+            self._cancelled.add(run_id)
+            running = self._child
+            if running is not None and running.poll() is None:
+                running.kill()
+            return True
+
+    def cancelled(self, run_id: str) -> bool:
+        with self._child_lock:
+            return run_id in self._cancelled
+
+    def _execute(self, arguments: list[str], *, stdout: Any, stderr: Any, env: dict[str, str], cwd: Any) -> bytes:
+        """``subprocess.run(check=True)`` that a cancellation can stop; stdout when it is a pipe."""
+        run_id = self.log_directory.name if self.log_directory is not None else None
+        if run_id is not None and self.cancelled(run_id):
+            raise AgentError("preparation_cancelled", 409)
+        with subprocess.Popen(
+            arguments, env=env, cwd=cwd, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr
+        ) as process:
+            with self._child_lock:
+                self._child = process
+            try:
+                output, _ = process.communicate(timeout=self.config.get("command_timeout", 1800))
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.communicate()
+                raise
+            finally:
+                with self._child_lock:
+                    self._child = None
+        if run_id is not None and self.cancelled(run_id):
+            raise AgentError("preparation_cancelled", 409)
+        if process.returncode:
+            raise subprocess.CalledProcessError(process.returncode, arguments)
+        return output or b""
 
     @contextmanager
     def logging_to(self, operation_id: str) -> Iterator[Path]:
@@ -83,6 +137,8 @@ class Backend:
             yield directory
         finally:
             self.log_directory = previous
+            with self._child_lock:
+                self._cancelled.discard(directory.name)
 
     def _open_log(self, code: str) -> tuple[Path, int] | tuple[None, None]:
         """A new private log file (O_EXCL: never follows a planted link), or None outside an operation."""
@@ -116,15 +172,12 @@ class Backend:
     ) -> None:
         path, descriptor = self._open_log(code)
         try:
-            subprocess.run(
+            self._execute(
                 [str(argument) for argument in arguments],
                 env=env or self.operator_env(),
                 cwd=cwd,
-                stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL if descriptor is None else descriptor,
                 stderr=subprocess.DEVNULL if descriptor is None else subprocess.STDOUT,
-                check=True,
-                timeout=self.config.get("command_timeout", 1800),
             )
         except (OSError, subprocess.SubprocessError):
             error = AgentError(code, 409)
@@ -145,19 +198,16 @@ class Backend:
         # stdout is data, kept in memory; only stderr goes to the operation log.
         path, descriptor = self._open_log(code)
         try:
-            result = subprocess.run(
+            output = self._execute(
                 [str(argument) for argument in arguments],
                 env=env or self.operator_env(),
                 cwd=cwd,
-                stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL if descriptor is None else descriptor,
-                check=True,
-                timeout=self.config.get("command_timeout", 1800),
             )
-            if len(result.stdout) > 16 * 1024 * 1024:
+            if len(output) > 16 * 1024 * 1024:
                 raise AgentError("command_output_too_large", 409)
-            return result.stdout
+            return output
         except (OSError, subprocess.SubprocessError):
             error = AgentError(code, 409)
             error.log = path.name if path else None

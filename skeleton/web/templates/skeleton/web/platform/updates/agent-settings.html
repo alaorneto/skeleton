@@ -1,0 +1,10 @@
+{% extends "skeleton/web/platform/updates/base.html" %}
+{% load i18n skeleton_deferred %}{% comment %}Ajustes do agente (#1238): the operational settings the screen may change. The page only explains; the values, their origin and the forms come from the agent in a deferred region (#1165). Nothing of it is kept in the web database.{% endcomment %}{% block step_title %}{% translate "Ajustes do agente" %}{% endblock %}
+{% block step %}
+<section class="card" aria-labelledby="agent-settings-about">
+  <h2 id="agent-settings-about">{% translate "Ajustes do agente de deployment" %}</h2>
+  <p class="mt-1 text-sm/6 text-body">{% translate "O rollback automático, o backup antes da atualização, as pastas recuperáveis, a verificação de atualizações e o limite do ensaio de migração podem ser mudados aqui e valem a partir da próxima operação. Um ajuste feito aqui prevalece sobre o arquivo do agente até você voltá-lo ao arquivo." %}</p>
+  <p class="helptext">{% translate "Publicadores do núcleo e do agente, credenciais, caminhos de armazenamento e a configuração do cluster continuam só no arquivo do agente, no servidor." %}</p>
+</section>
+<div class="mt-6">{% deferred_region "platform:updates-agent-settings-panel" label=_("Consultando o agente de deployment…") title=_("Ver os ajustes") %}</div>
+{% endblock %}

@@ -75,7 +75,7 @@ def test_status_badge(subtests):
             ("completed", "flows", '<span class="badge badge-success badge-dot">Concluída</span>'),
             ("open", "invoice", '<span class="badge badge-warning badge-dot">Em aberto</span>'),
             ("<b>x</b>", None, '<span class="badge badge-neutral badge-dot">&lt;b&gt;x&lt;/b&gt;</span>'),
-            ("ok", "<i>y</i>", '<span class="badge badge-neutral badge-dot">&lt;i&gt;y&lt;/i&gt;</span>'),
+            ("xyz", "<i>y</i>", '<span class="badge badge-neutral badge-dot">&lt;i&gt;y&lt;/i&gt;</span>'),
             (None, None, "—"),
         )
         for code, label, expected in cases:

@@ -106,6 +106,8 @@ STYLE = (
     ".bad{border-left:4px solid #b42318;background:#fef3f2;padding:.6rem .9rem;margin:.6rem 0}"
     ".good{border-left:4px solid #067647;background:#ecfdf3;padding:.6rem .9rem;margin:.6rem 0}"
     ".dim{color:#5b6672;font-size:.9rem}code{font-size:.9em}"
+    "pre{white-space:pre-wrap;word-break:break-word;max-height:24rem;overflow:auto;background:#f4f6f8;"
+    "padding:.5rem;font-size:.8rem}"
 )
 CSP = (
     "default-src 'none'; style-src 'sha256-"
@@ -612,10 +614,12 @@ class Console:
             operation is not None and operation["state"] in ("queued", "running")
         )
         conflict = bool(marker is not None and marker.get("stage") == "active_state_conflict")
+        # The operation that closed the gate was set aside as unreadable (#1235): the marker stays.
+        unreadable = bool(marker is not None and not conflict and recovery.unreadable_operation(service))
         actions: list[str] = []
         if operation is not None and operation["state"] in ("failed", "interrupted") and not busy:
             actions += ["abort", "restore", "complete"]
-        if conflict and operation is None and not busy:
+        if (conflict or unreadable) and operation is None and not busy:
             actions += ["recheck", "repoint"]
         previous = selfupdate.previous_version(service.config) is not None
         offer = self._agent_offer()
@@ -632,6 +636,7 @@ class Console:
             "journal_unreadable": journal_unreadable,
             "busy": busy,
             "conflict": conflict,
+            "unreadable_operation": unreadable,
             "actions": actions,
             "agent_version": selfupdate.agent_version(),
             "agent_offer": offer,
@@ -674,6 +679,12 @@ class Console:
                 "O site está em manutenção porque o release em uso não confere com o registrado como ativo "
                 "(ponteiro diferente ou arquivos alterados)."
             )
+        elif situation["unreadable_operation"]:
+            status = (
+                "O site está em manutenção e o registro da operação que fechou o portão ficou ilegível: "
+                "ele foi guardado em quarentena, sem ser apagado. Confira de novo o release ativo ou "
+                "reponha o ponteiro; se a operação já tinha migrado o banco, restaure o backup dela."
+            )
         else:
             status = "O site está em manutenção."
         rows = [("Situação", html.escape(status))]
@@ -695,7 +706,7 @@ class Console:
         parts.append(self._table("Instalação", rows))
         if operation is not None:
             parts.append(self._operation(operation))
-        elif marker is not None and not situation["conflict"]:
+        elif marker is not None and not situation["conflict"] and not situation["unreadable_operation"]:
             parts.append('<p class="note">Não há operação pendente no registro do agente.</p>')
         background = situation["background"]
         if background and background.get("state") == "failed":
@@ -709,6 +720,7 @@ class Console:
         elif background and background.get("state") == "running":
             label = ACTIONS[background["action"]].label if background.get("action") in ACTIONS else "ação"
             parts.append(f'<p class="note">“{html.escape(label)}” em andamento.</p>')
+        parts.append(self._diagnostics())
         parts.append(self._actions(session, situation))
         ends = _when(session["expires"])
         parts.append(
@@ -751,8 +763,50 @@ class Console:
         body = "".join(f"<tr><th>{html.escape(label)}</th><td>{value}</td></tr>" for label, value in rows)
         return (
             f"<section><h2>Operação pendente</h2><table>{body}</table>"
-            f'<p class="dim">Últimas etapas</p><table>{steps}</table></section>'
+            f'<p class="dim">Últimas etapas</p><table>{steps}</table>{self._log(operation)}</section>'
         )
+
+    def _log(self, operation: JSON) -> str:
+        """The redacted tail of the last step's log (#1232), as text; nothing when there is none."""
+        from . import oplogs
+
+        try:
+            logs = oplogs.listing(self.service, operation.get("id"))
+        except AgentError:
+            return ""
+        except Exception as error:  # noqa: BLE001 - an unreadable log never breaks the console
+            log_internal_error(error)
+            return ""
+        if logs["redaction"] != "ok":
+            return '<p class="dim">O log não pode ser mostrado: os segredos a esconder não puderam ser lidos.</p>'
+        step = logs.get("step")
+        if not step:
+            return ""
+        cut = " (só o final)" if step["truncated"] else ""
+        return (
+            f"<details><summary>Log da última etapa: <code>{_text(step['name'])}</code>{cut}</summary>"
+            f"<pre>{html.escape(step['text'])}</pre></details>"
+        )
+
+    def _diagnostics(self) -> str:
+        """The problems the quick checks find (#1233): name and code; the screen has the full list."""
+        from . import diagnostics
+
+        try:
+            rows = [
+                row for row in diagnostics.run(self.service, diagnostics.QUICK)["checks"] if row["severity"] != "ok"
+            ]
+        except Exception as error:  # noqa: BLE001 - the diagnostics never break the console
+            log_internal_error(error)
+            return ""
+        if not rows:
+            return ""
+        body = "".join(
+            f"<tr><th>{_text(row['check'])}</th><td><code>{_text(row['code'])}</code>"
+            f' <span class="dim">({_text(row["severity"])})</span></td></tr>'
+            for row in rows
+        )
+        return f"<section><h2>Diagnóstico</h2><table>{body}</table></section>"
 
     def _actions(self, session: JSON, situation: JSON) -> str:
         if not situation["actions"]:

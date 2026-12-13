@@ -25,8 +25,14 @@ With arguments, ``python -m deployment_agent.entry <command> ...`` runs that com
 (#990). A command is not a start: it reads ``boot.json`` (a version past ``MAX_ATTEMPTS`` runs the
 image's agent, like the daemon) and never counts in it.
 
+Why a version did not stay up (#1236) goes to ``boot-error.json``: the agent that fails to start
+writes the class of the error and its code (``selfupdate.record_start_failure``), and this
+entrypoint adds the reason when it gives up on the version or cannot run it. Only a closed shape:
+version, class name, code, reason and date; never a message, a path or a secret. The start that
+serves, or the next switch, removes it.
+
 Only the standard library and ``packaging`` (installed with the image's agent); it reads no network
-and no secret, and writes only ``boot.json``.
+and no secret, and writes only ``boot.json`` and ``boot-error.json``.
 """
 
 from __future__ import annotations
@@ -34,8 +40,10 @@ from __future__ import annotations
 import importlib.metadata
 import json
 import os
+import re
 import sys
 from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 
 from packaging.version import InvalidVersion, Version
@@ -43,7 +51,13 @@ from packaging.version import InvalidVersion, Version
 DISTRIBUTION = "skeleton-deployment-agent"
 DEFAULT_ROOT = "/agent/code"
 BOOT_FILE = "boot.json"
+BOOT_ERROR_FILE = "boot-error.json"
 MAX_ATTEMPTS = 3
+# Why a version of the volume did not stay up (#1236): a closed vocabulary.
+BOOT_REASONS = ("start_failed", "start_unconfirmed", "exec_failed")
+_NAME = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+_-]{0,79}\Z")
+_CLASS = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}\Z")
+_CODE = re.compile(r"[a-z][a-z0-9_]{0,99}\Z")
 MODULE = "deployment_agent.bootstrap"
 CLI = "deployment_agent"  # The commands (deployment_agent.__main__).
 
@@ -83,6 +97,51 @@ def _write_json(path: Path, value: dict[str, object]) -> None:
     temporary.write_text(json.dumps(value, sort_keys=True), encoding="utf-8")
     os.chmod(temporary, 0o644)
     os.replace(temporary, path)
+
+
+def boot_error_value(value: object) -> dict[str, object] | None:
+    """The closed shape of ``boot-error.json``; None for anything else."""
+    if not isinstance(value, dict):
+        return None
+    candidate, reason = value.get("candidate"), value.get("reason")
+    if not isinstance(candidate, str) or not _NAME.fullmatch(candidate) or reason not in BOOT_REASONS:
+        return None
+    result: dict[str, object] = {"candidate": candidate, "reason": reason}
+    for key, pattern in (("version", _NAME), ("error_class", _CLASS), ("code", _CODE)):
+        if isinstance(value.get(key), str) and pattern.fullmatch(value[key]):
+            result[key] = value[key]
+    at = value.get("at")
+    if isinstance(at, str) and len(at) <= 40:
+        try:
+            datetime.fromisoformat(at)
+        except ValueError:
+            pass
+        else:
+            result["at"] = at
+    if value.get("fallback") is True:
+        result["fallback"] = True
+    return result
+
+
+def record_boot_error(root: Path, *, candidate: str, reason: str, fallback: bool = False, **fields: object) -> bool:
+    """Write why ``candidate`` did not stay up; what the failing agent recorded itself is kept.
+
+    Never raises: a start goes on whether or not the record could be written.
+    """
+    current = boot_error_value(_read_json(root / BOOT_ERROR_FILE))
+    if current is not None and current["candidate"] == candidate and reason != "start_failed":
+        value = {**current, "fallback": fallback or current.get("fallback") is True}
+    else:
+        value = {"candidate": candidate, "reason": reason, "fallback": fallback, **fields}
+    value["at"] = datetime.now(UTC).isoformat(timespec="seconds")
+    checked = boot_error_value(value)
+    if checked is None:
+        return False
+    try:
+        _write_json(root / BOOT_ERROR_FILE, checked)
+    except OSError:
+        return False
+    return True
 
 
 def _venv_python_version(venv: Path) -> tuple[int, int] | None:
@@ -176,6 +235,7 @@ def choose(
         return use_image if _attempts(root, name) >= MAX_ATTEMPTS else (str(venv_python), [str(venv_python), *tail])
     if not _count_start(root, name):
         log("agent.entry_fallback", candidate=name, attempts=MAX_ATTEMPTS)
+        record_boot_error(root, candidate=name, reason="start_unconfirmed", fallback=True, version=str(version))
         return use_image
     return str(venv_python), [str(venv_python), *tail]
 
@@ -196,6 +256,10 @@ def main(
             return
         except OSError:
             log("agent.entry_fallback", candidate=argv[0], reason="exec_failed")
+            root = code_root(environ)
+            name = Path(argv[0]).parent.parent.parent.name  # versions/<name>/venv/bin/python
+            if root is not None and command is None:
+                record_boot_error(root, candidate=name, reason="exec_failed", fallback=True)
     tail = ["-m", MODULE] if command is None else ["-m", CLI, *command]
     execv(sys.executable, [sys.executable, *tail])
 

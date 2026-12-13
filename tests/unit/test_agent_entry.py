@@ -197,3 +197,85 @@ def test_main_with_arguments_executes_the_command(tmp_path, monkeypatch):
     entry.main({"SKELETON_AGENT_CODE": str(tmp_path)}, execv=lambda *call: calls.append(call), arguments=["journal"])
     assert calls == [(str(python), [str(python), "-m", "deployment_agent", "journal"])]
     assert not (tmp_path / entry.BOOT_FILE).exists()
+
+
+# ------------------------------------------------------------------ why a version did not stay up (#1236)
+
+
+def boot_error(root):
+    return json.loads((root / entry.BOOT_ERROR_FILE).read_text())
+
+
+def test_a_failed_start_records_its_class_and_code_and_the_fallback_keeps_them(tmp_path):
+    from deployment_agent.selfupdate import boot_error as read_boot_error
+    from deployment_agent.selfupdate import confirm_start, record_start_failure
+    from deployment_agent.storage import AgentError
+
+    version(tmp_path, "0.8.0-aaaaaaaaaaaa")
+    running = tmp_path / "versions" / "0.8.0-aaaaaaaaaaaa" / "venv"
+    error = AgentError("invalid_state", 500)
+    error.args = ("/srv/agent/state/operations/x.json: password=hunter2",)  # Never recorded.
+    assert record_start_failure(tmp_path, error, prefix=running) is True
+    recorded = boot_error(tmp_path)
+    assert {key: recorded[key] for key in ("candidate", "reason", "error_class", "code")} == {
+        "candidate": "0.8.0-aaaaaaaaaaaa",
+        "reason": "start_failed",
+        "error_class": "AgentError",
+        "code": "invalid_state",
+    }
+    assert "hunter2" not in json.dumps(recorded) and "/srv" not in json.dumps(recorded)
+    for _attempt in range(entry.MAX_ATTEMPTS):
+        choose(tmp_path)
+    assert choose(tmp_path) == IMAGE_AGENT
+    after = boot_error(tmp_path)
+    assert (after["code"], after["reason"], after["fallback"]) == ("invalid_state", "start_failed", True)
+    shown = read_boot_error({"agent_root": str(tmp_path)})
+    assert shown["code"] == "invalid_state" and shown["fallback"] is True
+    # The image's agent never records for the volume's version, nor clears it.
+    assert record_start_failure(tmp_path, RuntimeError("x"), prefix="/usr/local") is False
+    assert confirm_start({"agent_root": str(tmp_path)}, prefix="/usr/local") is False
+    assert (tmp_path / entry.BOOT_ERROR_FILE).exists()
+    # The version that serves clears its own record.
+    assert confirm_start({"agent_root": str(tmp_path)}, prefix=running) is True
+    assert not (tmp_path / entry.BOOT_ERROR_FILE).exists()
+
+
+def test_a_version_that_never_said_why_is_recorded_by_the_entrypoint(tmp_path):
+    version(tmp_path, "0.8.0-aaaaaaaaaaaa")
+    for _attempt in range(entry.MAX_ATTEMPTS + 1):
+        choose(tmp_path)
+    recorded = boot_error(tmp_path)
+    assert (recorded["candidate"], recorded["reason"], recorded["fallback"]) == (
+        "0.8.0-aaaaaaaaaaaa",
+        "start_unconfirmed",
+        True,
+    )
+    assert recorded["version"] == "0.8.0" and "error_class" not in recorded
+
+
+def test_an_exec_failure_is_recorded(tmp_path, monkeypatch):
+    monkeypatch.setattr(entry, "image_version", lambda: IMAGE)
+    running = f"{sys.version_info.major}.{sys.version_info.minor}.0"
+    python = version(tmp_path, "0.8.0-aaaaaaaaaaaa", python=running)
+
+    def execv(executable, argv):
+        if executable == str(python):
+            raise OSError("exec format error")
+
+    entry.main({"SKELETON_AGENT_CODE": str(tmp_path)}, execv=execv)
+    assert boot_error(tmp_path)["reason"] == "exec_failed"
+
+
+def test_a_planted_record_out_of_shape_is_never_shown(tmp_path, subtests):
+    from deployment_agent.selfupdate import boot_error as read_boot_error
+
+    for case, value in {
+        "free text in the code": {"candidate": "0.8.0-a", "reason": "start_failed", "code": "No such file /srv/x"},
+        "unknown reason": {"candidate": "0.8.0-a", "reason": "anything"},
+        "a path as candidate": {"candidate": "../x", "reason": "start_failed"},
+        "not an object": ["start_failed"],
+    }.items():
+        with subtests.test(case):
+            (tmp_path / entry.BOOT_ERROR_FILE).write_text(json.dumps(value))
+            shown = read_boot_error({"agent_root": str(tmp_path)})
+            assert shown is None or ("code" not in shown and "/srv" not in json.dumps(shown))

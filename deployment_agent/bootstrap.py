@@ -267,12 +267,25 @@ def _add_agent_root(config_path: Path, agent_root: str | None) -> None:
 
 
 def write_container_config(environ: Mapping[str, str]) -> Path:
-    """Write the private configuration once; an existing ``agent.json`` only gains ``agent_root`` (#772)."""
+    """Write the private configuration; on later starts, reconcile it with the variables (#1237).
+
+    The first start writes everything; an invalid variable then stops it. Later starts rewrite only
+    what came from the environment (``reconcile``) and keep what was edited by hand; an invalid
+    variable keeps the previous configuration and is named in the inventory.
+    """
     import json
 
+    from . import reconcile
     from .fs import atomic_write
 
-    values, files = container_config(environ)
+    existing = Path(environ.get("SKELETON_AGENT_PRIVATE", "/agent/private")) / "agent.json"
+    try:
+        values, files = container_config(environ)
+    except AgentError as error:
+        if not existing.is_file():
+            raise
+        reconcile.refused(existing.parent, error)
+        return existing
     private = Path(values["runtime_env_file"]).parent
     config_path = private / "agent.json"
     for directory in (private, Path(values["storage_root"])):
@@ -293,6 +306,7 @@ def write_container_config(environ: Mapping[str, str]) -> Path:
             os.close(descriptor)
     if config_path.exists():
         _add_agent_root(config_path, values.get("agent_root"))
+        reconcile.reconcile(config_path, values, files)
         return config_path
     for name, content in files.items():
         atomic_write(private / name, content, 0o600)
@@ -301,6 +315,7 @@ def write_container_config(environ: Mapping[str, str]) -> Path:
         atomic_write(lock, "", 0o600)  # The publisher's lock covers the core; no project pins.
     Path(values["wheelhouse"]).mkdir(exist_ok=True)
     atomic_write(config_path, json.dumps(values, indent=2, sort_keys=True), 0o600)
+    reconcile.written(config_path, values, files)
     return config_path
 
 
@@ -489,6 +504,21 @@ def first_start_installs(service: DeploymentService, *, sleep: Any = None, timeo
 
 def container_main(environ: Mapping[str, Any] | None = None) -> int:
     """Entrypoint of the agent container: configuration, first installation, then ``serve``."""
+    environ = os.environ if environ is None else environ
+    try:
+        return _container_main(environ)
+    except Exception as error:
+        # A failed start of the volume's version is recorded for the screen (#1236): class and code only.
+        from .entry import code_root
+        from .selfupdate import record_start_failure
+        from .server import REFUSED_CODES
+
+        if getattr(error, "code", None) not in REFUSED_CODES:
+            record_start_failure(code_root(environ), error)
+        raise
+
+
+def _container_main(environ: Mapping[str, Any]) -> int:
     import json
 
     from .config import Config
@@ -496,7 +526,6 @@ def container_main(environ: Mapping[str, Any] | None = None) -> int:
     from .service import DeploymentService
     from .storage import hold_agent_lock
 
-    environ = os.environ if environ is None else environ
     config: Any = None
     try:
         config = Config.load(write_container_config(environ))
@@ -518,6 +547,10 @@ def container_main(environ: Mapping[str, Any] | None = None) -> int:
         if refused is not None:
             return refused
         print(json.dumps({"event": "agent.bootstrap_failed", "error": error.code}), file=sys.stderr, flush=True)
+        from .entry import code_root
+        from .selfupdate import record_start_failure
+
+        record_start_failure((config or {}).get("agent_root") or code_root(environ), error)
         return 1
     try:
         return serve(service)

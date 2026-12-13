@@ -19,10 +19,13 @@ publisher that also published the installed core (or one the operator lists in
 never leaves the agent.
 """
 
+import errno
 import importlib.metadata
 import json
 import os
+import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -56,6 +59,29 @@ CLUSTER_WAIT_S = 900.0
 CLUSTER_POLL_S = 5.0
 DISTRIBUTION = "skeleton-deployment-agent"
 Runner = Callable[..., Any]
+# Why a build failed (#1236): a closed vocabulary in the ``cause`` detail, never the command's text.
+BUILD_CAUSES = (
+    "no_space",
+    "no_compatible_wheel",
+    "hash_mismatch",
+    "missing_dependency",
+    "venv_failed",
+    "timeout",
+    "command_failed",
+)
+# Signs in the tail of a failed step's own log, checked in order; the log itself never leaves redacted-less.
+_LOG_SIGNS = (
+    ("no_space", "No space left on device"),
+    ("hash_mismatch", "DO NOT MATCH THE HASHES"),
+    ("no_compatible_wheel", "No matching distribution found"),
+    ("no_compatible_wheel", "is not a supported wheel on this platform"),
+    ("no_compatible_wheel", "Could not find a version that satisfies"),
+    ("missing_dependency", "ResolutionImpossible"),
+    ("missing_dependency", "which is not installed"),
+    ("missing_dependency", "has requirement"),
+)
+_IDENTIFIER = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
+SIGN_BYTES = 64 * 1024
 
 
 def agent_version() -> str | None:
@@ -133,18 +159,35 @@ def _environment(config: "Config | Mapping[str, Any]") -> dict[str, str]:
 
 
 def _run(
-    run: Runner, config: "Config | Mapping[str, Any]", arguments: Sequence[StrPath], *, capture: bool = False
+    run: Runner,
+    config: "Config | Mapping[str, Any]",
+    arguments: Sequence[StrPath],
+    *,
+    capture: bool = False,
+    log: Path | None = None,
+    code: str = "agent_build",
 ) -> bytes:
-    """One fixed command; its output is discarded (or returned as data), never logged."""
-    result = run(
-        [str(argument) for argument in arguments],
-        env=_environment(config),
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=True,
-        timeout=config.get("command_timeout", 1800),
-    )
+    """One fixed command; with ``log``, its output goes to ``<log>/NN-<code>.log`` (#1232), else nowhere.
+
+    Captured output (``capture``) is data, kept in memory; then only stderr goes to the log.
+    """
+    from .oplogs import close_log, open_log
+
+    path, descriptor = open_log(log, code) if log is not None else (None, None)
+    sink: Any = subprocess.DEVNULL if descriptor is None else descriptor
+    try:
+        result = run(
+            [str(argument) for argument in arguments],
+            env=_environment(config),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE if capture else sink,
+            stderr=sink if capture or descriptor is None else subprocess.STDOUT,
+            check=True,
+            timeout=config.get("command_timeout", 1800),
+        )
+    finally:
+        if path is not None and descriptor is not None:
+            close_log(path, descriptor)
     output = getattr(result, "stdout", b"") or b""
     return output if isinstance(output, bytes) else b""
 
@@ -188,7 +231,11 @@ def _lock(config: "Config", verified: Any, target: JSON, wheels: Path, agent: JS
 
 
 def build_version(config: "Config", verified: Any, target: JSON, *, root: Path, run: Runner = subprocess.run) -> Path:
-    """Build and test ``versions/<name>``; a partial directory is always removed."""
+    """Build and test ``versions/<name>``; a partial directory is always removed.
+
+    The output of each command goes to ``logs/<build>/`` in the agent's storage (#1232); a failure
+    is ``agent_build_failed`` with that run's id (``log_id``), read redacted on the screen.
+    """
     agent = agent_of(verified)
     if not agent:
         raise AgentError("release_without_agent", 409)
@@ -197,6 +244,16 @@ def build_version(config: "Config", verified: Any, target: JSON, *, root: Path, 
         return directory
     if directory.exists():
         shutil.rmtree(directory)
+    build = str(uuid4())
+    log = Path(config["storage_root"]) / "logs" / build if config.get("storage_root") else None
+    step = "agent_prepare"
+
+    def failed(code: str = "agent_build_failed", cause: str = "command_failed") -> AgentError:
+        detail: JSON = {"code": code, "cause": cause}
+        if log is not None:
+            detail["log_id"] = build
+        return AgentError(code, 409, [detail])
+
     try:
         wheels = directory / "wheels"
         wheels.mkdir(parents=True, mode=0o755)
@@ -205,7 +262,9 @@ def build_version(config: "Config", verified: Any, target: JSON, *, root: Path, 
         lock = _lock(config, verified, target, wheels, agent)
         atomic_bytes(directory / "requirements.lock", lock.encode("utf-8"), 0o644)
         python = directory / "venv" / "bin" / "python"
-        _run(run, config, [sys.executable, "-m", "venv", directory / "venv"])
+        step = "agent_venv"
+        _run(run, config, [sys.executable, "-m", "venv", directory / "venv"], log=log, code="agent_venv")
+        step = "agent_install"
         _run(
             run,
             config,
@@ -223,22 +282,72 @@ def build_version(config: "Config", verified: Any, target: JSON, *, root: Path, 
                 "-r",
                 directory / "requirements.lock",
             ],
+            log=log,
+            code="agent_install",
         )
-        _run(run, config, [python, "-m", "pip", "check"])
+        step = "agent_check"
+        _run(run, config, [python, "-m", "pip", "check"], log=log, code="agent_check")
         launcher = directory / "venv" / "bin" / "skeleton-deployment-agent"
         configuration = getattr(config, "path", None) or config.get("config_path")
         if not configuration:
-            raise AgentError("agent_build_failed", 409)
-        report = json.loads(_run(run, config, [launcher, "--config", configuration, "selfcheck"], capture=True))
-        if not isinstance(report, dict) or report.get("ok") is not True or report.get("version") != agent["version"]:
-            raise AgentError("agent_build_failed", 409)
+            raise failed(cause="command_failed")
+        step = "agent_selfcheck"
+        selfcheck = [launcher, "--config", configuration, "selfcheck"]
+        try:
+            output = _run(run, config, selfcheck, capture=True, log=log, code="agent_selfcheck")
+        except subprocess.CalledProcessError as error:
+            # The new agent refused this node's state (#1236): its code, read from its JSON report.
+            raise failed("agent_selfcheck_failed", _selfcheck_cause(error.output)) from None
+        report = _report(output)
+        if report.get("ok") is not True:
+            raise failed("agent_selfcheck_failed", _selfcheck_cause(output))
+        if report.get("version") != agent["version"]:
+            raise failed("agent_selfcheck_failed", "version_mismatch")
         atomic_bytes(directory / "READY", b"", 0o644)
         return directory
     except Exception as error:
         shutil.rmtree(directory, ignore_errors=True)
-        if isinstance(error, AgentError) and error.code != "agent_build_failed":
+        if isinstance(error, AgentError) and error.code not in ("agent_build_failed", "agent_selfcheck_failed"):
             raise
-        raise AgentError("agent_build_failed", 409) from None  # Never the pip/venv output.
+        if isinstance(error, AgentError) and error.details:
+            raise error from None
+        raise failed(cause=_build_cause(error, step, log)) from None  # The output stays in the log (#1232).
+
+
+def _report(output: Any) -> JSON:
+    try:
+        value = json.loads(output) if isinstance(output, bytes | str) else None
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _selfcheck_cause(output: Any) -> str:
+    """The code a new agent's ``selfcheck`` refused with; ``selfcheck_failed`` when it said none."""
+    code = _report(output).get("error")
+    return code if isinstance(code, str) and _IDENTIFIER.fullmatch(code) else "selfcheck_failed"
+
+
+def _build_cause(error: BaseException, step: str, log: Path | None) -> str:
+    """Why a build step failed (#1236), from the error and the signs in its own log; never its text."""
+    if isinstance(error, OSError) and error.errno == errno.ENOSPC:
+        return "no_space"
+    if isinstance(error, subprocess.TimeoutExpired):
+        return "timeout"
+    tail = ""
+    if log is not None and step in ("agent_venv", "agent_install", "agent_check"):
+        try:
+            last = max(log.glob(f"*-{step}.log"), default=None)
+            if last is not None and not last.is_symlink():
+                with last.open("rb") as handle:
+                    handle.seek(max(0, last.stat().st_size - SIGN_BYTES))
+                    tail = handle.read().decode("utf-8", "replace")
+        except OSError:
+            tail = ""
+    for cause, sign in _LOG_SIGNS:
+        if sign in tail:
+            return cause
+    return {"agent_venv": "venv_failed", "agent_check": "missing_dependency"}.get(step, "command_failed")
 
 
 def _state(root: Path) -> JSON:
@@ -263,6 +372,7 @@ def switch(root: Path, directory: Path, *, release: str, version: str) -> JSON:
         "switched_at": now(),
     }
     atomic_json(root / "state.json", state, 0o644)
+    _clear_boot_error(root)  # A new version: what the last one recorded no longer applies (#1236).
     for child in (root / "versions").iterdir():
         if child.name not in (directory.name, previous) and not child.is_symlink():
             shutil.rmtree(child, ignore_errors=True)
@@ -512,9 +622,65 @@ def confirm_start(config: "Config | Mapping[str, Any]", *, prefix: StrPath | Non
         if running.parent.parent != versions or running.name != "venv":
             return False
         atomic_json(root / BOOT_FILE, {"candidate": running.parent.name, "attempts": 0}, 0o644)
+        _clear_boot_error(root, running.parent.name)
     except OSError:
         return False
     return True
+
+
+def _clear_boot_error(root: Path, candidate: str | None = None) -> None:
+    """Remove ``boot-error.json`` (of ``candidate`` only, when given): that version now serves."""
+    from .entry import BOOT_ERROR_FILE, boot_error_value
+
+    path = root / BOOT_ERROR_FILE
+    if candidate is not None:
+        try:
+            current = boot_error_value(load_json(path))
+        except (OSError, AgentError):
+            current = None
+        if current is not None and current["candidate"] != candidate:
+            return
+    path.unlink(missing_ok=True)
+
+
+def record_start_failure(agent_root: StrPath | None, error: BaseException, *, prefix: StrPath | None = None) -> bool:
+    """The volume's version this process runs failed to start (#1236): its error class and code.
+
+    Only when this process runs from ``agent_root/versions/<name>/venv``; never the message, a path
+    or a secret. Never raises.
+    """
+    from .entry import record_boot_error
+
+    try:
+        found = _running_version({"agent_root": str(agent_root)} if agent_root else {}, prefix)
+        if found is None:
+            return False
+        root, name = found
+        code = getattr(error, "code", None)
+        return record_boot_error(
+            root,
+            candidate=name,
+            reason="start_failed",
+            version=agent_version() or "",
+            error_class=type(error).__name__,
+            code=code if isinstance(code, str) else "",
+        )
+    except Exception:  # noqa: BLE001 - the record never hides the start's own failure
+        return False
+
+
+def boot_error(config: "Config | Mapping[str, Any]") -> JSON | None:
+    """Why the volume's version last did not stay up (#1236), in its closed shape; None when none."""
+    from .entry import BOOT_ERROR_FILE, boot_error_value
+
+    value = config.get("agent_root")
+    if not value:
+        return None
+    path = Path(value) / BOOT_ERROR_FILE
+    try:
+        return boot_error_value(load_json(path)) if path.is_file() and not path.is_symlink() else None
+    except (OSError, AgentError):
+        return None
 
 
 def _running_version(config: "Config | Mapping[str, Any]", prefix: StrPath | None) -> tuple[Path, str] | None:
@@ -575,10 +741,50 @@ def entry_fallback(config: "Config | Mapping[str, Any]", *, prefix: StrPath | No
     return current if isinstance(attempts, int) and attempts >= MAX_ATTEMPTS else None
 
 
+SELFCHECK_COLLECTIONS = (("operations", "selfcheck_journal_unreadable"), ("plans", "selfcheck_plans_unreadable"))
+
+
 def selfcheck(config: "Config") -> JSON:
-    """``selfcheck``: the new agent loads its configuration and modules; writes nothing."""
+    """``selfcheck``: the new agent reads this node's state with its own code before the switch (#1236).
+
+    It loads its configuration and modules, reads every operation and plan the running agent wrote
+    and the active record, and opens a socket in a temporary directory. Writes nothing in the agent's
+    storage. A file that is not JSON is skipped: any agent sets it aside (#1235); a JSON record this
+    code cannot read refuses the new version before the switch.
+    """
     from . import catalogue, environments, paths, planning, releases, rescue, server  # noqa: F401 - import check
 
-    if not Path(config["storage_root"]).is_dir():
+    root = Path(config["storage_root"])
+    if not root.is_dir():
         raise AgentError("storage_root_missing")
+    for collection, code in SELFCHECK_COLLECTIONS:
+        directory = root / collection
+        if not directory.is_dir():
+            continue
+        for path in directory.glob("*.json"):
+            if path.name.startswith(".") or path.is_symlink():
+                continue
+            try:
+                value = load_json(path)
+            except AgentError:
+                continue  # Not JSON: set aside by any agent that lists it (#1235).
+            if not isinstance(value, dict) or (
+                collection == "operations" and not all(key in value for key in ("created_at", "state"))
+            ):
+                raise AgentError(code, 409)
+    active = root / "active.json"
+    if active.exists():
+        try:
+            state = load_json(active)
+        except AgentError:
+            raise AgentError("selfcheck_active_unreadable", 409) from None
+        if not isinstance(state, dict) or not isinstance(state.get("inventory"), dict):
+            raise AgentError("selfcheck_active_unreadable", 409)
+    try:
+        with tempfile.TemporaryDirectory(prefix="sk-selfcheck-") as scratch:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+                probe.bind(str(Path(scratch) / "s"))
+                probe.listen(1)
+    except OSError:
+        raise AgentError("selfcheck_socket_failed", 409) from None
     return {"ok": True, "version": agent_version()}
