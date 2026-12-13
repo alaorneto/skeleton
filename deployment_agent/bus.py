@@ -49,12 +49,13 @@ NOTICES = frozenset({"request", "rollout", "agent_target"})
 RESPONSE = re.compile(r"response:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 # The rescue console (#1228) is answered by the node that received it: the candidates share the
 # codes and the journal in ``storage_root``, and its actions go to the primary as the routes they reuse.
-LOCAL_GETS = frozenset({"/inventory", "/cluster", "/rescue/codes"})
+LOCAL_GETS = frozenset({"/inventory", "/cluster", "/rescue/codes", "/diagnostics"})
 # The agent code of this node, never the primary's (#1005, #1231).
 LOCAL_POSTS = frozenset(
     {
         "/agent/rollback",
         "/agent/restart",
+        "/repairs/restart-services",  # This node's services (#1234).
         "/rescue/exchange",
         "/rescue/ticket",
         "/rescue/codes/add",

@@ -1,0 +1,12 @@
+{% load i18n skeleton_format %}{% comment %}The agent's part of Log (#1232): a deferred region. The steps of the run and the redacted tail of one, as text (escaped, never interpreted). Without a recent authentication, only the way to confirm it.{% endcomment %}<section aria-labelledby="logs-steps">
+  <h2 id="logs-steps" class="section-heading">{% translate "Log" %}</h2>
+  {% if reauthenticate %}<div class="message info" role="status">{% include "skeleton/web/components/icon.html" with name="info" %}<div class="min-w-0">{% translate "Para ler o log, confirme sua senha." %} <a href="{{ page }}">{% translate "Confirmar e ver o log" %}</a></div></div>
+  {% elif agent_error %}<div class="message error" role="alert">{% include "skeleton/web/components/icon.html" with name="error" %}<div class="min-w-0">{{ agent_error }}</div></div>
+  {% elif missing %}<div class="message info" role="status">{% include "skeleton/web/components/icon.html" with name="info" %}<div class="min-w-0">{% translate "Não há log para esta execução: nenhum comando rodou nela, o log já foi limpo ou o agente instalado é anterior a esta tela (atualize o agente para ver os logs)." %}</div></div>
+  {% elif logs %}
+    {% if logs.redaction != "ok" %}<div class="message warning mb-4" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% translate "O agente não conseguiu ler a lista de segredos a esconder e, por segurança, não enviou o texto. O diagnóstico do agente mostra qual arquivo de configuração está ilegível." %}</div></div>{% endif %}
+    {% if logs.steps %}<p class="text-sm/6 text-body">{% translate "Etapas:" %} {% for row in logs.steps %}<a href="{% url 'platform:updates-logs-step' run_id row.name|slice:':2' %}"><code>{{ row.name }}</code></a>{% if not forloop.last %}, {% endif %}{% endfor %}</p>{% else %}<p class="text-sm/6 text-body">{% translate "Nenhum comando escreveu log nesta execução." %}</p>{% endif %}
+    {% if logs.step %}<h3 class="mt-4 font-mono text-sm">{{ logs.step.name }}{% if logs.step.truncated %} <span class="text-body-subtle">· {% translate "só o final" %}</span>{% endif %}</h3>
+    <pre class="mt-2 max-h-[32rem] overflow-auto rounded-base border border-default bg-neutral-secondary-soft p-4 text-heading">{{ logs.step.text }}</pre>{% endif %}
+  {% endif %}
+</section>

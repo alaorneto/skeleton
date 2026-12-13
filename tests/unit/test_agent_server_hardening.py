@@ -342,8 +342,31 @@ def test_run_update_checks_waits_with_the_event_and_never_sleeps(monkeypatch):
     assert waits == [120, 3600, 3600] and checks == ["service", "service"]
 
 
-@pytest.mark.parametrize("interval,expected", [(0, False), (3600, True)])
-def test_serve_starts_the_update_check_thread_only_with_an_interval(tmp_path, token_file, servers, interval, expected):
+def test_run_update_checks_reads_the_interval_again_and_idles_when_off(monkeypatch):
+    from types import SimpleNamespace
+
+    from deployment_agent import catalogue
+
+    waits, checks = [], []
+    service = SimpleNamespace(config={"update_check_interval": 0})
+
+    class Stop:
+        answers = [False, False, False, True]
+
+        def wait(self, delay):
+            waits.append(delay)
+            if len(waits) == 2:
+                service.config["update_check_interval"] = 1800  # Turned on from the screen.
+            return self.answers.pop(0)
+
+    monkeypatch.setattr(catalogue, "scheduled_check", lambda service: checks.append(1))
+    server_module.run_update_checks(service, Stop(), interval=3600, first_delay=120)
+    assert waits == [120, server_module.UPDATE_CHECK_IDLE, 1800, 1800] and len(checks) == 2
+
+
+@pytest.mark.parametrize("interval,expected", [(0, True), (3600, True)])
+def test_serve_starts_the_update_check_thread_even_when_off(tmp_path, token_file, servers, interval, expected):
+    """Off (0) keeps the thread idle (#1238): the screen may turn the checks on without a restart."""
     import threading
 
     service, path = serving(tmp_path, token_file)

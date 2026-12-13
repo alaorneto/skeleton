@@ -11,12 +11,14 @@ import re
 import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
+from uuid import UUID
 
 from django.contrib import messages
 from django.http import Http404, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.html import format_html
 from django.utils.http import urlencode
 from django.utils.translation import gettext, gettext_lazy, ngettext
 from django.views.decorators.csrf import csrf_exempt, csrf_protect
@@ -40,31 +42,40 @@ from skeleton.system.releases import (
     add_rescue_code,
     add_update_publisher,
     agent_client,
+    agent_settings,
     approver_rescue_ticket,
     confirm_operation,
     discard_preview,
+    installation_diagnostics,
     invalidate_update_notice,
+    operation_logs,
     plan_artifact,
     plan_scope,
     preview_is_stale,
     preview_status,
     probe_update_source,
+    prune_listing,
     reconcile_operation,
     record_preview,
     remember_update_notice,
     remove_update_publisher,
     remove_update_source,
+    repair_history,
     request_preview,
     request_recovery,
     request_set_preview,
     require_release_operator,
     rescue_codes,
     restart_agent,
+    restore_update_publishers,
+    restore_update_sources,
     retry_submission,
     revoke_rescue_code,
     revoke_rescue_sessions,
     rollback_agent,
+    run_repair,
     save_update_source,
+    set_agent_setting,
     submission_can_retry,
     update_publishers,
     update_sources,
@@ -74,8 +85,10 @@ from skeleton.web.confirm import PLATFORM_TEMPLATE, Confirmation, confirmation_s
 from skeleton.web.fragments import operation_status_response, render_fragment
 
 from .guards import platform_page
+from .updates_codes import remedy_of
 from .updates_forms import (  # noqa: F401 - the facade of #929
     PACKAGE_ACTIONS,
+    AgentSettingForm,
     BoundedPackageUpload,
     ConfirmationForm,
     DigestAcceptForm,
@@ -94,25 +107,38 @@ from .updates_forms import (  # noqa: F401 - the facade of #929
     selectable_problems,
 )
 from .updates_text import (  # noqa: F401 - the facade of #929
+    AGENT_SETTING_TEXT,
     BLOCKED_TEXT,
+    BUILD_CAUSE_TEXT,
+    DIAGNOSTIC_CHECK_TEXT,
     ERROR_TEXT,
     NOTICE_CODES,
     PROBLEM_TEXT,
     RECOVERY_TEXT,
+    REPAIR_TEXT,
+    SETTING_ORIGIN_TEXT,
     _Missing,
     _text,
+    build_cause_text,
     describe_problems,
+    diagnostic_sentence,
     problem_sentence,
+    setting_display,
 )
 
 __all__ = [
     "accept_digest",
     "add_dependency",
+    "agent_setting",
+    "agent_settings_page",
+    "agent_settings_panel",
     "agent_restart",
     "agent_rollback",
     "agent_wait",
     "apps_overview",
     "available",
+    "diagnostics",
+    "diagnostics_panel",
     "discard",
     "fetch_release",
     "installed",
@@ -120,14 +146,21 @@ __all__ = [
     "operations",
     "plan",
     "preview",
+    "prune",
+    "prune_panel",
     "publishers",
     "remove_publisher",
     "remove_source",
+    "repair",
     "rescue",
     "rescue_code",
     "rescue_panel",
     "rescue_revoke",
     "rescue_sessions",
+    "logs",
+    "logs_panel",
+    "restore_publishers",
+    "restore_sources",
     "set_preview",
     "sources",
     "status_link",
@@ -155,6 +188,8 @@ AREAS = {
             ("sources", gettext_lazy("Fontes"), "platform:updates-sources", ""),
             ("publishers", gettext_lazy("Publicadores"), "platform:updates-publishers", ""),
             ("rescue", gettext_lazy("Resgate"), "platform:updates-rescue", ""),
+            ("diagnostics", gettext_lazy("Diagnóstico"), "platform:updates-diagnostics", ""),
+            ("settings", gettext_lazy("Ajustes do agente"), "platform:updates-agent-settings", ""),
             ("upload", gettext_lazy("Enviar pacote"), "platform:updates-upload", "?area=platform"),
         ),
     },
@@ -225,12 +260,64 @@ def error_text(exc):
     code = getattr(exc, "code", type(exc).__name__)
     if code in ERROR_TEXT:
         # Not every code is a failure (#1047): "still working" and "already current" inform.
-        return str(ERROR_TEXT[code]), code in NOTICE_CODES
+        cause = build_cause_text(getattr(exc, "details", ()))
+        text = str(ERROR_TEXT[code])
+        return (f"{text} {cause}" if cause else text), code in NOTICE_CODES
     return gettext("Não foi possível concluir a operação. Código para o suporte: %(value1)s.") % {"value1": code}, False
+
+
+def log_id_of(exc):
+    """The run whose logs explain a failure (#1232): set by the page, or the agent's ``log_id`` detail."""
+    value = getattr(exc, "log_id", None)
+    if value is None:
+        value = next(
+            (
+                item["log_id"]
+                for item in getattr(exc, "details", ()) or ()
+                if isinstance(item, dict) and item.get("log_id")
+            ),
+            None,
+        )
+    try:
+        return str(UUID(str(value))) if value is not None else None
+    except ValueError:
+        return None
+
+
+# Where each remedy of an error code (#1240, ``updates_codes.REMEDIES``) is done on the screen.
+ERROR_REMEDY_LINKS = {
+    "diagnostics": ("platform:updates-diagnostics", gettext_lazy("Abrir Diagnóstico")),
+    "repair_release": ("platform:updates-diagnostics", gettext_lazy("Abrir Diagnóstico")),
+    "restart_services": ("platform:updates-diagnostics", gettext_lazy("Abrir Diagnóstico")),
+    "prune": ("platform:updates-prune", gettext_lazy("Ver o que pode ser apagado")),
+    "rescue_console": ("platform:updates-rescue", gettext_lazy("Abrir Resgate")),
+    "recovery": ("platform:updates-operations", gettext_lazy("Abrir o Histórico")),
+    "prepare_again": ("platform:updates", gettext_lazy("Voltar às atualizações")),
+    "agent_update": ("platform:updates", gettext_lazy("Ver o agente")),
+    "sources": ("platform:updates-sources", gettext_lazy("Ver as fontes")),
+    "publishers": ("platform:updates-publishers", gettext_lazy("Ver os publicadores")),
+    "settings": ("platform:updates-agent-settings", gettext_lazy("Ver os ajustes do agente")),
+    "nodes": ("platform:nodes", gettext_lazy("Ver os nós")),
+    "upload_package": ("platform:updates-upload", gettext_lazy("Enviar pacote")),
+}
+
+
+def error_remedy(exc):
+    """The link that does the remedy of an agent failure (#1240), or None: retry, none, publisher, infrastructure."""
+    code = getattr(exc, "code", None)
+    entry = ERROR_REMEDY_LINKS.get(remedy_of(code)) if isinstance(code, str) else None
+    return {"url": reverse(entry[0]), "label": str(entry[1])} if entry else None
 
 
 def _error(request, exc):
     text, notice = error_text(exc)
+    log_id = log_id_of(exc)
+    if log_id is not None:
+        url = reverse("platform:updates-logs", kwargs={"run_id": log_id})
+        text = format_html('{} <a href="{}">{}</a>', text, url, gettext("Ver o log"))
+    remedy = error_remedy(exc)
+    if remedy is not None and not notice:
+        text = format_html('{} <a href="{}">{}</a>', text, remedy["url"], remedy["label"])
     (messages.info if notice else messages.error)(request, text)
 
 
@@ -662,6 +749,49 @@ def installed(request):
     )
 
 
+BOOT_REASON_TEXT = {
+    "start_failed": gettext_lazy("parou ao iniciar"),
+    "start_unconfirmed": gettext_lazy("não chegou a atender depois de três partidas"),
+    "exec_failed": gettext_lazy("não pôde ser executado"),
+}
+
+
+def boot_error_text(value):
+    """Why the volume's agent did not stay up (#1236): ``{"version", "reason", "cause", "code"}`` or None.
+
+    Only the closed shape the agent sends; an unknown code is shown as a code, never as free text.
+    """
+    if not isinstance(value, dict) or value.get("reason") not in BOOT_REASON_TEXT:
+        return None
+    code = _text(value.get("code"), 100)
+    return {
+        "version": _text(value.get("version"), 64) or _text(value.get("candidate"), 80) or "—",
+        "reason": str(BOOT_REASON_TEXT[value["reason"]]),
+        "cause": (str(ERROR_TEXT[code]) if code in ERROR_TEXT else None) if code else None,
+        "code": code if code and code not in ERROR_TEXT else None,
+        "error_class": _text(value.get("error_class"), 64),
+        "fallback": value.get("fallback") is True,
+    }
+
+
+def reconcile_text(value):
+    """What the agent's last start did with the container's variables (#1237): names only."""
+    if not isinstance(value, dict):
+        return None
+
+    def names(key):
+        return [name for name in (value.get(key) or ())[:32] if _text(name, 64)]
+
+    code = _text(value.get("error"), 100)
+    result = {
+        "changed": names("changed"),
+        "kept": names("kept"),
+        "variable": _text(value.get("variable"), 64),
+        "error": (str(ERROR_TEXT[code]) if code in ERROR_TEXT else code) if code else None,
+    }
+    return result if result["changed"] or result["kept"] or result["error"] else None
+
+
 @platform_page(capability="updates.operate", writes=True)
 @require_safe
 def platform_panel(request, target=None):
@@ -691,6 +821,8 @@ def platform_panel(request, target=None):
             inventory=inventory or None,
             agent_guide=agent_guide(inventory.get("agent")),
             agent_upgrade=agent_upgrade(status, inventory.get("agent")),
+            boot_error=boot_error_text((inventory.get("agent") or {}).get("boot_error")),
+            reconciled=reconcile_text(inventory.get("config_reconcile")),
             check=_check_summary(status),
             core_card=core_card,
             app_updates=sum(1 for card in paths if card["component_id"] != CORE_COMPONENT and card["latest"]),
@@ -1598,7 +1730,7 @@ def preview(request, plan_id):
             }
         )
         form.is_valid()
-        return _preview_failure(request, form, _PreparationFailed(status))
+        return _preview_failure(request, form, _PreparationFailed(status, log_id=str(plan_id)))
     plan_data = status.get("plan") or {}
     return render(
         request,
@@ -1685,13 +1817,14 @@ def uninstall_theme_warnings(request_data):
 
 
 class _PreparationFailed(AgentError):
-    """A failed preparation shown exactly like a synchronous preview failure."""
+    """A failed preparation shown exactly like a synchronous preview failure; its log is the plan's (#1232)."""
 
-    def __init__(self, status):
+    def __init__(self, status, log_id=None):
         code = status.get("error")
         if not isinstance(code, str) or not code.replace("_", "").isalnum() or len(code) > 100:
             code = "agent_request_failed"
         super().__init__(code, 409, sanitize_details(status.get("details")))
+        self.log_id = log_id
 
 
 @platform_page(capability="updates.operate", writes=True)
@@ -2075,6 +2208,8 @@ def _sources_page(request, form=None, *, listing=None, status=200):
             publishers=publishers,
             default_token=listing.get("default_token") is True,
             listing_loaded=bool(listing),
+            listing_error=ERROR_TEXT.get(listing.get("error")) if isinstance(listing.get("error"), str) else None,
+            restorable=listing.get("error") == "invalid_managed_sources",
         ),
         status=status,
     )
@@ -2182,6 +2317,64 @@ def remove_source(request):
     return redirect("platform:updates-sources")
 
 
+def _describe_restore(kind):
+    """Bringing back the last valid list (#1235) is confirmed: it replaces what the agent can no longer read."""
+    sources = kind == "sources"
+    page = "platform:updates-sources" if sources else "platform:updates-publishers"
+
+    def describe(request):
+        return Confirmation(
+            title=gettext("Restaurar a última versão válida"),
+            subject=gettext("Fontes de releases") if sources else gettext("Publicadores confiáveis"),
+            message=(
+                gettext(
+                    "O agente volta à última lista de fontes que ele mesmo gravou e conferiu. O arquivo ilegível "
+                    "fica guardado em quarentena, sem ser apagado. Se não houver cópia válida, a lista recomeça "
+                    "vazia e as fontes cadastradas aqui precisam ser cadastradas de novo."
+                )
+                if sources
+                else gettext(
+                    "O agente volta à última lista de publicadores de aplicativos que ele mesmo gravou e conferiu. "
+                    "O arquivo ilegível fica guardado em quarentena, sem ser apagado. Se não houver cópia válida, "
+                    "a lista recomeça vazia e os publicadores precisam ser cadastrados de novo."
+                )
+            ),
+            submit_label=gettext("Restaurar"),
+            cancel_url=reverse(page),
+            eyebrow=gettext("Atualizações da plataforma"),
+            template=PLATFORM_TEMPLATE,
+            context={"platform_section": "updates"},
+        )
+
+    return describe
+
+
+@platform_page(capability="updates.operate", writes=True)
+@confirmation_step(_describe_restore("sources"))
+@require_http_methods(["POST"])
+@recent_authentication_required
+def restore_sources(request):
+    try:
+        restore_update_sources(user=request.user)
+        messages.success(request, gettext("Lista de fontes restaurada."))
+    except (ValueError, RuntimeError, OSError) as exc:
+        _error(request, exc)
+    return redirect("platform:updates-sources")
+
+
+@platform_page(capability="updates.operate", writes=True)
+@confirmation_step(_describe_restore("publishers"))
+@require_http_methods(["POST"])
+@recent_authentication_required
+def restore_publishers(request):
+    try:
+        restore_update_publishers(user=request.user)
+        messages.success(request, gettext("Lista de publicadores restaurada."))
+    except (ValueError, RuntimeError, OSError) as exc:
+        _error(request, exc)
+    return redirect("platform:updates-publishers")
+
+
 def _uuid_key(value):
     from uuid import UUID
 
@@ -2281,6 +2474,7 @@ def _publishers_page(request, form=None, *, listing=None, review=None, status=20
             enabled=enabled,
             listing_loaded=bool(listing),
             listing_error=ERROR_TEXT.get(error) if isinstance(error, str) else None,
+            restorable=enabled and error == "invalid_managed_publishers",
         ),
         status=status,
     )
@@ -2925,6 +3119,63 @@ def rescue(request):
 
 @platform_page(capability="updates.operate", writes=True)
 @require_safe
+@recent_authentication_required
+def logs(request, run_id):
+    """The command logs of an operation, a plan or an agent build (#1232); the agent's text loads after.
+
+    Reading needs a recent authentication: the text is redacted by the agent, yet it is what the
+    commands printed on the server.
+    """
+    return render(
+        request,
+        "skeleton/web/platform/updates/logs.html",
+        _context(PLATFORM, "history", run_id=str(run_id)),
+    )
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_safe
+def logs_panel(request, run_id, step=None):
+    """The steps of a run and the redacted tail of one (#1232): a region of the log and operation pages.
+
+    Without a recent authentication it shows only the way to confirm it; an agent from before
+    #1232 answers ``not_found`` and the region says to update the agent.
+    """
+    from skeleton.accounts.reauthentication import has_recent_authentication
+
+    if step is not None and not re.fullmatch(r"\d{2}", step):
+        raise Http404
+    page = reverse("platform:updates-logs", kwargs={"run_id": run_id})
+    logs, agent_error, missing = None, None, False
+    reauthenticate = not has_recent_authentication(request)
+    if not reauthenticate:
+        try:
+            logs = operation_logs(user=request.user, run_id=run_id, step=step)
+        except (ValueError, RuntimeError, OSError) as exc:
+            if getattr(exc, "code", None) == "not_found":
+                missing = True  # No log for this run, or an agent from before #1232.
+            else:
+                agent_error = error_text(exc)[0]
+    return _panel(
+        request,
+        "skeleton/web/platform/updates/logs-panel.html",
+        _context(
+            PLATFORM,
+            "history",
+            run_id=str(run_id),
+            logs=logs,
+            agent_error=agent_error,
+            missing=missing,
+            reauthenticate=reauthenticate,
+            page=page,
+        ),
+        title=gettext("Log"),
+        back="platform:updates-operations",
+    )
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_safe
 def rescue_panel(request):
     """The valid codes, never their values, and what happened in the console: the agent's part of the tab."""
     listing, agent_error, unsupported = {}, None, False
@@ -3116,3 +3367,302 @@ def agent_rollback(request):
     except (ValueError, RuntimeError, OSError) as exc:
         _error(request, exc)
     return redirect("platform:updates")
+
+
+# --------------------------------------------------------------------- diagnostics and repairs (#1233, #1234)
+
+# The URL slug of each repair; the agent's kinds stay out of the address.
+REPAIR_SLUGS = {
+    "prune": "prune",
+    "cancel-preparation": "cancel_preparation",
+    "restart-services": "restart_services",
+    "release": "repair_release",
+}
+
+
+def _remedy(remedy):
+    """What the screen offers for a remedy of the agent: a link, a repair or only the sentence."""
+    links = {
+        "rescue_console": ("platform:updates-rescue", gettext("Abrir Resgate")),
+        "prune": ("platform:updates-prune", gettext("Ver o que pode ser apagado")),
+        "agent_update": ("platform:updates", gettext("Ver o agente")),
+        "sources": ("platform:updates-sources", gettext("Ver as fontes")),
+        "nodes": ("platform:nodes", gettext("Ver os nós")),
+        "retry": ("platform:updates-diagnostics", gettext("Verificar de novo")),
+    }
+    repairs = {
+        "repair_release": "release",
+        "cancel_preparation": "cancel-preparation",
+        "restart_services": "restart-services",
+    }
+    if remedy in links:
+        url_name, label = links[remedy]
+        return {"url": reverse(url_name), "label": label, "repair": False}
+    if remedy in repairs:
+        slug = repairs[remedy]
+        return {
+            "url": reverse("platform:updates-repair", kwargs={"kind": slug}),
+            "label": str(REPAIR_TEXT[REPAIR_SLUGS[slug]]),
+            "repair": True,
+        }
+    return None
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_safe
+def diagnostics(request):
+    """Diagnóstico (#1233): what the agent checks of this node; the checks load after (#1165)."""
+    return render(request, "skeleton/web/platform/updates/diagnostics.html", _context(PLATFORM, "diagnostics"))
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_safe
+def diagnostics_panel(request):
+    """The checks, the problems first, each with its sentence and the action that fixes it; and the repairs."""
+    report, history, agent_error, unsupported = None, [], None, False
+    try:
+        report = installation_diagnostics(user=request.user)
+        history = repair_history(user=request.user)
+    except (ValueError, RuntimeError, OSError) as exc:
+        if getattr(exc, "code", None) == "not_found":
+            unsupported = True  # An agent from before #1233.
+        else:
+            agent_error = error_text(exc)[0]
+    rows = [
+        {
+            "label": DIAGNOSTIC_CHECK_TEXT.get(row["check"], row["check"]),
+            "severity": row["severity"],
+            "text": diagnostic_sentence(row["code"], row["data"]),
+            "remedy": _remedy(row["remedy"]) if row["severity"] != "ok" else None,
+        }
+        for row in (report or {}).get("checks", ())
+    ]
+    names = _emails(entry["actor_id"] for entry in history)
+    repairs = [
+        {
+            "at": entry["at"],
+            "label": REPAIR_TEXT[entry["kind"]],
+            "result": gettext("Concluído") if entry["result"] == "done" else error_text(_Coded(entry["result"]))[0],
+            "done": entry["result"] == "done",
+            "actor": _actor_label(names, entry["actor_id"]) or "—",
+        }
+        for entry in history
+    ]
+    return _panel(
+        request,
+        "skeleton/web/platform/updates/diagnostics-panel.html",
+        _context(
+            PLATFORM,
+            "diagnostics",
+            checks=rows,
+            problems=sum(1 for row in rows if row["severity"] != "ok"),
+            checked_at=(report or {}).get("checked_at"),
+            repairs=repairs,
+            agent_error=agent_error,
+            unsupported=unsupported,
+        ),
+        title=gettext("Diagnóstico"),
+        back="platform:updates-diagnostics",
+    )
+
+
+class _Coded(Exception):
+    """A result code of the repairs' history, read by ``error_text`` like an agent failure."""
+
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_safe
+def prune(request):
+    """What a prune removes (#1234): the agent's list loads after; removing asks for confirmation."""
+    return render(request, "skeleton/web/platform/updates/prune.html", _context(PLATFORM, "diagnostics"))
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_safe
+def prune_panel(request):
+    listing, agent_error = None, None
+    try:
+        listing = prune_listing(user=request.user)
+    except (ValueError, RuntimeError, OSError) as exc:
+        agent_error = error_text(exc)[0]
+    return _panel(
+        request,
+        "skeleton/web/platform/updates/prune-panel.html",
+        _context(PLATFORM, "diagnostics", listing=listing, agent_error=agent_error),
+        title=gettext("O que pode ser apagado"),
+        back="platform:updates-prune",
+    )
+
+
+def _describe_repair(request, kind):
+    kind = REPAIR_SLUGS.get(kind)
+    if kind is None:
+        raise Http404
+    messages_by_kind = {
+        "prune": gettext(
+            "O agente apaga as versões que não estão em uso nem são a anterior, as prévias com mais de 7 dias e os "
+            "backups fora do prazo de retenção. A versão em uso, a anterior e o backup da última atualização ficam."
+        ),
+        "cancel_preparation": gettext(
+            "A prévia em preparação para, e o comando que ela roda é encerrado. Nada foi aplicado: depois disso, "
+            "prepare a prévia de novo."
+        ),
+        "restart_services": gettext(
+            "Web, worker e agendador deste nó reiniciam na versão em uso. As requisições em andamento podem falhar "
+            "durante alguns segundos."
+        ),
+        "repair_release": gettext(
+            "O agente monta de novo a versão em uso a partir dos mesmos pacotes conferidos e da mesma versão de "
+            "origem. Só troca se o resultado for idêntico, arquivo por arquivo, ao que ele registrou; a versão "
+            "alterada fica guardada até a próxima limpeza. Os serviços reiniciam no fim."
+        ),
+    }
+    return Confirmation(
+        title=str(REPAIR_TEXT[kind]),
+        subject=gettext("Agente de deployment"),
+        message=messages_by_kind[kind],
+        submit_label=str(REPAIR_TEXT[kind]),
+        cancel_url=reverse("platform:updates-diagnostics"),
+        eyebrow=gettext("Atualizações da plataforma"),
+        template=PLATFORM_TEMPLATE,
+        context={"platform_section": "updates"},
+    )
+
+
+@platform_page(capability="updates.operate", writes=True)
+@confirmation_step(_describe_repair)
+@require_http_methods(["POST"])
+@recent_authentication_required
+def repair(request, kind):
+    """Run one repair of #1234; the agent records it with who asked, and the long ones run in its thread."""
+    agent_kind = REPAIR_SLUGS.get(kind)
+    if agent_kind is None:
+        raise Http404
+    try:
+        run_repair(user=request.user, kind=agent_kind)
+    except (ValueError, RuntimeError, OSError) as exc:
+        _error(request, exc)
+        return redirect("platform:updates-diagnostics")
+    if agent_kind == "cancel_preparation":
+        messages.success(request, gettext("Preparação cancelada. Prepare a prévia de novo quando quiser."))
+    else:
+        messages.success(
+            request,
+            gettext("Reparo iniciado. O resultado aparece no histórico de reparos, abaixo, em alguns instantes."),
+        )
+    return redirect("platform:updates-diagnostics")
+
+
+# --------------------------------------------------------------------------- agent settings (#1238)
+
+
+def _setting_initial(key, value, revision):
+    initial = {"revision": revision}
+    if key == "auto_rollback":
+        initial["auto_rollback"] = "true" if value else "false"
+    elif key == "update_check_interval":
+        initial["update_check_interval"] = str(value)
+    elif key == "rehearsal_max_bytes":
+        initial["rehearsal_max_mb"] = value // (1024 * 1024)
+    elif key == "recovery_paths":
+        initial["recovery_paths"] = "\n".join(value)
+    elif key == "backup":
+        initial.update(
+            backup_mode=value["mode"],
+            restore_point=value["restore_point"],
+            acknowledge_continuous_backup=value["acknowledge_continuous_backup"],
+        )
+    return initial
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_safe
+def agent_settings_page(request):
+    """Ajustes do agente (#1238): the page explains; the values and their forms load after (#1165)."""
+    return render(request, "skeleton/web/platform/updates/agent-settings.html", _context(PLATFORM, "settings"))
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_safe
+def agent_settings_panel(request):
+    listing, agent_error, unsupported = None, None, False
+    try:
+        listing = agent_settings(user=request.user)
+    except (ValueError, RuntimeError, OSError) as exc:
+        if getattr(exc, "code", None) == "not_found":
+            unsupported = True  # An agent from before #1238.
+        else:
+            agent_error = error_text(exc)[0]
+    rows, history = [], []
+    if listing is not None and listing["revision"] is not None:
+        for row in listing["settings"]:
+            label, help_text = AGENT_SETTING_TEXT[row["key"]]
+            rows.append(
+                {
+                    "key": row["key"],
+                    "label": label,
+                    "help": help_text,
+                    "value": setting_display(row["key"], row["value"]),
+                    "origin": row["origin"],
+                    "origin_label": SETTING_ORIGIN_TEXT[row["origin"]],
+                    "form": AgentSettingForm(
+                        key=row["key"], initial=_setting_initial(row["key"], row["value"], listing["revision"])
+                    ),
+                }
+            )
+        names = _emails(entry["actor_id"] for entry in listing["history"])
+        history = [
+            {
+                "at": entry["at"],
+                "label": AGENT_SETTING_TEXT[entry["key"]][0],
+                "change": f"{setting_display(entry['key'], entry['from'])} → {setting_display(entry['key'], entry['to'])}",
+                "actor": _actor_label(names, entry["actor_id"]) or "—",
+            }
+            for entry in listing["history"]
+        ]
+    return _panel(
+        request,
+        "skeleton/web/platform/updates/agent-settings-panel.html",
+        _context(
+            PLATFORM,
+            "settings",
+            settings_rows=rows,
+            history=history,
+            revision=(listing or {}).get("revision"),
+            agent_error=agent_error,
+            unsupported=unsupported,
+        ),
+        title=gettext("Ajustes do agente"),
+        back="platform:updates-agent-settings",
+    )
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_http_methods(["POST"])
+@recent_authentication_required
+def agent_setting(request, key):
+    """Change one setting with the revision the page read (CAS, #1238); the agent checks the value again."""
+    if key not in AGENT_SETTING_TEXT:
+        raise Http404
+    form = AgentSettingForm(request.POST, key=key)
+    if not form.is_valid():
+        for error in form.non_field_errors() or [gettext("Revise o valor informado.")]:
+            messages.error(request, error)
+        return redirect("platform:updates-agent-settings")
+    try:
+        set_agent_setting(
+            user=request.user, key=key, value=form.cleaned_data["value"], revision=form.cleaned_data["revision"]
+        )
+    except (ValueError, RuntimeError, OSError) as exc:
+        _error(request, exc)
+        return redirect("platform:updates-agent-settings")
+    messages.success(
+        request,
+        gettext("%(setting)s: ajuste salvo. Vale a partir da próxima operação.")
+        % {"setting": AGENT_SETTING_TEXT[key][0]},
+    )
+    return redirect("platform:updates-agent-settings")

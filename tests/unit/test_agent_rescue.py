@@ -668,3 +668,28 @@ def test_the_console_offers_the_ways_out_of_an_active_state_conflict(service, tm
     conflict(service)
     assert result_of(browser.run("recheck")) == "started_recheck"
     assert not Path(service.config["maintenance_marker"]).exists()
+
+
+def test_the_console_shows_the_redacted_tail_of_the_last_step(service, tmp_path):
+    """The log of the pending operation (#1232): escaped, redacted, and nothing when there is none."""
+    operation = failed(service, tmp_path)
+    browser = session(service)
+    assert "Log da última etapa" not in browser.get()["html"]
+    directory = service.store.root / "logs" / operation["id"]
+    directory.mkdir(parents=True, mode=0o700)
+    (directory / "01-migration_failed.log").write_text(
+        "<b>relation</b> missing\nAuthorization: Bearer planted-console-token-0123456789\n"
+    )
+    page = browser.get()["html"]
+    assert "Log da última etapa" in page and "01-migration_failed" in page
+    assert "&lt;b&gt;relation&lt;/b&gt; missing" in page and "planted-console-token" not in page
+
+
+def test_the_console_lists_the_problems_the_quick_checks_find(service, tmp_path):
+    """The diagnostics of #1233 in the console: codes only, and no database check at each refresh."""
+    failed(service, tmp_path)
+    browser = session(service)
+    service.backend.database_checks = lambda *args: pytest.fail("the console never checks the database")
+    page = browser.get()["html"]
+    assert "<h2>Diagnóstico</h2>" in page and "maintenance_on" in page
+    assert str(service.store.root) not in page

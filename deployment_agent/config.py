@@ -361,6 +361,9 @@ class Config:
             if key in values:
                 del values[key]
                 print(json.dumps({"event": "legacy_config_key_ignored", "key": key}), file=sys.stderr, flush=True)
+        from .settings import overlay
+
+        values = overlay(values)  # The screen's operational settings (#1238), each checked first.
         # The order of the checks is part of the contract: a configuration with two problems keeps
         # reporting the same first error (#317).
         _validate_paths(values)

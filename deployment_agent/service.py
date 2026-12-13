@@ -56,6 +56,19 @@ from .storage import (
 from .types import JSON, ActiveState, Plan, StrPath
 
 
+def _cluster_event(event: str, node_id: str, actor_id: Any) -> None:
+    """A cluster action asked from the screen (#1239): the node and who asked, nothing else."""
+    import sys
+
+    try:
+        actor = identifier(actor_id) if actor_id is not None else None
+    except AgentError:
+        actor = None
+    print(
+        json.dumps({"event": event, "node_id": node_id, "actor_id": actor}, sort_keys=True), file=sys.stderr, flush=True
+    )
+
+
 class DeploymentService:
     def __init__(self, config: Config) -> None:
         self.config = config
@@ -98,6 +111,53 @@ class DeploymentService:
         except AgentError:
             return
         coordinator.publish_release(state["release"], state["inventory"]["generation"], digest(state["owned_files"]))
+
+    def _cluster_nodes(self, node_id: Any) -> tuple[Any, JSON, dict[str, JSON]]:
+        """The primary's coordinator, the node named and every node; refused like the CLI, and while busy."""
+        from .coordination import NODE_ID
+
+        coordinator = getattr(self, "coordinator", None)
+        if coordinator is None:
+            raise AgentError("cluster_not_configured", 409)
+        coordinator.assert_primary()
+        if not isinstance(node_id, str) or not NODE_ID.fullmatch(node_id):
+            raise AgentError("invalid_node_id")
+        try:
+            self.ensure_available()
+        except AgentError as error:
+            if error.code != "recovery_or_operation_pending":
+                raise
+            raise AgentError("cluster_busy", 409) from None
+        nodes = {node["node_id"]: node for node in coordinator.nodes()}
+        if node_id not in nodes:
+            raise AgentError("node_not_found", 404)
+        return coordinator, nodes[node_id], nodes
+
+    def cluster_forget(self, node_id: Any, *, actor_id: Any = None) -> JSON:
+        """Take a node that left off the list (#1239): only one without a heartbeat for FORGET_AFTER_S."""
+        from .coordination import FORGET_AFTER_S
+
+        coordinator, node, _nodes = self._cluster_nodes(node_id)
+        if node["heartbeat_age_s"] < FORGET_AFTER_S:
+            raise AgentError("node_recently_seen", 409)
+        coordinator.forget(node_id)
+        _cluster_event("agent.cluster_node_forgotten", node_id, actor_id)
+        return {"state": "forgotten", "node_id": node_id}
+
+    def cluster_handover(self, node_id: Any, *, actor_id: Any = None) -> JSON:
+        """Give the primary's role to ``node_id`` (#1239): an alive candidate on the same release, no problem."""
+        coordinator, node, nodes = self._cluster_nodes(node_id)
+        primary = coordinator.primary()
+        current = nodes.get(primary["node_id"]) if primary else None
+        if current is not None and (
+            node["release"] != current["release"] or node["generation"] != current["generation"]
+        ):
+            raise AgentError("handover_target_behind", 409)
+        if node.get("problem"):
+            raise AgentError("handover_target_invalid", 409)
+        result = coordinator.request_handover(node_id, busy=False)
+        _cluster_event("agent.cluster_handover_requested", node_id, actor_id)
+        return result
 
     def cluster_restart(self) -> JSON:
         """Restart every node with the same release, one at a time, in the background (#682, #918)."""
@@ -271,6 +331,10 @@ class DeploymentService:
         if error:
             result["error"] = error
         result["drift_checked_at"] = checked_at
+        quarantine = self.store.recent_quarantine()
+        if quarantine:
+            # Unreadable state files set aside lately (#1235): how many and when, never names or content.
+            result["quarantine"] = {"count": len(quarantine), "last_at": quarantine[-1].get("at")}
         result["agent"] = {
             "version": selfupdate.agent_version(),
             "self_update": bool(self.config.get("agent_root")),
@@ -285,6 +349,16 @@ class DeploymentService:
         if fallback is not None:
             # The volume's version never served three times: this is the image's agent (#1002).
             result["agent"]["fallback"] = fallback
+        from .reconcile import last_reconcile
+
+        reconciled = last_reconcile(self.config)
+        if reconciled is not None and (reconciled["error"] or reconciled["kept"] or reconciled["changed"]):
+            # What the last start changed in, kept from or refused of the environment (#1237): names only.
+            result["config_reconcile"] = reconciled
+        boot_error = selfupdate.boot_error(self.config)
+        if boot_error is not None:
+            # Why that version did not stay up (#1236): class, code and reason, never a message.
+            result["agent"]["boot_error"] = boot_error
         from .coordination import read_services
 
         # web, worker and scheduler of this node, as the launchers last wrote them (#939): never a pid.
@@ -548,7 +622,9 @@ class DeploymentService:
         operation["updated_at"] = now()
         event = {"stage": stage, "at": operation["updated_at"]}
         if log:
-            event["log"] = log  # Only the file name under logs/<operation>/ (#244), never its content.
+            event["log"] = (
+                log  # Only the file name under logs/<operation>/ (#244), its content leaves only redacted (#1232).
+            )
         operation["events"].append(event)
         self.store.put("operations", operation["id"], operation)
         self.publish_status(operation)
@@ -701,8 +777,68 @@ class DeploymentService:
     def remove_source(self, source_id: str, actor_id: str | None = None) -> JSON:
         return sources.remove_source(self, source_id, actor_id=actor_id)
 
+    def operation_logs(self, run_id: str, step: str | None = None) -> JSON:
+        from . import oplogs
+
+        return oplogs.listing(self, run_id, step)
+
+    def diagnostics(self) -> JSON:
+        """The checks of this installation (#1233): codes, severities, remedies and numbers."""
+        from . import diagnostics
+
+        return diagnostics.run(self)
+
+    def repairs(self) -> JSON:
+        from . import repair
+
+        return repair.history(self)
+
+    def prune_listing(self) -> JSON:
+        from . import repair
+
+        return repair.prune_listing(self)
+
+    def repair(self, kind: str, *, actor_id: str | None = None, plan_id: str | None = None) -> JSON:
+        """One repair of #1234 by its kind; each is recorded with who asked."""
+        from . import repair
+
+        if kind == "cancel_preparation":
+            return repair.cancel_preparation(self, plan_id, actor_id=actor_id)
+        actions = {
+            "prune": repair.prune,
+            "restart_services": repair.restart_services,
+            "repair_release": repair.repair_release,
+        }
+        if kind not in actions:
+            raise AgentError("not_found", 404)
+        # Minutes, for a rebuild: refused at once when something runs, else in self.worker; the
+        # outcome is in the repairs' history (GET /repairs).
+        worker = getattr(self, "worker", None)
+        if worker is not None and worker.is_alive():
+            raise AgentError("recovery_or_operation_pending", 409)
+        repair.ensure_free(self)
+
+        def run() -> None:
+            try:
+                actions[kind](self, actor_id=actor_id)
+            except AgentError:
+                pass  # Recorded in the history by the repair itself.
+            except Exception as error:  # noqa: BLE001 - a repair never takes the daemon down
+                log_internal_error(error)
+                repair.record(self, kind, actor_id, "repair_failed")
+
+        self.worker = threading.Thread(target=run, daemon=False, name=f"repair-{kind}")
+        self.worker.start()
+        return {"state": "started", "kind": kind}
+
+    def restore_sources(self, actor_id: str | None = None) -> JSON:
+        return sources.restore_sources(self, actor_id=actor_id)
+
     def publishers(self) -> JSON:
         return publishers.listing(self)
+
+    def restore_publishers(self, actor_id: str | None = None) -> JSON:
+        return publishers.restore_publishers(self, actor_id=actor_id)
 
     def add_publisher(self, payload: JSON, actor_id: str | None = None) -> JSON:
         return publishers.add_publisher(self, payload, actor_id=actor_id)

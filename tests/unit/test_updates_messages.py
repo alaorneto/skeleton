@@ -28,3 +28,13 @@ def test_failures_stay_errors(shown, code):
 
 def test_every_notice_has_a_text():
     assert updates.NOTICE_CODES <= set(updates.ERROR_TEXT)
+
+
+def test_a_failure_links_the_screen_that_fixes_it(shown):
+    # #1240: the remedy of the code becomes a link next to the sentence.
+    updates._error(object(), AgentError("insufficient_disk_space"))
+    assert shown[-1][0] == "error" and updates.reverse("platform:updates-prune") in shown[-1][1]
+    updates._error(object(), AgentError("agent_unavailable"))  # "Try again": no link to follow.
+    assert "href" not in shown[-1][1]
+    updates._error(object(), AgentError("agent_busy"))  # A notice informs, without a remedy.
+    assert shown[-1] == ("info", str(updates.ERROR_TEXT["agent_busy"]))

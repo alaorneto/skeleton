@@ -587,3 +587,101 @@ class BoundedPackageUpload(FileUploadHandler):
 
     def file_complete(self, file_size):
         return None
+
+
+CHECK_INTERVAL_CHOICES = (
+    ("0", gettext_lazy("Desligada")),
+    ("3600", gettext_lazy("A cada hora")),
+    ("21600", gettext_lazy("A cada 6 horas")),
+    ("43200", gettext_lazy("A cada 12 horas")),
+    ("86400", gettext_lazy("Uma vez por dia")),
+    ("604800", gettext_lazy("Uma vez por semana")),
+)
+
+
+class AgentSettingForm(forms.Form):
+    """One operational setting of the agent (#1238); the agent checks the value again, this keeps the shape.
+
+    ``reset`` gives the key back to ``agent.json``. Each key has its own fields; the others are ignored.
+    """
+
+    revision = forms.IntegerField(min_value=0, widget=forms.HiddenInput)
+    reset = forms.BooleanField(required=False, widget=forms.HiddenInput)
+    auto_rollback = forms.TypedChoiceField(
+        required=False,
+        label=gettext_lazy("Rollback automático"),
+        choices=(("true", gettext_lazy("Ligado")), ("false", gettext_lazy("Desligado"))),
+        coerce=lambda value: value == "true",
+    )
+    update_check_interval = forms.TypedChoiceField(
+        required=False, label=gettext_lazy("Verificação de atualizações"), choices=CHECK_INTERVAL_CHOICES, coerce=int
+    )
+    rehearsal_max_mb = forms.IntegerField(
+        required=False,
+        min_value=1,
+        max_value=1024 * 1024,
+        label=gettext_lazy("Limite do ensaio de migração (MB)"),
+        help_text=gettext_lazy("Acima desse tamanho de tabelas, a prévia diz que o ensaio foi pulado."),
+    )
+    recovery_paths = forms.CharField(
+        required=False,
+        label=gettext_lazy("Pastas recuperáveis"),
+        widget=forms.Textarea(attrs={"rows": 4, "spellcheck": "false"}),
+        help_text=gettext_lazy(
+            "Uma pasta por linha, com o caminho completo no servidor. Entram no backup antes de cada atualização "
+            "e são restauradas com ele. Pastas do agente, das versões e do sistema são recusadas."
+        ),
+    )
+    backup_mode = forms.ChoiceField(
+        required=False,
+        label=gettext_lazy("Backup antes da atualização"),
+        choices=(
+            ("pg_dump", gettext_lazy("Interno: o agente copia o banco antes de migrar")),
+            ("external", gettext_lazy("Externo: a infraestrutura mantém backup contínuo do banco")),
+        ),
+    )
+    acknowledge_continuous_backup = forms.BooleanField(
+        required=False,
+        label=gettext_lazy("Confirmo que o banco tem backup contínuo com recuperação a um ponto no tempo."),
+    )
+    restore_point = forms.BooleanField(
+        required=False,
+        label=gettext_lazy("Marcar um ponto de restauração no banco antes de migrar"),
+    )
+
+    def __init__(self, *args, key, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.key = key
+
+    def clean(self):
+        data = super().clean()
+        if data.get("reset"):
+            data["value"] = None
+            return data
+        key = self.key
+        if key == "auto_rollback":
+            data["value"] = data.get("auto_rollback")
+        elif key == "update_check_interval":
+            data["value"] = data.get("update_check_interval")
+        elif key == "rehearsal_max_bytes":
+            data["value"] = data["rehearsal_max_mb"] * 1024 * 1024 if data.get("rehearsal_max_mb") else None
+        elif key == "recovery_paths":
+            lines = [line.strip() for line in (data.get("recovery_paths") or "").splitlines() if line.strip()]
+            if len(lines) > 16:
+                raise forms.ValidationError(gettext("Informe no máximo 16 pastas."))
+            data["value"] = lines
+        elif key == "backup":
+            mode = data.get("backup_mode")
+            if mode not in ("pg_dump", "external"):
+                raise forms.ValidationError(gettext("Escolha o modo de backup."))
+            value = {"mode": mode, "restore_point": bool(data.get("restore_point"))}
+            if mode == "external":
+                if not data.get("acknowledge_continuous_backup"):
+                    raise forms.ValidationError(
+                        gettext("O backup externo exige confirmar que o banco tem backup contínuo.")
+                    )
+                value["acknowledge_continuous_backup"] = True
+            data["value"] = value
+        if data.get("value") is None and key != "recovery_paths":
+            raise forms.ValidationError(gettext("Informe um valor."))
+        return data

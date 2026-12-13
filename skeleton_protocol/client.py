@@ -31,7 +31,13 @@ _DETAIL_FIELDS = (
     # A deployment protocol the agent does not run (#1145): the release's and the agent's.
     "required_protocol",
     "supported",
+    # The run whose command logs explain the failure (#1232): read with ``operation_logs``.
+    "log_id",
+    # Why an agent build failed (#1236): a closed vocabulary, never the command's text.
+    "cause",
 )
+_CAUSE = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
+_LOG_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 _SUGGESTION_FIELDS = ("source_id", "component_id", "version", "digest")
 
 
@@ -140,6 +146,10 @@ def sanitize_details(raw):
         for key in ("expected_digest", "found_digest"):
             if key in detail and not DIGEST.fullmatch(detail[key]):
                 del detail[key]
+        if "log_id" in detail and not _LOG_ID.fullmatch(detail["log_id"]):
+            del detail["log_id"]
+        if "cause" in detail and not _CAUSE.fullmatch(detail["cause"]):
+            del detail["cause"]
         if isinstance(item.get("overridable"), bool):
             detail["overridable"] = item["overridable"]
         if type(item.get("size")) is int and 0 <= item["size"] <= 2**40:
@@ -346,6 +356,54 @@ class AgentClient:
             "POST", "/sources/remove", {"id": source_id, "actor_id": str(actor_id)}, timeout=STATUS_TIMEOUT
         )
 
+    def cluster_forget(self, *, node_id, actor_id):
+        """Take a node without a heartbeat off the cluster (#1239)."""
+        body = {"node_id": str(node_id), "actor_id": str(actor_id)}
+        return self._request("POST", "/cluster/forget", body, timeout=STATUS_TIMEOUT)
+
+    def cluster_handover(self, *, node_id, actor_id):
+        """Ask the idle primary to give its role to ``node_id`` (#1239)."""
+        body = {"node_id": str(node_id), "actor_id": str(actor_id)}
+        return self._request("POST", "/cluster/handover", body, timeout=STATUS_TIMEOUT)
+
+    def agent_settings(self):
+        """The agent's operational settings (#1238): ``{revision, settings: [{key, value, origin}], history}``."""
+        return self._request("GET", "/settings", timeout=STATUS_TIMEOUT)
+
+    def set_agent_setting(self, *, key, value, revision, actor_id):
+        """Change one setting with the revision read (CAS); ``value=None`` gives the key back to the file."""
+        body = {"key": key, "value": value, "revision": revision, "actor_id": str(actor_id)}
+        return self._request("POST", "/settings/set", body, timeout=STATUS_TIMEOUT)
+
+    def diagnostics(self):
+        """The checks of this node (#1233): ``{"checked_at", "checks": [{check, code, severity, remedy, data}]}``."""
+        return self._request("GET", "/diagnostics", timeout=WEB_TIMEOUT)
+
+    def repairs(self):
+        """The latest repairs (#1234): kind, who asked, when and the result code."""
+        return self._request("GET", "/repairs", timeout=STATUS_TIMEOUT)
+
+    def prune_listing(self):
+        """What a prune would remove (#1234): names and sizes, never paths."""
+        return self._request("GET", "/repairs/prune", timeout=WEB_TIMEOUT)
+
+    def repair(self, kind, *, actor_id, plan_id=None):
+        """Run one repair (#1234): ``prune``, ``cancel_preparation``, ``restart_services``, ``repair_release``."""
+        routes = {
+            "prune": "/repairs/prune",
+            "cancel_preparation": "/repairs/cancel-preparation",
+            "restart_services": "/repairs/restart-services",
+            "repair_release": "/repairs/release",
+        }
+        body = {"actor_id": str(actor_id)}
+        if kind == "cancel_preparation" and plan_id is not None:
+            body["plan_id"] = str(UUID(str(plan_id)))
+        return self._request("POST", routes[kind], body, timeout=WEB_TIMEOUT)
+
+    def restore_sources(self, *, actor_id):
+        """Bring back the last valid list of sources (#1235); ``managed_sources_valid`` if nothing is wrong."""
+        return self._request("POST", "/sources/restore", {"actor_id": str(actor_id)}, timeout=STATUS_TIMEOUT)
+
     def publishers(self):
         """Trusted publishers (#1042): ids, origins, fingerprints and history, never a key path."""
         return self._request("GET", "/publishers", timeout=STATUS_TIMEOUT)
@@ -358,6 +416,21 @@ class AgentClient:
         return self._request(
             "POST", "/publishers/remove", {"id": publisher_id, "actor_id": str(actor_id)}, timeout=STATUS_TIMEOUT
         )
+
+    def restore_publishers(self, *, actor_id):
+        """Bring back the last valid list of app publishers (#1235); refused while the list validates."""
+        return self._request("POST", "/publishers/restore", {"actor_id": str(actor_id)}, timeout=STATUS_TIMEOUT)
+
+    def operation_logs(self, run_id, step=None):
+        """The steps of a run with logs and the redacted tail of one (#1232): an operation, a plan or an agent build.
+
+        ``step`` is ``"NN"``; without it, the last step. An agent from before #1232 answers ``not_found``.
+        """
+        run_id = str(UUID(str(run_id)))
+        if step is not None and not re.fullmatch(r"\d{2}", str(step)):
+            raise ValueError("Invalid log step.")
+        path = f"/operations/{run_id}/logs" + (f"/{step}" if step is not None else "")
+        return self._request("GET", path, timeout=STATUS_TIMEOUT)
 
     def update_status(self, *, timeout=STATUS_TIMEOUT):
         """Last check of the sources and the update paths, recalculated; the agent stays offline (#493)."""

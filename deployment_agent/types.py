@@ -25,7 +25,7 @@ class Binding(TypedDict):
 class Event(TypedDict, total=False):
     stage: str
     at: str
-    log: str  # Only the file name under logs/<operation>/ (#244).
+    log: str  # Only the file name under logs/<operation>/ (#244); read redacted by oplogs (#1232).
 
 
 class Plan(TypedDict, total=False):

@@ -15,7 +15,7 @@ pytest.importorskip("fcntl", reason="O agente de deployment exige fcntl (Linux o
 
 from packaging.markers import default_environment  # noqa: E402
 
-from deployment_agent import planning, selfupdate  # noqa: E402
+from deployment_agent import oplogs, planning, selfupdate  # noqa: E402
 from deployment_agent.storage import AgentError  # noqa: E402
 from skeleton.system.packages import TARGET_ENVIRONMENT_KEYS, build_release  # noqa: E402
 from tests.unit.agent_helpers import bare_service, journal_operation  # noqa: E402
@@ -33,9 +33,12 @@ class Runner:
 
     def __call__(self, arguments, **options):
         self.calls.append(arguments)
-        assert options["stdout"] in (subprocess.DEVNULL, subprocess.PIPE) and options["check"] is True
-        assert "shell" not in options
+        # The output goes to the build's log (#1232): a file descriptor, never this process' streams.
+        assert options["stdout"] in (subprocess.DEVNULL, subprocess.PIPE) or type(options["stdout"]) is int
+        assert options["check"] is True and "shell" not in options
         if self.fail_on and self.fail_on in arguments:
+            if type(options["stdout"]) is int:
+                os.write(options["stdout"], b"ERROR: no wheel found\nPASSWORD=secret-pip-value\n")
             raise subprocess.CalledProcessError(1, arguments, output=b"secret pip output")
         if arguments[1:3] == ["-m", "venv"]:
             Path(arguments[3], "bin").mkdir(parents=True)
@@ -156,9 +159,21 @@ def test_failed_build_or_selfcheck_keeps_current_and_state(agent, runner):
     digest = uploaded(agent, release(agent.tmp, name="second"))
     with pytest.raises(AgentError) as raised:
         update(agent, digest, runner)
-    assert raised.value.code == "agent_build_failed" and "secret" not in str(raised.value)
+    expected = (
+        ("agent_build_failed", "missing_dependency")
+        if runner.fail_on
+        else ("agent_selfcheck_failed", "version_mismatch")
+    )
+    assert raised.value.code == expected[0] and "secret" not in str(raised.value)
     assert (os.readlink(agent.root / "current"), (agent.root / "state.json").read_bytes()) == before
     assert not (agent.root / "versions" / f"0.7.0-{digest[:12]}").exists()
+    # The build's output stays in its own log (#1232), named by the error; read redacted on the screen.
+    [detail] = raised.value.details
+    logs = oplogs.listing(agent.service, detail["log_id"])
+    assert (detail["code"], detail["cause"]) == expected and logs["redaction"] == "ok"
+    if runner.fail_on:
+        assert logs["step"]["name"].endswith("-agent_check")
+        assert "no wheel found" in logs["step"]["text"] and "secret-pip-value" not in logs["step"]["text"]
 
 
 def test_switch_keeps_only_current_and_previous_and_rollback_returns(agent, monkeypatch):
@@ -229,6 +244,88 @@ def test_inventory_and_upload_report_the_agent(agent):
     assert selfupdate.previous_version(agent.service.config) is None  # Nothing to roll back to yet (#1231).
     result = agent.service.upload(release(agent.tmp, name="offer").read_bytes())
     assert result["agent"] == {"version": "0.7.0", "update_required": True}
+
+
+class Failing(Runner):
+    """A step that fails with what pip or the system would print, into the step's own log."""
+
+    def __init__(self, step, printed=b"", error=None, report=None):
+        super().__init__()
+        self.step, self.printed, self.error, self.report = step, printed, error, report
+
+    def __call__(self, arguments, **options):
+        if self.step in arguments or (self.step == "venv" and arguments[1:3] == ["-m", "venv"]):
+            if self.error is not None:
+                raise self.error
+            for stream in ("stdout", "stderr"):  # A log's descriptor; never PIPE or DEVNULL (negative).
+                if type(options.get(stream)) is int and options[stream] >= 0:
+                    os.write(options[stream], self.printed)
+            raise subprocess.CalledProcessError(1, arguments, output=self.report or b"")
+        return super().__call__(arguments, **options)
+
+
+@pytest.mark.parametrize(
+    ("runner", "code", "cause"),
+    [
+        (
+            Failing("install", b"ERROR: No matching distribution found for asgiref\n"),
+            "agent_build_failed",
+            "no_compatible_wheel",
+        ),
+        (Failing("install", b"OSError: [Errno 28] No space left on device\n"), "agent_build_failed", "no_space"),
+        (
+            Failing("install", b"THESE PACKAGES DO NOT MATCH THE HASHES FROM THE REQUIREMENTS FILE\n"),
+            "agent_build_failed",
+            "hash_mismatch",
+        ),
+        (Failing("install", b"something else\n"), "agent_build_failed", "command_failed"),
+        (Failing("venv", error=OSError(28, "No space left on device")), "agent_build_failed", "no_space"),
+        (Failing("venv", error=subprocess.TimeoutExpired(["venv"], 1)), "agent_build_failed", "timeout"),
+        (Failing("venv", b"Error: ensurepip missing\n"), "agent_build_failed", "venv_failed"),
+        (
+            Failing("selfcheck", report=b'{"ok": false, "error": "selfcheck_journal_unreadable"}'),
+            "agent_selfcheck_failed",
+            "selfcheck_journal_unreadable",
+        ),
+        (
+            Failing("selfcheck", report=b'{"ok": false, "error": "Free text /srv/x"}'),
+            "agent_selfcheck_failed",
+            "selfcheck_failed",
+        ),
+    ],
+)
+def test_a_failed_build_says_its_cause_from_a_closed_list(agent, runner, code, cause):
+    digest = uploaded(agent, release(agent.tmp))
+    with pytest.raises(AgentError) as raised:
+        update(agent, digest, runner)
+    [detail] = raised.value.details
+    assert (raised.value.code, detail["code"], detail["cause"]) == (code, code, cause)
+    assert not (agent.root / "current").exists()
+
+
+def test_selfcheck_reads_the_state_the_running_agent_wrote(tmp_path, monkeypatch, subtests):
+    monkeypatch.setattr(selfupdate, "agent_version", lambda: "0.7.0")
+    root = tmp_path / "state"
+    for name in ("operations", "plans"):
+        (root / name).mkdir(parents=True)
+    (root / "operations" / "a.json").write_text(json.dumps({"created_at": "x", "state": "succeeded"}))
+    (root / "operations" / "torn.json").write_text("{")  # Set aside by any agent (#1235): not a refusal.
+    (root / "active.json").write_text(json.dumps({"release": "r", "inventory": {}}))
+    assert selfupdate.selfcheck({"storage_root": str(root)})["ok"] is True
+    cases = {
+        "an operation this code cannot read": ("operations/b.json", {"state": "x"}, "selfcheck_journal_unreadable"),
+        "a plan that is not an object": ("plans/c.json", ["x"], "selfcheck_plans_unreadable"),
+        "an active record without inventory": ("active.json", {"release": "r"}, "selfcheck_active_unreadable"),
+    }
+    for case, (name, value, code) in cases.items():
+        with subtests.test(case):
+            path = root / name
+            before = path.read_text() if path.exists() else None
+            path.write_text(json.dumps(value))
+            with pytest.raises(AgentError) as raised:
+                selfupdate.selfcheck({"storage_root": str(root)})
+            assert raised.value.code == code
+            path.write_text(before) if before is not None else path.unlink()
 
 
 def test_selfcheck_writes_nothing(tmp_path, monkeypatch):
