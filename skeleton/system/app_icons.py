@@ -21,7 +21,7 @@ from django.utils.safestring import SafeString, mark_safe
 from skeleton.common.icons import CONCEPT_ICONS
 from skeleton.common.stroke_icons import MAX_BYTES, StrokeIconError, stroke_icon_markup
 
-__all__ = ["DEFAULT_CONCEPT", "EntryIcon", "entry_icon", "icon_problems"]
+__all__ = ["DEFAULT_CONCEPT", "EntryIcon", "contribution_icon", "entry_icon", "icon_problems", "resolve_icon"]
 
 DEFAULT_CONCEPT = "apps"
 _CORE_ICON = re.compile(r'\{% (?:el)?if name == "([a-z-]+)" %\}(.*?)(?=\{%|\n)')
@@ -72,28 +72,52 @@ def _svg(root: str, relative: str) -> tuple[str, str]:
     return markup, ""
 
 
-def _resolve(manifest, entry) -> EntryIcon:
-    if entry.icon:
-        if entry.icon not in CONCEPT_ICONS:
-            return EntryIcon(problem=f"o conceito {entry.icon} não existe no núcleo")
-        return EntryIcon(concept=entry.icon)
-    if entry.icon_svg:
-        if not manifest.root:
+def resolve_icon(app_label: str, icon: str = "", icon_svg: str = "", *, root: str | None = None) -> EntryIcon:
+    """Resolve a declared ``icon`` (core concept) or ``icon_svg`` (24×24 stroke icon of the app)."""
+    if icon and icon_svg:
+        return EntryIcon(problem="declare icon ou icon_svg, não os dois")
+    if icon:
+        if icon not in CONCEPT_ICONS:
+            return EntryIcon(problem=f"o conceito {icon} não existe no núcleo")
+        return EntryIcon(concept=icon)
+    if icon_svg:
+        package_root = root
+        if package_root is None:
+            from .app_registry import get_app
+
+            try:
+                package_root = get_app(app_label).root
+            except (KeyError, LookupError):
+                package_root = ""
+        if not package_root:
             return EntryIcon(problem="o pacote da app não foi localizado")
-        markup, problem = _svg(manifest.root, entry.icon_svg)
+        markup, problem = _svg(package_root, icon_svg)
         if problem:
             return EntryIcon(problem=problem)
         return EntryIcon(markup=mark_safe(markup))  # noqa: S308 - rebuilt geometry, values escaped.
     return EntryIcon()
 
 
+def _resolve(manifest, entry) -> EntryIcon:
+    return resolve_icon(manifest.app_label, entry.icon, entry.icon_svg, root=manifest.root)
+
+
 def _shared_markups(manifests) -> dict[str, set[str]]:
+    from .slots import contributions
+
     owners: dict[str, set[str]] = {}
+    roots = {manifest.app_label: manifest.root for manifest in manifests}
     for manifest in manifests:
         for entry in manifest.navigation:
             icon = _resolve(manifest, entry)
             if icon.markup:
                 owners.setdefault(str(icon.markup), set()).add(manifest.app_label)
+    for contribution in contributions():
+        if not contribution.icon_svg:
+            continue
+        icon = resolve_icon(contribution.owner_app, "", contribution.icon_svg, root=roots.get(contribution.owner_app))
+        if icon.markup:
+            owners.setdefault(str(icon.markup), set()).add(contribution.owner_app)
     return {markup: labels for markup, labels in owners.items() if len(labels) > 1}
 
 
@@ -104,6 +128,16 @@ def entry_icon(manifest, entry, *, shared: dict[str, set[str]] | None = None) ->
     two apps ship is drawn by neither (one concept, one icon).
     """
     icon = _resolve(manifest, entry)
+    if icon.problem:
+        return EntryIcon()
+    if icon.markup and shared and str(icon.markup) in shared:
+        return EntryIcon()
+    return icon
+
+
+def contribution_icon(contribution, *, shared: dict[str, set[str]] | None = None) -> EntryIcon:
+    """The icon of a slot contribution (#1289); any problem falls back to the ``apps`` icon."""
+    icon = resolve_icon(contribution.owner_app, contribution.icon, contribution.icon_svg)
     if icon.problem:
         return EntryIcon()
     if icon.markup and shared and str(icon.markup) in shared:

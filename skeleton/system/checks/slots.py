@@ -30,8 +30,10 @@ from collections.abc import Iterator
 
 from django.core.checks import Error, Warning, register
 
+from skeleton.system.app_icons import icons_shared_between_apps, resolve_icon
 from skeleton.system.app_registry import is_library
 from skeleton.system.dashboard_widgets import DASHBOARD_SLOT, WidgetContext
+from skeleton.system.shell_slots import HEADER_SLOT, SHELL_SLOTS_CORE_MINIMUM, is_shell_slot
 from skeleton.system.slots import (
     AUDIENCES,
     CORE_OWNER,
@@ -209,17 +211,67 @@ def contribution_problems(
         )
     if contribution.deferred is True and (floor := deferred_floor_problem(contribution.owner_app)):
         problems.append(floor)
+    if is_shell_slot(slot.name):
+        problems.extend(_shell_slot_problems(contribution, slot))
     return problems
 
 
-def deferred_floor_problem(app_label: str) -> tuple[str, str] | None:
-    """Why an app that sets ``deferred`` (#1166) may start on a core without it, or ``None``.
+def _shell_slot_problems(contribution: SlotContribution, slot: Slot) -> list[tuple[str, str]]:
+    """Extra E056 checks for contributions to ``skeleton.header`` and ``skeleton.user_menu`` (#1289)."""
+    problems: list[tuple[str, str]] = []
+    if contribution.method != "get":
+        problems.append(
+            (
+                f"method {contribution.method!r} is not allowed in shell shortcut slot {slot.name}",
+                "Atalhos no cabeçalho e no menu da conta são apenas navegação: use method='get'.",
+            )
+        )
+    if slot.name == HEADER_SLOT.name and not contribution.icon and not contribution.icon_svg:
+        problems.append(
+            (
+                "o atalho do cabeçalho é só ícone: informe icon ou icon_svg",
+                "Declare icon (conceito do núcleo) ou icon_svg (ícone de traço da app) na contribuição.",
+            )
+        )
+    if contribution.icon and contribution.icon_svg:
+        problems.append(
+            (
+                "declare icon ou icon_svg, não os dois",
+                "Escolha um conceito do núcleo em icon ou um ícone de traço da app em icon_svg.",
+            )
+        )
+    elif contribution.icon or contribution.icon_svg:
+        resolved = resolve_icon(contribution.owner_app, contribution.icon, contribution.icon_svg)
+        if resolved.problem:
+            problems.append(
+                (
+                    resolved.problem,
+                    "Use em icon um conceito de skeleton.common.icons.CONCEPT_ICONS ou em icon_svg um "
+                    "SVG de traço 24×24 próprio da app (docs/extending.md).",
+                )
+            )
+        elif resolved.markup:
+            shared = icons_shared_between_apps()
+            if str(resolved.markup) in shared:
+                others = ", ".join(sorted(shared[str(resolved.markup)] - {contribution.owner_app}))
+                problems.append(
+                    (
+                        f"o SVG é o mesmo ícone da app {others}",
+                        "Cada app usa ícones próprios: troque o SVG para não repetir o de outra app.",
+                    )
+                )
+    if floor := shell_slot_floor_problem(contribution.owner_app):
+        problems.append(floor)
+    return problems
+
+
+def _core_floor_problem(app_label: str, *, feature: str, minimum: str, advice: str) -> tuple[str, str] | None:
+    """Why an app using ``feature`` may start on a core below ``minimum``, or ``None``.
 
     Only an app with a canonical manifest declares the range of cores it runs on; a project-local
     app without one runs on this core only.
     """
     from ..app_registry import get_app
-    from ..packaging.limits import DEFERRED_PANELS_CORE_MINIMUM
     from ..packaging.primitives import _core_floor_at_least
 
     try:
@@ -228,13 +280,33 @@ def deferred_floor_problem(app_label: str) -> tuple[str, str] | None:
         return None
     canonical = getattr(manifest, "canonical", None) or {}
     specifier = (canonical.get("compatibility") or {}).get("skeleton") if isinstance(canonical, dict) else None
-    if not isinstance(specifier, str) or _core_floor_at_least(specifier, DEFERRED_PANELS_CORE_MINIMUM):
+    if not isinstance(specifier, str) or _core_floor_at_least(specifier, minimum):
         return None
     return (
-        f"deferred needs compatibility.skeleton from {DEFERRED_PANELS_CORE_MINIMUM} on, and {app_label} "
-        f"declares {specifier!r}",
-        f"Declare em compatibility.skeleton '>={DEFERRED_PANELS_CORE_MINIMUM}' ou não use deferred: um núcleo "
-        "anterior recusa o campo quando a app sobe.",
+        f"{feature} needs compatibility.skeleton from {minimum} on, and {app_label} declares {specifier!r}",
+        f"Declare em compatibility.skeleton '>={minimum}' {advice}",
+    )
+
+
+def deferred_floor_problem(app_label: str) -> tuple[str, str] | None:
+    """Why an app that sets ``deferred`` (#1166) may start on a core without it, or ``None``."""
+    from ..packaging.limits import DEFERRED_PANELS_CORE_MINIMUM
+
+    return _core_floor_problem(
+        app_label,
+        feature="deferred",
+        minimum=DEFERRED_PANELS_CORE_MINIMUM,
+        advice="ou não use deferred: um núcleo anterior recusa o campo quando a app sobe.",
+    )
+
+
+def shell_slot_floor_problem(app_label: str) -> tuple[str, str] | None:
+    """Why an app contributing to a shell shortcut slot (#1289) may start on an older core, or ``None``."""
+    return _core_floor_problem(
+        app_label,
+        feature="shell shortcuts",
+        minimum=SHELL_SLOTS_CORE_MINIMUM,
+        advice="para contribuir a skeleton.header ou skeleton.user_menu: um núcleo anterior não conhece os encaixes nem os campos de ícone.",
     )
 
 

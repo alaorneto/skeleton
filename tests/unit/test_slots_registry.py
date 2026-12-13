@@ -29,6 +29,7 @@ from skeleton.system.slots import (
 )
 
 SLOT = "orders.customer_highlights"
+_INITIAL_SLOTS = dict(slots._slots)
 
 
 def context(*, request, actor, **subject):
@@ -118,6 +119,9 @@ def test_invalid_contributions_are_refused(subtests):
         "context not callable": contribution("crm.f", context={"a": 1}),
         "visible not callable": contribution("crm.g", visible=True),
         "template is not html": contribution("crm.h", template="crm/panel.txt"),
+        "icon not text": contribution("crm.i", icon=123),
+        "icon_svg not text": contribution("crm.j", icon_svg=123),
+        "icon and icon_svg together": contribution("crm.k", icon="calendar", icon_svg="icons/x.svg"),
     }
     for name, item in cases.items():
         with subtests.test(name), pytest.raises(ImproperlyConfigured):
@@ -212,3 +216,17 @@ def test_the_declaration_surface_is_public_and_the_resolution_is_not():
     # W019: only the core decides who sees a contribution.
     assert classify("visible_contributions") == "core_import"
     assert classify("unregister_slot") == "core_import"
+
+
+def test_icon_fields_and_core_shell_slots():
+    from skeleton.system.shell_slots import HEADER_SLOT, SHELL_SLOTS_CORE_MINIMUM, USER_MENU_SLOT
+
+    assert contribute(contribution("crm.with_icon", icon="calendar")).icon == "calendar"
+    assert contribute(contribution("crm.with_svg", icon_svg="icons/shortcut.svg")).icon_svg == "icons/shortcut.svg"
+    assert _INITIAL_SLOTS["skeleton.header"] == HEADER_SLOT
+    assert _INITIAL_SLOTS["skeleton.user_menu"] == USER_MENU_SLOT
+    assert HEADER_SLOT.owner_app == "skeleton" and HEADER_SLOT.kind == "action" and HEADER_SLOT.limit == 3
+    assert HEADER_SLOT.subject == ("organization_id",) and HEADER_SLOT.audience == "member"
+    assert USER_MENU_SLOT.owner_app == "skeleton" and USER_MENU_SLOT.kind == "action" and USER_MENU_SLOT.limit == 5
+    assert USER_MENU_SLOT.subject == ("organization_id",) and USER_MENU_SLOT.audience == "member"
+    assert SHELL_SLOTS_CORE_MINIMUM == "0.25.0"

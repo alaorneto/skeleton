@@ -727,11 +727,17 @@ def _signed_in_shell(request: HttpRequest, user: Any, site: Any) -> dict[str, An
         "notifications_label": counter_label(unread),
         "flow_tasks_open": tasks,
         "flow_tasks_label": counter_label(tasks),
+        "header_shortcuts": [],
+        "user_menu_shortcuts": [],
     }
     organization_id = current_context().organization_id
     if organization_id is None:
         values["help_url"] = _platform_help_url(request, user)
         return values
+    from .slots import shell_shortcuts
+
+    values["header_shortcuts"] = shell_shortcuts(request, "skeleton.header", organization_id)
+    values["user_menu_shortcuts"] = shell_shortcuts(request, "skeleton.user_menu", organization_id)
     values["help_url"] = _organization_help_url(request, organization_id)
     values["current_organization"] = next(
         (item for item in memberships if item["organization_id"] == organization_id),

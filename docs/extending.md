@@ -1418,7 +1418,26 @@ E a tela dona desenha o encaixe onde ele deve aparecer, passando o sujeito com o
 - **Sujeito:** só `UUID`s (`sysid`) com exatamente os nomes de `Slot.subject`; nunca código comercial, email ou outro dado pessoal. Sujeito que não confere é erro de programação da tela dona (`ValueError`), nunca escolha do cliente.
 - **Contrato público:** nome, tipo e `subject` de um encaixe são contrato da app dona, como um método da [API de serviços](service-api.md): renomear ou mudar o sujeito desliga em silêncio as contribuições existentes (só `skeleton.W056` no modo estrito as aponta), então exige versão *major*, precedida de depreciação. Documente os encaixes da app (nome, tipo, sujeito, onde aparecem) em `documentation_root`, ao lado da API de serviços.
 - **Registro:** nome fora do formato ou que não começa com `owner_app` e outro objeto com um nome já registrado levantam `ImproperlyConfigured` no `ready()`; o mesmo objeto de novo é aceito.
-- **Encaixe do núcleo:** o núcleo declara apenas `skeleton.dashboard`, o painel inicial da organização, que recebe quadros só por `register_dashboard_widget` ([quadros do painel](#quadros-do-painel-da-organização)).
+- **Encaixes do núcleo:** o núcleo declara três encaixes de membro (`subject=("organization_id",)`, tirado sempre do contexto de tenant da requisição, nunca do cliente):
+  - `skeleton.dashboard` (`panel`, limite 50): o painel inicial da organização, que recebe quadros só por `register_dashboard_widget` ([quadros do painel](#quadros-do-painel-da-organização));
+  - `skeleton.header` (`action`, limite 3, desde 0.25.0, [#1289](https://github.com/alaorneto/skeleton/issues/1289)): atalhos só de ícone no cabeçalho da organização, à esquerda de Notificações e separados por um divisor; exige `icon` ou `icon_svg` e `method="get"`;
+  - `skeleton.user_menu` (`action`, limite 5, desde 0.25.0, [#1289](https://github.com/alaorneto/skeleton/issues/1289)): atalhos com ícone e rótulo no menu da conta, logo depois de "Minha conta"; aceita `icon` ou `icon_svg` (padrão `apps`) e exige `method="get"`.
+
+  Contribuições a `skeleton.header` ou `skeleton.user_menu` exigem `compatibility.skeleton` a partir de `SHELL_SLOTS_CORE_MINIMUM` (0.25.0, em `skeleton.system.shell_slots`), não funcionam em bibliotecas (`skeleton.E056`) e não aparecem fora de uma organização (`/`, `/profile/`, `/platform/`) nem no portal. Como o `visible` desses atalhos roda em toda página da organização, mantenha-o barato (ou memoizado na requisição com `request_memo`). Exemplo:
+
+  ```python
+  contribute(
+      SlotContribution(
+          slot="skeleton.header",
+          name="support.inbox_shortcut",
+          owner_app="support",
+          label=gettext_lazy("Atendimentos"),
+          url_name="support:inbox",
+          icon="inbox",  # conceito de skeleton.common.icons.CONCEPT_ICONS (ou icon_svg da app)
+          table_key="support.conversation",
+      )
+  )
+  ```
 
 ### Contribuir num encaixe
 
@@ -1477,7 +1496,8 @@ contribute(
 - **`visible(*, actor, **sujeito)`** é opcional e só esconde (por exemplo, quando o cliente não tem cartão). A **porta** (`table_key` com `action`, ou `capability`) funciona como a de uma entrada de menu: lida uma vez por requisição, também só esconde.
 - **Links:** `href_name` (destaque e aviso) e `url_name` (ação e aba) são nomes completos de rota da app que contribui, com o namespace (num encaixe `external`, o do portal da app, `"crm_portal:card"`). O núcleo os resolve com `reverse` passando só a organização do contexto (`organization_id`) e valores do sujeito: os nomeados em `href_args` ou, numa ação ou aba, todos os do encaixe; por isso a rota de uma ação ou aba recebe exatamente `organization_id` e os parâmetros do `subject`. Um nome em `href_args` fora do sujeito é recusado, e nada além desses valores entra na URL.
 - **Ação com `method="post"`:** sai como formulário com CSRF; a view de destino é da app que contribui e reautoriza a operação, como qualquer `POST`.
-- **Registro:** `contribute` recusa nome fora do formato ou fora de `owner_app`, outro objeto com um nome registrado, `method` diferente de `get`/`post`, `order` não inteiro, `context` ou `visible` não chamáveis e `template` que não termina em `.html`, mas não exige o encaixe declarado.
+- **Ícone (`icon` e `icon_svg`, desde 0.25.0, [#1289](https://github.com/alaorneto/skeleton/issues/1289)):** campos opcionais de `SlotContribution` (nunca os dois juntos; `contribute` recusa ambos com `ImproperlyConfigured`). `icon` nomeia um conceito de `skeleton.common.icons.CONCEPT_ICONS`; `icon_svg` aponta para um ícone de traço 24×24 dentro do pacote da app, validado e reconstruído como os ícones do menu (`skeleton.system.app_icons`, regra "um conceito, um ícone" entre menu e atalhos: o mesmo SVG na entrada de menu e no atalho da mesma app é aceito; o de outra app é recusado). Obrigatório em `skeleton.header`, opcional em `skeleton.user_menu` e aceito (ignorado pelo desenho) nos demais encaixes.
+- **Registro:** `contribute` recusa nome fora do formato ou fora de `owner_app`, outro objeto com um nome registrado, `method` diferente de `get`/`post`, `order` não inteiro, `context` ou `visible` não chamáveis, `template` que não termina em `.html` e `icon` junto com `icon_svg`, mas não exige o encaixe declarado.
 
 ### Contribuir para uma app que pode não estar instalada
 
@@ -1507,7 +1527,7 @@ Um `panel` que pode demorar (uma agregação, uma leitura grande) declara `SlotC
 
 ### Diagnosticar encaixes e contribuições
 
-- **Checks:** `python manage.py check` aponta encaixes incoerentes (`skeleton.E055`: app dona, tipo, `audience`, `subject`, `limit`) e contribuições que não cabem num encaixe declarado nesta instalação (`skeleton.E056`: parte incompatível com o tipo, template inexistente, `url_name` que não resolve com `organization_id` e o `subject`, tabela e ação da porta, contribuição direta a `skeleton.dashboard`); `skeleton.W056` só com `SKELETON_SLOTS_STRICT = True` ([referência dos checks](checks.md)).
+- **Checks:** `python manage.py check` aponta encaixes incoerentes (`skeleton.E055`: app dona, tipo, `audience`, `subject`, `limit`) e contribuições que não cabem num encaixe declarado nesta instalação (`skeleton.E056`: parte incompatível com o tipo, template inexistente, `url_name` que não resolve com `organization_id` e o `subject`, tabela e ação da porta, contribuição direta a `skeleton.dashboard`, e nos atalhos `skeleton.header`/`skeleton.user_menu` `method="post"`, ícone ausente no cabeçalho, ícone inválido ou repetido de outra app e piso `compatibility.skeleton` abaixo de 0.25.0); `skeleton.W056` só com `SKELETON_SLOTS_STRICT = True` ([referência dos checks](checks.md)).
 - **Listagem:** `python manage.py skeleton_slots [--app <label>] [--json]` lista cada encaixe com dono, tipo, `audience`, `subject` e limite, e as contribuições em ordem de desenho (nome, app, `order`), marcando como inertes as de encaixes que nenhuma app instalada declara; com `--app`, mostra os encaixes da app (com todas as contribuições) e só as contribuições dela nos demais. O comando lê apenas o registro do processo: não consulta o banco nem executa `context` ou `visible`. Na API de serviços, `skeleton.service_api.inspection.app_slots()` devolve o mesmo por app (`AppSlots`). Com o exemplo ligado:
 
   ```text
@@ -1515,6 +1535,10 @@ Um `panel` que pode demorar (uma agregação, uma leitura grande) declara `SlotC
       100  example_notes.freshness  (example_notes)
   skeleton.dashboard  owner skeleton, panel, member, subject organization_id, limit 50
       100  example_notes.recent  (example_notes)
+  skeleton.header  owner skeleton, action, member, subject organization_id, limit 3
+    (no contributions)
+  skeleton.user_menu  owner skeleton, action, member, subject organization_id, limit 5
+    (no contributions)
   ```
 
 - **Por que a contribuição não aparece:** confira, nesta ordem, se o encaixe está declarado (a listagem não marca a contribuição como inerte); se as duas apps estão efetivas na organização; se a pessoa passa na porta e o `visible` é verdadeiro; se o encaixe está na audiência certa (membro ou portal); se `Slot.limit` não cortou a lista; se o `context` devolveu `None` ou foi recusado pela API de serviços; e, nos logs, os eventos `slots.contribution_failed`, `slots.visible_failed` e `slots.incompatible_contribution` com o nome da contribuição.

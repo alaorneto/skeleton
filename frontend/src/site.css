@@ -458,6 +458,11 @@ svg[data-icon] {
   .header-icon-label {
     @apply md:sr-only;
   }
+  /* Atalhos de apps no cabeçalho (#1289): à esquerda de Notificações, separados por um divisor no
+     desktop; no celular viram um bloco da pilha do menu com ícone e rótulo. */
+  .header-shortcuts {
+    @apply flex flex-col md:flex-row md:items-center md:gap-1 md:border-e md:border-default md:pe-2;
+  }
   .header-link[aria-current] {
     @apply bg-brand-softer text-fg-brand md:border-brand-subtle md:bg-brand-softer;
     & svg {

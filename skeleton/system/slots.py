@@ -106,6 +106,9 @@ class SlotContribution:
     with the organization and the subject's ``sysid`` values only. The optional gate works like a
     menu entry: ``(table_key, action)`` or ``capability``. ``deferred`` (#1166, member panels only)
     draws a placeholder on the page and runs ``context`` in a request of its own, after the page.
+    ``icon`` (a concept of ``skeleton.common.icons.CONCEPT_ICONS``) and ``icon_svg`` (the path,
+    inside the app package, of a 24×24 stroke icon, #842) give the icon of a shortcut (#1289),
+    never both together; slots that do not draw icons ignore them.
     """
 
     slot: str
@@ -122,6 +125,8 @@ class SlotContribution:
     action: str = "read"
     capability: str = ""
     deferred: bool = False
+    icon: str = ""
+    icon_svg: str = ""
 
 
 @dataclass(frozen=True)
@@ -251,6 +256,11 @@ def contribute(contribution: SlotContribution) -> SlotContribution:
             raise ImproperlyConfigured(f"Slot contribution {name!r}: {field} must be callable or None.")
     if contribution.template and not contribution.template.endswith(".html"):
         raise ImproperlyConfigured(f"Slot contribution {name!r}: template must be an .html template.")
+    for field in ("icon", "icon_svg"):
+        if not isinstance(getattr(contribution, field), str):
+            raise ImproperlyConfigured(f"Slot contribution {name!r}: {field} must be text.")
+    if contribution.icon and contribution.icon_svg:
+        raise ImproperlyConfigured(f"Slot contribution {name!r}: declare icon or icon_svg, not both.")
     existing = _contributions.get(name)
     if existing is not None:
         if existing == contribution:
