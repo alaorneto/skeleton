@@ -1093,7 +1093,7 @@ def test_overview_says_up_to_date(admin, monkeypatch, notice_cache):
     notice_agent(monkeypatch, {"paths": []})
     client = support.login(admin, password=PASSWORD, csrf=False)
     body = client.get(reverse("platform:overview")).content.decode()
-    assert "Tudo atualizado." in body and "Há atualizações" not in body
+    assert 'badge-dot">Tudo atualizado</span>' in body and "Há atualizações" not in body  # Board S01 (#1305).
     assert "attention-dot" not in body  # No point of attention without an update (#815).
 
 

@@ -290,6 +290,25 @@ def activate_theme(
     return record
 
 
+def active_theme_name() -> str:
+    """The name of the active theme for a label, or ``""`` for the core theme; reads no theme files."""
+    from .themes import BUILTIN_THEMES
+
+    brand = current_brand()
+    if brand is None:
+        return ""
+    if brand.app_theme:
+        from .app_themes import get_app_theme
+
+        found = get_app_theme(brand.app_theme)
+        return str(getattr(found.package, "name", "") or found.slug) if found is not None else ""
+    if brand.active_theme_id:
+        theme = get_theme(brand.active_theme_id)
+        return str(theme.name) if theme is not None else ""
+    builtin = BUILTIN_THEMES.get(brand.builtin_theme) if brand.builtin_theme else None
+    return builtin.name if builtin is not None else ""
+
+
 def active_theme_values() -> Any:
     """``ThemeValues`` of the active theme, or ``None`` for the core theme."""
     from .themes import BUILTIN_THEMES

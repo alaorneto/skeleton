@@ -398,7 +398,7 @@ svg[data-icon] {
   /* A partir de lg a caixa começa na divisória do trilho e ocupa o espaço livre (#1256). */
   /* Caixa de 320px sobre o fundo lavado, com a lupa (o botão de enviar) dentro, à esquerda. */
   .header-search {
-    @apply relative flex items-center max-md:px-3 max-md:py-2 md:max-lg:hidden lg:w-80;
+    @apply relative flex items-center max-md:px-3 max-md:py-2 md:max-lg:hidden lg:w-80 xl:w-96;
     & input {
       @apply min-h-10 min-w-0 flex-1 border-default bg-neutral-secondary-soft ps-9 pe-14 text-sm/5;
     }
@@ -716,11 +716,60 @@ svg[data-icon] {
       @apply absolute inset-0 rounded-card;
     }
   }
+  /* A seta no canto diz que o indicador abre a lista (prancha S01). */
+  .stat-link {
+    background: var(--row-chevron) no-repeat right 0.875rem top 1rem / 1rem 1rem;
+    @apply pe-8;
+  }
+  .stat-hint .badge {
+    @apply mt-1;
+  }
   .stat-link:has(.stat-anchor[aria-current]) {
     @apply border-brand bg-brand-softer;
   }
   .stat-filtering {
     @apply mt-0.5 inline-flex items-center gap-1 text-xs/5 font-medium text-fg-brand;
+  }
+  /* "Precisa de você" (prancha S01): o que só quem administra resolve, cada item com ladrilho no tom
+     do assunto, o fato, o detalhe e uma ação. Vazio, uma linha que diz que nada espera. */
+  .pending-list {
+    @apply divide-y divide-default-subtle;
+  }
+  .pending-item {
+    @apply flex items-center gap-3 py-3 first:pt-0 last:pb-0;
+  }
+  .pending-icon {
+    @apply grid size-10 shrink-0 place-items-center rounded-base bg-neutral-tertiary text-body;
+  }
+  .pending-icon.tone-danger {
+    @apply bg-danger-soft text-fg-danger;
+  }
+  .pending-icon.tone-warning {
+    @apply bg-warning-soft text-fg-warning;
+  }
+  .pending-icon.tone-brand {
+    @apply bg-brand-softer text-fg-brand;
+  }
+  .pending-text {
+    @apply min-w-0 flex-1;
+  }
+  .pending-title {
+    @apply block text-sm/5 font-semibold text-heading;
+  }
+  .pending-detail {
+    @apply block text-[0.8125rem]/5 text-body-subtle;
+  }
+  .card-heading {
+    @apply mb-4 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1;
+    & h2 {
+      @apply m-0;
+    }
+  }
+  .section-heading {
+    @apply mt-8 mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1;
+    & h2 {
+      @apply m-0;
+    }
   }
   /* Carregando (#1279): barras cinza na forma do conteúdo, pulsando devagar; sem movimento quando
      a pessoa pede menos animação. O texto vai para o leitor de tela. */

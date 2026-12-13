@@ -1,4 +1,4 @@
-"""Template context of the platform pages: the lazy update notice (#501) and the apps' screens (#1058)."""
+"""Template context of the platform pages: the lazy update notice (#501), the apps' screens (#1058) and the search (#1276)."""
 
 from django.utils.functional import SimpleLazyObject
 
@@ -75,3 +75,27 @@ def platform_app_screens(request):
             }
         )
     return {"platform_app_screens": entries}
+
+
+def platform_search(request):
+    """The header's search box and the Ctrl K palette on /platform/ (#1276), for whoever holds a platform role.
+
+    The organization's own processor fills the same names inside ``/o/<org>/``; here they point to the
+    platform's search, which answers each group by the guard of the screen it links to.
+    """
+    from skeleton.accounts.platform import platform_capabilities
+
+    user = getattr(request, "user", None)
+    if (
+        not getattr(request, "path", "").startswith("/platform/")
+        or not getattr(user, "is_authenticated", False)
+        or not platform_capabilities(user)
+    ):
+        return {}
+    from django.urls import reverse
+
+    return {
+        "global_search_url": reverse("platform:search"),
+        "global_search_palette_url": reverse("platform:search-palette"),
+        "global_search_scope": "platform",
+    }

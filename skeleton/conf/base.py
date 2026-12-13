@@ -117,6 +117,7 @@ TEMPLATES = [
                 "skeleton.web.navigation.organization_shell",
                 "skeleton.accounts.platform.platform_admin_context",
                 "skeleton.web.platform.context.platform_update_notice",
+                "skeleton.web.platform.context.platform_search",
                 "skeleton.web.platform.context.platform_notifications",
                 "skeleton.web.platform.context.platform_app_screens",
             ]
