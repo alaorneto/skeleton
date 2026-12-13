@@ -263,6 +263,23 @@ svg[data-icon] {
     @apply mt-1 font-mono text-xs/5 break-all text-body-subtle;
   }
 
+  /* Menu "…" de ações raras (#1261): <details class="more-menu">, sem script. */
+  .more-menu {
+    @apply relative;
+    & > summary {
+      @apply list-none [&::-webkit-details-marker]:hidden;
+    }
+  }
+  .more-menu-panel {
+    @apply absolute end-0 top-full z-40 mt-1.5 flex min-w-56 flex-col gap-0.5 rounded-card border border-default bg-neutral-primary-soft p-1.5 shadow-pop;
+    & form {
+      @apply contents;
+    }
+    & button.nav-link {
+      @apply w-full cursor-pointer border-0 bg-transparent text-start;
+    }
+  }
+
   /* Item destrutivo de menu (#1259): sempre o último, depois de .dropdown-separator. */
   .dropdown-separator {
     @apply my-1 border-t border-default;

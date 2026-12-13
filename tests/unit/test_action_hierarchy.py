@@ -17,3 +17,23 @@ def test_no_primary_button_inside_a_table_cell(subtests):
         for cell in CELL.findall(text):
             with subtests.test(template=str(template.relative_to(ROOT))):
                 assert "btn-primary" not in cell
+
+
+TOOLBAR = re.compile(r'<nav class="toolbar"[^>]*>(.*?)</nav>', re.S)
+MORE = re.compile(r'<details class="more-menu">.*?</details>', re.S)
+# Toolbars whose buttons belong to exclusive states, so at most three ever show together.
+EXCLUSIVE_STATES = {
+    "flows/templates/skeleton/flows/instance.html": "suspend, resume and retry each need a different state",
+}
+
+
+def test_a_page_header_shows_at_most_three_actions(subtests):
+    """Primary plus up to two secondaries; the rest in the "…" menu, which counts as one (#1261)."""
+    for template in sorted(ROOT.rglob("templates/**/*.html")):
+        name = template.relative_to(ROOT).as_posix()
+        if name in EXCLUSIVE_STATES:
+            continue
+        for toolbar in TOOLBAR.findall(template.read_text(encoding="utf-8")):
+            visible = MORE.sub('<span class="btn more">', toolbar)
+            with subtests.test(template=name):
+                assert len(re.findall(r'class="btn ', visible)) <= 3

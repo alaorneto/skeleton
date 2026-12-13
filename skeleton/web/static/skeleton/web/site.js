@@ -1313,3 +1313,19 @@ enhance(document);
     if (option) mark(options().indexOf(option));
   });
 })();
+
+// "…" menus (#1261): a click outside or Esc closes an open <details class="more-menu">; without a
+// script the menu still opens and closes by its own summary.
+(() => {
+  const menus = () => document.querySelectorAll("details.more-menu[open]");
+  document.addEventListener("click", event => {
+    for (const menu of menus()) if (!menu.contains(event.target)) menu.open = false;
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key !== "Escape") return;
+    for (const menu of menus()) {
+      menu.open = false;
+      menu.querySelector("summary").focus();
+    }
+  });
+})();
