@@ -74,6 +74,8 @@ def running(worker, **options):
         yield thread
     finally:
         worker.stop()
+        # An idle worker sees the stop only when its wait ends (up to ``idle_sleep``): wake it (#1290).
+        notify()
         thread.join(LIMIT_S)
         assert not thread.is_alive() and failures == []
 
@@ -94,6 +96,23 @@ def test_a_job_enqueued_for_an_idle_worker_starts_at_once(organization):
         queue(organization)
         assert started.wait(LIMIT_S)
     assert moments[0] - sent < 0.2
+
+
+def test_a_worker_back_to_waiting_stops_when_the_block_ends(organization):
+    """``stop()`` alone is seen only when the wait ends (#1290): the block wakes the worker it stops."""
+    worker = Worker(worker_id="stop")
+    with running(worker, idle_sleep=60.0):
+        until(lambda: worker._listener is not None and worker._listener.listening)
+        waits, wait = [], worker._listener.wait
+
+        def watched(seconds):
+            waits.append(started.is_set())  # True once the job ran: the worker is idle again.
+            return wait(seconds)
+
+        worker._listener.wait = watched
+        queue(organization)
+        assert started.wait(LIMIT_S)
+        until(lambda: True in waits)
 
 
 def test_the_notice_carries_no_data_and_arrives_only_at_commit(organization):

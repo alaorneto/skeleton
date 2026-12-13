@@ -19,15 +19,15 @@ from skeleton.system.slow_calls import SlowCalls
 # Pages that still ask the agent while drawing, each with its reason (#1165). Never add to this
 # list: move the call to a deferred region, a POST action or a job instead (docs/ui-design.md).
 KNOWN_EXCEPTIONS: dict[str, str] = {
-    "skeleton.web.platform.updates:sources": (
+    "skeleton.web.platform.updates_sources:sources": (
         "the source form needs the agent's listing, read from its local file without the network (#1165)"
     ),
-    "skeleton.web.platform.updates:publishers": (
+    "skeleton.web.platform.updates_sources:publishers": (
         "the publisher form needs the agent's listing, read from its local file without the network (#1165)"
     ),
     "skeleton.web.platform.updates:preview": "a plan being prepared: a flow with its own status route (#1163)",
-    "skeleton.web.platform.updates:agent_wait": "waits for the agent's restart: a flow with a status route (#1163)",
-    "skeleton.web.platform.updates:operation": "an operation in progress: a flow with its own status route (#1163)",
+    "skeleton.web.platform.updates_agent:agent_wait": "waits for the agent's restart: a flow with a status route (#1163)",
+    "skeleton.web.platform.updates_operation:operation": "an operation in progress: a flow with its own status route (#1163)",
 }
 
 

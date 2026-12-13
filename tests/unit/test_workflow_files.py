@@ -75,3 +75,13 @@ def test_installed_workflows_match_the_skill_templates():
         name = f".github/workflows/{template.name}"
         text = (ROOT / name).read_text(encoding="utf-8").replace("\r\n", "\n")
         assert manifest["files"].get(name) == hashlib.sha256(text.encode("utf-8")).hexdigest(), name
+
+
+def test_every_apt_update_drops_the_runner_images_microsoft_repository():
+    """A third-party repository of the runner image refusing (403) never fails a job (#1291)."""
+    drop = "sudo find /etc/apt/sources.list.d -name '*microsoft*' -delete"
+    for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        text = path.read_text(encoding="utf-8")
+        for match in re.finditer(r"apt-get \$APT_OPTIONS update", text):
+            before = text[: match.start()]
+            assert before.rfind(drop) > before.rfind("- name:"), f"{path.name}: apt-get update without {drop!r}"

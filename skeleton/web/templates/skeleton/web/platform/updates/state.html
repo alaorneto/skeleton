@@ -1,1 +1,1 @@
-{% load skeleton_format %}{{ operation.state|status_badge:"updates" }}
+{% load skeleton_format %}<span data-operation-state="{{ operation.state }}">{{ operation.state|status_badge:"updates" }}</span>

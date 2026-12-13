@@ -693,3 +693,28 @@ def test_the_console_lists_the_problems_the_quick_checks_find(service, tmp_path)
     page = browser.get()["html"]
     assert "<h2>Diagnóstico</h2>" in page and "maintenance_on" in page
     assert str(service.store.root) not in page
+
+
+def test_a_slow_action_records_its_start_before_a_fast_worker_ends_it(service, tmp_path, monkeypatch):
+    """The history reads start, then end: a worker that finishes at once never records its end first."""
+
+    class Instant(threading.Thread):
+        def start(self):  # The worker runs to its end before the request goes on.
+            self.run()
+
+        def is_alive(self):
+            return False
+
+        def join(self, timeout=None):
+            return None
+
+    monkeypatch.setattr(rescue.threading, "Thread", Instant)
+    conflict(service)
+    browser = session(service)
+    source = service.backend.active()
+    service.backend.active = lambda: tmp_path / "elsewhere"
+    assert result_of(browser.run("repoint")) == "started_repoint"
+    service.backend.active = lambda: source
+    events = [(event["event"], event.get("action")) for event in recorded(service)]
+    assert events[-2:] == [("action_started", "repoint"), ("action_finished", "repoint")]
+    assert [event for event, _ in events].count("action_started") == 1

@@ -650,10 +650,15 @@ class DeploymentService:
             log_internal_error(error)
 
     def settle(self, operation: JSON, **changes: Any) -> None:
-        """Change the operation's fields, such as its state, without a new stage in its events."""
+        """Change the operation's fields, such as its state, without a new stage in its events.
+
+        The public status follows (#1244): a failure that waits for the administrator must turn the
+        maintenance page from "in progress" to "waits for a decision", and offer the console.
+        """
         operation.update(changes)
         operation["updated_at"] = now()
         self.store.put("operations", operation["id"], operation)
+        self.publish_status(operation)
 
     def maintain(self, operation: JSON) -> None:
         atomic_json(

@@ -433,6 +433,8 @@ class Console:
         self.root = Path(service.store.root)
         self.sessions = RescueSessions(self.root)
         self.codes = RescueCodes(self.root)
+        # The start of the action this request runs, recorded once and before a worker can finish it.
+        self._starting = threading.local()
 
     # ------------------------------------------------------------------ what the platform page asks
 
@@ -882,14 +884,23 @@ class Console:
         if name not in ACTIONS or name not in situation["actions"]:
             record_event(self.root, "action_refused", result="action_unavailable", **fields)
             return self._redirect("refused_action_unavailable"), False
+        self._starting.fields = fields
         try:
             restart = ACTIONS[name].run(self, situation, request.form)
         except AgentError as error:
+            self._starting.fields = None
             record_event(self.root, "action_refused", result=error.code, **fields)
             code = error.code if RESULT.fullmatch("refused_" + error.code) else "action_unavailable"
             return self._redirect("refused_" + code), False
-        record_event(self.root, "action_started", **fields)
+        self._started()
         return self._redirect("started_" + name), restart
+
+    def _started(self) -> None:
+        """Record the start of this request's action, once: a slow action does it before its worker runs."""
+        fields = getattr(self._starting, "fields", None)
+        if fields:
+            self._starting.fields = None
+            record_event(self.root, "action_started", **fields)
 
     # ------------------------------------------------------------------ actions
 
@@ -926,6 +937,7 @@ class Console:
             atomic_json(path, {"action": action, "state": "done", "at": _when(time.time())})
             record_event(self.root, "action_finished", action=action)
 
+        self._started()  # The history reads start, then end, however fast the worker is.
         self.service.worker = threading.Thread(target=target, daemon=False, name=f"rescue-{action}")
         self.service.worker.start()
 

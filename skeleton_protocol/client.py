@@ -436,6 +436,10 @@ class AgentClient:
         """Last check of the sources and the update paths, recalculated; the agent stays offline (#493)."""
         return self._request("GET", "/updates/status", timeout=timeout)
 
+    def advice(self, *, timeout=STATUS_TIMEOUT):
+        """What can be done about updates now (#1242); an older agent answers ``not_found``."""
+        return self._request("GET", "/updates/advice", timeout=timeout)
+
     def cluster(self):
         """The cluster of agents (#678), sanitized: ``{"mode": "single"}`` on one node."""
         return sanitize_cluster(self._request("GET", "/cluster", timeout=5))
