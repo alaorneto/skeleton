@@ -3,7 +3,7 @@
   <h2 id="agent-settings-values" class="section-heading mb-3">{% translate "Valores em uso" %}</h2>
   <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Ajuste" %}</th><th scope="col">{% translate "Valor" %}</th><th scope="col">{% translate "Origem" %}</th></tr></thead><tbody>
   {% for row in settings_rows %}<tr><td data-label="{% translate "Ajuste" %}"><span class="cell-primary">{{ row.label }}</span><span class="cell-secondary">{{ row.help }}</span></td><td data-label="{% translate "Valor" %}" class="break-all">{{ row.value }}</td><td data-label="{% translate "Origem" %}">{{ row.origin_label }}</td></tr>
-  {% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("O agente não devolveu nenhum ajuste.") icon="updates"|concept_icon %}{% endfor %}
+  {% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("O agente não devolveu nenhum ajuste.") hint=_("Tente de novo em instantes; o agente pode estar reiniciando.") icon="updates"|concept_icon %}{% endfor %}
   </tbody></table></div>
 </section>
 {% for row in settings_rows %}<details class="card mt-4" id="setting-{{ row.key }}"><summary class="font-medium text-heading">{% blocktranslate with name=row.label %}Alterar: {{ name }}{% endblocktranslate %}</summary>
@@ -20,6 +20,6 @@
   <h2 id="agent-settings-history" class="section-heading">{% translate "Histórico de ajustes" %}</h2>
   <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Quando" %}</th><th scope="col">{% translate "Ajuste" %}</th><th scope="col">{% translate "Mudança" %}</th><th scope="col">{% translate "Quem" %}</th></tr></thead><tbody>
   {% for entry in history %}<tr><td data-label="{% translate "Quando" %}">{{ entry.at|moment }}</td><td data-label="{% translate "Ajuste" %}" class="font-medium text-heading">{{ entry.label }}</td><td data-label="{% translate "Mudança" %}" class="break-all">{{ entry.change }}</td><td data-label="{% translate "Quem" %}">{{ entry.actor }}</td></tr>
-  {% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum ajuste foi mudado por esta tela.") icon="updates"|concept_icon %}{% endfor %}
+  {% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum ajuste foi mudado por esta tela.") hint=_("Cada ajuste mudado aqui fica registrado nesta lista.") icon="updates"|concept_icon %}{% endfor %}
   </tbody></table></div>
 </section>{% endif %}

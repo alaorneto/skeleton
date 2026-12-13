@@ -16,7 +16,7 @@ e-mail principal não tem "Remover". A única ação primária é "Adicionar e-m
     {% if address.verified and not address.primary %}<form method="post" action="{{ email_url }}">{% csrf_token %}<input type="hidden" name="email" value="{{ address.email }}"><button type="submit" name="action_primary" class="btn btn-secondary btn-sm">{% translate "Tornar principal" %}<span class="sr-only"> {{ address.email }}</span></button></form>{% endif %}
     {% if not address.primary %}<a class="btn btn-danger-outline btn-sm" href="{% url 'account_email_remove' address.pk %}">{% include "skeleton/web/components/icon.html" with name="trash" %}{% translate "Remover" %}<span class="sr-only"> {{ address.email }}</span></a>{% endif %}
   </div></td>
-</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhum e-mail na conta.") icon="email"|concept_icon %}{% endfor %}
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhum e-mail na conta.") hint=_("Acrescente um e-mail abaixo para receber avisos e recuperar o acesso.") icon="email"|concept_icon %}{% endfor %}
 </tbody></table></div>
 {% if can_add_email %}
 <section class="mt-8" aria-labelledby="add-email-heading">

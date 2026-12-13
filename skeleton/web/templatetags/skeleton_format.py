@@ -383,6 +383,69 @@ def marker(code, label=None):
     return format_html('<span class="badge badge-{}">{}</span>', tone, text if label is None else label)
 
 
+@register.filter
+def initials(name):
+    """Up to two letters of a person's name for ``components/avatar.html`` (#1259).
+
+    The first letter or digit of the first and of the last word, upper case: "Ana Maria Souza" → "AS",
+    "ana" → "A". Empty, ``None`` or a name without letters gives "", and the avatar shows the icon.
+    """
+    words = [word for word in str(name or "").split() if any(char.isalnum() for char in word)]
+    if not words:
+        return ""
+    picked = [words[0], words[-1]] if len(words) > 1 else words[:1]
+    return "".join(next(char for char in word if char.isalnum()) for word in picked).upper()
+
+
+@register.filter
+def with_offsets(parts):
+    """The parts of ``components/distribution.html`` with ``offset``: the sum of the previous percents.
+
+    A part without a number counts as zero; the result never passes 100, so the bar never overflows.
+    """
+    rows, offset = [], 0.0
+    for part in parts or ():
+        try:
+            percent = max(0.0, min(float(part.get("percent") or 0), 100.0 - offset))
+        except (TypeError, ValueError):
+            percent = 0.0
+        rows.append({**part, "percent": round(percent, 3), "offset": round(offset, 3)})
+        offset += percent
+    return rows
+
+
+@register.filter
+def split_tabs(tabs, limit=6):
+    """``{"visible": [...], "more": [...]}`` for ``components/link-tabs.html`` (#1258).
+
+    Up to ``limit`` tabs stay in the row; with more, the row keeps ``limit - 1`` and the rest go to
+    "Mais". The current tab is always in the row: when it would be hidden, it takes the last place.
+    """
+    tabs = list(tabs or ())
+    if len(tabs) <= limit:
+        return {"visible": tabs, "more": []}
+    visible, more = tabs[: limit - 1], tabs[limit - 1 :]
+    current = next((tab for tab in more if tab.get("current")), None)
+    if current is not None:
+        more.remove(current)
+        more.insert(0, visible.pop())
+        visible.append(current)
+    return {"visible": visible, "more": more}
+
+
+@register.simple_tag(takes_context=True)
+def undo_action(context, message):
+    """``{% undo_action message as undo %}``: the undo of a message (#1260), shown once; or ``None``."""
+    from skeleton.web.undo import pop_undo
+
+    request = context.get("request")
+    if request is None:
+        return None
+    undo = pop_undo(request, message)
+    # On the page of the undo itself (the restore form), the page's own form already does it.
+    return None if undo and undo["url"] == request.path else undo
+
+
 @register.filter(name="concept_icon")
 def concept_icon_filter(concept):
     """``with name="billing"|concept_icon``: the one icon of a concept (#768)."""

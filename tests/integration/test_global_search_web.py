@@ -336,3 +336,54 @@ def test_a_restricted_organization_still_searches(scenario):
         api = reverse("api:search", kwargs={"organization_id": scenario.a.pk})
         assert member.get(api, {"q": "contr"}).status_code == 200
         assert member.post(api, {"q": "contr"}).status_code == 403  # Not the page: the exemption is not for it.
+
+
+PALETTE = 'id="search-palette"'
+
+
+def palette_url(organization):
+    return reverse("web:search-palette", kwargs={"organization_id": organization.pk})
+
+
+def test_command_palette(scenario, subtests):
+    """The Ctrl K palette (#1257): drawn with the header box, searched by POST with CSRF into a fragment."""
+    dashboard = reverse("web:dashboard", kwargs={"organization_id": scenario.a.pk})
+    with subtests.test("the dialog comes with the header box and names its fragment route"):
+        content = login(scenario.member).get(dashboard).content.decode()
+        dialog = re.search(r'<dialog class="palette".*?</dialog>', content, re.DOTALL).group(0)
+        assert f'data-palette-url="{palette_url(scenario.a)}"' in dialog
+        assert f'method="post" action="{page(scenario.a)}"' in dialog and 'name="csrfmiddlewaretoken"' in dialog
+        assert 'role="combobox"' in dialog and 'aria-controls="search-palette-results"' in dialog
+        assert "data-palette-hint hidden" in content  # The shortcut hint shows only once site.js runs.
+    with subtests.test("no box, no dialog and no shortcut hint"):
+        with table_spec_override(KEY, global_search=None), isolated_search_providers(keep_existing=False):
+            content = login(scenario.member).get(dashboard).content.decode()
+            assert PALETTE not in content and "data-palette-hint" not in content
+        assert PALETTE not in login(scenario.member).get(reverse("web:home")).content.decode()
+    with subtests.test("POST with the CSRF token answers the groups as a fragment, without the shell"):
+        csrf = login(scenario.member, enforce_csrf_checks=True)
+        token = re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', csrf.get(dashboard).content.decode()).group(1)
+        response = csrf.post(palette_url(scenario.a), {"q": "contr", "csrfmiddlewaretoken": token})
+        content = response.content.decode()
+        assert response.status_code == 200 and "no-store" in response["Cache-Control"]
+        assert "<html" not in content and "app-header" not in content
+        assert 'role="option"' in content and "Contrato de locação" in content
+        assert "Contrato confidencial" not in content and "outra organização" not in content
+        assert "<script>alert(1)</script>" not in content and "&lt;script&gt;" in content
+        assert_term_in_no_address(response, "contr")
+    with subtests.test("without the token the POST is refused"):
+        assert (
+            login(scenario.member, enforce_csrf_checks=True).post(palette_url(scenario.a), {"q": "contr"}).status_code
+            == 403
+        )
+    with subtests.test("GET never searches"):
+        assert login(scenario.member).get(palette_url(scenario.a), {"q": "contr"}).status_code == 405
+    with subtests.test("a short term says how long it must be"):
+        content = login(scenario.member).post(palette_url(scenario.a), {"q": "c"}).content.decode()
+        assert "Use de 2 a 200 caracteres." in content and 'role="option"' not in content
+    with subtests.test("no match"):
+        assert (
+            "Nenhum resultado." in login(scenario.member).post(palette_url(scenario.a), {"q": "zzzz"}).content.decode()
+        )
+    with subtests.test("another organization's route stays closed"):
+        assert login(scenario.admin_a).post(palette_url(scenario.b), {"q": "contr"}).status_code == 404

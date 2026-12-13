@@ -27,7 +27,7 @@ revisão lida (CAS). A autorização é da view concreta que monta o PageEditor.
     {% if not row.last %}<form method="post" action="{{ row.move_url }}">{% csrf_token %}<input type="hidden" name="revision" value="{{ revision }}"><button type="submit" class="btn btn-secondary btn-sm" name="direction" value="down">{% translate "Descer" %}<span class="sr-only"> {% blocktranslate trimmed with number=row.number %}o bloco {{ number }}{% endblocktranslate %}</span></button></form>{% endif %}
     <a class="btn btn-danger-outline btn-sm" href="{{ row.delete_url }}">{% include "skeleton/web/components/icon.html" with name="trash" %}{% translate "Excluir" %}<span class="sr-only"> {% blocktranslate trimmed with number=row.number %}o bloco {{ number }}{% endblocktranslate %}</span></a>
   </div></td></tr>
-  {% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum bloco. Acrescente o primeiro abaixo.") icon="public_page"|concept_icon %}{% endfor %}
+  {% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhum bloco.") hint=_("Acrescente o primeiro abaixo.") icon="public_page"|concept_icon %}{% endfor %}
   </tbody></table></div>
 </section>
 

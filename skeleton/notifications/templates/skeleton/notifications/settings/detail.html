@@ -23,7 +23,7 @@
   {% else %}{% translate "Desligado: nenhum membro da organização recebe este aviso." %}{% endif %}</p>
   {% if config.can_disable and not config.locked_enabled and config.reason != "instance_disabled" %}
   {% if config.enabled %}<div class="form-actions"><a class="btn btn-danger-outline" href="{% url 'notifications:organization-setting-switch' organization_id kind.code 'disable' %}">{% translate "Desligar para todos" %}</a></div>
-  {% else %}<form method="post" action="{% url 'notifications:organization-setting-switch' organization_id kind.code 'enable' %}" class="form-actions">{% csrf_token %}<input type="hidden" name="revision" value="{% if config.setting %}{{ config.setting.revision }}{% endif %}"><button type="submit" class="btn btn-primary">{% translate "Ligar aviso" %}</button></form>{% endif %}
+  {% else %}<form method="post" action="{% url 'notifications:organization-setting-switch' organization_id kind.code 'enable' %}" class="form-actions">{% csrf_token %}<input type="hidden" name="revision" value="{% if config.setting %}{{ config.setting.revision }}{% endif %}"><button type="submit" class="btn btn-soft">{% translate "Ligar aviso" %}</button></form>{% endif %}
   {% endif %}
 </section>
 
