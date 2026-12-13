@@ -1015,6 +1015,30 @@ def global_search(request, organization_id):
 
 
 @tenant_page()
+@require_http_methods(["POST"])
+def global_search_palette(request, organization_id):
+    """The results of the command palette (Ctrl K, #1257): the groups of the search page, few per group.
+
+    Only ``POST`` with CSRF, like the search page (#1245): the term never reaches an address, a log or a
+    ``Referer``. The answer is a fragment (the list of options) that ``site.js`` puts in the dialog.
+    """
+    from skeleton.records.search import global_search as run_search
+    from skeleton.records.search import parse_page_request
+
+    context = {"organization_id": organization_id, "groups": [], "error": ""}
+    try:
+        term, _limit, _only = parse_page_request(request.POST)
+        context["groups"] = run_search(user=request.user, term=term, limit=PALETTE_LIMIT)
+    except ValidationError:
+        context["error"] = gettext("Use de 2 a 200 caracteres.")
+    return render(request, "skeleton/web/components/palette-results.html", context)
+
+
+# Results per group in the palette: enough to choose, few enough for the arrow keys (#1257).
+PALETTE_LIMIT = 5
+
+
+@tenant_page()
 def audit(request, organization_id):
     from skeleton.access.policies import is_organization_admin
     from skeleton.audit.filters import operation_choices, parse_audit_filters

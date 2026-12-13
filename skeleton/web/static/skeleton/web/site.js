@@ -1217,3 +1217,99 @@ enhance(document);
   if (action && action.matches(".btn-danger")) action = (action.closest(".form-actions, form") || main).querySelector(".btn-secondary");
   if (action && onScreen(action)) place(action);
 })();
+
+// Command palette (#1257): Ctrl K / Cmd K opens the dialog over the global search. The term goes by
+// POST with CSRF to the fragment route and never reaches an address; the server renders the list.
+(() => {
+  const dialog = document.getElementById("search-palette");
+  if (!dialog || typeof dialog.showModal !== "function") return;
+  const form = dialog.querySelector("form");
+  const input = dialog.querySelector("input[name=q]");
+  const results = dialog.querySelector(".palette-results");
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+  for (const hint of document.querySelectorAll("[data-palette-hint]")) {
+    hint.textContent = mac ? "⌘ K" : "Ctrl K";
+    hint.hidden = false;
+  }
+  let opener = null;
+  let timer = 0;
+  let controller = null;
+  let active = -1;
+  const options = () => [...results.querySelectorAll("[role=option]")];
+  const mark = index => {
+    const list = options();
+    active = list.length ? (index + list.length) % list.length : -1;
+    list.forEach((option, position) => option.setAttribute("aria-selected", String(position === active)));
+    if (active >= 0) {
+      input.setAttribute("aria-activedescendant", list[active].id);
+      list[active].scrollIntoView({block: "nearest"});
+    } else input.removeAttribute("aria-activedescendant");
+  };
+  const clear = () => {
+    results.replaceChildren();
+    input.setAttribute("aria-expanded", "false");
+    mark(-1);
+  };
+  const search = async () => {
+    const term = input.value.trim();
+    if (controller) controller.abort();
+    if (term.length < 2) return clear();
+    controller = new AbortController();
+    try {
+      const response = await fetch(dialog.dataset.paletteUrl, {
+        method: "POST",
+        body: new FormData(form),
+        credentials: "same-origin",
+        headers: {"X-Requested-With": "fetch"},
+        signal: controller.signal,
+      });
+      if (!response.ok) return;
+      const html = await response.text();
+      results.replaceChildren(document.createRange().createContextualFragment(html));
+      input.setAttribute("aria-expanded", options().length ? "true" : "false");
+      mark(options().length ? 0 : -1);
+    } catch (error) {
+      if (error.name !== "AbortError") clear();
+    }
+  };
+  const open = () => {
+    if (dialog.open) return;
+    opener = document.activeElement;
+    dialog.showModal();
+    input.select();
+  };
+  dialog.addEventListener("close", () => {
+    if (controller) controller.abort();
+    input.value = "";
+    clear();
+    if (opener && typeof opener.focus === "function") opener.focus();
+  });
+  dialog.addEventListener("click", event => { if (event.target === dialog) dialog.close(); });
+  document.addEventListener("keydown", event => {
+    if (event.key.toLowerCase() === "k" && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
+      event.preventDefault();
+      open();
+    }
+  });
+  input.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(search, 180);
+  });
+  input.addEventListener("keydown", event => {
+    if (event.key === "Escape") {
+      // A search field clears itself on the first Esc; in the palette, Esc always closes.
+      event.preventDefault();
+      dialog.close();
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      mark(active + (event.key === "ArrowDown" ? 1 : -1));
+    } else if (event.key === "Enter" && active >= 0) {
+      event.preventDefault();
+      window.location.assign(options()[active].href);
+    }
+  });
+  results.addEventListener("mousemove", event => {
+    const option = event.target.closest("[role=option]");
+    if (option) mark(options().indexOf(option));
+  });
+})();

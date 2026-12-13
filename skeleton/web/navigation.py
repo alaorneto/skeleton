@@ -770,6 +770,7 @@ def _signed_in_shell(request: HttpRequest, user: Any, site: Any) -> dict[str, An
     # gate this person passes, by what the shell already read.
     if global_search_declared(capabilities=capabilities, table_permissions=facts["table_permissions"]):
         values["global_search_url"] = reverse("web:search", kwargs={"organization_id": organization_id})
+        values["global_search_palette_url"] = reverse("web:search-palette", kwargs={"organization_id": organization_id})
     if site is None:
         icon = values["organization_brand"].get("icon_key", "")
         if icon:

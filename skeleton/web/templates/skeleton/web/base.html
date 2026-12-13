@@ -41,7 +41,8 @@
     </nav>
     {% endif %}
   </div>
-</header>{% endblock %}
+</header>
+{% if global_search_palette_url and csrf_token and user.is_authenticated and not request.mfa_enrollment_pending %}{% include "skeleton/web/components/palette.html" %}{% endif %}{% endblock %}
 {% block main %}
 <div class="mx-auto w-full max-w-7xl min-w-0 px-4 sm:px-6 lg:px-8 {% block shell_class %}{% if organization_id and not request.mfa_enrollment_pending %}with-sidebar{% endif %}{% endblock %}">
   {% block sidebar %}{% if organization_id and not request.mfa_enrollment_pending %}{% include "skeleton/web/components/org-sidebar.html" %}{% endif %}{% endblock %}

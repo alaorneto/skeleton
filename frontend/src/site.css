@@ -368,6 +368,53 @@ svg[data-icon] {
       @apply min-w-0 flex-1 py-1.5 text-sm/5;
     }
   }
+  /* Dica do atalho da paleta (#1257): site.js mostra só onde o atalho existe. */
+  .header-kbd {
+    @apply hidden shrink-0 rounded-sm border border-default bg-neutral-secondary-soft px-1.5 py-0.5 font-sans text-[0.6875rem]/4 font-medium text-body-subtle xl:inline-block;
+  }
+  /* Paleta de comandos (#1257): diálogo modal sobre a busca global. */
+  .palette {
+    @apply m-auto mt-[12vh] w-[min(40rem,calc(100vw-2rem))] max-w-none overflow-hidden rounded-card border border-default bg-neutral-primary-soft p-0 text-body shadow-pop backdrop:bg-heading/30;
+  }
+  .palette-form {
+    @apply flex items-center gap-3 border-b border-default px-4;
+    & input {
+      @apply min-w-0 flex-1 border-0 bg-transparent px-0 py-4 text-base text-heading shadow-none ring-0 focus:ring-0 focus:outline-none [&::-webkit-search-cancel-button]:hidden;
+    }
+  }
+  .palette :is(kbd) {
+    @apply rounded-sm border border-default bg-neutral-secondary-soft px-1.5 py-0.5 font-sans text-[0.6875rem]/4 font-semibold text-body-subtle;
+  }
+  .palette-results {
+    @apply max-h-[min(60vh,28rem)] overflow-y-auto p-2 empty:hidden;
+  }
+  .palette-group ul {
+    @apply m-0 list-none p-0;
+  }
+  .palette-group + .palette-group {
+    @apply mt-2;
+  }
+  .palette-group-label {
+    @apply px-3 pt-2 pb-1 text-xs/5 font-semibold text-body-subtle label-case;
+  }
+  .palette-option {
+    @apply flex flex-col rounded-base px-3 py-2 text-heading no-underline aria-selected:bg-brand-softer aria-selected:text-fg-brand;
+  }
+  .palette-option-label {
+    @apply truncate text-sm/5 font-medium;
+  }
+  .palette-option-detail {
+    @apply truncate text-xs/5 text-body-subtle;
+  }
+  .palette-empty {
+    @apply px-3 py-6 text-center text-sm text-body-subtle;
+  }
+  .palette-footer {
+    @apply flex gap-4 border-t border-default px-4 py-2 text-xs text-body-subtle max-sm:hidden;
+    & span {
+      @apply flex items-center gap-1;
+    }
+  }
   .header-search-link {
     @apply max-md:hidden lg:hidden;
   }

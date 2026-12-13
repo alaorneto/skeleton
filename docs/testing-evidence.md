@@ -4,6 +4,14 @@ Registro do que rodou em cada rodada, com os comandos da época. As rodadas ante
 
 As rodadas anteriores à primeira release publicada (`v0.1.0`, #569) citam números de versão do desenvolvimento ("core/agente 0.3.0", "0.4.0", "0.5.0"), que nunca foram publicados e não correspondem às releases de mesmo número: são marcos internos daquela época, conservados como foram registrados. As versões publicadas e o que cada uma trouxe estão no [CHANGELOG](../CHANGELOG.md).
 
+## Paleta de comandos (#1257)
+
+Rodada de 2026-12-13, Windows, PostgreSQL local de `tools/dev_postgres.py` com a role runtime, depois do merge da `main` com #1245:
+
+- `pytest tests/integration/test_global_search_web.py tests/integration/test_organization_site_shell.py tests/integration/test_navigation_shell.py -n 8`: 35 passaram, 49 subtestes (inclui `test_command_palette`: diálogo só com a caixa do cabeçalho, `POST` com CSRF devolvendo o fragmento sem o shell e com texto escapado, 403 sem token, 405 em `GET`, termo curto, nenhum resultado e 404 para quem não é da organização).
+- `npm run build` e `npm run check` em `frontend/`.
+- Navegador (1280 × 800, claro e escuro), administrador da organização com o provedor de pessoas do núcleo: Ctrl K abre o diálogo com foco no campo; "smoke" mostra o grupo Pessoas; a requisição é `POST /o/<org>/search/palette/` sem query string; Enter abre o vínculo sem termo na URL; Esc fecha na primeira vez e devolve o foco à caixa do cabeçalho. A primeira rodada mostrou que Esc só limpava o campo de busca e que a lista tinha marcador; os dois foram corrigidos antes deste registro.
+
 ## Shell em duas colunas, níveis de navegação, componentes e aviso com desfazer (#1256, #1258, #1259, #1260, #1261)
 
 Rodada de 2026-12-12, Windows, PostgreSQL local de `tools/dev_postgres.py` com a role runtime:
