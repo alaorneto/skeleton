@@ -27,7 +27,7 @@
   {% if publisher_form %}<p class="mt-1 mb-5 text-sm/6 text-body">{% translate "Informe o identificador e a chave pública Ed25519 que o publicador divulga. A página mostra a impressão digital para você conferir antes de confirmar. O publicador cadastrado assina só aplicativos, nunca o núcleo." %}</p>
   <form method="post" action="{% url 'platform:updates-publishers' %}">{% csrf_token %}<input type="hidden" name="step" value="review">
     {% with form=publisher_form %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}{% endwith %}
-    <div class="form-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" %}{% translate "Conferir a chave" %}</button></div>
+    <div class="form-actions"><button type="submit" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="check" %}{% translate "Conferir a chave" %}</button></div>
   </form>
   {% elif review %}<p class="mt-1 text-sm/6 text-body">{% translate "Confirme a impressão digital acima ou cancele para começar de novo." %}</p>
   {% elif listing_loaded and not enabled %}<p class="mt-1 text-sm/6 text-body">{% translate "O operador do servidor desligou o cadastro pela plataforma (platform_publishers: false no arquivo do agente). A lista acima é só para leitura." %}</p>

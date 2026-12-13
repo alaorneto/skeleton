@@ -43,7 +43,7 @@
 
 <section aria-labelledby="appearance-themes">
   <div class="page-header"><div class="min-w-0"><h2 id="appearance-themes" class="section-heading">{% translate "Temas" %}</h2><p class="page-description">{% translate "Um tema ativo vale para a instância inteira, em até 5 segundos. Pré-visualize antes de ativar." %}</p></div>
-  <nav class="toolbar" aria-label="{% translate "Ações dos temas" %}"><a class="btn btn-primary" href="{% url 'platform:appearance-theme-create' %}">{% include "skeleton/web/components/icon.html" with name="plus" %}{% translate "Novo tema" %}</a></nav></div>
+  <nav class="toolbar" aria-label="{% translate "Ações dos temas" %}"><a class="btn btn-secondary" href="{% url 'platform:appearance-theme-create' %}">{% include "skeleton/web/components/icon.html" with name="plus" %}{% translate "Novo tema" %}</a></nav></div>
   <div class="card mb-4">
     <h3 class="mb-2 text-base font-semibold text-heading">{% translate "Instalar pacote de tema" %}</h3>
     {% include "skeleton/web/components/error-summary.html" with message=package_error title=_("Não foi possível instalar o pacote") extra_class="mb-4" %}

@@ -85,14 +85,14 @@ cobrança, só leitura.
       <h3 id="allowance-members-title" class="text-base">{% translate "Usuários contratados" %}</h3>
       <p class="mt-1 text-sm/6 text-body-subtle">{% blocktranslate with price=meter.contract_unit_amount|money:currency %}{{ price }} por usuário por mês, além da franquia dos pacotes.{% endblocktranslate %}</p>
       <input id="allowance-members" aria-labelledby="allowance-members-title" class="mt-3" type="number" name="quantity" min="0" max="100000" step="1" inputmode="numeric" required value="{% if meter.scheduled_quantity is not None %}{{ meter.scheduled_quantity }}{% else %}{{ meter.contracted_quantity }}{% endif %}">
-      <div class="form-actions"><button type="submit" class="btn btn-primary btn-sm">{% translate "Revisar e confirmar" %}</button></div>
+      <div class="form-actions"><button type="submit" class="btn btn-soft btn-sm">{% translate "Revisar e confirmar" %}</button></div>
     </form></li>{% endif %}{% endwith %}
     {% with meter=data.storage %}{% if meter.contract_unit_amount is not None %}<li class="card"><form method="get" action="{% url 'consumption-action' organization_id 'allowance' %}">
       <input type="hidden" name="metric" value="storage"><input type="hidden" name="expected_quantity" value="{% if meter.scheduled_quantity is not None %}{{ meter.scheduled_quantity }}{% else %}{{ meter.contracted_quantity }}{% endif %}">
       <h3 id="allowance-storage-title" class="text-base">{% translate "Espaço contratado (GB)" %}</h3>
       <p class="mt-1 text-sm/6 text-body-subtle">{% blocktranslate with price=meter.contract_unit_amount|money:currency %}{{ price }} por GB por mês, além da franquia dos pacotes.{% endblocktranslate %}</p>
       <input id="allowance-storage" aria-labelledby="allowance-storage-title" class="mt-3" type="number" name="quantity" min="0" max="100000" step="1" inputmode="numeric" required value="{% if meter.scheduled_quantity is not None %}{{ meter.scheduled_quantity }}{% else %}{{ meter.contracted_quantity }}{% endif %}">
-      <div class="form-actions"><button type="submit" class="btn btn-primary btn-sm">{% translate "Revisar e confirmar" %}</button></div>
+      <div class="form-actions"><button type="submit" class="btn btn-soft btn-sm">{% translate "Revisar e confirmar" %}</button></div>
     </form></li>{% endif %}{% endwith %}
     <li class="card"><form method="get" action="{% url 'consumption-action' organization_id 'cap' %}">
       <input type="hidden" name="expected_revision" value="{{ data.revision }}">

@@ -28,5 +28,5 @@
 <details class="create-panel"{% if open_panel == "provider" %} open{% endif %}><summary class="btn btn-secondary btn-sm">{% include "skeleton/web/components/icon.html" with name="plus" %}{% translate "Nova conta de provedor" %}</summary><form method="post" class="record-form card mt-3" action="{% url 'platform:billing-provider-create' %}">{% csrf_token %}
 <h3 class="text-base">{% translate "Nova conta de provedor" %}</h3>
 {% include "skeleton/web/components/form-errors.html" with form=provider_form %}{% include "skeleton/web/components/form-fields.html" with form=provider_form %}
-<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Criar conta" %}</button></div></form></details></section>
+<div class="form-actions"><button type="submit" class="btn btn-secondary">{% translate "Criar conta" %}</button></div></form></details></section>
 {% endblock %}
