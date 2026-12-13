@@ -27,3 +27,6 @@ var/
 .env.instance
 applications/*
 !applications/__init__.py
+
+# Roteiros gerados pelo build do sistema de design (DESIGN.md)
+design/tools/.build/
