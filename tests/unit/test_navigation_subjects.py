@@ -83,7 +83,8 @@ def test_a_subject_of_one_entry_joins_the_nearest_group():
     first = group_by_subject(
         [entry("Estoque", "Operação"), entry("Faturas", "Financeiro"), entry("Contas", "Financeiro")]
     )
-    assert labels(first) == [("Financeiro", ["Estoque", "Faturas", "Contas"])]
+    # It never passes ahead of the group it joins (#1316): the suite's order stays.
+    assert labels(first) == [("Financeiro", ["Faturas", "Contas", "Estoque"])]
 
 
 def test_without_subjects_everything_is_one_group_without_heading():
