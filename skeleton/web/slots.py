@@ -34,6 +34,7 @@ everything again and runs ``context`` with ``panel_html``; ``load_deferred=True`
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -56,11 +57,14 @@ from skeleton.system.slots import (
     KINDS_WITH_CONTEXT,
     Highlight,
     Notice,
+    SharedSavepointFailed,
     Slot,
     SlotContribution,
     SlotItem,
     get_slot,
+    in_shared_savepoint,
     subject_values,
+    transaction_broken,
     visible_contributions,
 )
 from skeleton.tenancy.context import current_context
@@ -270,28 +274,44 @@ def _entries(
         memo = {}
         setattr(request, _MEMO, memo)
     if key not in memo:
-        found = []
-        for contribution in visible_contributions(slot_name, user=request.user, subject=values):
-            if _deferred(slot, contribution) and not load_deferred:
-                # Its context runs in the region's own request, after the page (#1166).
-                url = slot_panel_url(slot, contribution, values)
-                found.append(_Entry(contribution, SlotItem(contribution, None, (), deferred_url=url)))
-                continue
-            entry = _run(request, slot, contribution, values)
-            if entry is not None:
-                found.append(entry)
-        memo[key] = tuple(found)
+        shown = visible_contributions(slot_name, user=request.user, subject=values)
+
+        def waits(contribution: SlotContribution) -> bool:
+            return _deferred(slot, contribution) and not load_deferred
+
+        def run(shared: bool) -> tuple[_Entry, ...]:
+            found = []
+            for contribution in shown:
+                if waits(contribution):
+                    # Its context runs in the region's own request, after the page (#1166).
+                    url = slot_panel_url(slot, contribution, values)
+                    found.append(_Entry(contribution, SlotItem(contribution, None, (), deferred_url=url)))
+                    continue
+                entry = _run(request, slot, contribution, values, shared=shared)
+                if entry is not None:
+                    found.append(entry)
+            return tuple(found)
+
+        size = sum(1 for contribution in shown if contribution.context is not None and not waits(contribution))
+        memo[key] = in_shared_savepoint(run, size=size)
     return memo[key]
 
 
-def _run(request: Any, slot: Slot, contribution: SlotContribution, subject: dict[str, UUID]) -> _Entry | None:
-    """Run ``context`` in a savepoint and resolve the links; ``None`` when the contribution is hidden."""
+def _run(
+    request: Any, slot: Slot, contribution: SlotContribution, subject: dict[str, UUID], *, shared: bool = False
+) -> _Entry | None:
+    """Run ``context`` in a savepoint and resolve the links; ``None`` when the contribution is hidden.
+
+    ``shared``: the slot's savepoint is already open (``in_shared_savepoint``, #1333), and an
+    unexpected error raises ``SharedSavepointFailed`` instead of being logged.
+    """
     try:
         if contribution.context is not None:
-            with transaction.atomic():  # A failed query of the app never breaks the page's transaction.
+            # A failed query of the app never breaks the page's transaction.
+            with nullcontext() if shared else transaction.atomic():
                 data = _checked(slot, contribution.context(request=request, actor=request.user, **subject))
                 if data is None and slot.kind in KINDS_WITH_CONTEXT:
-                    return None  # Nothing to show now: a highlight, notice or panel without data.
+                    return _hidden(shared)  # Nothing to show now: a highlight, notice or panel without data.
                 urls = _urls(slot, contribution, data, subject)
         else:
             data = _checked(slot, None)
@@ -299,11 +319,22 @@ def _run(request: Any, slot: Slot, contribution: SlotContribution, subject: dict
                 return None
             urls = _urls(slot, contribution, data, subject)
     except REFUSALS:
-        return None
+        return _hidden(shared)
     except Exception as error:  # noqa: BLE001 - a contribution never takes the owner screen down
+        if shared:
+            raise SharedSavepointFailed from error
         log_internal_error(FAILED_EVENT, error, source="web:slots", reason_code=contribution.name)
         return _Entry(contribution, None) if slot.kind == "panel" else None
+    if shared and transaction_broken():
+        raise SharedSavepointFailed
     return _Entry(contribution, SlotItem(contribution, data, urls))
+
+
+def _hidden(shared: bool) -> None:
+    """A contribution hidden by a refusal or by having nothing to show; in the slot's savepoint, only if it holds."""
+    if shared and transaction_broken():
+        raise SharedSavepointFailed
+    return None
 
 
 def _checked(slot: Slot, data: Any) -> Any:

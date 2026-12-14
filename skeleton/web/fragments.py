@@ -61,6 +61,8 @@ def deferred_region_html(
     The same block as ``{% deferred_region %}``: ``label`` while it loads, ``title`` for the link
     without JavaScript, ``timeout`` and ``refresh`` in seconds. ``ValueError`` for a URL that is not
     a local path or an option out of range: a programming error of the page, never client input.
+    ``request`` is accepted and not used: the block needs nothing of it, and rendering with it would
+    run every context processor of the shell again, with their queries, for each region (#1333).
     """
     if local_path(url) is None:
         raise ValueError("deferred_region_html takes a local path reversed on the server.")
@@ -80,7 +82,6 @@ def deferred_region_html(
                 "timeout_ms": timeout * 1000,
                 "refresh_ms": refresh * 1000 if refresh else None,
             },
-            request=request,
         )
     )
 

@@ -285,6 +285,57 @@ def test_context_runs_once_per_request_and_the_cost_is_fixed(scenario, calls):
     assert not any("access_tablepermission" in query["sql"] for query in again.captured_queries)
 
 
+def test_the_contributions_of_a_slot_share_one_savepoint_and_a_failure_runs_them_apart(scenario, calls, caplog):
+    """Two statements per contribution were the fixed cost of a slot (#1333): one savepoint holds them
+    all; a failure rolls it back and the slot runs again, one savepoint each, logged once."""
+    from django.db import ProgrammingError
+
+    from skeleton.web.fragments import deferred_region_html
+
+    def visible(*, actor, customer_id):
+        return True
+
+    def second(*, request, actor, customer_id):
+        calls.append(("second", False))
+        return Highlight(label="Segundo", value="1")
+
+    def caught_then_refused(*, request, actor, customer_id):
+        # The app swallows a database error outside a savepoint of its own: only psycopg knows.
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT * FROM table_that_does_not_exist")
+        except ProgrammingError:
+            raise Forbidden() from None
+
+    def savepoints(captured):
+        return [query["sql"] for query in captured.captured_queries if query["sql"].startswith("SAVEPOINT")]
+
+    contribute(SlotContribution(HIGHLIGHTS, f"{CRM}.second", CRM, "Segundo", context=second, visible=visible))
+    contribute(SlotContribution(HIGHLIGHTS, f"{CRM}.third", CRM, "Terceiro", context=second, visible=visible))
+    customer = uuid4()
+    with acting_as(scenario.member, scenario.a) as actor:
+        with CaptureQueriesContext(connection) as healthy:
+            items = resolve_slot(request_for(actor), HIGHLIGHTS, customer_id=customer)
+        assert [item.contribution.name for item in items] == [f"{CRM}.loyalty", f"{CRM}.second", f"{CRM}.third"]
+        assert len(savepoints(healthy)) == 2  # One for the two ``visible``, one for the three contexts.
+
+        with CaptureQueriesContext(connection) as placeholder:
+            deferred_region_html(f"/o/{scenario.a.pk}/apps/{CRM}/x/", request=request_for(actor))
+        assert placeholder.captured_queries == []  # No context processor of the shell runs for it.
+
+        last = SlotContribution(HIGHLIGHTS, f"{CRM}.caught", CRM, "Pego", order=999, context=caught_then_refused)
+        contribute(last)
+        calls.clear()
+        caplog.clear()
+        with caplog.at_level(logging.ERROR, logger="skeleton.security"):
+            items = resolve_slot(request_for(actor), HIGHLIGHTS, customer_id=uuid4())
+            assert scenario.model.objects.count() >= 0  # The page's transaction still runs queries.
+    assert [item.contribution.name for item in items] == [f"{CRM}.loyalty", f"{CRM}.second", f"{CRM}.third"]
+    # Second and third ran in the shared savepoint, then again one savepoint each after the last one broke it.
+    assert calls.count(("second", False)) == 4
+    assert failure_records(caplog) == []  # A refusal, even after a swallowed error, is not logged.
+
+
 @pytest.fixture
 def portal(registry, settings):
     from skeleton.testing.external import external_scenario
