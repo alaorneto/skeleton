@@ -109,3 +109,28 @@ def test_the_bootstrap_stays_idempotent_so_start_can_apply_it_again():
         assert f"IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='{role}') THEN\n        CREATE ROLE {role}" in code
     forbidden = re.findall(r"\b(DROP|TRUNCATE|DELETE|INSERT|UPDATE)\b", code, flags=re.IGNORECASE)
     assert not forbidden, forbidden
+
+
+def test_a_socket_directory_goes_in_the_query_where_every_reader_finds_it():
+    """On POSIX the server listens only on a socket; django-environ does not decode a host part (#1215)."""
+    import environ
+    from psycopg.conninfo import conninfo_to_dict
+
+    from skeleton.testing.database import worker_database_url
+
+    socket = "/home/dev/pg/skeleton-0123/pgdata"
+    url = dev_postgres._dsn("skeleton_runtime", {"host": socket, "port": 5433})
+    assert url == f"postgres://skeleton_runtime:local-runtime@/local_skeleton_test?host={socket}&port=5433"
+    config = environ.Env.db_url_config(url)
+    assert (config["NAME"], config["HOST"], config["OPTIONS"]) == (
+        "local_skeleton_test",
+        "",
+        {"host": socket, "port": 5433},
+    )
+    worker = conninfo_to_dict(worker_database_url(url, "gw1"))
+    assert (worker["dbname"], worker["host"], worker["port"]) == ("local_gw1_skeleton_test", socket, "5433")
+
+
+def test_a_tcp_host_stays_in_the_host_part():
+    url = dev_postgres._dsn("skeleton_owner", {"host": "127.0.0.1", "port": 5433})
+    assert url == "postgres://skeleton_owner:local-owner@127.0.0.1:5433/local_skeleton_test"

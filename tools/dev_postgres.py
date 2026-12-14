@@ -132,10 +132,15 @@ def _uv(code: str, *arguments: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run([*command, "python", "-c", code, *arguments], check=True, capture_output=True, text=True)
 
 
-def _dsn(user: str, state: dict[str, Any]) -> str:
-    host = state["host"]
-    location = quote(host, safe="") if "/" in host or "\\" in host else host
-    return f"postgres://{user}:{PASSWORDS[user]}@{location}:{state['port']}/{DATABASE}"
+def _dsn(user: str, state: Mapping[str, Any]) -> str:
+    """The URL of one role. A socket directory (POSIX) goes in the query, never in the host part:
+    django-environ reads the host part without decoding it, so ``%2Fhome%2F...`` reached the driver
+    as a host name; ``?host=<dir>&port=<n>`` is understood by psycopg, by django-environ (as
+    ``OPTIONS``) and by the worker URLs, which only replace the path (#1215)."""
+    host, port = str(state["host"]), state["port"]
+    if "/" in host or "\\" in host:
+        return f"postgres://{user}:{PASSWORDS[user]}@/{DATABASE}?host={quote(host, safe='/')}&port={port}"
+    return f"postgres://{user}:{PASSWORDS[user]}@{host}:{port}/{DATABASE}"
 
 
 def environment(state: dict[str, Any]) -> dict[str, str]:

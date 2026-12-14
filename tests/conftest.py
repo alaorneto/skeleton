@@ -261,7 +261,8 @@ def api_contract(request):
 
 def _postgres_config(dsn):
     config = environ.Env.db_url_config(dsn)
-    config["OPTIONS"] = {"options": "-c search_path=skeleton,public"}
+    # Keep what the URL put in OPTIONS, such as the socket directory of a local server (#1215).
+    config["OPTIONS"] = {**config.get("OPTIONS", {}), "options": "-c search_path=skeleton,public"}
     return config
 
 
