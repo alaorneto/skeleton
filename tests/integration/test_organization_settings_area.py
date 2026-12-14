@@ -27,7 +27,6 @@ GROUPS = [
     "groups",
     "roles",
     "admission",
-    "security",
     "applications",
     "flows",
     "integrations",

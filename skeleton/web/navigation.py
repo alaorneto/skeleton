@@ -293,11 +293,13 @@ SETTINGS_AREAS: tuple[SettingsArea, ...] = (
         "people",
         (SettingsItem("web:access-list", gettext_lazy("Papéis e permissões"), "roles", "access:roles"),),
     ),
-    # How new people come in: requests, links, the policy and the verified email domains.
+    # How new people come in (requests, links, the policy and the verified email domains) and how
+    # people prove who they are here: who must enrol MFA (#740) and the login providers. One area,
+    # so the rail fits a 900 px window without scrolling (#1323).
     SettingsArea(
         "admission",
-        gettext_lazy("Entrada"),
-        "admission",
+        gettext_lazy("Entrada e segurança"),
+        "security",
         "people",
         (
             SettingsItem(
@@ -322,15 +324,6 @@ SETTINGS_AREAS: tuple[SettingsArea, ...] = (
                 "admission.configure",
                 ("web:verified-domains", "web:verified-domain-action"),
             ),
-        ),
-    ),
-    # How people prove who they are here: who must enrol MFA (#740) and the login providers.
-    SettingsArea(
-        "security",
-        gettext_lazy("Segurança"),
-        "security",
-        "people",
-        (
             SettingsItem("web:organization-security", gettext_lazy("Dois fatores"), "security", "organization_admin"),
             SettingsItem(
                 "web:identity",
