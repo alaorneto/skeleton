@@ -72,6 +72,12 @@ def _describe_decision(request: Any, sysid: Any) -> Confirmation | None:
             gettext("Email e nomes são substituídos; notificações e preferências são apagadas."),
         ),
         confirm_word=gettext("ELIMINAR"),  # Level 4 (#1279): destroys the data of a person.
+        checks=(
+            # decide_erasure refuses a service account; here it is said before the person types.
+            (gettext("A conta é de uma pessoa, não de serviço."), not row.user.is_service_account),
+        ),
+        aside_title=gettext("Autenticação recente"),
+        aside_lines=(gettext("Ações que não se desfazem pedem a senha de novo depois de alguns minutos."),),
         submit_label=gettext("Aprovar e eliminar"),
         cancel_url=reverse("platform:privacy"),
         eyebrow=gettext("Pedidos de eliminação"),

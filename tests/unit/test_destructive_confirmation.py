@@ -15,7 +15,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 FORM = re.compile(r"<form\b([^>]*)>(.*?)</form>", re.S | re.I)
 POST = re.compile(r"method=[\"']post[\"']", re.I)
-OUTLINE = re.compile(r"class=[\"'][^\"']*\bbtn-danger-outline\b")
+# A submit styled as the entry of a destructive action; a GET link to the confirmation page inside
+# the form (Remover at the end of the edit form's bar, #1279) is the right entry and passes.
+OUTLINE = re.compile(r"<(?:button|input)\b[^>]*class=[\"'][^\"']*\bbtn-danger-outline\b", re.I)
 
 
 def templates():

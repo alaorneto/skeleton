@@ -1277,24 +1277,46 @@ document.addEventListener("submit", (event) => {
   cancel.focus();
 });
 
-// Mobile drawer (#1276): the X inside the trilho and Esc close it through its own collapse toggle,
-// so Flowbite keeps a single state; the focus goes back to the toggle.
+// Mobile drawer (#1276): the menu button of the header opens the trilho, and the X inside it and Esc
+// close it, all through the trilho's own collapse toggle, so Flowbite keeps a single state; the
+// header's button mirrors that state and gets the focus back. Without a trilho the button hides.
 const drawerToggle = id => document.querySelector(`[data-collapse-toggle="${CSS.escape(id)}"]`);
-document.addEventListener("click", (event) => {
-  const close = event.target.closest("[data-drawer-close]");
-  const toggle = close && drawerToggle(close.dataset.drawerClose);
+const drawerOpener = id => document.querySelector(`[data-drawer-open="${CSS.escape(id)}"]`);
+const drawerSync = id => {
+  const toggle = drawerToggle(id);
+  const opener = drawerOpener(id);
+  if (toggle && opener) opener.setAttribute("aria-expanded", toggle.getAttribute("aria-expanded") || "false");
+};
+for (const opener of document.querySelectorAll("[data-drawer-open]")) {
+  if (!drawerToggle(opener.dataset.drawerOpen)) opener.hidden = true;
+}
+const drawerClose = id => {
+  const toggle = drawerToggle(id);
   if (!toggle) return;
   toggle.click();
-  toggle.focus();
+  drawerSync(id);
+  (drawerOpener(id) || toggle).focus();
+};
+document.addEventListener("click", (event) => {
+  const opener = event.target.closest("[data-drawer-open]");
+  if (opener) {
+    const toggle = drawerToggle(opener.dataset.drawerOpen);
+    if (!toggle) return;
+    toggle.click();
+    drawerSync(opener.dataset.drawerOpen);
+    const panel = document.getElementById(opener.dataset.drawerOpen);
+    const first = panel && panel.querySelector("button, a[href], summary");
+    if (first && toggle.getAttribute("aria-expanded") === "true") first.focus();
+    return;
+  }
+  const close = event.target.closest("[data-drawer-close]");
+  if (close) drawerClose(close.dataset.drawerClose);
 });
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || window.matchMedia("(min-width: 64rem)").matches) return;
   for (const close of document.querySelectorAll("[data-drawer-close]")) {
     const toggle = drawerToggle(close.dataset.drawerClose);
-    if (toggle && toggle.getAttribute("aria-expanded") === "true") {
-      toggle.click();
-      toggle.focus();
-    }
+    if (toggle && toggle.getAttribute("aria-expanded") === "true") drawerClose(close.dataset.drawerClose);
   }
 });
 

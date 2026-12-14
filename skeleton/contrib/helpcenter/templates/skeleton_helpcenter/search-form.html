@@ -1,4 +1,5 @@
-{% load i18n %}{% comment %}Busca da central (#1284): POST com CSRF, o termo nunca vai para a URL.{% endcomment %}<form method="post" action="{{ help_urls.search }}" role="search" class="filter-bar" aria-label="{% translate "Buscar na Ajuda" %}">{% csrf_token %}
-  <div class="field"><label for="help-query">{% translate "Buscar na Ajuda" %}</label><input id="help-query" type="search" name="q" value="{{ query|default:"" }}" maxlength="200" autocomplete="off"></div>
-  <div class="filter-actions"><button type="submit" class="btn btn-primary">{% translate "Buscar" %}</button></div>
+{% load i18n %}{% comment %}Busca da central (#1284): POST com CSRF, o termo nunca vai para a URL. Campo grande com a lupa (#1304, prancha T41).{% endcomment %}<form method="post" action="{{ help_urls.search }}" role="search" class="help-search" aria-label="{% translate "Buscar na Ajuda" %}">{% csrf_token %}
+  <label for="help-query" class="sr-only">{% translate "Buscar na Ajuda" %}</label>
+  <div class="help-search-field">{% include "skeleton/web/components/icon.html" with name="search" class="size-5" %}<input id="help-query" type="search" name="q" value="{{ query|default:"" }}" maxlength="200" autocomplete="off" placeholder="{% translate "O que você quer fazer?" %}"></div>
+  <button type="submit" class="btn btn-primary">{% translate "Buscar" %}</button>
 </form>

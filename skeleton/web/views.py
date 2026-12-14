@@ -1285,6 +1285,13 @@ def record_edit(request, organization_id, table_key, sysid=None, operation="edit
             readable = True
             cancel_route = "web:record"
             cancel_kwargs["sysid"] = item.pk
+    # The destructive action at the other end of the form bar (#1279), only where the detail
+    # page would offer it too; the delete page still revalidates on its own.
+    delete_url = None
+    if operation == "edit" and item is not None and record_permissions(item, spec, user=request.user)["delete"]:
+        delete_url = reverse(
+            "web:record-delete", kwargs={"organization_id": organization_id, "table_key": table_key, "sysid": item.pk}
+        )
     table_label = spec.label or spec.model._meta.verbose_name_plural
     # The record is named only to who may read it (a delete-only grant sees no title).
     record_label = f"“{safe_record_label(item, spec)}”" if readable else gettext("O registro")
@@ -1303,6 +1310,7 @@ def record_edit(request, organization_id, table_key, sysid=None, operation="edit
             "organization_id": organization_id,
             "table_key": table_key,
             "cancel_url": reverse(cancel_route, kwargs=cancel_kwargs),
+            "delete_url": delete_url,
             "record": {"sysid": item.sysid} if item else None,
             "operation": operation,
             "submit_label": {

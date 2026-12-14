@@ -19,7 +19,7 @@
 {% if confirmation %}<p class="confirmation">{{ confirmation }}</p>{% endif %}
 {% include 'skeleton/web/components/tabs.html' %}
 {% crud_form_fields form %}
-<div class="form-actions"><button type="submit" class="btn {% if operation == 'delete' %}btn-danger{% else %}btn-primary{% endif %}">{{ submit_label|default:_("Salvar") }}</button>{% if cancel_url %}<a class="btn btn-secondary" href="{{ cancel_url }}">{% translate "Cancelar" %}</a>{% endif %}</div>
+<div class="form-actions"><button type="submit" class="btn {% if operation == 'delete' %}btn-danger{% else %}btn-primary{% endif %}">{{ submit_label|default:_("Salvar") }}</button>{% if cancel_url %}<a class="btn btn-secondary" href="{{ cancel_url }}">{% translate "Cancelar" %}</a>{% endif %}{% if delete_url %}<a class="btn btn-danger-outline form-actions-end" href="{{ delete_url }}">{% include "skeleton/web/components/icon.html" with name="trash" %}{% translate "Remover" %}</a>{% endif %}</div>
 </form>
 </div>
 {% endblock %}

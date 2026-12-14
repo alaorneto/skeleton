@@ -9,12 +9,12 @@ Links não concedem acesso: cada tela revalida a autorização no servidor.
 {% endcomment %}
 {% url 'web:dashboard' organization_id as dashboard_url %}{% url 'web:organization-admin' organization_id as settings_hub_url %}
 <div class="sidebar-wrapper pt-6 sm:pt-8">
-  <button type="button" class="group sidebar-toggle lg:hidden noscript:hidden" data-collapse-toggle="org-sidebar" aria-controls="org-sidebar" aria-expanded="false">{% include "skeleton/web/components/icon.html" with name="menu" class="size-5 shrink-0" %}
+  <button type="button" class="group sidebar-toggle hidden" data-collapse-toggle="org-sidebar" aria-controls="org-sidebar" aria-expanded="false">{% include "skeleton/web/components/icon.html" with name="menu" class="size-5 shrink-0" %}
     <span class="min-w-0 truncate">{{ current_organization.organization_name|default:_("Organização") }}</span>
     <span class="sr-only">— {% if settings_area %}{% translate "menu de configuração" %}{% else %}{% translate "menu da organização" %}{% endif %}</span>
   </button>
   <nav id="org-sidebar" aria-label="{% if settings_area %}{% translate "Configuração" %}{% else %}{% translate "Organização" %}{% endif %}" class="sidebar hidden lg:flex! max-lg:noscript:block! max-lg:mb-6">
-    <button type="button" class="sidebar-close lg:hidden noscript:hidden" data-drawer-close="org-sidebar" aria-label="{% translate "Fechar o menu" %}">{% include "skeleton/web/components/icon.html" with name="close" class="size-5" %}</button>
+    <div class="sidebar-drawer-head lg:hidden noscript:hidden"><span class="sidebar-drawer-brand">{% firstof organization_brand.display_name site_name "Skeleton" %}</span><button type="button" class="sidebar-close" data-drawer-close="org-sidebar" aria-label="{% translate "Fechar o menu" %}">{% include "skeleton/web/components/icon.html" with name="close" class="size-5" %}</button></div>
     <div class="sidebar-org">
       {% if site_mode %}<p class="org-switcher-current">{% include "skeleton/web/components/avatar.html" with name=current_organization.organization_name size="sm" %}<span class="min-w-0 truncate">{{ current_organization.organization_name|default:"—" }}</span></p>
       {% else %}<details class="org-switcher">
@@ -26,6 +26,7 @@ Links não concedem acesso: cada tela revalida a autorização no servidor.
           {% include "skeleton/web/components/context-platform-link.html" %}
         </div>
       </details>{% endif %}
+      {% include "skeleton/web/components/drawer-quick.html" %}
       {% if settings_area %}<p class="sidebar-area">{% translate "Configuração" %}</p>{% endif %}
     </div>
     {% if settings_area %}

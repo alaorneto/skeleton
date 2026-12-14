@@ -32,7 +32,7 @@
   </section>
   <section class="card" aria-labelledby="overview-core">
     <div class="card-heading"><h2 id="overview-core">{% translate "Núcleo" %}</h2><a class="text-sm font-medium" href="{% url 'platform:updates' %}">{% translate "Ver atualizações" %}</a></div>
-    <p class="text-2xl/8 font-semibold text-heading">{% blocktranslate trimmed with version=core.version|default:"—" %}Skeleton {{ version }}{% endblocktranslate %}</p>
+    <p class="text-2xl/8 font-semibold text-heading">{% blocktranslate trimmed with version=core.version|default:"—" %}Versão {{ version }}{% endblocktranslate %}</p>
     <p class="mt-2">{% if platform_update_notice.core or platform_update_notice.mode == "informative" %}{{ "pending"|status_badge:_("Atualização disponível") }}{% else %}{{ "succeeded"|status_badge:_("Tudo atualizado") }}{% endif %}</p>
     <dl class="mt-5 grid grid-cols-[auto_1fr] gap-x-6 gap-y-3 border-t border-default-subtle pt-4 text-sm">
       <dt class="text-body-subtle">{% translate "Origem" %}</dt><dd class="text-heading">{{ core.origin_label|default:"—" }}</dd>
@@ -40,10 +40,10 @@
     </dl>
   </section>
 </div>
-<div class="section-heading"><h2>{% translate "Operações recentes" %}</h2><a class="text-sm font-medium" href="{% url 'platform:updates-operations' %}">{% translate "Ver histórico" %}</a></div>
+<div class="section-head"><h2>{% translate "Operações recentes" %}</h2><a class="text-sm font-medium" href="{% url 'platform:updates-operations' %}">{% translate "Ver histórico" %}</a></div>
 <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Operação" %}</th><th scope="col">{% translate "Alvo" %}</th><th scope="col">{% translate "Estado" %}</th><th scope="col">{% translate "Quem" %}</th><th scope="col" class="col-date">{% translate "Data" %}</th></tr></thead><tbody>
 {% for operation in operations %}<tr><td data-label="{% translate "Operação" %}"><a class="cell-primary" href="{% url 'platform:updates-operation' operation.sysid %}">{{ operation.get_operation_display }}</a></td><td data-label="{% translate "Alvo" %}">{{ operation.target|default:"—" }}</td><td data-label="{% translate "Estado" %}">{% include "skeleton/web/platform/updates/state.html" %}</td><td data-label="{% translate "Quem" %}">{{ operation.author|default:"—" }}</td><td data-label="{% translate "Data" %}" class="col-date">{{ operation.created_at|moment }}</td></tr>
-{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 icon="updates"|concept_icon message=_("Nenhuma operação de atualização registrada.") %}{% endfor %}
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 icon="updates"|concept_icon message=_("Nenhuma operação de atualização registrada.") hint=_("Atualizações e instalações aparecem aqui quando acontecerem.") %}{% endfor %}
 </tbody></table></div>
 <div class="message info mt-6" role="note">{% include "skeleton/web/components/icon.html" with name="info" class="size-5 shrink-0" %}<span>{% translate "Administrar a plataforma não dá acesso aos dados das organizações." %}</span></div>
 {% endblock %}
