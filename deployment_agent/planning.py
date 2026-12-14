@@ -478,6 +478,9 @@ def prepare(service: "DeploymentService", plan_id: str) -> Plan | None:
                 {"resource": "maintenance", "owner": "deployment", "action": "gate_and_drain"},
             ]
             plan["digest"] = digest(plan)
+            # Frozen before it is ready (#1338): ``ready`` is the last write under the lock, so an
+            # approval sent the moment the screen shows the plan never finds the lock still held.
+            freeze(release)
             if service.store.get("plans", plan_id).get("state") != "preparing":
                 raise AgentError("preparation_cancelled", 409)  # Cancelled while it ran (#1234).
             service.store.put(
@@ -495,7 +498,6 @@ def prepare(service: "DeploymentService", plan_id: str) -> Plan | None:
                     "previous_owned_files": state["owned_files"],
                 },
             )
-            freeze(release)
             return plan
         except Exception as error:  # noqa: BLE001 - any failure removes the partial release and fails the plan
             if release.exists():

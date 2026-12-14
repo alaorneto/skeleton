@@ -276,6 +276,10 @@ def health(service: "DeploymentService", inventory: JSON) -> None:
     raise AgentError(last, 409)
 
 
+# How long a submit waits for the journal's lock (#1338): well below the web's 30 s delivery timeout.
+SUBMIT_LOCK_WAIT_S = 20.0
+
+
 def queue_operation(
     service: "DeploymentService",
     plan_id: str,
@@ -320,7 +324,9 @@ def queue_operation(
         if operation["binding"] != binding:
             raise AgentError("idempotency_conflict", 409)
         return operation, False
-    with deployment_lock(service.store.root):
+    # A short hold of the lock (a preparation or an operation finishing its last writes, a prune) is
+    # waited for, below the web's delivery timeout: refused at once, an approval needed a resend (#1338).
+    with deployment_lock(service.store.root, timeout=SUBMIT_LOCK_WAIT_S):
         # Recheck after locking: another submit may have journaled this UUID.
         if path.exists():
             operation = load_json(path)

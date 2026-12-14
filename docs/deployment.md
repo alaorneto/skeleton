@@ -1195,7 +1195,7 @@ API equivalente pelo socket (todas as chamadas exigem `Authorization: Bearer <to
 | POST `/uploads` | bytes `.skapp`, `application/octet-stream` |
 | POST `/preview` | `{"action":"install","artifacts":["<sha256>"],"app_ids":[]}`; responde `{"id":"<uuid>","state":"preparing"}` |
 | GET `/plans/<uuid>` | nenhum; `state` `preparing`, `ready` (com `plan`) ou `failed` (com `error`/`details`) |
-| POST `/submit` | `{"plan_id":"<uuid>","plan_digest":"<sha256>","generation":0,"operation_id":"<uuid>","actor_id":"<uuid>","request_id":"<uuid>"}` |
+| POST `/submit` | `{"plan_id":"<uuid>","plan_digest":"<sha256>","generation":0,"operation_id":"<uuid>","actor_id":"<uuid>","request_id":"<uuid>"}`. Espera até 20 s pela trava do diário (uma preparação ou operação terminando as últimas gravações) antes de recusar com `deployment_busy`; o plano só fica `ready` depois de congelado, a última gravação sob a trava (#1338). |
 | POST `/status-ticket` | `{"operation_id":"<uuid>"}`; permite emitir link antes de submit |
 | POST `/catalog/check` | `{}` |
 | GET `/updates/status` | nenhum; última consulta e `paths` recalculado, sem rede |
