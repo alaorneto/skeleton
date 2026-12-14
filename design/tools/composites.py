@@ -960,9 +960,11 @@ def shell(s: Script, icons, parent, atoms) -> dict:
             s.instance(out["Marca"], main)
             inner = box(s, main, "Navegação", layout="vertical", gap=2, pad=12, align="min", sizing=("fill", "fill"))
             org = context == "Organização"
+            # .sidebar-org (site.css): mb-2 between the context switcher and the first item.
+            holder = box(s, inner, "Contexto", layout="vertical", align="min", pad=[0, 0, 8, 0], sizing=("fill", "hug"))
             s.instance(
                 out["Seletor de contexto"],
-                inner,
+                holder,
                 props={
                     "Contexto": "Organização" if org else "Plataforma",
                     "Nome": "Organização Exemplo" if org else "Administração",
