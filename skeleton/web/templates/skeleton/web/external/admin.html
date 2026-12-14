@@ -3,9 +3,10 @@
 {% block content %}
 <div>
 <div class="page-header"><div class="min-w-0">
-{% include 'skeleton/web/components/breadcrumbs.html' %}
+{% include "skeleton/web/components/settings-eyebrow.html" %}
 <h1>{% translate "Pessoas externas" %}</h1>
 <p class="page-description">{% translate "Pessoas que acessam o portal da organização sem ser membros: não ocupam assento nem aparecem nas listas de membros. As apps convidam cada pessoa para um registro delas." %}</p></div></div>
+{% include "skeleton/web/components/settings-tabs.html" %}
 <section class="mb-8" aria-labelledby="policy-heading"><h2 id="policy-heading" class="section-heading">{% translate "Portal" %}</h2>
 <form method="post" class="card" data-warn-unsaved>{% csrf_token %}
 {% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}

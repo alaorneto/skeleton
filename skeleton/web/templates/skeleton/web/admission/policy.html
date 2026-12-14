@@ -3,9 +3,10 @@
 {% block content %}
 <div>
 <div class="page-header"><div class="min-w-0">
-{% include 'skeleton/web/components/breadcrumbs.html' %}
+{% include "skeleton/web/components/settings-eyebrow.html" %}
 <h1>{% translate "Admissão" %}</h1>
 <p class="page-description">{% translate "Como pessoas de fora pedem para entrar. Convites continuam valendo independentemente desta política." %}</p></div></div>
+{% include "skeleton/web/components/settings-tabs.html" %}
 <form method="post" class="card" data-warn-unsaved>
 {% csrf_token %}
 {% include "skeleton/web/components/form-errors.html" %}

@@ -34,10 +34,11 @@ Links não concedem acesso: cada tela revalida a autorização no servidor.
       <li><a class="sidebar-link" href="{{ dashboard_url }}">{% include "skeleton/web/components/icon.html" with name="arrow-left" %}{% translate "Voltar para a organização" %}</a></li>
       <li><a class="sidebar-link" href="{{ settings_hub_url }}"{% if request.resolver_match.view_name == "web:organization-admin" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="overview"|concept_icon %}{% translate "Visão geral" %}</a></li>
     </ul>
-    {% for group in settings_navigation %}
-    <p class="sidebar-heading{% if group.icon_svg %} flex items-center gap-2{% endif %}" id="sidebar-settings-{{ group.id }}">{% if group.icon_svg %}{% include "skeleton/web/components/icon.html" with name="apps"|concept_icon app_icon_markup=group.icon_svg class="size-4" %}{% endif %}{{ group.label }}</p>
-    <ul class="sidebar-list" aria-labelledby="sidebar-settings-{{ group.id }}">
-      {% for item in group.items %}<li><a class="sidebar-link" href="{{ item.url }}"{% if item.current %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name=item.icon|concept_icon app_icon_markup=item.icon_svg %}{{ item.label }}</a></li>{% endfor %}
+    {# Áreas, não telas (#1323): as áreas do topo entram na lista acima; cada seção vira um título com as suas áreas, e as telas das apps ficam sob o nome da suíte ou "Apps". #}
+    {% for heading in settings_rail %}
+    {% if heading.label %}<p class="sidebar-heading{% if heading.icon_svg %} flex items-center gap-2{% endif %}" id="sidebar-settings-{{ heading.id }}">{% if heading.icon_svg %}{% include "skeleton/web/components/icon.html" with name="apps"|concept_icon app_icon_markup=heading.icon_svg class="size-4" %}{% endif %}{{ heading.label }}</p>{% endif %}
+    <ul class="sidebar-list"{% if heading.label %} aria-labelledby="sidebar-settings-{{ heading.id }}"{% else %} aria-label="{% translate "Você" %}"{% endif %}>
+      {% for item in heading.entries %}<li><a class="sidebar-link" href="{{ item.url }}"{% if item.current %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name=item.icon|concept_icon app_icon_markup=item.icon_svg %}<span class="min-w-0 flex-1 truncate">{{ item.label }}</span></a></li>{% endfor %}
     </ul>
     {% endfor %}
     {% else %}

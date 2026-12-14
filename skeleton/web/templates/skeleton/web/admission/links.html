@@ -3,9 +3,10 @@
 {% block content %}
 <div>
 <div class="page-header"><div class="min-w-0">
-{% include 'skeleton/web/components/breadcrumbs.html' %}
+{% include "skeleton/web/components/settings-eyebrow.html" %}
 <h1>{% translate "Links de ingresso" %}</h1>
 <p class="page-description">{% translate "Links multiuso com validade e limite de usos. Revogar desliga o link na hora; quem já entrou continua membro." %}</p></div></div>
+{% include "skeleton/web/components/settings-tabs.html" %}
 {% if created %}<div class="card mb-6" role="status"><h2 class="text-base">{% blocktranslate with label=created.label %}Link "{{ label }}" criado{% endblocktranslate %}</h2>
 <p class="mt-1 text-sm/6 text-body-subtle">{% translate "Copie agora: este endereço não é mostrado de novo." %}</p>
 <p class="mt-3 break-all"><code class="uuid">{{ created.url }}</code></p></div>{% endif %}

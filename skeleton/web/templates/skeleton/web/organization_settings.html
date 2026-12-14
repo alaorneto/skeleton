@@ -5,11 +5,12 @@
 <div>
 <div class="page-header">
   <div class="min-w-0">
-    {% include 'skeleton/web/components/breadcrumbs.html' %}
+    {% include "skeleton/web/components/settings-eyebrow.html" %}
     <h1>{% translate "Configurações da organização" %}</h1>
     <p class="page-description">{% translate "Nome de exibição e marca, idioma e fuso padrão e calendário de expediente." %}</p>
   </div>
 </div>
+{% include "skeleton/web/components/settings-tabs.html" %}
 <form method="post" class="record-form" data-warn-unsaved data-record-form action="{% url 'web:organization-settings' organization_id %}">
 {% csrf_token %}
 {% include 'skeleton/web/components/form-errors.html' %}
@@ -25,10 +26,27 @@
 {% endif %}
 <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar configurações" %}</button><a class="btn btn-secondary" href="{{ cancel_url }}">{% translate "Cancelar" %}</a></div>
 </form>
-<section aria-labelledby="slug-heading" class="mt-8">
-  <h2 id="slug-heading" class="section-heading">{% translate "Identificador" %}</h2>
-  <p class="mb-3 text-body-subtle">{% translate "Identificador atual:" %} <code>{{ organization_slug }}</code></p>
-  <p><a class="btn btn-secondary btn-sm" href="{% url 'web:organization-slug' organization_id %}">{% translate "Trocar identificador" %}</a></p>
+{# Marca e identificador (#1323): cada um muda na sua própria tela, fora do formulário acima; lado a lado, com o estado atual e a ação. #}
+<section aria-labelledby="assets-heading" class="mt-10">
+  <h2 id="assets-heading" class="section-heading">{% translate "Imagens e identificador" %}</h2>
+  <p class="mb-3 text-sm/6 text-body-subtle">{% translate "Cada item muda na sua própria tela, sem depender do botão Salvar acima." %}</p>
+  <div class="grid gap-3 lg:grid-cols-3">
+    <section class="card flex flex-col gap-3 p-5!" aria-labelledby="logo-heading">
+      <h3 id="logo-heading" class="text-base font-semibold text-heading">{% translate "Logo" %}</h3>
+      {% if has_logo %}<p><img class="h-12 w-auto rounded-base border border-default bg-neutral-primary p-1" src="{% url 'web:organization-logo' organization_id %}" alt="{% translate "Logo atual da organização" %}"></p>{% else %}<p class="text-sm/6 text-body-subtle">{% translate "Nenhum logo enviado." %}</p>{% endif %}
+      {% if logo_locked %}<p class="mt-auto text-sm/6 text-body-subtle">{% translate "Definido pela plataforma." %}</p>{% else %}<div class="toolbar mt-auto"><a class="btn btn-secondary btn-sm" href="{% url 'web:organization-logo-update' organization_id %}">{% include "skeleton/web/components/icon.html" with name="arrow-up-tray" %}{% translate "Enviar logo" %}</a>{% if has_logo %}<a class="btn btn-danger-outline btn-sm" href="{% url 'web:organization-logo-update' organization_id %}?action=remove">{% include "skeleton/web/components/icon.html" with name="trash" %}{% translate "Remover logo" %}</a>{% endif %}</div>{% endif %}
+    </section>
+    <section class="card flex flex-col gap-3 p-5!" aria-labelledby="icon-heading">
+      <h3 id="icon-heading" class="text-base font-semibold text-heading">{% translate "Ícone" %}</h3>
+      {% if has_icon %}<p><img class="size-12 rounded-base border border-default bg-neutral-primary p-1" src="{% url 'web:organization-icon' organization_id %}" alt="{% translate "Ícone atual da organização" %}"></p>{% else %}<p class="text-sm/6 text-body-subtle">{% translate "Nenhum ícone enviado." %}</p>{% endif %}
+      {% if icon_locked %}<p class="mt-auto text-sm/6 text-body-subtle">{% translate "Definido pela plataforma." %}</p>{% else %}<div class="toolbar mt-auto"><a class="btn btn-secondary btn-sm" href="{% url 'web:organization-icon-update' organization_id %}">{% include "skeleton/web/components/icon.html" with name="arrow-up-tray" %}{% translate "Enviar ícone" %}</a>{% if has_icon %}<a class="btn btn-danger-outline btn-sm" href="{% url 'web:organization-icon-update' organization_id %}?action=remove">{% include "skeleton/web/components/icon.html" with name="trash" %}{% translate "Remover ícone" %}</a>{% endif %}</div>{% endif %}
+    </section>
+    <section class="card flex flex-col gap-3 p-5!" aria-labelledby="slug-heading">
+      <h3 id="slug-heading" class="text-base font-semibold text-heading">{% translate "Identificador" %}</h3>
+      <p class="text-sm/6 text-body-subtle">{% translate "Identificador atual:" %} <code>{{ organization_slug }}</code></p>
+      <div class="toolbar mt-auto"><a class="btn btn-secondary btn-sm" href="{% url 'web:organization-slug' organization_id %}">{% include "skeleton/web/components/icon.html" with name="pencil" %}{% translate "Trocar identificador" %}</a></div>
+    </section>
+  </div>
 </section>
 {% if not site_form %}
 {# Nothing to save here: the notice stays out of the settings form, like the logo and icon sections (#749). #}
@@ -37,15 +55,5 @@
   <p class="text-body-subtle">{{ site_refused }}</p>
 </section>
 {% endif %}
-<section aria-labelledby="logo-heading" class="mt-8">
-  <h2 id="logo-heading" class="section-heading">{% translate "Logo" %}</h2>
-  {% if has_logo %}<p class="mb-4"><img class="h-12 w-auto rounded-base border border-default bg-neutral-primary p-1" src="{% url 'web:organization-logo' organization_id %}" alt="{% translate "Logo atual da organização" %}"></p>{% else %}<p class="mb-4 text-body-subtle">{% translate "Nenhum logo enviado." %}</p>{% endif %}
-  {% if logo_locked %}<p class="text-sm/6 text-body-subtle">{% translate "Definido pela plataforma." %}</p>{% else %}<div class="toolbar"><a class="btn btn-secondary btn-sm" href="{% url 'web:organization-logo-update' organization_id %}">{% include "skeleton/web/components/icon.html" with name="arrow-up-tray" %}{% translate "Enviar logo" %}</a>{% if has_logo %}<a class="btn btn-danger-outline btn-sm" href="{% url 'web:organization-logo-update' organization_id %}?action=remove">{% include "skeleton/web/components/icon.html" with name="trash" %}{% translate "Remover logo" %}</a>{% endif %}</div>{% endif %}
-</section>
-<section aria-labelledby="icon-heading" class="mt-8">
-  <h2 id="icon-heading" class="section-heading">{% translate "Ícone" %}</h2>
-  {% if has_icon %}<p class="mb-4"><img class="size-12 rounded-base border border-default bg-neutral-primary p-1" src="{% url 'web:organization-icon' organization_id %}" alt="{% translate "Ícone atual da organização" %}"></p>{% else %}<p class="mb-4 text-body-subtle">{% translate "Nenhum ícone enviado." %}</p>{% endif %}
-  {% if icon_locked %}<p class="text-sm/6 text-body-subtle">{% translate "Definido pela plataforma." %}</p>{% else %}<div class="toolbar"><a class="btn btn-secondary btn-sm" href="{% url 'web:organization-icon-update' organization_id %}">{% include "skeleton/web/components/icon.html" with name="arrow-up-tray" %}{% translate "Enviar ícone" %}</a>{% if has_icon %}<a class="btn btn-danger-outline btn-sm" href="{% url 'web:organization-icon-update' organization_id %}?action=remove">{% include "skeleton/web/components/icon.html" with name="trash" %}{% translate "Remover ícone" %}</a>{% endif %}</div>{% endif %}
-</section>
 </div>
 {% endblock %}

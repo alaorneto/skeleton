@@ -3,8 +3,9 @@
 {% block title %}{% translate "Cobrança" %} · {{ site_name }}{% endblock %}
 {% block content %}
 <div>
-<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Organização" %}</p><h1>{% translate "Cobrança" %}</h1>
+<div class="page-header"><div class="min-w-0">{% include "skeleton/web/components/settings-eyebrow.html" %}<h1>{% translate "Cobrança" %}</h1>
 <p class="page-description">{% translate "Pacote, add-ons, uso da franquia, próxima fatura e faturas da organização. Uma mudança de pacote vale na hora ou no fim do período, e a próxima fatura cobra a diferença." %}</p></div></div>
+{% include "skeleton/web/components/settings-tabs.html" %}
 
 {% if access.level == "past_due" %}<div class="message warning mb-5" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% translate "Há uma fatura em atraso. Pague para evitar o modo somente leitura." %}</div></div>
 {% elif access.level == "restricted" %}<div class="message error mb-5" role="alert">{% include "skeleton/web/components/icon.html" with name="error" %}<div class="min-w-0">{% translate "A organização está em modo somente leitura por pendência de pagamento." %}</div></div>

@@ -1,5 +1,8 @@
 """The settings area of an organization (#621): only links move, no authorization changes.
 
+Since #1323 the rail lists areas and the sister screens of an area are its tabs, the way
+``/platform/`` is organized; the overview links the areas.
+
 PostgreSQL with the runtime role. Profiles: plain member, administrator, delegated manager with
 only ``members.view``; billing and custom domains on and off; the organization's own host.
 """
@@ -15,7 +18,21 @@ from tests.support import login
 pytestmark = pytest.mark.usefixtures("skeleton_db")
 # "Configuração" at the foot of the rail (#1256), where the gear beside the name used to be.
 GEAR = '<div class="sidebar-foot"><a class="sidebar-link" href="'
-GROUPS = ["personal", "organization", "people", "admission", "applications", "data", "billing"]
+GROUPS = [
+    "personal",
+    "general",
+    "communication",
+    "billing",
+    "people",
+    "groups",
+    "roles",
+    "admission",
+    "security",
+    "applications",
+    "flows",
+    "integrations",
+    "data",
+]
 PERSONAL = ["Seu vínculo", "Suas notificações", "Sua conta"]
 
 
@@ -55,6 +72,16 @@ def url(name, organization, **kwargs):
 
 def sidebar(html):
     return html.split('id="org-sidebar"', 1)[1].split("</nav>", 1)[0]
+
+
+def tabs(html):
+    """The URL the tabs of the area mark as the current page, or ``None`` for an area of one screen."""
+    nav = re.search(r'<nav class="link-tabs".*?</nav>', html, re.S)
+    if nav is None:
+        return None
+    found = re.findall(r'href="([^"]+)" aria-current="page"', nav.group(0))
+    assert len(found) == 1, nav.group(0)
+    return found[0]
 
 
 def test_plain_member_sees_the_gear_with_only_the_personal_entries(org):
@@ -129,6 +156,11 @@ def test_administrator_reaches_every_group_through_the_gear(org, settings, subte
     assert hub.status_code == 200
     assert [group["id"] for group in hub.context["groups"]] == GROUPS + app_screens_group()
     html = hub.content.decode()
+    # The overview links each area; every screen is a tab of its area (#1323).
+    for group in hub.context["groups"]:
+        for link in [item["url"] for item in group["items"]] if group.get("list") else [group["url"]]:
+            assert f'href="{link}"' in html
+    screens = {item["url"] for group in hub.context["groups"] for item in group["items"]}
     for name in (
         "web:organization-settings",
         "web:organization-security",
@@ -149,9 +181,9 @@ def test_administrator_reaches_every_group_through_the_gear(org, settings, subte
         "billing-consumption",
     ):
         with subtests.test(name):
-            assert f'href="{url(name, organization)}"' in html
-    for resource in ("memberships", "groups", "roles"):
-        assert f'href="{url("web:access-list", organization, resource=resource)}"' in html
+            assert url(name, organization) in screens
+    for resource in ("memberships", "invitations", "groups", "roles", "table-permissions"):
+        assert url("web:access-list", organization, resource=resource) in screens
     with subtests.test("billing and custom domains off"):
         settings.SKELETON_BILLING_ENABLED = False
         settings.SKELETON_ORGANIZATION_CUSTOM_DOMAINS = False
@@ -162,7 +194,9 @@ def test_administrator_reaches_every_group_through_the_gear(org, settings, subte
         assert [str(item["label"]) for item in billing_group["items"]] == ["Consumo"]
         assert f'href="{url("billing-overview", organization)}"' not in off.content.decode()
         assert f'href="{url("billing-consumption", organization)}"' in off.content.decode()
-        assert url("web:site-domains", organization) not in off.content.decode()
+        assert url("web:site-domains", organization) not in {
+            item["url"] for group in off.context["groups"] for item in group["items"]
+        }
 
 
 def test_delegated_manager_sees_only_people(org):
@@ -173,7 +207,8 @@ def test_delegated_manager_sees_only_people(org):
     hub = client.get(url("web:organization-admin", organization))
     assert hub.status_code == 200
     groups = {group["id"]: [str(item["label"]) for item in group["items"]] for group in hub.context["groups"]}
-    assert groups == {"personal": PERSONAL, "people": ["Pessoas"], "data": ["Tabelas"]}
+    # Only the tab of the members: the rest of "Pessoas" needs more than members.view.
+    assert groups == {"personal": PERSONAL, "people": ["Membros"], "data": ["Tabelas"]}
     menu = sidebar(hub.content.decode())
     assert "Voltar para a organização" in menu
     assert f'href="{url("web:access-list", organization, resource="memberships")}"' in menu
@@ -184,30 +219,47 @@ def test_delegated_manager_sees_only_people(org):
 def test_settings_routes_show_the_settings_menu_and_record_screens_keep_the_functional_one(org, subtests):
     organization, people = org
     client = login(people["admin"], password=FIXTURE_PASSWORD)
+    roles = url("web:access-list", organization, resource="roles")
+    # page: (the area marked in the rail, its first tab; the tab marked, None for an area of one screen)
     current = {
-        url("web:organization-settings", organization): url("web:organization-settings", organization),
-        url("web:access-list", organization, resource="roles"): url("web:access-list", organization, resource="roles"),
-        url("web:access-list", organization, resource="table-permissions"): url(
-            "web:access-list", organization, resource="roles"
+        url("web:organization-settings", organization): (
+            url("web:organization-settings", organization),
+            url("web:organization-settings", organization),
         ),
-        url("web:access-create", organization, resource="groups"): url(
-            "web:access-list", organization, resource="groups"
+        roles: (roles, roles),
+        url("web:access-list", organization, resource="table-permissions"): (
+            roles,
+            url("web:access-list", organization, resource="table-permissions"),
         ),
-        url("web:catalog", organization): url("web:catalog", organization),
-        url("web:audit", organization): url("web:audit", organization),
-        url("web:join-links", organization): url("web:join-links", organization),
-        url("application-list", organization): url("application-list", organization),
-        url("integrations:webhooks", organization): url("integrations:webhooks", organization),
-        url("flows:drafts", organization): url("flows:operations", organization),
-        url("web:membership", organization): url("web:membership", organization),
+        # A form of the area keeps the area marked and shows no tabs.
+        url("web:access-create", organization, resource="groups"): (
+            url("web:access-list", organization, resource="groups"),
+            None,
+        ),
+        url("web:catalog", organization): (url("web:catalog", organization), url("web:catalog", organization)),
+        url("web:audit", organization): (url("web:catalog", organization), url("web:audit", organization)),
+        url("web:join-links", organization): (
+            url("web:join-requests", organization),
+            url("web:join-links", organization),
+        ),
+        url("application-list", organization): (url("application-list", organization), None),
+        url("integrations:webhooks", organization): (
+            url("integrations:webhooks", organization),
+            url("integrations:webhooks", organization),
+        ),
+        url("flows:drafts", organization): (url("flows:operations", organization), None),
+        url("web:membership", organization): (url("web:membership", organization), None),
     }
-    for page, item in current.items():
+    for page, (area, tab) in current.items():
         with subtests.test(page):
             response = client.get(page)
             assert response.status_code == 200
-            menu = sidebar(response.content.decode())
+            html = response.content.decode()
+            menu = sidebar(html)
             assert "Voltar para a organização" in menu and response.context["settings_area"]
-            assert re.findall(r'<a class="sidebar-link" href="([^"]+)" aria-current="page"', menu) == [item]
+            assert re.findall(r'<a class="sidebar-link" href="([^"]+)" aria-current="page"', menu) == [area]
+            if tab is not None:
+                assert tabs(html) == tab
     with subtests.test("dashboard"):
         response = client.get(url("web:dashboard", organization))
         assert not response.context["settings_area"] and "Voltar para a organização" not in sidebar(
@@ -228,7 +280,8 @@ def test_area_works_with_clean_urls_on_the_organization_host(org, settings):
     hub = client.get("/admin/")
     assert hub.status_code == 200
     html = hub.content.decode()
-    assert 'href="/settings/"' in html and 'href="/access/memberships/"' in html and 'href="/audit/"' in html
+    assert 'href="/settings/"' in html and 'href="/access/memberships/"' in html and 'href="/catalog/"' in html
+    assert 'href="/audit/" aria-current="page"' in client.get("/audit/").content.decode()
     assert client.get("/access/roles/").status_code == 200
     member = site_client(people["member"], host_of(organization), FIXTURE_PASSWORD)
     personal = member.get("/admin/")

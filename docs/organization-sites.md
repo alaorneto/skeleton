@@ -85,7 +85,7 @@ Após a troca, **o endereço antigo para de responder imediatamente** (sem redir
 
 ### Página pública
 
-Com o endereço próprio ligado, o administrador pode publicar uma **página pública** da organização ([#623](https://github.com/alaorneto/skeleton/issues/623)) em **Configuração › Organização › Página pública** (`/o/<org>/admin/pages/public/`, ou `/admin/pages/public/` no próprio endereço). A página é composta por blocos de [texto simples](ui-design.md#páginas-em-blocos) (`hero`, `text`, `contact`, `links`), sempre escapados, editados sem JavaScript e com pré-visualização.
+Com o endereço próprio ligado, o administrador pode publicar uma **página pública** da organização ([#623](https://github.com/alaorneto/skeleton/issues/623)) em **Configuração › Geral › Página pública** (`/o/<org>/admin/pages/public/`, ou `/admin/pages/public/` no próprio endereço). A página é composta por blocos de [texto simples](ui-design.md#páginas-em-blocos) (`hero`, `text`, `contact`, `links`), sempre escapados, editados sem JavaScript e com pré-visualização.
 
 Visitantes anônimos que abrem `/` no endereço da organização veem essa página com nome, cor e logo publicados e, no bloco `hero`, o botão "Entrar" (que direciona ao login com a marca da organização). Sem página publicada, `/` redireciona ao login; com o endereço desligado, retorna o 404 neutro; e `/o/<uuid>/` no domínio principal nunca é público. Usuários autenticados continuam vendo o início interno. Quando o endereço está desligado, o editor avisa: "A página só aparece no endereço próprio da organização, que está desligado."
 

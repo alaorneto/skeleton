@@ -6,13 +6,14 @@ revisão lida (CAS). A autorização é da view concreta que monta o PageEditor.
 {% block content %}
 <div>
 <div class="page-header">
-  <div class="min-w-0">{% if editor.eyebrow %}<p class="page-eyebrow">{{ editor.eyebrow }}</p>{% endif %}<h1>{{ editor.title }}</h1>
+  <div class="min-w-0">{% if settings_current.eyebrow %}{% include "skeleton/web/components/settings-eyebrow.html" %}{% elif editor.eyebrow %}<p class="page-eyebrow">{{ editor.eyebrow }}</p>{% endif %}<h1>{{ editor.title }}</h1>
   {% if editor.description %}<p class="page-description">{{ editor.description }}</p>{% endif %}</div>
   <nav class="toolbar" aria-label="{% translate "Ações da página" %}">
     <a class="btn btn-secondary" href="{{ preview_url }}">{% include "skeleton/web/components/icon.html" with name="eye" %}{% translate "Pré-visualizar" %}</a>
     <form method="post" action="{{ publish_url }}">{% csrf_token %}<input type="hidden" name="revision" value="{{ revision }}">{% if state.published %}<button type="submit" class="btn btn-secondary" name="published" value="off">{% translate "Despublicar" %}</button>{% else %}<button type="submit" class="btn btn-primary" name="published" value="on">{% translate "Publicar" %}</button>{% endif %}</form>
   </nav>
 </div>
+{% include "skeleton/web/components/settings-tabs.html" %}
 <p class="mb-4 text-sm/6">{% translate "Situação:" %} {% if state.published %}{{ "published"|status_badge }}{% else %}{{ "unpublished"|status_badge }}{% endif %}</p>
 {% if editor.notice %}<div class="message warning mb-4" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{{ editor.notice }}{% if editor.notice_link %} <a href="{{ editor.notice_link.1 }}">{{ editor.notice_link.0 }}</a>{% endif %}</div></div>{% endif %}
 {% include "skeleton/web/components/error-summary.html" with message=error title=_("Não foi possível concluir") extra_class="mb-4" %}

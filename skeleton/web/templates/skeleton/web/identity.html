@@ -3,9 +3,10 @@
 {% block content %}
 <div>
 <div class="page-header"><div class="min-w-0">
-{% include 'skeleton/web/components/breadcrumbs.html' %}
+{% include "skeleton/web/components/settings-eyebrow.html" %}
 <h1>{% translate "Identidade" %}</h1>
 <p class="page-description">{% translate "Provedores de login corporativo cadastrados pela plataforma para esta organização. Aqui você decide quem entra por eles; a configuração técnica fica com a plataforma." %}</p></div></div>
+{% include "skeleton/web/components/settings-tabs.html" %}
 {% for row in rows %}{% with item=row.item form=row.form %}
 <section class="card mb-6" aria-labelledby="idp-{{ item.sysid }}">
   <div class="flex flex-wrap items-start justify-between gap-3">
