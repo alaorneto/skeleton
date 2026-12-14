@@ -1,5 +1,6 @@
-{% extends "skeleton/portal/base.html" %}{% load i18n %}{% block title %}{% translate "Portal" %}{% endblock %}
+{% extends "skeleton/portal/base.html" %}{% load i18n skeleton_format %}{% block title %}{% translate "Portal" %}{% endblock %}
 {% block content %}
 <div class="page-header"><div class="min-w-0"><h1>{% translate "Portal" %}</h1><p class="page-description">{% translate "Organizações que abriram o portal para você." %}</p></div></div>
-<ul class="flex flex-col gap-3">{% for item in organizations %}<li><a class="link-card" href="{% url 'web:portal-organization' item.organization_id %}"><span class="link-card-text"><span class="link-card-title">{{ item.name }}</span></span></a></li>{% empty %}<li class="text-body-subtle">{% translate "Nenhuma organização abriu o portal para você." %}</li>{% endfor %}</ul>
+{% if organizations %}<ul class="grid gap-3 sm:grid-cols-2">{% for item in organizations %}<li><a class="link-card" href="{% url 'web:portal-organization' item.organization_id %}"><span class="link-card-icon">{% include "skeleton/web/components/icon.html" with name="organization"|concept_icon %}</span><span class="min-w-0"><span class="link-card-title">{{ item.name }}</span><span class="link-card-text">{% translate "Abrir o portal" %}</span></span></a></li>{% endfor %}</ul>
+{% else %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhuma organização abriu o portal para você.") hint=_("Quando uma organização liberar o acesso, ela aparece aqui.") icon="organization"|concept_icon %}{% endif %}
 {% endblock %}

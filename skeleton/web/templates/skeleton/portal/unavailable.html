@@ -1,2 +1,8 @@
 {% extends "skeleton/portal/base.html" %}{% load i18n %}{% block title %}{% translate "Indisponível" %}{% endblock %}
-{% block content %}{% include "skeleton/web/components/error-summary.html" with message=detail title=_("Serviço indisponível") heading="h1" show=True %}{% endblock %}
+{% block content %}{% comment %}The error state of the library (#1303), as skeleton/web/error.html: card, 48 px tile, title, what happened.{% endcomment %}
+<div class="card mx-auto mt-4 max-w-2xl px-6 py-12 text-center sm:mt-8 sm:px-12">
+  <span class="mx-auto mb-5 grid size-12 place-items-center rounded-base bg-warning-soft text-fg-warning">{% include "skeleton/web/components/icon.html" with name="warning" class="size-6" %}</span>
+  <h1>{% translate "Serviço indisponível" %}</h1>
+  <p role="alert" class="mx-auto mt-2 max-w-prose text-body-subtle">{{ detail }}</p>
+</div>
+{% endblock %}

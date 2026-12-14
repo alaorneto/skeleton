@@ -203,10 +203,14 @@ def _validate_configuration_fields(m, r):
             _fail("managed_by platform requires a core minimum of " + PLATFORM_MANAGED_CONFIG_CORE_MINIMUM + ".")
 
 
+# The subject of a menu entry (#1276): the rail groups the apps of a domain under it.
+NAVIGATION_SUBJECT_CORE_MINIMUM = "0.26.0"
+
+
 def _validate_navigation(m, r, label):
     fields = ("label", "url_name", "table_key", "action")
     if m["manifest_version"] == 2:
-        fields += ("icon", "icon_svg")
+        fields += ("icon", "icon_svg", "subject")
     for entry in r["navigation"]:
         _object(entry, fields, ("label", "url_name", "table_key"))
         _string(entry["label"], 200)
@@ -219,6 +223,20 @@ def _validate_navigation(m, r, label):
         ):
             _fail("Invalid navigation ownership/action.")
         _validate_navigation_icon(m, entry)
+        _validate_navigation_subject(m, entry)
+
+
+def _validate_navigation_subject(m, entry):
+    """The subject of a menu entry (#1276): a short single-line label, with its core floor."""
+    if "subject" not in entry:
+        return
+    subject = entry["subject"]
+    if not isinstance(subject, str) or not subject.strip() or len(subject) > 40 or subject != subject.strip():
+        _fail("navigation subject must be a label of 1 to 40 characters without surrounding spaces.")
+    if any(char in subject for char in "\r\n\t"):
+        _fail("navigation subject must be a single line.")
+    if not _core_floor_at_least(m["compatibility"]["skeleton"], NAVIGATION_SUBJECT_CORE_MINIMUM):
+        _fail("navigation subject requires a core minimum of " + NAVIGATION_SUBJECT_CORE_MINIMUM + ".")
 
 
 def _validate_navigation_icon(m, entry):

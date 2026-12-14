@@ -1,4 +1,4 @@
-{% load static i18n %}{% get_current_language as CURRENT_LANGUAGE %}<!doctype html>
+{% load static i18n skeleton_format %}{% get_current_language as CURRENT_LANGUAGE %}<!doctype html>
 <html lang="{{ CURRENT_LANGUAGE }}"{% if color_scheme %} data-color-scheme="{{ color_scheme }}"{% endif %}>
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -15,8 +15,9 @@
 <header class="app-header">
   <div class="mx-auto flex h-16 max-w-5xl items-center gap-3 px-4 sm:px-6">
     <a class="brand flex shrink-0 items-center gap-2.5 rounded-base text-heading no-underline" href="{% if portal_organization_id %}{% url 'web:portal-organization' portal_organization_id %}{% else %}{% url 'web:portal' %}{% endif %}">
-      {% if organization_brand.logo_url %}<img class="h-8 w-auto max-w-32 rounded-base object-contain" src="{{ organization_brand.logo_url }}" alt="">{% endif %}
-      <span class="text-base font-semibold tracking-tight">{% firstof organization_brand.display_name _("Portal") %}</span>
+      {# The brand of the library (#1303): the organization's logo, or the 28 px tile with the logo icon. #}
+      {% if organization_brand.logo_url %}<img class="h-8 w-auto max-w-32 rounded-base object-contain" src="{{ organization_brand.logo_url }}" alt="">{% else %}<span class="grid size-7 place-items-center rounded-marker bg-brand text-white" aria-hidden="true">{% include "skeleton/web/components/icon.html" with name="logo" class="size-[1.125rem]" %}</span>{% endif %}
+      <span class="text-[0.9375rem] font-semibold tracking-tight">{% firstof organization_brand.display_name _("Portal") %}</span>
     </a>
     <nav aria-label="{% translate "Conta" %}" class="ms-auto">{% if user.is_authenticated %}<form method="post" action="{% url 'account_logout' %}">{% csrf_token %}<button type="submit" class="btn btn-secondary btn-sm">{% translate "Sair" %}</button></form>{% endif %}</nav>
   </div>

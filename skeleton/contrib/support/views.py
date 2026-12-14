@@ -21,6 +21,7 @@ from django.utils.translation import gettext, gettext_lazy
 from django.views.decorators.http import require_POST
 
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
+from skeleton.web.form_widgets import ChoiceCards
 from skeleton.web.views import tenant_page
 
 from .presentation import ACTION_LABELS, action_buttons, conversation, process_history, ticket_steps
@@ -42,6 +43,15 @@ class TicketForm(forms.Form):
             ("high", gettext_lazy("Alta")),
             ("urgent", gettext_lazy("Urgente")),
         ),
+        # The impact as choice cards (board 71): what each level means for the person.
+        widget=ChoiceCards(
+            descriptions={
+                "low": gettext_lazy("Pode esperar"),
+                "normal": gettext_lazy("Atrapalha, mas não impede"),
+                "high": gettext_lazy("Impede parte do trabalho"),
+                "urgent": gettext_lazy("Estou sem conseguir trabalhar"),
+            }
+        ),
     )
     subject = forms.CharField(label=gettext_lazy("Assunto"), max_length=200)
     body = forms.CharField(
@@ -52,6 +62,11 @@ class TicketForm(forms.Form):
     )
     # A new key per page view: a second submission of the same page returns the first ticket.
     token = forms.UUIDField(widget=forms.HiddenInput)
+    # Board 71: what happened first, then where it goes and how urgent it is.
+    sections = (
+        (gettext_lazy("O que aconteceu"), ("subject", "body")),
+        (gettext_lazy("Para quem e com que urgência"), (("queue", 6), ("category", 6), "priority")),
+    )
 
     def __init__(self, *args: Any, queues: tuple[QueueInfo, ...], **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)

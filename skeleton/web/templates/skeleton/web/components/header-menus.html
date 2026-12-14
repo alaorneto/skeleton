@@ -5,7 +5,7 @@ JavaScript) as mesmas listas aparecem empilhadas dentro do menu principal.
 {% url 'web:home' as home_url %}
 {% if not site_mode %}{# On the organization's own address there is no other organization to switch to (#483). #}
 {# With a rail, the switcher is on top of it (#1256), in the drawer on the phone (#1276); the header keeps it only on pages without a rail. #}
-<div class="header-menu{% if organization_id and not request.mfa_enrollment_pending or request.path|slice:":10" == "/platform/" %} hidden{% endif %}">
+<div class="header-menu{% if organization_id and not request.mfa_enrollment_pending or request.path|slice:":10" == "/platform/" or account_rail %} hidden{% endif %}">
   <button type="button" id="organization-menu-button" class="header-trigger" data-dropdown-toggle="organization-menu" data-dropdown-placement="bottom-start" aria-expanded="false" aria-controls="organization-menu">
     {% include "skeleton/web/components/icon.html" with name="organization"|concept_icon class="size-4 text-body-subtle" %}
     <span class="max-w-56 truncate">{% if request.path|slice:":10" == "/platform/" %}{% translate "Plataforma" %}{% elif current_organization %}{{ current_organization.organization_name|default:_("Organização") }}{% else %}{% translate "Organizações" %}{% endif %}</span>{% if platform_unread and not current_organization %}<span class="attention-dot" aria-hidden="true"></span>{% endif %}

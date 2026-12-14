@@ -12,7 +12,8 @@
   </div>
   {% include 'skeleton/web/components/toolbar.html' %}
 </div>
-<form method="post" class="record-form" data-record-form{% if operation != "delete" and operation != "restore" %} data-warn-unsaved{% endif %}>
+{# Removing or restoring is a confirmation (#1302): the same card as components/confirm-card.html, with the amber consequence. #}
+<form method="post" class="record-form{% if operation == "delete" or operation == "restore" %} card{% endif %}" data-record-form{% if operation != "delete" and operation != "restore" %} data-warn-unsaved{% endif %}>
 {% csrf_token %}
 {% include 'skeleton/web/components/form-errors.html' %}
 {% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}

@@ -19,7 +19,7 @@
 {% block app_header %}{% url 'web:home' as home_url %}
 <header class="app-header">
   <div class="app-header-inner mx-auto flex h-16 max-w-7xl items-center gap-3 px-4 noscript:h-auto noscript:flex-wrap noscript:py-3 sm:px-6 lg:px-8">
-    {% if user.is_authenticated and not request.mfa_enrollment_pending %}{% if request.path|slice:":10" == "/platform/" or organization_id %}{# One menu button on the phone (#1276): it opens the rail as a drawer through the rail's own toggle; site.js hides it on a page without a rail. #}<button type="button" class="header-drawer-toggle lg:hidden noscript:hidden" data-drawer-open="{% if request.path|slice:":10" == "/platform/" %}platform-sidebar{% else %}org-sidebar{% endif %}" aria-controls="{% if request.path|slice:":10" == "/platform/" %}platform-sidebar{% else %}org-sidebar{% endif %}" aria-expanded="false">{% include "skeleton/web/components/icon.html" with name="menu" class="size-5" %}<span class="sr-only">{% translate "Abrir o menu" %}</span></button>{% endif %}{% endif %}
+    {% if user.is_authenticated and not request.mfa_enrollment_pending %}{% block drawer_toggle %}{% if request.path|slice:":10" == "/platform/" or organization_id %}{# One menu button on the phone (#1276): it opens the rail as a drawer through the rail's own toggle; site.js hides it on a page without a rail. A page with its own rail overrides the block (Minha conta, #1300). #}{% if request.path|slice:":10" == "/platform/" %}{% include "skeleton/web/components/drawer-toggle.html" with rail="platform-sidebar" %}{% else %}{% include "skeleton/web/components/drawer-toggle.html" with rail="org-sidebar" %}{% endif %}{% endif %}{% endblock %}{% endif %}
     <a class="brand flex shrink-0 items-center gap-2.5 rounded-base text-heading no-underline" href="{% if request.mfa_enrollment_pending %}{% url 'mfa_index' %}{% else %}{{ home_url }}{% endif %}">
       {% if organization_brand.logo_url %}<img class="h-8 w-auto max-w-32 rounded-base object-contain" src="{{ organization_brand.logo_url }}" alt="">{% elif instance_brand.logo_url %}{% include "skeleton/web/components/instance-logo.html" with logo=instance_brand class="h-8 w-auto max-w-32 rounded-base object-contain" alt="" %}{% else %}<span class="grid size-7 place-items-center rounded-marker bg-brand text-white">{% include "skeleton/web/components/icon.html" with name="logo" class="size-[1.125rem]" %}</span>{% endif %}
       <span class="text-[0.9375rem] font-semibold tracking-tight">{% firstof organization_brand.display_name site_name "Skeleton" %}</span>
@@ -34,7 +34,7 @@
       <span class="sr-only">{% translate "Menu principal" %}</span><span class="group-aria-expanded:hidden">{% include "skeleton/web/components/avatar.html" with name=user.profile.display_name|default:user.email %}</span>{% include "skeleton/web/components/icon.html" with name="close" class="hidden size-5 group-aria-expanded:block!" %}
     </button>
     <nav id="primary-nav" aria-label="{% translate "Principal" %}" class="primary-nav hidden md:flex!">
-      {% include "skeleton/web/components/header-menus.html" %}
+      {% block header_menus %}{% include "skeleton/web/components/header-menus.html" %}{% endblock %}
     </nav>
     {% else %}
     <nav aria-label="{% translate "Principal" %}" class="ms-auto">
