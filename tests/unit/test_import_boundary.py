@@ -436,3 +436,21 @@ def test_g3_symlink_source_is_reported_as_error(tmp_path):
         pytest.skip("Symbolic links are not allowed on this machine.")
     violations = scan_application(root, package="applications.app", providers=[], dependencies=[])
     assert [(v.path, v.code, v.is_error) for v in violations] == [("linked.py", "symlink_source", True)]
+
+
+def test_an_app_builds_the_day_timeline_without_a_boundary_warning(tmp_path):
+    """The day timeline (#1279) is built by the app's view, as its docstring says (#1314)."""
+    root = tmp_path / "reception"
+    write(root, "__init__.py", "")
+    write(
+        root,
+        "views.py",
+        "from skeleton.web.day_timeline import Block, Resource, day_timeline\n"
+        "from skeleton.web import day_timeline as timeline\n"
+        "timeline.day_timeline\n",
+    )
+    write(root, "internals.py", "from skeleton.web.day_timeline import STATES\n")
+    violations = scan_application(root, package="applications.reception", providers=[], dependencies=[])
+    assert [(item.path, item.line, item.code, item.is_error) for item in violations] == [
+        ("internals.py", 1, "core_import", False)
+    ], "Only the three listed names are public; anything else in the module stays a W019."
