@@ -343,9 +343,12 @@ svg[data-icon] {
   .app-header {
     @apply sticky top-0 z-30 border-b border-default bg-neutral-primary-soft/90 backdrop-blur supports-[backdrop-filter]:bg-neutral-primary-soft/80;
   }
-  /* Com trilho, a marca ocupa a largura dele e a divisória do trilho sobe até o topo (#1276). */
+  /* Com trilho, a marca ocupa a largura dele e a divisória do trilho sobe até o topo (#1276).
+     O `!` vence as utilidades `max-w-7xl` e `lg:px-8` do próprio elemento (a camada de utilidades
+     ganha da de componentes): sem ele, acima de 1280px a barra fica centrada e a divisória da
+     marca sai da linha do trilho, e em qualquer largura o respiro de 32px a empurra. */
   body:has(.with-sidebar) .app-header-inner {
-    @apply lg:max-w-none lg:ps-0;
+    @apply lg:max-w-none! lg:ps-0!;
   }
   body:has(.with-sidebar) .app-header .brand {
     @apply lg:me-0 lg:h-16 lg:w-64 lg:rounded-none lg:border-e lg:border-default lg:px-4;
@@ -877,6 +880,16 @@ svg[data-icon] {
   .category-blue { background-color: var(--color-category-blue); }
   .category-green { background-color: var(--color-category-green); }
   .category-amber { background-color: var(--color-category-amber); }
+  /* The amber of the palette reaches only 2.9:1 on the hover tint of a row in light mode: the dot
+     gets a 1px edge of a darker amber there, so the graphic keeps 3:1 (WCAG 1.4.11) everywhere. */
+  .category-dot.category-amber {
+    box-shadow: 0 0 0 1px #b45309;
+  }
+  @variant dark {
+    .category-dot.category-amber {
+      box-shadow: none;
+    }
+  }
   .category-red { background-color: var(--color-category-red); }
   .category-purple { background-color: var(--color-category-purple); }
   .category-teal { background-color: var(--color-category-teal); }
@@ -1065,9 +1078,12 @@ svg[data-icon] {
   .sidebar-close {
     @apply grid size-11 cursor-pointer place-items-center rounded-base text-fg-brand hover:bg-neutral-secondary-soft;
   }
+  /* Aberta, a gaveta é um painel colado à borda: altura inteira da tela, cantos retos e só a
+     divisória da direita, sem o cartão do trilho. `m-0!` vence o `max-lg:mb-6` do próprio trilho
+     (a camada de utilidades ganha da de componentes), que deixava 24px vazios embaixo. */
   @media (width < 64rem) {
     .sidebar-wrapper > .sidebar:not(.hidden) {
-      @apply fixed inset-y-0 start-0 z-50 m-0 flex! w-[min(20rem,85vw)] flex-col overflow-y-auto border-e border-default bg-neutral-primary-soft p-4 shadow-pop;
+      @apply fixed inset-y-0 start-0 z-50 m-0! flex! h-dvh w-[min(20rem,85vw)] flex-col overflow-y-auto rounded-none border-0 border-e border-default bg-neutral-primary-soft p-4 shadow-pop;
       box-shadow: 0 0 0 100vmax rgb(15 23 42 / 0.45);
     }
   }
@@ -1212,8 +1228,43 @@ svg[data-icon] {
   .help-search > .btn {
     @apply h-12;
   }
+  /* Resultados da busca da Ajuda (#1304, prancha 70): uma lista em cartão, título, assunto e resumo. */
+  .help-results-count {
+    @apply mb-3 text-sm font-normal text-body-subtle;
+  }
+  .help-results {
+    @apply divide-y divide-default-subtle p-0;
+  }
+  .help-results a {
+    @apply flex items-center gap-3 px-5 py-4 text-inherit no-underline hover:bg-neutral-secondary-soft focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand;
+  }
+  .help-result-title {
+    @apply block text-sm font-semibold text-heading;
+  }
+  .help-result-subject {
+    @apply mt-0.5 block text-xs text-fg-brand;
+  }
+  .help-result-summary {
+    @apply mt-1 block truncate text-sm text-body;
+  }
+  /* Fatos de um cartão de apoio (prancha 71): rótulo à esquerda, valor à direita, uma linha cada. */
+  .aside-facts {
+    @apply mt-3 space-y-2 text-sm;
+  }
+  .aside-facts > div {
+    @apply flex items-baseline justify-between gap-3;
+  }
+  .aside-facts dt {
+    @apply shrink-0 text-body-subtle;
+  }
+  .aside-facts dd {
+    @apply min-w-0 truncate text-end font-medium text-heading;
+  }
   .help-panels {
-    @apply grid gap-4 lg:grid-cols-2;
+    @apply grid gap-4;
+  }
+  .help-panels-two {
+    @apply lg:grid-cols-2;
   }
   .help-panel-title {
     @apply text-base/6 font-semibold text-heading;

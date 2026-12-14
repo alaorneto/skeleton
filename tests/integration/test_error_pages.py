@@ -1,5 +1,6 @@
 """Error pages in Portuguese with a way back, and the same 404 for missing and foreign (#473)."""
 
+import re
 import uuid
 
 import pytest
@@ -70,9 +71,19 @@ def test_missing_and_foreign_records_answer_the_same_404():
             reverse("web:access-edit", kwargs={"organization_id": organization.pk, "resource": "roles", "sysid": sysid})
         )
         assert response.status_code == 404
-        pages.append(response.content)
+        pages.append(_without_support_code(response.content))
     assert pages[0] == pages[1]
-    assert client.get(f"/o/{foreign.pk}/").content == client.get(f"/o/{uuid.uuid4()}/").content
+    assert _without_support_code(client.get(f"/o/{foreign.pk}/").content) == _without_support_code(
+        client.get(f"/o/{uuid.uuid4()}/").content
+    )
+
+
+def _without_support_code(content: bytes) -> bytes:
+    """The page minus "Código para o suporte": the request id changes on every request (it is also
+    the ``X-Request-ID`` header), never with the record, so it tells nothing about what exists."""
+    stripped, count = re.subn(rb'<p class="support-code">.*?</p>', b"", content, flags=re.S)
+    assert count <= 1
+    return stripped
 
 
 def _request(referer=None, host="testserver"):

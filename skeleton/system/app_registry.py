@@ -39,6 +39,9 @@ class MenuEntry:
     # or the path, inside the app, of a stroke icon it ships. Resolved by skeleton.system.app_icons.
     icon: str = ""
     icon_svg: str = ""
+    # The subject the entry is grouped under in the organization's rail (#1276): a short label
+    # shared by the apps of one domain ("Financeiro"), never a suite name. Empty: no subject.
+    subject: str = ""
 
 
 @dataclass(frozen=True)

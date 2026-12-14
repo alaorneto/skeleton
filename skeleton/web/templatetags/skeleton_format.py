@@ -611,3 +611,58 @@ def person(user_id, people):
         key,
         key[:8],
     )
+
+
+@register.simple_tag
+def support_code():
+    """The request's correlation id for the "Código para o suporte" line of error pages (#1300).
+
+    Read from the process context only (no database, no request object), so the standalone error
+    templates can show it too; empty outside a request. The same id the X-Request-ID header and
+    the http.request log line carry, never a personal datum.
+    """
+    from skeleton.common.http_logging import current_request_id
+
+    return current_request_id() or ""
+
+
+class _AccountPageNode(template.Node):
+    """Render an account page with its first heading lifted above the card (#1300).
+
+    The pages of "Minha conta" (ours and allauth's) open with ``<h1>`` and, optionally, a
+    ``<p class="page-description">``. The tag renders the block, takes those two out of the
+    rendered (already escaped) markup and draws them as the page header, with the rest in a card.
+    Nothing is re-escaped or parsed beyond moving those substrings.
+    """
+
+    def __init__(self, nodelist, eyebrow):
+        self.nodelist = nodelist
+        self.eyebrow = eyebrow
+
+    def render(self, context):
+        import re
+
+        from django.utils.html import escape
+
+        body = self.nodelist.render(context)
+        match = re.match(r"\s*<h1>(.*?)</h1>\s*(<p class=\"page-description\">.*?</p>)?", body, re.S)
+        if not match:
+            return f'<div class="card">{body}</div>'
+        eyebrow = escape(self.eyebrow.resolve(context))
+        header = (
+            f'<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{eyebrow}</p>'
+            f"<h1>{match.group(1)}</h1>{match.group(2) or ''}</div></div>"
+        )
+        rest = body[match.end() :].strip()
+        return header + (f'<div class="card">{rest}</div>' if rest else "")
+
+
+@register.tag
+def account_page(parser, token):
+    """``{% account_page eyebrow %}...{% endaccount_page %}``: see ``_AccountPageNode``."""
+    bits = token.split_contents()
+    if len(bits) != 2:
+        raise template.TemplateSyntaxError("account_page takes the eyebrow text")
+    nodelist = parser.parse(("endaccount_page",))
+    parser.delete_first_token()
+    return _AccountPageNode(nodelist, parser.compile_filter(bits[1]))

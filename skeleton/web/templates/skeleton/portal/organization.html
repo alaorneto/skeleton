@@ -1,5 +1,6 @@
-{% extends "skeleton/portal/base.html" %}{% load i18n %}
+{% extends "skeleton/portal/base.html" %}{% load i18n skeleton_format %}
 {% block content %}
-<div class="page-header"><div class="min-w-0"><h1>{% firstof organization_brand.display_name _("Portal") %}</h1><p class="page-description">{% translate "Serviços disponíveis para você." %}</p></div></div>
-<ul class="flex flex-col gap-3">{% for app in apps %}<li><a class="link-card" href="{{ app.url }}"><span class="link-card-text"><span class="link-card-title">{{ app.name }}</span></span></a></li>{% empty %}<li class="text-body-subtle">{% translate "Nenhum serviço disponível no momento." %}</li>{% endfor %}</ul>
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Portal" %}</p><h1>{% firstof organization_brand.display_name _("Portal") %}</h1><p class="page-description">{% translate "Serviços disponíveis para você." %}</p></div></div>
+{% if apps %}<ul class="grid gap-3 sm:grid-cols-2">{% for app in apps %}<li><a class="link-card" href="{{ app.url }}"><span class="link-card-icon">{% include "skeleton/web/components/icon.html" with name="apps"|concept_icon %}</span><span class="min-w-0"><span class="link-card-title">{{ app.name }}</span></span></a></li>{% endfor %}</ul>
+{% else %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum serviço disponível no momento.") hint=_("Os serviços que a organização abrir para você aparecem aqui.") icon="apps"|concept_icon %}{% endif %}
 {% endblock %}

@@ -106,7 +106,15 @@ def search(request: Any, organization_id: Any = None) -> Any:
     query = query[:MAX_QUERY] if isinstance(query, str) else ""
     results = content.search(values["catalog"], query) if query.strip() else ()
     sources = () if values["platform"] or not query.strip() else content.source_groups(actor=request.user, term=query)
+    # Each result with the label of its subject (board 70): read from the catalog, no query.
+    labelled = [(article, getattr(values["catalog"].category(article.category), "label", "")) for article in results]
     values.update(
-        {"query": query, "results": results, "sources": sources, "groups": content.by_category(values["catalog"])}
+        {
+            "query": query,
+            "results": results,
+            "labelled_results": labelled,
+            "sources": sources,
+            "groups": content.by_category(values["catalog"]),
+        }
     )
     return _render(request, "search", values)

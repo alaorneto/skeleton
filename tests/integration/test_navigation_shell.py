@@ -182,3 +182,35 @@ def test_jobs_filter_bar_offers_clear_only_with_a_filter():
     assert 'class="filter-bar"' in plain and 'class="stat-grid"' in plain and ">Limpar<" not in plain
     filtered = client.get("/platform/jobs/?state=dead").content.decode()
     assert ">Limpar<" in filtered
+
+
+def test_the_rail_groups_apps_by_subject_never_by_suite(monkeypatch):
+    """#1276: a heading per subject, the loose entries under "Aplicativos", no suite name."""
+    from skeleton.system import applications
+
+    client, _, organization = logged_client("nav-subjects")
+    home = f"/o/{organization.pk}/"
+    fake = [
+        {
+            "app_label": "a",
+            "label": "Faturas",
+            "url": home + "#f",
+            "concept": "",
+            "icon_svg": "",
+            "subject": "Financeiro",
+        },
+        {
+            "app_label": "b",
+            "label": "Contas",
+            "url": home + "#c",
+            "concept": "",
+            "icon_svg": "",
+            "subject": "Financeiro",
+        },
+        {"app_label": "c", "label": "Estoque", "url": home + "#e", "concept": "", "icon_svg": "", "subject": ""},
+    ]
+    monkeypatch.setattr(applications, "navigation_for_user", lambda user, permissions=None: [dict(e) for e in fake])
+    menu = client.get(home).content.decode().split('id="org-sidebar"', 1)[1].split("</nav>", 1)[0]
+    assert menu.index(">Financeiro</p>") < menu.index("Faturas") < menu.index("Contas")
+    assert menu.index("Contas") < menu.index(">Aplicativos</p>") < menu.index("Estoque")
+    assert "sidebar-suite" not in menu

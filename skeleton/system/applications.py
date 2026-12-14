@@ -677,9 +677,48 @@ def navigation_for_user(user, *, permissions=None):
                 # The concept whose icon the menu draws, or the app's own stroke icon (#842).
                 "concept": icon.concept,
                 "icon_svg": icon.markup,
+                "subject": entry.subject,
             }
         )
     return result
+
+
+def group_by_subject(entries):
+    """The rail's groups of app entries by subject (#1276), never by suite, without any query.
+
+    Returns ``[{"subject": str, "entries": [...]}]`` in the order each subject first appears.
+    A subject with a single entry joins the group before it (or the next one, when it is first):
+    the rail never draws a heading for one item. Entries without a subject go to a last group with
+    an empty subject, and so does everything when no group has two entries.
+    """
+    order: list[str] = []
+    found: dict[str, list] = {}
+    loose = []
+    for entry in entries:
+        subject = (entry.get("subject") or "").strip()
+        if not subject:
+            loose.append(entry)
+            continue
+        key = subject.casefold()
+        if key not in found:
+            order.append(key)
+            found[key] = []
+        found[key].append(entry)
+    groups = [{"subject": found[key][0]["subject"].strip(), "entries": found[key]} for key in order]
+    merged: list[dict] = []
+    pending: list = []  # Single entries before the first group of two or more.
+    for group in groups:
+        if len(group["entries"]) > 1:
+            merged.append({"subject": group["subject"], "entries": pending + group["entries"]})
+            pending = []
+        elif merged:
+            merged[-1]["entries"].extend(group["entries"])
+        else:
+            pending.extend(group["entries"])
+    loose = pending + loose
+    if loose or not merged:
+        merged.append({"subject": "", "entries": loose})
+    return merged
 
 
 def mark_current_entry(entries, path):
@@ -765,12 +804,11 @@ def application_navigation(request):
     states = application_states()
     # The first steps of an empty organization (#1077): no app (a library follows an app) in use.
     without_apps = not any(state.get("effective") for label, state in states.items() if not is_library(label))
-    from .suites import group_by_suite
-
     return {
         "application_navigation": entries,
-        # The same entries under their suite (#1141): name and icon, members in manifest order.
-        "application_groups": group_by_suite(entries),
+        # The rail and the apps panel group the entries by subject, never by suite (#1276; it
+        # replaces the suite groups of #1141, which stay in the settings area).
+        "application_subjects": group_by_subject(entries),
         "organization_without_apps": without_apps,
         # Only who already administers the platform gets the link to the apps it offers (#1077).
         "can_offer_applications": without_apps and is_admin and _platform_admin(request.user),

@@ -24,6 +24,7 @@ ALLOWED = {
     "skeleton/web/templates/skeleton/setup/restarting.html": "reinício do setup: mensagem centralizada",
     "skeleton/web/templates/skeleton/web/error.html": "erro: mensagem centralizada",
     "skeleton/tenancy/templates/skeleton/tenancy/organization_access.html": "acesso negado: mensagem centralizada",
+    "skeleton/web/templates/skeleton/portal/unavailable.html": "portal indisponível: mensagem centralizada",
     # Measure of a text, not of the screen.
     "skeleton/web/templates/skeleton/web/pages/public.html": "página pública em blocos: medida de leitura",
     "skeleton/web/templates/skeleton/web/pages/block-hero.html": "subtítulo do hero: medida de leitura",

@@ -54,14 +54,19 @@ def test_the_categorical_palette_has_non_text_contrast_on_every_surface(scheme, 
     tokens = light if scheme == "light" else dark
     categories = {name: value.strip() for name, value in tokens.items() if name.startswith("--color-category-")}
     assert len(categories) == 8
-    # Where a category dot is drawn: the page, cards and table rows. The hover tint of a row
-    # (neutral-secondary-soft) is a passing state and stays out.
+    # Where a category dot is drawn: the page, cards, table rows and the hover tint of a row.
     surfaces = [
         tokens["--color-canvas"].strip(),
         tokens["--color-neutral-primary-soft"].strip(),
         tokens["--color-neutral-primary"].strip(),
+        tokens["--color-neutral-secondary-soft"].strip(),
     ]
+    # A dot whose fill falls short on a surface draws a darker edge there (site.css): the edge is
+    # what touches the background, so it is the colour measured.
+    edges = dict(re.findall(r"\.category-dot\.category-(\w+)\{box-shadow:0 0 0 1px (#[0-9a-f]{6})\}", COMPILED))
     for name, value in categories.items():
+        edge = edges.get(name.removeprefix("--color-category-")) if scheme == "light" else None
         for surface in surfaces:
             with subtests.test(category=name, surface=surface):
-                assert contrast(_rgb(value), _rgb(surface)) >= NON_TEXT
+                best = max(contrast(_rgb(value), _rgb(surface)), contrast(_rgb(edge), _rgb(surface)) if edge else 0)
+                assert best >= NON_TEXT

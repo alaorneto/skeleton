@@ -212,17 +212,18 @@ def test_the_settings_area_groups_the_suite_and_the_page_writes_it(scenario):
     assert all(not group["id"].startswith("suite-") for group in hub_member.context["groups"])
 
 
-def test_the_member_menu_and_the_apps_panel_group_by_suite(scenario):
+def test_the_member_menu_and_the_apps_panel_never_group_by_suite(scenario):
+    """#1276: the rail and the apps panel group by subject; the suite stays in the settings area."""
     from django.urls import reverse
 
     client = _login(scenario.admin_a, scenario.password)
     page = client.get(reverse("web:dashboard", kwargs={"organization_id": scenario.a.pk}))
-    groups = page.context["application_groups"]
-    [suite] = [group for group in groups if group["suite"]]
-    assert suite["suite"]["name"] == "Notas" and {entry["app_label"] for entry in suite["entries"]} == {NOTES}
+    groups = page.context["application_subjects"]
+    assert {entry["app_label"] for group in groups for entry in group["entries"]} >= {NOTES}
     assert all(entry["app_label"] != EXTRA for group in groups for entry in group["entries"])  # Optional, off.
-    body = page.content.decode()
-    assert "Notas" in body and ICON in body
+    assert "application_groups" not in page.context
+    menu = page.content.decode().split('id="org-sidebar"', 1)[1].split("</nav>", 1)[0]
+    assert ICON not in menu  # No suite heading with its icon in the rail.
 
 
 def test_without_a_configurable_suite_on_the_settings_menu_is_as_before(scenario):

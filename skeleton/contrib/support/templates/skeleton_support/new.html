@@ -1,6 +1,13 @@
 {% extends "skeleton/web/base.html" %}{% load i18n %}{% block title %}{% translate "Abrir chamado" %} · {{ site_name }}{% endblock %}
 {% block content %}
 <div class="page-header"><div class="min-w-0"><nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{% url 'skeleton_support:home' organization_id %}">{% translate "Chamados" %}</a></li><li><span aria-current="page">{% translate "Abrir chamado" %}</span></li></ol></nav><h1>{% translate "Abrir chamado" %}</h1><p class="page-description">{% translate "Descreva o pedido. Você acompanha a resposta aqui e recebe um aviso a cada mudança." %}</p></div></div>
+{% comment %}Board 71: the form in sections and, beside it, what goes with the ticket without anyone typing it.{% endcomment %}
+<div class="with-aside">
 <section class="card"><form method="post">{% csrf_token %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}
-  <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Abrir chamado" %}</button><a class="btn btn-secondary" href="{% url 'skeleton_support:home' organization_id %}">{% translate "Voltar" %}</a></div></form></section>
+  <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Abrir chamado" %}</button><a class="btn btn-secondary" href="{% url 'skeleton_support:home' organization_id %}">{% translate "Cancelar" %}</a></div></form></section>
+<aside class="card aside-note"><h2 class="help-panel-title">{% translate "Vai junto com o chamado" %}</h2>
+  <dl class="aside-facts"><div><dt>{% translate "Organização" %}</dt><dd>{{ current_organization.organization_name|default:"—" }}</dd></div><div><dt>{% translate "Quem abre" %}</dt><dd>{% firstof user.display_name user.email %}</dd></div></dl>
+  <p class="help-panel-hint mt-3">{% translate "Preenchido pelo sistema; nada disto você precisa digitar. Não cole senhas, tokens nem códigos de resgate na descrição." %}</p>
+</aside>
+</div>
 {% endblock %}

@@ -5,7 +5,7 @@ e-mail principal não tem "Remover". A única ação primária é "Adicionar e-m
 {% block head_title %}{% translate "E-mail" %}{% endblock %}
 {% block content %}
 <h1>{% translate "E-mail" %}</h1>
-<p class="mt-1 text-sm/6 text-body-subtle">{% translate "Endereços da sua conta. O principal recebe as mensagens do sistema e serve para recuperar a senha; qualquer endereço confirmado serve para entrar." %}</p>
+<p class="page-description">{% translate "Endereços da sua conta. O principal recebe as mensagens do sistema e serve para recuperar a senha; qualquer endereço confirmado serve para entrar." %}</p>
 {% url 'account_email' as email_url %}
 <div class="mt-4 table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "E-mail" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead><tbody>
 {% for address in emailaddresses %}<tr>

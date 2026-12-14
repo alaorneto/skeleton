@@ -21,6 +21,7 @@
   <h1>{% block heading %}{% endblock %}</h1>
   <p class="mx-auto mt-2 max-w-prose text-body-subtle">{% block message %}{% endblock %}</p>
   <p class="mt-6 flex flex-wrap justify-center gap-3">{% block actions %}<a class="btn btn-secondary" href="/" autofocus>{% include "skeleton/web/components/icon.html" with name="home"|concept_icon %}{% translate "Ir para o início" %}</a>{% endblock %}</p>
+{% support_code as code %}{% if code %}<p class="support-code">{% translate "Código para o suporte:" %} <code>{{ code }}</code></p>{% endif %}
 </div>
 </main>
 </body>
