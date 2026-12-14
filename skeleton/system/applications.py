@@ -638,7 +638,7 @@ def navigation_for_user(user, *, permissions=None):
     states = application_states()
     entries = [
         (manifest, entry)
-        for manifest in all_apps()
+        for manifest in in_suite_order(all_apps())
         if not manifest.library and states.get(manifest.app_label, {}).get("effective")
         for entry in manifest.navigation
     ]
@@ -683,13 +683,32 @@ def navigation_for_user(user, *, permissions=None):
     return result
 
 
+def in_suite_order(manifests):
+    """The apps in the order of their suites' ``members``, then the apps outside a suite (#1316).
+
+    The rail groups by subject (#1276), not by suite, but a suite still decides the order of its
+    own apps (#1141): the work of the day first. Suites follow ``all_suites()``; the apps outside
+    any suite keep their order after them. Presentation only, without any query.
+    """
+    from .app_registry import all_suites, suite_member_labels
+
+    position: dict[str, tuple[int, int, int]] = {}
+    for suite_index, suite in enumerate(all_suites()):
+        for member_index, label in enumerate(suite_member_labels(suite).values()):
+            position.setdefault(label, (0, suite_index, member_index))
+    indexed = list(enumerate(manifests))
+    indexed.sort(key=lambda item: position.get(item[1].app_label, (1, item[0], 0)))
+    return [manifest for _, manifest in indexed]
+
+
 def group_by_subject(entries):
     """The rail's groups of app entries by subject (#1276), never by suite, without any query.
 
     Returns ``[{"subject": str, "entries": [...]}]`` in the order each subject first appears.
-    A subject with a single entry joins the group before it (or the next one, when it is first):
-    the rail never draws a heading for one item. Entries without a subject go to a last group with
-    an empty subject, and so does everything when no group has two entries.
+    A subject with a single entry joins the group before it, or the next one when it comes first,
+    always after that group's own entries (#1316): the rail never draws a heading for one item,
+    and an entry never jumps ahead of the order its suite declares. Entries without a subject go to
+    a last group with an empty subject, and so does everything when no group has two entries.
     """
     order: list[str] = []
     found: dict[str, list] = {}
@@ -709,7 +728,7 @@ def group_by_subject(entries):
     pending: list = []  # Single entries before the first group of two or more.
     for group in groups:
         if len(group["entries"]) > 1:
-            merged.append({"subject": group["subject"], "entries": pending + group["entries"]})
+            merged.append({"subject": group["subject"], "entries": group["entries"] + pending})
             pending = []
         elif merged:
             merged[-1]["entries"].extend(group["entries"])
