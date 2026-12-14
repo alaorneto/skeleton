@@ -177,6 +177,7 @@ files = [
     "skeleton/common/routes.py",
     "tools/workflow",
     "tools/dev_postgres.py",
+    "tools/venv_drift.py",
     "deployment_agent",
     # #348: authorization, identity, API tokens, webhooks and the first-party calendar.
     "skeleton/accounts/platform.py",
@@ -235,6 +236,7 @@ module = [
     "dependabot_locks",
     "dependabot_assets",
     "dev_postgres",
+    "venv_drift",
     "deployment_agent.*",
     "skeleton.accounts.platform",
     "skeleton.access.capabilities",

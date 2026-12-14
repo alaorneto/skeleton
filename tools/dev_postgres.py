@@ -14,7 +14,9 @@ that variable names a directory shared by every checkout. The database ``local_s
 provisioned with ``deploy/postgres/bootstrap.sql`` and local-only passwords, the same layout
 as the CI: migrations as ``skeleton_owner``, assertions as ``skeleton_runtime``. Parallel runs
 (``pytest -n``) use one more database per worker, ``local_gwN_skeleton_test``, provisioned the
-same way. The server is disposable, so it does not wait for the disk (``fsync=off``): never
+same way. Every ``start`` applies the bootstrap again to all of them, including the ones kept from
+an earlier start, so a database created before a newer version of the script gains what it adds
+(#1215). The server is disposable, so it does not wait for the disk (``fsync=off``): never
 point it at data worth keeping.
 
 Recreating schema skeleton for each test creates and removes about 760 files, so the suite is
@@ -62,22 +64,23 @@ MAX_LOCKS_PER_TRANSACTION = 2048
 # restoring at once, 512MB takes the server from 2.6 to 3.0 restores per second (#756).
 SHARED_BUFFERS = "512MB"
 
-# Runs inside the uv environment (Python 3.12 + pgserver + tzdata); prints one JSON line.
+# Runs inside the uv environment (Python 3.12 + pgserver + tzdata): starts the server, creates the
+# missing databases and prints one JSON line. The bootstrap is applied afterwards by provision().
 SERVER = r"""
 import json, shutil, subprocess, sys
 from pathlib import Path
 import pgserver, tzdata
 from pgserver._commands import POSTGRES_BIN_PATH, pg_ctl
 
-data, bootstrap, owner_pw, runtime_pw, locks, buffers = sys.argv[1:7]
-databases = sys.argv[7:]
+data, locks, buffers = sys.argv[1:4]
+databases = sys.argv[4:]
 share = Path(pgserver.__file__).parent / "pginstall" / "share" / "postgresql" / "timezone"
 if not (share / "UTC").exists():
     # Some pgserver builds ship without time zone data: copy it from the tzdata package.
     shutil.copytree(Path(tzdata.__file__).parent / "zoneinfo", share, dirs_exist_ok=True)
 server = pgserver.get_server(Path(data) / "pgdata", cleanup_mode=None)
 info = server.get_postmaster_info()
-host = info.socket_dir or "127.0.0.1"
+host = str(info.socket_dir or "127.0.0.1")  # a Path on POSIX, where the server listens on a socket
 psql = POSTGRES_BIN_PATH / ("psql.exe" if sys.platform == "win32" else "psql")
 
 
@@ -105,19 +108,9 @@ if any(value not in server.psql(f"SHOW {name};").split() for name, value in at_s
 existing = server.psql("SELECT datname FROM pg_database;").split()
 created = []
 for database in databases:
-    if database in existing:
-        continue
-    run("postgres", "-c", f"CREATE DATABASE {database}")
-    script = Path(data) / "bootstrap.sql"
-    script.write_text(
-        Path(bootstrap).read_text(encoding="utf-8")
-        + f"\nALTER ROLE skeleton_owner PASSWORD '{owner_pw}';\n"
-        + f"ALTER ROLE skeleton_runtime PASSWORD '{runtime_pw}';\n"
-        + f"GRANT CREATE ON DATABASE {database} TO skeleton_owner;\n",
-        encoding="utf-8",
-    )
-    run(database, "-f", str(script))
-    created.append(database)
+    if database not in existing:
+        run("postgres", "-c", f"CREATE DATABASE {database}")
+        created.append(database)
 print(json.dumps({"host": host, "port": info.port, "bin": str(POSTGRES_BIN_PATH),
                   "pgdata": str(Path(data) / "pgdata"), "created": created}))
 """
@@ -166,28 +159,66 @@ def default_workers() -> int:
     return os.cpu_count() or 1
 
 
-def start(workers: int | None = None) -> dict[str, Any]:
-    """Start the server and provision the base database plus one per parallel worker.
+def bootstrap_script(bootstrap: str, passwords: Mapping[str, str] = PASSWORDS) -> str:
+    """deploy/postgres/bootstrap.sql followed by the local-only passwords of the two login roles."""
+    lines = [f"ALTER ROLE {role} PASSWORD '{password}';" for role, password in passwords.items()]
+    return bootstrap.rstrip("\n") + "\n" + "\n".join(lines) + "\n"
 
-    Existing databases are kept as they are: the command only adds the missing ones.
+
+def bootstrap_commands(state: Mapping[str, Any], databases: list[str], script: Path) -> list[list[str]]:
+    """One psql call per database, as the superuser: the bootstrap, then CREATE on that database.
+
+    Every database gets it, the ones created now and the ones kept from an earlier start (#1215):
+    the script is idempotent, and a database created before a later version of the script (such as
+    the schema skeleton_deploy) only gains what is missing.
+    """
+    psql = Path(state["bin"]) / ("psql.exe" if os.name == "nt" else "psql")
+    base = [str(psql), "-q", "-v", "ON_ERROR_STOP=1", "-h", str(state["host"]), "-p", str(state["port"])]
+    return [
+        [
+            *base,
+            "-U",
+            "postgres",
+            "-d",
+            database,
+            "-f",
+            str(script),
+            "-c",
+            f"GRANT CREATE ON DATABASE {database} TO skeleton_owner",
+        ]
+        for database in databases
+    ]
+
+
+def provision(state: Mapping[str, Any], databases: list[str], bootstrap: Path, data: Path = DATA) -> None:
+    """Apply the bootstrap with the local passwords to every database of the server."""
+    script = data / "bootstrap.sql"
+    script.write_text(bootstrap_script(bootstrap.read_text(encoding="utf-8")), encoding="utf-8")
+    # Without the notices of the guarded statements ("already exists, skipping") on every start.
+    quiet = {**os.environ, "PGOPTIONS": "-c client_min_messages=warning"}
+    for command in bootstrap_commands(state, databases, script):
+        subprocess.run(command, check=True, env=quiet)
+
+
+def start(workers: int | None = None) -> dict[str, Any]:
+    """Start the server, create the missing databases (the base one plus one per parallel worker)
+    and apply the bootstrap to all of them.
+
+    No data is dropped: an existing database keeps its tables and gains only what the current
+    bootstrap adds, so running ``start`` twice changes nothing.
     """
     workers = default_workers() if workers is None else workers
     if not 0 <= workers <= 64:
         raise SystemExit("--workers must be between 0 and 64.")
     DATA.mkdir(parents=True, exist_ok=True)
-    result = _uv(
-        SERVER,
-        str(DATA),
-        str(ROOT / "deploy" / "postgres" / "bootstrap.sql"),
-        *PASSWORDS.values(),
-        str(MAX_LOCKS_PER_TRANSACTION),
-        SHARED_BUFFERS,
-        DATABASE,
-        *worker_databases(workers),
-    )
+    # The worker databases of an earlier, wider start are kept and brought up to date as well.
+    workers = max(workers, load_workers())
+    databases = [DATABASE, *worker_databases(workers)]
+    result = _uv(SERVER, str(DATA), str(MAX_LOCKS_PER_TRANSACTION), SHARED_BUFFERS, *databases)
     state: dict[str, Any] = json.loads(result.stdout.strip().splitlines()[-1])
     del state["created"]
-    state["workers"] = max(workers, load_workers())
+    provision(state, databases, ROOT / "deploy" / "postgres" / "bootstrap.sql")
+    state["workers"] = workers
     STATE.write_text(json.dumps(state, indent=2), encoding="utf-8")
     return state
 
