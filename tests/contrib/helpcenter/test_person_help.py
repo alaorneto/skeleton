@@ -19,7 +19,7 @@ from skeleton.contrib.helpcenter import content
 from skeleton.contrib.helpcenter.service_api import ArticleSource, SourceArticle, register_article_source
 
 X_MEMBER = "skeleton_support/acompanhar-um-chamado"
-X_ADMIN = "skeleton_support/abrir-um-chamado"
+X_ADMIN = "skeleton_support/liberar-chamados"
 X_PLATFORM = "skeleton_support/fila-da-plataforma"
 CENTER_ADMIN = "skeleton_helpcenter/publicar-artigos"
 X_MEMBER_TITLE = "Acompanhar um chamado"
