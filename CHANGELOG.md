@@ -2,6 +2,29 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.26.0](https://github.com/alaorneto/skeleton/compare/v0.25.0...v0.26.0) — 2026-12-14
+
+### Funcionalidades
+
+- Fixar na base os fundamentos visuais v6 e o contrato de tema em 12 tokens ([#1275](https://github.com/alaorneto/skeleton/issues/1275)) — PR [#1308](https://github.com/alaorneto/skeleton/pull/1308)
+- Alinhar o shell, seletor de contexto, busca global e agrupamento por assunto à v6 ([#1276](https://github.com/alaorneto/skeleton/issues/1276)) — PR [#1311](https://github.com/alaorneto/skeleton/pull/1311)
+
+### Melhorias
+
+- Reorganizar a navegação da plataforma de 23 itens para 10 áreas com abas (Q1 v6) ([#1277](https://github.com/alaorneto/skeleton/issues/1277)) — PR [#1307](https://github.com/alaorneto/skeleton/pull/1307)
+- Padronizar linha clicável, barra fixa de formulário, 4 níveis de confirmação, esqueleto e painel lateral (v6) ([#1279](https://github.com/alaorneto/skeleton/issues/1279)) — PR [#1308](https://github.com/alaorneto/skeleton/pull/1308)
+- Aplicar o sistema de design às telas de trabalho do membro da organização ([#1301](https://github.com/alaorneto/skeleton/issues/1301)) — PR [#1308](https://github.com/alaorneto/skeleton/pull/1308)
+- Aplicar o sistema de design ao conteúdo das telas da plataforma ([#1305](https://github.com/alaorneto/skeleton/issues/1305)) — PR [#1308](https://github.com/alaorneto/skeleton/pull/1308)
+- Aplicar o sistema de design às telas de entrada, conta, erros e setup ([#1300](https://github.com/alaorneto/skeleton/issues/1300)) — PR [#1311](https://github.com/alaorneto/skeleton/pull/1311)
+- Aplicar o sistema de design à área de configuração da organização ([#1302](https://github.com/alaorneto/skeleton/issues/1302)) — PR [#1311](https://github.com/alaorneto/skeleton/pull/1311)
+- Aplicar o sistema de design ao portal de pessoas externas e às páginas públicas ([#1303](https://github.com/alaorneto/skeleton/issues/1303)) — PR [#1311](https://github.com/alaorneto/skeleton/pull/1311)
+- Aplicar o sistema de design às telas das apps first-party e das bibliotecas ([#1304](https://github.com/alaorneto/skeleton/issues/1304)) — PR [#1311](https://github.com/alaorneto/skeleton/pull/1311)
+
+### Manutenção
+
+- Atualizar o skill dev-workflow para a 1.3.2 (gatilho do workflow de evidências) ([#1309](https://github.com/alaorneto/skeleton/issues/1309)) — PR [#1310](https://github.com/alaorneto/skeleton/pull/1310)
+- Avisar e corrigir o ambiente local de testes divergente do CI (bancos dos workers e venv) ([#1215](https://github.com/alaorneto/skeleton/issues/1215)) — PR [#1312](https://github.com/alaorneto/skeleton/pull/1312)
+
 ## [0.25.0](https://github.com/alaorneto/skeleton/compare/v0.24.0...v0.25.0) — 2026-12-13
 
 ### Funcionalidades
