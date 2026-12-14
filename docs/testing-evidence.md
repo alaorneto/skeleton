@@ -4,6 +4,20 @@ Registro do que rodou em cada rodada, com os comandos da época. As rodadas ante
 
 As rodadas anteriores à primeira release publicada (`v0.1.0`, #569) citam números de versão do desenvolvimento ("core/agente 0.3.0", "0.4.0", "0.5.0"), que nunca foram publicados e não correspondem às releases de mesmo número: são marcos internos daquela época, conservados como foram registrados. As versões publicadas e o que cada uma trouxe estão no [CHANGELOG](../CHANGELOG.md).
 
+## Coluna cifrada das apps (#1341)
+
+Rodada de 2026-12-14. Windows 11, PostgreSQL 16 local de `tools/dev_postgres.py` (servidor próprio do worktree), `SKELETON_ENABLE_EXAMPLE_APP=true`.
+
+| Comando | Resultado |
+|---|---|
+| `pytest tests -n 4` | 6350 passed, 332 skipped em 30 min. Das 7 falhas e 6 erros, os do agente (`test_agent_bus.py`, `test_agent_rollout.py`) e `test_dev_postgres.py` também acontecem sem esta mudança no Windows. Os outros vinham da própria mudança e foram corrigidos: um nome de arquivo de teste repetido, a folha de migration da Notes no manifesto e em `test_extension_consistency.py`, a migration de sonda de `test_record_infrastructure_command.py`, que agora inclui `0006_provider_token`, e o resumo de `example_notes.note` no retrato do SQL |
+| `pytest` dos testes afetados (`test_app_secret_field.py`, `test_app_secret_field_type.py`, `test_key_rotation.py`, `test_app_secrets.py`, `test_instance_app_secrets.py`, `test_e027_tenant_secrets.py`, `test_extension_consistency.py`, `test_record_infrastructure_command.py`, `test_record_infrastructure_sql.py`), `-n 4` | 48 passed |
+| `test_app_secret_field.py` (integração) | 7 passed. A coluna grava o texto cifrado e lê o `SealedSecret` público. O texto vazio não pede keyring, e o valor selado volta igual. A auditoria redige a coluna, e nada vai para o log. A rotação recifra as duas organizações e a chave antiga pode sair. Sem a chave antiga, a rotação falha sem gravar. O E027 vê a coluna com o keyring vazio |
+| `test_app_secret_field_type.py` (unidade) | 6 passed. Outro keyring é `TypeError`, e a migration usa o caminho público sem keyring. O texto nunca aparece. O segredo de outro keyring é recusado. A rotação mantém o tipo público. `AppSecretField` é nome público, e a forma do núcleo não |
+| `python -m mypy` (`SKELETON_BUNDLED_APPS=calendar,ledger,helpcenter,support`) | sem apontamentos em 437 arquivos |
+| `manage.py check` e `makemigrations --check --dry-run` | sem apontamentos; nenhuma mudança |
+| `ruff check` e `ruff format --check` (`skeleton`, `tests`, `examples`, `tools`) | sem apontamentos |
+
 ## Uma Ajuda por pessoa (#1328)
 
 Rodada de 2026-12-14. Windows 11, PostgreSQL 16 local de `tools/dev_postgres.py`, bancos de teste próprios do worktree, `SKELETON_ENABLE_EXAMPLE_APP=true`.

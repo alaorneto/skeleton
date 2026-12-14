@@ -71,8 +71,6 @@ def known_keyrings() -> list[str]:
 
 
 def _rotate_rows(model: Any, model_field: Any, *, using: str, dry_run: bool) -> list[str]:
-    from skeleton.common.crypto import SealedSecret
-
     manager = model._base_manager.using(using)
     rows = list(
         manager.select_for_update()
@@ -83,8 +81,9 @@ def _rotate_rows(model: Any, model_field: Any, *, using: str, dry_run: bool) -> 
     )
     updates = []
     for pk, value in rows:
-        # values_list goes through from_db_value: a SealedSecret, or "" (excluded above).
-        if not isinstance(value, SealedSecret):
+        # values_list goes through from_db_value: a sealed secret (the core's, or the public one of an
+        # app's AppSecretField, #1341), or "" and None, excluded above.
+        if value is None or isinstance(value, str):
             continue
         try:
             updates.append((pk, model_field.rotate(value)))

@@ -3,12 +3,15 @@ from django.db import models
 from django.db.models import Q
 
 from skeleton.common.models import SecuredRecord, SystemRecord
+from skeleton.service_api.app_secrets import AppSecretField
 
 
 class Note(SecuredRecord):
     code = models.CharField(max_length=64)
     title = models.CharField(max_length=200)
     body = models.TextField(blank=True, validators=[MaxLengthValidator(10000)])
+    # A credential of this record, not of the app (#1341): encrypted, sensitive and never exposed.
+    provider_token = AppSecretField(blank=True, default="")
 
     class Meta(SecuredRecord.Meta):
         constraints = SecuredRecord.Meta.constraints + [
