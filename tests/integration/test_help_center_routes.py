@@ -22,6 +22,7 @@ from skeleton.testing.service_api import FIXTURE_PASSWORD, build_service_scenari
 pytestmark = [pytest.mark.usefixtures("skeleton_db"), pytest.mark.needs_example_app]
 MODULE = "skeleton_test_help_center_urls"
 ACCOUNT_MODULE = "skeleton_test_help_center_account_urls"
+PLATFORM_MODULE = "skeleton_test_help_center_platform_urls"
 BUTTON = "data-help"
 
 
@@ -53,11 +54,19 @@ def _reload_urls():
 
 
 @contextmanager
-def registered_center(*, account=True):
+def registered_center(*, account=True, platform=False):
     sys.modules[MODULE] = _module(MODULE)
     sys.modules[ACCOUNT_MODULE] = _module(ACCOUNT_MODULE)
+    sys.modules[PLATFORM_MODULE] = _module(PLATFORM_MODULE)
     help_module.unregister_help_center()
-    register_help_center(HelpCenter("example_notes", MODULE, account_urls=ACCOUNT_MODULE if account else ""))
+    register_help_center(
+        HelpCenter(
+            "example_notes",
+            MODULE,
+            platform_urls=PLATFORM_MODULE if platform else "",
+            account_urls=ACCOUNT_MODULE if account else "",
+        )
+    )
     _reload_urls()
     try:
         yield
@@ -65,6 +74,7 @@ def registered_center(*, account=True):
         help_module.unregister_help_center()
         sys.modules.pop(MODULE, None)
         sys.modules.pop(ACCOUNT_MODULE, None)
+        sys.modules.pop(PLATFORM_MODULE, None)
         _reload_urls()
 
 
@@ -181,6 +191,23 @@ def test_outside_an_organization_the_center_answers_at_help(scenario, subtests):
         assert admin.get("/help/").status_code == 404
         assert admin.get("/platform/help/").status_code == 404
         assert BUTTON not in admin.get(reverse("platform:overview")).content.decode()
+
+
+def test_a_center_with_only_platform_urls_keeps_its_platform_pages(scenario):
+    """A center registered before #1328, with ``platform_urls`` and no ``account_urls``, works as it did."""
+    from skeleton.tenancy.context import system_context
+
+    with registered_center(account=False, platform=True):
+        with system_context(reason="test:platform-admin"):
+            scenario.admin_b.is_staff = scenario.admin_b.is_superuser = True
+            scenario.admin_b.save(update_fields=["is_staff", "is_superuser"])
+        admin = login(scenario.admin_b)
+        assert reverse("platform:help:home") == "/platform/help/"
+        assert "central conta" in admin.get("/platform/help/").content.decode()
+        assert admin.get("/help/").status_code == 404
+        assert login(scenario.member).get("/platform/help/").status_code in (302, 403, 404)
+        overview = admin.get(reverse("platform:overview")).content.decode()
+        assert BUTTON in overview and 'href="/platform/help/' in overview
 
 
 def test_a_second_center_is_refused_and_reported():

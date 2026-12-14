@@ -1273,7 +1273,7 @@ register_help_center(
 )
 ```
 
-- Cada módulo nomeia uma rota `home`, o destino do botão. O núcleo clona as rotas com uma guarda em cada view: na organização, login, contexto de tenant, a app dona efetiva ali (senão 404) e o MFA administrativo; em `/help/`, só login, no contexto global, como as páginas da conta. `/platform/help/` e as páginas abaixo dele redirecionam para `/help/`, mantendo só `from` ([#1328](https://github.com/alaorneto/skeleton/issues/1328)); `platform_urls` ainda é aceito, mas não é mais montado.
+- Cada módulo nomeia uma rota `home`, o destino do botão. O núcleo clona as rotas com uma guarda em cada view: na organização, login, contexto de tenant, a app dona efetiva ali (senão 404) e o MFA administrativo; em `/help/`, só login, no contexto global, como as páginas da conta. Com `account_urls`, `/platform/help/` e as páginas abaixo dele redirecionam para `/help/`, mantendo só `from` ([#1328](https://github.com/alaorneto/skeleton/issues/1328)). Uma central que declara só `platform_urls` (registrada antes de #1328) continua montada em `/platform/help/`, com a guarda de papel da plataforma e o botão só nas páginas da plataforma, como antes.
 - Fora de uma organização (a conta, a lista de organizações e a plataforma), o botão leva a `/help/` sempre que a pessoa tem algum artigo para ler; dentro dela, a `/o/<org>/help/`.
 - Sem central registrada, ou com a dona não efetiva na organização, não há botão e as rotas respondem 404.
 

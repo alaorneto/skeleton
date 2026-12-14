@@ -98,6 +98,12 @@ def _account_guard(callback: Any) -> Any:
     return guarded
 
 
+def _platform_guard(callback: Any) -> Any:
+    from skeleton.web.platform.guards import platform_page
+
+    return platform_page(any_role=True)(callback)
+
+
 def _patterns(module_name: str) -> list[Any]:
     module, _app_name, _namespace = include(module_name)
     return list(module.urlpatterns if hasattr(module, "urlpatterns") else module)
@@ -140,14 +146,23 @@ def _to_account_help(request: Any, rest: str = "") -> Any:
 
 
 def platform_help_urlpatterns() -> list[Any]:
-    """``/platform/help/…`` (namespace ``platform:help``): a redirect to ``/help/`` since #1328."""
+    """``/platform/help/…`` (namespace ``platform:help``): a redirect to ``/help/`` since #1328.
+
+    A center that only declares ``platform_urls`` (no ``account_urls``) keeps its platform pages,
+    mounted as before #1328, so a center registered by another app does not lose them.
+    """
     from django.urls import re_path
 
     from skeleton.system.help import help_center
 
     center = help_center()
-    if center is None or not center.account_urls:
+    if center is None:
         return []
+    if not center.account_urls:
+        if not center.platform_urls:
+            return []
+        guarded = _clone(_patterns(center.platform_urls), _platform_guard)
+        return [path("help/", include((guarded, "help"), namespace="help"))]
     redirects = [
         path("", _to_account_help, name="home"),
         re_path(r"^(?P<rest>(?:[a-z0-9_-]+/)+)$", _to_account_help),
@@ -164,10 +179,11 @@ def origin_route(request: Any, catalog: Any) -> str:
     return value if isinstance(value, str) and value in catalog.route_keys else ""
 
 
-def help_link(request: Any, *, organization_id: Any = None) -> str:
+def help_link(request: Any, *, organization_id: Any = None, platform: bool = False) -> str:
     """The header's Ajuda URL for this page, with the origin when the catalog explains the page.
 
-    Inside an organization ``/o/<org>/help/``; elsewhere ``/help/``.
+    Inside an organization ``/o/<org>/help/``; elsewhere ``/help/``; ``platform=True`` gives
+    ``/platform/help/``, for a center that only declares ``platform_urls``.
     """
     from urllib.parse import urlencode
 
@@ -176,11 +192,12 @@ def help_link(request: Any, *, organization_id: Any = None) -> str:
     from skeleton.system.help import help_catalog
 
     try:
-        url = (
-            reverse("account_help:home")
-            if organization_id is None
-            else reverse("help:home", kwargs={"organization_id": organization_id})
-        )
+        if platform:
+            url = reverse("platform:help:home")
+        elif organization_id is None:
+            url = reverse("account_help:home")
+        else:
+            url = reverse("help:home", kwargs={"organization_id": organization_id})
     except NoReverseMatch:
         return ""
     match = getattr(request, "resolver_match", None)

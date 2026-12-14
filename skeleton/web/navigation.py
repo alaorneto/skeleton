@@ -989,6 +989,19 @@ def _organization_help_url(request: HttpRequest, organization_id: Any) -> str:
     return help_link(request, organization_id=organization_id)
 
 
+def _platform_help_url(request: HttpRequest, user: Any, center: Any) -> str:
+    """A center with only ``platform_urls`` keeps its button on the platform's pages, as before #1328."""
+    from skeleton.accounts.platform import is_platform_admin, platform_capabilities
+
+    from .help import help_link
+
+    if not center.platform_urls or not request.path.startswith("/platform/"):
+        return ""
+    if not (is_platform_admin(user) or platform_capabilities(user)):
+        return ""
+    return help_link(request, platform=True)
+
+
 def _account_help_url(request: HttpRequest, user: Any, organization_ids: list[Any]) -> str:
     """Outside an organization (account, list of organizations, platform): ``/help/`` (#1328).
 
@@ -1000,8 +1013,10 @@ def _account_help_url(request: HttpRequest, user: Any, organization_ids: list[An
     from .help import help_link
 
     center = help_center()
-    if center is None or not center.account_urls:
+    if center is None:
         return ""
+    if not center.account_urls:
+        return _platform_help_url(request, user, center)
     if not person_help_catalog(user, organization_ids=organization_ids).articles:
         return ""
     return help_link(request)

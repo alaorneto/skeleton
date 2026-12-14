@@ -4,6 +4,18 @@ Registro do que rodou em cada rodada, com os comandos da época. As rodadas ante
 
 As rodadas anteriores à primeira release publicada (`v0.1.0`, #569) citam números de versão do desenvolvimento ("core/agente 0.3.0", "0.4.0", "0.5.0"), que nunca foram publicados e não correspondem às releases de mesmo número: são marcos internos daquela época, conservados como foram registrados. As versões publicadas e o que cada uma trouxe estão no [CHANGELOG](../CHANGELOG.md).
 
+## Uma Ajuda por pessoa (#1328)
+
+Rodada de 2026-12-14. Windows 11, PostgreSQL 16 local de `tools/dev_postgres.py`, bancos de teste próprios do worktree, `SKELETON_ENABLE_EXAMPLE_APP=true`.
+
+| Comando | Resultado |
+|---|---|
+| `pytest tests -n 8`, sem apps first-party | 6341 passed, 332 skipped. As 3 falhas e 5 erros também acontecem sem esta mudança: 7 testes do agente (`test_agent_bus.py`, `test_agent_rollout.py`: trava disputada no PostgreSQL compartilhado e `insecure_storage_root` no Windows) e `test_dev_postgres.py::test_start_applies_the_bootstrap_to_every_database_not_only_the_new_ones`, só no Windows |
+| `pytest tests/contrib/helpcenter/test_person_help.py` (`SKELETON_BUNDLED_APPS=helpcenter,support`) | audiências de membro, administração e plataforma; `/platform/help/` redireciona mantendo `from`; botão em todas as telas; fontes e ações só na organização; nenhum nome de outra organização no conteúdo; organização atual ao vivo e as outras depois da atualização; linhas de `HelpScope` e RLS; busca só por `POST` |
+| `test_the_help_pages_cost` | `/help/` com 12 consultas (mediana 26 ms) e `/o/<org>/help/` com 21 (37 ms), uma só em `sk_system_helpscope` |
+| Navegador, banco local migrado e fixture de segurança | `alice` (membro, Chamados só em A) vê os artigos de membro, sem os de plataforma e de administração; o administrador da plataforma sem organização vê só o artigo de plataforma; `/platform/help/?from=...` vai para `/help/?from=...` |
+| `ruff check .` e `ruff format --check .` | sem apontamentos |
+
 ## Grupo que abre chamados para a plataforma (#1329)
 
 Rodada de 2026-12-14. Windows 11, PostgreSQL 16 local de `tools/dev_postgres.py`, bancos de teste próprios do worktree, `SKELETON_ENABLE_EXAMPLE_APP=true`.

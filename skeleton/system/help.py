@@ -95,8 +95,8 @@ class HelpCenter:
     ``urls`` and ``account_urls`` are dotted names of URL modules of the owner app; the core
     mounts them under ``/o/<org>/help/`` (namespace ``help``) and ``/help/`` (namespace
     ``account_help``, #1328), outside any organization. Each must name one route ``home``: the
-    target of the header button. ``platform_urls`` is still accepted and no longer mounted:
-    ``/platform/help/`` redirects to ``/help/``.
+    target of the header button. With ``account_urls``, ``/platform/help/`` redirects to ``/help/``;
+    a center with only ``platform_urls`` keeps it mounted under ``/platform/help/`` as before.
     """
 
     owner_app: str
