@@ -1,12 +1,15 @@
 """Schema template helpers refuse anything but the validated disposable owner, without a database.
 
-The worker databases and the template live in the distributed kit (#573), ``kit`` here; the core
-suite re-exports them from ``tools/integration_database.py`` (``idb``), which keeps only the cache.
+The worker databases and the template live in the distributed kit (#573), ``kit`` here, and the
+cache of the template and the reuse of the schema too (#1340), ``kit_schema``; the core suite
+re-exports them from ``tools/integration_database.py`` (``idb``), which keeps only the source
+trees of its cache key.
 """
 
 import pytest
 
 from skeleton.testing import database as kit
+from skeleton.testing import schema as kit_schema
 from tools import integration_database as idb
 
 OWNER = "postgres://skeleton_owner:owner-secret@127.0.0.1:5432/ci_skeleton_test"
@@ -391,7 +394,53 @@ def test_cache_key_covers_the_installed_library_versions(source_tree, monkeypatc
     assert _key(source_tree) != base
 
 
+def test_kit_cache_key_covers_only_the_sources_the_caller_names(tmp_path):
+    """A derived project names its own trees (#1340): apps of the checkout, settings, a sibling checkout."""
+    project, sibling = tmp_path / "project", tmp_path / "sibling"
+    for root in (project, sibling):
+        (root / "app/migrations").mkdir(parents=True)
+        (root / "app/models.py").write_text("class A: pass\n", encoding="utf-8")
+        (root / "app/migrations/0001_initial.py").write_text("operations = []\n", encoding="utf-8")
+    (project / "tests").mkdir()
+    (project / "tests/test_x.py").write_text("def test(): pass\n", encoding="utf-8")
+    (project / "conftest.py").write_text("\n", encoding="utf-8")
+
+    def key():
+        return kit_schema.template_cache_key(
+            **KEY_INPUTS,
+            sources=[project / "app", project / "conftest.py", sibling / "app"],
+            root=project,
+            environment={},
+        )
+
+    base = key()
+    assert len(base) == 64 and base == key()
+    (project / "tests/test_x.py").write_text("def test(): assert True\n", encoding="utf-8")
+    assert key() == base, "A file outside the sources does not shape the schema."
+    for path in (project / "conftest.py", project / "app/models.py", sibling / "app/migrations/0001_initial.py"):
+        before = key()
+        path.write_text(path.read_text(encoding="utf-8") + "# changed\n", encoding="utf-8")
+        assert key() != before, path
+
+
+def test_installed_app_sources_are_the_apps_of_the_checkout_and_the_settings():
+    from pathlib import Path
+
+    import django
+    from django.apps import apps
+
+    sources = kit_schema.installed_app_sources()
+    assert Path(apps.get_app_config("sk_system").path) in sources
+    # An app of an installed distribution is covered by the distribution's version.
+    if {"site-packages", "dist-packages"} & set(Path(django.__file__).parts):
+        assert Path(apps.get_app_config("contenttypes").path) not in sources
+    assert any(path.suffix == ".py" and path.is_file() for path in sources), "The settings module."
+
+
 def test_cache_directory_can_be_disabled_or_moved(tmp_path):
+    assert kit_schema.template_cache_dir(None, {kit_schema.CACHE_ENV: "0"}) is None
+    assert kit_schema.template_cache_dir(tmp_path / "default", {}) == tmp_path / "default"
+    assert kit_schema.template_cache_dir(None, {}) is None
     assert idb.template_cache_dir({idb.CACHE_ENV: "0"}) is None
     assert idb.template_cache_dir({idb.CACHE_ENV: str(tmp_path)}) == tmp_path
     assert idb.template_cache_dir({}) == idb.ROOT / "var" / "test-template-cache"
@@ -632,6 +681,17 @@ def test_tools_module_reexports_the_distributed_functions():
         "lock_table_shortfall",
     ):
         assert getattr(idb, name) is getattr(database, name)
+    # Cache of the template and reuse of the schema (#1340).
+    for name in (
+        "load_cached_template",
+        "save_cached_template",
+        "template_build_lock",
+        "template_schema",
+        "begin_schema_reuse",
+        "reuse_schema",
+        "schema_summary",
+    ):
+        assert getattr(idb, name) is getattr(kit_schema, name)
 
 
 def test_service_kit_does_not_import_pytest():
@@ -674,7 +734,10 @@ def fake_schema(monkeypatch):
     """The distributed fixture with every database step replaced by a recorder (#573)."""
     calls = []
     monkeypatch.setattr(kit, "_TEMPLATES", {})
-    monkeypatch.setattr(kit, "SCHEMA_STATS", {"migrate": 0, "restore": 0})
+    monkeypatch.setattr(kit, "SCHEMA_STATS", {"migrate": 0, "cached": 0, "restore": 0, "reuse": 0})
+    monkeypatch.setattr(kit_schema, "_REUSE", {})
+    monkeypatch.setenv(kit_schema.CACHE_ENV, "0")
+    monkeypatch.setenv(kit_schema.REUSE_ENV, "0")
     monkeypatch.setattr(kit, "_use_worker_database", lambda: calls.append("select"))
     monkeypatch.setattr(kit, "disposable_database_pair", lambda: PAIR)
 
@@ -703,7 +766,7 @@ def test_distributed_fixture_migrates_once_and_restores_each_test_with_pg_dump(f
     monkeypatch.setattr(kit, "pg_dump_executable", lambda: "/usr/bin/pg_dump")
     calls = fake_schema(3, tmp_path)
     assert [call for call in calls if call != "select"] == ["migrate", "dump", "restore", "restore", "restore"]
-    assert kit.SCHEMA_STATS == {"migrate": 1, "restore": 3}
+    assert kit.SCHEMA_STATS == {"migrate": 1, "cached": 0, "restore": 3, "reuse": 0}
 
 
 @pytest.mark.parametrize("disabled", ["pg_dump", "variable"])
@@ -715,7 +778,46 @@ def test_distributed_fixture_migrates_each_test_without_a_template(fake_schema, 
         monkeypatch.setenv(kit.TEMPLATE_DISABLE_ENV, "0")
     calls = fake_schema(3, tmp_path)
     assert [call for call in calls if call != "select"] == ["migrate", "migrate", "migrate"]
-    assert kit.SCHEMA_STATS == {"migrate": 3, "restore": 0}
+    assert kit.SCHEMA_STATS == {"migrate": 3, "cached": 0, "restore": 0, "reuse": 0}
+
+
+def test_distributed_fixture_reuses_the_schema_between_tests(fake_schema, monkeypatch, tmp_path):
+    monkeypatch.setattr(kit, "pg_dump_executable", lambda: "/usr/bin/pg_dump")
+    monkeypatch.delenv(kit_schema.REUSE_ENV)
+    monkeypatch.setattr(kit_schema, "begin_schema_reuse", lambda pair, template=None: FakeReuse(template))
+    monkeypatch.setattr(kit_schema, "reuse_schema", lambda state, template, *, verify=False: True)
+    calls = fake_schema(3, tmp_path)
+    assert [call for call in calls if call != "select"] == ["migrate", "dump", "restore"]
+    assert kit.SCHEMA_STATS == {"migrate": 1, "cached": 0, "restore": 1, "reuse": 2}
+
+
+def test_distributed_fixture_reads_the_template_of_a_previous_run_from_the_cache(fake_schema, monkeypatch, tmp_path):
+    monkeypatch.setattr(kit, "pg_dump_executable", lambda: "/usr/bin/pg_dump")
+    monkeypatch.setenv(kit_schema.CACHE_ENV, str(tmp_path / "cache"))
+    monkeypatch.setattr(kit_schema, "server_version", lambda pair: "160015")
+    monkeypatch.setattr(kit_schema, "pg_dump_version", lambda: "pg_dump (PostgreSQL) 16.15")
+    first = list(fake_schema(1, tmp_path))
+    assert [call for call in first if call != "select"] == ["migrate", "dump", "restore"]
+    assert len(list((tmp_path / "cache").glob("*.json"))) == 1
+
+    # The next run: a new process, the same code. It reads the template and never migrates.
+    monkeypatch.setattr(kit, "_TEMPLATES", {})
+    del fake_schema(0, tmp_path)[:]
+    calls = fake_schema(2, tmp_path)
+    assert [call for call in calls if call != "select"] == ["restore", "restore"]
+    assert kit.SCHEMA_STATS == {"migrate": 1, "cached": 1, "restore": 3, "reuse": 0}
+
+
+def test_distributed_fixture_keeps_its_cache_in_pytest_own_directory(tmp_path):
+    class Cache:
+        def mkdir(self, name):
+            return tmp_path / name
+
+    class Request:
+        config = type("Config", (), {"cache": Cache()})()
+
+    assert kit._default_cache_dir(Request()) == tmp_path / "skeleton-schema-template"
+    assert kit._default_cache_dir(None) is None
 
 
 def test_distributed_fixture_turns_a_failed_dump_into_a_usage_error(fake_schema, monkeypatch, tmp_path):
@@ -830,10 +932,11 @@ def test_catalog_markers_cover_every_catalog_once_and_never_take_input():
 
 
 class FakeReuse:
-    def __init__(self):
+    def __init__(self, template=None):
         self.connection = FakeConnection()
         self.reused = 0
         self.reason = ""
+        self.template = template
 
 
 @pytest.fixture
@@ -843,13 +946,13 @@ def fake_reuse(monkeypatch):
     answers = {"reuse": True, "begin": True}
     monkeypatch.delenv(idb.REUSE_ENV, raising=False)
     monkeypatch.delenv(idb.REUSE_VERIFY_ENV, raising=False)
-    monkeypatch.setattr(idb, "_REUSE", {})
-    monkeypatch.setattr(idb, "_REUSE_REFUSALS", {})
-    monkeypatch.setattr(idb, "restore_schema", lambda pair, template: log.append("restore"))
+    monkeypatch.setattr(kit_schema, "_REUSE", {})
+    monkeypatch.setattr(kit_schema, "_REUSE_REFUSALS", {})
+    monkeypatch.setattr(kit, "restore_schema", lambda pair, template: log.append("restore"))
 
-    def begin(pair):
+    def begin(pair, template=None):
         log.append("begin")
-        return FakeReuse() if answers["begin"] else None
+        return FakeReuse(template) if answers["begin"] else None
 
     def reuse(state, template, *, verify=False):
         log.append("reuse+verify" if verify else "reuse")
@@ -857,8 +960,8 @@ def fake_reuse(monkeypatch):
         state.reason = "" if answers["reuse"] else "the structure of the schema changed"
         return answers["reuse"]
 
-    monkeypatch.setattr(idb, "begin_schema_reuse", begin)
-    monkeypatch.setattr(idb, "reuse_schema", reuse)
+    monkeypatch.setattr(kit_schema, "begin_schema_reuse", begin)
+    monkeypatch.setattr(kit_schema, "reuse_schema", reuse)
     return log, answers
 
 
@@ -924,6 +1027,17 @@ def test_each_worker_database_keeps_its_own_state(fake_reuse):
     assert idb.current_schema_reuse(PAIR) is not idb.current_schema_reuse(other)
 
 
+def test_a_test_that_asks_for_another_template_gets_the_restore(fake_reuse):
+    """A suite may start some tests from a snapshot: the schema is reused only for the template it holds (#1340)."""
+    log, _ = fake_reuse
+    snapshot = kit.SchemaTemplate("-- the rows of some fixtures\n", {})
+    steps = [idb.template_schema(PAIR, template) for template in ("template", snapshot, snapshot, "template")]
+    assert steps == ["restore", "restore", "reuse", "restore"]
+    assert log == ["restore", "begin", "restore", "begin", "reuse", "restore", "begin"]
+    assert idb.current_schema_reuse(PAIR).template == "template"
+    assert idb.schema_reuse_refusals() == {idb._OTHER_TEMPLATE: 2}
+
+
 def test_reuse_reports_a_database_error_as_a_refusal_not_as_a_failure():
     import psycopg
 
@@ -961,6 +1075,23 @@ def test_summary_says_how_the_schemas_of_a_run_were_built():
     )
 
 
+def test_summary_plugin_adds_the_counts_of_every_worker(monkeypatch):
+    summary = kit_schema.SchemaSummary()
+    worker = type("Config", (), {"workerinput": {}, "workeroutput": {}})()
+    monkeypatch.setattr(kit, "SCHEMA_STATS", {"migrate": 0, "cached": 1, "restore": 2, "reuse": 30})
+    monkeypatch.setattr(kit_schema, "_REUSE_REFUSALS", {"a row changed": 1})
+    summary.pytest_sessionfinish(type("Session", (), {"config": worker})())
+    node = type("Node", (), {"workeroutput": worker.workeroutput})()
+    summary.pytest_testnodedown(node, None)
+    summary.pytest_testnodedown(node, None)
+    lines = []
+    summary.pytest_terminal_summary(type("Reporter", (), {"write_line": staticmethod(lines.append)})())
+    assert lines == [
+        "skeleton_db schemas: 0 migrated, 2 from the template cache, 4 recreated, 60 reused",
+        "skeleton_db recreated a kept schema because: a row changed (2)",
+    ]
+
+
 def test_a_schema_that_cannot_be_reused_says_why(monkeypatch):
     class Unsupported(FakeConnection):
         def execute(self, query, *args):
@@ -980,8 +1111,8 @@ def test_a_schema_that_cannot_be_reused_says_why(monkeypatch):
             return Result()
 
     connection = Unsupported()
-    monkeypatch.setattr(idb, "_owner_connection", lambda pair: connection)
-    monkeypatch.setattr(idb, "_REUSE_UNSUPPORTED", {})
+    monkeypatch.setattr(kit_schema, "_owner_connection", lambda pair: connection)
+    monkeypatch.setattr(kit_schema, "_REUSE_UNSUPPORTED", {})
 
     assert idb.begin_schema_reuse(PAIR) is None
     assert connection.closed
