@@ -2,6 +2,23 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.29.0](https://github.com/alaorneto/skeleton/compare/v0.28.0...v0.29.0) — 2026-12-14
+
+### Funcionalidades
+
+- Buscar opções no servidor nas listas de escolha e filtrar listas enquanto se digita ([#1348](https://github.com/alaorneto/skeleton/issues/1348)) — PR [#1352](https://github.com/alaorneto/skeleton/pull/1352)
+- Oferecer às apps um campo cifrado com o keyring das apps ([#1341](https://github.com/alaorneto/skeleton/issues/1341)) — PR [#1346](https://github.com/alaorneto/skeleton/pull/1346)
+
+### Melhorias
+
+- Levar ao kit de testes o cache do template e o reaproveitamento do schema ([#1340](https://github.com/alaorneto/skeleton/issues/1340)) — PR [#1344](https://github.com/alaorneto/skeleton/pull/1344)
+- Montar uma vez por requisição o queryset autorizado e o do contêiner das tabelas derivadas ([#1343](https://github.com/alaorneto/skeleton/issues/1343)) — PR [#1347](https://github.com/alaorneto/skeleton/pull/1347)
+
+### Correções
+
+- Recuar o grupo Filtros para o suporte no painel de filtros da auditoria ([#1342](https://github.com/alaorneto/skeleton/issues/1342)) — PR [#1345](https://github.com/alaorneto/skeleton/pull/1345)
+- Dar ao seletor de contexto do trilho o espaço do código na biblioteca de design ([#1349](https://github.com/alaorneto/skeleton/issues/1349)) — PR [#1351](https://github.com/alaorneto/skeleton/pull/1351)
+
 ## [0.28.0](https://github.com/alaorneto/skeleton/compare/v0.27.0...v0.28.0) — 2026-12-14
 
 ### Funcionalidades
