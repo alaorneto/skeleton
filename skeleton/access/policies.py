@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
@@ -65,6 +65,7 @@ def _load_membership(user: User) -> Membership:
 
 _SUBJECTS = "skeleton.access.subject"
 _DENIED = object()
+_DERIVED = "derived"
 
 
 def _subject(user: User) -> _Subject:
@@ -115,9 +116,15 @@ class _Subject:
     the request. ``roles()`` and ``group_ids()`` stay subqueries; the role rows and the table
     permissions of the roles are each read once, at the first decision that needs them, and
     the permissions answer every table and action for the rest of the request (#1221).
+
+    The authorized querysets are built once per subject too (#1343): ``queryset`` keeps the
+    first one built for a table, action and ``include_deleted`` and hands out only clones, so a
+    caller's ``filter`` never reaches what the next caller gets. The memo goes with the subject:
+    a write that changes access makes ``_subject`` build a new one, and outside a request every
+    call has its own.
     """
 
-    __slots__ = ("user", "membership", "_admin", "_tables", "_role_rows", "_held", "_pairs")
+    __slots__ = ("user", "membership", "_admin", "_tables", "_role_rows", "_held", "_pairs", "_querysets")
 
     def __init__(self, user: User) -> None:
         self.user = user
@@ -127,6 +134,18 @@ class _Subject:
         self._role_rows: tuple[tuple[UUID, str, bool], ...] | None = None
         self._held: dict[tuple[str, str], UUID] | None = None
         self._pairs: frozenset[tuple[str, str]] | None = None
+        self._querysets: dict[tuple[str, str, str, bool], QuerySet[Any]] = {}
+
+    def queryset(self, key: tuple[str, str, str, bool], build: Callable[[], QuerySet[Any]]) -> QuerySet[Any]:
+        """A clone of the queryset ``build`` gives for ``key``, built at the first call only (#1343).
+
+        The memoized queryset is never evaluated nor handed out: each caller gets its own clone,
+        with its own result cache, and chains on it without touching the next caller's.
+        """
+        built = self._querysets.get(key)
+        if built is None:
+            built = self._querysets[key] = build()
+        return built.all()
 
     def group_ids(self) -> QuerySet[Any, UUID]:
         from .models import GroupMember
@@ -361,7 +380,11 @@ def authorized_queryset[RecordT: SecuredRecord](
     subject = _subject(user)
     if not _permits(subject, model, action):
         raise PermissionDenied("Table permission required.")
-    return _authorized(model, subject, action, include_deleted)
+    # The checks above run on every call; the queryset is built once per subject (#1343).
+    return subject.queryset(
+        ("", model._meta.label_lower, action, include_deleted),
+        lambda: _authorized(model, subject, action, include_deleted),
+    )
 
 
 def _derived(route: AccessRoute, *, user: User, action: str, include_deleted: bool) -> QuerySet[Any]:
@@ -369,16 +392,23 @@ def _derived(route: AccessRoute, *, user: User, action: str, include_deleted: bo
 
     The anchor's table permission, token scope, grants and visibility decide; the anchor and every
     intermediate link must be alive, even for ``restore`` (restore the parent first).
+
+    The anchor's queryset comes from the subject's memo, so the derived tables of one container
+    share it, and the derived queryset is built once per subject as well (#1343).
     """
     mapped = DERIVED_ACTION_MAP.get(action)
     if mapped is None:
         raise PermissionDenied("Access to this table is managed on its parent.")
-    anchors = authorized_queryset(route.anchor, user=user, action=mapped)
-    rows = route.model.objects.with_deleted() if include_deleted else route.model.objects.all()
-    rows = rows.filter(**{f"{route.path}__in": anchors.values("sysid")})
-    for link in route.links:
-        rows = rows.filter(**{f"{link}__deleted_at__isnull": True})
-    return rows
+    anchors = authorized_queryset(route.anchor, user=user, action=mapped)  # Checks the anchor on every call.
+
+    def build() -> QuerySet[Any]:
+        rows = route.model.objects.with_deleted() if include_deleted else route.model.objects.all()
+        rows = rows.filter(**{f"{route.path}__in": anchors.values("sysid")})
+        for link in route.links:
+            rows = rows.filter(**{f"{link}__deleted_at__isnull": True})
+        return rows
+
+    return _subject(user).queryset((_DERIVED, route.model._meta.label_lower, action, include_deleted), build)
 
 
 def require_parent_action(model: type[Model], parent: Any, *, user: User, action: str = "create") -> Any:
