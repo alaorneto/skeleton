@@ -2,6 +2,12 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.27.0](https://github.com/alaorneto/skeleton/compare/v0.26.1...v0.27.0) — 2026-12-14
+
+### Correções
+
+- Tornar a linha do dia (skeleton.web.day_timeline) superfície pública para apps ([#1314](https://github.com/alaorneto/skeleton/issues/1314)) — PR [#1315](https://github.com/alaorneto/skeleton/pull/1315)
+
 ## [0.26.1](https://github.com/alaorneto/skeleton/compare/v0.26.0...v0.26.1) — 2026-12-14
 
 ### Correções
