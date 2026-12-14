@@ -23,6 +23,7 @@ from components import (
     tables,
 )
 from figcraft_script import Ref, Script, var
+from search_fields import live_search, markdown_editor
 from theme import THEME
 
 feedback_tones = {
@@ -1487,6 +1488,8 @@ def build_components(s: Script, icons) -> dict:
     lib.update(identity(s, icons, sec["Estados, marcadores e contadores"]))
     lib.update(fields(s, icons, sec["Campos e escolhas"]))
     lib.update(choices(s, icons, sec["Campos e escolhas"]))
+    lib.update(live_search(s, icons, sec["Campos e escolhas"], lib))
+    lib.update(markdown_editor(s, icons, sec["Campos e escolhas"], lib))
     lib.update(navigation(s, icons, sec["Navegação"], lib))
     lib.update(surfaces(s, icons, sec["Cartões e indicadores"], lib))
     lib.update(tables(s, icons, sec["Tabela"], lib))

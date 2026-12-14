@@ -405,6 +405,12 @@ enhancer(root => { for (const input of within(root, "input[type=password][data-r
 // control: it keeps its name, value, required and disabled, is what the form sends and what other
 // scripts read and listen to (change), and is shown as it is without JavaScript. The texts come
 // from the server on this script's own tag (data-combobox-*).
+// Server mode (#1348): with data-combobox-source="<route>" (skeleton.web.form_widgets.LiveSearch) the
+// options come from the app's route while the person types: a pause of 250 ms, from 2 characters, by
+// POST with the CSRF token (the term never goes into the URL), and a newer search cancels the older.
+// The answer is data ({results: [{value, label, detail}], more}); every text goes in by textContent.
+// A choice found becomes an <option> of the select, which stays the control sent; the server checks
+// it again. Without the attribute the list is filtered in the browser, as before.
 const uiTexts = (document.currentScript && document.currentScript.dataset) || {};
 const uiText = (key, fallback, values = {}) =>
   (uiTexts[key] || fallback).replace(/\{(\w+)\}/g, (match, name) => (name in values ? String(values[name]) : match));
@@ -419,8 +425,9 @@ const enhanceSelect = select => {
   comboboxSerial += 1;
   const base = "combobox-" + comboboxSerial;
   const multiple = select.multiple;
+  const source = select.dataset.comboboxSource || "";
   const wrapper = document.createElement("div");
-  wrapper.className = multiple ? "combobox combobox-multiple" : "combobox";
+  wrapper.className = (multiple ? "combobox combobox-multiple" : "combobox") + (source ? " combobox-search" : "");
   const input = document.createElement("input");
   input.type = "text";
   input.id = select.id ? select.id + "_combobox" : base + "-input";
@@ -443,13 +450,29 @@ const enhanceSelect = select => {
   empty.className = "combobox-empty";
   empty.textContent = uiText("comboboxEmpty", "Nenhuma opção encontrada.");
   empty.hidden = true;
-  popup.append(list, empty);
+  const more = document.createElement("p");
+  more.className = "combobox-more";
+  more.textContent = uiText("comboboxMore", "Há mais resultados: continue digitando.");
+  more.hidden = true;
+  popup.append(list, empty, more);
   input.setAttribute("aria-controls", list.id);
   const status = document.createElement("span");
   status.className = "sr-only";
   status.setAttribute("aria-live", "polite");
   const chips = multiple ? document.createElement("ul") : null;
-  if (chips) chips.className = "combobox-chips";
+  if (chips) {
+    chips.className = "combobox-chips";
+    // The list's box is left out of the layout (display: contents): the roles keep it a list.
+    chips.setAttribute("role", "list");
+  }
+  // A multiple choice keeps its chips inside the field (#1348): one box that looks like an input.
+  const control = multiple ? document.createElement("div") : null;
+  if (control) {
+    control.className = "combobox-control";
+    control.addEventListener("click", event => {
+      if (event.target === control) input.focus();
+    });
+  }
 
   // The field's label and the server's error state move to the visible field.
   const label = select.id ? document.querySelector("label[for='" + CSS.escape(select.id) + "']") : null;
@@ -460,17 +483,36 @@ const enhanceSelect = select => {
 
   const entries = [];
   const byItem = new Map();
+  let itemSerial = 0;
   const addOption = (option, group) => {
-    if (multiple && option.value === "") return;
+    if (multiple && option.value === "") return null;
+    itemSerial += 1;
     const item = document.createElement("li");
-    item.id = base + "-" + entries.length;
+    item.id = base + "-" + itemSerial;
     item.className = "combobox-option";
     item.setAttribute("role", "option");
-    item.textContent = option.label;
-    const entry = {option, item, group, key: fold(option.label)};
+    item.setAttribute("aria-selected", String(option.selected));
+    const detail = option.dataset.detail || "";
+    if (detail) {
+      // The detail line (#1348) under the label: a code, a date, a masked document.
+      const text = document.createElement("span");
+      text.className = "combobox-option-text";
+      const name = document.createElement("span");
+      name.textContent = option.label;
+      const extra = document.createElement("span");
+      extra.className = "combobox-option-detail";
+      extra.textContent = detail;
+      text.append(name, extra);
+      item.append(text);
+    } else {
+      item.textContent = option.label;
+    }
+    // In server mode the options drawn with the page are the suggestions shown before typing.
+    const entry = {option, item, group, key: fold(option.label + " " + detail), initial: true};
     entries.push(entry);
     byItem.set(item, entry);
     list.append(item);
+    return entry;
   };
   for (const child of select.children) {
     if (child.tagName === "OPTGROUP") {
@@ -511,6 +553,7 @@ const enhanceSelect = select => {
   const chip = entry => {
     const item = document.createElement("li");
     item.className = "combobox-chip";
+    item.setAttribute("role", "listitem");
     const name = document.createElement("span");
     name.textContent = entry.option.label;
     const remove = document.createElement("button");
@@ -538,9 +581,13 @@ const enhanceSelect = select => {
       else entry.item.removeAttribute("aria-disabled");
     }
     if (multiple) {
-      input.value = "";
+      // While a server search is open, choosing keeps the term and its results (#1348).
+      if (!(source && isOpen())) input.value = "";
+      else typed = true;
       input.placeholder = uiText("comboboxPlaceholder", "Digite para buscar");
       chips.replaceChildren(...entries.filter(entry => entry.option.selected).map(chip));
+      // A chip more or less changes the height of the field: the open list follows it.
+      if (isOpen()) place();
       return;
     }
     const current = select.selectedOptions[0];
@@ -574,7 +621,7 @@ const enhanceSelect = select => {
   };
   // The list floats over the page (fixed), so a table or panel that scrolls never cuts it.
   const place = () => {
-    const box = input.getBoundingClientRect();
+    const box = (control || input).getBoundingClientRect();
     const below = window.innerHeight - box.bottom - 8;
     const above = box.top - 8;
     const up = below < 200 && above > below;
@@ -601,6 +648,12 @@ const enhanceSelect = select => {
     window.removeEventListener("resize", place);
   };
   const showAll = () => {
+    if (source) {
+      suggestions("");
+      open();
+      setActive(shown()[0]);
+      return;
+    }
     filter("");
     open();
     const current = multiple ? null : entries.find(entry => entry.option.selected && choosable(entry));
@@ -615,7 +668,7 @@ const enhanceSelect = select => {
     if (multiple) {
       entry.option.selected = !entry.option.selected;
       changed();
-      filter("");
+      if (!source) filter("");
       setActive(entry, false);
       return;
     }
@@ -645,8 +698,126 @@ const enhanceSelect = select => {
   input.addEventListener("click", () => {
     if (!isOpen()) showAll();
   });
+  // Server mode (#1348). The suggestions drawn with the page answer a term shorter than 2
+  // characters; a longer one goes to the route after a pause.
+  const suggestions = query => {
+    more.hidden = true;
+    let count = filter(fold(query));
+    for (const entry of entries) {
+      if (!entry.initial && !entry.item.hidden) {
+        entry.item.hidden = true;
+        count -= 1;
+      }
+    }
+    list.hidden = count === 0;
+    empty.textContent = query.trim().length
+      ? uiText("comboboxShort", "Digite ao menos 2 caracteres para buscar.")
+      : uiText("comboboxPlaceholder", "Digite para buscar");
+    empty.hidden = count > 0;
+    return count;
+  };
+  const csrfToken = () => {
+    const field = (select.form && select.form.querySelector("input[name=csrfmiddlewaretoken]"))
+      || document.querySelector("input[name=csrfmiddlewaretoken]");
+    return field ? field.value : "";
+  };
+  // Show the results in their order. The options of an earlier search that are neither chosen nor
+  // suggestions leave the select; a result already there (a current choice) is reused.
+  const showResults = results => {
+    const wanted = new Set(results.map(result => result.value));
+    for (let index = entries.length - 1; index >= 0; index -= 1) {
+      const entry = entries[index];
+      if (entry.initial || entry.option.selected || wanted.has(entry.option.value)) continue;
+      byItem.delete(entry.item);
+      entry.item.remove();
+      entry.option.remove();
+      entries.splice(index, 1);
+    }
+    for (const entry of entries) entry.item.hidden = true;
+    const order = [];
+    for (const result of results) {
+      let entry = entries.find(item => item.option.value === result.value);
+      if (!entry) {
+        const option = new Option(result.label, result.value);
+        if (result.detail) option.dataset.detail = result.detail;
+        select.append(option);
+        entry = addOption(option, null);
+        if (!entry) continue;
+        entry.initial = false;
+      }
+      entry.item.hidden = false;
+      list.append(entry.item);
+      order.push(entry);
+    }
+    list.hidden = order.length === 0;
+    empty.textContent = uiText("comboboxEmpty", "Nenhuma opção encontrada.");
+    empty.hidden = order.length > 0;
+    return order.length;
+  };
+  let pending = null;
+  let pause = 0;
+  const ask = async query => {
+    if (pending) pending.abort();
+    const request = new AbortController();
+    pending = request;
+    const body = new FormData();
+    body.append("q", query);
+    const token = csrfToken();
+    if (token) body.append("csrfmiddlewaretoken", token);
+    wrapper.setAttribute("aria-busy", "true");
+    try {
+      const response = await fetch(source, {
+        method: "POST",
+        body,
+        credentials: "same-origin",
+        headers: {Accept: "application/json"},
+        signal: request.signal,
+      });
+      if (!response.ok) throw new Error("search " + response.status);
+      const data = await response.json();
+      if (pending !== request || input.value.trim() !== query) return;
+      const results = (Array.isArray(data.results) ? data.results : [])
+        .filter(result => result && result.value !== undefined && result.value !== null)
+        .map(result => ({value: String(result.value), label: String(result.label ?? result.value), detail: String(result.detail ?? "")}));
+      const count = showResults(results);
+      more.hidden = !data.more;
+      setActive(shown()[0]);
+      announce(count);
+    } catch (error) {
+      if (error && error.name === "AbortError") return;
+      if (pending !== request) return;
+      list.hidden = true;
+      more.hidden = true;
+      empty.textContent = uiText("comboboxFailed", "Não foi possível buscar agora. Tente de novo.");
+      empty.hidden = false;
+      setActive(null);
+    } finally {
+      if (pending === request) {
+        pending = null;
+        wrapper.removeAttribute("aria-busy");
+      }
+    }
+  };
   const search = () => {
     typed = true;
+    if (source) {
+      const query = input.value.trim();
+      clearTimeout(pause);
+      open();
+      if (query.length < 2) {
+        if (pending) pending.abort();
+        pending = null;
+        wrapper.removeAttribute("aria-busy");
+        const count = suggestions(query);
+        setActive(shown()[0]);
+        announce(count);
+        return;
+      }
+      empty.textContent = uiText("comboboxSearching", "Buscando…");
+      empty.hidden = !list.hidden;
+      pause = setTimeout(() => ask(query), 250);
+      return;
+    }
     const count = filter(fold(input.value));
     open();
     setActive(shown()[0]);
@@ -710,6 +881,8 @@ const enhanceSelect = select => {
         if (isOpen() || typed) {
           event.preventDefault();
           event.stopPropagation();
+          clearTimeout(pause);
+          if (pending) pending.abort();
           close();
           showChoice();
         }
@@ -764,8 +937,12 @@ const enhanceSelect = select => {
   });
 
   select.before(wrapper);
-  wrapper.append(input, popup, status);
-  if (chips) wrapper.append(chips);
+  if (control) {
+    control.append(chips, input);
+    wrapper.append(control, popup, status);
+  } else {
+    wrapper.append(input, popup, status);
+  }
   wrapper.append(select);
   select.hidden = true;
   select.tabIndex = -1;
@@ -785,6 +962,120 @@ document.addEventListener("click", event => {
   input.focus();
   input.scrollIntoView({block: "center"});
 });
+
+// Filtering a list while typing (#1348): <form method="post" data-live-search="<id of a region>">
+// with the field of components/search-field.html (data-live-search-input). The form is sent as the
+// person types (a pause of 300 ms, from 2 characters or with the field emptied) by POST with its own
+// CSRF token, so the term never goes into the URL; the page that comes back is the one the form
+// would give, and its region with that id replaces this one (and is enhanced again). A select or a date of the same form
+// sends it as soon as it changes. Without JavaScript, Enter or the magnifier sends the form.
+// From the field, ↓ goes to the first link or button of the region, ↑/↓ move between them and
+// Esc goes back to the field (a second Esc empties it). The status line under the field says
+// "Resultados atualizados." to screen readers, never the term.
+const liveSearchItems = form => {
+  const region = document.getElementById(form.dataset.liveSearch);
+  if (!region) return [];
+  return [...region.querySelectorAll("[data-live-option], tbody a[href], tbody button:not([disabled]), li a[href]")]
+    .filter(element => element.getClientRects().length);
+};
+const liveSearchForms = new WeakSet();
+const wireLiveSearch = form => {
+  if (liveSearchForms.has(form)) return;
+  liveSearchForms.add(form);
+  const input = form.querySelector("[data-live-search-input]");
+  if (!input || !window.fetch || !window.DOMParser) return;
+  const status = form.querySelector("[data-live-search-status]");
+  let timer = 0;
+  let pending = null;
+  let last = input.value.trim();
+  const send = async () => {
+    const term = input.value.trim();
+    if (term.length === 1) return;
+    last = term;
+    if (pending) pending.abort();
+    const request = new AbortController();
+    pending = request;
+    const region = document.getElementById(form.dataset.liveSearch);
+    if (region) region.setAttribute("aria-busy", "true");
+    try {
+      const response = await fetch(form.getAttribute("action") || window.location.href, {
+        method: "POST",
+        body: new FormData(form),
+        credentials: "same-origin",
+        headers: {Accept: "text/html"},
+        signal: request.signal,
+      });
+      const page = new DOMParser().parseFromString(await response.text(), "text/html");
+      const fresh = page.getElementById(form.dataset.liveSearch);
+      const current = document.getElementById(form.dataset.liveSearch);
+      if (fresh && current && pending === request) {
+        const copy = document.importNode(fresh, true);
+        copy.dataset.liveRegion = "";
+        current.replaceWith(copy);
+        enhance(copy);
+        if (status) {
+          status.textContent = "";
+          setTimeout(() => { status.textContent = status.dataset.done || ""; }, 50);
+        }
+      }
+    } catch (error) {
+      // Offline, aborted or the session ended: Enter still sends the form.
+    } finally {
+      if (pending === request) {
+        pending = null;
+        const now = document.getElementById(form.dataset.liveSearch);
+        if (now) now.removeAttribute("aria-busy");
+      }
+    }
+  };
+  const region = document.getElementById(form.dataset.liveSearch);
+  if (region) region.dataset.liveRegion = "";
+  input.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (input.value.trim() !== last) send();
+    }, 300);
+  });
+  for (const other of form.querySelectorAll("select, input[type=date]")) other.addEventListener("change", () => send());
+  input.addEventListener("keydown", event => {
+    if (event.key === "ArrowDown") {
+      const first = liveSearchItems(form)[0];
+      if (first) {
+        event.preventDefault();
+        first.focus();
+      }
+    } else if (event.key === "Escape" && input.value) {
+      event.preventDefault();
+      input.value = "";
+      clearTimeout(timer);
+      send();
+    } else if (event.key === "Enter" && !event.isComposing) {
+      // Enter searches at once, in place; data-live-search-enter="submit" lets it send the form.
+      clearTimeout(timer);
+      if (form.dataset.liveSearchEnter !== "submit") {
+        event.preventDefault();
+        send();
+      }
+    }
+  });
+  document.addEventListener("keydown", event => {
+    if (event.target === input || event.defaultPrevented) return;
+    const items = liveSearchItems(form);
+    const index = items.indexOf(document.activeElement);
+    if (index === -1) return;
+    if (event.key === "ArrowDown" && index < items.length - 1) {
+      event.preventDefault();
+      items[index + 1].focus();
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      (index === 0 ? input : items[index - 1]).focus();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      input.focus();
+    }
+  });
+};
+enhancer(root => { for (const form of within(root, "form[data-live-search]")) wireLiveSearch(form); });
 
 // Conditional fields (#953): data-show-when="controller=value|value" on a control shows its field
 // only while the controller (another field of the same form) has one of the values. A hidden field

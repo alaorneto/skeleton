@@ -659,15 +659,60 @@ Todo `select` de uma página que carrega o `site.js` (o shell do núcleo, o setu
 
 - **O que a pessoa vê.** Clicar no campo ou apertar ↓ abre a lista inteira, com a escolha atual marcada; digitar filtra sem diferenciar maiúsculas, acentos e separadores, por palavras em qualquer ordem ("sao paulo" acha `America/Sao_Paulo`, "silva joao" acha "João Silva"). ↑/↓ e PageUp/PageDown percorrem, Enter escolhe, Esc fecha e volta à escolha anterior, Tab sai sem trocar. Sem resultado, a lista diz "Nenhuma opção encontrada.", e um leitor de tela ouve a quantidade de opções. `optgroup` vira cabeçalho na lista; opção `disabled` aparece e não é escolhível.
 - **O que vale.** Só a escolha explícita muda o valor: filtrar não escolhe nada, e o texto digitado sem escolher nunca é enviado (ao sair do campo, volta ao da escolha atual; apagado, escolhe a opção de valor vazio quando a lista tem uma). A opção de valor vazio (`"Selecione"`, `"Todas"`, `"Padrão da instância"`) continua escolhível e aparece como texto de exemplo quando escolhida.
-- **Escolha múltipla.** O campo fica livre para buscar; cada escolha vira um chip abaixo dele com botão "Remover", e Backspace no campo vazio tira a última.
+- **Escolha múltipla.** Os escolhidos ficam dentro do campo, como chips antes do texto digitado, cada um com botão "Remover"; Backspace no campo vazio tira o último, e o campo cresce em linhas quando eles não cabem ([#1348](https://github.com/alaorneto/skeleton/issues/1348)).
 - **O `select` continua sendo o controle.** Ele fica oculto, mas mantém `id`, `name`, valor, `required` e `disabled`; é ele que o formulário envia e o servidor valida. O rótulo (`label for`) e o estado de erro do servidor (`aria-invalid`, `aria-describedby`) passam ao campo visível, a mensagem do `required` do navegador aparece no campo visível, e o link do resumo de erros (`#<id do select>`) leva a ele. Mudanças posteriores em `disabled` e `required` (caixa "alterar" da edição em lote, `show_when`) são acompanhadas.
 - **O que a app faz.** Usa um `select` comum, com `label for` ou `aria-label`. Para reagir a uma escolha, escute `change` no `select` (o campo dispara `input` e `change` nele). Para mudar o valor por script, altere o `select` e dispare `change` nele, que o campo visível se atualiza. Não crie outro filtro, não esconda o `select` nem acrescente opções depois que a página carregou (a lista é lida uma vez). CSS que depende da escolha pode continuar lendo o `select` (`option:checked`).
 - **Sem JavaScript**, o `select` aparece como é, e a página funciona igual.
-- **Textos.** Os textos do campo ("Nenhuma opção encontrada.", "Digite para buscar", a contagem e "Remover …") vêm traduzidos nos atributos `data-combobox-*` da tag `<script>` do `site.js` em `skeleton/web/base.html` e `skeleton/setup/base.html`.
+- **Textos.** Os textos do campo ("Nenhuma opção encontrada.", "Digite para buscar", a contagem, "Remover …" e, na busca no servidor, "Buscando…", "Digite ao menos 2 caracteres para buscar.", "Há mais resultados: continue digitando." e a falha) vêm traduzidos nos atributos `data-combobox-*` da tag `<script>` do `site.js` em `skeleton/web/base.html` e `skeleton/setup/base.html`.
 - **`SearchSelect` e `SearchSelectMultiple`** continuam aceitos, mas não são mais necessários para a busca: só marcam a lista como longa, e `form_layout` dá ao campo a sobra da linha. Os atributos `data-combobox-label` e `data-combobox-empty` deixaram de existir.
 - **Listas longas custam pouco** ([#1167](https://github.com/alaorneto/skeleton/issues/1167)). O Django desenha cada opção com um template; `SearchSelect` e `SearchSelectMultiple` desenham o `select` em Python, com o mesmo HTML, byte a byte, e o mesmo escape. As cerca de 600 opções de fuso horário levavam cerca de 11 ms com os templates e levam 1,6 ms em Python, medidas numa máquina de desenvolvimento. Use um deles em toda lista com centenas de opções. Uma subclasse que troca `template_name` ou `option_template_name` volta ao desenho do Django.
 - **Fusos horários.** A lista vem de `skeleton.common.timezones`: `time_zones()` lê o banco de fusos do Python uma vez por processo, `time_zone_choices()` dá os pares para um `ChoiceField`, e `is_time_zone()` valida um valor gravado. Não chame `zoneinfo.available_timezones()` numa requisição: ela percorre o disco a cada chamada.
-- **Busca no servidor não foi adotada.** Com o desenho em Python e a lista lida uma vez, a lista inteira continua na página e a busca roda no navegador. Uma lista que dependa do ator e chegue a milhares de opções usa o seletor de referências do gateway, que já busca no servidor.
+
+#### Busca no servidor
+
+Uma lista grande demais para ir inteira na página (milhares de pessoas, um catálogo de códigos), ou que depende do ator, busca no servidor enquanto se digita ([#1348](https://github.com/alaorneto/skeleton/issues/1348)). É o mesmo campo das listas de escolha, com a lupa dentro dele no lugar da seta e sem botão "Buscar": o `select` ganha `data-combobox-source="<rota>"` e o `site.js` pergunta à rota depois de uma pausa de 250 ms, a partir de 2 caracteres. Antes disso, a lista mostra as sugestões desenhadas com a página.
+
+```python
+from skeleton.web.form_widgets import LiveChoiceField, LiveMultipleChoiceField
+from skeleton.web.live_search import LiveOption, live_search_response
+
+
+class ConsultaForm(forms.Form):
+    pessoa = LiveChoiceField(source=reverse("minha_app:buscar_pessoas", args=[org]), resolve=resolver_pessoas)
+    etiquetas = LiveMultipleChoiceField(source=..., resolve=resolver_etiquetas, max_choices=5, required=False)
+
+
+def buscar_pessoas(request, org):  # rota da app, só POST
+    return live_search_response(
+        request,
+        lambda termo: (
+            LiveOption(p.sysid, p.nome, p.documento_mascarado) for p in pessoas_legiveis(request.user, termo)
+        ),
+    )
+```
+
+- **A rota** responde só `POST` com CSRF: o termo vai no corpo e nunca na URL, e `live_search_response` não o devolve nem o registra em log. Ela corta o termo em 100 caracteres (acima disso, 400), devolve uma lista vazia abaixo de 2, pede uma opção a mais que o `limit` (20) só para dizer se há mais, e manda `Cache-Control: no-store`. A resposta é dado: `{"results": [{"value", "label", "detail"}], "more"}`; o navegador põe cada texto com `textContent`. A busca da app roda no contexto da requisição e lista só o que o ator pode ler (`authorized_queryset` ou o serviço da app); a página dela continua no orçamento de tempo.
+- **`resolve(valores)`** devolve as `LiveOption` dos valores que o ator pode escolher e omite o resto. O campo chama `resolve` uma vez para validar o que chegou e reaproveita a resposta para desenhar o campo: um valor que não volta é recusado com "Escolha uma opção da lista." e não aparece na página. Uma escolha nunca vale só porque o navegador a mandou.
+- **`suggest()`**, opcional, dá as sugestões desenhadas com a página (os mais recentes, os mais usados); `placeholder` troca "Digite para buscar" da opção vazia do campo simples. `LiveMultipleChoiceField` limpa repetidos, mantém a ordem e aceita `max_choices`.
+- **O que a pessoa vê.** Cada resultado tem o rótulo e, quando houver, uma linha de detalhe (um código, uma data, um documento mascarado). Enquanto a resposta não chega, a lista diz "Buscando…"; com mais resultados que o limite, "Há mais resultados: continue digitando."; com a rota fora do ar, "Não foi possível buscar agora. Tente de novo." Uma busca nova cancela a anterior. Na escolha múltipla, escolher mantém o termo e os resultados, para marcar vários de uma vez.
+- **O `select` continua sendo o controle.** Uma escolha encontrada vira `<option selected>` do `select`, e as opções de uma busca anterior que não foram escolhidas saem dele. Sem JavaScript, o `select` traz a escolha atual e as sugestões.
+- **Os widgets** `LiveSearch` e `LiveSearchMultiple` desenham o `select` com `data-combobox-source` e `data-detail` em cada opção; os campos acima já os usam.
+
+#### Filtro da lista
+
+A busca de uma lista (pacientes, chamados, registros) filtra enquanto se digita, sem botão "Buscar" ([#1348](https://github.com/alaorneto/skeleton/issues/1348)). O campo é `components/search-field.html` (a lupa dentro do campo é o botão de enviar), dentro de um `<form method="post">` com o token CSRF e `data-live-search="<id da região>"`:
+
+```django
+<form method="post" class="filter-bar" role="search" data-live-search="lista-pessoas">{% csrf_token %}
+  {% include "skeleton/web/components/search-field.html" with id="busca" label="Buscar pessoas" label_hidden=True value=termo placeholder="Nome, documento ou código" %}
+</form>
+<div id="lista-pessoas">{# a tabela #}</div>
+```
+
+- **Como funciona.** O `site.js` envia o formulário por `POST` depois de uma pausa de 300 ms (a partir de 2 caracteres, ou com o campo apagado) e troca a região pela de mesmo `id` da página que volta, que é a mesma view: a view lê o termo do `POST` e desenha a página inteira, como sem script. Um `select` ou uma data do mesmo formulário envia na hora. Enquanto a resposta não chega, a região fica esmaecida (`aria-busy`), e depois o status do campo diz "Resultados atualizados." ao leitor de tela, nunca o termo.
+- **Teclado.** Enter busca na hora, no lugar (`data-live-search-enter="submit"` no formulário faz Enter enviar a página); ↓ vai do campo ao primeiro link ou botão da região, ↑/↓ andam entre eles, Esc volta ao campo e um segundo Esc apaga o termo. Itens que não são links de linha da tabela usam `data-live-option`.
+- **Sem JavaScript**, Enter ou a lupa enviam o formulário e a página volta filtrada. O termo nunca vai para a URL: a paginação da lista filtrada também usa `POST`, ou a lista mostra todos os resultados que couberem no orçamento.
+- **Parâmetros** do componente: `id`, `name` (padrão `q`), `value`, `label`, `label_hidden`, `placeholder`, `maxlength` (padrão 100), `hint`, `error`, `submit_name`/`submit_value` e `span`.
 
 ## Páginas em blocos
 

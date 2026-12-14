@@ -106,6 +106,10 @@ PUBLIC_CORE_NAMES: dict[str, frozenset[str] | None] = {
     "skeleton.web.form_widgets": frozenset(
         {
             "ChoiceCards",
+            "LiveChoiceField",
+            "LiveMultipleChoiceField",
+            "LiveSearch",
+            "LiveSearchMultiple",
             "MissingPrerequisite",
             "MoneyField",
             "MoneyInput",
@@ -116,6 +120,8 @@ PUBLIC_CORE_NAMES: dict[str, frozenset[str] | None] = {
             "show_when",
         }
     ),
+    # The answer of a live search route (#1348): the options a field searches on the server.
+    "skeleton.web.live_search": frozenset({"LiveOption", "TERM_MAX_LENGTH", "live_search_response"}),
     # States and markers of an app in the visual vocabulary (#833): registration in AppConfig.ready().
     "skeleton.web.vocabulary": frozenset({"register_marker", "register_status"}),
     # The confirmation step of an irreversible action (#769): the same page and authorization as the core.

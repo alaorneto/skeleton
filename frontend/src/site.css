@@ -1119,6 +1119,14 @@ svg[data-icon] {
       @apply absolute start-1 top-1/2 grid size-8 -translate-y-1/2 cursor-pointer place-items-center rounded-marker text-body-subtle hover:text-heading;
     }
   }
+  /* Filtro de uma lista enquanto se digita (#1348, components/search-field.html e data-live-search):
+     a região trocada fica esmaecida enquanto a resposta não chega. */
+  .live-search .search-field {
+    @apply w-full;
+  }
+  [data-live-region][aria-busy="true"] {
+    @apply opacity-60 transition-opacity duration-150 motion-reduce:transition-none;
+  }
   .filter-bar .field {
     @apply min-w-40 flex-1 sm:max-w-xs;
   }
@@ -1586,11 +1594,58 @@ svg[data-icon] {
   .combobox-empty {
     @apply px-3 py-2 text-sm/5 text-body-subtle;
   }
-  .combobox-chips {
-    @apply mt-2 flex flex-wrap gap-1.5;
-    &:empty {
-      @apply hidden;
+  /* Escolha múltipla (#1348): os escolhidos ficam dentro do campo, antes do texto digitado. O quadro
+     tem a aparência de um input; o input de dentro não tem borda própria. */
+  .combobox-control {
+    @apply flex min-h-11 w-full min-w-0 cursor-text flex-wrap items-center gap-1.5 rounded-base border border-default-medium bg-neutral-secondary-medium px-2 py-1.5 shadow-xs transition-[border-color,box-shadow] sm:min-h-10;
+    &:hover:not(:focus-within) {
+      border-color: var(--color-default-strong);
     }
+    &:focus-within {
+      border-color: var(--color-brand);
+      box-shadow: 0 0 0 2px var(--color-neutral-primary-soft), 0 0 0 4px var(--color-focus);
+    }
+    &:has(> .combobox-input[aria-invalid="true"]) {
+      border-color: var(--color-danger);
+    }
+    &:has(> .combobox-input:disabled) {
+      @apply cursor-not-allowed border-default bg-disabled shadow-none;
+    }
+    & > .combobox-input {
+      @apply min-h-7 w-auto min-w-32 flex-1 border-0 bg-transparent bg-none px-1 py-0.5 shadow-none sm:min-h-7;
+      &:focus-visible {
+        box-shadow: none;
+      }
+    }
+  }
+  /* Os chips correm na mesma linha do texto digitado; a lista mantém role="list" no script. */
+  .combobox-chips {
+    @apply contents;
+  }
+  /* Busca no servidor (#1348): a lupa dentro do campo, à esquerda, no lugar da seta. */
+  .combobox-search :is(.combobox-input, .combobox-input[aria-expanded="true"]) {
+    @apply bg-[length:1rem] bg-[left_0.75rem_center] ps-9 pe-3;
+    background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3e%3ccircle cx='9' cy='9' r='5.25' stroke='%2364748b' stroke-width='1.6'/%3e%3cpath stroke='%2364748b' stroke-linecap='round' stroke-width='1.6' d='m13 13 3.5 3.5'/%3e%3c/svg%3e");
+  }
+  .combobox-search .combobox-control {
+    @apply bg-[length:1rem] bg-[left_0.75rem_top_0.75rem] bg-no-repeat ps-9 sm:bg-[left_0.75rem_top_0.7rem];
+    background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3e%3ccircle cx='9' cy='9' r='5.25' stroke='%2364748b' stroke-width='1.6'/%3e%3cpath stroke='%2364748b' stroke-linecap='round' stroke-width='1.6' d='m13 13 3.5 3.5'/%3e%3c/svg%3e");
+    & > .combobox-input {
+      @apply ps-1;
+      background-image: none;
+    }
+  }
+  .combobox[aria-busy="true"] .combobox-list {
+    @apply opacity-60;
+  }
+  .combobox-option-text {
+    @apply flex min-w-0 flex-1 flex-col;
+  }
+  .combobox-option-detail {
+    @apply truncate text-xs/5 font-normal text-body-subtle;
+  }
+  .combobox-more {
+    @apply px-3 pt-1 pb-1.5 text-xs/5 text-body-subtle;
   }
   .combobox-chip {
     @apply inline-flex max-w-full items-center gap-1 rounded-full bg-brand-softer py-0.5 ps-2.5 pe-0.5 text-xs/5 font-medium text-fg-brand;

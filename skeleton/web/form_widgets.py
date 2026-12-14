@@ -9,7 +9,7 @@ the page works the same without JavaScript (docs/ui-design.md, "Formulários").
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -20,9 +20,14 @@ from django.utils.safestring import SafeString, mark_safe
 from django.utils.translation import gettext_lazy as _
 
 from skeleton.common import money
+from skeleton.web.live_search import LiveOption
 
 __all__ = [
     "ChoiceCards",
+    "LiveChoiceField",
+    "LiveMultipleChoiceField",
+    "LiveSearch",
+    "LiveSearchMultiple",
     "MissingPrerequisite",
     "MoneyField",
     "MoneyInput",
@@ -170,6 +175,175 @@ class SearchSelectMultiple(_OptionsInPython, forms.SelectMultiple):
 
     def __init__(self, attrs: dict[str, Any] | None = None, choices: Iterable[Any] = ()) -> None:
         super().__init__(_searchable(attrs), choices)
+
+
+class _LiveOptions:
+    """A ``select`` whose options come from the server while the person types (#1348).
+
+    ``data-combobox-source`` turns the combobox of #996 into its server mode (``site.js``): the term
+    goes by ``POST`` with the CSRF token to ``source``, a route of the app answered by
+    ``skeleton.web.live_search.live_search_response``. The ``select`` holds only the current choices
+    and the suggestions the field gives (``LiveChoiceField``); a choice found by the search becomes
+    one of its options. ``details`` (value -> detail line) is drawn as ``data-detail``.
+    """
+
+    def __init__(self, attrs: dict[str, Any] | None = None, *, source: str = "", choices: Iterable[Any] = ()) -> None:
+        super().__init__(attrs, choices)  # type: ignore[call-arg]
+        self.source = source
+        self.details: dict[str, str] = {}
+
+    def get_context(self, name: str, value: Any, attrs: dict[str, Any] | None) -> dict[str, Any]:
+        context = super().get_context(name, value, attrs)  # type: ignore[misc]
+        if self.source:
+            context["widget"]["attrs"]["data-combobox-source"] = str(self.source)
+        return context
+
+    def create_option(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        option = super().create_option(*args, **kwargs)  # type: ignore[misc]
+        detail = self.details.get(_plain(option["value"]))
+        if detail:
+            option["attrs"] = {**option["attrs"], "data-detail": detail}
+        return option
+
+
+class LiveSearch(_LiveOptions, forms.Select):
+    """One choice searched on the server (#1348); see ``LiveChoiceField``."""
+
+
+class LiveSearchMultiple(_LiveOptions, forms.SelectMultiple):
+    """Several choices searched on the server (#1348); see ``LiveMultipleChoiceField``."""
+
+
+Resolver = Callable[[Sequence[str]], Iterable[LiveOption]]
+Suggester = Callable[[], Iterable[LiveOption]]
+
+
+class _LiveBoundField(forms.BoundField):
+    """Fill the widget with the current choices (and the suggestions) right before drawing it."""
+
+    def as_widget(self, widget: Any = None, attrs: Any = None, only_initial: bool = False) -> SafeString:
+        self.field.prepare_widget(self.value())  # type: ignore[attr-defined]
+        return super().as_widget(widget, attrs, only_initial)
+
+
+class _LiveField(forms.Field):
+    """What both live fields share: the source, ``resolve`` and the suggestions.
+
+    ``resolve(values)`` receives the values sent (or the initial ones) and returns the
+    ``LiveOption`` of each one **the actor may choose**, through the app's services: a value it does
+    not return is refused, and is not drawn. It is called once per form for the values it needs.
+    ``suggest()``, optional, gives options shown before anything is typed (the most recent, the
+    favourites), at most a handful.
+    """
+
+    default_error_messages = {"invalid_choice": _("Escolha uma opção da lista.")}
+
+    def __init__(
+        self,
+        *,
+        source: str,
+        resolve: Resolver,
+        suggest: Suggester | None = None,
+        placeholder: str | None = None,
+        **kwargs: Any,
+    ) -> None:
+        self.resolve = resolve
+        self.suggest = suggest
+        self.placeholder = placeholder
+        self._resolved: dict[str, LiveOption] = {}
+        super().__init__(**kwargs)
+        self.widget.source = source
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> Any:
+        result = super().__deepcopy__(memo)
+        result._resolved = {}
+        return result
+
+    def get_bound_field(self, form: forms.BaseForm, field_name: str) -> forms.BoundField:
+        return _LiveBoundField(form, self, field_name)
+
+    def options_for(self, values: Iterable[str]) -> list[LiveOption]:
+        """The options of ``values`` the actor may choose, in the order given (one call to ``resolve``)."""
+        wanted = [value for value in dict.fromkeys(str(value) for value in values) if value]
+        missing = [value for value in wanted if value not in self._resolved]
+        if missing:
+            for option in self.resolve(missing):
+                if str(option.value) in missing:
+                    self._resolved[str(option.value)] = option
+        return [self._resolved[value] for value in wanted if value in self._resolved]
+
+    def _values(self, value: Any) -> list[str]:
+        if value in self.empty_values:
+            return []
+        items = value if isinstance(value, (list, tuple)) else [value]
+        return [str(item).strip() for item in items if item not in self.empty_values and str(item).strip()]
+
+    def prepare_widget(self, value: Any) -> None:
+        chosen = self.options_for(self._values(value))
+        seen = {option.value for option in chosen}
+        suggested = [option for option in (self.suggest() if self.suggest else ()) if option.value not in seen]
+        options = [*chosen, *suggested]
+        choices: list[tuple[str, str]] = [(option.value, option.label) for option in options]
+        if not isinstance(self.widget, forms.SelectMultiple):
+            choices.insert(0, ("", self.placeholder or _("Digite para buscar")))
+        self.widget.choices = choices
+        self.widget.details = {option.value: option.detail for option in options if option.detail}
+
+
+class LiveChoiceField(_LiveField):
+    """One choice whose options are searched on the server (#1348). The cleaned value is the ``str`` value.
+
+    ``source`` is the URL of the app's search route (``live_search_response``); ``resolve`` checks
+    the value sent (see ``_LiveField``). Without JavaScript the field is a ``select`` of the current
+    choice and the suggestions.
+    """
+
+    widget = LiveSearch
+
+    def to_python(self, value: Any) -> str:
+        return "" if value in self.empty_values else str(value).strip()
+
+    def validate(self, value: str) -> None:
+        super().validate(value)
+        if value and not self.options_for([value]):
+            raise ValidationError(self.error_messages["invalid_choice"], code="invalid_choice")
+
+
+class LiveMultipleChoiceField(_LiveField):
+    """Several choices whose options are searched on the server (#1348): a list of ``str`` values, in
+    the order sent and without repeats. ``max_choices`` limits how many."""
+
+    widget = LiveSearchMultiple
+    default_error_messages = {
+        "invalid_list": _("Envie uma lista de valores."),
+        "max_choices": _("Escolha no máximo %(max)d opções."),
+    }
+
+    def __init__(self, *, max_choices: int | None = None, **kwargs: Any) -> None:
+        self.max_choices = max_choices
+        super().__init__(**kwargs)
+
+    def to_python(self, value: Any) -> list[str]:
+        if value in self.empty_values:
+            return []
+        if not isinstance(value, (list, tuple)):
+            raise ValidationError(self.error_messages["invalid_list"], code="invalid_list")
+        return list(dict.fromkeys(str(item).strip() for item in value if str(item).strip()))
+
+    def validate(self, value: list[str]) -> None:
+        if self.required and not value:
+            raise ValidationError(self.error_messages["required"], code="required")
+        if self.max_choices is not None and len(value) > self.max_choices:
+            raise ValidationError(
+                self.error_messages["max_choices"], code="max_choices", params={"max": self.max_choices}
+            )
+        if len(self.options_for(value)) != len(value):
+            raise ValidationError(self.error_messages["invalid_choice"], code="invalid_choice")
+
+    def has_changed(self, initial: Any, data: Any) -> bool:
+        if self.disabled:
+            return False
+        return set(self._values(initial)) != set(self._values(data))
 
 
 def show_when(field: forms.Field, controller: str, *values: str) -> forms.Field:
