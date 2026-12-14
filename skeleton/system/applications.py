@@ -630,6 +630,9 @@ def navigation_for_user(user, *, permissions=None):
     exposed ``SecuredRecord``, table permission and token scope), evaluated in batch. A link
     grants nothing: every page revalidates on the server. ``permissions`` is the result of
     ``table_permissions(user)`` when the caller already read it in this request.
+
+    The entries come in the order the suites declare (#1316): each installed suite's members in
+    ``members`` order, then the standalone apps by label; the entries of one app keep their order.
     """
     from skeleton.access.policies import table_permissions
     from skeleton.common.models import SecuredRecord
@@ -638,7 +641,7 @@ def navigation_for_user(user, *, permissions=None):
     states = application_states()
     entries = [
         (manifest, entry)
-        for manifest in in_suite_order(all_apps())
+        for manifest in all_apps()
         if not manifest.library and states.get(manifest.app_label, {}).get("effective")
         for entry in manifest.navigation
     ]
@@ -680,35 +683,28 @@ def navigation_for_user(user, *, permissions=None):
                 "subject": entry.subject,
             }
         )
-    return result
+    return in_suite_order(result)
 
 
-def in_suite_order(manifests):
-    """The apps in the order of their suites' ``members``, then the apps outside a suite (#1316).
+def in_suite_order(entries):
+    """The menu entries in the order the suites declare (#1316), without any query.
 
-    The rail groups by subject (#1276), not by suite, but a suite still decides the order of its
-    own apps (#1141): the work of the day first. Suites follow ``all_suites()``; the apps outside
-    any suite keep their order after them. Presentation only, without any query.
+    Each installed suite's members in ``members`` order (#1141), then the standalone apps in the
+    order given; the entries of one app keep their order. Grouping by subject (#1276) keeps it.
     """
-    from .app_registry import all_suites, suite_member_labels
+    from .suites import group_by_suite
 
-    position: dict[str, tuple[int, int, int]] = {}
-    for suite_index, suite in enumerate(all_suites()):
-        for member_index, label in enumerate(suite_member_labels(suite).values()):
-            position.setdefault(label, (0, suite_index, member_index))
-    indexed = list(enumerate(manifests))
-    indexed.sort(key=lambda item: position.get(item[1].app_label, (1, item[0], 0)))
-    return [manifest for _, manifest in indexed]
+    return [item for group in group_by_suite(entries) for item in group["entries"]]
 
 
 def group_by_subject(entries):
     """The rail's groups of app entries by subject (#1276), never by suite, without any query.
 
     Returns ``[{"subject": str, "entries": [...]}]`` in the order each subject first appears.
-    A subject with a single entry joins the group before it, or the next one when it comes first,
-    always after that group's own entries (#1316): the rail never draws a heading for one item,
-    and an entry never jumps ahead of the order its suite declares. Entries without a subject go to
-    a last group with an empty subject, and so does everything when no group has two entries.
+    A subject with a single entry joins the end of the group before it (or of the next one, when it
+    is first, without passing ahead of that group's entries; #1316): the rail never draws a heading
+    for one item. Entries without a subject go to a last group with
+    an empty subject, and so does everything when no group has two entries.
     """
     order: list[str] = []
     found: dict[str, list] = {}

@@ -188,6 +188,30 @@ def test_navigation_groups_members_under_their_suite_in_manifest_order(registry)
     assert group_by_suite([]) == [{"suite": None, "entries": []}]
 
 
+def test_the_menu_keeps_the_suite_order_when_grouped_by_subject(registry):
+    """#1316: members in the suite's order, standalone apps after; a lone subject never goes first."""
+    from skeleton.system.applications import group_by_subject, in_suite_order
+
+    load_suites(Inventory({SUITE: RECORD}))
+    for label in ("acme_a", "acme_b"):
+        registry._manifests[label] = app(label)
+    registry._manifests["loose"] = app("loose", suite=None)
+    # The order of the app labels, as navigation_for_user reads the manifests.
+    entries = [
+        {"app_label": "acme_a", "label": "A1", "subject": "Atendimento"},
+        {"app_label": "acme_a", "label": "A2", "subject": "Atendimento"},
+        {"app_label": "acme_b", "label": "B", "subject": "Gestão"},
+        {"app_label": "loose", "label": "Loose", "subject": "Atendimento"},
+    ]
+    ordered = in_suite_order(entries)
+    assert [entry["label"] for entry in ordered] == ["B", "A1", "A2", "Loose"]
+    groups = group_by_subject(ordered)
+    assert [(group["subject"], [entry["label"] for entry in group["entries"]]) for group in groups] == [
+        ("Atendimento", ["A1", "A2", "Loose", "B"])
+    ]
+    assert in_suite_order([]) == []
+
+
 def test_a_suite_under_development_is_checked_but_may_be_loaded_in_part(registry, monkeypatch, subtests):
     """#1192: the suite of SKELETON_DEV_APPS: members left out are fine, a divergent version is not."""
     from skeleton.conf import dev_apps
