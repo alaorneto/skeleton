@@ -8,19 +8,29 @@ Both are written in a field that never shows the value. The app reads one only i
 (a job, an event consumer, the verifier of an inbound webhook) and only its own: ``get`` returns a
 ``SealedSecret`` whose ``reveal()`` gives the plaintext at the moment of use. Never put the
 plaintext in a log, event, error message, URL or file name.
+
+A credential of a record, not of the app (the token of each connected account, the key of each
+uploaded certificate), lives in a column of the app's own model: ``AppSecretField`` (#1341)
+encrypts it with ``APP_SECRET_ENCRYPTION_KEYS``, reads back a ``SealedSecret`` and is covered by
+``rotate_encryption_keys`` and the checks ``skeleton.E026``/``E027`` like the core's columns.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 from django.contrib.auth.base_user import AbstractBaseUser
 from django.utils.translation import gettext
+
+from skeleton.common.crypto import EncryptedTextField
+from skeleton.common.crypto import SealedSecret as _StoredSecret
 
 from .base import ServiceAPI, service_method
 from .errors import ContextRequired, Forbidden, InvalidInput
 
 _REDACTED = "SealedSecret(****)"
+APP_SECRET_KEYS = "APP_SECRET_ENCRYPTION_KEYS"  # noqa: S105 - the name of a keyring setting
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -31,14 +41,66 @@ class SealedSecret:
     keyring: str
 
     def reveal(self) -> str:
-        from skeleton.common.crypto import SealedSecret as StoredSecret
-
-        return StoredSecret(self.token, keyring=self.keyring).reveal()
+        return _StoredSecret(self.token, keyring=self.keyring).reveal()
 
     def __repr__(self) -> str:
         return _REDACTED
 
     __str__ = __repr__
+
+
+def _stored(value: Any) -> Any:
+    """The core's form of a public SealedSecret; anything else unchanged."""
+    return _StoredSecret(value.token, keyring=value.keyring) if isinstance(value, SealedSecret) else value
+
+
+def _public(value: Any) -> Any:
+    """The public SealedSecret of a stored one; the empty text and None unchanged."""
+    return SealedSecret(token=value.token, keyring=value.keyring) if isinstance(value, _StoredSecret) else value
+
+
+class AppSecretField(EncryptedTextField):  # type: ignore[type-arg]  # A TextField: text in, sealed out.
+    """A column of an app's own model holding a credential, encrypted with ``APP_SECRET_ENCRYPTION_KEYS`` (#1341).
+
+    Assign the plaintext in the app's service; reading gives a ``SealedSecret`` (``reveal()`` at the
+    moment of use) and the empty text stays empty. The keyring is always the apps' one: an app never
+    chooses a keyring of the core. Declare the column in ``TableSpec.sensitive_fields`` (check
+    ``skeleton.E026``) and never in ``read_fields``, a DTO, a form's initial value or an export;
+    ``rotate_encryption_keys --keyring APP_SECRET_ENCRYPTION_KEYS`` re-encrypts it with the others.
+    """
+
+    description = "Encrypted app secret"
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        if "keyring" in kwargs and kwargs["keyring"] != APP_SECRET_KEYS:
+            raise TypeError("AppSecretField always uses APP_SECRET_ENCRYPTION_KEYS; an app never chooses a keyring.")
+        kwargs["keyring"] = APP_SECRET_KEYS
+        super().__init__(*args, **kwargs)
+
+    def deconstruct(self) -> tuple[Any, ...]:
+        name, _path, args, kwargs = super().deconstruct()
+        kwargs.pop("keyring", None)
+        return name, "skeleton.service_api.app_secrets.AppSecretField", args, kwargs
+
+    # The overrides below give the app the public SealedSecret instead of the core's own form.
+    def from_db_value(  # type: ignore[override]
+        self, value: str | None, expression: Any, connection: Any
+    ) -> SealedSecret | str | None:
+        return _public(super().from_db_value(value, expression, connection))
+
+    def to_python(self, value: Any) -> SealedSecret | str | None:  # type: ignore[override]
+        return _public(super().to_python(_stored(value)))
+
+    def get_prep_value(self, value: Any) -> str | None:
+        return super().get_prep_value(_stored(value))
+
+    def value_to_string(self, obj: Any) -> str:
+        # Serialization (dumpdata) carries the ciphertext, never the plaintext.
+        value = self.value_from_object(obj)
+        return value.token if isinstance(value, SealedSecret | _StoredSecret) else super().value_to_string(obj)
+
+    def rotate(self, value: Any) -> SealedSecret | str:  # type: ignore[override]
+        return _public(super().rotate(_stored(value)))
 
 
 class AppSecretService(ServiceAPI):

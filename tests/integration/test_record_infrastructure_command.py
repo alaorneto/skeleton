@@ -49,7 +49,8 @@ def test_write_creates_new_valid_migration_for_model_without_infrastructure(
     package.mkdir()
     (package / "__init__.py").write_text("")
     # Same schema as the Notes migration, but without its infrastructure operation; the global
-    # category catalog (#576) keeps its own frozen infrastructure, so only the note is missing.
+    # category catalog (#576) keeps its own frozen infrastructure, so only the note is missing. The
+    # column provider_token (#1341) comes in too, so the model has no pending change.
     initial = package / "0001_initial.py"
     initial.write_text(
         "from importlib import import_module\n"
@@ -57,12 +58,14 @@ def test_write_creates_new_valid_migration_for_model_without_infrastructure(
         "from skeleton.common.migration_operations import InstallRecordInfrastructure\n"
         "_original = import_module('examples.notes.migrations.0001_initial').Migration\n"
         "_catalog = import_module('examples.notes.migrations.0003_note_category').Migration\n"
+        "_token = import_module('examples.notes.migrations.0006_provider_token').Migration\n"
         "class Migration(migrations.Migration):\n"
         "    initial = True\n"
         "    dependencies = _original.dependencies\n"
         "    operations = [\n"
         "        *(op for op in _original.operations if not isinstance(op, InstallRecordInfrastructure)),\n"
         "        *_catalog.operations,\n"
+        "        *_token.operations,\n"
         "    ]\n"
     )
     original_initial = initial.read_bytes()

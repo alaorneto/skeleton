@@ -26,7 +26,7 @@ class NotesConfig(AppConfig):
                 scope="organization",
                 read_fields=("code", "title", "body", "owner", "visibility", "owning_group"),
                 write_fields=("code", "title", "body"),
-                sensitive_fields=("body",),
+                sensitive_fields=("body", "provider_token"),
                 expose_api=True,
                 search_fields=("code", "title"),
                 global_search=GlobalSearchPolicy(),
