@@ -42,6 +42,28 @@ def test_switcher_lists_only_own_memberships_and_marks_current_organization():
     assert client.get(f"/o/{foreign.pk}/").status_code == 404
 
 
+def test_home_lists_organizations_without_the_header_switcher():
+    from skeleton.tenancy.context import system_context
+
+    client, actor, _ = logged_client("nav-home")
+    home = client.get("/").content.decode()
+    # The body lists the organizations; the header switcher would repeat them (#1326).
+    assert 'id="organization-menu-button"' not in home and "Suas organizações" not in home
+    assert "Org nav-home" in home and "Abrir organização" in home
+    # The bootstrap identity administers the platform: it reaches /platform/ from the page itself.
+    assert 'href="/platform/" data-platform-link' in home
+    # Other pages without a rail keep the switcher.
+    assert 'id="organization-menu-button"' in client.get("/notifications/").content.decode()
+    # A plain member sees no way to the platform.
+    with system_context(reason="test:home-platform-link"):
+        actor.refresh_from_db()  # The login bumped its revision.
+        actor.is_staff = actor.is_superuser = False
+        actor.save(update_fields=["is_staff", "is_superuser"])
+    home = client.get("/").content.decode()
+    assert 'id="organization-menu-button"' not in home and "Org nav-home" in home
+    assert "data-platform-link" not in home and 'href="/platform/' not in home
+
+
 @pytest.mark.parametrize(
     "resource,section,siblings",
     (

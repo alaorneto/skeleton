@@ -42,9 +42,9 @@ def feedback(s: Script, icons, parent, atoms) -> dict:
     out = {}
     titles = {
         "Informação": "O plano fica guardado aguardando você.",
-        "Sucesso": "Organização criada.",
+        "Sucesso": "Organização criada",
         "Atenção": "1 organização com fatura vencida há mais de 10 dias.",
-        "Erro": "Não foi possível salvar.",
+        "Erro": "Não foi possível salvar",
     }
 
     def message(tone):
@@ -92,14 +92,31 @@ def feedback(s: Script, icons, parent, atoms) -> dict:
     )
 
     def summary(main):
-        head = box(s, main, "Cabeçalho", gap=10)
+        head = box(s, main, "Cabeçalho", gap=10, sizing=("fill", "hug"))
         icon(s, icons, head, "error", 20, "Falha")
         title = s.text(
-            head, "Corrija 2 campos para continuar", "Texto/Corpo forte", "estado/falha/texto", name="Título"
+            head,
+            "Corrija 2 campos para continuar",
+            "Texto/Corpo forte",
+            "estado/falha/texto",
+            name="Título",
+            sizingH="fill",
+            textAutoResize="height",
         )
-        items = box(s, main, "Erros", layout="vertical", gap=4, align="min", paddingLeft=30)
-        for err in ("Email: informe um email completo.", "Identificador: use só minúsculas, dígitos e hífen."):
-            s.text(items, err, "Texto/Link", "estado/falha/link", name="Erro")
+        items = box(s, main, "Erros", layout="vertical", gap=6, align="min", paddingLeft=30, sizing=("fill", "hug"))
+        for err in (
+            "Email de contato: informe um email completo.",
+            "Identificador: use só minúsculas, dígitos e hífen.",
+        ):
+            s.text(
+                items,
+                err,
+                "Texto/Link",
+                "estado/falha/link",
+                name="Erro",
+                sizingH="fill",
+                textAutoResize="height",
+            )
         return {"Título": title}
 
     out["Resumo de erros"] = s.single(
@@ -110,14 +127,18 @@ def feedback(s: Script, icons, parent, atoms) -> dict:
         description="components/form-errors.html: recebe o foco ao abrir; cada erro é link para o campo.",
         **comp_props(
             fill="estado/falha/fundo",
-            stroke="estado/falha/borda",
+            stroke="estado/falha/sólido",
             radius=8,
             layout="vertical",
             gap=8,
             pad=[14, 16, 14, 16],
             align="min",
             sizing=("fixed", "hug"),
-            width=520,
+            width=720,
+            strokeLeftWeight=4,
+            strokeTopWeight=0,
+            strokeRightWeight=0,
+            strokeBottomWeight=0,
         ),
     )
 
@@ -317,9 +338,17 @@ def confirmation(s: Script, icons, parent, atoms) -> dict:
 
     def irreversible(main):
         body = main
-        head = box(s, body, "Cabeçalho", gap=8)
+        head = box(s, body, "Cabeçalho", gap=8, sizing=("fill", "hug"))
         icon(s, icons, head, "warning", 18, "Atenção")
-        title = s.text(head, "O que muda, e não se desfaz", "Texto/Corpo forte", "estado/atenção/texto", name="Título")
+        title = s.text(
+            head,
+            "O que muda, e não se desfaz",
+            "Texto/Corpo forte",
+            "estado/atenção/texto",
+            name="Título",
+            sizingH="fill",
+            textAutoResize="height",
+        )
         text = s.text(
             body,
             "• Logins, sessões e tokens são encerrados agora.\n• Os dados ficam guardados por 30 dias.",
@@ -382,6 +411,7 @@ def confirmation(s: Script, icons, parent, atoms) -> dict:
             fill="base/card", stroke="estado/falha/borda", radius=12, gap=16, pad=20, sizing=("fixed", "hug"), width=640
         ),
     )
+    shadow(s, out["Zona de perigo"], "Sombra/Cartão")
 
     def confirm_card(main):
         s.text(main, "Eliminar a identidade de Ana Exemplo?", "Título/Bloco", "base/heading", name="Título")
@@ -397,7 +427,16 @@ def confirmation(s: Script, icons, parent, atoms) -> dict:
                 "Ajuda": "Até 500 caracteres.",
             },
         )
-        row = box(s, main, "Ações", gap=12, sizing=("fill", "hug"))
+        row = box(
+            s,
+            main,
+            "Ações",
+            gap=12,
+            pad=[16, 6, 6, 6],
+            sizing=("fill", "hug"),
+            stroke="base/line",
+            **BORDER_TOP,
+        )
         s.instance(atoms["Botão"], row, props={"Tipo": "Perigo", "Rótulo": "Eliminar identidade"})
         s.instance(atoms["Botão"], row, props={"Tipo": "Secundário", "Estado": "Foco", "Rótulo": "Cancelar"})
         return {}
@@ -419,6 +458,7 @@ def confirmation(s: Script, icons, parent, atoms) -> dict:
             width=640,
         ),
     )
+    shadow(s, out["Cartão de confirmação"], "Sombra/Cartão")
     return out
 
 
@@ -426,7 +466,17 @@ def overlays(s: Script, icons, parent, atoms) -> dict:
     out = {}
 
     def dialog(main):
-        s.text(main, "Trocar o pacote da organização?", "Título/Bloco", "base/heading", name="Título")
+        head = box(s, main, "Cabeçalho", gap=12, align="center", sizing=("fill", "hug"))
+        title = s.text(
+            head,
+            "Trocar o pacote da organização?",
+            "Título/Bloco",
+            "base/heading",
+            name="Título",
+            sizingH="fill",
+            textAutoResize="height",
+        )
+        s.instance(atoms["Botão de ícone"], head, props={"Tipo": "Neutro", "Tamanho": "32", "Ícone": icons["close"]})
         text = s.text(
             main,
             "O novo pacote vale a partir de amanhã. Você pode trocar de novo depois.",
@@ -436,23 +486,33 @@ def overlays(s: Script, icons, parent, atoms) -> dict:
             sizingH="fill",
             textAutoResize="height",
         )
-        row = box(s, main, "Ações", gap=12, main="max", sizing=("fill", "hug"))
+        row = box(
+            s,
+            main,
+            "Ações",
+            gap=12,
+            main="max",
+            pad=[16, 0, 0, 0],
+            sizing=("fill", "hug"),
+            stroke="base/line",
+            **BORDER_TOP,
+        )
         s.instance(atoms["Botão"], row, props={"Tipo": "Secundário", "Rótulo": "Cancelar"})
         s.instance(atoms["Botão"], row, props={"Tipo": "Primário", "Rótulo": "Trocar pacote"})
-        return {"Texto": text}
+        return {"Título": title, "Texto": text}
 
     out["Diálogo"] = s.single(
         parent,
         "Sobreposição/Diálogo",
         dialog,
-        text_props=["Texto"],
+        text_props=["Título", "Texto"],
         description="Nível 2 de confirmação (custoso de refazer): o que muda, verbo específico e Cancelar.",
         **comp_props(
             fill="base/card",
             stroke="base/line",
             radius=12,
             layout="vertical",
-            gap=12,
+            gap=16,
             pad=24,
             align="min",
             sizing=("fixed", "hug"),
@@ -481,7 +541,7 @@ def overlays(s: Script, icons, parent, atoms) -> dict:
             sizingH="fill",
             textAutoResize="height",
         )
-        s.instance(atoms["Botão de ícone"], head, props={"Tipo": "Fantasma", "Tamanho": "32", "Ícone": icons["close"]})
+        s.instance(atoms["Botão de ícone"], head, props={"Tipo": "Neutro", "Tamanho": "32", "Ícone": icons["close"]})
         body = box(s, main, "Corpo", layout="vertical", gap=16, pad=24, align="min", sizing=("fill", "fill"))
         s.instance(
             atoms["Campo de texto"],
@@ -536,6 +596,7 @@ def forms(s: Script, icons, parent, atoms) -> dict:
             s.instance(
                 atoms["Campo de texto"],
                 grid,
+                width=352,
                 props={"Rótulo": label, "Valor": value, "Estado": "Preenchido", "Mostrar ajuda": False},
             )
         s.cmd("component.makeSlot", {"id": grid, "name": "Campos"})
@@ -585,6 +646,7 @@ def forms(s: Script, icons, parent, atoms) -> dict:
             **BORDER_TOP,
         ),
     )
+    shadow(s, out["Barra de ações"], "Sombra/Barra fixa")
 
     def value(main):
         label = s.text(main, "Pacote", "Texto/Rótulo", "base/secondary", name="Rótulo")
@@ -703,6 +765,7 @@ def page_header(s: Script, icons, parent, atoms) -> dict:
             fill="base/card", stroke="base/line", radius=12, gap=16, pad=20, sizing=("fixed", "hug"), width=1184
         ),
     )
+    shadow(s, out["Cabeçalho do registro"], "Sombra/Cartão")
     return out
 
 
@@ -721,7 +784,7 @@ ORG_GROUPS = (
     ("Dados", (("Tabelas", "table", "Padrão"), ("Fluxos", "share", "Padrão"))),
 )
 PLATFORM_GROUPS = (
-    (None, (("Visão geral", "grid", "Padrão"),)),
+    (None, (("Visão geral", "grid", "Padrão"), ("Avisos", "bell", "Padrão"))),
     (
         "Gestão",
         (
@@ -738,7 +801,6 @@ PLATFORM_GROUPS = (
             ("Dados", "database", "Padrão"),
             ("Integrações", "command-line", "Padrão"),
             ("Indicadores", "chart-bar", "Padrão"),
-            ("Notificações", "bell", "Padrão"),
         ),
     ),
 )
@@ -843,31 +905,48 @@ def shell(s: Script, icons, parent, atoms) -> dict:
         ),
     )
 
-    def switcher(main):
-        s.instance(atoms["Avatar"], main, props={"Tamanho": "32", "Iniciais": "OE"})
-        texts = box(s, main, "Textos", layout="vertical", gap=0, align="min", sizing=("fill", "hug"))
-        name = s.text(
-            texts,
-            "Organização Exemplo",
-            "Texto/Corpo forte",
-            "base/heading",
-            name="Nome",
-            sizingH="fill",
-            textAutoResize="height",
-        )
-        label = s.text(texts, "Organização", "Texto/Legenda", "base/secondary", name="Contexto")
-        icon(s, icons, main, "chevron-down", 16, "Secundário")
-        return {"Nome": name, "Contexto": label}
+    def switcher(context):
+        def build(main):
+            if context == "Plataforma":
+                s.instance(
+                    atoms["Ladrilho de ícone"],
+                    main,
+                    props={"Tamanho": "32", "Ícone": icons["shield"]},
+                )
+            else:
+                s.instance(atoms["Avatar"], main, props={"Tamanho": "32", "Iniciais": "OE"})
+            texts = box(s, main, "Textos", layout="vertical", gap=2, align="min", sizing=("fill", "hug"))
+            label = s.text(
+                texts,
+                "Plataforma" if context == "Plataforma" else "Organização",
+                "Texto/Legenda",
+                "base/secondary",
+                name="Contexto",
+            )
+            name = s.text(
+                texts,
+                "Administração" if context == "Plataforma" else "Organização Exemplo",
+                "Texto/Corpo forte",
+                "base/heading",
+                name="Nome",
+                sizingH="fill",
+                textAutoResize="height",
+            )
+            icon(s, icons, main, "chevron-down", 16, "Secundário")
+            return {"Nome": name, "Subtítulo": label}
 
-    out["Seletor de contexto"] = s.single(
+        return ({"Contexto": context}, build)
+
+    out["Seletor de contexto"], _ = s.variant_set(
         parent,
         "Casco/Seletor de contexto",
-        switcher,
-        text_props=["Nome", "Contexto"],
+        [switcher("Organização"), switcher("Plataforma")],
+        columns=2,
+        text_props=["Nome", "Subtítulo"],
         description="org-switcher: o único lugar para trocar de organização ou ir à Administração da plataforma.",
         **comp_props(
-            fill="base/card",
-            stroke="base/line",
+            fill="base/ground",
+            stroke="base/edge",
             radius=8,
             gap=10,
             pad=[8, 10, 8, 10],
@@ -885,8 +964,9 @@ def shell(s: Script, icons, parent, atoms) -> dict:
                 out["Seletor de contexto"],
                 inner,
                 props={
-                    "Nome": "Organização Exemplo" if org else "Administração da plataforma",
                     "Contexto": "Organização" if org else "Plataforma",
+                    "Nome": "Organização Exemplo" if org else "Administração",
+                    "Subtítulo": "Organização" if org else "Plataforma",
                 },
             )
             for title, items in ORG_GROUPS if org else PLATFORM_GROUPS:
@@ -894,7 +974,7 @@ def shell(s: Script, icons, parent, atoms) -> dict:
                     s.instance(out["Grupo do trilho"], inner, props={"Rótulo": title})
                 for label, ic, state in items:
                     props = {"Estado": state, "Rótulo": label, "Ícone": icons[ic, 20]}
-                    if label == "Notificações":
+                    if label == "Avisos":
                         props["Mostrar contador"] = True
                     s.instance(out["Item do trilho"], inner, props=props)
             if org:
@@ -940,8 +1020,23 @@ def shell(s: Script, icons, parent, atoms) -> dict:
                 return {}
             icon(s, icons, main, ic, 20, "Secundário")
             if kind != "Ajuda":
-                count = s.instance(atoms["Contador"], main, name="Contador", props={"Número": "3"})
-                s.set(count, absolute=True, x=20, y=0)
+                count = box(
+                    s,
+                    main,
+                    "Contador",
+                    fill="tema/marca",
+                    stroke="base/card",
+                    stroke_weight=1.5,
+                    radius=999,
+                    pad=[0, 4, 0, 4],
+                    main="center",
+                    sizing=("fixed", "fixed"),
+                    width=18,
+                    height=18,
+                    absolute=True,
+                )
+                s.text(count, "3", "Texto/Legenda média", "base/on-primary", name="Número")
+                s.set(count, x=18, y=0)
                 return {"Mostrar contador": count}
             return {}
 
@@ -1005,14 +1100,26 @@ def shell(s: Script, icons, parent, atoms) -> dict:
         s.instance(
             atoms["Botão de ícone"],
             top,
-            props={"Tipo": "Fantasma", "Tamanho": "36", "Ícone": icons["close", 20]},
+            props={"Tipo": "Neutro", "Tamanho": "36", "Ícone": icons["close", 20]},
             size=(44, 44),
         )
         inner = box(s, main, "Navegação", layout="vertical", gap=2, pad=12, align="min", sizing=("fill", "fill"))
-        s.instance(out["Seletor de contexto"], inner, sizingH="fill")
-        util = box(s, inner, "Utilitários", gap=8, sizing=("fill", "hug"), paddingTop=8, paddingBottom=8)
+        s.instance(out["Seletor de contexto"], inner, sizingH="fill", props={"Contexto": "Organização"})
+        util = box(
+            s,
+            inner,
+            "Utilitários",
+            gap=8,
+            sizing=("fill", "hug"),
+            pad=[8, 0, 12, 0],
+            stroke="base/line",
+            **BORDER_BOTTOM,
+        )
         for kind in ("Avisos", "Tarefas", "Ajuda"):
             s.instance(out["Botão do cabeçalho"], util, props={"Botão": kind}, size=(44, 44))
+        nav_list = box(
+            s, inner, "Itens", layout="vertical", gap=2, pad=[8, 0, 0, 0], align="min", sizing=("fill", "hug")
+        )
         for label, ic, state in (
             ("Início", "home", "Ativo"),
             ("Tarefas", "clipboard-check", "Padrão"),
@@ -1021,7 +1128,7 @@ def shell(s: Script, icons, parent, atoms) -> dict:
         ):
             s.instance(
                 out["Item do trilho"],
-                inner,
+                nav_list,
                 sizingH="fill",
                 props={"Estado": state, "Tamanho": "Celular", "Rótulo": label, "Ícone": icons[ic, 20]},
             )
@@ -1033,15 +1140,26 @@ def shell(s: Script, icons, parent, atoms) -> dict:
         drawer,
         description="No celular o trilho vira gaveta: Avisos, Tarefas e Ajuda logo abaixo do seletor; alvos de 44 px.",
         **comp_props(
-            fill="base/card", layout="vertical", align="min", sizing=("fixed", "fixed"), width=320, height=812
+            fill="base/card",
+            stroke="base/line",
+            strokeRightWeight=1,
+            strokeLeftWeight=0,
+            strokeTopWeight=0,
+            strokeBottomWeight=0,
+            layout="vertical",
+            align="min",
+            sizing=("fixed", "fixed"),
+            width=320,
+            height=812,
         ),
     )
+    shadow(s, out["Gaveta"], "Sombra/Flutuante")
 
     def mobile_header(main):
         s.instance(
             atoms["Botão de ícone"],
             main,
-            props={"Tipo": "Fantasma", "Tamanho": "36", "Ícone": icons["menu", 20]},
+            props={"Tipo": "Neutro", "Tamanho": "36", "Ícone": icons["menu", 20]},
             size=(44, 44),
         )
         s.text(
@@ -1162,6 +1280,7 @@ def day_timeline(s: Script, icons, parent, atoms) -> dict:
         s.text(btn, label, "Texto/Corpo médio", "tema/link", name="Rótulo")
 
     def opened(main):
+        shadow(s, main, "Sombra/Cartão")
         head = box(s, main, "Cabeçalho", gap=16, sizing=("fill", "hug"))
         s.text(head, "Linha do dia", "Texto/Corpo forte", "base/heading", name="Título")
         s.frame(head, "Espaço", sizingH="fill", height=1)
@@ -1250,6 +1369,7 @@ def day_timeline(s: Script, icons, parent, atoms) -> dict:
         return {}
 
     def collapsed(main):
+        shadow(s, main, "Sombra/Cartão")
         s.set(main, layout="horizontal", gap=16, crossAlign="center", padding=[12, 20, 12, 20])
         s.text(main, "Linha do dia", "Texto/Corpo forte", "base/heading", name="Título")
         now_pill(s, main)

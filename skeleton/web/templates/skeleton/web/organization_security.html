@@ -5,11 +5,12 @@
 <div>
 <div class="page-header">
   <div class="min-w-0">
-    {% include 'skeleton/web/components/breadcrumbs.html' %}
+    {% include "skeleton/web/components/settings-eyebrow.html" %}
     <h1>{% translate "Segurança" %}</h1>
     <p class="page-description">{% translate "Quem precisa configurar a autenticação em dois fatores (MFA) para usar esta organização." %}</p>
   </div>
 </div>
+{% include "skeleton/web/components/settings-tabs.html" %}
 {% if platform_rules %}
 <div class="message info mb-6" role="note">{% include "skeleton/web/components/icon.html" with name="security"|concept_icon %}<div class="min-w-0"><p class="font-medium">{% translate "Já exigido pela plataforma" %}</p><ul class="mt-1 list-disc ps-5">{% for rule in platform_rules %}<li>{{ rule }}</li>{% endfor %}</ul></div></div>
 {% endif %}

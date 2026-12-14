@@ -3,7 +3,7 @@ Menus do cabeçalho. No desktop são dropdowns do Flowbite; no celular (e sem
 JavaScript) as mesmas listas aparecem empilhadas dentro do menu principal.
 {% endcomment %}
 {% url 'web:home' as home_url %}
-{% if not site_mode %}{# On the organization's own address there is no other organization to switch to (#483). #}
+{% if not site_mode and request.path != home_url %}{# On the organization's own address there is no other organization to switch to (#483); the home page lists them in its body (#1326). #}
 {# With a rail, the switcher is on top of it (#1256), in the drawer on the phone (#1276); the header keeps it only on pages without a rail. #}
 <div class="header-menu{% if organization_id and not request.mfa_enrollment_pending or request.path|slice:":10" == "/platform/" or account_rail %} hidden{% endif %}">
   <button type="button" id="organization-menu-button" class="header-trigger" data-dropdown-toggle="organization-menu" data-dropdown-placement="bottom-start" aria-expanded="false" aria-controls="organization-menu">

@@ -24,14 +24,146 @@ __all__ = [
 
 @tenant_page()
 def organization_admin(request, organization_id):
+    """``/o/<org>/admin/``: the overview of the settings area (#1323).
+
+    First what waits for a decision, then the numbers of the organization and the index of the areas.
+    Every number and every pending item is read only for whom passes the gate of the screen it
+    leads to, in the tenant context of the request; a plain member sees only the index.
+    """
     groups = settings_navigation_for(request, organization_id)
     if not can_open_settings(groups):
         raise Http404
     return render(
         request,
         "skeleton/web/settings/hub.html",
-        {"title": gettext("Configuração"), "groups": groups, "organization_id": organization_id},
+        {
+            "title": gettext("Configuração"),
+            "groups": groups,
+            "sections": _overview_sections(groups),
+            "organization_id": organization_id,
+            **_overview_facts(request, organization_id),
+        },
     )
+
+
+def _overview_sections(groups):
+    """The index of the overview: the areas under the headings of the rail, each with what is inside.
+
+    An area card says its tabs ("Membros · Convites · Pessoas externas"), or what its only screen is
+    for; the pages of the person and the screens of apps keep one card each.
+    """
+    sections = []
+    by_section = {}
+    for group in groups:
+        if group.get("list"):
+            sections.append(
+                {
+                    "id": group["id"],
+                    "label": group["label"],
+                    "icon_svg": group.get("icon_svg", ""),
+                    "cards": [
+                        {
+                            "label": entry["label"],
+                            "icon": entry["icon"],
+                            "icon_svg": entry.get("icon_svg", ""),
+                            "url": entry["url"],
+                            "text": entry["description"],
+                        }
+                        for entry in group["items"]
+                    ],
+                }
+            )
+            continue
+        section = by_section.get(group["section"])
+        if section is None:
+            section = {
+                "id": group["section"] or "personal",
+                "label": group["section_label"] or gettext("Você"),
+                "icon_svg": "",
+                "cards": [],
+            }
+            by_section[group["section"]] = section
+            sections.append(section)
+        tabs = [item for item in group["items"] if item["tab"]]
+        if not group["section"]:
+            # What is the person's own: one card per page, two of them outside the organization.
+            section["cards"].extend(
+                {
+                    "label": item["label"],
+                    "icon": item["icon"],
+                    "icon_svg": "",
+                    "url": item["url"],
+                    "text": item["description"],
+                }
+                for item in group["items"]
+            )
+            continue
+        text = tabs[0]["description"] if len(tabs) == 1 else " · ".join(str(item["label"]) for item in tabs)
+        section["cards"].append(
+            {"label": group["label"], "icon": group["icon"], "icon_svg": "", "url": group["url"], "text": text}
+        )
+    return sections
+
+
+def _overview_facts(request, organization_id):
+    """Numbers and pending items of the overview, each one only behind the gate of its own screen.
+
+    One statement counts members, open invitations and open join requests (``count_together``);
+    the apps come from the states the shell already read for this request.
+    """
+    from django.urls import reverse
+    from django.utils import timezone
+
+    from skeleton.access.capabilities import ADMISSION_DECIDE, APPS_MANAGE, RESOURCE_VIEW_CAPABILITIES
+    from skeleton.common.db import count_together
+    from skeleton.tenancy.admission import pending_requests
+    from skeleton.tenancy.models import Invitation, Membership
+    from skeleton.web.navigation import navigation_facts
+    from skeleton.web.setup_wizard import setup_wizard_home_card
+
+    capabilities = navigation_facts(request, request.user, organization_id)["capabilities"]
+    sees_members = RESOURCE_VIEW_CAPABILITIES["memberships"] in capabilities
+    sees_invitations = RESOURCE_VIEW_CAPABILITIES["invitations"] in capabilities
+    decides = ADMISSION_DECIDE in capabilities
+    manages_apps = APPS_MANAGE in capabilities
+    members, invitations, requests = count_together(
+        Membership.objects.filter(is_active=True) if sees_members else None,
+        Invitation.objects.filter(accepted_at__isnull=True, expires_at__gt=timezone.now())
+        if sees_invitations
+        else None,
+        pending_requests() if decides else None,
+    )
+
+    def url(name, **kwargs):
+        return reverse(name, kwargs={"organization_id": organization_id, **kwargs})
+
+    stats = []
+    if sees_members:
+        stats.append({"key": "members", "value": members, "url": url("web:access-list", resource="memberships")})
+    if sees_invitations:
+        stats.append(
+            {"key": "invitations", "value": invitations, "url": url("web:access-list", resource="invitations")}
+        )
+    if decides:
+        stats.append({"key": "requests", "value": requests, "url": url("web:join-requests")})
+    if manages_apps:
+        from skeleton.system.app_registry import is_library
+        from skeleton.system.applications import application_states
+
+        active = sum(
+            1
+            for label, state in application_states().items()
+            if state["available"] and state["enabled"] and not is_library(label)
+        )
+        stats.append({"key": "apps", "value": active, "url": url("application-list")})
+    return {
+        "stats": stats,
+        # Whoever may decide something here sees the block, also empty ("Nada precisa de você agora.").
+        "shows_pending": decides or manages_apps,
+        "join_requests": requests if decides else 0,
+        "join_requests_url": url("web:join-requests") if decides else "",
+        "setup_wizard_card": setup_wizard_home_card(request.user, organization_id) if manages_apps else None,
+    }
 
 
 @tenant_page()

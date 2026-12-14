@@ -2,28 +2,66 @@
 
 O sistema de design do Skeleton é descrito em [docs/ui-design.md](docs/ui-design.md) (regras, componentes, casco e tabelas), [docs/themes.md](docs/themes.md) (os 12 tokens do tema) e [docs/appearance.md](docs/appearance.md) (marca e temas da instância). Esses documentos são a fonte da verdade. A pasta `design/` guarda o mesmo sistema desenhado no FigCraft, para quem cria telas antes de escrever o código e para os produtos derivados que trocam só o tema.
 
+## Requisito obrigatório: Design-First antes da implementação
+
+> [!IMPORTANT]
+> **Nenhuma tela nova — nem alteração estrutural de uma tela existente — pode ser implementada em código antes de ser planejada, desenhada e validada no sistema de design (`design/`).**
+
+Todo trabalho que crie uma tela, fluxo, estado ou variação estrutural de interface deve seguir esta ordem obrigatória:
+
+1. **Planejar e mapear na matriz de telas:** identificar em qual página canônica de `design/skeleton.figcraft` a tela pertence (padrões base, entrada/sistema, organização ou conta/plataforma) e quais componentes existentes da biblioteca ela reutiliza. Se uma peça puder servir a mais de uma tela ou produto derivado, ela entra primeiro na biblioteca (`design/tools/components.py` ou `composites.py`).
+2. **Desenhar no gerador FigCraft (`design/tools/`):** implementar a tela usando exclusivamente variáveis de cor/medida, estilos de texto/sombra e instâncias de componentes da biblioteca (nunca valores soltos nem desenho ad-hoc fora do gerador).
+3. **Cobrir todos os estados e invariantes visuais:** desenhar os estados reais da tela — dados preenchidos, estado vazio com próximo passo, estado de erro/validação quando aplicável, foco de teclado, ações destrutivas, **dimensões uniformes (mesma largura e altura) para cartões pertencentes à mesma área/grade**, hierarquia clara entre cabeçalho de tabela (`base/table-head`) e realce de linha (`base/row-hover`), e variante em modo **Claro** e **Escuro** (e versão móvel quando a tela tiver layout responsivo próprio).
+4. **Validar visualmente e auditar:** gerar `design/skeleton.figcraft`, exportar e inspecionar visualmente as capturas de tela e executar `design.audit` garantindo **0 achados de severidade alta (`high: 0`)** em contraste, corte de layout (`layout.clipped`), estouro de texto (`layout.text-overflow`) e tipografia.
+5. **Aprovar antes de codificar:** revisar as telas renderizadas (na issue ou no PR de design) antes de iniciar a implementação de templates Django, views ou CSS. Quando a mudança tocar tokens (`tokens.py`), atualizar `frontend/src/tokens.css`, `docs/ui-design.md` e `tests/unit/test_design_tokens.py` em sincronia no mesmo PR.
+
 ## O que fica em `design/`
 
 | Arquivo | O que é | Como nasce |
 |---|---|---|
-| `design/skeleton.figcraft` | Biblioteca do sistema de design, publicada como biblioteca do FigCraft. Páginas: Capa, Fundamentos (cores em claro e escuro, tipos, espaços, raios, alvos), Ícones, Componentes, Padrões de tela e Temas. | Gerado por `design/tools/build_library.py`. |
-| `design/skeleton-telas.figcraft` | Telas da administração da plataforma e dos fluxos, formulários e estados, com a biblioteca de componentes de onde elas vêm. | Trazido do material de design anterior, já sem dados de produto. Estrutura antiga (veja abaixo). |
-| `design/tools/` | O gerador: `tokens.py` (variáveis e estilos), `components.py` e `composites.py` (componentes), `patterns.py` (capa, fundamentos, ícones e telas), `theme.py` (o produto que o gerador desenha) e `figcraft_script.py` (monta o roteiro da CLI). | Código versionado. |
+| `design/skeleton.figcraft` | Biblioteca e catálogo completo de telas do sistema de design, publicado como biblioteca do FigCraft. Páginas: Capa, Fundamentos (cores claro/escuro, tipografia, espaços, raios, sombras e alvos), Ícones, Componentes, Padrões de tela, Telas · Entrada e Sistema, Telas · Organização, Telas · Conta e Plataforma e Temas. | Gerado por `design/tools/build_library.py`. |
+| `design/skeleton-telas.figcraft` | Acervo histórico de telas detalhadas da administração da plataforma e seus fluxos. Mantido como referência legada; toda tela nova ou revisada nasce em `design/tools/screens.py` / `patterns.py`. | Referência histórica. |
+| `design/tools/` | O gerador: `tokens.py` (variáveis e estilos), `components.py` e `composites.py` (biblioteca de componentes), `patterns.py` (capa, fundamentos, ícones e os 8 padrões base), `screens.py` (telas canônicas de todas as superfícies do sistema), `theme.py` (tema do produto) e `figcraft_script.py` (construtor de scripts da CLI). | Código versionado. |
 | `design/tools/.build/` | Roteiros JSON gerados a cada execução. | Ignorado pelo git. |
 
-Os nomes dos arquivos não levam versão: a versão é o commit. O histórico de um `.figcraft` está no git, e a revisão de uma mudança é feita pelas imagens das telas (abaixo), não pelo diff do arquivo binário.
+Os nomes dos arquivos não levam versão: a versão é o commit. O histórico de um `.figcraft` está no git, e a revisão de uma mudança é feita pelas imagens das telas, não pelo diff do arquivo binário.
+
+## Cobertura canônica de telas do sistema
+
+Toda tela implementada em `skeleton/web/templates/` deve estar coberta por uma tela canônica ou padrão de tela documentado abaixo:
+
+| Página no FigCraft | Tela canônica | Superfícies / templates cobertos |
+|---|---|---|
+| **Padrões de tela** | `Lista com dados` | Listagens paginadas com indicadores KPI, filtros e tabela clicável (`organizations.html`, `records.html`, `users.html`, `audit.html`, `jobs.html`, `domains.html`, `api_clients.html`) |
+| **Padrões de tela** | `Lista vazia` | Estado vazio dentro de tabela com cabeçalho visível e próximo passo (`components/empty-row.html`) |
+| **Padrões de tela** | `Detalhe com linha do tempo` | Detalhe de registro com trilha, cabeçalho, abas de largura total, grade de valores, zona de perigo, linha do tempo e comentários (`detail.html`, `platform/organization.html`, `platform/user.html`, `platform/app.html`) |
+| **Padrões de tela** | `Formulário` | Formulário multi-seção com resumo de erros, erros inline, cartões de escolha e barra de ações fixa elevada (`form.html`, `platform/form.html`, `organization_settings.html`, `appearance/theme_form.html`) |
+| **Padrões de tela** | `Confirmação` | Confirmação irreversível nível 3 com faixa âmbar, justificativa e foco inicial em Cancelar (`confirm.html`, `platform/confirm.html`, `leave.html`) |
+| **Padrões de tela** | `Diálogo sobre a lista` | Confirmação custosa nível 2 com véu, botão fechar neutro e rodapé separado (`Sobreposição/Diálogo`) |
+| **Padrões de tela** | `Celular · lista` | Lista móvel responsiva com alvos de toque de 44 px, busca e cartões clicáveis (`base.html` mobile) |
+| **Padrões de tela** | `Celular · gaveta` | Gaveta móvel de navegação com seletor de contexto, utilitários separados e elevação flutuante (`components/drawer-quick.html`) |
+| **Telas · Entrada e Sistema** | `Entrada · Login` | Autenticação por email/senha, SSO/OIDC/LDAP e cadastro (`account/login.html`, `account/signup.html`, `account/ldap_login.html`, `socialaccount/login.html`) |
+| **Telas · Entrada e Sistema** | `Entrada · MFA e Verificação` | Autenticação em dois fatores, reautenticação, códigos de recuperação e convites (`mfa/*`, `account/reauthenticate.html`, `account/invitation.html`) |
+| **Telas · Entrada e Sistema** | `Setup inicial · Etapas` | Assistente de instalação inicial em etapas (`skeleton/setup/*`, `setup_wizard_step.html`) |
+| **Telas · Entrada e Sistema** | `Sistema · Erro e Manutenção` | Páginas de erro 400/403/404/500 e página de manutenção (`400.html`–`500.html`, `error.html`, `maintenance.html`, `portal/unavailable.html`) |
+| **Telas · Organização** | `Organização · Início` | Painel inicial da organização com indicadores, linha do dia, atalhos de apps e avisos (`home.html`, `dashboard.html`, `applications.html`) |
+| **Telas · Organização** | `Organização · Busca global (Ctrl K)` | Paleta de comandos e busca global via POST com CSRF (`components/palette.html`, `search.html`, `platform/search.html`) |
+| **Telas · Organização** | `Organização · Configurações (Hub)` | Hub administrativo da organização agrupado por assunto (`settings/hub.html`, `settings/*`, `application_admin.html`) |
+| **Telas · Organização** | `Organização · Membros e Acesso` | Membros, papéis, convites, admissão e domínios (`access_list.html`, `admission/*`, `settings/membership.html`) |
+| **Telas · Organização** | `Organização · Cobrança e Limites` | Pacote vigente, medidores de consumo/limites e faturas (`billing.html`, `billing_package.html`, `consumption.html`, `platform/organization_billing.html`) |
+| **Telas · Organização** | `Organização · Portal e Página pública` | Página pública em blocos e portal externo sem trilho administrativo (`pages/public.html`, `pages/editor.html`, `portal/home.html`, `portal/organization.html`) |
+| **Telas · Conta e Plataforma** | `Conta · Perfil e Aparência` | Perfil pessoal, seletor de tema Claro/Escuro/Sistema, dispositivos conectados e privacidade LGPD (`account/profile.html`, `account/connected_devices.html`, `privacy.html`) |
+| **Telas · Conta e Plataforma** | `Plataforma · Visão geral` | Painel geral da instância com alertas operacionais, indicadores, saúde de nós e atalhos (`platform/overview.html`, `platform/insights.html`, `platform/nodes.html`) |
+| **Telas · Conta e Plataforma** | `Plataforma · Atualização (Fluxo)` | Fluxo guiado de atualização do núcleo e aplicativos em etapas (`platform/updates/*`) |
+| **Telas · Conta e Plataforma** | `Plataforma · Painel lateral (Ajustar limite)` | Painel lateral contextual sobre a lista (`platform/organization_limits.html`, `Sobreposição/Painel lateral`) |
+| **Temas** | Comparação Claro × Escuro | Verificação lado a lado de padrões base e telas-chave nos dois modos (`Claro` e `Escuro`). |
 
 ### A biblioteca (`skeleton.figcraft`)
 
-- **Variáveis.** Coleção **Cores** com os modos **Claro** e **Escuro**: `base/` (neutros fixos), `tema/` (os 12 tokens que um produto troca), `estado/` (cinco tons fixos: feito, andamento, atenção, falha, neutro) e `categoria/` (paleta categórica, sempre um ponto ao lado do nome). Coleção **Medidas** (espaços, raios, alvos, tamanhos de tipo, grade e casco). Coleção **Ícone**, cujos modos (Secundário, Marca, Link, Falha…) escolhem a cor do traço do ícone na instância. Cada cor com equivalente no CSS leva o nome da variável em `codeSyntax` (WEB).
-- **Estilos.** Texto (Título/Página, Texto/Corpo, Texto/Link, Texto/Número…) e efeito (Sombra/Cartão, Sombra/Flutuante). Variações como sublinhado e algarismos tabulares são estilos próprios, porque uma sobreposição de estilo numa camada não sobrevive a salvar o arquivo.
-- **Ícones.** Os mesmos de `skeleton/web/templates/skeleton/web/components/icon.html`, lidos do template a cada build. Cada ícone é um conjunto de variantes `Tamanho=16|20|24`, com o desenho redimensionado no gerador e traço de 1,75 × tamanho / 24.
-- **Componentes.** Ações, estados e marcadores, campos e escolhas, navegação, cartões e indicadores, tabela (sempre no formato de [tabelas](docs/ui-design.md#tabelas), inclusive vazia), linha do tempo e listas, agenda do dia, menus e busca, retorno ao usuário, confirmação e sobreposições, formulários e cabeçalhos, e o casco (trilho, cabeçalho, gaveta do celular). A descrição de cada componente diz a classe ou o template do núcleo que ele representa.
-- **Padrões de tela e Temas.** Telas montadas só com instâncias (lista com dados e vazia, detalhe com linha do tempo, formulário, confirmação, diálogo, celular) e as mesmas telas no modo Escuro.
-
-### As telas antigas (`skeleton-telas.figcraft`)
-
-Esse arquivo veio do material de design anterior à biblioteca gerada. Ele foi limpo (páginas, modos e componentes de produto removidos, dados de exemplo neutros, variáveis renomeadas para os nomes da biblioteca onde havia equivalente), mas mantém a estrutura antiga: componentes próprios na página "Componentes · biblioteca", nomes de variantes no formato `Altura=…, Conteúdo=…`, tamanhos de tipo em `tipo/titulo-1…3` e alvos em `alvo/sm|md|lg`. Use-o como referência de telas da plataforma. Tela nova nasce em `build_library.py` (página Padrões de tela), com componentes da biblioteca.
+- **Variáveis.** Coleção **Cores** com os modos **Claro** e **Escuro**: `base/` (neutros fixos, incluindo `base/disabled` com contraste WCAG AA >= 4,5:1), `tema/` (os 12 tokens que um produto troca), `estado/` (cinco tons fixos) e `categoria/` (paleta categórica). Coleção **Medidas** (espaços, raios, alvos, tamanhos de tipo, grade e casco). Coleção **Ícone** (modos para a cor do traço). Cada cor com equivalente no CSS leva o nome da variável em `codeSyntax` (WEB).
+- **Estilos.** Texto (sem tracking negativo abaixo de 24 px) e efeito em 3 níveis neutros (`Sombra/Cartão`, `Sombra/Barra fixa`, `Sombra/Flutuante`).
+- **Ícones.** Os mesmos de `skeleton/web/templates/skeleton/web/components/icon.html`, lidos do template a cada build, nas variantes `Tamanho=16|20|24`.
+- **Componentes e Telas.** A biblioteca de componentes em `Componentes` e todas as telas canônicas do sistema em `Padrões de tela`, `Telas · Entrada e Sistema`, `Telas · Organização`, `Telas · Conta e Plataforma` e `Temas`.
 
 ## Como regenerar
 
@@ -33,57 +71,17 @@ Com o FigCraft instalado e `figcraft-cli` no PATH, a partir da raiz do repositó
 py -3 design/tools/build_library.py
 ```
 
-O build recria `design/skeleton.figcraft` do zero e publica a biblioteca. Leva alguns minutos. Nunca edite o arquivo à mão sem levar a mudança para o gerador: o build seguinte a desfaz.
+O build recria `design/skeleton.figcraft` do zero e publica a biblioteca. Nunca edite o arquivo à mão sem levar a mudança para o gerador: o build seguinte a desfaz.
 
 Depois de mudar o gerador:
 
-1. Rode o build e abra o arquivo (no FigCraft ou pelo servidor MCP do `figcraft-cli`).
-2. Confira de perto, por captura de tela, os componentes e as telas que a mudança toca, em claro e escuro.
-3. Rode `design.audit` no documento e trate o que for de contraste, grade e nomes.
-4. Commit do gerador e do `.figcraft` juntos, no mesmo PR.
+1. Rode o build e exporte as telas tocadas pela mudança (claro e escuro).
+2. Confira visualmente cada captura de tela (alinhamento, espaçamento, foco, contraste, ausência de cortes).
+3. Rode `design.audit` em todas as páginas e garanta **0 achados de severidade alta**.
+4. Commit do gerador, do `.figcraft` e da atualização da matriz neste `DESIGN.md` juntos no mesmo PR (antes ou no início da implementação de código).
 
-Os tokens do CSS (`frontend/src/tokens.css`) têm os mesmos valores da biblioteca, nos dois modos: cada cor de `design/tools/tokens.py` traz a propriedade CSS que a carrega, e `tests/unit/test_design_tokens.py` reprova a divergência ([#1275](https://github.com/alaorneto/skeleton/issues/1275)). Mudou uma cor? Mude nos dois lados no mesmo PR.
+Os tokens do CSS (`frontend/src/tokens.css`) têm os mesmos valores da biblioteca, nos dois modos: cada cor de `design/tools/tokens.py` traz a propriedade CSS que a carrega, e `tests/unit/test_design_tokens.py` reprova a divergência. Mudou uma cor? Mude nos dois lados no mesmo PR.
 
 ## Como um produto estende o Skeleton
 
-Um produto derivado troca só o que [docs/themes.md](docs/themes.md) deixa trocar: os 12 tokens `tema/`, o logo e o nome. Tudo o mais (base, estados, categorias, tipo, espaços, componentes e telas) vem do Skeleton.
-
-No FigCraft, isso é feito rodando **o gerador do Skeleton com o tema do produto**, e não copiando o arquivo:
-
-```python
-import build_library                     # design/tools do checkout do Skeleton
-from theme import Theme
-
-theme = Theme(name="Produto", colors={"tema/marca": ("#0B6E4F", "#3FB68B"), ...},
-              logo_icon="produto", extra_icons={"produto": [<path d do logo, viewBox 24>]})
-build_library.build(theme, out=..., script=..., extra=paginas_do_produto)
-```
-
-- `colors` aceita só os tokens `tema/`. O build recusa qualquer outro.
-- `extra(s, lib, icons, pages)` acrescenta as páginas do produto: componentes de domínio montados com os componentes da biblioteca (`lib["Marcador"]`, `lib["Linha do dia"]`…) e o vocabulário do produto sobre eles.
-- O arquivo do produto fica no repositório do produto, em `design/`, com o script dele em `design/tools/`, apontando para um checkout do Skeleton.
-
-**Regra de onde fica um componente:** um componente vai para o Skeleton sempre que puder servir a outro projeto ou app; o produto cuida basicamente da customização de tema. Antes de desenhar uma peça no produto, veja se ela não é uma peça genérica com palavras do produto. A agenda do dia por recurso, por exemplo, é `Agenda/Linha do dia` no Skeleton, e o produto só troca os nomes.
-
-### Por que gerar, e não estender a coleção
-
-O FigCraft tem bibliotecas (`library.add`) e coleções estendidas (`library.extendCollection`), mas, na versão em uso, uma coleção estendida só muda as camadas ligadas às variáveis dela. Os componentes copiados da biblioteca continuam ligados às variáveis da biblioteca e não seguem o modo da extensão: um botão primário importado fica com a marca do Skeleton. Rodar o gerador com o tema do produto dá ao produto os mesmos componentes, ligados às variáveis do próprio arquivo, sem copiar código.
-
-Outras limitações do FigCraft que o gerador contorna:
-
-- **Ícone trocado em instância aninhada.** Um ícone trocado numa instância que está dentro de outra (dois níveis ou mais) não é redimensionado. Por isso cada ícone existe nos três tamanhos e nada é escalado.
-- **Anel de foco.** É desenhado com duas sombras (4 px no tom de foco e 2 px na cor do chão). Camada sem preenchimento não projeta sombra, por isso o botão fantasma em foco ganha o fundo do cartão.
-- **Identificador da biblioteca.** Cada build gera um identificador novo. Um arquivo que adicionou a biblioteca precisa adicioná-la de novo depois de um build.
-
-## O skill `figcraft-sistema-de-design`
-
-O skill `figcraft-sistema-de-design` (plugin de mesmo nome) é o guia para trabalhar no FigCraft de modo que o arquivo seja reaproveitável: variáveis com modos, quadros, componentes, instâncias e variantes, ícones como componentes, camadas com nome e conferência sem perda. Ele também descreve a CLI, o servidor MCP e o formato `.figcraft`.
-
-Use o skill (ou leia o `SKILL.md` dele) sempre que for:
-
-- mudar o gerador em `design/tools/` ou criar um componente ou tela na biblioteca;
-- criar ou revisar o arquivo de design de um produto derivado;
-- converter um desenho sem estrutura (SVG importado, arquivo antigo) em componentes;
-- revisar visualmente um `.figcraft` (captura de tela, `design.audit`).
-
-Prefira o servidor MCP ou a CLI do `figcraft-cli` à interface: o resultado é reproduzível e conferível.
+Um produto derivado troca só o que [docs/themes.md](docs/themes.md) deixa trocar: os 12 tokens `tema/`, o logo e o nome. Tudo o mais vem do Skeleton rodando o gerador com o `Theme` do produto (`design/tools/theme.py`). As telas de domínio do produto entram por `extra(s, lib, icons, pages)` seguindo a mesma regra **Design-First** antes da implementação.
