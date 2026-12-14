@@ -1,4 +1,4 @@
-# API de serviços: Central de Ajuda
+# API de serviços: Suporte (central de Ajuda)
 
 ## Visão geral
 `HelpService` dá a outras apps os artigos de ajuda que a pessoa pode ler na organização do contexto: só apps efetivas ali e só as audiências da pessoa. Com ele, uma app mostra ajuda ao lado das próprias telas ou monta a própria documentação sobre o catálogo. Artigos guardados nas tabelas de outra app entram na central por `register_article_source`.

@@ -139,7 +139,7 @@ A suíte de SSO real (`tests/sso`, com Keycloak e navegador) só é coletada qua
 | Suíte inteira, obrigatória antes do PR | `SKELETON_ENABLE_EXAMPLE_APP=true python -m pytest tests -q -n auto` | 7 a 10 minutos na estação de referência sozinha na máquina (7 min 13 s e 9 min 37 s com `-n 8`; 9 min 49 s com `-n 16` em 2026-11-23; veja [O que limita a suíte inteira](#o-que-limita-a-suíte-inteira)). |
 | Suíte inteira com cobertura, como no CI | O mesmo comando acima com `--cov` | O mesmo tempo, somado ao custo da medição. |
 | Calendário | `SKELETON_BUNDLED_APPS=calendar python -m pytest tests/contrib/calendar -q -n auto` | Proporcional aos testes com banco (267 no calendário): alguns minutos. |
-| Central de Ajuda | `SKELETON_ENABLE_EXAMPLE_APP=true SKELETON_BUNDLED_APPS=helpcenter python -m pytest tests/contrib/helpcenter -q` | Menos de um minuto. |
+| Suporte (central de Ajuda) | `SKELETON_ENABLE_EXAMPLE_APP=true SKELETON_BUNDLED_APPS=helpcenter python -m pytest tests/contrib/helpcenter -q` | Menos de um minuto. |
 | Suporte (chamados) | `SKELETON_ENABLE_EXAMPLE_APP=true SKELETON_BUNDLED_APPS=helpcenter,support python -m pytest tests/contrib/support -q` | Cerca de um minuto e meio. |
 
 Sem `-n`, a suíte roda em um único processo e um único banco — ideal para depurar com `--pdb` ou inspecionar a saída de um teste. O comando rápido serve para iterar durante o desenvolvimento, mas não substitui a suíte inteira antes do PR, pois não comprova que os demais módulos continuam intactos.

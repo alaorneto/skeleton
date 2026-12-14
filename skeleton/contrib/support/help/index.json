@@ -1,6 +1,6 @@
 {
   "categories": [
-    {"id": "suporte", "label": "Suporte", "order": 20}
+    {"id": "suporte", "label": "Chamados", "order": 20}
   ],
   "articles": [
     {

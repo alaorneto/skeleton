@@ -119,6 +119,13 @@ def packages_due(**payload):
     return apply_due()
 
 
+def default_apps(**payload):
+    """Turn on the first-party default-on apps where never switched (#1327); one transaction per organization."""
+    from .default_apps import apply_default_apps
+
+    return apply_default_apps()
+
+
 def suite_composition(*, suite_id, entering, leaving, **payload):
     """A suite's members changed with its new version (#1142); one transaction per organization."""
     from .product_packages import spread_suite_composition
@@ -156,6 +163,23 @@ def register_package_jobs():
         )
     )
     register_periodic(PACKAGES_DUE_JOB, PACKAGES_DUE_JOB, every=timedelta(hours=1), per_organization=False)
+    from .default_apps import JOB as DEFAULT_APPS_JOB
+
+    # First-party apps that come on by themselves (#1327): global, hourly and always scheduled.
+    register_job_type(
+        JobType(
+            DEFAULT_APPS_JOB,
+            default_apps,
+            {},
+            run_as="system",
+            max_attempts=3,
+            scope="global",
+            owner_app="sk_system",
+            # apply_default_apps opens one system context and transaction per organization.
+            transactional=False,
+        )
+    )
+    register_periodic(DEFAULT_APPS_JOB, DEFAULT_APPS_JOB, every=timedelta(hours=1), per_organization=False)
     # Enqueued by the inventory sync when a suite gains or loses members (#1142): app labels only.
     register_job_type(
         JobType(

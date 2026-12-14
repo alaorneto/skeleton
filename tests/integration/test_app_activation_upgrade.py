@@ -223,11 +223,13 @@ def test_apps_without_availability_lists_loaded_apps_only(legacy):
         assert {NOTES, QUIET} <= set(activation_upgrade.apps_without_availability())
 
 
-def _app_events(organization, code):
+def _app_events(organization, code, app_label=NOTES):
+    """The events of ``app_label`` only: a default-on first-party app has its own (#1327)."""
     from skeleton.events.models import DomainEvent
 
     with system_context(reason="test:app-events", organization_id=organization.pk):
-        return list(DomainEvent.objects.filter(event_type=code).values_list("data", flat=True))
+        events = DomainEvent.objects.filter(event_type=code).values_list("data", flat=True)
+        return [data for data in events if data.get("app_label") == app_label]
 
 
 def test_cli_enable_publishes_app_enabled_once(legacy):

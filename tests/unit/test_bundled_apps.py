@@ -77,6 +77,41 @@ def test_third_party_apps_cannot_use_the_reserved_prefix_or_user_routes():
         validate_manifest(user_routes)
 
 
+def test_only_a_first_party_app_may_come_on_by_itself(subtests):
+    """runtime.activation (#1327): "default_on" only in a bundled app, never in a library or a third party."""
+    for mode in ("manual", "default_on"):
+        with subtests.test(mode):
+            manifest = bundled_manifest()
+            manifest["runtime"]["activation"] = mode
+            assert validate_manifest(manifest)["runtime"]["activation"] == mode
+    with subtests.test("unknown mode"):
+        manifest = bundled_manifest()
+        manifest["runtime"]["activation"] = "always"
+        with pytest.raises(PackageError, match="runtime.activation"):
+            validate_manifest(manifest)
+    with subtests.test("library"):
+        manifest = bundled_manifest(kind="bundled_library")
+        manifest["runtime"]["activation"] = "default_on"
+        with pytest.raises(PackageError):
+            validate_manifest(manifest)
+    with subtests.test("third party"):
+        third = json.loads((ROOT / "examples" / "notes" / "manifest.json").read_text(encoding="utf-8"))
+        third["runtime"]["activation"] = "default_on"
+        with pytest.raises(PackageError):
+            validate_manifest(third)
+
+
+def test_the_shipped_support_app_comes_on_by_default():
+    """The help center ("Suporte") is default-on; the tickets app ("Chamados") is activated by hand (#1327)."""
+    help_center = json.loads(
+        (ROOT / "skeleton" / "contrib" / "helpcenter" / "manifest.json").read_text(encoding="utf-8")
+    )
+    tickets = json.loads((ROOT / "skeleton" / "contrib" / "support" / "manifest.json").read_text(encoding="utf-8"))
+    assert (help_center["name"], help_center["runtime"]["activation"]) == ("Suporte", "default_on")
+    assert tickets["name"] == "Chamados" and "activation" not in tickets["runtime"]
+    assert validate_manifest(help_center) and validate_manifest(tickets)
+
+
 def write_manifest(directory, manifest):
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "manifest.json"

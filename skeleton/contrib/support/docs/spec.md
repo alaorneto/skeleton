@@ -1,6 +1,6 @@
-# Suporte
+# Chamados
 
-A app de chamados (`skeleton_support`, `org.skeleton.support`, [#1285](https://github.com/alaorneto/skeleton/issues/1285)) é uma app first-party do núcleo (`kind: "bundled_app"`), ligada por `SKELETON_BUNDLED_APPS=support` e ativada por organização como qualquer app. Ela é o canal de suporte da plataforma ([decisão](../../../../docs/access-control.md#decisão-suporte-da-plataforma)): a administração de cada organização abre chamados para a equipe da plataforma, e outras apps podem registrar filas de atendimento próprias sobre as mesmas tabelas e o mesmo fluxo.
+A app Chamados (`skeleton_support`, `org.skeleton.support`, [#1285](https://github.com/alaorneto/skeleton/issues/1285); chamada "Suporte" até [#1327](https://github.com/alaorneto/skeleton/issues/1327)) é uma app first-party do núcleo (`kind: "bundled_app"`), ligada por `SKELETON_BUNDLED_APPS=support` e ativada por organização como qualquer app. Ela é o canal de suporte da plataforma ([decisão](../../../../docs/access-control.md#decisão-suporte-da-plataforma)): a administração de cada organização abre chamados para a equipe da plataforma, e outras apps podem registrar filas de atendimento próprias sobre as mesmas tabelas e o mesmo fluxo.
 
 ## Contract
 
@@ -36,7 +36,7 @@ O fluxo `skeleton_support.platform_ticket` (fila da plataforma) ou `skeleton_sup
 - `register_queue(QueueSpec(...))` em `AppConfig.ready()`; uma declaração inválida não derruba o processo e fica no check `skeleton_support.E001`.
 - Eventos `skeleton_support.ticket_opened` e `skeleton_support.ticket_changed` (código, fila, situação e quem deve agir; com webhook).
 - Encaixe `skeleton_support.ticket_panels` (`panel`, sujeito `ticket_id`) abaixo da conversa.
-- Contribuições "Abrir chamado" e "Meus chamados" no encaixe `skeleton_helpcenter.help_actions` da central de Ajuda, pelo nome: inertes sem a central, ocultas sem esta app.
+- Contribuições "Abrir chamado" e "Meus chamados" no encaixe `skeleton_helpcenter.help_actions` da app de Suporte, pelo nome: inertes sem a central, ocultas sem esta app.
 
 ## Acceptance
 

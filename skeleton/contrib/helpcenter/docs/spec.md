@@ -1,6 +1,6 @@
-# Central de Ajuda
+# Suporte (central de Ajuda)
 
-A central de Ajuda (`skeleton_helpcenter`, `org.skeleton.helpcenter`, [#1284](https://github.com/alaorneto/skeleton/issues/1284)) é uma app first-party do núcleo (`kind: "bundled_app"`), ligada por `SKELETON_BUNDLED_APPS=helpcenter` e ativada por organização como qualquer app. Ela desenha a central que o núcleo monta em `/o/<org>/help/` e `/platform/help/` ([artigos de ajuda e central de Ajuda](../../../../docs/extending.md#artigos-de-ajuda-e-central-de-ajuda)). Não tem tabelas: os artigos vêm de `runtime.help` de cada app instalada, lidos pelo núcleo uma vez por processo.
+A app de Suporte (`skeleton_helpcenter`, `org.skeleton.helpcenter`, [#1284](https://github.com/alaorneto/skeleton/issues/1284)) é uma app first-party do núcleo (`kind: "bundled_app"`), ligada por `SKELETON_BUNDLED_APPS=helpcenter`. Ela dá o ícone **Ajuda** do cabeçalho, a base de conhecimento e a busca; abrir chamados é da app Chamados (`skeleton_support`). É [ativa por padrão](../../../../docs/extending.md#apps-first-party-ativas-por-padrão) (`runtime.activation: "default_on"`, [#1327](https://github.com/alaorneto/skeleton/issues/1327)): instalada, nasce oferecida a todas as organizações e ligada em cada uma que nunca a desligou, e o administrador da organização pode desligá-la pela tela de apps. Ela desenha a central que o núcleo monta em `/o/<org>/help/` e `/platform/help/` ([artigos de ajuda e central de Ajuda](../../../../docs/extending.md#artigos-de-ajuda-e-central-de-ajuda)). Não tem tabelas: os artigos vêm de `runtime.help` de cada app instalada, lidos pelo núcleo uma vez por processo.
 
 ## Contract
 
