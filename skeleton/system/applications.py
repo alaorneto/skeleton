@@ -630,6 +630,9 @@ def navigation_for_user(user, *, permissions=None):
     exposed ``SecuredRecord``, table permission and token scope), evaluated in batch. A link
     grants nothing: every page revalidates on the server. ``permissions`` is the result of
     ``table_permissions(user)`` when the caller already read it in this request.
+
+    The entries come in the order the suites declare (#1316): each installed suite's members in
+    ``members`` order, then the standalone apps by label; the entries of one app keep their order.
     """
     from skeleton.access.policies import table_permissions
     from skeleton.common.models import SecuredRecord
@@ -680,15 +683,27 @@ def navigation_for_user(user, *, permissions=None):
                 "subject": entry.subject,
             }
         )
-    return result
+    return in_suite_order(result)
+
+
+def in_suite_order(entries):
+    """The menu entries in the order the suites declare (#1316), without any query.
+
+    Each installed suite's members in ``members`` order (#1141), then the standalone apps in the
+    order given; the entries of one app keep their order. Grouping by subject (#1276) keeps it.
+    """
+    from .suites import group_by_suite
+
+    return [item for group in group_by_suite(entries) for item in group["entries"]]
 
 
 def group_by_subject(entries):
     """The rail's groups of app entries by subject (#1276), never by suite, without any query.
 
     Returns ``[{"subject": str, "entries": [...]}]`` in the order each subject first appears.
-    A subject with a single entry joins the group before it (or the next one, when it is first):
-    the rail never draws a heading for one item. Entries without a subject go to a last group with
+    A subject with a single entry joins the end of the group before it (or of the next one, when it
+    is first, without passing ahead of that group's entries; #1316): the rail never draws a heading
+    for one item. Entries without a subject go to a last group with
     an empty subject, and so does everything when no group has two entries.
     """
     order: list[str] = []
@@ -709,7 +724,7 @@ def group_by_subject(entries):
     pending: list = []  # Single entries before the first group of two or more.
     for group in groups:
         if len(group["entries"]) > 1:
-            merged.append({"subject": group["subject"], "entries": pending + group["entries"]})
+            merged.append({"subject": group["subject"], "entries": group["entries"] + pending})
             pending = []
         elif merged:
             merged[-1]["entries"].extend(group["entries"])
