@@ -868,6 +868,122 @@ class LanguageTest(unittest.TestCase):
                 with self.subTest(language=language, label=name):
                     self.assertLessEqual(len(description), 100)
 
+    def test_changelog_sections_require_non_empty_unique_id_and_title(self):
+        for sections_list in (
+            [{"id": "breaking", "title": "Breaking"}, {"id": "maintenance"}],
+            [{"id": "breaking", "title": "Breaking"}, {"id": "maintenance", "title": "  "}],
+            [{"id": "breaking", "title": "B"}, {"id": "maintenance", "title": "M"}, {"title": "No id"}],
+            [
+                {"id": "breaking", "title": "B"},
+                {"id": "maintenance", "title": "M"},
+                {"id": "maintenance", "title": "Dup"},
+            ],
+        ):
+            with self.assertRaises(ConfigError, msg=str(sections_list)):
+                Config({"changelog": {"sections": sections_list}})
+
+    def test_release_subject_pattern_accepts_repeated_tag(self):
+        cfg = Config({"release": {"commit_message": "chore(release): {tag} ({tag})"}})
+        pattern = cfg.release_subject_pattern()
+        match = pattern.match("chore(release): v1.2.3 (v1.2.3)")
+        self.assertIsNotNone(match)
+        self.assertEqual(match.group("tag"), "v1.2.3")
+        self.assertIsNone(pattern.match("chore(release): v1.2.3 (v1.2.4)"))
+
+    def test_i18n_normalizes_language_case_and_formats_version_files_none(self):
+        self.assertEqual(i18n.translate("EN", "label.epic"), i18n.translate("en", "label.epic"))
+        self.assertEqual(i18n.messages("pt-br"), i18n.messages("pt-BR"))
+        self.assertIn("{current}", i18n.translate("pt-BR", "bootstrap.version_files.none"))
+        self.assertIn("{current}", i18n.translate("en", "bootstrap.version_files.none"))
+        self.assertIn("{current}", i18n.translate("en", "bootstrap.version_files.none", current="IGNORED"))
+
+    def test_markdown_fences_comments_redos_and_pr_references(self):
+        import time
+
+        from devflow.issues import is_exempt, validate_links
+        from devflow.text import (
+            breaking_notes,
+            checkboxes,
+            escape_actions,
+            escape_table_cell,
+            meaningful,
+            parse_conventional,
+            referenced_issues,
+            sections,
+        )
+
+        # Fences não geram breaking change falso nem caixas falsas, e `<!--` dentro de fence não engole o resto.
+        body = (
+            "## Resumo\n```html\n<!-- aberto no código\nBREAKING CHANGE: exemplo\n- [ ] caixa de exemplo\n```\n"
+            "## Issues\nCloses:#12\n\nand #99\n"
+        )
+        parsed = sections(body)
+        self.assertIn("issues", parsed)
+        self.assertEqual(breaking_notes(body), [])
+        self.assertEqual(checkboxes(body), [])
+        self.assertEqual(referenced_issues(body, squash_suffix=False), [12])
+
+        # Comentário HTML com `(#42)` na primeira linha não conta como referência de PR,
+        # e `<!--` dentro de código em linha não engole o restante do texto.
+        self.assertEqual(referenced_issues("<!-- modelo (#42) -->\nsem refs"), [])
+        self.assertEqual(referenced_issues("explica `<!--` aberto\n\nRefs #73", squash_suffix=False), [73])
+        self.assertTrue(validate_links("<!-- (#42) -->\nsem refs", "acme/demo", lambda n: {"labels": [{"name": "bug"}]}, Config()))
+
+        # Linha enorme em meaningful() roda em O(n), sem ReDoS quadrático.
+        t0 = time.perf_counter()
+        self.assertEqual(meaningful(" " * 65_000 + "a"), "a")
+        self.assertLess(time.perf_counter() - t0, 0.5)
+
+        # Prefixos customizados com hífen/dígito, is_exempt case-insensitive e escapes.
+        self.assertEqual(parse_conventional("hot-fix: ok").type, "hot-fix")
+        self.assertIsNotNone(is_exempt({"user": {"login": "Dependabot[bot]"}}, Config()))
+        self.assertEqual(escape_actions("a%b\nc\rd"), "a%25b%0Ac%0Dd")
+        self.assertEqual(escape_table_cell("a | b\nc"), "a / b c")
+
+    def test_validate_analysis_hardening_changelog_footers_and_glob_validation(self):
+        from devflow.release import analysis_comment, update_changelog
+
+        for bad in (
+            {"schema": 1, "head": "HEAD", "changes": [{"pr": 1, "level": "patch", "summary": "x"}]},
+            {"schema": 1, "head": "main", "changes": [{"pr": 1, "level": "patch", "summary": "x"}]},
+            {"schema": 1, "changes": [{"pr": 1, "level": "minor", "breaking": "false", "summary": "x"}]},
+            {"schema": 1, "changes": [{"pr": 1, "level": "minor", "breaking": True, "summary": "x"}]},
+            {"schema": 1, "changes": [{"commit": "not-hex!", "level": "patch", "summary": "x"}]},
+        ):
+            with self.assertRaises(ValueError, msg=str(bad)):
+                validate_analysis(bad)
+
+        ok = validate_analysis(
+            {
+                "schema": 1,
+                "head": "ABCDEF1",
+                "changes": [{"commit": "ABCDEF1", "level": "patch", "summary": "a | b", "evidence": ["x|y"]}],
+                "notes": "<!-- dev-workflow:analysis\n{}\n-->",
+            }
+        )
+        self.assertEqual(ok["head"], "abcdef1")
+        comment = analysis_comment(ok)
+        self.assertNotIn("<!-- dev-workflow:analysis\n{}\n-->", comment)
+        self.assertIn("a / b", comment)
+        self.assertIn("`x/y`", comment)
+
+        # Changelog preserva CRLF e links de referência no rodapé.
+        old = "# Changelog\r\n\r\n## [1.1.0-beta.1] — 2026-01-01\r\n\r\n- beta\r\n\r\n[1.0.0]: https://example.com\r\n"
+        updated = update_changelog(old, "1.1.0", "## [1.1.0] — 2026-01-02", "- final", Config(), superseded=[Version.parse("1.1.0-beta.1")])
+        self.assertIn("\r\n", updated)
+        self.assertIn("[1.0.0]: https://example.com", updated)
+        self.assertNotIn("1.1.0-beta.1", updated)
+
+        # Glob inválido falha ao carregar a configuração.
+        with self.assertRaises(ConfigError):
+            Config({"versioning": {"public_surfaces": [{"name": "Bad", "globs": ["src/[z-a].py"]}]}})
+
+        # Branch de PR de release isola linhas de manutenção sem alterar a padrão.
+        cfg = Config()
+        self.assertEqual(cfg.release_pr_branch("main"), "release/next")
+        self.assertEqual(cfg.release_pr_branch("release/1.4"), "release/next-release-1.4")
+        self.assertTrue(cfg.is_release_pr_branch("release/next-release-1.4"))
+
 
 if __name__ == "__main__":
     unittest.main()

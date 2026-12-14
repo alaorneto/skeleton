@@ -40,10 +40,11 @@ import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from urllib.parse import quote
 
 from . import i18n
 from .config import CONFIG_CANDIDATES, Config, ConfigError, find_root, load
-from .gh import CommandError, Git, GitHub, current_repository, offline, run_gh, utf8_streams
+from .gh import CommandError, Git, GitHub, current_repository, github_server_url, offline, utf8_streams
 from .i18n import t, translate
 from .plan import Repo
 from .release import ReleaseError, check_version_files
@@ -68,6 +69,7 @@ COPY_IGNORE = (
     "mypy.ini",
     "requirements-ci.in",
     "requirements-ci.txt",
+    "sync_action_pins.py",
     "SECURITY.md",
     "CONTRIBUTING.md",
 )
@@ -285,6 +287,9 @@ def workflow_texts(language: str, skill_dir: str) -> dict[str, str]:
         "workflow.selftest.name": translate(language, "workflow.selftest.name"),
         "workflow.selftest.job": translate(language, "workflow.selftest.job"),
         "workflow.selftest.step": translate(language, "workflow.selftest.step"),
+        "workflow.selftest.lint": translate(language, "workflow.selftest.lint"),
+        "workflow.selftest.tools": translate(language, "workflow.selftest.tools"),
+        "workflow.selftest.mypy": translate(language, "workflow.selftest.mypy"),
     }
 
 
@@ -341,9 +346,16 @@ def language_of_check(name: str | None) -> str | None:
 
 
 def template_values(
-    root: Path, skill_dir: str, branch: str, cfg: Config | None, git: Git, language: str | None = None
+    root: Path,
+    skill_dir: str,
+    branch: str,
+    cfg: Config | None,
+    git: Git,
+    language: str | None = None,
+    *,
+    repository: str | None = None,
 ) -> dict[str, str]:
-    repository = current_repository(git) or "OWNER/REPO"
+    repo_slug = repository or current_repository(git) or "OWNER/REPO"
     language = language or (cfg.language if cfg else i18n.DEFAULT_LANGUAGE)
     return {
         "SKILL_DIR": skill_dir,
@@ -352,9 +364,11 @@ def template_values(
         "DEFAULT_BRANCH": branch,
         "RELEASE_LABEL": cfg.label("release") if cfg else "release",
         "PRERELEASE_PREFIX": cfg.label("prerelease_prefix") if cfg else "release:",
-        "REPOSITORY_URL": f"https://github.com/{repository}",
+        "REPOSITORY_URL": f"{github_server_url()}/{repo_slug}",
         # `actions: write` no release.yml só quando há workflow de publicação a disparar.
         "IF_DISPATCH": "1" if cfg and cfg.release["dispatch_workflow"] else "",
+        # O job `lint` do selftest só existe no repositório do próprio skill (ruff.toml/mypy.ini não vão para projetos).
+        "IF_SELF_REPO": "1" if skill_dir == "." else "",
         "LANGUAGE": language,
     }
 
@@ -378,12 +392,23 @@ def planned_files(values: dict[str, str], *, selftest: bool, assets: Path = ASSE
 
 
 def planned_by_language(
-    root: Path, skill_dir: str, branch: str, cfg: Config | None, git: Git, *, selftest: bool, assets: Path = ASSETS
+    root: Path,
+    skill_dir: str,
+    branch: str,
+    cfg: Config | None,
+    git: Git,
+    *,
+    selftest: bool,
+    assets: Path = ASSETS,
+    repository: str | None = None,
 ) -> dict[str, dict[str, str]]:
     """``planned_files`` em cada idioma: um arquivo igual a qualquer um deles é um modelo não editado."""
+    repo_slug = repository or current_repository(git) or "OWNER/REPO"
     return {
         language: planned_files(
-            template_values(root, skill_dir, branch, cfg, git, language), selftest=selftest, assets=assets
+            template_values(root, skill_dir, branch, cfg, git, language, repository=repo_slug),
+            selftest=selftest,
+            assets=assets,
         )
         for language in i18n.LANGUAGES
     }
@@ -441,12 +466,36 @@ def digest(text: str) -> str:
     return hashlib.sha256(text.replace("\r\n", "\n").encode("utf-8")).hexdigest()
 
 
+_SHELL_META = re.compile(r"[\s\"'`$|&;<>()!*?\[\]{}]")
+
+
+def _validate_manifest_file(value: str) -> str:
+    """Caminho de arquivo gerado registrado no manifesto: sempre relativo à raiz e fora de ``.git``."""
+    raw = value.strip().replace("\\", "/")
+    path = PurePosixPath(raw)
+    if not raw or path.is_absolute() or re.match(r"^[A-Za-z]:", raw) or ".." in path.parts:
+        raise ValueError(value)
+    normalized = path.as_posix()
+    if normalized in ("", ".") or path.parts[0].lower() == ".git":
+        raise ValueError(value)
+    return normalized
+
+
+def _safe_target(root: Path, relative: str) -> Path:
+    """Garante que ``root / relative`` permanece dentro de ``root`` antes de remover."""
+    resolved_root = root.resolve()
+    target = (root / relative).resolve()
+    if target == resolved_root or not target.is_relative_to(resolved_root):
+        raise ValueError(t("bootstrap.manifest.file_path", manifest=MANIFEST, value=repr(relative)))
+    return root / relative
+
+
 def read_manifest(root: Path) -> Manifest | None:
     path = root / MANIFEST
     if not path.is_file():
         return None
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as exc:
         raise ManifestError(t("bootstrap.manifest.unreadable", manifest=MANIFEST, error=exc)) from exc
     files = data.get("files") if isinstance(data, dict) else None
@@ -461,13 +510,19 @@ def read_manifest(root: Path) -> Manifest | None:
         skill_dir = "." if data["skill_dir"] == "." else normalize_skill_dir(data["skill_dir"])
     except ValueError as exc:
         raise ManifestError(f"{MANIFEST}: {exc}") from exc
+    validated_files: dict[str, str] = {}
+    for key, value in files.items():
+        try:
+            validated_files[_validate_manifest_file(key)] = value
+        except ValueError:
+            raise ManifestError(t("bootstrap.manifest.file_path", manifest=MANIFEST, value=repr(key))) from None
     language = i18n.normalize(data.get("language", i18n.DEFAULT_LANGUAGE))
     if language is None:
         accepted = ", ".join(i18n.LANGUAGES)
         raise ManifestError(
             t("bootstrap.manifest.language", manifest=MANIFEST, value=data.get("language"), accepted=accepted)
         )
-    return Manifest(str(data.get("version", "?")), skill_dir, dict(files), language)
+    return Manifest(str(data.get("version", "?")), skill_dir, validated_files, language)
 
 
 def normalize_skill_dir(value: str) -> str:
@@ -477,8 +532,10 @@ def normalize_skill_dir(value: str) -> str:
     if not raw or path.is_absolute() or re.match(r"^[A-Za-z]:", raw) or ".." in path.parts:
         raise ValueError(t("bootstrap.skill_dir.outside", value=repr(value)))
     normalized = path.as_posix()
-    if normalized in ("", ".") or path.parts[0] == ".git":
+    if normalized in ("", ".") or path.parts[0].lower() == ".git":
         raise ValueError(t("bootstrap.skill_dir.root", value=repr(value)))
+    if _SHELL_META.search(raw):
+        raise ValueError(t("bootstrap.skill_dir.chars", value=repr(value)))
     return normalized
 
 
@@ -502,16 +559,14 @@ class Transaction:
         missing = [parent for parent in reversed(path.parents) if not parent.exists()]
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_name(f".{path.name}.dev-workflow-tmp")
-        temporary.write_bytes(content.encode("utf-8"))
         try:
+            temporary.write_bytes(content.encode("utf-8"))
             os.replace(temporary, path)
         except OSError:
             temporary.unlink(missing_ok=True)
             for parent in reversed(missing):
                 _rmdir_if_empty(parent)
             raise
-        if executable:
-            path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
         def undo() -> None:
             if previous is None:
@@ -522,6 +577,8 @@ class Transaction:
                 path.write_bytes(previous)
 
         self._undo.append(undo)
+        if executable:
+            path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
     def remove(self, path: Path) -> None:
         previous = path.read_bytes()
@@ -562,10 +619,16 @@ class Transaction:
         self._undo.clear()
         return failures
 
-    def commit(self) -> None:
+    def commit(self) -> list[tuple[Path, OSError]]:
+        errors: list[tuple[Path, OSError]] = []
         for path in self._leftovers:
-            _rmtree(path)
+            try:
+                _rmtree(path)
+            except OSError as exc:
+                errors.append((path, exc))
+        self._leftovers.clear()
         self._undo.clear()
+        return errors
 
 
 def _rmtree(path: Path) -> None:
@@ -671,19 +734,21 @@ def init(args: argparse.Namespace) -> int:
     actions: list[str] = []
     if skill_dir is not None and wanted is not None and wanted != skill_dir:
         return _refuse(t("bootstrap.init.inside", skill_dir=skill_dir))
+    copy_destination: Path | None = None
     if skill_dir is None:
         skill_dir = wanted or (manifest.skill_dir if manifest else VENDOR_PATH)
-        destination = root / skill_dir
-        if destination.exists() and not args.force:
+        copy_destination = root / skill_dir
+        if copy_destination.exists() and not args.force:
             return _refuse(t("bootstrap.init.exists", skill_dir=skill_dir))
-        if not args.dry_run:
-            copy_skill(SKILL, destination)
-        actions.append(t("bootstrap.init.copied", version=skill_version(), skill_dir=skill_dir))
     branch = args.default_branch or default_branch(git)
     entries, detected = detect_version_files(root)
     initial = args.initial_version or (str(detected) if detected else "0.1.0")
     if Version.try_parse(initial) is None:
         return _refuse(t("bootstrap.init.not_semver", version=initial))
+    if copy_destination is not None:
+        if not args.dry_run:
+            copy_skill(SKILL, copy_destination)
+        actions.append(t("bootstrap.init.copied", version=skill_version(), skill_dir=skill_dir))
     if config_warning:
         actions.append(config_warning)
     values = template_values(
@@ -700,7 +765,7 @@ def init(args: argparse.Namespace) -> int:
         )
         if requested is not None or language != i18n.DEFAULT_LANGUAGE:
             config = with_language(config, language)
-        files = {CONFIG_CANDIDATES[0]: config, **files}
+        files = {existing_config or CONFIG_CANDIDATES[0]: config, **files}
     else:
         actions.append(t("bootstrap.init.config_kept", name=existing_config))
     # O manifesto registra o que é do fluxo: o que este init gravou e o que já estava igual ao modelo.
@@ -724,6 +789,8 @@ def init(args: argparse.Namespace) -> int:
     actions.append(t("bootstrap.init.manifest", manifest=MANIFEST))
     if (root / ".pre-commit-config.yaml").is_file():
         actions.append(t("bootstrap.init.pre_commit", skill_dir=skill_dir))
+        snippet = render(template_path("pre-commit-hook.yaml", language).read_text(encoding="utf-8"), values).rstrip()
+        actions.append(snippet)
     elif not args.dry_run:
         actions.append(install_hook(root, skill_dir, force=args.force))
     if not args.no_labels and not args.dry_run and not offline():
@@ -731,7 +798,7 @@ def init(args: argparse.Namespace) -> int:
 
         try:
             ok = sync_labels(load(root)) == 0
-        except (ConfigError, OSError) as exc:
+        except (ConfigError, CommandError, OSError) as exc:
             ok = False
             actions.append(f"labels: {exc}")
         actions.append(t("bootstrap.init.labels_created") if ok else t("bootstrap.init.labels_missing"))
@@ -745,9 +812,9 @@ def init(args: argparse.Namespace) -> int:
 # --- update ------------------------------------------------------------------------------------
 
 
-def _read(path: Path) -> str | None:
+def _read(path: Path, *, encoding: str = "utf-8") -> str | None:
     try:
-        return path.read_text(encoding="utf-8").replace("\r\n", "\n")
+        return path.read_text(encoding=encoding).replace("\r\n", "\n")
     except OSError:
         return None
 
@@ -855,17 +922,21 @@ def update(args: argparse.Namespace) -> int:
             for name, content in regenerate.items():
                 transaction.write(root / name, content)
             for name in obsolete:
-                transaction.remove(root / name)
+                transaction.remove(_safe_target(root, name))
             transaction.write(root / MANIFEST, renewed.text())
             if renew_hook:
                 transaction.write(hook, new_hook, executable=True)
-        except OSError as exc:
+        except BaseException as exc:
             failures = transaction.rollback()
-            _rmtree(staged)
+            with contextlib.suppress(OSError):
+                _rmtree(staged)
+            if not isinstance(exc, OSError):
+                raise
             if failures:
                 return _refuse(t("bootstrap.update.failed_partial", error=exc, failures="; ".join(failures)))
             return _refuse(t("bootstrap.update.failed", error=exc, old=old))
-        transaction.commit()
+        for leftover, cleanup_err in transaction.commit():
+            print(t("bootstrap.update.cleanup_warning", path=leftover, error=cleanup_err), file=sys.stderr)
         for name in obsolete:
             _prune_empty((root / name).parent, root)
         print(
@@ -891,7 +962,12 @@ def update(args: argparse.Namespace) -> int:
         print(f"{prefix}{t('bootstrap.update.manifest_written', manifest=MANIFEST)}")
     else:
         print(f"{prefix}{t('bootstrap.update.manifest_updated', manifest=MANIFEST)}")
-    print(f"{prefix}{t('bootstrap.update.config_kept', name=CONFIG_CANDIDATES[0])}")
+    config_shown = (
+        cfg.path.relative_to(root).as_posix()
+        if cfg.path and cfg.path.is_relative_to(root)
+        else (str(cfg.path) if cfg.path else CONFIG_CANDIDATES[0])
+    )
+    print(f"{prefix}{t('bootstrap.update.config_kept', name=config_shown)}")
     print(t("bootstrap.update.next", skill_dir=skill_dir))
     return 0
 
@@ -965,7 +1041,7 @@ def uninstall(args: argparse.Namespace) -> int:
         return 0
 
     for name in remove:
-        (root / name).unlink()
+        _safe_target(root, name).unlink()
         _prune_empty((root / name).parent, root)
     if remove_hook:
         hook.unlink()
@@ -1049,7 +1125,11 @@ def hook_python() -> str | None:
 
 
 def hook_report(report: Report, hook: Path, skill_dir: str) -> None:
-    text = _read(hook)
+    try:
+        text = _read(hook)
+    except UnicodeDecodeError:
+        report.error(t("bootstrap.doctor.template_encoding", path=str(hook)))
+        return
     if text is None:
         report.todo(t("bootstrap.doctor.hook_missing"))
         return
@@ -1078,7 +1158,11 @@ def claude_hooks_report(report: Report, root: Path, skill_dir: str) -> None:
     expected = CLAUDE_HOOK if skill_dir == "." else f"{skill_dir}/{CLAUDE_HOOK}"
     configured = False
     for name in CLAUDE_SETTINGS:
-        text = _read(root / name)
+        try:
+            text = _read(root / name, encoding="utf-8-sig")
+        except UnicodeDecodeError:
+            report.error(t("bootstrap.doctor.template_encoding", path=name))
+            continue
         if text is None:
             continue
         try:
@@ -1114,7 +1198,10 @@ def claude_hooks_report(report: Report, root: Path, skill_dir: str) -> None:
 def language_report(report: Report, root: Path, cfg: Config, manifest: Manifest | None) -> None:
     """O idioma dos arquivos gerados e o check obrigatório, que muda de nome com ele."""
     expected = required_check(cfg.language)
-    found = check_name_in(_read(root / PR_CHECK))
+    try:
+        found = check_name_in(_read(root / PR_CHECK))
+    except UnicodeDecodeError:
+        found = None
     if found is not None and found != expected:
         report.todo(t("bootstrap.doctor.check_name", found=found, expected=expected, language=cfg.language))
     elif manifest is not None and manifest.language != cfg.language:
@@ -1125,7 +1212,7 @@ def language_report(report: Report, root: Path, cfg: Config, manifest: Manifest 
 def protection_report(report: Report, github: GitHub, branch: str, check: str) -> None:
     """O check obrigatório na proteção da branch, quando o token pode ler a proteção (dono ou admin)."""
     try:
-        data = github.api(f"branches/{branch}/protection/required_status_checks")
+        data = github.api(f"branches/{quote(branch, safe='')}/protection/required_status_checks")
     except CommandError:
         return  # sem permissão de leitura da proteção: fica o lembrete do fim do doctor
     if not isinstance(data, dict):
@@ -1154,36 +1241,50 @@ def doctor(_args: argparse.Namespace) -> int:
     if cfg.path is None:
         report.error(t("bootstrap.doctor.no_config"))
     else:
-        report.ok(t("bootstrap.doctor.config", path=cfg.path.relative_to(root).as_posix()))
+        config_shown = cfg.path.relative_to(root).as_posix() if cfg.path.is_relative_to(root) else str(cfg.path)
+        report.ok(t("bootstrap.doctor.config", path=config_shown))
     # Abaixo de 3.11 o bootstrap.py nem chega aqui: recusa antes de importar (tomllib).
     report.ok(t("bootstrap.doctor.python", version=f"{sys.version_info.major}.{sys.version_info.minor}"))
+    manifest_invalid = False
     try:
         manifest = read_manifest(root)
     except ManifestError as exc:
         report.error(str(exc))
         manifest = None
+        manifest_invalid = True
     skill_dir = skill_dir_in(root)
     if skill_dir is None:
         skill_dir = manifest.skill_dir if manifest else VENDOR_PATH
         report.error(t("bootstrap.doctor.outside", skill_dir=skill_dir))
     else:
         report.ok(t("bootstrap.doctor.versioned", version=skill_version(), skill_dir=skill_dir))
-    if manifest is None:
-        report.ok(t("bootstrap.doctor.no_manifest", manifest=MANIFEST))
-    elif manifest.skill_dir != skill_dir:
-        recorded = manifest.skill_dir
-        report.error(t("bootstrap.doctor.manifest_dir", manifest=MANIFEST, recorded=recorded, skill_dir=skill_dir))
-    elif skill_dir != "." and manifest.version != skill_version():
-        report.todo(t("bootstrap.doctor.manifest_version", recorded=manifest.version, version=skill_version()))
-    else:
-        count = len(manifest.files)
-        report.ok(t("bootstrap.doctor.manifest_ok", manifest=MANIFEST, version=manifest.version, count=count))
+    if not manifest_invalid:
+        if manifest is None:
+            report.ok(t("bootstrap.doctor.no_manifest", manifest=MANIFEST))
+        elif manifest.skill_dir != skill_dir:
+            recorded = manifest.skill_dir
+            report.error(t("bootstrap.doctor.manifest_dir", manifest=MANIFEST, recorded=recorded, skill_dir=skill_dir))
+        elif skill_dir != "." and manifest.version != skill_version():
+            report.todo(t("bootstrap.doctor.manifest_version", recorded=manifest.version, version=skill_version()))
+        else:
+            count = len(manifest.files)
+            report.ok(t("bootstrap.doctor.manifest_ok", manifest=MANIFEST, version=manifest.version, count=count))
 
-    by_language = planned_by_language(root, skill_dir, cfg.default_branch, cfg, git, selftest=False)
+    repository = current_repository(git)
+    has_selftest = (root / ".github/workflows/dev-workflow-selftest.yml").is_file()
+    by_language = planned_by_language(
+        root, skill_dir, cfg.default_branch, cfg, git, selftest=has_selftest, repository=repository or "OWNER/REPO"
+    )
+    bad_encoding: set[str] = set()
     for name, content in by_language[cfg.language].items():
         target = root / name
         optional = name.endswith("semver-analysis.yml")
-        current = _read(target)
+        try:
+            current = _read(target)
+        except UnicodeDecodeError:
+            report.error(t("bootstrap.doctor.template_encoding", path=name))
+            bad_encoding.add(name)
+            continue
         if current is None:
             if optional:
                 report.ok(t("bootstrap.doctor.absent_optional", name=name))
@@ -1208,11 +1309,14 @@ def doctor(_args: argparse.Namespace) -> int:
             report.todo(t("bootstrap.doctor.differs", name=name))
     language_report(report, root, cfg, manifest)
     template = root / ".github/pull_request_template.md"
-    try:
-        template_text = template.read_text(encoding="utf-8") if template.is_file() else None
-    except UnicodeDecodeError:
-        report.error(t("bootstrap.doctor.template_encoding", path=template.relative_to(root).as_posix()))
+    if ".github/pull_request_template.md" in bad_encoding:
         template_text = None
+    else:
+        try:
+            template_text = template.read_text(encoding="utf-8") if template.is_file() else None
+        except UnicodeDecodeError:
+            report.error(t("bootstrap.doctor.template_encoding", path=template.relative_to(root).as_posix()))
+            template_text = None
     if template_text is not None:
         present = sections(template_text)
         missing = [name for name in cfg.pr["required_sections"] if find_section(present, name) is None]
@@ -1232,28 +1336,29 @@ def doctor(_args: argparse.Namespace) -> int:
         if not problems:
             report.ok(t("bootstrap.doctor.version_files", count=len(cfg.versioning["files"]), version=files_version))
         if latest is None:
-            report.todo(t("bootstrap.doctor.no_tag", tag=f"{cfg.tag_prefix}{current}"))
+            report.todo(t("bootstrap.doctor.no_tag", tag=f"{cfg.tag_prefix}{files_version}"))
         else:
             report.ok(t("bootstrap.doctor.tag", tag=latest[0]))
 
-    repository = current_repository(git)
     github = GitHub(repository)
     if not github.enabled:
         report.todo(t("bootstrap.doctor.offline"))
     else:
-        completed = run_gh(["label", "list", "--repo", str(repository), "--limit", "300", "--json", "name"])
-        if completed.returncode != 0:
-            error = completed.stderr.strip() or t("bootstrap.doctor.gh_unavailable")
-            report.todo(t("bootstrap.doctor.labels_error", error=error))
+        try:
+            existing = {str(item["name"]) for item in github.labels() if isinstance(item, dict) and "name" in item}
+        except CommandError as exc:
+            report.todo(t("bootstrap.doctor.labels_error", error=str(exc)))
         else:
-            existing = {item["name"] for item in json.loads(completed.stdout or "[]")}
             missing = [name for name in cfg.all_labels() if name not in existing]
             if missing:
                 report.todo(t("bootstrap.doctor.labels_missing", labels=", ".join(missing)))
             else:
                 report.ok(t("bootstrap.doctor.labels_ok", count=len(cfg.all_labels())))
-        permissions = github.api("actions/permissions/workflow") if cfg.release["mode"] == "pull-request" else None
-        if permissions and not permissions.get("can_approve_pull_request_reviews"):
+        try:
+            permissions = github.api("actions/permissions/workflow") if cfg.release["mode"] == "pull-request" else None
+        except CommandError:
+            permissions = None
+        if isinstance(permissions, dict) and not permissions.get("can_approve_pull_request_reviews"):
             report.todo(t("bootstrap.doctor.pr_permission"))
         protection_report(report, github, cfg.default_branch, required_check(cfg.language))
     print(t("bootstrap.doctor.owner_steps", check=required_check(cfg.language), skill_dir=skill_dir))

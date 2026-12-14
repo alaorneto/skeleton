@@ -58,6 +58,10 @@ BASH_CASES = (
     ('gh pr create --fill -b "Closes #1"', ALLOW),
     ('gh pr create --title t --body "Closes #1"', ALLOW),
     ('gh pr create -t t -b "Refs #1"', ALLOW),
+    ('gh pr create -t t -b "Part of #1"', ALLOW),
+    ("cat <<'EOF' > new-body.md && gh pr create -t t --body-file new-body.md\nCloses #9\nEOF", ALLOW),
+    ("gh pr create -t t --body-file $TMPDIR/pr-body.md", ALLOW),
+    ("gh pr create -t t --body-file ~/pr-body.md", ALLOW),
     ('gh pr create -t t --body="Closes #1"', ALLOW),
     ('gh pr create -t t -b"Closes #1"', ALLOW),
     ("gh pr create -t t --body-file=body.md", ALLOW),
@@ -81,12 +85,17 @@ BASH_CASES = (
     ("gh pr create -t t --body-file noref.md", DENY),
     ("gh pr create -t t --body-file missing.md", DENY),
     ("gh pr create -t t --body-file - <<'EOF'\nsem referência\nEOF", DENY),
+    ('gh pr create -t t --body "<!-- Closes #42 -->"', DENY),
+    ('gh pr create -t t --body "`Closes #42`"', DENY),
+    ("cat <<'EOF' > new-body.md && gh pr create -t t --body-file new-body.md\nsem referência\nEOF", DENY),
     ('git status && gh pr create -t t -b "x"', DENY),
     ("echo ok | gh pr create -t t -F -", DENY),
 )
 
 POWERSHELL_CASES = (
     ("git commit -m 'remove -n flag' ; git status", ALLOW),
+    ("git commit -m @\"\nusa \"aspas\" e -n no texto\n\"@", ALLOW),
+    ("Set-Content body-new.md 'Closes #7'; gh pr create -t t --body-file body-new.md", ALLOW),
     ('gh pr create --title t --body "Closes #1"', ALLOW),
     ("gh pr create --title t --body-file C:\\nao\\existe.md", DENY),
     ("git commit -m 'x' --no-verify", DENY),
@@ -194,6 +203,33 @@ class ClaudeHookPreShellTest(unittest.TestCase):
         missing = self.root / "does-not-exist"
         self.assertEqual(self._decide("git commit -m x", missing)[0], ALLOW)
         self.assertEqual(self._decide('git commit -m "unterminated --no-verify', None)[0], ALLOW)
+
+    def test_hook_uses_english_messages_in_en_projects_and_triggers_on_breaking_and_publish(self):
+        repo = self._repo("en-proj", {".github/dev-workflow.toml": 'schema = 1\nlanguage = "en"\n'})
+        decision, reason = self._decide("git commit -m 'x' --no-verify", repo)
+        self.assertEqual(decision, DENY)
+        self.assertIn("does not allow", reason)
+        completed = subprocess.run(
+            ["node", str(HOOK), "prompt"],
+            input=json.dumps({"prompt": "is this a breaking change to publish?", "permission_mode": "plan", "cwd": str(repo)}),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=self.env,
+            check=True,
+        )
+        self.assertIn("GitHub Items", completed.stdout)
+        completed_flow = subprocess.run(
+            ["node", str(HOOK), "prompt"],
+            input=json.dumps({"prompt": "is this a breaking change?", "permission_mode": "default", "cwd": str(repo)}),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=self.env,
+            check=True,
+        )
+        self.assertIn("dev-workflow", completed_flow.stdout)
+        self.assertIn("This repository uses", completed_flow.stdout)
 
 
 if __name__ == "__main__":

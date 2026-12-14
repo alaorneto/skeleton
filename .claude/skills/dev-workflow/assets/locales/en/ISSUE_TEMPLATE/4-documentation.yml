@@ -34,7 +34,7 @@ body:
     id: publico
     attributes:
       label: "Audience"
-      description: "Developer of the derived project, operator, agent, security reviewer."
+      description: "Developer, operator, agent, or security reviewer."
     validations:
       required: false
   - type: textarea
@@ -61,8 +61,5 @@ body:
       description: "Checked before closing (dev-workflow skill)."
       options:
         - label: "Acceptance criteria verified"
-        - label: "Test plan run and recorded (only what actually ran)"
-        - label: "Documentation updated"
-        - label: "CI green"
         - label: "Commits with Refs #N and PR with Closes #N"
         - label: "Approved by the owner"

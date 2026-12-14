@@ -2,6 +2,33 @@
 
 As versões depois da tag de base são escritas pelo workflow de release (`scripts/release.py run`): não edite as seções de versão à mão.
 
+## [1.3.1](https://github.com/alaorneto/dev-workflow/compare/v1.3.0...v1.3.1) — 2026-12-14
+
+### Correções
+
+- Trocar o gatilho pull_request_target do workflow de evidências, bloqueado em repositórios públicos ([#80](https://github.com/alaorneto/dev-workflow/issues/80)) — PR [#81](https://github.com/alaorneto/dev-workflow/pull/81)
+
+## [1.3.0](https://github.com/alaorneto/dev-workflow/compare/v1.2.4...v1.3.0) — 2026-12-13
+
+### Melhorias
+
+- Corrigir falsos bloqueios do hook do Claude Code e completar paridade em inglês dos assets ([#74](https://github.com/alaorneto/dev-workflow/issues/74)) — PR [#79](https://github.com/alaorneto/dev-workflow/pull/79)
+
+### Correções
+
+- Corrigir bugs críticos e validação de segurança em bootstrap, config, gh e doctor ([#72](https://github.com/alaorneto/dev-workflow/issues/72)) — PR [#79](https://github.com/alaorneto/dev-workflow/pull/79)
+- Corrigir cálculo de versão, parser Markdown, epics e sanitização em plan, release, text, issues e epics ([#73](https://github.com/alaorneto/dev-workflow/issues/73)) — PR [#79](https://github.com/alaorneto/dev-workflow/pull/79)
+
+### Documentação
+
+- Alinhar SKILL.md, referências e README (PowerShell, fase 5, frontmatter bilíngue e contradições) ([#75](https://github.com/alaorneto/dev-workflow/issues/75)) — PR [#79](https://github.com/alaorneto/dev-workflow/pull/79)
+
+### Manutenção
+
+- Eliminar retrabalho do Dependabot nos modelos e corrigir workflows gerados ([#76](https://github.com/alaorneto/dev-workflow/issues/76)) — PR [#79](https://github.com/alaorneto/dev-workflow/pull/79)
+- Ampliar cobertura de evals para inglês, segurança e cenários críticos e tornar graders portáteis ([#77](https://github.com/alaorneto/dev-workflow/issues/77)) — PR [#79](https://github.com/alaorneto/dev-workflow/pull/79)
+- **deps:** Bump anthropics/claude-code-action from 1.0.292 to 1.0.296 in the actions group (PR [#69](https://github.com/alaorneto/dev-workflow/pull/69)) — parte de [#70](https://github.com/alaorneto/dev-workflow/issues/70)
+
 ## [1.2.4](https://github.com/alaorneto/dev-workflow/compare/v1.2.3...v1.2.4) — 2026-12-07
 
 ### Manutenção

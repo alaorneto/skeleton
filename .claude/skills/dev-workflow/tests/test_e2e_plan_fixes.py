@@ -117,6 +117,46 @@ class RevertedChangeTest(SandboxCase):
         self.assertNotIn("antes da release", out)
         self.assertIn("Revert", box.read("CHANGELOG.md").split("## [1.3.0]")[0])
 
+    def test_conventional_revert_pr_cancels_pending_change_and_pending_revert_in_preview(self):
+        box = self.box
+        pull = box.merge_pr(10, "feat: add the export command", FEAT)
+        revert_msg = f"revert: drop export\n\nThis reverts commit {pull['merge_commit_sha']}.\nRefs #1"
+        branch = box.open_pr(12, "revert: drop export", [(revert_msg, {"reverted.txt": "x\n"})], labels=["release"])
+        head_sha = box.git("rev-parse", branch)
+        preview = self.assertRan(
+            box.run("release.py", "preview", "--pr", "12", "--base-ref", "main", "--head-ref", head_sha)
+        )
+        self.assertIn("reverte #10", preview)
+
+        # Quando entra na main por squash com título revert:, também cancela a feature pendente.
+        box.git("merge", "-q", "--squash", branch)
+        box.git("commit", "-q", "-m", f"revert: drop export (#12)\n\nThis reverts commit {pull['merge_commit_sha']}.")
+        box.git("push", "-q", "origin", "main")
+        box.update_state(
+            lambda s: s["pulls"]["12"].update({"state": "closed", "merged": True, "merged_at": "2030-01-01T00:00:00Z"})
+        )
+        box.merge_pr(13, "fix: small bug", FIX, labels=["release"])
+        self.assertRan(box.release())
+        self.assertEqual(box.remote_tags(), ["v1.2.0", "v1.2.1"])
+
+    def test_floor_requirement_reads_from_target_ref_and_supports_non_ascii_paths(self):
+        from support import BASE_CONFIG, Sandbox
+
+        extra = (
+            '\n[[versioning.public_surfaces]]\nname = "Docs"\nglobs = ["docs/**"]\non_modify = "minor"\n'
+            '\n[[versioning.floors]]\nglobs = ["docs/**"]\nregex = \'since="(\\d+\\.\\d+\\.\\d+)"\'\n'
+        )
+        box = Sandbox(BASE_CONFIG + extra, tag="v1.2.0")
+        self.addCleanup(box.close)
+        branch = box.open_pr(
+            20, "fix: doc with floor", [("fix: doc with floor", {"docs/versão.md": 'since="9.0.0"\n'})], labels=["release"]
+        )
+        head_sha = box.git("rev-parse", branch)
+        checked = box.run("release.py", "preview", "--pr", "20", "--base-ref", "main", "--head-ref", head_sha, "--check")
+        self.assertEqual(checked.returncode, 1, checked.stdout + checked.stderr)
+        self.assertIn("docs/versão.md", checked.stdout + checked.stderr)
+        self.assertIn("9.0.0", checked.stdout + checked.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

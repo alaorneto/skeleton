@@ -8,7 +8,6 @@ versionar.
 
 from __future__ import annotations
 
-import functools
 import json
 import re
 from collections.abc import Sequence
@@ -17,7 +16,7 @@ from typing import Any
 
 from . import i18n
 from .config import BREAKING_SECTION, FALLBACK_SECTION, Config
-from .gh import Git, GitHub, is_trusted_author, label_names
+from .gh import CommandError, Git, GitHub, is_trusted_author, label_names
 from .semver import (
     LEVELS,
     Version,
@@ -34,6 +33,8 @@ from .text import (
     REVERTS,
     SQUASH_SUFFIX,
     breaking_notes,
+    compile_glob,
+    escape_table_cell,
     marked_value,
     parse_conventional,
     referenced_issues,
@@ -43,6 +44,8 @@ from .text import (
 ANALYSIS_MARK = "dev-workflow:analysis"
 ANALYSIS_BLOCK = re.compile(rf"<!-- {ANALYSIS_MARK}\s*\n(?P<json>.*?)\n-->", re.DOTALL)
 _FIELD, _RECORD = chr(0), chr(1)  # nunca espaço em branco: strip() não pode comê-los
+_HEX_SHA = re.compile(r"^[0-9a-fA-F]{7,40}$")
+_REVERT_CONVENTIONAL = re.compile(r"^revert(?:\([^)]*\))?:", re.IGNORECASE)
 
 
 @dataclass
@@ -266,9 +269,9 @@ class Repo:
     def name_status(self, old: str | None, new: str) -> list[tuple[str, str]]:
         """``[(evento, caminho)]`` com evento em add/modify/remove; rename vira remove + add."""
         if old is None:
-            output = self.git("show", "--name-status", "--format=", "-M", new)
+            output = self.git("-c", "core.quotePath=false", "show", "--name-status", "--format=", "-M", new)
         else:
-            output = self.git("diff", "--name-status", "-M", old, new)
+            output = self.git("-c", "core.quotePath=false", "diff", "--name-status", "-M", old, new)
         events: list[tuple[str, str]] = []
         for line in output.splitlines():
             parts = line.split("\t")
@@ -288,45 +291,19 @@ class Repo:
     def resolve(self, ref: str) -> str:
         return self.git("rev-parse", "--verify", f"{ref}^{{commit}}")
 
-    def tracked_files(self) -> list[str]:
-        return self.git("ls-files").splitlines()
+    def tracked_files(self, ref: str | None = None) -> list[str]:
+        if ref is not None:
+            return self.git("-c", "core.quotePath=false", "ls-tree", "-r", "--name-only", ref).splitlines()
+        return self.git("-c", "core.quotePath=false", "ls-files").splitlines()
+
+    def read_blob(self, ref: str, path: str) -> str | None:
+        try:
+            return self.git("show", f"{ref}:{path}")
+        except CommandError:
+            return None
 
 
-@functools.cache
-def _glob_regex(pattern: str) -> re.Pattern[str]:
-    """Glob de caminho como expressão regular.
-
-    ``*``, ``?`` e ``[...]`` ficam dentro de um nível de diretório; ``**/`` vale zero ou mais
-    diretórios e ``**`` em outra posição vale qualquer coisa. ``fnmatch`` não serve aqui: nele o
-    ``*`` também casa ``/``, e ``scripts/*.py`` cobriria os subdiretórios.
-    """
-    parts: list[str] = []
-    index, size = 0, len(pattern)
-    while index < size:
-        char = pattern[index]
-        if pattern.startswith("**/", index) and (index == 0 or pattern[index - 1] == "/"):
-            parts.append("(?:[^/]+/)*")
-            index += 3
-        elif pattern.startswith("**", index):
-            parts.append(".*")
-            index += 2
-        elif char == "*":
-            parts.append("[^/]*")
-            index += 1
-        elif char == "?":
-            parts.append("[^/]")
-            index += 1
-        elif char == "[" and "]" in pattern[index + 2 :]:
-            end = pattern.index("]", index + 2)
-            body = pattern[index + 1 : end]
-            negated = body[:1] in ("!", "^")
-            body = (body[1:] if negated else body).replace("\\", "\\\\").replace("[", "\\[")
-            parts.append(f"(?!/)[{'^' if negated else ''}{body}]")
-            index = end + 1
-        else:
-            parts.append(re.escape(char))
-            index += 1
-    return re.compile("".join(parts))
+_glob_regex = compile_glob
 
 
 def _glob_match(path: str, patterns: list[str]) -> bool:
@@ -353,6 +330,8 @@ class Collector:
         self.cfg, self.repo, self.github = cfg, repo, github
         self._pulls: dict[int, dict[str, Any] | None] = {}
         self._issues: dict[int, dict[str, Any] | None] = {}
+        self._commit_pulls: dict[str, list[dict[str, Any]]] = {}
+        self._comments: dict[int, list[dict[str, Any]]] = {}
         # Notas para o plano: issues citadas sem exatamente um label de tipo.
         self.notes: list[str] = []
 
@@ -366,6 +345,16 @@ class Collector:
             self._issues[number] = self.github.issue(number) if self.github.enabled else None
         return self._issues[number]
 
+    def commit_pulls(self, sha: str) -> list[dict[str, Any]]:
+        if sha not in self._commit_pulls:
+            self._commit_pulls[sha] = self.github.commit_pulls(sha) if self.github.enabled else []
+        return self._commit_pulls[sha]
+
+    def comments(self, number: int) -> list[dict[str, Any]]:
+        if number not in self._comments:
+            self._comments[number] = self.github.comments(number) if self.github.enabled else []
+        return self._comments[number]
+
     def pr_number(self, commit: Commit) -> int | None:
         """O PR que trouxe este commit do primeiro pai: merge, squash ou rebase."""
         merge = MERGE_PR.match(commit.subject)
@@ -377,7 +366,7 @@ class Collector:
             if not self.github.enabled or (self.pull(number) or {}).get("merged"):
                 return number  # sem API confia no sufixo; com API, `(#N)` de uma issue não vira PR
         if self.github.enabled:
-            merged = [pull for pull in self.github.commit_pulls(commit.sha) if pull.get("merged_at")]
+            merged = [pull for pull in self.commit_pulls(commit.sha) if pull.get("merged_at")]
             if merged:
                 number = int(merged[0]["number"])
                 self._pulls.setdefault(number, self.github.pull(number))
@@ -386,10 +375,13 @@ class Collector:
 
     def _issues_for(self, change: Change) -> list[IssueInfo]:
         repository = self.github.repository
-        texts = [change.body, *(commit.message for commit in change.commits)]
-        closing = {n for text in texts for n in referenced_issues(text, repository, closing_only=True)}
+        body_refs = referenced_issues(change.body, repository, squash_suffix=False)
+        commit_refs = [n for commit in change.commits for n in referenced_issues(commit.message, repository)]
+        closing = set(referenced_issues(change.body, repository, closing_only=True)) | {
+            n for commit in change.commits for n in referenced_issues(commit.message, repository, closing_only=True)
+        }
         infos: list[IssueInfo] = []
-        for number in dict.fromkeys(n for text in texts for n in referenced_issues(text, repository)):
+        for number in dict.fromkeys([*body_refs, *commit_refs]):
             if number == change.number:
                 continue
             data = self.issue(number)
@@ -461,7 +453,9 @@ class Collector:
             head_sha=str((data.get("head") or {}).get("sha") or ""),
         )
 
-    def collect(self, base: str | None, head: str, cycle: Sequence[str] = ()) -> list[Change]:
+    def collect(
+        self, base: str | None, head: str, cycle: Sequence[str] = (), *, drop_reverted: bool = True
+    ) -> list[Change]:
         """As mudanças de ``base..head``. ``cycle`` são as tags de pré-release do ciclo em andamento:
         o que elas já alcançam continua na lista (a final cobre tudo), mas deixa de ser novidade."""
         marker = self.cfg.release_subject_pattern()
@@ -471,7 +465,10 @@ class Collector:
             behind = [*([base] if base else []), *cycle]
             unreleased = set(self.repo.git("log", "--first-parent", "--format=%H", head, "--not", *behind).split())
         for commit in self.repo.log(f"{base}..{head}" if base else head, first_parent=True):
-            reverted = commit.subject[8:-1] if commit.subject.startswith('Revert "') else ""
+            clean_subject = SQUASH_SUFFIX.sub("", commit.subject).strip()
+            reverted = (
+                clean_subject[8:-1] if clean_subject.startswith('Revert "') and clean_subject.endswith('"') else ""
+            )
             if marker.match(commit.subject) or (reverted and marker.match(reverted)):
                 continue
             number = self.pr_number(commit)
@@ -490,26 +487,38 @@ class Collector:
             change.surfaces += surface_hits(self.repo.name_status(parent, commit.sha), self.cfg)
         for change in changes.values():
             change.fresh = unreleased is None or change.sha in unreleased
-        return self.finish(self._drop_reverted(list(changes.values())))
+        items = list(changes.values())
+        return self.finish(self._drop_reverted(items)) if drop_reverted else items
+
+    @staticmethod
+    def _is_revert_commit(commit: Commit) -> bool:
+        return commit.subject.startswith('Revert "') or bool(_REVERT_CONVENTIONAL.match(commit.subject))
 
     def _drop_reverted(self, changes: list[Change]) -> list[Change]:
         """Tira o par mudança + revert quando os dois estão pendentes: nada dele chega a quem usa.
 
         Um revert é reconhecido pela linha ``This reverts commit <sha>`` que o git e o botão do
-        GitHub escrevem. Ele anula a mudança cujo commit na branch (merge ou squash) ou cujos commits
-        todos ele reverte. Revert de algo já publicado não tem o original no intervalo e continua
-        contando; o mesmo quando só um dos dois já saiu numa pré-release do ciclo.
+        GitHub escrevem (com assunto ``Revert "..."`` ou Conventional Commits ``revert: ...``).
+        Resolve do mais novo para o mais antigo para que revert-de-revert cancele o revert e
+        preserve a mudança original.
         """
         dropped: set[int] = set()
-        for index, revert in enumerate(changes):
+        notes: list[str] = []
+        for index in range(len(changes) - 1, -1, -1):
+            if index in dropped:
+                continue
+            revert = changes[index]
             commits = revert.commits or []
-            if not commits or not all(commit.subject.startswith('Revert "') for commit in commits):
+            if not commits or not all(self._is_revert_commit(commit) for commit in commits):
                 continue
             targets = [sha for commit in commits for sha in REVERTS.findall(commit.body)]
             if not targets:
                 continue
-            for other_index, original in enumerate(changes):
-                if other_index == index or other_index in dropped or original.fresh != revert.fresh:
+            for other_index in range(index - 1, -1, -1):
+                if other_index in dropped:
+                    continue
+                original = changes[other_index]
+                if original.fresh != revert.fresh:
                     continue
                 own = [original.sha, *(commit.sha for commit in original.commits)]
                 # Todo sha revertido é desta mudança, e o revert a desfaz inteira: o commit dela na
@@ -521,10 +530,13 @@ class Collector:
                 )
                 if belongs and whole:
                     dropped.update((index, other_index))
-                    self.notes.append(
+                    notes.append(
                         self.cfg.t("plan.note.reverted", revert=revert.key, original=original.key, title=original.title)
                     )
                     break
+        for note in reversed(notes):
+            if note not in self.notes:
+                self.notes.append(note)
         return [change for index, change in enumerate(changes) if index not in dropped]
 
     def pending_pr(self, number: int, base_ref: str, head_ref: str) -> Change:
@@ -535,7 +547,7 @@ class Collector:
         change.commits = self.repo.log(f"{base_ref}..{head_ref}", no_merges=True)
         merge_base = self.repo.git("merge-base", base_ref, head_ref)
         change.surfaces = surface_hits(self.repo.name_status(merge_base, head_ref), self.cfg)
-        return self.finish([change])[0]
+        return change
 
     def finish(self, changes: list[Change]) -> list[Change]:
         for change in changes:
@@ -554,7 +566,7 @@ class Collector:
         for change in changes:
             if change.number is None:
                 continue
-            for comment in self.github.comments(change.number):
+            for comment in self.comments(change.number):
                 if not is_trusted_author(comment, trusted):
                     continue
                 for block in ANALYSIS_BLOCK.finditer(str(comment.get("body") or "")):
@@ -569,13 +581,18 @@ def validate_analysis(data: Any) -> dict[str, Any]:
     """Confere o formato da análise; devolve-a com ``level`` igual ao maior nível das mudanças."""
     if not isinstance(data, dict) or data.get("schema") != 1 or not isinstance(data.get("changes"), list):
         raise ValueError(i18n.t("plan.analysis.schema"))
+    raw_head = str(data.get("head", "") or "").strip()
+    if raw_head and not _HEX_SHA.fullmatch(raw_head):
+        raise ValueError(i18n.t("plan.analysis.head"))
     entries = []
     for index, entry in enumerate(data["changes"]):
         where = f"changes[{index}]"
         if not isinstance(entry, dict):
             raise ValueError(i18n.t("plan.analysis.object", where=where))
         pr, commit = entry.get("pr"), entry.get("commit")
-        if isinstance(pr, bool) or not (isinstance(pr, int) or (isinstance(commit, str) and len(commit) >= 7)):
+        valid_pr = isinstance(pr, int) and not isinstance(pr, bool)
+        valid_commit = isinstance(commit, str) and bool(_HEX_SHA.fullmatch(commit.strip()))
+        if isinstance(pr, bool) or not (valid_pr or valid_commit):
             raise ValueError(i18n.t("plan.analysis.reference", where=where))
         if entry.get("level") not in LEVELS:
             raise ValueError(i18n.t("plan.analysis.level", where=where, accepted=", ".join(LEVELS)))
@@ -584,18 +601,21 @@ def validate_analysis(data: Any) -> dict[str, Any]:
         evidence = entry.get("evidence", [])
         if not isinstance(evidence, list) or not all(isinstance(item, str) for item in evidence):
             raise ValueError(i18n.t("plan.analysis.evidence", where=where))
+        raw_breaking = entry.get("breaking", entry["level"] == "major")
+        if not isinstance(raw_breaking, bool) or (raw_breaking and entry["level"] != "major"):
+            raise ValueError(i18n.t("plan.analysis.breaking", where=where))
         item: dict[str, Any] = {
             "level": entry["level"],
             "summary": entry["summary"].strip(),
-            "breaking": bool(entry.get("breaking", entry["level"] == "major")),
+            "breaking": raw_breaking,
             "evidence": evidence,
         }
-        item.update({"pr": pr} if isinstance(pr, int) else {"commit": commit})
+        item.update({"pr": pr} if valid_pr else {"commit": str(commit).strip().lower()})
         entries.append(item)
     return {
         "schema": 1,
         "base": str(data.get("base", "")),
-        "head": str(data.get("head", "")),
+        "head": raw_head.lower(),
         "level": max_level(entry["level"] for entry in entries),
         "changes": entries,
         "notes": str(data.get("notes", "")),
@@ -647,7 +667,7 @@ def apply_analyses(changes: list[Change], analyses: list[dict[str, Any]], repo: 
             for entry in analysis["changes"]:
                 by_pr = change.number is not None and entry.get("pr") == change.number
                 shas = [*(commit.sha for commit in change.commits), change.sha]
-                by_sha = "commit" in entry and any(sha.startswith(entry["commit"]) for sha in shas)
+                by_sha = "commit" in entry and any(sha.lower().startswith(entry["commit"].lower()) for sha in shas)
                 if by_pr and not analysis_saw(analysis, change, repo):
                     stale = True
                     continue
@@ -663,22 +683,28 @@ def apply_analyses(changes: list[Change], analyses: list[dict[str, Any]], repo: 
     return notes
 
 
-def floor_requirement(cfg: Config, repo: Repo) -> tuple[Version, str] | None:
+def floor_requirement(cfg: Config, repo: Repo, ref: str | None = None) -> tuple[Version, str] | None:
     """Maior versão que o código declara como piso (``since=``, mínimos de compatibilidade)."""
     best: tuple[Version, str] | None = None
     rules = cfg.versioning["floors"]
     if not rules:
         return None
-    files = repo.tracked_files()
+    use_ref = ref if ref and repo.git.ok("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}") else None
+    files = repo.tracked_files(use_ref)
     for rule in rules:
         pattern = re.compile(rule["regex"], re.MULTILINE)
         for path in files:
             if not _glob_match(path, rule["globs"]):
                 continue
-            try:
-                content = (cfg.root / path).read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError):
-                continue
+            if use_ref is not None:
+                content = repo.read_blob(use_ref, path)
+                if content is None:
+                    continue
+            else:
+                try:
+                    content = (cfg.root / path).read_text(encoding="utf-8")
+                except (OSError, UnicodeDecodeError):
+                    continue
             for match in pattern.finditer(content):
                 version = Version.try_parse(match.group(1))
                 if version is not None and (best is None or version.key() > best[0].key()):
@@ -686,13 +712,14 @@ def floor_requirement(cfg: Config, repo: Repo) -> tuple[Version, str] | None:
     return best
 
 
-def release_override(changes: list[Change], cfg: Config) -> Override | None:
+def release_override(changes: list[Change], cfg: Config) -> tuple[Override | None, list[str]]:
     """Sobreposição pedida no PR que pede a versão: label ``semver:*`` com o motivo na seção de versão.
 
     Vale enquanto o PR é novo, como o pedido dele: depois que uma pré-release o cobriu, a
     sobreposição não é reaplicada às versões seguintes (o piso do ciclo impede que o alvo desça).
     """
-    prefix, chosen = cfg.label("override_prefix"), None
+    prefix = cfg.label("override_prefix")
+    found: list[Override] = []
     for change in changes:
         if not change.fresh or not cfg.version_labels(change.labels):
             continue
@@ -702,8 +729,15 @@ def release_override(changes: list[Change], cfg: Config) -> Override | None:
             marker = str(cfg.pr["override_reason_marker"])
             reason = marked_value(section(change.body, cfg.pr["version_section"]), marker)
             source = cfg.t("plan.override.source", label=f"{prefix}{levels[0]}", change=change.key)
-            chosen = Override(levels[0], reason or cfg.t("plan.override.no_reason"), source)
-    return chosen
+            found.append(Override(levels[0], reason or cfg.t("plan.override.no_reason"), source))
+    if not found:
+        return None, []
+    chosen = max(found, key=lambda item: level_index(item.level))
+    notes: list[str] = []
+    if len({item.level for item in found}) > 1:
+        details = ", ".join(item.source for item in found)
+        notes.append(cfg.t("plan.override.conflict", details=details, chosen=chosen.source))
+    return chosen, notes
 
 
 def resolve_request(
@@ -779,11 +813,13 @@ def build_plan(
     files_version = line.current or initial
 
     collector = collector or Collector(cfg, repo, github)
-    changes = collector.collect(base_tag, head, list(line.cycle))
+    changes = collector.collect(base_tag, head, list(line.cycle), drop_reverted=False)
     if pending is not None:
         changes.append(collector.pending_pr(pending[0], head, pending[1]))
+    changes = collector.finish(collector._drop_reverted(changes))
     analysis_notes = apply_analyses(changes, [*collector.recorded_analyses(changes), *(extra_analyses or [])], repo)
     requested_by, channel, request_notes = resolve_request(changes, cfg, forced=forced, manual=prerelease)
+    detected_override, override_notes = release_override(changes, cfg)
 
     plan = Plan(
         branch=branch,
@@ -796,7 +832,7 @@ def build_plan(
         forced=forced,
         natural=max_level(change.level for change in changes),
         level="none",
-        override=override or release_override(changes, cfg),
+        override=override or detected_override,
         version=None,
         prerelease=channel,
         previous_tag=line.current_tag,
@@ -812,11 +848,13 @@ def build_plan(
         plan.prerelease = fixed_version.pre[0] if fixed_version.is_prerelease else None
         return plan
     if not changes:
+        plan.notes += collector.notes
         if forced:
             text = cfg.t("plan.problem.nothing")
             plan.problems.append(Problem("nothing", text))
         return plan
     plan.notes += request_notes
+    plan.notes += override_notes
     plan.notes += collector.notes
     plan.notes += analysis_notes
     if plan.override:
@@ -836,7 +874,7 @@ def build_plan(
         else:
             plan.notes.append(cfg.t("plan.cycle.floor", target=target, floor=core, tag=tag))
             plan.level, target = level_between(base_version, core), core
-    floor = floor_requirement(cfg, repo)
+    floor = floor_requirement(cfg, repo, plan.head)
     if floor and floor[0].key() > target.key():
         version, path = floor
         raised = None
@@ -1019,7 +1057,8 @@ def render_justification(plan: Plan, cfg: Config, links: Links, *, table_note: s
                 shown = ", ".join(f"`{path}`" for path in review[:5]) + (" …" if len(review) > 5 else "")
                 signals += ("; " if signals else "") + cfg.t("plan.justification.unanalyzed", paths=shown)
             lines.append(
-                f"| {links.change(change)} {change.title.replace('|', '/')} | {change.level} | {signals or '—'} |"
+                f"| {links.change(change)} {escape_table_cell(change.title)} | {change.level} | "
+                f"{escape_table_cell(signals) if signals else '—'} |"
             )
     analyzed = sum(1 for change in plan.changes if change.analyzed)
     lines.append("")

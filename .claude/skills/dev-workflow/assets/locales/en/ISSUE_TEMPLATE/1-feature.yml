@@ -1,5 +1,5 @@
 name: New feature
-description: "New capability for a user, an operator or a derived project."
+description: "New capability for users, operators, or maintainers."
 labels: [feature]
 body:
   - type: markdown
@@ -61,7 +61,7 @@ body:
       label: "Test plan"
       description: "Layers, security negatives and commands. Write \"Not applicable — reason\" when that is the case."
       placeholder: |
-        - [ ] Unit (tests/unit): 
+        - [ ] Unit: 
         - [ ] Integration: 
         - [ ] Negative (what must be refused): 
         - [ ] Manual/browser smoke test: 

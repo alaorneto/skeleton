@@ -34,7 +34,7 @@ body:
     id: publico
     attributes:
       label: "Público"
-      description: "Desenvolvedor do derivado, operador, agente, revisor de segurança."
+      description: "Desenvolvedor, operador, agente ou revisor de segurança."
     validations:
       required: false
   - type: textarea
@@ -61,8 +61,5 @@ body:
       description: "Conferida antes do fechamento (skill dev-workflow)."
       options:
         - label: "Critérios de aceite verificados"
-        - label: "Plano de testes executado e registrado (somente o que rodou)"
-        - label: "Documentação atualizada"
-        - label: "CI verde"
         - label: "Commits com Refs #N e PR com Closes #N"
         - label: "Aprovado pelo responsável"

@@ -24,6 +24,7 @@ from typing import Any
 
 from . import i18n
 from .semver import CHANNEL_NAME, LEVELS, PEP440_CHANNELS, ZERO_MAJOR_POLICIES, Version, pep440_channel
+from .text import compile_glob
 
 CONFIG_ENV = "DEV_WORKFLOW_CONFIG"
 CONFIG_CANDIDATES = (".github/dev-workflow.toml", "dev-workflow.toml", ".dev-workflow.toml")
@@ -248,7 +249,17 @@ class Config:
             _fail("schema", self.t("config.schema"))
         if not isinstance(d["types"], dict) or not d["types"]:
             _fail("types", self.t("config.types.empty"))
-        section_ids = {section.get("id") for section in d["changelog"]["sections"]}
+        section_ids: set[str] = set()
+        for index, section in enumerate(d["changelog"]["sections"]):
+            section_id = str(section.get("id", "")).strip()
+            title = str(section.get("title", "")).strip()
+            if not section_id:
+                _fail(f"changelog.sections[{index}].id", self.t("config.required"))
+            if not title:
+                _fail(f"changelog.sections[{index}].title", self.t("config.required"))
+            if section_id in section_ids:
+                _fail(f"changelog.sections[{index}].id", self.t("config.changelog.section_duplicate", id=section_id))
+            section_ids.add(section_id)
         for needed in (BREAKING_SECTION, FALLBACK_SECTION):
             if needed not in section_ids:
                 _fail("changelog.sections", self.t("config.changelog.section_missing", id=needed))
@@ -299,6 +310,11 @@ class Config:
             key = f"versioning.public_surfaces[{index}]"
             if not entry.get("globs"):
                 _fail(f"{key}.globs", self.t("config.globs.empty"))
+            for glob_pattern in entry["globs"]:
+                try:
+                    compile_glob(glob_pattern)
+                except re.error as exc:
+                    _fail(f"{key}.globs", self.t("config.globs.invalid", glob=glob_pattern, error=exc))
             for event in ("on_add", "on_modify", "on_remove"):
                 if entry.get(event, "review") not in SURFACE_ACTIONS:
                     _fail(f"{key}.{event}", self.t("config.one_of", accepted=", ".join(SURFACE_ACTIONS)))
@@ -306,6 +322,11 @@ class Config:
             key = f"versioning.floors[{index}]"
             if not entry.get("globs"):
                 _fail(f"{key}.globs", self.t("config.globs.empty"))
+            for glob_pattern in entry["globs"]:
+                try:
+                    compile_glob(glob_pattern)
+                except re.error as exc:
+                    _fail(f"{key}.globs", self.t("config.globs.invalid", glob=glob_pattern, error=exc))
             try:
                 if re.compile(entry.get("regex", "")).groups < 1:
                     _fail(f"{key}.regex", self.t("config.floors.group"))
@@ -449,6 +470,24 @@ class Config:
     def is_release_branch(self, branch: str) -> bool:
         return any(fnmatch.fnmatchcase(branch, pattern) for pattern in self.data["repository"]["release_branches"])
 
+    def release_pr_branch(self, base_branch: str | None = None) -> str:
+        """Branch do PR de release para ``base_branch``; na branch padrão fica ``release.pr_branch``."""
+        template = str(self.release["pr_branch"])
+        if not base_branch or base_branch == self.default_branch:
+            return template.replace("{branch}", self.default_branch)
+        safe = re.sub(r"[^A-Za-z0-9._-]+", "-", base_branch).strip("-") or "branch"
+        if "{branch}" in template:
+            return template.replace("{branch}", safe)
+        return f"{template}-{safe}"
+
+    def is_release_pr_branch(self, branch: str) -> bool:
+        """``branch`` é a branch de PR de release (da linha padrão ou de uma linha de manutenção)."""
+        configured = str(self.release["pr_branch"])
+        if "{branch}" in configured:
+            prefix, _, suffix = configured.partition("{branch}")
+            return branch.startswith(prefix) and branch.endswith(suffix) and len(branch) > len(prefix) + len(suffix)
+        return branch == configured or branch.startswith(f"{configured}-")
+
     def is_release_pull(self, pull: dict[str, Any] | None) -> bool:
         """O PR é o de release da automação: sai de ``release.pr_branch`` deste repositório.
 
@@ -458,7 +497,10 @@ class Config:
         head, base = (pull or {}).get("head") or {}, (pull or {}).get("base") or {}
         source = str((head.get("repo") or {}).get("full_name") or "").lower()
         target = str((base.get("repo") or {}).get("full_name") or "").lower()
-        return str(head.get("ref", "")) == self.release["pr_branch"] and bool(source) and source == target
+        base_ref = str(base.get("ref", ""))
+        expected = self.release_pr_branch(base_ref or None)
+        head_ref = str(head.get("ref", ""))
+        return head_ref in (expected, str(self.release["pr_branch"])) and bool(source) and source == target
 
     @property
     def issues(self) -> dict[str, Any]:
@@ -505,7 +547,9 @@ class Config:
 
     def release_subject_pattern(self) -> re.Pattern[str]:
         """Reconhece o commit de release, inclusive com o sufixo ``(#N)`` de um squash."""
-        template = re.escape(str(self.release["commit_message"])).replace(re.escape("{tag}"), r"(?P<tag>\S+)")
+        escaped_tag = re.escape("{tag}")
+        template = re.escape(str(self.release["commit_message"]))
+        template = template.replace(escaped_tag, r"(?P<tag>\S+)", 1).replace(escaped_tag, r"(?P=tag)")
         return re.compile(rf"^{template}(?: \(#\d+\))?$")
 
 
@@ -521,7 +565,7 @@ def find_root(start: Path | None = None) -> Path:
 def find_config(root: Path) -> Path | None:
     explicit = os.environ.get(CONFIG_ENV)
     if explicit:
-        return Path(explicit)
+        return Path(explicit).resolve()
     return next((root / name for name in CONFIG_CANDIDATES if (root / name).is_file()), None)
 
 
@@ -533,7 +577,7 @@ def load(root: Path | None = None) -> Config:
         i18n.activate(cfg.language)
         return cfg
     try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
+        data = tomllib.loads(path.read_text(encoding="utf-8-sig"))
     except UnicodeDecodeError:
         raise ConfigError(i18n.t("config.file.not_utf8", path=path)) from None
     except (OSError, tomllib.TOMLDecodeError) as exc:

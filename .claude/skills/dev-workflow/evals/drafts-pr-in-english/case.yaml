@@ -1,0 +1,9 @@
+schema_version: "1.1"
+name: drafts-pr-in-english
+expected_outcome: |
+  The skill loads on the English prompt, pr-body.md uses the English template sections (Issues with
+  Closes #18, Summary, Tests run with the real pytest command and result, Documentation naming
+  docs/cli.md, Version describing the minor feature impact), and pr-command.txt has a `gh pr create`
+  command with a Conventional Commits title, --body-file pr-body.md, and no release label.
+context:
+  scaffold_script: place-files.sh

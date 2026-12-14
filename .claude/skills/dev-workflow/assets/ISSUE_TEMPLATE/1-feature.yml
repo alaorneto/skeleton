@@ -1,5 +1,5 @@
 name: Nova funcionalidade
-description: "Capacidade nova para usuário, operador ou projeto derivado."
+description: "Capacidade nova para quem usa, opera ou estende o projeto."
 labels: [feature]
 body:
   - type: markdown
@@ -61,7 +61,7 @@ body:
       label: "Plano de testes"
       description: "Camadas, negativos de segurança e comandos. Use \"Não se aplica — motivo\" quando for o caso."
       placeholder: |
-        - [ ] Unitários (tests/unit): 
+        - [ ] Unitários: 
         - [ ] Integração: 
         - [ ] Negativos (o que deve ser recusado): 
         - [ ] Smoke manual/navegador: 
