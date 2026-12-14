@@ -115,7 +115,10 @@
   --color-fg-warning-subtle: #d97706;
   --color-fg-warning: #92400e;
   --color-fg-info: #1e40af;
-  --color-fg-disabled: #94a3b8;
+  --color-fg-disabled: #5e6d82;
+
+  --color-table-head: #ecf1f6;
+  --color-row-hover: #f5fafa;
 
   --color-neutral-primary-soft: #ffffff;
   --color-neutral-primary: #ffffff;
@@ -194,9 +197,10 @@
   --radius-card: 0.75rem;
   --radius-marker: 0.375rem;
 
-  --shadow-xs: 0 1px 2px 0 rgb(15 23 42 / 0.05);
-  --shadow-card: 0 1px 2px 0 rgb(15 23 42 / 0.04);
-  --shadow-pop: 0 12px 32px -8px rgb(15 23 42 / 0.2), 0 2px 6px -2px rgb(15 23 42 / 0.08);
+  --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.04);
+  --shadow-card: 0 1px 2px 0 rgb(0 0 0 / 0.04), 0 2px 6px -1px rgb(0 0 0 / 0.03);
+  --shadow-bar: 0 -4px 14px -2px rgb(0 0 0 / 0.06), 0 -1px 3px 0 rgb(0 0 0 / 0.03);
+  --shadow-pop: 0 16px 36px -8px rgb(0 0 0 / 0.14), 0 6px 14px -4px rgb(0 0 0 / 0.08), 0 1px 3px 0 rgb(0 0 0 / 0.04);
 }
 
 /* Identidade (avatares, ladrilhos de ícone, medidores e séries de gráficos): nunca usada em ação; os cinco
@@ -259,7 +263,10 @@
     --color-fg-warning-subtle: #fbbf24;
     --color-fg-warning: #fbbf24;
     --color-fg-info: #93c5fd;
-    --color-fg-disabled: #64748b;
+    --color-fg-disabled: #8b9bb2;
+
+    --color-table-head: #1c2333;
+    --color-row-hover: #162029;
 
     --color-neutral-primary-soft: #11141c;
     --color-neutral-primary: #0a0c12;

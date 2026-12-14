@@ -27,6 +27,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from composites import build_components  # noqa: E402
 from figcraft_script import FONT, MONO, Script, run  # noqa: E402
 from patterns import build_cover, build_foundations, build_icon_page, build_patterns  # noqa: E402
+from screens import (  # noqa: E402
+    ACCOUNT_PLATFORM_SCREENS,
+    ENTRY_SCREENS,
+    ORG_SCREENS,
+    build_screen_group,
+    screen_login,
+    screen_org_home,
+)
 from theme import THEME, Theme  # noqa: E402
 from tokens import COLORS, ICON_TONES, MODES, NUMBERS, TEXT_STYLE_EXTRAS, TEXT_STYLES  # noqa: E402
 
@@ -108,12 +116,17 @@ def define_styles(s: Script, page) -> None:
         s.cmd("style.create", {"type": "text", "name": name, "from": sample})
     shadows = {
         "Sombra/Cartão": [
-            {"type": "dropShadow", "color": "#1E293B0D", "offset": [0, 1], "radius": 2},
-            {"type": "dropShadow", "color": "#1E293B0A", "offset": [0, 1], "radius": 3},
+            {"type": "dropShadow", "color": "#0000000A", "offset": [0, 1], "radius": 2},
+            {"type": "dropShadow", "color": "#00000008", "offset": [0, 2], "radius": 6, "spread": -1},
+        ],
+        "Sombra/Barra fixa": [
+            {"type": "dropShadow", "color": "#0000000F", "offset": [0, -4], "radius": 14, "spread": -2},
+            {"type": "dropShadow", "color": "#00000008", "offset": [0, -1], "radius": 3},
         ],
         "Sombra/Flutuante": [
-            {"type": "dropShadow", "color": "#0F172A38", "offset": [0, 10], "radius": 30, "spread": -8},
-            {"type": "dropShadow", "color": "#0F172A1A", "offset": [0, 2], "radius": 6, "spread": -2},
+            {"type": "dropShadow", "color": "#00000024", "offset": [0, 16], "radius": 36, "spread": -8},
+            {"type": "dropShadow", "color": "#00000014", "offset": [0, 6], "radius": 14, "spread": -4},
+            {"type": "dropShadow", "color": "#0000000A", "offset": [0, 1], "radius": 3},
         ],
     }
     for name, effects in shadows.items():
@@ -145,7 +158,16 @@ def build(theme: Theme | None = None, out: Path = OUT, script: Path = SCRIPT, ex
     s.cmd("page.rename", {"name": "Capa"})
     cover = None  # the first page; filled by build_cover through the current page
     pages = {}
-    for title in ("Fundamentos", "Ícones", "Componentes", "Padrões de tela", "Temas"):
+    for title in (
+        "Fundamentos",
+        "Ícones",
+        "Componentes",
+        "Padrões de tela",
+        "Telas · Entrada e Sistema",
+        "Telas · Organização",
+        "Telas · Conta e Plataforma",
+        "Temas",
+    ):
         pages[title] = s.cmd("page.add", {"name": title}, keep=True)
     s.cmd("page.select", {"id": pages["Fundamentos"]})
     define_styles(s, None)
@@ -156,8 +178,21 @@ def build(theme: Theme | None = None, out: Path = OUT, script: Path = SCRIPT, ex
     lib = build_components(s, icon_refs)
     s.cmd("page.select", {"id": pages["Padrões de tela"]})
     screens = build_patterns(s, lib, icon_refs)
+    s.cmd("page.select", {"id": pages["Telas · Entrada e Sistema"]})
+    build_screen_group(s, lib, icon_refs, ENTRY_SCREENS)
+    s.cmd("page.select", {"id": pages["Telas · Organização"]})
+    build_screen_group(s, lib, icon_refs, ORG_SCREENS)
+    s.cmd("page.select", {"id": pages["Telas · Conta e Plataforma"]})
+    build_screen_group(s, lib, icon_refs, ACCOUNT_PLATFORM_SCREENS)
     s.cmd("page.select", {"id": pages["Temas"]})
     build_patterns(s, lib, icon_refs, themes=True, only=screens)
+    # Also show Entry Login and Organization Home in Light vs Dark on Temas.
+    base_y = 4 * (900 + 160)
+    for idx, (label, fn) in enumerate((("Entrada · Login", screen_login), ("Organização · Início", screen_org_home))):
+        y = base_y + idx * (900 + 160)
+        fn(s, lib, icon_refs, 0, y, "Claro")
+        dark = fn(s, lib, icon_refs, 1440 + 160, y, "Escuro")
+        s.set(dark, name=f"{label} · Escuro")
     if extra is not None:
         extra(s, lib, icon_refs, pages)
     s.cmd("page.select", {"index": 0})

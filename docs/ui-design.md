@@ -23,9 +23,12 @@ Os neutros (ardósia fria no claro e ardósia noturna no escuro) são fixos na b
 | Chão da página | `ground` (`canvas`) | `#FAFBFD` | `#0A0C12` | fundo da página (`body`) |
 | Superfície | `card` (`neutral-primary-soft`) | `#FFFFFF` | `#11141C` | cartões, cabeçalho, tabelas e campos |
 | Superfície auxiliar | `wash` (`neutral-secondary-soft`) | `#F1F5F9` | `#1B2030` | trilhos, hover neutro, esqueletos e divisórias internas |
+| Cabeçalho de tabela | `table-head` (`table-head`) | `#ECF1F6` | `#1C2333` | fundo estrutural do `thead`, distinto das linhas de dados |
+| Realce de linha | `row-hover` (`row-hover`) | `#F5FAFA` | `#162029` | hover/zebra de linha de tabela (cinza claro azul-esverdeado) |
 | Divisórias | `line` (`default`) | `#E2E8F0` | `#2A3142` | bordas estruturais de cartões, tabelas e divisórias |
 | Contorno de controle | `edge` (`default-medium`) | `#7C8BA1` | `#64748B` | bordas de inputs, selects e botões secundários |
 | Texto secundário | `secondary` (`body-subtle`) | `#5B6B82` | `#94A3B8` | metadados, descrições, rótulos e cabeçalhos auxiliares |
+| Desabilitado | `disabled` (`fg-disabled`) | `#5E6D82` | `#8B9BB2` | texto de controle desabilitado (contraste WCAG AA >= 4,5:1) |
 | Apoio forte | `strong` (`default-strong`) | `#475569` | `#CBD5E1` | texto de apoio forte e hover de bordas de controle |
 | Tinta principal | `body` / `heading` | `#0F172A` | `#E2E8F0` / `#F1F5F9` | títulos e corpo de texto |
 
