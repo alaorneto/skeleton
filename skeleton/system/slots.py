@@ -358,8 +358,55 @@ def _warn_mismatch(contribution: SlotContribution) -> None:
     security_event(_MISMATCH_EVENT, level=logging.WARNING, source="system:slots", reason_code=contribution.name)
 
 
-def _shown(contribution: SlotContribution, *, user: Any, subject: Mapping[str, UUID]) -> bool:
-    """Run the contribution's ``visible`` in a savepoint; a refusal hides it, any other error is logged."""
+class SharedSavepointFailed(Exception):
+    """A contribution failed inside the savepoint its slot shares (#1333): the slot runs again, one savepoint each."""
+
+
+def transaction_broken() -> bool:
+    """True when the page's transaction can no longer run a query, without asking the database.
+
+    Django marks ``needs_rollback`` when an error leaves an atomic block; a database error that
+    the app caught outside one leaves only the connection's own status, which psycopg keeps.
+    """
+    from django.db import connection
+    from psycopg import pq
+
+    if connection.needs_rollback:
+        return True
+    info = getattr(connection.connection, "info", None)
+    return info is not None and info.transaction_status == pq.TransactionStatus.INERROR
+
+
+def in_shared_savepoint[T](work: Callable[[bool], T], *, size: int) -> T:
+    """``work(shared)`` for ``size`` contributions of one slot, in one savepoint when it holds (#1333).
+
+    A savepoint per contribution costs two statements each (``SAVEPOINT`` and ``RELEASE``) on
+    every page. With two or more, ``work(True)`` runs them all in one savepoint and raises
+    ``SharedSavepointFailed`` at the first unexpected error or broken transaction, without
+    logging it: the savepoint is rolled back, with whatever the contributions before it wrote,
+    and ``work(False)`` runs them again, one savepoint each, where the failure is logged and
+    hidden as it always was. A refusal is not a failure and keeps the shared savepoint.
+    ``request_memo`` keeps nothing after a record write, so no read survives the rollback.
+    """
+    from django.db import transaction
+
+    if size < 2:
+        return work(False)
+    try:
+        with transaction.atomic():  # One for the slot: a failed query of the app never breaks the page.
+            return work(True)
+    except SharedSavepointFailed:
+        return work(False)
+
+
+def _shown(contribution: SlotContribution, *, user: Any, subject: Mapping[str, UUID], shared: bool = False) -> bool:
+    """Run the contribution's ``visible`` in a savepoint; a refusal hides it, any other error is logged.
+
+    ``shared``: the slot's savepoint is already open (``in_shared_savepoint``), and an error
+    raises ``SharedSavepointFailed`` instead of being logged.
+    """
+    from contextlib import nullcontext
+
     from django.db import transaction
 
     from skeleton.common.exceptions import ApplicationUnavailable, ServiceRefusal
@@ -368,13 +415,19 @@ def _shown(contribution: SlotContribution, *, user: Any, subject: Mapping[str, U
     if contribution.visible is None:
         return True
     try:
-        with transaction.atomic():  # A failed query of the app never breaks the page's transaction.
-            return bool(contribution.visible(actor=user, **subject))
+        # A failed query of the app never breaks the page's transaction.
+        with nullcontext() if shared else transaction.atomic():
+            shown = bool(contribution.visible(actor=user, **subject))
     except (PermissionDenied, ServiceRefusal, ApplicationUnavailable):
-        return False
+        shown = False
     except Exception as error:  # noqa: BLE001 - a contribution never takes the owner screen down
+        if shared:
+            raise SharedSavepointFailed from error
         log_internal_error(_FAILED_VISIBLE_EVENT, error, source="system:slots", reason_code=contribution.name)
         return False
+    if shared and transaction_broken():
+        raise SharedSavepointFailed
+    return shown
 
 
 def visible_contributions(slot_name: str, *, user: Any, subject: Mapping[str, UUID]) -> tuple[SlotContribution, ...]:
@@ -428,16 +481,23 @@ def visible_among(
     if not candidates:
         return ()
     gates.prime(candidates)
-    result = []
+    eligible = []
     for contribution in candidates:
-        if len(result) >= slot.limit:
-            break
         if not gates.passes(contribution):
             continue
         if kind_mismatch(slot, contribution) is not None:
             _warn_mismatch(contribution)
             continue
-        if not _shown(contribution, user=user, subject=values):
-            continue
-        result.append(contribution)
-    return tuple(result)
+        eligible.append(contribution)
+
+    def shown(shared: bool) -> tuple[SlotContribution, ...]:
+        result = []
+        for contribution in eligible:
+            if len(result) >= slot.limit:
+                break
+            if _shown(contribution, user=user, subject=values, shared=shared):
+                result.append(contribution)
+        return tuple(result)
+
+    with_visible = sum(1 for item in eligible if item.visible is not None)
+    return in_shared_savepoint(shown, size=with_visible)
