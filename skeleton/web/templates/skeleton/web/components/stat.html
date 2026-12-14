@@ -1,5 +1,6 @@
-{% load i18n %}{% comment %}
+{% load i18n skeleton_format %}{% comment %}
 Indicador dentro de <dl class="stat-grid">. Opcionais (#1259): `icon` (ladrilho com a cor de
 identidade), `href` (o indicador inteiro vira o link que filtra a lista) e `active` (o filtro
-está ligado: aria-current e o rótulo "Filtrando"). Sem `href` continua um cartão estático.
-{% endcomment %}<div class="stat{% if href %} stat-link{% endif %}{% if icon %} stat-with-icon{% endif %}">{% if icon %}<span class="stat-icon" aria-hidden="true">{% include "skeleton/web/components/icon.html" with name=icon class="size-5" %}</span>{% endif %}<dt class="stat-label">{% if href %}<a class="stat-anchor" href="{{ href }}"{% if active %} aria-current="true"{% endif %}>{{ label }}</a>{% else %}{{ label }}{% endif %}</dt><dd class="stat-value"{% if key %} data-count="{{ key }}"{% endif %}>{{ value }}</dd>{% if active %}<dd class="stat-filtering">{% translate "Filtrando" %}</dd>{% elif hint %}<dd class="stat-hint">{{ hint }}</dd>{% endif %}</div>
+está ligado: aria-current e o rótulo "Filtrando"), `badge_state` com `badge_label` (uma situação no
+lugar da dica, como "Precisa de decisão"). Sem `href` continua um cartão estático.
+{% endcomment %}<div class="stat{% if href %} stat-link{% endif %}{% if icon %} stat-with-icon{% endif %}">{% if icon %}<span class="stat-icon" aria-hidden="true">{% include "skeleton/web/components/icon.html" with name=icon class="size-5" %}</span>{% endif %}<dt class="stat-label">{% if href %}<a class="stat-anchor" href="{{ href }}"{% if active %} aria-current="true"{% endif %}>{{ label }}</a>{% else %}{{ label }}{% endif %}</dt><dd class="stat-value"{% if key %} data-count="{{ key }}"{% endif %}>{{ value }}</dd>{% if active %}<dd class="stat-filtering">{% translate "Filtrando" %}</dd>{% elif badge_label %}<dd class="stat-hint">{{ badge_state|status_badge:badge_label }}</dd>{% elif hint %}<dd class="stat-hint">{{ hint }}</dd>{% endif %}</div>

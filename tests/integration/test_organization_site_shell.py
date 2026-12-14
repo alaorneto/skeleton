@@ -55,6 +55,9 @@ def test_header_on_the_organization_host_and_on_the_main_domain(scenario):
     platform = site_client(scenario.member, "testserver", FIXTURE_PASSWORD)
     main = platform.get(f"/o/{scenario.a.pk}/").content.decode()
     assert 'id="organization-menu-button"' in main and "/platform/" in main
+    # Phone drawer (#1276): one menu button in the header opens the rail, which carries the quick icons.
+    assert 'data-drawer-open="org-sidebar"' in main and 'class="drawer-quick lg:hidden"' in main
+    assert 'data-drawer-open="org-sidebar"' in site and "Suas organizações" not in site
     assert "data-notifications>3<" in main  # The main domain sums every organization, as before.
 
 

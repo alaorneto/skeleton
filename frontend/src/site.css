@@ -244,12 +244,10 @@ svg[data-icon] {
     @apply block truncate text-xs/5 text-body-subtle;
   }
 
-  /* Grade de horários (#1259): <label class="slot"><input type="radio" class="sr-only">…</label>. */
+  /* Grade de horários (#1259): <label class="slot"><input type="radio" class="sr-only">…</label>;
+     o horário em si é o .slot de #1279, mais abaixo (uma regra só). */
   .slot-grid {
     @apply grid grid-cols-[repeat(auto-fill,minmax(5.5rem,1fr))] gap-2;
-  }
-  .slot {
-    @apply flex min-h-11 cursor-pointer items-center justify-center rounded-base border border-default-medium bg-neutral-primary-soft px-3 py-2 text-sm/5 font-medium text-heading tabular-nums transition-colors hover:border-default-strong has-[:checked]:border-brand has-[:checked]:bg-brand-softer has-[:checked]:font-semibold has-[:checked]:text-fg-brand has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-55 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus;
   }
 
   /* Caixa de registro selado (components/seal-box.html, #1259). */
@@ -398,7 +396,7 @@ svg[data-icon] {
   /* A partir de lg a caixa começa na divisória do trilho e ocupa o espaço livre (#1256). */
   /* Caixa de 320px sobre o fundo lavado, com a lupa (o botão de enviar) dentro, à esquerda. */
   .header-search {
-    @apply relative flex items-center max-md:px-3 max-md:py-2 md:max-lg:hidden lg:w-80;
+    @apply relative flex items-center max-md:px-3 max-md:py-2 md:max-lg:hidden lg:w-80 xl:w-96;
     & input {
       @apply min-h-10 min-w-0 flex-1 border-default bg-neutral-secondary-soft ps-9 pe-14 text-sm/5;
     }
@@ -577,7 +575,7 @@ svg[data-icon] {
   }
   /* Seletor de contexto no topo do trilho: cartão com a organização (ou a plataforma) atual. */
   .sidebar-org {
-    @apply mb-2 max-lg:hidden;
+    @apply mb-2;
   }
   .sidebar-area {
     @apply mt-2 px-3 text-xs/5 font-semibold text-fg-brand label-case;
@@ -609,6 +607,13 @@ svg[data-icon] {
   .sidebar-foot {
     @apply mt-auto border-t border-default pt-2 max-lg:mt-4;
   }
+  /* Código para o suporte nos estados de erro (#1300, prancha 56): o request id, em mono, pequeno. */
+  .support-code {
+    @apply mt-5 text-xs text-body-subtle;
+  }
+  .support-code code {
+    @apply font-mono select-all;
+  }
   .sidebar-heading {
     @apply mt-5 mb-1 px-3 text-xs/4 font-semibold text-body-subtle label-case;
   }
@@ -616,7 +621,7 @@ svg[data-icon] {
     @apply flex flex-col gap-0.5;
   }
   .sidebar-link {
-    @apply flex min-h-10 items-center gap-3 rounded-base px-3 py-2 text-sm/5 font-medium text-body no-underline transition-colors hover:bg-neutral-secondary-soft hover:text-heading;
+    @apply flex min-h-10 max-lg:min-h-11 items-center gap-3 rounded-base px-3 py-2 text-sm/5 font-medium text-body no-underline transition-colors hover:bg-neutral-secondary-soft hover:text-heading;
     & svg {
       @apply size-5 shrink-0 text-body-subtle;
     }
@@ -700,14 +705,20 @@ svg[data-icon] {
     @apply mt-0.5 text-xs/5 text-body-subtle;
   }
   /* Indicador com ladrilho de ícone e indicador que filtra a lista (#1259). */
+  /* No celular (duas colunas estreitas), o ladrilho fica acima do rótulo em vez de ao lado. */
   .stat-with-icon {
-    @apply relative ps-16;
+    @apply relative max-sm:pt-15 sm:ps-16;
   }
   .stat-icon {
     @apply absolute start-4 top-4 grid size-10 place-items-center rounded-base bg-identity-soft text-identity;
   }
+  /* A seta no canto diz que o indicador abre a lista (prancha S01). */
   .stat-link {
-    @apply relative transition-colors hover:border-default-strong has-[.stat-anchor:focus-visible]:outline-2 has-[.stat-anchor:focus-visible]:outline-offset-2 has-[.stat-anchor:focus-visible]:outline-focus;
+    background-image: var(--row-chevron);
+    background-repeat: no-repeat;
+    background-position: right 0.875rem top 1rem;
+    background-size: 1rem 1rem;
+    @apply relative pe-8 transition-colors hover:border-default-strong has-[.stat-anchor:focus-visible]:outline-2 has-[.stat-anchor:focus-visible]:outline-offset-2 has-[.stat-anchor:focus-visible]:outline-focus;
   }
   .stat-anchor {
     @apply text-inherit no-underline outline-none;
@@ -716,11 +727,56 @@ svg[data-icon] {
       @apply absolute inset-0 rounded-card;
     }
   }
+  /* O selo abaixo do número (prancha S01: "Atualização disponível"). */
+  .stat-hint .badge {
+    @apply mt-1;
+  }
   .stat-link:has(.stat-anchor[aria-current]) {
     @apply border-brand bg-brand-softer;
   }
   .stat-filtering {
     @apply mt-0.5 inline-flex items-center gap-1 text-xs/5 font-medium text-fg-brand;
+  }
+  /* "Precisa de você" (prancha S01): o que só quem administra resolve, cada item com ladrilho no tom
+     do assunto, o fato, o detalhe e uma ação. Vazio, uma linha que diz que nada espera. */
+  .pending-list {
+    @apply divide-y divide-default-subtle;
+  }
+  .pending-item {
+    @apply flex items-center gap-3 py-3 first:pt-0 last:pb-0;
+  }
+  .pending-icon {
+    @apply grid size-10 shrink-0 place-items-center rounded-base bg-neutral-tertiary text-body;
+  }
+  .pending-icon.tone-danger {
+    @apply bg-danger-soft text-fg-danger;
+  }
+  .pending-icon.tone-warning {
+    @apply bg-warning-soft text-fg-warning;
+  }
+  .pending-icon.tone-brand {
+    @apply bg-brand-softer text-fg-brand;
+  }
+  .pending-text {
+    @apply min-w-0 flex-1;
+  }
+  .pending-title {
+    @apply block text-sm/5 font-semibold text-heading;
+  }
+  .pending-detail {
+    @apply block text-[0.8125rem]/5 text-body-subtle;
+  }
+  .card-heading {
+    @apply mb-4 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1;
+    & h2 {
+      @apply m-0;
+    }
+  }
+  .section-head {
+    @apply mt-8 mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1;
+    & h2 {
+      @apply m-0;
+    }
   }
   /* Carregando (#1279): barras cinza na forma do conteúdo, pulsando devagar; sem movimento quando
      a pessoa pede menos animação. O texto vai para o leitor de tela. */
@@ -755,6 +811,39 @@ svg[data-icon] {
     @apply mt-4 rounded-base border-s-4 border-warning bg-warning-soft px-4 py-3 text-sm/5 text-fg-warning;
     & ul {
       @apply mt-1 list-disc ps-5;
+    }
+  }
+  /* Conferência da confirmação (#1279): o que o servidor conferiu, com marca verde ou vermelha. */
+  .confirm-checks {
+    @apply mt-4 rounded-base border border-default px-4 py-3 text-sm/5;
+    & ul {
+      @apply mt-2 space-y-2;
+    }
+    & li {
+      @apply flex items-start gap-2;
+    }
+    & svg {
+      @apply mt-0.5 size-4 shrink-0;
+    }
+    & .check-ok svg {
+      @apply text-fg-success-strong;
+    }
+    & .check-failed {
+      @apply text-fg-danger-strong;
+    }
+  }
+  .confirm-checks-title {
+    @apply font-semibold text-heading;
+  }
+  /* Coluna de apoio (#1279): conteúdo e, a partir de lg, uma coluna estreita à direita; abaixo,
+     a coluna desce para depois do conteúdo. */
+  .with-aside {
+    @apply grid gap-6 lg:grid-cols-[minmax(0,1fr)_18rem] lg:items-start;
+  }
+  .aside-note {
+    @apply text-sm/6 text-body;
+    & h2 {
+      @apply mb-2 text-base/6 font-semibold text-heading;
     }
   }
   .consequences-title {
@@ -800,6 +889,9 @@ svg[data-icon] {
   }
   .slot {
     @apply inline-flex min-h-10 min-w-20 cursor-pointer items-center justify-center rounded-base border border-default bg-neutral-primary-soft px-3 text-sm/5 font-medium text-heading tabular-nums transition-colors hover:border-default-medium max-sm:min-h-11;
+  }
+  .slot:has(:focus-visible) {
+    @apply outline-2 outline-offset-2 outline-focus;
   }
   .slot[aria-pressed="true"],
   .slot:has(input:checked) {
@@ -863,10 +955,7 @@ svg[data-icon] {
   }
   .timeline-track,
   .timeline-hours {
-    @apply relative grid h-7 gap-px;
-  }
-  .timeline-hours {
-    @apply h-5 text-xs/5 text-body-subtle tabular-nums;
+    @apply relative grid h-5 gap-px text-xs/5 text-body-subtle tabular-nums;
   }
   .timeline-count {
     @apply text-end text-xs/4 font-medium text-heading;
@@ -878,8 +967,9 @@ svg[data-icon] {
     @apply pointer-events-none row-start-1 -my-1 w-0.5 bg-heading;
   }
   .timeline-done { @apply bg-neutral-subtle; }
-  .timeline-waiting { @apply bg-warning; }
-  .timeline-running { @apply bg-info; }
+  /* O rótulo dentro de um bloco colorido mantém AA nos dois modos: o fundo da tela sobre o azul, quase preto sobre o âmbar. */
+  .timeline-waiting { @apply bg-warning text-slate-950; }
+  .timeline-running { @apply bg-info font-medium text-canvas; }
   .timeline-reserved { @apply bg-default-medium; }
   .timeline-free { @apply border border-default bg-neutral-primary-soft; }
   .timeline-unavailable { @apply border border-neutral-subtle bg-neutral-soft text-body-subtle; }
@@ -942,8 +1032,38 @@ svg[data-icon] {
   .sidebar-toggle {
     @apply mb-4 flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-base border border-default bg-neutral-primary-soft px-3 text-sm/5 font-medium text-heading shadow-xs hover:bg-neutral-secondary-soft;
   }
+  /* Botão de menu do celular (#1276): à esquerda da marca, abre o trilho como gaveta. */
+  .header-drawer-toggle {
+    @apply -ms-2 grid size-11 shrink-0 cursor-pointer place-items-center rounded-base text-heading hover:bg-neutral-secondary-soft;
+  }
+  /* No celular, o avatar abre o menu da conta e dos atalhos (padrão "Celular · lista"). */
+  .header-account-toggle {
+    @apply grid size-11 cursor-pointer place-items-center rounded-full;
+  }
+  /* Atalhos da gaveta: Notificações, Tarefas e Ajuda abaixo do seletor, alvos de 44 px. */
+  .drawer-quick {
+    @apply mt-2 flex items-center gap-1;
+  }
+  .drawer-quick-link {
+    @apply relative grid size-11 place-items-center rounded-base text-body-subtle no-underline hover:bg-neutral-secondary-soft hover:text-heading;
+    & .counter {
+      @apply absolute end-0.5 top-0.5 min-w-4 px-1 py-0 text-[0.6875rem]/4 ring-2 ring-neutral-primary-soft;
+    }
+    & .counter-empty {
+      @apply hidden;
+    }
+  }
+  .drawer-quick-link[aria-current] {
+    @apply bg-brand-softer text-fg-brand;
+  }
+  .sidebar-drawer-head {
+    @apply -mx-4 -mt-4 mb-3 flex items-center gap-2 border-b border-default px-4 py-2;
+  }
+  .sidebar-drawer-brand {
+    @apply min-w-0 flex-1 truncate text-[0.9375rem] font-semibold text-heading;
+  }
   .sidebar-close {
-    @apply ms-auto mb-2 grid size-10 cursor-pointer place-items-center rounded-base text-body-subtle hover:bg-neutral-secondary-soft hover:text-heading;
+    @apply grid size-11 cursor-pointer place-items-center rounded-base text-fg-brand hover:bg-neutral-secondary-soft;
   }
   @media (width < 64rem) {
     .sidebar-wrapper > .sidebar:not(.hidden) {
@@ -1075,6 +1195,54 @@ svg[data-icon] {
   /* Cartões */
   .card {
     @apply min-w-0 rounded-card border border-default bg-neutral-primary-soft p-5 shadow-card [overflow-wrap:anywhere] sm:p-6;
+  }
+  /* Central de Ajuda (#1304, prancha T41): busca grande, cartão de artigos e chamada para o suporte. */
+  .help-search {
+    @apply flex items-stretch gap-3;
+  }
+  .help-search-field {
+    @apply relative flex-1;
+    & svg {
+      @apply pointer-events-none absolute start-4 top-1/2 -translate-y-1/2 text-body-subtle;
+    }
+    & input {
+      @apply h-12 w-full ps-12 text-base;
+    }
+  }
+  .help-search > .btn {
+    @apply h-12;
+  }
+  .help-panels {
+    @apply grid gap-4 lg:grid-cols-2;
+  }
+  .help-panel-title {
+    @apply text-base/6 font-semibold text-heading;
+  }
+  .help-panel-hint {
+    @apply mt-1 text-sm/5 text-body-subtle;
+  }
+  .help-rows {
+    @apply mt-3 divide-y divide-default border-t border-default;
+    & a {
+      @apply flex min-h-11 items-center gap-3 py-2 pe-6 text-sm/5 text-heading no-underline hover:text-fg-brand;
+      background-image: var(--row-chevron);
+      background-repeat: no-repeat;
+      background-position: right 0 center;
+      background-size: 1rem 1rem;
+    }
+    & svg {
+      @apply size-4 shrink-0 text-body-subtle;
+    }
+  }
+  .help-subject {
+    @apply items-center pe-10;
+    background-image: var(--row-chevron);
+    background-repeat: no-repeat;
+    background-position: right 1rem center;
+    background-size: 1rem 1rem;
+  }
+  .help-cta {
+    @apply flex flex-wrap items-center gap-4;
   }
   .link-card {
     @apply flex min-w-0 items-start gap-3 rounded-card border border-default bg-neutral-primary-soft p-4 text-body no-underline shadow-card transition-[border-color,box-shadow,background-color] hover:border-brand-subtle hover:shadow-pop focus-visible:border-brand-subtle;
@@ -1464,6 +1632,10 @@ svg[data-icon] {
   .record-form.account-form > .form-actions {
     @apply border-t pt-5;
   }
+  /* A ação destrutiva do formulário vai para a outra ponta da barra (#1279). */
+  .form-actions > .form-actions-end {
+    @apply ms-auto;
+  }
   .form-actions > a:not([class]) {
     @apply btn btn-secondary;
   }
@@ -1699,10 +1871,13 @@ svg[data-icon] {
   }
 
   /* Filtros */
+  /* Filtros exatos de uma lista (#1301): um botão "Filtros" à esquerda, acima da tabela, como os
+     filtros da biblioteca; aberto, os campos vêm num cartão logo abaixo. Com filtro ligado, o
+     botão leva o tom da marca. Sem script, o <details> abre e fecha sozinho. */
   .filter-panel {
-    @apply mb-5 rounded-card border border-default bg-neutral-primary-soft shadow-card;
+    @apply mb-5;
     & > summary {
-      @apply flex list-none items-center gap-2 px-5 py-3.5 text-sm/6 font-semibold text-heading [&::-webkit-details-marker]:hidden;
+      @apply btn btn-secondary btn-sm w-fit list-none [&::-webkit-details-marker]:hidden;
     }
     & > summary svg {
       @apply size-4 text-body-subtle transition-transform;
@@ -1710,12 +1885,15 @@ svg[data-icon] {
     &[open] > summary svg.chevron {
       @apply rotate-180;
     }
-    & .section-fields {
-      @apply border-t border-default;
+    & > form {
+      @apply mt-3 rounded-card border border-default bg-neutral-primary-soft shadow-card;
     }
     & .toolbar {
       @apply border-t border-default px-5 py-3.5 sm:px-6;
     }
+  }
+  .filter-panel:has(input[value]:not([value=""])) > summary {
+    @apply border-brand bg-brand-softer text-fg-brand;
   }
 
   /* Tabelas (Flowbite table) */
@@ -1784,7 +1962,10 @@ svg[data-icon] {
       @apply overflow-x-hidden;
     }
     /* Rótulo à esquerda e o conteúdo da célula empilhado à direita, um item por linha. */
+    /* Empilhada, a célula é um bloco: a altura de linha da tabela (--row-height) deixa de valer,
+       senão corta o estado vazio e as células de duas linhas. */
     .table-stack td {
+      height: auto;
       @apply grid grid-cols-[7rem_minmax(0,1fr)] gap-x-3 px-0 py-1 text-start break-words;
       & > * {
         grid-column: 2;
@@ -1854,7 +2035,10 @@ svg[data-icon] {
   }
   .table-scroll tbody tr:has(> td a.cell-primary):not(:has(> td.col-actions)) > td:last-child {
     @apply pe-11;
-    background: var(--row-chevron) no-repeat right 1rem center / 1rem 1rem;
+    background-image: var(--row-chevron);
+    background-repeat: no-repeat;
+    background-position: right 1rem center;
+    background-size: 1rem 1rem;
   }
   .table-scroll table:has(tbody a.cell-primary):not(:has(td.col-actions)) thead th:last-child {
     @apply pe-11;
@@ -1915,6 +2099,10 @@ svg[data-icon] {
   }
   .empty-state {
     @apply px-5 py-10 text-center text-sm/6 text-body-subtle;
+  }
+  /* O ícone do conceito num ladrilho de 40 px acima da mensagem (padrão "Lista vazia"). */
+  .empty-icon {
+    @apply mx-auto mb-3 grid size-10 place-items-center rounded-base bg-neutral-tertiary text-body;
   }
   .uuid {
     @apply font-mono text-xs/5 text-body-subtle;

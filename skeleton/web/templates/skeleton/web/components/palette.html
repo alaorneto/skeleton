@@ -1,14 +1,14 @@
 {% load i18n %}{% comment %}
-Command palette (Ctrl K / Cmd K, #1257) over the organization's global search. Only drawn where the
+Command palette (Ctrl K / Cmd K, #1257) over the organization's global search, or the platform's on /platform/ (#1276). Only drawn where the
 header has the search box (global_search_url). site.js opens it with the shortcut and posts the term
 with CSRF to web:search-palette; the answer (palette-results.html) fills the list. Without JavaScript the
 dialog never opens and the header box keeps posting to the search page. Enter with no option chosen
 submits this same form to the search page, also by POST.
 {% endcomment %}<dialog class="palette" id="search-palette" aria-labelledby="search-palette-label" data-palette-url="{{ global_search_palette_url }}">
   <form method="post" action="{{ global_search_url }}" role="search" class="palette-form">{% csrf_token %}
-    <label class="sr-only" id="search-palette-label" for="search-palette-q">{% translate "Buscar na organização" %}</label>
+    <label class="sr-only" id="search-palette-label" for="search-palette-q">{% if global_search_scope == "platform" %}{% translate "Buscar na plataforma" %}{% else %}{% translate "Buscar na organização" %}{% endif %}</label>
     {% include "skeleton/web/components/icon.html" with name="search" class="size-5 shrink-0 text-body-subtle" %}
-    <input id="search-palette-q" type="search" name="q" minlength="2" maxlength="200" required autocomplete="off" role="combobox" aria-expanded="false" aria-controls="search-palette-results" aria-autocomplete="list" placeholder="{% translate "Buscar registros e telas" %}">
+    <input id="search-palette-q" type="search" name="q" minlength="2" maxlength="200" required autocomplete="off" role="combobox" aria-expanded="false" aria-controls="search-palette-results" aria-autocomplete="list" placeholder="{% if global_search_scope == "platform" %}{% translate "Buscar organização, pessoa ou tela" %}{% else %}{% translate "Buscar registros e telas" %}{% endif %}">
     <kbd>{% translate "Esc" %}</kbd>
   </form>
   <div class="palette-results" id="search-palette-results" role="listbox" aria-label="{% translate "Resultados" %}" aria-live="polite"></div>

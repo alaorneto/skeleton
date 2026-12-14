@@ -96,3 +96,19 @@ def test_level_four_word_is_checked_on_every_post_even_when_left_out(monkeypatch
                 assert "Digite ELIMINAR para confirmar." in str(shown[0]["word_error"])
     with subtests.test("without a word, nothing is asked"):
         assert confirm.word_error(confirmation(), "") == ""
+
+
+def test_the_checks_are_listed_and_a_failed_one_disables_the_button():
+    """#1279: the "Conferência" block says what the server checked; the POST still decides."""
+    from django.template.loader import render_to_string
+
+    passed = confirm.page_context(confirmation(checks=(("Conta de uma pessoa.", True),), aside_title="Nota"))
+    assert passed["checks_failed"] is False and passed["aside_title"] == "Nota"
+    html = render_to_string("skeleton/web/components/confirm-card.html", passed)
+    assert "Conferência" in html and 'class="check-ok"' in html and " disabled>" not in html
+    failed = confirm.page_context(
+        confirmation(checks=(("Conta de uma pessoa.", True), ("Último administrador.", False)))
+    )
+    html = render_to_string("skeleton/web/components/confirm-card.html", failed)
+    assert failed["checks_failed"] is True and 'class="check-failed"' in html
+    assert 'class="btn btn-danger" disabled>' in html and "Não conferido:" in html

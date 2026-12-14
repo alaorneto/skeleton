@@ -89,3 +89,31 @@ def test_the_record_of_another_organization_has_no_timeline_for_outsiders(scenar
     note = note_by(scenario.member, scenario.a)
     assert login(scenario.admin_b).get(detail_url(scenario.a, note)).status_code == 404
     assert login(scenario.denied).get(detail_url(scenario.a, note)).status_code == 403  # No table permission.
+
+
+def test_the_timeline_says_what_happened_and_the_detail_names_people(scenario):
+    """#1301: verbs and field labels instead of operations and column names; people, not sysids."""
+    note = note_by(scenario.member, scenario.a)
+    items = kinds(scenario.admin_a, scenario.a, note)
+    assert [title for kind, title in items if kind == "audit"] == ["Alterou o registro", "Criou o registro"]
+    page = login(scenario.admin_a).get(detail_url(scenario.a, note)).content.decode()
+    assert '<p class="history-detail">Título</p>' in page
+    assert "owning_group_id" not in page and "Created at" not in page
+    member = str(scenario.member.pk)  # Owner and authors are named; the sysid only in a tooltip.
+    assert page.count(member) == page.count(f'title="{member}"')
+    assert "Responsável" in page and "Criado por" in page and "Referência indisponível" not in page
+
+
+def test_the_edit_form_puts_remove_at_the_other_end_only_for_who_may_remove(scenario):
+    """#1279: the destructive action at the end of the form bar, as the detail page offers it."""
+    from skeleton.access.models import TablePermission
+
+    note = note_by(scenario.member, scenario.a)
+    url = reverse("web:record-edit", kwargs={"organization_id": scenario.a.pk, "table_key": KEY, "sysid": note.pk})
+    delete = reverse("web:record-delete", kwargs={"organization_id": scenario.a.pk, "table_key": KEY, "sysid": note.pk})
+    page = login(scenario.admin_a).get(url).content.decode()
+    assert f'class="btn btn-danger-outline form-actions-end" href="{delete}"' in page
+    with system_context(reason="test:form-bar-revoke-delete", organization_id=scenario.a.pk):
+        TablePermission.objects.filter(table__model_label=KEY, action="delete").delete()
+    page = login(scenario.member).get(url).content.decode()
+    assert "form-actions-end" not in page

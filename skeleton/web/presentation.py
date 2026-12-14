@@ -6,7 +6,7 @@ from urllib.parse import urlencode
 
 from django import forms
 from django.apps import apps
-from django.core.exceptions import FieldDoesNotExist, PermissionDenied
+from django.core.exceptions import FieldDoesNotExist, ObjectDoesNotExist, PermissionDenied
 from django.db import models
 from django.urls import NoReverseMatch, reverse
 from django.utils import formats, timezone
@@ -36,6 +36,19 @@ ACCESS_LABELS = {
     "visibility": gettext_lazy("Visibilidade"),
     "owning_group": gettext_lazy("Grupo responsável"),
 }
+# System columns in Portuguese on the detail page (#1301): the model's verbose_name is the
+# English column name, and renaming it would be a migration on every table.
+SYSTEM_LABELS = {
+    "sysid": gettext_lazy("Identificador"),
+    "created_at": gettext_lazy("Criado em"),
+    "updated_at": gettext_lazy("Atualizado em"),
+    "revision": gettext_lazy("Revisão"),
+    "deleted_at": gettext_lazy("Removido em"),
+    "created_by": gettext_lazy("Criado por"),
+    "updated_by": gettext_lazy("Atualizado por"),
+    "deleted_by": gettext_lazy("Removido por"),
+}
+AUTHOR_FIELDS = ("created_by", "updated_by", "deleted_by")
 ACCESS_HELP = {
     "owner": gettext_lazy("Pessoa da organização que responde pelo registro."),
     "owning_group": gettext_lazy("Só vale com a visibilidade Grupo: os membros dele leem o registro."),
@@ -88,6 +101,8 @@ def _field_label(spec, name):
                 return field.label
     if name in ACCESS_LABELS:
         return ACCESS_LABELS[name]
+    if name in SYSTEM_LABELS:
+        return SYSTEM_LABELS[name]
     return str(spec.model._meta.get_field(name).verbose_name).capitalize()
 
 
@@ -495,10 +510,75 @@ def form_sections(form, spec, *, instance=None, user, operation="edit"):
     return {"sections": sections, "tabs": tabs, "active_tab": active_tab or (tabs[0]["id"] if tabs else None)}
 
 
+def _person_label(person):
+    try:
+        profile = person.profile
+    except ObjectDoesNotExist:
+        profile = None
+    name = (getattr(profile, "display_name", "") or "").strip() or person.get_full_name().strip()
+    return name or person.email
+
+
+def _relation_labels(record, values, *, user):
+    """The detail page names a reference instead of printing its sysid (#1301).
+
+    ``records_data`` already kept only the references the person can read (None for the rest);
+    each label is read through the same ``target_queryset``, one query per field. An empty
+    reference reads "—", a hidden one "Referência indisponível", never the sysid.
+    """
+    from skeleton.records.references import reference_label
+
+    labels = {}
+    model = type(record)
+    # Who created, changed or removed it: plain sysid columns, named only for the organization's
+    # active members (the same people the owner picker lists); anyone else keeps "—".
+    authors = {values[name] for name in AUTHOR_FIELDS if values.get(name)}
+    if authors:
+        membership = apps.get_model("sk_tenancy", "Membership")
+        active = membership.objects.filter(is_active=True, user_id__in=authors).values("user_id")
+        people = {
+            person.pk: _person_label(person)
+            for person in apps.get_model("sk_accounts", "User")
+            .objects.select_related("profile")
+            .filter(sysid__in=active)
+        }
+        for name in AUTHOR_FIELDS:
+            if values.get(name):
+                labels[name] = people.get(values[name], "—")
+    for name, value in values.items():
+        try:
+            field = model._meta.get_field(name)
+        except FieldDoesNotExist:
+            continue
+        if not field.is_relation or not field.concrete:
+            continue
+        if getattr(record, field.attname) is None:
+            labels[name] = "—"
+            continue
+        if value is None:
+            continue
+        try:
+            target = (
+                target_queryset(field, user=user, source_model=model, access=name in ACCESS_LABELS)
+                .filter(pk=value)
+                .first()
+            )
+        except PermissionDenied:
+            target = None
+        if target is None:
+            labels[name] = UNAVAILABLE
+        elif target._meta.label_lower == "sk_accounts.user":
+            labels[name] = _person_label(target)
+        else:
+            labels[name] = reference_label(target, user=user)
+    return labels
+
+
 def detail_sections(record, spec, *, user):
     layout, declared_sections = _layout(spec)
     permitted = tuple(dict.fromkeys((*spec.read_fields, *SYSTEM_FIELDS)))
     values = records_data([record], permitted, user=user)[0]
+    values.update(_relation_labels(record, values, user=user))
     sections = []
     seen = set()
     for declared in declared_sections:

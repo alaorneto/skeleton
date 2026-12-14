@@ -71,6 +71,12 @@ class Confirmation:
     consequences: tuple[Any, ...] = ()
     # Level 4 (#1279): the word the person types to confirm; checked on the server on every POST.
     confirm_word: Any = ""
+    # "Conferência" (#1279): what the server checked before offering the action, as (text, ok)
+    # pairs. A failed check disables the button; the action itself still refuses on the POST.
+    checks: tuple[tuple[Any, bool], ...] = ()
+    # A short note in the side column (recent authentication, who asked…), title and lines.
+    aside_title: Any = ""
+    aside_lines: tuple[Any, ...] = ()
     template: str = ORGANIZATION_TEMPLATE
     context: dict[str, Any] = field(default_factory=dict)
 
@@ -109,6 +115,10 @@ def page_context(
         "reason_error": reason_error,
         "consequences": confirmation.consequences,
         "confirm_word": confirmation.confirm_word,
+        "checks": confirmation.checks,
+        "checks_failed": any(not ok for _, ok in confirmation.checks),
+        "aside_title": confirmation.aside_title,
+        "aside_lines": confirmation.aside_lines,
         "word_error": word_error,
         "error": error,
         **confirmation.context,

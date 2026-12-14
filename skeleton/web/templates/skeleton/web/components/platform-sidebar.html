@@ -1,11 +1,11 @@
 {% load i18n skeleton_format skeleton_platform %}{% comment %}Menu lateral da administração da plataforma: as dez áreas de skeleton/web/platform/areas.py (#1277), filtradas pelas mesmas guardas das telas, e as telas de plataforma das apps.{% endcomment %}
 <div class="sidebar-wrapper pt-6 sm:pt-8">
-  <button type="button" class="group sidebar-toggle lg:hidden noscript:hidden" data-collapse-toggle="platform-sidebar" aria-controls="platform-sidebar" aria-expanded="false">{% include "skeleton/web/components/icon.html" with name="menu" class="size-5 shrink-0" %}
+  <button type="button" class="group sidebar-toggle hidden" data-collapse-toggle="platform-sidebar" aria-controls="platform-sidebar" aria-expanded="false">{% include "skeleton/web/components/icon.html" with name="menu" class="size-5 shrink-0" %}
     <span class="min-w-0 truncate">{% translate "Plataforma" %} · {% translate "Administração" %}</span>
     <span class="sr-only">— {% translate "menu da plataforma" %}</span>
   </button>
   <nav id="platform-sidebar" aria-label="{% translate "Administração da plataforma" %}" class="sidebar hidden lg:flex! max-lg:noscript:block! max-lg:mb-6">
-    <button type="button" class="sidebar-close lg:hidden noscript:hidden" data-drawer-close="platform-sidebar" aria-label="{% translate "Fechar o menu" %}">{% include "skeleton/web/components/icon.html" with name="close" class="size-5" %}</button>
+    <div class="sidebar-drawer-head lg:hidden noscript:hidden"><span class="sidebar-drawer-brand">{% firstof organization_brand.display_name site_name "Skeleton" %}</span><button type="button" class="sidebar-close" data-drawer-close="platform-sidebar" aria-label="{% translate "Fechar o menu" %}">{% include "skeleton/web/components/icon.html" with name="close" class="size-5" %}</button></div>
     {# Seletor de contexto (#1276): a plataforma atual e, no painel, as organizações da pessoa. #}
     <div class="sidebar-org">
       <details class="org-switcher">
@@ -17,6 +17,7 @@
           {% include "skeleton/web/components/context-platform-link.html" %}
         </div>
       </details>
+      {% include "skeleton/web/components/drawer-quick.html" %}
     </div>
     {% platform_navigation as platform_nav %}
     {% if platform_nav.top %}<ul class="sidebar-list">

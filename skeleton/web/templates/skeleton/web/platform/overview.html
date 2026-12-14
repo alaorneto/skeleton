@@ -4,30 +4,46 @@
 <div class="page-header">
   <div class="min-w-0">
     <p class="page-eyebrow">{% translate "Plataforma" %}</p>
-    <h1>{% translate "Administração da plataforma" %}</h1>
-    <p class="page-description">{% translate "A instância de relance. Administrar a plataforma não dá acesso aos dados das organizações." %}</p>
+    <h1>{% translate "Visão geral" %}</h1>
+    <p class="page-description">{% translate "A instância de relance: o que precisa de você e o estado do núcleo." %}</p>
   </div>
+  <p class="live-status flex-none whitespace-nowrap"><span class="live-dot" aria-hidden="true"></span>{% blocktranslate trimmed with time=now|time:"H:i" %}Atualizado às {{ time }}{% endblocktranslate %}</p>
 </div>
-<ul class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-  {% for label, value, url in stats %}<li><a class="card block p-5 no-underline transition-shadow hover:shadow-pop" href="{{ url }}"><span class="block text-sm font-medium text-body-subtle">{{ label }}</span><span class="mt-1 block text-3xl font-semibold tracking-tight text-heading tabular-nums">{{ value }}</span></a></li>{% endfor %}
-</ul>
-<div class="mt-8 grid gap-5 lg:grid-cols-3">
-  <section class="card lg:col-span-1" aria-labelledby="overview-core">
-    <h2 id="overview-core" class="mb-3">{% translate "Versão do núcleo" %}</h2>
-    <dl class="meta-list sm:grid-cols-1!">
-      <div><dt>{% translate "Versão" %}</dt><dd>{{ core.version|default:"—" }}</dd></div>
-      <div><dt>{% translate "Origem" %}</dt><dd>{{ core.origin_label|default:"—" }}</dd></div>
-    </dl>
-    <p class="mt-4 flex flex-wrap gap-2"><a class="btn btn-secondary btn-sm" href="{% url 'platform:updates' %}">{% include "skeleton/web/components/icon.html" with name="updates"|concept_icon %}{% translate "Atualizações da plataforma" %}</a><a class="btn btn-secondary btn-sm" href="{% url 'platform:updates-apps' %}">{% include "skeleton/web/components/icon.html" with name="apps"|concept_icon %}{% translate "Atualizações de aplicativos" %}</a></p>
-    {% if platform_update_notice is not None and not platform_update_notice.mode %}<p class="mt-4 text-sm/6 text-body">{{ "succeeded"|status_badge:_("Tudo atualizado.") }}</p>{% endif %}
-  </section>
-  <section class="card lg:col-span-2" aria-labelledby="overview-operations">
-    <h2 id="overview-operations" class="mb-3">{% translate "Operações recentes" %}</h2>
-    {% if operations %}
-    <ul class="divide-y divide-default-subtle">
-      {% for operation in operations %}<li class="flex flex-wrap items-center justify-between gap-2 py-2.5 text-sm"><a href="{% url 'platform:updates-operation' operation.sysid %}">{{ operation.get_operation_display }}</a><span class="flex items-center gap-2">{{ operation.state|status_badge:"updates" }}<span class="text-body-subtle">{{ operation.created_at|moment }}</span></span></li>{% endfor %}
+{% url "platform:organizations" as organizations_url %}{% url "platform:users" as users_url %}{% url "platform:apps" as apps_url %}{% url "platform:jobs" as jobs_url %}
+<dl class="stat-grid">
+  {% blocktranslate trimmed count n=organizations_this_month asvar organizations_hint %}{{ n }} criada este mês{% plural %}{{ n }} criadas este mês{% endblocktranslate %}
+  {% include "skeleton/web/components/stat.html" with label=_("Organizações ativas") value=organizations_active href=organizations_url icon="organization"|concept_icon hint=organizations_hint %}
+  {% blocktranslate trimmed count n=identities_active asvar identities_hint %}{{ n }} ativa{% plural %}{{ n }} ativas{% endblocktranslate %}
+  {% include "skeleton/web/components/stat.html" with label=_("Identidades") value=identities href=users_url icon="people"|concept_icon hint=identities_hint %}
+  {% if platform_update_notice.apps %}{% include "skeleton/web/components/stat.html" with label=_("Aplicativos instalados") value=apps_installed href=apps_url icon="apps"|concept_icon badge_state="pending" badge_label=_("Atualização disponível") %}{% else %}{% include "skeleton/web/components/stat.html" with label=_("Aplicativos instalados") value=apps_installed href=apps_url icon="apps"|concept_icon hint=_("Tudo atualizado") %}{% endif %}
+  {% if dead_jobs %}{% url "platform:jobs" as jobs_url %}{% include "skeleton/web/components/stat.html" with label=_("Jobs esgotados") value=dead_jobs href=jobs_url|add:"?state=dead" icon="jobs"|concept_icon badge_state="dead" badge_label=_("Precisa de decisão") %}{% else %}{% include "skeleton/web/components/stat.html" with label=_("Jobs esgotados") value=0 href=jobs_url icon="jobs"|concept_icon hint=_("Nenhum") %}{% endif %}
+</dl>
+<div class="grid gap-5 lg:grid-cols-3">
+  <section class="card lg:col-span-2" aria-labelledby="overview-pending">
+    <div class="card-heading flex-col items-start! gap-0!"><h2 id="overview-pending">{% translate "Precisa de você" %}</h2><p class="text-sm/5 text-body-subtle">{% translate "O que só quem administra a plataforma resolve." %}</p></div>
+    {% if dead_jobs or erasures_pending or platform_update_notice.apps or platform_unread %}
+    <ul class="pending-list">
+      {% if dead_jobs %}<li class="pending-item"><span class="pending-icon tone-danger" aria-hidden="true">{% include "skeleton/web/components/icon.html" with name="jobs"|concept_icon class="size-5" %}</span><span class="pending-text"><span class="pending-title">{% blocktranslate trimmed count n=dead_jobs %}{{ n }} job esgotado{% plural %}{{ n }} jobs esgotados{% endblocktranslate %}</span>{% if last_dead_job %}<span class="pending-detail">{{ last_dead_job.job_type }} · {% blocktranslate trimmed count n=last_dead_job.attempts %}{{ n }} tentativa{% plural %}{{ n }} tentativas{% endblocktranslate %}</span>{% endif %}</span><a class="btn btn-soft btn-sm" href="{{ jobs_url }}?state=dead">{% translate "Ver jobs" %}</a></li>{% endif %}
+      {% if erasures_pending %}<li class="pending-item"><span class="pending-icon tone-warning" aria-hidden="true">{% include "skeleton/web/components/icon.html" with name="privacy"|concept_icon class="size-5" %}</span><span class="pending-text"><span class="pending-title">{% blocktranslate trimmed count n=erasures_pending %}{{ n }} pedido de eliminação aguardando{% plural %}{{ n }} pedidos de eliminação aguardando{% endblocktranslate %}</span><span class="pending-detail">{% blocktranslate trimmed with since=oldest_erasure|timesince %}O mais antigo espera há {{ since }} · a decisão não se desfaz{% endblocktranslate %}</span></span><a class="btn btn-ghost btn-sm" href="{% url 'platform:privacy' %}">{% translate "Decidir" %}</a></li>{% endif %}
+      {% if platform_update_notice.apps %}<li class="pending-item"><span class="pending-icon tone-brand" aria-hidden="true">{% include "skeleton/web/components/icon.html" with name="updates"|concept_icon class="size-5" %}</span><span class="pending-text"><span class="pending-title">{% translate "Atualização de aplicativo disponível" %}</span><span class="pending-detail">{% translate "Confira o impacto antes de aprovar." %}</span></span><a class="btn btn-ghost btn-sm" href="{% url 'platform:updates-apps' %}">{% translate "Preparar" %}</a></li>{% endif %}
+      {% if platform_unread %}<li class="pending-item"><span class="pending-icon tone-brand" aria-hidden="true">{% include "skeleton/web/components/icon.html" with name="notifications"|concept_icon class="size-5" %}</span><span class="pending-text"><span class="pending-title">{% translate "Avisos não lidos" %}</span><span class="pending-detail">{% translate "Na caixa de avisos da plataforma." %}</span></span><a class="btn btn-ghost btn-sm" href="{% url 'platform:notifications' %}">{% translate "Abrir caixa" %}</a></li>{% endif %}
     </ul>
-    {% else %}<p class="text-sm text-body-subtle">{% translate "Nenhuma operação de atualização registrada." %}</p>{% endif %}
+    {% else %}<p class="flex items-center gap-2 text-sm text-body">{% include "skeleton/web/components/icon.html" with name="check-circle" class="size-5 text-fg-success" %}{% translate "Nada precisa de você agora." %}</p>{% endif %}
+  </section>
+  <section class="card" aria-labelledby="overview-core">
+    <div class="card-heading"><h2 id="overview-core">{% translate "Núcleo" %}</h2><a class="text-sm font-medium" href="{% url 'platform:updates' %}">{% translate "Ver atualizações" %}</a></div>
+    <p class="text-2xl/8 font-semibold text-heading">{% blocktranslate trimmed with version=core.version|default:"—" %}Versão {{ version }}{% endblocktranslate %}</p>
+    <p class="mt-2">{% if platform_update_notice.core or platform_update_notice.mode == "informative" %}{{ "pending"|status_badge:_("Atualização disponível") }}{% else %}{{ "succeeded"|status_badge:_("Tudo atualizado") }}{% endif %}</p>
+    <dl class="mt-5 grid grid-cols-[auto_1fr] gap-x-6 gap-y-3 border-t border-default-subtle pt-4 text-sm">
+      <dt class="text-body-subtle">{% translate "Origem" %}</dt><dd class="text-heading">{{ core.origin_label|default:"—" }}</dd>
+      <dt class="text-body-subtle">{% translate "Tema ativo" %}</dt><dd class="text-heading">{{ theme_name|default:_("Cobalto e Ardósia") }}</dd>
+    </dl>
   </section>
 </div>
+<div class="section-head"><h2>{% translate "Operações recentes" %}</h2><a class="text-sm font-medium" href="{% url 'platform:updates-operations' %}">{% translate "Ver histórico" %}</a></div>
+<div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Operação" %}</th><th scope="col">{% translate "Alvo" %}</th><th scope="col">{% translate "Estado" %}</th><th scope="col">{% translate "Quem" %}</th><th scope="col" class="col-date">{% translate "Data" %}</th></tr></thead><tbody>
+{% for operation in operations %}<tr><td data-label="{% translate "Operação" %}"><a class="cell-primary" href="{% url 'platform:updates-operation' operation.sysid %}">{{ operation.get_operation_display }}</a></td><td data-label="{% translate "Alvo" %}">{{ operation.target|default:"—" }}</td><td data-label="{% translate "Estado" %}">{% include "skeleton/web/platform/updates/state.html" %}</td><td data-label="{% translate "Quem" %}">{{ operation.author|default:"—" }}</td><td data-label="{% translate "Data" %}" class="col-date">{{ operation.created_at|moment }}</td></tr>
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 icon="updates"|concept_icon message=_("Nenhuma operação de atualização registrada.") hint=_("Atualizações e instalações aparecem aqui quando acontecerem.") %}{% endfor %}
+</tbody></table></div>
+<div class="message info mt-6" role="note">{% include "skeleton/web/components/icon.html" with name="info" class="size-5 shrink-0" %}<span>{% translate "Administrar a plataforma não dá acesso aos dados das organizações." %}</span></div>
 {% endblock %}

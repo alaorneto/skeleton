@@ -15,7 +15,6 @@ and ``domains_views``, #929), so ``views.<name>`` keeps resolving for the URLs a
 
 from django.core.exceptions import ValidationError
 from django.shortcuts import render
-from django.urls import reverse
 from django.utils.translation import gettext
 from django.views.decorators.http import require_safe
 
@@ -95,43 +94,62 @@ __all__ = [
 @platform_page
 @require_safe
 def overview(request):
+    """The instance at a glance (board S01): indicators, what needs the administrator, the core.
+
+    Only counts and the state the pages already read: nothing here calls the agent or the network
+    (the 300 ms budget), so the agent and the nodes stay on their own pages.
+    """
+    from django.utils import timezone
+
+    from skeleton.appearance.services import active_theme_name
+    from skeleton.jobs.models import Job
     from skeleton.system.app_registry import all_apps
     from skeleton.system.releases import CLOSED_PREVIEW_STATES
 
     from .updates import running_core
+    from .updates_common import _described
 
     User = _model("sk_accounts.User")
     Organization = _model("sk_tenancy.Organization")
-    TableDefinition = _model("sk_system.TableDefinition")
+    ErasureRequest = _model("sk_accounts.ErasureRequest")
     DeploymentOperation = _model("sk_system.DeploymentOperation")
+    month_start = timezone.localtime().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    humans = User.objects.filter(account_type="human")
+    erasures = ErasureRequest.objects.filter(status=ErasureRequest.Status.PENDING)
+    oldest_erasure = erasures.order_by("created_at").values_list("created_at", flat=True).first()
+    dead = Job.objects.filter(state=Job.State.DEAD)
+    dead_count = dead.count()
+    last_dead = dead.order_by("-updated_at").only("job_type", "attempts", "job_organization_id").first()
+    # Plans closed without running (#821) are history, not recent operations.
+    operations = _described(
+        DeploymentOperation.objects.exclude(state__in=CLOSED_PREVIEW_STATES).order_by("-created_at")[:5]
+    )
+    people = {
+        user.pk: user.get_full_name() or user.email
+        for user in User.objects.filter(pk__in={row.created_by for row in operations if row.created_by}).only(
+            "first_name", "last_name", "email"
+        )
+    }
+    for row in operations:
+        row.author = people.get(row.created_by, "")
     return render(
         request,
         "skeleton/web/platform/overview.html",
         {
             "platform_section": "overview",
             "core": running_core(),
-            "stats": [
-                (
-                    gettext("Usuários ativos"),
-                    User.objects.filter(is_active=True, account_type="human").count(),
-                    reverse("platform:users"),
-                ),
-                (
-                    gettext("Organizações ativas"),
-                    Organization.objects.filter(is_active=True).count(),
-                    reverse("platform:organizations"),
-                ),
-                (gettext("Aplicativos instalados"), len(list(all_apps())), reverse("platform:apps")),
-                (
-                    gettext("Tabelas catalogadas"),
-                    TableDefinition.objects.filter(available=True).count(),
-                    reverse("platform:catalog"),
-                ),
-            ],
-            # Plans closed without running (#821) are history, not recent operations.
-            "operations": DeploymentOperation.objects.exclude(state__in=CLOSED_PREVIEW_STATES).order_by("-created_at")[
-                :5
-            ],
+            "theme_name": active_theme_name(),
+            "now": timezone.now(),
+            "organizations_active": Organization.objects.filter(is_active=True).count(),
+            "organizations_this_month": Organization.objects.filter(created_at__gte=month_start).count(),
+            "identities": humans.count(),
+            "identities_active": humans.filter(is_active=True).count(),
+            "apps_installed": len(list(all_apps())),
+            "dead_jobs": dead_count,
+            "last_dead_job": last_dead,
+            "erasures_pending": erasures.count(),
+            "oldest_erasure": oldest_erasure,
+            "operations": operations,
         },
     )
 
