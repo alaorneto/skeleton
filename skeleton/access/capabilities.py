@@ -9,7 +9,7 @@ the last-administrator protection and the SQL deactivation guard.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from django.core.exceptions import PermissionDenied
 from django.utils.translation import gettext_lazy
@@ -164,6 +164,28 @@ def membership_holds_capability(membership: Membership) -> bool:
     return GroupRole.objects.filter(
         group_id__in=groups, role__is_builtin=True, role__code__in=privileged, role__deleted_at__isnull=True
     ).exists()
+
+
+def memberships_holding(capabilities: frozenset[str]) -> frozenset[Any]:
+    """Memberships of the current tenant holding any of ``capabilities`` by a role, directly or by a group.
+
+    The same rule as :func:`membership_holds_capability`, for every member at once (two queries):
+    the help scope job (#1328) marks who administers the organization.
+    """
+    from .models import GroupMember, GroupRole, MemberRole
+
+    codes = [code for code, role in BUILTIN_ROLES.items() if role.capabilities & capabilities]
+    if not codes:
+        return frozenset()
+    live_role = {"role__is_builtin": True, "role__code__in": codes, "role__deleted_at__isnull": True}
+    direct = set(MemberRole.objects.filter(**live_role).values_list("membership_id", flat=True))
+    groups = GroupRole.objects.filter(**live_role).values("group_id")
+    by_group = set(
+        GroupMember.objects.filter(group_id__in=groups, group__deleted_at__isnull=True).values_list(
+            "membership_id", flat=True
+        )
+    )
+    return frozenset(direct | by_group)
 
 
 def require_resource_capability(user: User, capability: str) -> None:

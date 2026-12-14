@@ -22,7 +22,7 @@ def _global_search(*, actor: Any, term: str, limit: int) -> Any:
     from . import content
 
     organization_id = current_context().organization_id
-    catalog = content.visible_catalog(actor=actor, platform=False)
+    catalog = content.person_catalog(actor=actor)
     found = content.search(catalog, term, limit=limit + 1)
     hits = tuple(
         ProviderHit(
@@ -47,7 +47,7 @@ def register() -> None:
         HelpCenter(
             owner_app=LABEL,
             urls="skeleton.contrib.helpcenter.help_urls",
-            platform_urls="skeleton.contrib.helpcenter.platform_help_urls",
+            account_urls="skeleton.contrib.helpcenter.account_help_urls",
         )
     )
     register_search_provider(

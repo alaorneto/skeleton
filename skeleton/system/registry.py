@@ -492,6 +492,14 @@ def register_core_specs():
             "global",
             (),
         ),
+        "sk_system.helpscope": (
+            gettext_lazy("Escopo da Ajuda"),
+            gettext_lazy(
+                "Apps efetivas e administração de cada membro numa organização, só rótulos de apps; lida pela própria pessoa."
+            ),
+            "organization",
+            (),
+        ),
         "sk_jobs.job": (
             gettext_lazy("Jobs"),
             gettext_lazy("Fila de trabalho em segundo plano; payload só com identificadores, sem dados de negócio."),

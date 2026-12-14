@@ -79,7 +79,7 @@ class HelpArticleData:
 def _catalog(actor: AbstractBaseUser) -> HelpCatalog:
     from . import content
 
-    return content.visible_catalog(actor=actor, platform=False)
+    return content.organization_catalog(actor=actor)
 
 
 def _url(article: HelpArticle) -> str:

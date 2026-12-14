@@ -1,10 +1,11 @@
 import uuid
 
+from django.conf import settings
 from django.db import models
 from django.utils.translation import gettext, gettext_lazy
 
 from skeleton.common.crypto import EncryptedTextField
-from skeleton.common.models import OrganizationRecord, SystemRecord
+from skeleton.common.models import OperationalRecord, OrganizationRecord, SystemRecord
 
 
 class TableDefinition(SystemRecord):
@@ -451,6 +452,37 @@ class OrganizationAddon(SystemRecord):
 
     def __str__(self):
         return f"{self.addon_organization_id} + {self.bundle_id}"
+
+
+class HelpScope(OperationalRecord):
+    """What one member's Ajuda may show from one organization (#1328): only app labels and a flag.
+
+    One row per active member of an organization, written only by the ``system.help_scope`` job
+    (``skeleton.system.help_scope``). ``apps`` are the labels of the apps effective there and
+    ``admin`` whether the member holds an administrative capability (``apps.manage`` or
+    ``members.manage``). A person reads her own rows of every organization (self-discovery by
+    ``user``), so the help catalog of one person needs no read of another tenant in the request;
+    no name, identifier or data of an organization other than its key ever leaves the row.
+    """
+
+    organization = models.ForeignKey(
+        "sk_tenancy.Organization", on_delete=models.PROTECT, related_name="sk_system_help_scopes"
+    )
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    apps = models.JSONField(default=list)
+    admin = models.BooleanField(default=False)
+    immutable_fields = ("user_id",)
+    # Frozen as self_discovery_column: a person lists her own rows of every organization.
+    self_discovery_field = "user"
+
+    class Meta(OperationalRecord.Meta):
+        constraints = [
+            models.UniqueConstraint(fields=("organization", "user"), name="sk_system_helpscope_once"),
+        ]
+        indexes = [models.Index(fields=("user",), name="sk_system_helpscope_user")]
+
+    def __str__(self):
+        return f"{self.user_id} {self.organization_id}"
 
 
 # Native client distribution (#606): defined next to their services, registered in this app.

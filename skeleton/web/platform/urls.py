@@ -336,7 +336,7 @@ urlpatterns = [
     path("updates/operations/<uuid:operation_id>/recover/", updates.recover, name="updates-recover"),
     path("updates/operations/<uuid:operation_id>/status-link/", updates.status_link, name="updates-status-link"),
 ]
-# The help center on the platform (#1278): /platform/help/, served by the app that registered it.
+# The help center's old platform address (#1278): /platform/help/ redirects to /help/ since #1328.
 from skeleton.web.help import platform_help_urlpatterns  # noqa: E402 - after the core routes
 
 urlpatterns += platform_help_urlpatterns()

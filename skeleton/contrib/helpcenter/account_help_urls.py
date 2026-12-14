@@ -1,4 +1,4 @@
-"""Routes of the help center on the platform: the core mounts them at ``/platform/help/``."""
+"""Routes of the help center outside any organization: the core mounts them at ``/help/`` (#1328)."""
 
 from django.urls import path
 

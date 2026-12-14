@@ -59,6 +59,7 @@ PUBLIC_CORE_NAMES: dict[str, frozenset[str] | None] = {
             "HelpCenter",
             "effective_help_catalog",
             "help_catalog",
+            "person_help_catalog",
             "register_help_center",
         }
     ),

@@ -1,10 +1,11 @@
-"""The pages of the help center (#1284), the same views in an organization and on the platform.
+"""The pages of the help center (#1284), the same views in an organization and outside one.
 
 The core mounts these URL modules at ``/o/<org>/help/`` (``help_urls``, namespace ``help``) and
-``/platform/help/`` (``platform_help_urls``, namespace ``platform:help``), with its own guard
-around each view: login, the tenant context and this app effective there, or the platform guard.
-The views only choose what the person sees (:mod:`skeleton.contrib.helpcenter.content`). The search
-is a POST with CSRF: the term never goes to a URL nor to a log.
+``/help/`` (``account_help_urls``, namespace ``account_help``, #1328), with its own guard around
+each view: login, the tenant context and this app effective there, or login alone outside an
+organization. Both show the person's articles (:mod:`skeleton.contrib.helpcenter.content`); an
+organization adds its sources and the actions of the ``help_actions`` slot. The search is a POST
+with CSRF: the term never goes to a URL nor to a log.
 """
 
 from __future__ import annotations
@@ -22,12 +23,12 @@ MAX_QUERY = 200
 
 
 def _scope(request: Any, organization_id: Any = None) -> dict[str, Any]:
-    platform = organization_id is None
-    catalog = content.visible_catalog(actor=request.user, platform=platform)
+    account = organization_id is None
+    catalog = content.person_catalog(actor=request.user)
     args: tuple[Any, ...]
-    if platform:
-        urls = {"home": reverse("platform:help:home"), "search": reverse("platform:help:search")}
-        namespace, args = "platform:help", ()
+    if account:
+        urls = {"home": reverse("account_help:home"), "search": reverse("account_help:search")}
+        namespace, args = "account_help", ()
     else:
         urls = {
             "home": reverse("help:home", kwargs={"organization_id": organization_id}),
@@ -36,15 +37,12 @@ def _scope(request: Any, organization_id: Any = None) -> dict[str, Any]:
         namespace, args = "help", (organization_id,)
     return {
         "catalog": catalog,
-        "platform": platform,
+        "account": account,
         "organization_id": organization_id,
         "help_urls": urls,
         "help_namespace": namespace,
         "help_args": args,
-        "template": "skeleton_helpcenter/platform_page.html"
-        if platform
-        else "skeleton_helpcenter/organization_page.html",
-        "platform_section": "help",
+        "template": "skeleton_helpcenter/page.html",
     }
 
 
@@ -61,7 +59,7 @@ def home(request: Any, organization_id: Any = None) -> Any:
         {
             "groups": content.by_category(catalog),
             "contextual": content.contextual(catalog, route),
-            "sources": () if values["platform"] else content.source_groups(actor=request.user),
+            "sources": () if values["account"] else content.source_groups(actor=request.user),
         }
     )
     return _render(request, "home", values)
@@ -105,7 +103,7 @@ def search(request: Any, organization_id: Any = None) -> Any:
     query = request.POST.get("q", "")
     query = query[:MAX_QUERY] if isinstance(query, str) else ""
     results = content.search(values["catalog"], query) if query.strip() else ()
-    sources = () if values["platform"] or not query.strip() else content.source_groups(actor=request.user, term=query)
+    sources = () if values["account"] or not query.strip() else content.source_groups(actor=request.user, term=query)
     # Each result with the label of its subject (board 70): read from the catalog, no query.
     labelled = [(article, getattr(values["catalog"].category(article.category), "label", "")) for article in results]
     values.update(

@@ -36,6 +36,15 @@ A exceção é a API REST: `GET /api/v1/o/<org>/search/?q=…` continua `GET` pa
 
 O que um provedor mostra no título e no detalhe de um resultado é dado da app, lido com a autorização dela: só aparece o que a tela aberta pelo resultado já mostra àquela pessoa, e conteúdo sensível nunca entra na busca ([o que não entra](extending.md#provedores-de-busca)). O grupo "Pessoas" do núcleo mostra nome e email dos membros apenas a quem já lê a lista de membros.
 
+## Ajuda da pessoa
+
+A Ajuda mostra a cada pessoa os artigos das apps das organizações dela, em qualquer tela ([#1328](https://github.com/alaorneto/skeleton/issues/1328), [uma Ajuda por pessoa](extending.md#artigos-de-ajuda-e-central-de-ajuda)). Para isso, o núcleo guarda por membro e organização só o que decide quais artigos aparecem (`HelpScope`):
+
+- **O que fica:** o `sysid` da pessoa e da organização, os rótulos das apps efetivas ali (como `skeleton_support`) e se a pessoa administra a organização. Nenhum nome, email, dado de app ou registro da organização.
+- **Quem lê:** só a própria pessoa (autodescoberta por `user_id`). A página não diz de que organização veio um artigo, nem a mostra no HTML; as fontes de artigos e as ações da organização só aparecem dentro dela.
+- **Quanto tempo:** a linha é apagada pelo job `system.help_scope` quando a pessoa deixa a organização, na próxima atualização (até uma hora, ou logo depois do evento de saída).
+- **Busca:** o termo buscado na Ajuda segue as mesmas regras da [busca global](#termo-da-busca-global): só por `POST`, fora da URL e dos logs.
+
 ## Exportação dos próprios dados
 
 Em `/profile/privacy/`, a pessoa baixa um ZIP com `dados.json` ([#190](https://github.com/alaorneto/skeleton/issues/190)). O arquivo traz:

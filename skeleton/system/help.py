@@ -6,14 +6,18 @@ Two contracts, both public to apps (``skeleton.system.import_boundary.PUBLIC_COR
   :mod:`skeleton.system.packaging.help_articles`). :func:`help_catalog` reads every installed
   app's articles once per process, as immutable values: code never changes at runtime. An app
   whose articles fail the rules is left out of the catalog and reported by check ``E071``; the app
-  itself loads normally. :func:`effective_help_catalog` keeps, inside an organization, only the
-  apps effective there.
+  itself loads normally. :func:`person_help_catalog` keeps the articles one person reads, the
+  same wherever she opens the Ajuda (#1328): ``member`` articles of the apps effective in her
+  organizations, ``organization_admin`` ones of the organizations she administers and
+  ``platform`` ones when she holds a platform role (:mod:`skeleton.system.help_scope`).
+  :func:`effective_help_catalog` keeps, inside an organization, only the apps effective there.
 - **Help center.** One app registers the help center with :func:`register_help_center` in
   ``AppConfig.ready()``. The core mounts the center's URL modules at the fixed routes
-  ``/o/<org>/help/`` and ``/platform/help/`` (``skeleton.web.help``) and shows the **Ajuda**
-  button in the header where the center is effective. The core never imports the center: it only
-  knows its label and the names of its URL modules. A second, different registration is refused
-  and reported by check ``E072``.
+  ``/o/<org>/help/`` and ``/help/`` (``skeleton.web.help``; ``/platform/help/`` redirects to
+  ``/help/``) and shows the **Ajuda** button in the header of every page whose person has some
+  article to read, except inside an organization where the center is not effective. The core
+  never imports the center: it only knows its label and the names of its URL modules. A second,
+  different registration is refused and reported by check ``E072``.
 
 The catalog holds data only: Markdown of the closed dialect (rendered by
 ``skeleton.common.markdown.render_html``), never HTML, paths or code.
@@ -76,11 +80,10 @@ class HelpCatalog:
 
     def only(self, *, apps: frozenset[str] | None = None, audiences: tuple[str, ...] = AUDIENCES) -> HelpCatalog:
         """The same catalog with only the articles of ``apps`` and ``audiences``, and their categories."""
-        articles = tuple(
-            article
-            for article in self.articles
-            if (apps is None or article.app_label in apps) and article.audience in audiences
-        )
+        return self._keep(lambda article: (apps is None or article.app_label in apps) and article.audience in audiences)
+
+    def _keep(self, wanted: Any) -> HelpCatalog:
+        articles = tuple(article for article in self.articles if wanted(article))
         used = {article.category for article in articles}
         return HelpCatalog(tuple(category for category in self.categories if category.id in used), articles)
 
@@ -89,14 +92,17 @@ class HelpCatalog:
 class HelpCenter:
     """The help center of the instance, registered by its owner app.
 
-    ``urls`` and ``platform_urls`` are dotted names of URL modules of the owner app; the core
-    mounts them under ``/o/<org>/help/`` (namespace ``help``) and ``/platform/help/`` (namespace
-    ``platform:help``). Each must name one route ``home``: the target of the header button.
+    ``urls`` and ``account_urls`` are dotted names of URL modules of the owner app; the core
+    mounts them under ``/o/<org>/help/`` (namespace ``help``) and ``/help/`` (namespace
+    ``account_help``, #1328), outside any organization. Each must name one route ``home``: the
+    target of the header button. ``platform_urls`` is still accepted and no longer mounted:
+    ``/platform/help/`` redirects to ``/help/``.
     """
 
     owner_app: str
     urls: str
     platform_urls: str = ""
+    account_urls: str = ""
 
 
 _CACHE: dict[str, Any] = {"catalog": None, "problems": None}
@@ -186,6 +192,28 @@ def effective_help_catalog(*, audiences: tuple[str, ...] = AUDIENCES) -> HelpCat
     return catalog.only(apps=effective, audiences=audiences)
 
 
+def person_help_catalog(user: Any, *, organization_ids: Any = None) -> HelpCatalog:
+    """The articles ``user`` reads (#1328), the same on every page; empty without a help center.
+
+    ``member`` articles of the apps effective in her organizations where the center is effective,
+    ``organization_admin`` ones of the organizations she administers and ``platform`` ones when
+    she holds a platform role (:func:`skeleton.system.help_scope.person_help_scope`).
+    """
+    from .help_scope import person_help_scope
+
+    scope = person_help_scope(user, organization_ids=organization_ids)
+    if scope.empty:
+        return HelpCatalog((), ())
+    allowed = {"member": scope.member_apps, "organization_admin": scope.admin_apps}
+    return help_catalog()._keep(
+        lambda article: (
+            scope.platform
+            if article.audience == "platform"
+            else article.app_label in allowed.get(article.audience, frozenset())
+        )
+    )
+
+
 def register_help_center(center: HelpCenter) -> HelpCenter:
     """Register in ``AppConfig.ready()``; never raises, so one app never stops the instance.
 
@@ -200,6 +228,9 @@ def register_help_center(center: HelpCenter) -> HelpCenter:
         return _centers[0]
     if not _centers:
         _centers.append(center)
+        from .help_scope import register_help_scope_consumers
+
+        register_help_scope_consumers()  # The copy is only read with a center (#1328).
     return center
 
 
@@ -226,7 +257,7 @@ def help_center_problems() -> list[str]:
 
     config = next((item for item in apps.get_app_configs() if item.label == manifest.app_label), None)
     package = config.name if config is not None else ""
-    for name in (center.urls, center.platform_urls):
+    for name in (center.urls, center.platform_urls, center.account_urls):
         if name and package and not name.startswith(package + "."):
             problems.append(f"{center.owner_app}: {name} is not a module of the owner app")
     if not center.urls:
@@ -241,5 +272,8 @@ def _reject(problem: str) -> None:
 
 def unregister_help_center() -> None:
     """Tests only: remove the registration (restore it at the end of the test)."""
+    from .help_scope import unregister_help_scope_consumers
+
     _centers.clear()
     _rejected.clear()
+    unregister_help_scope_consumers()

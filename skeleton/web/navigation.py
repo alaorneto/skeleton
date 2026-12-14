@@ -919,7 +919,7 @@ def _signed_in_shell(request: HttpRequest, user: Any, site: Any) -> dict[str, An
     }
     organization_id = current_context().organization_id
     if organization_id is None:
-        values["help_url"] = _platform_help_url(request, user)
+        values["help_url"] = _account_help_url(request, user, organization_ids)
         return values
     from .slots import shell_shortcuts
 
@@ -989,19 +989,22 @@ def _organization_help_url(request: HttpRequest, organization_id: Any) -> str:
     return help_link(request, organization_id=organization_id)
 
 
-def _platform_help_url(request: HttpRequest, user: Any) -> str:
-    """On the platform's pages, the Ajuda button for whoever holds a platform role (#1278)."""
-    from skeleton.accounts.platform import is_platform_admin, platform_capabilities
-    from skeleton.system.help import help_center
+def _account_help_url(request: HttpRequest, user: Any, organization_ids: list[Any]) -> str:
+    """Outside an organization (account, list of organizations, platform): ``/help/`` (#1328).
+
+    Only when the person has some article to read: the help scope she copies from her
+    organizations and her platform role (``skeleton.system.help.person_help_catalog``).
+    """
+    from skeleton.system.help import help_center, person_help_catalog
 
     from .help import help_link
 
     center = help_center()
-    if center is None or not center.platform_urls or not request.path.startswith("/platform/"):
+    if center is None or not center.account_urls:
         return ""
-    if not (is_platform_admin(user) or platform_capabilities(user)):
+    if not person_help_catalog(user, organization_ids=organization_ids).articles:
         return ""
-    return help_link(request, platform=True)
+    return help_link(request)
 
 
 def navigation_facts(request: HttpRequest, user: Any, organization_id: Any) -> dict[str, Any]:

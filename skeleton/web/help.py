@@ -1,13 +1,16 @@
-"""The fixed routes of the help center (#1278): ``/o/<org>/help/`` and ``/platform/help/``.
+"""The fixed routes of the help center (#1278): ``/o/<org>/help/`` and ``/help/`` (#1328).
 
 The help center is an app (``skeleton.system.help.register_help_center``); the core never imports
 it. Here the core mounts the URL modules the center named, cloned with a guard around each view:
 
 - in an organization: login, the tenant context, the owner app effective there (else 404, as
   for any app route) and the administrative MFA gate;
-- on the platform: ``platform_page`` for whoever holds a platform role, in the global context.
+- outside any organization (``/help/``, the account's pages, the list of organizations and the
+  platform): login, in the global context, like the account's own pages. The articles are the
+  person's (``skeleton.system.help.person_help_catalog``), the same as in an organization.
 
-No center registered means no route: both prefixes answer 404.
+``/platform/help/`` (the platform's help before #1328) redirects to ``/help/``, keeping the path
+below it and the ``from`` parameter. No center registered means no route: every prefix answers 404.
 """
 
 from __future__ import annotations
@@ -83,10 +86,16 @@ def _organization_guard(center: Any) -> Any:
     return protect
 
 
-def _platform_guard(callback: Any) -> Any:
-    from skeleton.web.platform.guards import platform_page
+def _account_guard(callback: Any) -> Any:
+    @wraps(callback)
+    def guarded(request: Any, *args: Any, **kwargs: Any) -> Any:
+        if not request.user.is_authenticated:
+            from django.contrib.auth.views import redirect_to_login
 
-    return platform_page(any_role=True)(callback)
+            return redirect_to_login(request.get_full_path())
+        return callback(request, *args, **kwargs)
+
+    return guarded
 
 
 def _patterns(module_name: str) -> list[Any]:
@@ -105,15 +114,45 @@ def organization_help_urlpatterns() -> list[Any]:
     return [path(f"{ORG}help/", include((guarded, "help"), namespace="help"))]
 
 
-def platform_help_urlpatterns() -> list[Any]:
-    """``/platform/help/…`` (namespace ``platform:help``) when the center serves the platform."""
+def account_help_urlpatterns() -> list[Any]:
+    """``/help/…`` (namespace ``account_help``) when the center serves the pages outside an organization."""
     from skeleton.system.help import help_center
 
     center = help_center()
-    if center is None or not center.platform_urls:
+    if center is None or not center.account_urls:
         return []
-    guarded = _clone(_patterns(center.platform_urls), _platform_guard)
-    return [path("help/", include((guarded, "help"), namespace="help"))]
+    guarded = _clone(_patterns(center.account_urls), _account_guard)
+    return [path("help/", include((guarded, "account_help"), namespace="account_help"))]
+
+
+def _to_account_help(request: Any, rest: str = "") -> Any:
+    """``/platform/help/<rest>`` → ``/help/<rest>``, keeping only ``from`` (checked again there)."""
+    from urllib.parse import urlencode
+
+    from django.http import HttpResponseRedirect
+    from django.urls import reverse
+
+    target = reverse("account_help:home") + rest
+    value = request.GET.get(ORIGIN_PARAMETER, "")
+    if isinstance(value, str) and value:
+        target += "?" + urlencode({ORIGIN_PARAMETER: value})
+    return HttpResponseRedirect(target)
+
+
+def platform_help_urlpatterns() -> list[Any]:
+    """``/platform/help/…`` (namespace ``platform:help``): a redirect to ``/help/`` since #1328."""
+    from django.urls import re_path
+
+    from skeleton.system.help import help_center
+
+    center = help_center()
+    if center is None or not center.account_urls:
+        return []
+    redirects = [
+        path("", _to_account_help, name="home"),
+        re_path(r"^(?P<rest>(?:[a-z0-9_-]+/)+)$", _to_account_help),
+    ]
+    return [path("help/", include((redirects, "help"), namespace="help"))]
 
 
 def origin_route(request: Any, catalog: Any) -> str:
@@ -125,8 +164,11 @@ def origin_route(request: Any, catalog: Any) -> str:
     return value if isinstance(value, str) and value in catalog.route_keys else ""
 
 
-def help_link(request: Any, *, organization_id: Any = None, platform: bool = False) -> str:
-    """The header's Ajuda URL for this page, with the origin when the catalog explains the page."""
+def help_link(request: Any, *, organization_id: Any = None) -> str:
+    """The header's Ajuda URL for this page, with the origin when the catalog explains the page.
+
+    Inside an organization ``/o/<org>/help/``; elsewhere ``/help/``.
+    """
     from urllib.parse import urlencode
 
     from django.urls import NoReverseMatch, reverse
@@ -135,8 +177,8 @@ def help_link(request: Any, *, organization_id: Any = None, platform: bool = Fal
 
     try:
         url = (
-            reverse("platform:help:home")
-            if platform
+            reverse("account_help:home")
+            if organization_id is None
             else reverse("help:home", kwargs={"organization_id": organization_id})
         )
     except NoReverseMatch:
