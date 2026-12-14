@@ -15,6 +15,7 @@ from psycopg import sql
 
 from skeleton.access.models import Role
 from skeleton.tenancy.models import Organization
+from skeleton.testing import schema as kit_schema
 from tools import integration_database as idb
 
 # The fingerprint includes rows: the test precondition must not open apps before comparing (#22).
@@ -355,7 +356,7 @@ def test_the_whole_comparison_fails_loudly_when_the_reuse_leaves_a_row(reuse, mo
     pair, template, state = reuse
     _write_like_a_test()
     # A defect of the reuse itself, not a change of the test: it must never pass as a clean schema.
-    monkeypatch.setattr(idb, "_delete_written_rows", lambda state, dirty: None)
+    monkeypatch.setattr(kit_schema, "_delete_written_rows", lambda state, dirty: None)
 
     with pytest.raises(RuntimeError, match="rows left in"):
         idb.reuse_schema(state, template, verify=True)
@@ -374,10 +375,42 @@ def test_reuse_switched_off_recreates_the_schema_for_every_test(reuse, monkeypat
 def test_every_nth_reuse_is_compared_with_the_whole_fingerprint(reuse, monkeypatch):
     pair, template, state = reuse
     calls = []
-    original = idb._fingerprint
-    monkeypatch.setattr(idb, "_fingerprint", lambda connection: calls.append(1) or original(connection))
+    original = kit_schema._fingerprint
+    monkeypatch.setattr(kit_schema, "_fingerprint", lambda connection: calls.append(1) or original(connection))
     monkeypatch.setenv(idb.REUSE_VERIFY_ENV, "2")
     state.reused = 0
 
     assert [idb.template_schema(pair, template) for _ in range(4)] == ["reuse"] * 4
     assert len(calls) == 2
+
+
+def test_a_test_that_starts_from_another_template_gets_the_restore(reuse):
+    """A snapshot of the rows some fixtures write is a second template of the same database (#1340).
+
+    The schema is reused only between tests that start from the same template; switching to the
+    snapshot, or back to the migrated schema, recreates it from the one the test asks for.
+    """
+    pair, template, state = reuse
+    _write_like_a_test()
+    snapshot = idb.dump_schema(pair)
+    organizations = Organization._meta.db_table
+    with psycopg.connect(pair.owner, autocommit=True) as owner:
+        refusals = idb.schema_reuse_refusals().get(idb._OTHER_TEMPLATE, 0)
+        assert idb.template_schema(pair, snapshot) == "restore"
+        assert idb.current_schema_reuse(pair).template is snapshot
+        assert _rows_without_rls(owner, organizations) == 1
+
+        # A test that started from the snapshot writes more; the next one that asks for it reuses.
+        _probe(owner)
+        assert idb.template_schema(pair, snapshot) == "reuse", idb.current_schema_reuse(pair).reason
+        assert _rows_without_rls(owner, organizations) == 1
+        assert (
+            owner.execute("SELECT count(*) FROM skeleton.django_migrations WHERE app = %s", (PROBE_APP,)).fetchone()[0]
+            == 0
+        )
+
+        assert idb.template_schema(pair, template) == "restore"
+        assert idb.current_schema_reuse(pair).template is template
+        assert _rows_without_rls(owner, organizations) == 0
+        assert _differences(idb.schema_fingerprint(pair), template.fingerprint) == {}
+        assert idb.schema_reuse_refusals()[idb._OTHER_TEMPLATE] == refusals + 2

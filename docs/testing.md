@@ -197,13 +197,13 @@ Com `pytest -n`, cada worker utiliza o banco `<prefixo>_gwN_skeleton_test`, deri
 
 Antes de cada teste, a fixture encerra conexões pendentes e, usando a role owner, devolve **somente o schema `skeleton`** ao estado do template — recriando o schema ou, quando o teste anterior apenas gravou linhas, limpando essas linhas e conferindo o resultado contra o template. Em seguida, todas as verificações de aplicação e RLS voltam a usar a role runtime. A fixture não cria bancos nem roles e não toca em dados fora do schema; operações de DDL e reset são serializadas. Se faltar DSN, sufixo ou marcador, corrija o ambiente: a ausência de qualquer requisito nunca autoriza reset automático nem desativação da barreira.
 
-As barreiras (`disposable_database_pair`, `reset_schema` e a verificação do owner) vivem em `skeleton/testing/database.py`, distribuídas no wheel, e são reexportadas por `tools/integration_database.py`. Esse mesmo módulo fornece a fixture `skeleton_db` para projetos derivados: ela migra uma vez por processo, captura o schema migrado como template via `pg_dump`, restaura-o antes de cada teste, devolve a conexão à role runtime e mantém apps fechadas por padrão; em workers do `pytest-xdist`, seleciona automaticamente o banco do worker antes do primeiro teste. A suíte do núcleo mantém sua própria fixture sobre essa base, acrescentando cache do template entre execuções, reaproveitamento do schema entre testes e o comportamento de `closed_app_defaults`. As variáveis da fixture distribuída estão detalhadas em [Fixture distribuída em paralelo e com template](#fixture-distribuída-em-paralelo-e-com-template).
+As barreiras (`disposable_database_pair`, `reset_schema` e a verificação do owner) vivem em `skeleton/testing/database.py`, distribuídas no wheel, e são reexportadas por `tools/integration_database.py`. Esse mesmo módulo fornece a fixture `skeleton_db` para projetos derivados: ela lê o template do schema migrado do cache ou migra uma vez por processo e o captura via `pg_dump`, deixa o schema no template antes de cada teste (reaproveitando-o ou recriando-o), devolve a conexão à role runtime e mantém apps fechadas por padrão; em workers do `pytest-xdist`, seleciona automaticamente o banco do worker antes do primeiro teste. O cache do template e o reaproveitamento do schema vivem em `skeleton/testing/schema.py`, também no wheel ([#1340](https://github.com/alaorneto/skeleton/issues/1340)). A suíte do núcleo mantém sua própria fixture sobre essa base, acrescentando as árvores de código da sua chave de cache e o comportamento de `closed_app_defaults`. As variáveis da fixture distribuída estão detalhadas em [Fixture distribuída em paralelo e com template](#fixture-distribuída-em-paralelo-e-com-template).
 
 **Template da sessão.** O schema de cada teste vem da fixture `postgres_template`, que aplica as migrations uma única vez e captura estrutura e dados do schema com `pg_dump --schema=skeleton` rodando como `skeleton_owner`. Quando precisa recriar o schema, `restore_schema()` apaga o schema, recria-o e executa o SQL capturado em uma única transação como owner — substituindo o custo anterior de cerca de 4 s por teste para rodar `migrate`. Durante a restauração, `GRANT CREATE` é concedido temporariamente a `skeleton_audit_writer` para transferir a ownership das funções de auditoria, repetindo o que faz `InstallRecordInfrastructure`. A transação do owner roda com `synchronous_commit=off`, pois um schema de fixture perdido em queda é simplesmente recriado no teste seguinte.
 
 Esse template não equivale a `--reuse-db`: nenhum teste herda dados de outro. `tests/integration_postgres/test_schema_template.py` compara o schema restaurado com o migrado — tabelas, colunas, constraints, índices, triggers, funções, policies, flags de RLS, owners, ACLs, sequências e dados — e comprova que a verificação falha se faltar uma policy, trigger, grant, `FORCE RLS` ou linha. Na comparação de ACLs, consideram-se os privilégios efetivos (uma ACL `NULL` equivale ao `acldefault()` do owner), porque um `REVOKE` pode gravar uma ACL explícita idêntica ao padrão que o `pg_dump` omite e o restore recria como `NULL`. Da mesma forma, expressões de `CHECK` e índices com predicado ou expressão passam por uma verificação de ida e volta — o fingerprint recria cada `CHECK` (como `NOT VALID`) e cada índice em uma transação revertida e compara o texto devolvido pelo PostgreSQL, neutralizando casts movidos sem mudança semântica (como `IN` sobre `varchar`).
 
-**Reaproveitamento do schema entre testes.** Como recriar o schema gera cerca de 760 criações e 760 remoções de arquivos no servidor, mas a imensa maioria dos testes apenas grava linhas sem tocar na estrutura, a fixture do núcleo só recria o schema quando necessário (`template_schema()` em `tools/integration_database.py`). Logo após uma restauração completa, ela registra o estado do template: linhas semeadas pelas migrations, valor de cada sequência, flags de RLS, estado dos triggers e um marcador de catálogo. Antes do teste seguinte do mesmo worker, como `skeleton_owner`, ela executa quatro passos:
+**Reaproveitamento do schema entre testes.** Como recriar o schema gera cerca de 760 criações e 760 remoções de arquivos no servidor, mas a imensa maioria dos testes apenas grava linhas sem tocar na estrutura, a fixture do núcleo só recria o schema quando necessário (`template_schema()` em `skeleton/testing/schema.py`, reexportado por `tools/integration_database.py`). Logo após uma restauração completa, ela registra o estado do template: linhas semeadas pelas migrations, valor de cada sequência, flags de RLS, estado dos triggers e um marcador de catálogo. Antes do teste seguinte do mesmo worker, como `skeleton_owner`, ela executa quatro passos:
 
 1. **Confere o marcador do catálogo.** Para cada catálogo do schema (tabelas, colunas, defaults, constraints, índices, triggers, policies, funções, tipos, valores de enum, sequências, regras, privilégios padrão e dependências do próprio schema), compara a contagem de linhas, o máximo e a soma de `xmin`. Como todo DDL insere, altera ou remove entradas de catálogo com o ID da transação que o executou, qualquer divergência dispara a recriação completa do schema.
 2. **Apaga as linhas em uma única transação.** Nas tabelas com conteúdo gravado, suspende temporariamente `FORCE ROW LEVEL SECURITY` e os triggers de usuário, remove as linhas em um único comando (preservando, nas tabelas semeadas, apenas as linhas do template) e devolve todas as sequências aos valores do template.
@@ -230,7 +230,7 @@ Esse mecanismo não é `--reuse-db`, flush nem `TRUNCATE`: nenhum teste herda li
 - policy removida, `FORCE ROW LEVEL SECURITY` suspenso ou schema recriado externamente são recusados sem limpeza e redirecionados para restauração completa;
 - uma trava de outra conexão aborta o reaproveitamento sem deixar flags ou triggers alterados.
 
-A fixture distribuída (`skeleton.testing.database.skeleton_db`) não faz reaproveitamento e continua recriando o schema a cada teste.
+A fixture distribuída (`skeleton.testing.database.skeleton_db`) faz o mesmo reaproveitamento. Uma suíte pode usar mais de um template no mesmo banco, como um snapshot das linhas gravadas por algumas fixtures: o schema só é reaproveitado entre testes que partem do mesmo template (o mesmo objeto `SchemaTemplate`), e um teste que pede outro recebe a recriação a partir dele, contada como `the test starts from another template`.
 
 **Cache em disco do template.** Entre execuções locais, o template pode ser lido de `var/test-template-cache` (ignorado pelo Git). A chave é um SHA-256 de tudo o que molda o schema migrado: todos os arquivos de código e dados de `skeleton/`, `config/`, `applications/` e `examples/`, além de `tools/integration_database.py` e `tests/conftest.py`, `INSTALLED_APPS`, `MIGRATION_MODULES`, `DJANGO_SETTINGS_MODULE`, as variáveis `SKELETON_*` do projeto (excluindo `SKELETON_TEST_*`, URLs e worker), as versões das bibliotecas instaladas e as versões do PostgreSQL e do `pg_dump`. O arquivo de cache guarda apenas o SQL do dump e o fingerprint; entradas com outra chave, formato desconhecido, malformadas ou contendo meta-comandos do `psql` são ignoradas e provocam nova migração. A chave é propositalmente ampla: editar fora de `tests/` custa uma migração, enquanto esquecer uma entrada custaria um schema desatualizado. No CI, nenhum cache vem de fora: cada job usa um diretório vazio no runner, migra uma vez de verdade e compartilha o template apenas entre os workers do mesmo job. O cache nunca reaproveita dados entre testes.
 
@@ -248,15 +248,43 @@ A fixture `skeleton.testing.database.skeleton_db` reconhece as mesmas variáveis
 | `PYTEST_XDIST_WORKER` (definida pelo `pytest-xdist`) | O worker `gwN` usa `<base>_gwN_skeleton_test`, derivado das duas URLs; a fixture reescreve as duas variáveis no processo e subprocessos herdam o banco do worker. Se o banco do worker não abrir, a execução para com erro de uso. |
 | `SKELETON_TEST_PG_DUMP` | Caminho do `pg_dump` usado para o template (padrão: o do `PATH`). Sem `pg_dump`, cada teste migra (mais devagar, sem erro). |
 | `SKELETON_TEST_POSTGRES_TEMPLATE=0` | Desliga o template e migra em cada teste (para depurar migrations). |
+| `SKELETON_TEST_TEMPLATE_CACHE` | Diretório do cache do template entre execuções (padrão: `skeleton-schema-template` no cache do pytest, `.pytest_cache`; sem o cache do pytest, nenhum). `0` desliga o cache. No CI, aponte para um diretório vazio do job, para que cada execução prove as migrations uma vez. |
+| `SKELETON_TEST_SCHEMA_REUSE=0` | Recria o schema em todos os testes, sem reaproveitamento. |
+| `SKELETON_TEST_SCHEMA_REUSE_VERIFY=N` | Compara um reaproveitamento em N com o fingerprint inteiro do template (padrão 25; `0` nunca). |
 
-Na fixture distribuída, o template tem escopo por processo: cada worker migra uma vez e restaura antes de cada teste, sem cache entre execuções nem reaproveitamento de schema entre testes (exclusivo da suíte do núcleo). `skeleton.testing.database.SCHEMA_STATS` contabiliza as migrações e restaurações do processo. Para executar com `pytest -n N`, provisione um banco por worker além do banco base:
+Na fixture distribuída, o template vem do cache quando nada que molda o schema mudou desde a execução anterior. A chave cobre o que a do núcleo cobre, mas as fontes são os diretórios das apps instaladas que não estão dentro de uma distribuição instalada e o módulo de settings (`installed_app_sources()`); uma app instalada como distribuição entra pela versão. Sem o template no cache, um worker migra e grava, e os demais esperam por ele. Antes de cada teste, o schema é reaproveitado ou recriado, como na suíte do núcleo. `skeleton.testing.database.SCHEMA_STATS` contabiliza, no processo, as migrações, os templates lidos do cache, as recriações e os reaproveitamentos; com o plugin `-p skeleton.testing.database`, a execução termina com uma linha desses totais, somados entre os workers. Para executar com `pytest -n N`, provisione um banco por worker além do banco base:
 
 ```sh
 python -m skeleton.testing.database provision --database ci_skeleton_test --workers 4
 python -m pytest -n 4 -p skeleton.testing.database
 ```
 
-Importar a fixture no `conftest.py` já é suficiente para os workers funcionarem. O plugin opcional `-p skeleton.testing.database` verifica uma única vez, antes de subir qualquer worker, se todos os bancos existem e se a tabela de locks comporta as restaurações simultâneas. `tests/integration/test_distributed_database_fixture.py` exercita a fixture em um projeto externo (um `conftest.py` mínimo sobre `skeleton.testing.host.settings`) confirmando uma migração e uma restauração por teste, e `tests/unit/test_integration_database.py` cobre o módulo do kit.
+Importar a fixture no `conftest.py` já é suficiente para os workers funcionarem. O plugin opcional `-p skeleton.testing.database` verifica uma única vez, antes de subir qualquer worker, se todos os bancos existem e se a tabela de locks comporta as restaurações simultâneas. `tests/integration/test_distributed_database_fixture.py` exercita a fixture em um projeto externo (um `conftest.py` mínimo sobre `skeleton.testing.host.settings`) confirmando, numa primeira execução, uma migração, uma recriação e o reaproveitamento nos demais testes e, numa segunda, o template lido do cache sem migrar; `tests/unit/test_integration_database.py` cobre os módulos do kit.
+
+**Fixture própria de um projeto derivado.** Um projeto que precisa de outra fixture de banco (snapshots das linhas de algumas fixtures, por exemplo) monta a sua sobre as mesmas peças públicas de `skeleton.testing.schema`, sem copiar código do núcleo:
+
+```python
+from skeleton.testing.database import SCHEMA_STATS, dump_schema
+from skeleton.testing.schema import cached_schema_template, register_schema_summary, template_cache_dir, template_schema
+
+
+def pytest_configure(config):
+    register_schema_summary(config.pluginmanager)  # a linha final com os totais
+
+
+# Uma vez por processo: o template do cache, ou migrate + dump_schema, gravado para a próxima execução.
+template, cached = cached_schema_template(
+    pair,
+    template_cache_dir(ROOT / "var" / "test-template-cache"),
+    build=migrate_and_dump,
+    sources=[ROOT / "minha_app", ROOT / "conftest.py"],
+    root=ROOT,
+)
+# Antes de cada teste: o template de que ele parte (o migrado ou um snapshot), reaproveitado ou recriado.
+SCHEMA_STATS[template_schema(pair, template)] += 1
+```
+
+`sources` são os arquivos e diretórios que formam o schema (código, migrations, settings e o próprio `conftest.py`), largos de propósito: uma edição custa uma migração, uma fonte esquecida custaria um schema errado. Um snapshot é um `SchemaTemplate` de `dump_schema(pair)` tirado depois das fixtures e guardado pelo processo; passá-lo a `template_schema` faz os testes que partem dele reaproveitarem o schema entre si.
 
 ### Projeto hospedeiro para apps em repositório próprio
 
