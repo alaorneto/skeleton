@@ -78,6 +78,9 @@ class Web(BaseHTTPRequestHandler):
                 return self.reply(200, page())  # Still preparing: only the status region.
             return self.reply(200, page(form(None)))
         if path == f"/platform/updates/operations/{OPERATION}/":
+            if state.get("approved") and state.get("refused_by_agent"):
+                code = '<div class="message error"><span>Código para o suporte: <code>recovery_or_operation_pending</code></span></div>'
+                return self.reply(200, page(state="submission_failed") + code)
             if state.get("approved"):
                 state["reads"] = state.get("reads", 0) + 1
                 if state["reads"] < 3:
@@ -85,7 +88,8 @@ class Web(BaseHTTPRequestHandler):
                 return self.reply(200, page(state="succeeded"))
             fields = '<input type="hidden" name="revision" value="1"><input type="hidden" name="plan_digest" value="d">'
             retry = '<input type="hidden" name="intent" value="retry">'
-            return self.reply(200, page(form("", fields + retry), form("", fields), state="preview"))
+            flash = state.get("refusal", "")
+            return self.reply(200, flash + page(form("", fields + retry), form("", fields), state="preview"))
         if path == "/deployment-status/":
             phase = state.get("phase")
             return self.reply(200, f'{{"phase": "{phase}"}}') if phase else self.reply(404, "")
@@ -141,6 +145,15 @@ class Web(BaseHTTPRequestHandler):
         if self.path == f"/platform/updates/operations/{OPERATION}/":
             if "intent" in values:
                 return self.reply(400, "retry is not approval")
+            if self.state.get("refuse_approval"):
+                # As the screen does (#1338): the plan again, with what went wrong.
+                self.state["refusal"] = (
+                    '<div data-flash-messages><div role="status" class="message error" data-flash>'
+                    '<svg><use href="#error"></use></svg><div class="min-w-0 flex-1">O plano mudou ou a\n'
+                    '  instalação mudou desde a prévia.</div><button type="button" data-flash-close>'
+                    '<svg></svg></button><input type="hidden" name="x"></div></div>'
+                )
+                return self.reply(302, location=f"/platform/updates/operations/{OPERATION}/")
             self.state["approved"] = values
             return self.reply(302, location=f"/platform/updates/operations/{OPERATION}/")
         if self.path == "/platform/updates/agent-settings/auto_rollback/":
@@ -176,6 +189,32 @@ def test_the_operator_updates_through_the_screens(web, tmp_path, subtests):
         assert Web.state["approved"] == {"csrfmiddlewaretoken": TOKEN, "revision": "1", "plan_digest": "d"}
     with subtests.test("the agent form of the plan page was not sent"):
         assert not any(entry[:2] == ("POST", "/platform/updates/agent/") for entry in Web.log)
+
+
+def test_a_refused_approval_stops_at_once_with_what_the_screen_said(web, tmp_path):
+    """The plan still awaiting approval after the POST never starts: say why instead of waiting (#1338)."""
+    package = tmp_path / "next.release.skapp"
+    package.write_bytes(b"PACKAGE-BYTES")
+    web.login(rehearsal.OPERATOR_EMAIL, "secret", SECRET)
+    Web.state["refuse_approval"] = True
+    with pytest.raises(SystemExit, match="refused.*O plano mudou ou a instalação mudou desde a prévia[.]$"):
+        rehearsal.operator_update(web, package, timeout=60)
+    assert "approved" not in Web.state
+
+
+def test_following_a_plan_nobody_approved_stops_at_once(web):
+    web.login(rehearsal.OPERATOR_EMAIL, "secret", SECRET)
+    with pytest.raises(SystemExit, match="no message on the page"):
+        rehearsal.follow(web, OPERATION, timeout=60)
+
+
+def test_a_submission_the_agent_refused_stops_with_its_code(web, tmp_path):
+    package = tmp_path / "next.release.skapp"
+    package.write_bytes(b"PACKAGE-BYTES")
+    web.login(rehearsal.OPERATOR_EMAIL, "secret", SECRET)
+    Web.state["refused_by_agent"] = True
+    with pytest.raises(SystemExit, match="agent refused the operation .*: code recovery_or_operation_pending$"):
+        rehearsal.operator_update(web, package, timeout=60)
 
 
 def test_a_refused_login_stops_the_rehearsal(web):

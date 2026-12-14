@@ -997,6 +997,9 @@ jobs:
           . tools/upgrade_rehearsal.sh
           docker compose -p ci-data --env-file "$RUNNER_TEMP/data.env" -f deploy/data-server/compose.yaml --profile pooler logs --no-color | tail -60
           node logs --no-color | tail -300
+          # O que a cauda acima perde (#1338): por que uma operação não começou e o que o agente disse fora das leituras.
+          node logs --no-color web | grep -E '"event": "deployment\.' | tail -40 || true
+          node logs --no-color agent | grep -v '"event": "agent.request"' | tail -80 || true
           node cp agent:/agent/state/logs "$RUNNER_TEMP/agent-logs" || true
           find "$RUNNER_TEMP/agent-logs" -name '*.log' -exec sh -c 'echo "== $1"; tail -n 80 "$1"' sh {} \; || true
           agent journal || true

@@ -1044,6 +1044,8 @@ def _schedule_submission(*, user, values):
             from skeleton.common.logging import security_event
             from skeleton.tenancy.context import request_context
 
+            code = submission_error_code(exc)
+
             # Identifiers only (#250): never the plan, the result or the agent token.
             security_event(
                 "deployment.submission_failed",
@@ -1054,6 +1056,7 @@ def _schedule_submission(*, user, values):
                 model_label="sk_system.deploymentoperation",
                 target_sysid=values["operation_id"],
                 error_class=type(exc).__name__,
+                reason_code=code,
                 outcome="submission_failed",
             )
             with request_context(actor=user, request_id=request_id, source="deployment:submit"):
@@ -1061,10 +1064,25 @@ def _schedule_submission(*, user, values):
                 if row.state == "approved":
                     row.state = "submission_failed"
                     row.stage = "awaiting_agent"
-                    row.error_code = type(exc).__name__[:100]
+                    row.error_code = code
                     row.save(update_fields={"state", "stage", "error_code"})
 
     transaction.on_commit(submit)
+
+
+def submission_error_code(exc):
+    """What a refused delivery records (#1338): the agent's own code, else the exception's class.
+
+    The agent answers a refusal with a code of its closed vocabulary (``recovery_or_operation_pending``,
+    ``stale_approval``...), checked by the client; that code, never a message, is what the operator
+    and the support need to know why the operation never started.
+    """
+    from skeleton.system.deployment_client import AgentError
+
+    code = exc.code if isinstance(exc, AgentError) else None
+    if isinstance(code, str) and code and code.replace("_", "").isalnum():
+        return code[:100]
+    return type(exc).__name__[:100]
 
 
 def retry_submission(*, user, operation_id, revision):
