@@ -607,6 +607,13 @@ svg[data-icon] {
   .sidebar-foot {
     @apply mt-auto border-t border-default pt-2 max-lg:mt-4;
   }
+  /* Código para o suporte nos estados de erro (#1300, prancha 56): o request id, em mono, pequeno. */
+  .support-code {
+    @apply mt-5 text-xs text-body-subtle;
+  }
+  .support-code code {
+    @apply font-mono select-all;
+  }
   .sidebar-heading {
     @apply mt-5 mb-1 px-3 text-xs/4 font-semibold text-body-subtle label-case;
   }
@@ -1204,6 +1211,9 @@ svg[data-icon] {
   }
   .help-search > .btn {
     @apply h-12;
+  }
+  .help-panels {
+    @apply grid gap-4 lg:grid-cols-2;
   }
   .help-panel-title {
     @apply text-base/6 font-semibold text-heading;
