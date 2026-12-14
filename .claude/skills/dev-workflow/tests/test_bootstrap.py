@@ -570,9 +570,7 @@ class WorkflowHardeningTest(unittest.TestCase):
         self.assertNotIn("if: always() && github.event_name == 'pull_request'", check)
         self.assertIn("if: github.event_name == 'pull_request' &&", jobs["version-preview"])
 
-    def test_doctor_checks_dev_workflow_selftest_when_present_and_sync_action_pins_works(self):
-        import sync_action_pins
-
+    def test_doctor_checks_dev_workflow_selftest_when_present(self):
         box = Sandbox(BASE_CONFIG)
         self.addCleanup(box.close)
         completed = box.run("bootstrap.py", "init", "--no-labels", "--selftest")
@@ -584,6 +582,13 @@ class WorkflowHardeningTest(unittest.TestCase):
         doctor = box.run(script, "doctor")
         self.assertIn(".github/workflows/dev-workflow-selftest.yml difere do modelo", doctor.stdout)
 
+    # O script é deste repositório e não vai para a cópia instalada num projeto (COPY_IGNORE, #82).
+    @unittest.skipUnless((SCRIPTS / "sync_action_pins.py").is_file(), "fora do repositório do skill")
+    def test_sync_action_pins_propagates_new_shas_and_keeps_the_template_flags(self):
+        import sync_action_pins
+
+        box = Sandbox(BASE_CONFIG)
+        self.addCleanup(box.close)
         # sync_action_pins propaga novos SHAs preservando flags `# __IF_*__` e detecta divergência.
         src = box.base / "src_wf"
         dst = box.base / "dst_wf"

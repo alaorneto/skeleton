@@ -1,7 +1,7 @@
 {
   "about": "Gerado pelo bootstrap.py do skill dev-workflow; não edite à mão.",
   "schema": 1,
-  "version": "1.3.1",
+  "version": "1.3.2",
   "skill_dir": ".claude/skills/dev-workflow",
   "files": {
     ".github/workflows/dev-workflow-selftest.yml": "86392296b3cd09e6dcb3fc61ebb2a4407813aea01698c6475524223537b41d63",
