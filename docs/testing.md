@@ -117,9 +117,13 @@ Por padrão, os dados ficam em `var/dev-postgres` (ignorado pelo Git). Quando `S
 Ao rodar `start`, o script:
 
 - provisiona `local_skeleton_test` com `deploy/postgres/bootstrap.sql` e senhas locais, no mesmo layout do CI;
-- cria um banco por worker paralelo (`local_gw0_skeleton_test`, `local_gw1_...`, um por CPU ou conforme `--workers N`), sem tocar nos bancos que já existem;
+- cria um banco por worker paralelo (`local_gw0_skeleton_test`, `local_gw1_...`, um por CPU ou conforme `--workers N`, mantendo os de um `start` anterior com mais workers);
+- reaplica o `bootstrap.sql` a **todos** esses bancos, inclusive aos que já existiam ([#1215](https://github.com/alaorneto/skeleton/issues/1215)). O script é idempotente (`CREATE ... IF NOT EXISTS`, papéis criados só quando faltam, `GRANT` e `ALTER ROLE`) e não apaga nem grava dados, então um banco criado antes de uma versão mais nova do script ganha só o que ela acrescenta, como o schema `skeleton_deploy` dos testes de agente, e rodar `start` duas vezes não muda nada. `tests/unit/test_dev_postgres.py` reprova o script se ele deixar de ser repetível;
 - configura o servidor para velocidade em ambiente descartável: `fsync`, `synchronous_commit` e `full_page_writes` desligados, `max_locks_per_transaction=2048` e `shared_buffers=512MB` (reiniciando uma vez na mesma porta se um dos dois últimos mudar);
 - copia os dados de fuso horário do pacote `tzdata` quando o build do `pgserver` não os inclui, e exporta `SKELETON_TEST_PG_DUMP` para o template de schema.
+- no Linux e no macOS, onde o `pgserver` escuta só num socket Unix, exporta as URLs com a pasta do socket na query (`postgres://<role>:<senha>@/local_skeleton_test?host=<pasta>&port=<porta>`), forma que o psycopg, o `django-environ` e as URLs dos workers entendem; no Windows, o servidor escuta em `127.0.0.1` e a URL leva o host normalmente.
+
+**Venv divergente do lock.** O CI instala `requirements-dev.txt` do zero, mas um `.venv` local fica para trás quando o lock muda e ninguém reinstala, e um teste pode falhar só por isso (uma versão antiga do `django-allauth` ou do `sentry-sdk`, por exemplo). No início de cada sessão, uma vez só e no processo controlador (nunca nos workers do `-n`), a suíte compara as versões instaladas com as fixadas no lock (`tools/venv_drift.py`, lendo os pins `nome==versão` e `importlib.metadata`, sem rede nem `pip`) e, se alguma difere, mostra o pacote, as duas versões e o comando para sincronizar (`<python do venv> -m pip install --require-hashes -r requirements-dev.txt`, o mesmo do `README.md`). É só um aviso: os testes continuam rodando. Um pacote do lock que não está instalado (um extra, outra plataforma) não gera aviso.
 
 Por rodar sem garantias de durabilidade, esse servidor nunca deve armazenar dados importantes. Além disso, duas execuções da suíte não podem usar os mesmos bancos ao mesmo tempo, pois cada teste recria ou limpa o schema `skeleton` do seu worker.
 

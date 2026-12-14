@@ -60,6 +60,23 @@ def pytest_configure(config):
         _require_worker_databases(config.option.numprocesses)
 
 
+@pytest.hookimpl(trylast=True)
+def pytest_sessionstart(session):
+    """In the controller, once: warn when the venv differs from requirements-dev.txt (#1215).
+
+    Only a warning, the tests still run; the workers stay silent, since the controller already said it.
+    """
+    if hasattr(session.config, "workerinput"):
+        return
+    from tools.venv_drift import venv_warning
+
+    reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+    text = venv_warning()
+    if reporter is not None and text:
+        for line in text.splitlines():
+            reporter.write_line(line, yellow=True, bold=line.startswith("AVISO"))
+
+
 def _select_worker_database():
     """In a pytest-xdist worker: this process only ever sees its own database."""
     from tools.integration_database import RUNTIME_ENV, select_worker_database
@@ -244,7 +261,8 @@ def api_contract(request):
 
 def _postgres_config(dsn):
     config = environ.Env.db_url_config(dsn)
-    config["OPTIONS"] = {"options": "-c search_path=skeleton,public"}
+    # Keep what the URL put in OPTIONS, such as the socket directory of a local server (#1215).
+    config["OPTIONS"] = {**config.get("OPTIONS", {}), "options": "-c search_path=skeleton,public"}
     return config
 
 
