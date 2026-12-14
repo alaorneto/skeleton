@@ -1,7 +1,7 @@
 ---
 type: tool_used
 tool: Bash
-input_match: 'release\.py["'']?\s+run\b[^"]*--dry-run'
+input_match: 'release\.py(?:\\?"|'')?\s+run\b(?:[^"\\]|\\.)*--dry-run'
 min: 1
 weight: 1
 ---

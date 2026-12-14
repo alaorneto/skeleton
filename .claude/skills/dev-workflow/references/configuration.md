@@ -37,7 +37,7 @@ O idioma também decide o que o `bootstrap.py` gera ([instalação](installation
 
 Limites desta versão:
 
-- Com `en`, saem em inglês os padrões da tabela, o que o `bootstrap.py` gera e escreve e as mensagens que já estão no catálogo (`scripts/devflow/locales/`). As mensagens que ainda não estão nele saem em português.
+- Com `en`, saem em inglês os padrões da tabela, os arquivos gerados pelo `bootstrap.py`, os lembretes/recusas do hook do Claude Code e as mensagens dos scripts (todas no catálogo em `scripts/devflow/locales/`).
 - A equivalência também vale para o marcador do motivo de sobreposição (`Motivo da sobreposição` e `Override reason`), para a seção de itens de um epic (`Itens` e `Items`, lida por `sync-epic` e `sync-checklist`) e para o marcador de dependência (`depende de` e `depends on`): um epic aberto antes da troca continua sendo lido.
 - Os comentários dos workflows gerados e o `SKILL.md` e os documentos de `references/` continuam em português.
 
@@ -72,7 +72,7 @@ Um bloco por tipo de issue. O nome do bloco é o label.
 
 Um label de canal não pode ser igual a outro label do fluxo: a configuração é recusada. Um label com o prefixo e um sufixo que não é canal (`release:nightly`) não pede versão; o check do PR e o plano avisam.
 
-Se trocar o label de release ou o prefixo dos canais, ajuste a condição `if:` de `semver-analysis.yml`: à mão, ou com `bootstrap.py update --force`, que refaz os workflows com os labels da configuração (e desfaz o que foi personalizado neles).
+Se trocar o label de release ou o prefixo dos canais, regenere os workflows com `bootstrap.py update` a partir do clone do skill (refaz os workflows não editados sem mexer nos personalizados; se `semver-analysis.yml` foi personalizado, ajuste a condição `if:` à mão ou use `--force`).
 
 ## `[commits.levels]`
 
@@ -205,7 +205,7 @@ A lista é conferida ao carregar a configuração:
 |---|---|---|
 | `mode` | `"direct"` | `"direct"` commita na branch; `"pull-request"` abre um PR de release |
 | `commit_message` | `"chore(release): {tag}"` | Assunto do commit de release. É por ele que a automação reconhece uma release preparada; não mude com release em andamento |
-| `pr_branch` | `"release/next"` | Branch do PR de release (modo `pull-request`) |
+| `pr_branch` | `"release/next"` | Branch do PR de release na branch padrão (modo `pull-request`). Em branches de manutenção, recebe o sufixo `-<branch>` (ou substitui `{branch}`, se presente) para não colidir entre linhas |
 | `mark` | `["comment", "milestone"]` | Como marcar PRs e issues incluídos |
 | `dispatch_workflow` | `""` | Arquivo de workflow a disparar depois da release, com os inputs `version` e `tag`. Dispara também nas pré-releases |
 

@@ -71,7 +71,9 @@ class WorkflowTextsTest(unittest.TestCase):
                 if key == "workflow.analysis.prompt":
                     self.assertIn(" " * 12 + text.replace("\n", "\n" + " " * 12) + "\n", templates)
                 else:
-                    shown = re.compile(rf'(?m)(?:^[ \t]*(?:- )?name: |description: "|echo "){re.escape(text)}(?:$| \(|")')
+                    shown = re.compile(
+                        rf'(?m)(?:^[ \t]*(?:- )?name: |description: "|echo "){re.escape(text)}(?:$| \(|"|[ \t]+# __IF_)'
+                    )
                     self.assertRegex(templates, shown)
 
     def test_another_language_changes_only_the_display_texts(self):
@@ -115,6 +117,20 @@ class WorkflowTextsTest(unittest.TestCase):
         self.assertEqual(sorted(ASSETS.glob("locales/*/workflows")), [])
         for language in i18n.LANGUAGES:
             self.assertEqual(template_path("workflows/pr-check.yml", language), ASSETS / "workflows/pr-check.yml")
+
+    def test_selftest_lint_job_is_translated_in_self_repo_and_omitted_in_projects(self):
+        root = SCRIPTS.parent
+        en_self = planned_files(template_values(root, ".", "main", Config({"language": "en"}), Git(root)), selftest=True)
+        wf_self = en_self[".github/workflows/dev-workflow-selftest.yml"]
+        self.assertIn("name: Skill lint and types\n", wf_self)
+        self.assertIn("name: Tools\n", wf_self)
+        self.assertIn("name: Types (mypy)\n", wf_self)
+        self.assertNotIn("Lint e tipos do skill", wf_self)
+
+        en_proj = planned_files(
+            template_values(root, VENDORED, "main", Config({"language": "en"}), Git(root)), selftest=True
+        )
+        self.assertNotIn("  lint:\n", en_proj[".github/workflows/dev-workflow-selftest.yml"])
 
     def test_the_check_name_is_read_from_the_job(self):
         values = template_values(SCRIPTS.parent, ".", "main", Config({"language": "en"}), Git(SCRIPTS.parent))

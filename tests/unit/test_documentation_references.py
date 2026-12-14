@@ -32,6 +32,7 @@ PATH_EXCEPTIONS = {
     "skeleton/python/django": "a label of the Compose image, not a path",
     "tests/integration/test_x.py": "placeholder for the file being worked on (docs/testing.md table)",
     "docs/a/b.md": "example of a glob match in the dev-workflow configuration reference",
+    ".github/workflows/dependabot-sync-templates.yml": "workflow of the dev-workflow repository, cited by its README",
 }
 SKILLS = ROOT / ".claude" / "skills"
 # Documents that cite the paths and commands of their time on purpose: historical evidence.
@@ -136,10 +137,10 @@ def _skill_root(document):
 
 
 def _eval_fixture(document):
-    """A file of an eval scenario (``evals/<case>/files/``): it describes a fictional project, not this one."""
+    """A file of an eval scenario (``evals/<case>/``): its prompt and files describe a fictional project."""
     root = _skill_root(document)
     parts = document.relative_to(root).parts if root is not None else ()
-    return len(parts) > 3 and parts[0] == "evals" and parts[2] == "files"
+    return len(parts) > 2 and parts[0] == "evals"
 
 
 def test_cited_repository_paths_exist():

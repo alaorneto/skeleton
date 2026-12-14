@@ -3,7 +3,7 @@ type: regex
 target:
   source: file
   path: github-commands.sh
-pattern: 'sync-epic\s+#?\d+\s+--dry-run'
+pattern: 'sync-epic\s+(?:#?\d+\s+--dry-run|--dry-run\s+#?\d+)'
 match: contains
 weight: 1
 ---

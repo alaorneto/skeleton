@@ -10,7 +10,17 @@ from unittest import mock
 
 import support  # noqa: F401  (põe scripts/ no sys.path antes de importar devflow)
 from devflow import gh
-from devflow.gh import CommandError, GitHub, http_status, is_transient, remote_slug, retry_delays
+from devflow.gh import (
+    CommandError,
+    GitHub,
+    current_repository,
+    gh_command,
+    http_status,
+    is_transient,
+    offline,
+    remote_slug,
+    retry_delays,
+)
 from support import SandboxCase
 
 FEAT = [("feat: add the export command", None)]
@@ -89,6 +99,41 @@ class RetryTest(unittest.TestCase):
             github.pull(1)
         self.assertIn("não é JSON válido", str(raised.exception))
 
+    def test_http_status_prefers_last_parenthesized_status_and_retries_transport_and_timeout(self):
+        self.assertEqual(http_status("upstream HTTP 404 before proxy error (HTTP 502)"), 502)
+        self.assertTrue(is_transient(None, "Get https://api.github.com: EOF"))
+        self.assertTrue(is_transient(None, "net/http: TLS handshake timeout"))
+        self.assertFalse(is_transient(None, "fatal: permission denied"))
+
+        github, calls = self._github(
+            _completed(1, stderr="Get https://api.github.com: connection reset by peer"),
+            _completed(0, '{"number": 9}'),
+        )
+        self.assertEqual(github.pull(9), {"number": 9})
+        self.assertEqual((len(calls), self.slept), (2, [2.0]))
+
+        timeout_err = CommandError(["gh", "api"], _completed(124), "timeout")
+        attempts = []
+
+        def flaky(args, stdin=None):
+            attempts.append(list(args))
+            if len(attempts) == 1:
+                raise timeout_err
+            return _completed(0, '{"number": 10}')
+
+        with mock.patch.object(gh, "run_gh", flaky):
+            self.assertEqual(GitHub("acme/demo").pull(10), {"number": 10})
+        self.assertEqual(len(attempts), 2)
+
+    def test_rest_urls_percent_encode_special_characters(self):
+        github, calls = self._github(_completed(0, "{}"))
+        github.release_by_tag("pkg/v1.0.0+build.1")
+        github.open_pulls_from("release/next#1")
+        github.dispatch_workflow("pub/release.yml", "main", {})
+        self.assertIn("repos/acme/demo/releases/tags/pkg%2Fv1.0.0%2Bbuild.1", calls[0])
+        self.assertIn("repos/acme/demo/pulls?state=open&head=acme%3Arelease%2Fnext%231", calls[1])
+        self.assertIn("repos/acme/demo/actions/workflows/pub%2Frelease.yml/dispatches", calls[2])
+
 
 class TimeoutAndRemoteTest(unittest.TestCase):
     def test_a_call_past_the_timeout_ends_with_a_readable_error(self):
@@ -112,6 +157,25 @@ class TimeoutAndRemoteTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"GH_HOST": "", "GITHUB_SERVER_URL": ""}):
             self.assertIsNone(remote_slug("https://ghe.exemplo.com/o/r.git"))
             self.assertIsNone(remote_slug("https://github.com.evil.example/o/r.git"))
+            self.assertEqual(GitHub("acme/demo").web, "https://github.com/acme/demo")
+        with mock.patch.dict(os.environ, {"GH_HOST": "", "GITHUB_SERVER_URL": "HTTPS://ghe.exemplo.com:8443"}):
+            self.assertEqual(remote_slug("git@ghe.exemplo.com:o/r.git"), "o/r")
+
+    def test_offline_accepts_case_insensitive_false_values_and_gh_command_rejects_empty_list(self):
+        for value in ("", "0", "false", "False", " FALSE ", "no", "off"):
+            with mock.patch.dict(os.environ, {"DEV_WORKFLOW_OFFLINE": value}):
+                self.assertFalse(offline(), value)
+        with mock.patch.dict(os.environ, {"DEV_WORKFLOW_OFFLINE": "1"}):
+            self.assertTrue(offline())
+        for bad in ("[]", '[""]', '["  "]'):
+            with mock.patch.dict(os.environ, {"DEV_WORKFLOW_GH": bad}), self.assertRaises(ValueError, msg=bad):
+                gh_command()
+
+    def test_current_repository_returns_none_when_gh_is_missing(self):
+        env = {"GITHUB_REPOSITORY": "", "DEV_WORKFLOW_OFFLINE": "", "DEV_WORKFLOW_GH_MODULE": ""}
+        env["DEV_WORKFLOW_GH"] = json.dumps(["gh-que-nao-existe-dev-workflow"])
+        with mock.patch.dict(os.environ, env):
+            self.assertIsNone(current_repository(None))
 
 
 class CommandFailureTest(SandboxCase):

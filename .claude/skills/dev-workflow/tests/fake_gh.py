@@ -12,7 +12,7 @@ import json
 import os
 import re
 import sys
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 
 def not_found():
@@ -112,6 +112,14 @@ def handle(method, path, query, body, state, repository=""):
                     comment["body"] = body["body"]
                     return comment
         not_found()
+    if path == "labels" and method == "GET":
+        return [{"name": name, **spec} for name, spec in state.get("labels", {}).items()]
+    if path == "actions/permissions/workflow" and method == "GET":
+        perms = state.get("workflow_permissions")
+        if perms == 403:
+            sys.stderr.write("gh: Must have admin rights to Repository. (HTTP 403)\n")
+            return SystemExit(1)
+        return perms if isinstance(perms, dict) else {"can_approve_pull_request_reviews": True}
     if path == "milestones" and method == "GET":
         return state["milestones"]
     if path == "milestones" and method == "POST":
@@ -125,7 +133,7 @@ def handle(method, path, query, body, state, repository=""):
         return milestone
     match = re.fullmatch(r"releases/tags/(.+)", path)
     if match:
-        return state["releases"].get(match[1]) or not_found()
+        return state["releases"].get(unquote(match[1])) or not_found()
     if path == "releases" and method == "POST":
         if state.get("fail_release_once"):
             state["fail_release_once"] = False
@@ -135,7 +143,7 @@ def handle(method, path, query, body, state, repository=""):
         return body
     match = re.fullmatch(r"actions/workflows/(.+)/dispatches", path)
     if match and method == "POST":
-        state["dispatches"].append({"workflow": match[1], **body})
+        state["dispatches"].append({"workflow": unquote(match[1]), **body})
         return {}
     sys.stderr.write(f"fake_gh: rota não simulada: {method} {path}\n")
     raise SystemExit(2)
@@ -176,9 +184,10 @@ def _option(args, name, default=None):
     return args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) else default
 
 
-def _issue_view(issue, fields):
+def _issue_view(issue, fields, state=None):
     closed = issue.get("state") == "closed"
     reason = issue.get("state_reason")
+    comments = (state or {}).get("comments", {}).get(str(issue["number"]), [])
     data = {
         "number": issue["number"],
         "title": issue.get("title", ""),
@@ -186,6 +195,7 @@ def _issue_view(issue, fields):
         "state": "CLOSED" if closed else "OPEN",
         "stateReason": reason.upper().replace(" ", "_") if reason else None,
         "labels": [{"name": label["name"]} for label in issue.get("labels", [])],
+        "comments": [{"body": c.get("body", "")} for c in comments],
     }
     return {key: data.get(key) for key in fields} if fields else data
 
@@ -264,7 +274,7 @@ def cli(argv, state):
         if issue is None:
             return 1, "", f"GraphQL: Could not resolve to an issue or pull request with the number of {number}.\n"
         if action == "view":
-            return 0, json.dumps(_issue_view(issue, fields), ensure_ascii=False), ""
+            return 0, json.dumps(_issue_view(issue, fields, state), ensure_ascii=False), ""
         if action == "edit":
             body_file = _option(argv, "--body-file")
             if body_file:
@@ -296,7 +306,11 @@ def main(argv):
             state = json.load(file)
         if argv[:2] == ["api", "graphql"]:
             state.setdefault("cli", []).append("api graphql")
-            payload = graphql(_option(argv, "-f", ""), state)
+            query = next(
+                (argv[i + 1] for i in range(len(argv) - 1) if argv[i] == "-f" and argv[i + 1].startswith("query=")),
+                _option(argv, "-f", ""),
+            )
+            payload = graphql(query, state)
             outcome = (1 if "errors" in payload else 0, json.dumps(payload), "")
         else:
             outcome = cli(argv, state)

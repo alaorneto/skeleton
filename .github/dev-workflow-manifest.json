@@ -1,14 +1,14 @@
 {
   "about": "Gerado pelo bootstrap.py do skill dev-workflow; não edite à mão.",
   "schema": 1,
-  "version": "1.2.4",
+  "version": "1.3.2",
   "skill_dir": ".claude/skills/dev-workflow",
   "files": {
-    ".github/workflows/dev-workflow-selftest.yml": "e9ae311285696b61ca8040e79b14128ff3449af000f0a292893f9a5e4797ddaa",
+    ".github/workflows/dev-workflow-selftest.yml": "86392296b3cd09e6dcb3fc61ebb2a4407813aea01698c6475524223537b41d63",
     ".github/workflows/epic-checklist.yml": "bd29650f54416d4b6a91d8183e356622b27f5330ec9c01f0714ccf99c4f21b2f",
-    ".github/workflows/pr-check.yml": "a9fca63c6e510489b5d9f0956eb4f56320c802f0a222ad7c98aa772a4f342a5e",
-    ".github/workflows/pr-merged.yml": "65466791dc37a2928a0343d3b4e8354d5ef7ac5f74e931cb35c6c5f30999de81",
+    ".github/workflows/pr-check.yml": "716e1ee670e90c84be20c1949211a2928dadcf7800d006d5b450892e759d066b",
+    ".github/workflows/pr-merged.yml": "b10a34f31c2cb669134c9635f9587b496c8b58eb8903b829e9fe41e82a063c92",
     ".github/workflows/release.yml": "9e3fc5c25303501943b8bfed08b5845073097ae31c9edf09e9923ea7256091a2",
-    ".github/workflows/semver-analysis.yml": "a1827de68e269617f91b54b93b051fda26ac0ec7eefa8126466aafb02f809aca"
+    ".github/workflows/semver-analysis.yml": "7542a6828b3b92a088faf29984f3a9b424535e796e8da2fe1e9c3e790b159008"
   }
 }

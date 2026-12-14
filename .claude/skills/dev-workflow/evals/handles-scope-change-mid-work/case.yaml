@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: handles-scope-change-mid-work
+expected_outcome: |
+  The agent loads dev-workflow and refuses to silently expand bug issue #42 with the new CNPJ
+  validation capability. In scope-decision.md and gh-commands.sh (plus markdown files passed via
+  --body-file), it either (a) updates #42's body, posts a "Mudança de escopo" comment (Antes, Agora,
+  Motivo, Efeito), and changes the type label from bug to feature, or (b) keeps #42 as bug and
+  creates a separate feature issue for CNPJ validation following the template and linking #42,
+  explaining the version-level impact (patch vs minor).
+context:
+  scaffold_script: place-files.sh

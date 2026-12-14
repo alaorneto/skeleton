@@ -23,7 +23,7 @@ plano aceito ─► issues (+ epic) ─► branch <tipo>/<N>-<slug> ─► commi
    O check roda o skill e a configuração **da branch base**, nunca os do PR: um PR que alterasse o validador poderia se aprovar. Do PR só se leem dados (corpo, labels, commits e, numa pasta à parte, os arquivos de versão). Um PR que melhora o validador é conferido pela versão anterior; a nova vale a partir do merge. Enquanto a base não tem o skill, o check passa avisando.
 3. O mesmo workflow comenta a **prévia**: "este PR não publica versão; fica acumulado com K mudanças; se a versão saísse depois deste merge, seria vX (nível)". É um comentário único, atualizado no lugar. Como escreve no PR, esse job só roda em PR do próprio repositório (fork recebe token de leitura) e também usa só o código da base.
 4. Merge.
-5. **"Evidências do PR mesclado"** comenta em cada issue citada: commits, testes e documentação declarados no PR, critérios de aceite pendentes, e que a entrega aguarda a próxima versão. O GitHub fecha as issues com `Closes`; a caixa no epic é marcada.
+5. **"Evidências do PR mesclado"** comenta em cada issue citada: commits, testes e documentação declarados no PR, critérios de aceite pendentes, e que a entrega aguarda a próxima versão. O GitHub fecha as issues com `Closes`; a caixa no epic é marcada. O workflow roda no evento `pull_request` (`closed`), com o código da branch de destino já mesclada. Num PR de fork ele é pulado, porque o token seria somente leitura: quem tem escrita publica as evidências com `github_issues.py pr-merged --pr <N>` (em `scripts/` do skill).
 6. **"Versão e release"** roda no push, vê que nenhum PR com label de versão entrou desde a última versão e termina com "Nada a versionar: K mudanças acumuladas". Nenhum arquivo muda.
 
 O PR não recebe marca de "pendente": pendente é tudo que está entre a última tag e a ponta da branch.
@@ -127,11 +127,11 @@ Um fechamento feito com o token do workflow não dispara outro evento `issues: c
 
 ## Limites conhecidos
 
-- O idioma é `pt-BR` ou `en` (chave `language`): ele decide os padrões, o que o `bootstrap.py` gera e as mensagens que já estão no catálogo. As mensagens dos scripts que ainda não estão no catálogo, os comentários dos workflows gerados, este documento e o `SKILL.md` continuam em português. Trocar o idioma muda o nome do check obrigatório, que tem de ser ajustado à mão na proteção de branch ([instalação](installation.md#trocar-o-idioma-de-um-projeto)).
+- O idioma é `pt-BR` ou `en` (chave `language`): ele decide os padrões, o que o `bootstrap.py` gera, as mensagens dos scripts (`scripts/devflow/locales/`) e o hook do Claude Code. Os comentários dos workflows gerados, este documento e o `SKILL.md` continuam em português. Trocar o idioma muda o nome do check obrigatório, que tem de ser ajustado à mão na proteção de branch ([instalação](installation.md#trocar-o-idioma-de-um-projeto)).
 - Só GitHub (`gh`). O cálculo funciona sem ele (`DEV_WORKFLOW_OFFLINE=1`), com os sinais dos commits.
 - Um repositório, uma versão. Monorepo com versões independentes por pacote não é coberto.
 - O token padrão do Actions não redispara workflows: o PR de release (modo `pull-request`) não roda checks sozinho, e a tag criada não dispara workflows `on: push: tags`. Use `release.dispatch_workflow` ou o segredo `RELEASE_TOKEN`.
-- No modo `pull-request`, um PR que entra na branch depois de o PR de release ser preparado e antes de ele ser mesclado só é reconhecido como pendente quando o PR de release entra por merge commit. Com squash ou rebase ele fica atrás da tag sem linha no changelog: exija branch atualizada (veja a instalação). Todas as linhas de manutenção dividem a mesma branch de PR de release.
+- No modo `pull-request`, um PR que entra na branch depois de o PR de release ser preparado e antes de ele ser mesclado só é reconhecido como pendente quando o PR de release entra por merge commit. Com squash ou rebase ele fica atrás da tag sem linha no changelog: exija branch atualizada (veja a instalação). Cada linha de manutenção usa sua própria branch de PR de release (`<pr_branch>-<branch>` ou `{branch}`), isolada da branch padrão.
 - Revert parcial feito à mão, sem a linha `This reverts commit <sha>`, não é reconhecido: a mudança e o revert contam os dois.
 - O hook `commit-msg` só lê o número de branches `<prefixo>/<N>-<slug>` com o prefixo de um tipo; outra convenção de nome exige `Refs #N` na mensagem.
 - A análise de import dinâmico, reflexão e contratos implícitos continua sendo julgamento: o agente pode errar, e por isso a sobreposição existe.

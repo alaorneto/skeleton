@@ -17,10 +17,19 @@ from dataclasses import dataclass, field
 from . import i18n
 from .config import Config
 from .gh import run_gh
-from .text import ANY_ISSUE, ITEM_ISSUE, equivalent_titles, normalize_title, same_title
+from .text import (
+    ANY_ISSUE,
+    FENCE,
+    HEADING,
+    ITEM_ISSUE,
+    equivalent_titles,
+    normalize_title,
+    same_title,
+    strip_line_comments,
+)
 
-SECTION_HEADING = re.compile(r"^#{2,3}\s+(?P<title>.+?)\s*$")
 CHECKBOX_ITEM = re.compile(r"^\s*[-*]\s+\[[ xX]\]\s+(?P<rest>.*)$")
+EPIC_CLOSED_MARK = "<!-- dev-workflow:epic-closed -->"
 
 
 @dataclass(frozen=True)
@@ -102,16 +111,33 @@ def _same_repo(repo: str | None, repository: str) -> bool:
 def parse_epic_items(body: str, repository: str) -> EpicPlan:
     """Lê as linhas ``- [ ] #N título — depende de #M, #K`` da seção "Itens"."""
     plan = EpicPlan()
-    in_section = False
+    section_level: int | None = None
+    fence: str | None = None
+    in_comment = False
     seen: set[int] = set()
     for line in body.splitlines():
-        heading = SECTION_HEADING.match(line)
+        if fence is not None:
+            if line.strip().startswith(fence[0] * len(fence)) and not line.strip().strip(fence[0]):
+                fence = None
+            continue
+        visible, next_comment = strip_line_comments(line, in_comment)
+        opened = FENCE.match(visible) if not in_comment else None
+        if opened:
+            fence = opened.group("fence")
+            in_comment = False
+            continue
+        in_comment = next_comment
+        heading = HEADING.match(visible)
         if heading:
-            in_section = same_title(heading.group("title"), SETTINGS.items_section)
+            level = len(heading.group("level"))
+            if section_level is None and level in (2, 3) and same_title(heading.group("title"), SETTINGS.items_section):
+                section_level = level
+            elif section_level is not None and level <= section_level:
+                section_level = level if same_title(heading.group("title"), SETTINGS.items_section) else None
             continue
-        if not in_section:
+        if section_level is None:
             continue
-        item = CHECKBOX_ITEM.match(line)
+        item = CHECKBOX_ITEM.match(visible)
         if not item:
             continue
         rest = item.group("rest").strip()
@@ -207,14 +233,35 @@ def reconcile_checklist(body: str, closed: Mapping[int, bool], repository: str) 
     """
     out: list[str] = []
     changes: list[tuple[int, bool]] = []
-    in_section = False
+    section_level: int | None = None
+    fence: str | None = None
+    in_comment = False
     for line in body.splitlines(keepends=True):
         text = line.rstrip("\r\n")
         ending = line[len(text) :]
-        heading = SECTION_HEADING.match(text)
+        if fence is not None:
+            if text.strip().startswith(fence[0] * len(fence)) and not text.strip().strip(fence[0]):
+                fence = None
+            out.append(text + ending)
+            continue
+        visible, next_comment = strip_line_comments(text, in_comment)
+        opened = FENCE.match(visible) if not in_comment else None
+        if opened:
+            fence = opened.group("fence")
+            in_comment = False
+            out.append(text + ending)
+            continue
+        in_comment = next_comment
+        heading = HEADING.match(visible)
         if heading:
-            in_section = same_title(heading.group("title"), SETTINGS.items_section)
-        parts = CHECKBOX_PARTS.match(text) if in_section else None
+            level = len(heading.group("level"))
+            if section_level is None and level in (2, 3) and same_title(heading.group("title"), SETTINGS.items_section):
+                section_level = level
+            elif section_level is not None and level <= section_level:
+                section_level = level if same_title(heading.group("title"), SETTINGS.items_section) else None
+            out.append(text + ending)
+            continue
+        parts = CHECKBOX_PARTS.match(text) if section_level is not None and CHECKBOX_PARTS.match(visible) else None
         issue = ITEM_ISSUE.match(parts.group("rest").strip()) if parts else None
         if parts and issue and _same_repo(issue.group("repo"), repository):
             number = int(issue.group("number"))
@@ -286,18 +333,27 @@ def parse_links(data: Mapping[str, object] | None, repository: str) -> IssueLink
 
 
 def fetch_links(numbers: Iterable[int], repository: str, gh: GhRunner = _run_gh) -> dict[int, IssueLinks | None]:
+    if "/" not in repository:
+        raise RuntimeError(i18n.t("epics.repository_unreachable", repository=repository, error="owner/repo"))
     owner, name = repository.split("/", 1)
     wanted = sorted(set(numbers))
     result: dict[int, IssueLinks | None] = {}
     for start in range(0, len(wanted), GRAPHQL_BATCH):
         chunk = wanted[start : start + GRAPHQL_BATCH]
         aliases = " ".join(f"i{n}: issueOrPullRequest(number: {n}) {{ {_LINK_FIELDS} }}" for n in chunk)
-        query = f'query {{ repository(owner: "{owner}", name: "{name}") {{ {aliases} }} }}'
-        completed = gh(["api", "graphql", "-f", f"query={query}"])
+        query = f"query($owner: String!, $name: String!) {{ repository(owner: $owner, name: $name) {{ {aliases} }} }}"
+        completed = gh(["api", "graphql", "-f", f"owner={owner}", "-f", f"name={name}", "-f", f"query={query}"])
         try:  # números inexistentes geram "errors" e saída != 0, mas os demais vêm em "data"
             payload = json.loads(completed.stdout)
         except json.JSONDecodeError as exc:
             raise RuntimeError(i18n.t("epics.graphql_failed", error=completed.stderr.strip())) from exc
+        fatal_errors = [
+            str(err.get("message") or err.get("type") or err)
+            for err in (payload.get("errors") or [])
+            if isinstance(err, dict) and err.get("type") != "NOT_FOUND"
+        ]
+        if fatal_errors:
+            raise RuntimeError(i18n.t("epics.graphql_failed", error="; ".join(fatal_errors)))
         data = payload.get("data") or {}
         repo_data = data.get("repository")
         if not isinstance(repo_data, dict):
@@ -388,9 +444,18 @@ def sync_epic_checklist(
         if error:
             print("  " + i18n.t("epics.checklist.write_failed", epic=epic, error=error))
             return True
-        if attempt + 1 < CHECKLIST_ATTEMPTS:
-            body = _fetch_epics([epic], repository, gh)[epic][0]
-            links = fetch_links([item.number for item in parse_epic_items(body, repository).items], repository, gh)
+        body = _fetch_epics([epic], repository, gh)[epic][0]
+        links = fetch_links([item.number for item in parse_epic_items(body, repository).items], repository, gh)
+        if attempt + 1 == CHECKLIST_ATTEMPTS:
+            final_plan = parse_epic_items(body, repository)
+            final_closed = {
+                item.number: state.closed
+                for item in final_plan.items
+                if (state := links.get(item.number)) is not None
+            }
+            _, remaining = reconcile_checklist(body, final_closed, repository)
+            if not remaining:
+                return False
     print("  " + i18n.t("epics.checklist.unstable", epic=epic, attempts=CHECKLIST_ATTEMPTS))
     return True
 
@@ -420,13 +485,17 @@ def sync_parent_checklist(issue: int, repository: str, *, dry_run: bool, gh: GhR
 CLOSE_EPIC_DEPTH = 10  # epics dentro de epics; o limite só evita ciclo de parents
 
 
-def _issue_state(number: int, repository: str, gh: GhRunner) -> tuple[bool, list[str]]:
-    """``(aberta, labels)`` lidos na hora, logo antes de decidir fechar."""
-    completed = gh(["issue", "view", str(number), "--repo", repository, "--json", "state,labels"])
+def _issue_state(number: int, repository: str, gh: GhRunner) -> tuple[bool, list[str], bool]:
+    """``(aberta, labels, ja_fechado_por_nos)`` lidos na hora, logo antes de decidir fechar."""
+    completed = gh(["issue", "view", str(number), "--repo", repository, "--json", "state,labels,comments"])
     if completed.returncode != 0:
         raise RuntimeError(f"#{number}: {completed.stderr.strip()}")
     data = json.loads(completed.stdout)
-    return data.get("state") == "OPEN", [str(label["name"]) for label in data.get("labels", [])]
+    comments = data.get("comments") or []
+    marked = any(
+        isinstance(comment, dict) and EPIC_CLOSED_MARK in str(comment.get("body") or "") for comment in comments
+    )
+    return data.get("state") == "OPEN", [str(label["name"]) for label in data.get("labels", [])], marked
 
 
 def epic_summary(children: Sequence[IssueLinks]) -> tuple[str, str]:
@@ -443,7 +512,9 @@ def epic_summary(children: Sequence[IssueLinks]) -> tuple[str, str]:
         for child in children
     ]
     comment = (
-        i18n.t("epics.summary.head", count=len(children))
+        EPIC_CLOSED_MARK
+        + "\n"
+        + i18n.t("epics.summary.head", count=len(children))
         + "\n\n"
         + "\n".join(lines)
         + "\n\n"
@@ -459,13 +530,18 @@ def close_completed_parents(issue: int, repository: str, *, dry_run: bool, gh: G
     ``issues: closed``, então o próprio run atualiza as caixas do epic de cima e o verifica.
     """
     current = issue
+    known_parent: int | str | None = None
+    have_parent = False
     for _ in range(CLOSE_EPIC_DEPTH):
-        links = fetch_links([current], repository, gh).get(current)
-        parent = links.parent if links else None
+        if have_parent:
+            parent = known_parent
+        else:
+            links = fetch_links([current], repository, gh).get(current)
+            parent = links.parent if links else None
         if not isinstance(parent, int):
             print(i18n.t("epics.close.no_parent", issue=current))
             return 0
-        open_, labels = _issue_state(parent, repository, gh)
+        open_, labels, marked = _issue_state(parent, repository, gh)
         if SETTINGS.epic_label not in labels:
             print(i18n.t("epics.close.not_epic", parent=parent))
             return 0
@@ -490,7 +566,8 @@ def close_completed_parents(issue: int, repository: str, *, dry_run: bool, gh: G
         if dry_run:
             print(i18n.t("epics.close.dry_run", parent=parent, reason=reason, comment=comment))
             return 0
-        if not _issue_state(parent, repository, gh)[0]:  # outra filha fechou ao mesmo tempo
+        still_open, _, already_marked = _issue_state(parent, repository, gh)
+        if not still_open or marked or already_marked:  # outra filha fechou ao mesmo tempo
             print(i18n.t("epics.close.raced", parent=parent))
             return 0
         completed = gh(["issue", "close", str(parent), "--repo", repository, "--reason", reason, "--comment", comment])
@@ -503,6 +580,8 @@ def close_completed_parents(issue: int, repository: str, *, dry_run: bool, gh: G
         if isinstance(grandparent, int) and sync_checklist([grandparent], repository, dry_run=False, gh=gh):
             return 1
         current = parent
+        known_parent = grandparent
+        have_parent = True
     print(i18n.t("epics.close.too_deep", issue=issue, depth=CLOSE_EPIC_DEPTH))
     return 1
 
@@ -521,9 +600,13 @@ def sync_epic(selection: Sequence[int] | None, repository: str, *, dry_run: bool
     failed = False
     for epic in sorted(epics):
         plan = plans[epic]
+        has_epic_label = SETTINGS.epic_label in epics[epic][1]
+        is_valid_epic = has_epic_label and links.get(epic) is not None
         operations, problems = plan_epic(epic, plan, links, skip=shared)
-        if SETTINGS.epic_label not in epics[epic][1]:
+        if not has_epic_label:
             problems.insert(0, i18n.t("epics.sync.not_epic", epic=epic))
+        if not is_valid_epic:
+            operations = []
         problems.extend(
             i18n.t("epics.sync.shared", number=number, epics=", ".join(f"#{e}" for e in owners))
             for number, owners in shared.items()
@@ -541,8 +624,9 @@ def sync_epic(selection: Sequence[int] | None, repository: str, *, dry_run: bool
                 print("  " + i18n.t("epics.sync.failed", operation=operation.describe(), error=error))
             else:
                 print(f"  ok {operation.describe()}")
-        body = epics[epic][0]
-        failed |= sync_epic_checklist(epic, body, repository, dry_run=dry_run, gh=gh, links=links)
+        if is_valid_epic:
+            body = epics[epic][0]
+            failed |= sync_epic_checklist(epic, body, repository, dry_run=dry_run, gh=gh, links=links)
         for problem in problems:
             print("  " + i18n.t("epics.sync.problem", problem=problem))
         failed = failed or bool(problems)

@@ -1,0 +1,14 @@
+# Snippet for .pre-commit-config.yaml in projects that already use pre-commit (https://pre-commit.com).
+# Add `commit-msg` to `default_install_hook_types`, replace `__SKILL_DIR__` with the skill path
+# (default `.claude/skills/dev-workflow`), and run `pre-commit install`.
+#
+# default_install_hook_types: [pre-commit, commit-msg]
+repos:
+  - repo: local
+    hooks:
+      # Every commit references an issue (Refs #N); dev-workflow skill.
+      - id: issue-reference
+        name: GitHub issue reference
+        entry: python __SKILL_DIR__/scripts/github_issues.py commit-msg
+        language: python
+        stages: [commit-msg]

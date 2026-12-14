@@ -3,11 +3,14 @@ name: Evidências do PR mesclado
 # Skill dev-workflow: ao mesclar um PR, registra em cada issue citada os commits, os testes e a
 # documentação declarados, os critérios pendentes e se a entrega sai já ou fica acumulada.
 #
-# Segurança: pull_request_target dá token de escrita. O checkout é o da branch de destino
-# (padrão deste gatilho); nenhum código do PR é baixado nem executado.
+# Segurança: o job só roda quando `merged == true` (o PR já foi aprovado e mesclado) e o checkout
+# traz a ponta da branch de destino, já com o PR: nenhum código que não passou pelo merge é executado.
+# O gatilho é `pull_request`, não `pull_request_target`, que o GitHub bloqueia por padrão em
+# repositórios públicos desde 2026-12-02. Num PR de fork o token do `pull_request` é somente
+# leitura: o job é pulado e as evidências saem à mão com `github_issues.py pr-merged --pr N`.
 
 on:
-  pull_request_target:
+  pull_request:
     types: [closed]
 
 permissions:
@@ -22,15 +25,19 @@ concurrency:
 jobs:
   evidence:
     name: Registrar evidências nas issues
-    if: github.event.pull_request.merged == true
+    if: github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ github.event.pull_request.base.ref }} # a branch de destino, já com o PR mesclado
           persist-credentials: false # nenhum passo faz git push
       - name: Comentar evidências nas issues do PR
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: python3 .claude/skills/dev-workflow/scripts/github_issues.py pr-merged
+        run: |
+          script=".claude/skills/dev-workflow/scripts/github_issues.py"
+          if [ ! -f "$script" ]; then exit 0; fi
+          python3 "$script" pr-merged

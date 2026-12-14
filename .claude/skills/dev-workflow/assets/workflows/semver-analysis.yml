@@ -28,6 +28,9 @@ jobs:
     if: >
       (contains(github.event.pull_request.labels.*.name, '__RELEASE_LABEL__') ||
       contains(format(',{0}', join(github.event.pull_request.labels.*.name, ',')), ',__PRERELEASE_PREFIX__')) &&
+      (github.event.action != 'labeled' ||
+      github.event.label.name == '__RELEASE_LABEL__' ||
+      startsWith(github.event.label.name, '__PRERELEASE_PREFIX__')) &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -42,6 +45,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Montar o plano determinístico
+        id: plan
         if: env.HAS_KEY == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -50,16 +54,24 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
+          script="__SKILL_DIR__/scripts/release.py"
+          if [ ! -f "$script" ]; then echo "has_skill=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          echo "has_skill=true" >> "$GITHUB_OUTPUT"
           # O SHA de base do evento pode ficar atrás da branch de destino, que anda sem o PR mudar:
           # o plano é feito sobre a ponta atual dela, que o checkout com fetch-depth 0 já trouxe.
           base="refs/remotes/origin/$BASE_REF"
           git rev-parse --verify --quiet "$base^{commit}" >/dev/null || base="$BASE_SHA"
-          python3 __SKILL_DIR__/scripts/release.py plan --format json \
-            --pr "$PR_NUMBER" --base-ref "$base" --head-ref "$HEAD_SHA" > semver-plan.json
+          head_ref="$HEAD_SHA"
+          if ! git rev-parse --verify --quiet "$head_ref^{commit}" >/dev/null; then
+            git fetch --quiet --no-tags origin "refs/pull/$PR_NUMBER/head:refs/dev-workflow/pr-head"
+            head_ref="refs/dev-workflow/pr-head"
+          fi
+          python3 "$script" plan --format json \
+            --pr "$PR_NUMBER" --base-ref "$base" --head-ref "$head_ref" > semver-plan.json
       - name: Guardar os scripts e a configuração antes do agente
         # O agente escreve no workspace (e `git diff --output` escreve em qualquer lugar): o registro
         # roda desta cópia, fora do workspace e sem permissão de escrita, nunca do que ele deixou.
-        if: env.HAS_KEY == 'true'
+        if: env.HAS_KEY == 'true' && steps.plan.outputs.has_skill == 'true'
         run: |
           trusted="$RUNNER_TEMP/dev-workflow"
           mkdir -p "$trusted"
@@ -70,8 +82,8 @@ jobs:
           done
           chmod -R a-w "$trusted"
       - name: Analisar com o Claude Code
-        if: env.HAS_KEY == 'true'
-        uses: anthropics/claude-code-action@9f8ede8e419ef9c96137a6e6da7e943d25a08412 # v1
+        if: env.HAS_KEY == 'true' && steps.plan.outputs.has_skill == 'true'
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -89,7 +101,7 @@ jobs:
         # Do workspace só se lê semver-analysis.json, como dado. Os scripts e a configuração são a
         # cópia de antes do agente; fora do workspace o git dele (hooks, config) nem é visto, e -I
         # ignora variáveis PYTHON* e o diretório corrente.
-        if: env.HAS_KEY == 'true'
+        if: env.HAS_KEY == 'true' && steps.plan.outputs.has_skill == 'true'
         working-directory: ${{ runner.temp }}
         env:
           GH_TOKEN: ${{ github.token }}

@@ -284,6 +284,8 @@ MESSAGES: dict[str, str] = {
     "evidence.version.none": (
         "**Versão:** o PR não gera versão; esta entrega fica acumulada e entra na próxima versão publicada."
     ),
+    "evidence.truncated": "… ({omitted} linha(s) omitida(s) pelo limite de tamanho do comentário no GitHub)",
+    "issues.merged.offline": "o GitHub está desligado (DEV_WORKFLOW_OFFLINE); pr-merged precisa da API.",
     "issues.merged.not_found": "PR #{number} não encontrado.",
     "issues.merged.not_merged": "PR #{number} não foi mesclado; nada a registrar.",
     "issues.merged.already": "#{issue}: evidências do PR #{number} já registradas.",
@@ -384,6 +386,7 @@ MESSAGES: dict[str, str] = {
         "start precisa do GitHub para ler o tipo e o título da #{number}, e ele está desligado "
         "(DEV_WORKFLOW_OFFLINE). Rode de novo sem a variável."
     ),
+    "issues.epics.offline": "o GitHub está desligado (DEV_WORKFLOW_OFFLINE); comandos de epic precisam da API.",
     # (fim de issues)
     # === config.py, semver.py, gh.py, plan.py (#38): as chaves deste módulo ==============================
     # config.py: forma e tipos (a chave vem antes, em `dev-workflow.toml: `chave` ...`)
@@ -402,6 +405,7 @@ MESSAGES: dict[str, str] = {
     "config.schema": "deve ser 1.",
     "config.types.empty": "precisa de ao menos um tipo.",
     "config.changelog.section_missing": "precisa de uma seção com id `{id}`.",
+    "config.changelog.section_duplicate": "id `{id}` repetido em `changelog.sections`.",
     "config.one_of": "deve ser um de {accepted}.",
     "config.types.prefixes": "precisa de ao menos um prefixo de commit e branch.",
     "config.types.section": "não corresponde a um id de `changelog.sections`.",
@@ -416,6 +420,7 @@ MESSAGES: dict[str, str] = {
     ),
     "config.files.count": "deve ser um inteiro maior que zero.",
     "config.globs.empty": "precisa de ao menos um padrão.",
+    "config.globs.invalid": "glob inválido `{glob}`: {error}",
     "config.floors.group": "precisa de um grupo de captura com a versão.",
     "config.commit_message.tag": "precisa conter `{{tag}}`.",
     "config.release.mark": "aceita `comment` e `milestone`.",
@@ -472,6 +477,7 @@ MESSAGES: dict[str, str] = {
     "plan.note.floor_raised": "`{path}` declara o piso {version}: o nível sobe de {old} para {new}.",
     "plan.override.source": "label `{label}` em {change}",
     "plan.override.no_reason": "(motivo não informado)",
+    "plan.override.conflict": "Sobreposições conflitantes ({details}): usando {chosen}.",
     # plan.py: problemas
     "plan.problem.nothing": "Nada se acumulou desde a última versão; não há o que publicar.",
     "plan.problem.floor": (
@@ -488,6 +494,8 @@ MESSAGES: dict[str, str] = {
     ),
     # plan.py: análise gravada (erros de formato)
     "plan.analysis.schema": 'A análise precisa de `"schema": 1` e de uma lista `changes`.',
+    "plan.analysis.head": "`head` precisa ser um SHA hexadecimal (7 a 40 dígitos).",
+    "plan.analysis.breaking": "`{where}.breaking` precisa ser booleano (e `true` exige `level: major`).",
     "plan.analysis.object": "{where} deve ser um objeto.",
     "plan.analysis.reference": "{where} precisa de `pr` (número) ou `commit` (SHA com 7 caracteres ou mais).",
     "plan.analysis.level": "{where}.level deve ser um de {accepted}.",
@@ -547,6 +555,7 @@ MESSAGES: dict[str, str] = {
     "release.forged.other_pr": "chegou pelo PR #{number}, que não é o PR de release (`{branch}` deste repositório)",
     "release.forged.ignored": "Commit de release {sha} ({tag}) ignorado: {reason}. Nenhuma versão sai dele.",
     "release.mark.failed": "não consegui marcar #{number}: {error}",
+    "release.milestone.close_failed": "não consegui fechar a milestone {tag}: {error}",
     "release.tag.created": "Tag {tag} criada em {sha}.",
     "release.github.created": "GitHub Release {tag} criada.",
     "release.dispatch.done": "Workflow {workflow} disparado para {tag}.",
@@ -563,6 +572,9 @@ MESSAGES: dict[str, str] = {
     "release.override.no_reason": "(motivo não informado)",
     "release.override.manual": "execução manual",
     "release.prepared.publishing": "Commit de release de {tag} sem tag; publicando.",
+    "release.prepared.dry_run": (
+        "[dry-run] Commit de release preparado encontrado ({tag} em {sha}): a execução real criaria a tag e publicaria."
+    ),
     "release.preview.no_tag": "Sem tag de versão alcançável: a prévia começa depois de `release.py baseline`.",
     "release.preview.comment_failed": "não consegui comentar a prévia no PR: {error}",
     "release.baseline.exists": "O repositório já tem tags de versão; a tag de base não é necessária.",
@@ -571,6 +583,7 @@ MESSAGES: dict[str, str] = {
     ),
     "release.baseline.created": "Tag de base {tag} criada em {sha}.",
     "release.baseline.pushed": "Tag enviada ao remoto.",
+    "release.baseline.no_remote": "sem remoto {remote}: tag {tag} criada só localmente (não foi enviada).",
     "release.check.no_tree": "--tree {tree} não é um diretório.",
     "release.check.pr_tip": ", a maior alcançável da ponta do PR",
     "release.check.initial": "versioning.initial_version (ainda não há tag)",
@@ -644,16 +657,20 @@ MESSAGES: dict[str, str] = {
     "bootstrap.version_files.repeated": "ATENÇÃO: `{literal}` aparece {count} vezes; ajuste `search` ou use `count`.",
     "bootstrap.version_files.none": (
         "# Nenhum arquivo de versão reconhecido: a versão vive só nas tags. Para escrevê-la em arquivos:\n"
-        '# [[versioning.files]]\n# path = "caminho/do/arquivo"\n# search = \'version = "{current}"\'\n'
+        '# [[versioning.files]]\n# path = "caminho/do/arquivo"\n# search = \'version = "{{current}}"\'\n'
     ),
     "bootstrap.manifest.about": "Gerado pelo bootstrap.py do skill dev-workflow; não edite à mão.",
     "bootstrap.manifest.unreadable": "{manifest} ilegível: {error}",
     "bootstrap.manifest.format": "{manifest} não está no formato {schema} (schema, version, skill_dir, files)",
     "bootstrap.manifest.language": "{manifest}: `language` ({value}) não é um idioma aceito; use um de {accepted}",
+    "bootstrap.manifest.file_path": "{manifest}: caminho de arquivo inválido ({value})",
     "bootstrap.skill_dir.outside": (
         "o caminho do skill ({value}) tem de ser relativo à raiz e ficar dentro do repositório"
     ),
     "bootstrap.skill_dir.root": "o caminho do skill ({value}) não pode ser a raiz do repositório nem ficar em .git",
+    "bootstrap.skill_dir.chars": (
+        "o caminho do skill ({value}) não pode ter espaços nem caracteres especiais de shell"
+    ),
     "bootstrap.hook.present": "hook commit-msg já instalado em {path}",
     "bootstrap.hook.foreign": (
         "ATENÇÃO: {path} já existe e é de outra origem; use --force para trocar ou chame o script a partir dele"
@@ -733,6 +750,7 @@ MESSAGES: dict[str, str] = {
     ),
     "bootstrap.update.manifest_written": "{manifest} gravado",
     "bootstrap.update.manifest_updated": "{manifest} atualizado",
+    "bootstrap.update.cleanup_warning": "ATENÇÃO: não consegui remover a cópia temporária {path}: {error}",
     "bootstrap.update.config_kept": "{name} mantido (o update nunca troca a configuração)",
     "bootstrap.update.next": (
         "\nPróximos passos:\n"
@@ -825,7 +843,6 @@ MESSAGES: dict[str, str] = {
     "bootstrap.doctor.tag": "última tag de versão: {tag}",
     "bootstrap.doctor.offline": "sem acesso ao GitHub (gh ou GITHUB_REPOSITORY): labels e permissões não conferidos",
     "bootstrap.doctor.labels_error": "não consegui listar labels: {error}",
-    "bootstrap.doctor.gh_unavailable": "gh indisponível",
     "bootstrap.doctor.labels_missing": "labels ausentes: {labels} (rode `github_issues.py sync-labels`)",
     "bootstrap.doctor.labels_ok": "{count} labels do fluxo existem no GitHub",
     "bootstrap.doctor.pr_permission": (
@@ -901,6 +918,9 @@ MESSAGES: dict[str, str] = {
     "workflow.selftest.name": "Autoteste do skill dev-workflow",
     "workflow.selftest.job": "Suíte do skill",
     "workflow.selftest.step": "Testes do skill",
+    "workflow.selftest.lint": "Lint e tipos do skill",
+    "workflow.selftest.tools": "Ferramentas",
+    "workflow.selftest.mypy": "Tipos (mypy)",
     # (fim de bootstrap)
     # --- labels (o GitHub limita a descrição a 100 caracteres) ----------------------------------
     "label.prerelease": "O merge publica uma pré-release {channel} com tudo que está acumulado",

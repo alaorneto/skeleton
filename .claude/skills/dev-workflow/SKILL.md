@@ -1,6 +1,6 @@
 ---
 name: dev-workflow
-description: Fluxo de desenvolvimento rastreável no GitHub, do plano à release, para projetos de qualquer tecnologia - issue antes de qualquer edição, branch e commits vinculados, PR verificado, versão semântica calculada e publicada sozinha. Use SEMPRE que (1) um plano for aceito (ExitPlanMode), para criar as issues; (2) for começar a implementar, corrigir, refatorar, documentar ou mexer em CI ou dependências, para vincular o trabalho a uma issue; (3) criar branch, commitar ou abrir PR; (4) decidir se um PR gera versão final, pré-release (alpha, beta, rc) ou nenhuma, decidir patch, minor ou major, ou analisar o diff acumulado; (5) versionar, gerar changelog, publicar ou desfazer uma release, pré-release ou hotfix; (6) fechar uma issue com evidências; (7) instalar ou conferir este fluxo num projeto. Vale também quando o pedido só diz "sobe a versão", "qual é a próxima versão", "isso quebra compatibilidade?", "abre o PR", "fecha a issue", "o que está pendente de release", semver, changelog, tag, release notes, bump.
+description: Fluxo rastreável no GitHub, do plano à release — issue antes de editar, branch e commits vinculados, PR verificado e versão semântica automática. Use ao: (1) aceitar plano (ExitPlanMode) para criar issues/epic; (2) editar arquivos versionados (código, testes, docs, CI, dependências); (3) criar branch, commitar ou abrir PR; (4) decidir release, pré-release (alpha, beta, rc), semver ou analisar diff; (5) publicar/desfazer release ou hotfix; (6) fechar issue; (7) instalar/conferir o fluxo. Exemplos: "sobe a versão", "próxima versão", "quebra compatibilidade", "abre o PR", "fecha a issue", "create issues from plan", "open PR", "bump/next version", "breaking change", "release/hotfix", "close issue", semver, changelog, tag. Não use em perguntas ou investigações somente leitura sem edição nem ação no GitHub/release.
 ---
 
 # Fluxo de desenvolvimento: da issue à release
@@ -18,7 +18,7 @@ Leia conforme a fase:
 | Quer o passo a passo do que acontece num PR com e sem versão, o comportamento dos epics, ou o porquê de uma decisão | [references/flow.md](references/flow.md) |
 | Vai instalar o fluxo num projeto, atualizar a cópia do skill ou mexer na configuração | [references/installation.md](references/installation.md), [references/configuration.md](references/configuration.md) |
 
-Escreva issues, PRs e comentários no idioma do projeto; commits seguem o histórico (Conventional Commits).
+Escreva issues, PRs e comentários no idioma do projeto (para `language = "en"`, veja os títulos em inglês em [references/templates.md](references/templates.md)); commits seguem o histórico (Conventional Commits).
 
 ## 0. Pré-requisitos (uma vez por sessão)
 
@@ -27,7 +27,7 @@ Escreva issues, PRs e comentários no idioma do projeto; commits seguem o histó
 
 ## 1. Classificação da issue
 
-Cada issue recebe exatamente um label de tipo, definido em `[types]` da configuração. O tipo decide três coisas ao mesmo tempo: o prefixo de commit e de branch, o incremento de versão que a entrega pede e a seção do changelog. Por isso vale escolher com cuidado: uma `feature` rotulada como `chore` sai como patch e some do changelog.
+Cada issue recebe exatamente um label de tipo, definido em `[types]` da configuração. O tipo decide três coisas ao mesmo tempo: o prefixo de commit e de branch, o incremento de versão que a entrega pede e a seção do changelog. Por isso vale escolher com cuidado: uma `feature` rotulada como `chore` pede nível `none` em vez de `minor` (só vira `patch` se sair sozinha) e vai para a seção Manutenção do changelog em vez de Funcionalidades.
 
 Padrão de fábrica (o projeto pode ter outro; confira a configuração):
 
@@ -54,7 +54,7 @@ A aceitação do plano é a autorização: execute sem pedir nova confirmação,
 4. Redija cada corpo pelo modelo do tipo, com todas as seções. Seção sem conteúdo leva "Não se aplica — motivo"; ela não é removida, porque a ausência não distingue "não se aplica" de "esqueci".
 5. Grave o corpo num arquivo UTF-8 temporário e crie com `--body-file` (corpo longo inline quebra no quoting do shell):
    ```bash
-   gh issue create --title "<resumo no imperativo>" --label feature --assignee @me --body-file <arquivo>
+   gh issue create --title "<resumo no imperativo>" --label feature --assignee "@me" --body-file <arquivo>
    ```
 6. Com duas ou mais issues, crie também a issue `epic` "Plano: <nome>" com a lista `- [ ] #N título — depende de #M | independente` na seção "Itens", e gere os vínculos nativos:
    ```bash
@@ -87,12 +87,11 @@ Antes da primeira edição de arquivo versionado, identifique a issue (número c
    - Sem label de versão: nada é publicado; as mudanças ficam acumuladas e entram na próxima versão. Não existe label para "não gera versão"; a ausência já diz isso.
 
    Diga ao usuário o que escolheu e por quê. Se ele pediu "uma versão de teste", "uma beta" ou "um release candidate", é um label de canal, não `release`. Se ele não disse, pergunte uma vez; se não quiser decidir agora, deixe sem label de versão: nada se perde, porque a próxima release olha retroativamente tudo que ficou pendente.
-4. Veja o que o merge publicaria: `python3 S/release.py plan --pr <N>` (ou `status` para o que já está acumulado).
-5. Se o PR tem label de versão (`release` ou de canal), faça a **análise do diff acumulado** e registre-a no PR, seguindo [references/versioning.md](references/versioning.md#análise-por-agente). A análise cobre todas as mudanças pendentes, não só este PR, e só eleva o nível; ela é o que pega a quebra de compatibilidade que ninguém marcou.
-6. Marque `breaking-change` quando houver quebra. Para sobrepor o nível calculado, o dono usa `semver:major|minor|patch` num PR com label de versão e escreve `Motivo da sobreposição: ...` na seção "Versão".
-7. `gh pr create --base <padrão> --title "..." --body-file <arquivo>`, com `--label release` (ou `--label release:beta`, o canal escolhido) só se o PR gera versão.
+4. Antes de abrir, confira o que já está acumulado com `python3 S/release.py status` (ou `plan`, sem `--pr`). Marque `breaking-change` quando houver quebra. Para sobrepor o nível calculado, o dono usa `semver:major|minor|patch` num PR com label de versão e escreve `Motivo da sobreposição: ...` na seção "Versão".
+5. Abra o PR (use `--draft` se quiser validar antes de pedir revisão): `gh pr create --base <padrão> --title "..." --body-file <arquivo>`, com `--label release` (ou `--label release:beta`, o canal escolhido) só se o PR gera versão.
+6. Com o PR `<N>` aberto, veja o que o merge publicaria com `python3 S/release.py plan --pr <N>`. Se o PR tem label de versão (`release` ou de canal), faça a **análise do diff acumulado** e registre-a no PR (`record-analysis --pr <N>`), seguindo [references/versioning.md](references/versioning.md#análise-por-agente). A análise cobre todas as mudanças pendentes, não só este PR, e só eleva o nível; ela é o que pega a quebra de compatibilidade que ninguém marcou.
 
-O check "Verificação do PR" confere tudo isso e comenta a prévia da versão. Antes de abrir, você pode rodar o mesmo check: `python3 S/github_issues.py check-pr --pr <N>`.
+O check "Verificação do PR" confere tudo isso e comenta a prévia da versão. Depois de abrir (ou em draft), você pode rodar o mesmo check localmente: `python3 S/github_issues.py check-pr --pr <N>`.
 
 ## 6. Merge, versão e fechamento
 
