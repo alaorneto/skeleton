@@ -447,7 +447,7 @@ class BootstrapTest(unittest.TestCase):
         self.assertIn("labels.*.name, 'release') ||", analysis)
         self.assertIn("join(github.event.pull_request.labels.*.name, ',')), ',release:')", analysis)
         self.assertIn('base="refs/remotes/origin/$BASE_REF"', analysis)
-        self.assertIn('--pr "$PR_NUMBER" --base-ref "$base" --head-ref "$HEAD_SHA" > semver-plan.json', analysis)
+        self.assertIn('--pr "$PR_NUMBER" --base-ref "$base" --head-ref "$head_ref" > semver-plan.json', analysis)
 
         # Quem troca os labels na configuração regenera a condição com `update --force`.
         labels = '\n[labels]\nrelease = "publicar"\nprerelease_prefix = "canal/"\n'

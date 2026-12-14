@@ -9,7 +9,7 @@ It rests on two rules:
 
 Everything else in this repository exists to make those two rules cheap to follow and hard to break: a procedure the agent follows, scripts that do the mechanical work, a git hook, and GitHub Actions workflows that verify each pull request and publish releases on their own.
 
-> **Language note.** A project picks its language with the `language` key of `.github/dev-workflow.toml`: `pt-BR` (the default when the key is absent) or `en`. `bootstrap.py init --language en` installs the workflow in English: configuration, issue forms, PR template, workflow display names and the default section names (`Version`, `Items`, `Acceptance criteria`); the required check of branch protection is then `PR check` instead of `Verificação do PR`. Default section names are accepted in either language, so switching a project's language (change the key, then run `update`; see [references/installation.md](references/installation.md#idioma)) does not break open issues and PRs, but the required check has to be renamed by hand in branch protection. Still in Portuguese: `SKILL.md`, the documents in `references/`, the comments inside the generated workflows and the script messages not yet in the catalog (`scripts/devflow/locales/`). This README is the English overview.
+> **Language note.** A project picks its language with the `language` key of `.github/dev-workflow.toml`: `pt-BR` (the default when the key is absent) or `en`. `bootstrap.py init --language en` installs the workflow in English: configuration, issue forms, PR template, workflow display names, script messages (`scripts/devflow/locales/`), Claude Code hook messages, and the default section names (`Version`, `Items`, `Acceptance criteria`); the required check of branch protection is then `PR check` instead of `Verificação do PR`. Default section names are accepted in either language, so switching a project's language (change the key, then run `update`; see [references/installation.md](references/installation.md#idioma)) does not break open issues and PRs, but the required check has to be renamed by hand in branch protection. Still in Portuguese: `SKILL.md`, the documents in `references/`, and the comments inside the generated workflows. This README is the English overview.
 
 ## What it is
 
@@ -60,7 +60,7 @@ Each issue carries exactly one type label. The type determines the commit and br
 | `ci` | Pipeline and checks | `ci` | — |
 | `chore` | Dependencies, tooling, configuration | `chore` or `build` | — |
 
-A `feature` labelled as `chore` ships as a patch and disappears from the changelog, so classification matters. Documentation and tests that accompany a feature or a fix belong inside that issue, as part of its definition of done.
+A `feature` labelled as `chore` asks for level `none` instead of `minor` (only bumping patch if released alone) and lands under Maintenance instead of Features, so classification matters. Documentation and tests that accompany a feature or a fix belong inside that issue, as part of its definition of done.
 
 ### Epics
 
@@ -81,14 +81,14 @@ A `feature` labelled as `chore` ships as a patch and disappears from the changel
 
 - The body follows the template, with every required section filled in (by default: issues, summary, tests executed, documentation, version). `Closes #N` marks a complete delivery, `Refs #N` a partial one. Only tests that actually ran are listed, with command and result.
 - The title follows Conventional Commits: it becomes the squash commit and feeds the changelog.
-- The **PR check** (`Verificação do PR`) runs on every push, edit and label change. It fails when: a referenced issue does not exist or has no type; a required section is missing or empty; a version override is used without the `release` label or without a reason; the title is not a Conventional Commit; the version files disagree with the current version. It warns, without failing, about unchecked acceptance criteria, sections missing from the issue, and a title type that differs from the issue type. Each severity is configurable.
+- The **PR check** (`Verificação do PR`) runs on every push, edit and label change. It fails when: a referenced issue does not exist or has no type; a required section is missing or empty; a version override is used without a version label (`release` or `release:<channel>`) or without a reason; the title is not a Conventional Commit; the version files disagree with the current version. It warns, without failing, about unchecked acceptance criteria, sections missing from the issue, and a title type that differs from the issue type. Each severity is configurable.
 - **The check trusts the base branch, never the PR.** It runs the skill and the configuration from the base branch; from the PR it only reads data (body, labels, commits, and the version files in a separate directory). A PR that could change its own validator could approve itself. The cost is accepted: an improvement to the validator only takes effect after it is merged.
 - Whoever implements does not merge and does not close their own issue on their own initiative.
 
 ### Releases are opt-in, and only by one label
 
-- **Only the `release` label makes a merge publish a version.** With it, the merge publishes everything accumulated since the last tag, not just that PR. Without it, nothing is published and the changes stay accumulated.
-- There is no label for "does not release": the absence of `release` is the decision. Forgetting the label loses nothing — it only postpones, because the next release looks back at everything pending.
+- **Only a version label (`release` for a final version, or `release:<channel>` for a pre-release) makes a merge publish a version.** With it, the merge publishes everything accumulated since the last final tag, not just that PR. Without it, nothing is published and the changes stay accumulated.
+- There is no label for "does not release": the absence of a version label is the decision. Forgetting the label loses nothing — it only postpones, because the next release looks back at everything pending.
 - There is no such thing as a merged PR that never ships: whatever was merged goes out in the next version.
 - Every PR gets a single, updated-in-place preview comment: either "this PR publishes vX" with the table of signals, or "this PR publishes nothing; if a version were cut after this merge it would be vX".
 
@@ -117,7 +117,7 @@ Edge rules:
 
 - A requested release in which no signal asks for an increment (documentation only, for instance) bumps the patch: every published version gets a new number.
 - **In `0.x`, a breaking change bumps the minor**, following the npm and Cargo convention, and `1.0.0` never comes out of the calculation — declaring the API stable is a maintainer's decision. `zero_major = "strict"` changes this to "a breaking change goes straight to 1.0.0".
-- **Agent analysis only raises, never lowers.** For a `release` PR the agent reads the accumulated diff — all pending changes, not only the current PR — classifies each change by its effect on users, and records the result on the PR. It catches the breaking change nobody marked (a public signature changed in a `fix:` commit). Since the highest signal wins, it cannot reduce a level a human declared. It is optional: without it, the release relies on the deterministic signals and the release notes say so. With `require_analysis = true`, a change to a public surface is not published without a recorded analysis or an override. Only analyses recorded by someone with write permission or by a trusted bot count.
+- **Agent analysis only raises, never lowers.** For a PR with a version label (`release` or `release:<channel>`), the agent reads the accumulated diff — all pending changes, not only the current PR — classifies each change by its effect on users, and records the result on the PR. It catches the breaking change nobody marked (a public signature changed in a `fix:` commit). Since the highest signal wins, it cannot reduce a level a human declared. It is optional: without it, the release relies on the deterministic signals and the release notes say so. With `require_analysis = true`, a change to a public surface is not published without a recorded analysis or an override. Only analyses recorded by someone with write permission or by a trusted bot count.
 - **The owner has the final word, up or down**, through a `semver:major|minor|patch` label plus an `Override reason` line (`Motivo da sobreposição: ...`) in the PR's version section. The override is literal — `semver:major` on `0.5.0` publishes `1.0.0` — and the computed level, the applied level and the reason are recorded in the release notes, the tag annotation and the release commit. A version floor still applies.
 
 ### What a release does
@@ -198,7 +198,7 @@ The rules behind it, in short (details in [references/versioning.md](references/
 
 ### Closing with evidence
 
-- On merge, each referenced issue receives a comment with the commits, the tests and the documentation declared in the PR, plus any acceptance criteria still unchecked. Issues referenced with `Closes` are closed by GitHub.
+- On merge, each referenced issue receives a comment with the commits, the tests and the documentation declared in the PR, plus any acceptance criteria still unchecked. Issues referenced with `Closes` are closed by GitHub. A PR from a fork gets no automatic comment (its token is read-only); someone with write access runs `github_issues.py pr-merged --pr N`.
 - Closing without a PR requires the user's explicit approval: every criterion checked or waived by them, commits pushed, a closing comment, and only then `gh issue close N --reason completed`. An abandoned item is closed as "not planned", by the user's decision, with the reason in a comment.
 
 ## Enforcement layers
@@ -306,9 +306,9 @@ python3 -m ruff check .                        # lint, configured in ruff.toml
 python3 -m mypy                                # types of scripts/, configured in mypy.ini
 ```
 
-The self-test workflow (`Autoteste do skill dev-workflow`) runs the suite on Linux, Windows and macOS with Python 3.11, 3.12 and 3.13 (nine jobs, with Node for the Claude Code hook tests) and, in a separate job, `ruff check` and `mypy`; any of them failing fails the PR. `ruff.toml`, `mypy.ini`, `SECURITY.md` and `CONTRIBUTING.md` belong to this repository and are not copied into projects (`COPY_IGNORE` in `scripts/devflow/bootstrap.py`); in a project's copy the lint job skips its steps.
+The self-test workflow (`Autoteste do skill dev-workflow`) runs the suite on Linux, Windows and macOS with Python 3.11, 3.12 and 3.13 (nine jobs, with Node for the Claude Code hook tests) and, in a separate job, `ruff check` and `mypy`; any of them failing fails the PR. `ruff.toml`, `mypy.ini`, `SECURITY.md`, `CONTRIBUTING.md`, and `scripts/sync_action_pins.py` belong to this repository and are not copied into projects (`COPY_IGNORE` in `scripts/devflow/bootstrap.py`); in a project's copy the lint job is omitted.
 
-Dependabot (`.github/dependabot.yml`) opens a weekly PR that bumps the actions pinned by SHA; `exempt_authors` in `.github/dev-workflow.toml` exempts it from the issue flow. It only sees `.github/workflows/`: apply the same SHAs to the templates in `assets/workflows/` in that PR (`bootstrap.py doctor` reports a rendered workflow that differs from its template). The cases in `evals/` measure the agent's behaviour with the skill; run them with `claude plugin eval` or with the `skill-creator` skill.
+Dependabot (`.github/dependabot.yml`) opens a weekly PR that bumps the actions pinned by SHA; `exempt_authors` in `.github/dev-workflow.toml` exempts it from the issue flow. Because Dependabot only updates `.github/workflows/`, `.github/workflows/dependabot-sync-templates.yml` runs `scripts/sync_action_pins.py` to propagate the updated SHAs back into `assets/workflows/` automatically (and `scripts/sync_action_pins.py --check` / `bootstrap.py doctor` verify parity). The cases in `evals/` measure the agent's behaviour with the skill; run them with `claude plugin eval` or with the `skill-creator` skill.
 
 ## Publishing your own copy
 

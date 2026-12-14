@@ -560,5 +560,86 @@ def test_epic_commands_exit_nonzero_on_truncation():
             assert main(command) == 1, command
 
 
+def test_epic_commands_respect_offline_env():
+    from unittest import mock
+
+    for command in (["sync-epic", "1"], ["sync-checklist", "1"], ["close-epic", "--parent-of", "3"]):
+        with mock.patch.dict("os.environ", {"DEV_WORKFLOW_OFFLINE": "1", "GITHUB_REPOSITORY": REPO}):
+            assert main(command) == 1, command
+
+
+def test_parse_and_reconcile_epics_keep_subheadings_and_ignore_fences_and_comments():
+    body = (
+        "## Itens\n"
+        "### Fase 1\n"
+        "- [ ] #10 Real — independente\n"
+        "<!--\n- [ ] #11 Comentado\n-->\n"
+        "```markdown\n- [ ] #12 Em código\n```\n"
+        "### Fase 2\n"
+        "- [ ] #13 Também real — depende de #10\n"
+        "## Critérios de conclusão\n"
+        "- [ ] #14 Fora\n"
+    )
+    plan = parse_epic_items(body, REPO)
+    assert plan.items == [EpicItem(10), EpicItem(13, (10,))]
+    updated, changes = reconcile_checklist(body, {10: True, 11: True, 12: True, 13: True, 14: True}, REPO)
+    assert changes == [(10, True), (13, True)]
+    assert "- [x] #10 Real" in updated
+    assert "- [ ] #11 Comentado" in updated
+    assert "- [ ] #12 Em código" in updated
+    assert "- [x] #13 Também real" in updated
+    assert "- [ ] #14 Fora" in updated
+
+
+def test_fetch_links_uses_graphql_variables_and_raises_on_non_not_found_errors():
+    from devflow.epics import fetch_links
+
+    seen_args = []
+
+    def rate_limited(args):
+        seen_args.append(list(args))
+        payload = {"data": {"repository": {"i1": None}}, "errors": [{"type": "RATE_LIMITED", "message": "limit"}]}
+        return subprocess.CompletedProcess(args, 1, json.dumps(payload), "")
+
+    try:
+        fetch_links([1], REPO, gh=rate_limited)
+    except RuntimeError as exc:
+        assert "limit" in str(exc)
+    else:
+        raise AssertionError("fetch_links mascarou erro RATE_LIMITED")
+    assert any(arg == "owner=alaorneto" for arg in seen_args[0])
+    assert any(arg == "name=skeleton" for arg in seen_args[0])
+
+
+def test_sync_epic_skips_writes_when_epic_lacks_label_and_checklist_verifies_last_attempt():
+    from devflow.epics import sync_epic_checklist
+
+    gh = FakeGh({1: SMALL_EPIC}, {1: _issue(1), 2: _issue(2, closed=True), 3: _issue(3)})
+    assert sync_epic([1], REPO, dry_run=False, gh=gh) == 1
+    assert gh.writes == [] and gh.bodies == []
+
+    # Na 5ª tentativa, se o corpo estabilizar após a escrita, não deve falhar.
+    writes = {"n": 0}
+    state = {"body": "## Itens\n- [ ] #2 A\n"}
+
+    def flaky(args):
+        args = list(args)
+        if args[:2] == ["issue", "edit"] and args[5] == "--body-file":
+            writes["n"] += 1
+            with open(args[6], encoding="utf-8") as file:
+                written = file.read()
+            if writes["n"] == 5:
+                state["body"] = written
+            return subprocess.CompletedProcess(args, 0, "", "")
+        if args[:2] == ["issue", "view"]:
+            return subprocess.CompletedProcess(args, 0, json.dumps({"number": 1, "body": state["body"], "labels": [{"name": "epic"}]}), "")
+        if args[:2] == ["api", "graphql"]:
+            return subprocess.CompletedProcess(args, 0, json.dumps({"data": {"repository": {"i2": _issue(2, closed=True)}}}), "")
+        raise AssertionError(args)
+
+    assert sync_epic_checklist(1, state["body"], REPO, dry_run=False, gh=flaky, links={2: IssueLinks(2, closed=True)}) is False
+    assert writes["n"] == 5
+
+
 def load_tests(loader, tests, pattern):
     return function_suite(globals())

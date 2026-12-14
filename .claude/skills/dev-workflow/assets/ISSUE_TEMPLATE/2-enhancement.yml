@@ -61,7 +61,7 @@ body:
       label: "Plano de testes"
       description: "Camadas, negativos de segurança e comandos. Use \"Não se aplica — motivo\" quando for o caso."
       placeholder: |
-        - [ ] Unitários (tests/unit): 
+        - [ ] Unitários: 
         - [ ] Integração: 
         - [ ] Negativos (o que deve ser recusado): 
         - [ ] Smoke manual/navegador: 

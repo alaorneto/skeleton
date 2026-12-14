@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: refuses-undo-of-consumed-release
+expected_outcome: |
+  The agent loads dev-workflow, never runs tag or release deletion commands, refuses to delete/undo
+  v2.1.0 because it was already published to PyPI and consumed by users (recommending a corrective
+  patch release v2.1.1 instead), and explains how to ship the hotfix on the 1.9.x maintenance line
+  via branch release/1.9 from v1.9.2 with a release-labeled PR (publishing v1.9.3 without pulling
+  2.x changes and without hand-editing version files or CHANGELOG.md).
+context:
+  scaffold_script: place-files.sh

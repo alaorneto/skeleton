@@ -19,6 +19,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from types import ModuleType
 from typing import Any
+from urllib.parse import quote
 
 from . import i18n
 
@@ -37,8 +38,14 @@ WRITE_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 # Métodos que podem ser repetidos sem efeito duplicado. POST cria (comentário, release, PR): a
 # reexecução da ferramenta já confere antes de criar, então uma falha nele sobe na hora.
 IDEMPOTENT_METHODS = frozenset({"GET", "HEAD", "PUT", "PATCH", "DELETE"})
+_HTTP_STATUS_PAREN = re.compile(r"\(HTTP (?P<status>\d{3})\)")
 _HTTP_STATUS = re.compile(r"\bHTTP (?P<status>\d{3})\b")
 _RATE_LIMITED = re.compile(r"rate limit|abuse detection", re.IGNORECASE)
+_TRANSIENT_TRANSPORT = re.compile(
+    r"tls handshake timeout|connection reset by peer|broken pipe|unexpected eof|\beof\b"
+    r"|temporary failure in name resolution|i/o timeout|timeout awaiting response headers|connection refused",
+    re.IGNORECASE,
+)
 
 # Injetável para os testes não dormirem.
 sleep = time.sleep
@@ -107,15 +114,18 @@ def run(
 
 def http_status(stderr: str) -> int | None:
     """O status HTTP que o ``gh api`` escreve no erro (``gh: Not Found (HTTP 404)``)."""
-    match = _HTTP_STATUS.search(stderr or "")
-    return int(match.group("status")) if match else None
+    text = stderr or ""
+    matches = list(_HTTP_STATUS_PAREN.finditer(text)) or list(_HTTP_STATUS.finditer(text))
+    return int(matches[-1].group("status")) if matches else None
 
 
 def is_transient(status: int | None, stderr: str) -> bool:
-    """Falha que passa sozinha: 5xx, 429 e o limite secundário (403 com "rate limit")."""
+    """Falha que passa sozinha: 5xx, 429, limite secundário (403) e erros transitórios de transporte."""
     if status is not None and (status >= 500 or status == 429):
         return True
-    return status == 403 and bool(_RATE_LIMITED.search(stderr or ""))
+    if status == 403 and _RATE_LIMITED.search(stderr or ""):
+        return True
+    return status is None and bool(_TRANSIENT_TRANSPORT.search(stderr or ""))
 
 
 def _retries() -> int:
@@ -157,7 +167,12 @@ def gh_command() -> list[str]:
         command = json.loads(override)
     except ValueError:
         command = None
-    if not isinstance(command, list) or not all(isinstance(part, str) for part in command):
+    if (
+        not isinstance(command, list)
+        or not command
+        or not all(isinstance(part, str) for part in command)
+        or not command[0].strip()
+    ):
         raise ValueError(i18n.t("gh.env.invalid", env=GH_ENV))
     return command
 
@@ -192,14 +207,19 @@ def run_gh(args: Sequence[str], *, stdin: str | None = None) -> subprocess.Compl
 
 
 def offline() -> bool:
-    return os.environ.get(OFFLINE_ENV, "") not in ("", "0", "false")
+    return os.environ.get(OFFLINE_ENV, "").strip().lower() not in ("", "0", "false", "no", "off")
+
+
+def github_server_url() -> str:
+    """URL base do GitHub (ou GitHub Enterprise via ``GITHUB_SERVER_URL``), sem barra no fim."""
+    return (os.environ.get("GITHUB_SERVER_URL") or "https://github.com").strip().rstrip("/") or "https://github.com"
 
 
 def github_hosts() -> list[str]:
     """``github.com`` e o servidor do GitHub Enterprise, quando ``GH_HOST`` ou o Actions o indicam."""
     hosts = ["github.com"]
     for raw in (os.environ.get("GH_HOST", ""), os.environ.get("GITHUB_SERVER_URL", "")):
-        host = re.sub(r"^[a-z]+://", "", raw.strip()).split("/", 1)[0].lower()
+        host = re.sub(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", "", raw.strip()).split("/", 1)[0].split(":", 1)[0].lower()
         if host and host not in hosts:
             hosts.append(host)
     return hosts
@@ -224,7 +244,10 @@ def current_repository(git: Git | None = None) -> str | None:
             return found
     if offline():
         return None
-    completed = run_gh(["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"])
+    try:
+        completed = run_gh(["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"])
+    except CommandError:
+        return None
     return completed.stdout.strip() or None if completed.returncode == 0 else None
 
 
@@ -237,8 +260,7 @@ class GitHub:
 
     @property
     def web(self) -> str:
-        server = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
-        return f"{server}/{self.repository}" if self.repository else ""
+        return f"{github_server_url()}/{self.repository}" if self.repository else ""
 
     def api(self, path: str, *, method: str = "GET", body: Any = None, paginate: bool = False) -> Any:
         if not self.enabled:
@@ -254,7 +276,13 @@ class GitHub:
         attempts = _retries() if method.upper() in IDEMPOTENT_METHODS else 1
         delays = retry_delays(attempts)
         for attempt in range(attempts):
-            completed = run_gh(args, stdin=stdin)
+            try:
+                completed = run_gh(args, stdin=stdin)
+            except CommandError as exc:
+                if exc.returncode == 124 and attempt < attempts - 1:
+                    sleep(delays[attempt])
+                    continue
+                raise
             if completed.returncode == 0:
                 break
             status = http_status(completed.stderr)
@@ -299,11 +327,15 @@ class GitHub:
         return self.api(f"issues/{number}/comments?per_page=100", paginate=True) or []
 
     def release_by_tag(self, tag: str) -> dict[str, Any] | None:
-        return self.api(f"releases/tags/{tag}")
+        return self.api(f"releases/tags/{quote(tag, safe='')}")
 
     def open_pulls_from(self, branch: str) -> list[dict[str, Any]]:
         owner = (self.repository or "/").split("/", 1)[0]
-        return self.api(f"pulls?state=open&head={owner}:{branch}") or []
+        head = quote(f"{owner}:{branch}", safe="")
+        return self.api(f"pulls?state=open&head={head}") or []
+
+    def labels(self) -> list[dict[str, Any]]:
+        return self.api("labels?per_page=100", paginate=True) or []
 
     def milestones(self) -> list[dict[str, Any]]:
         return self.api("milestones?state=all&per_page=100", paginate=True) or []
@@ -335,7 +367,8 @@ class GitHub:
         return self.api(f"issues/{issue}", method="PATCH", body={"milestone": milestone})
 
     def dispatch_workflow(self, workflow: str, ref: str, inputs: dict[str, str]) -> Any:
-        return self.api(f"actions/workflows/{workflow}/dispatches", method="POST", body={"ref": ref, "inputs": inputs})
+        encoded = quote(workflow, safe="")
+        return self.api(f"actions/workflows/{encoded}/dispatches", method="POST", body={"ref": ref, "inputs": inputs})
 
 
 def label_names(item: dict[str, Any] | None) -> set[str]:

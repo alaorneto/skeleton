@@ -1,0 +1,43 @@
+{
+  "base_tag": "v1.8.0",
+  "base_version": "1.8.0",
+  "requested": true,
+  "natural_level": "patch",
+  "level": "patch",
+  "next_version": "1.8.1",
+  "changes": [
+    {
+      "key": "#63",
+      "kind": "pr",
+      "pr": 63,
+      "title": "fix: clean up response headers",
+      "labels": [
+        "release"
+      ],
+      "level": "patch",
+      "analyzed": false,
+      "commits": [
+        {
+          "sha": "3333333ccccccc",
+          "subject": "fix: clean up response headers"
+        }
+      ],
+      "signals": [
+        {
+          "level": "patch",
+          "source": "issue",
+          "detail": "#59 tem o label `bug`",
+          "breaking": false
+        }
+      ],
+      "public_surfaces": [
+        {
+          "surface": "API pública",
+          "path": "api/http.py",
+          "event": "modify",
+          "action": "review"
+        }
+      ]
+    }
+  ]
+}

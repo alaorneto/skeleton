@@ -110,7 +110,7 @@ require_analysis = false
 
 # Onde a versão é escrita. `search` é texto literal com {current}; a troca padrão põe {new} no
 # lugar. Use `regex` + `replace` quando o texto não contém a versão corrente inteira.
-# Marcadores: {current} {new} e, para cada um, _pep440 _core _major _minor _patch _next_minor _next_major.
+# Marcadores: {current} {new} e, para cada um, _pep440 _core _major _minor _patch _next_minor _next_major _prerelease _channel; mais {date}.
 # __VERSION_FILES__
 # Arquivos cujo diff interessa a quem usa o projeto. Remover um deles pede major; acrescentar ou
 # alterar pede análise (on_add / on_modify / on_remove: none, patch, minor, major ou review).

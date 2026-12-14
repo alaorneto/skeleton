@@ -174,6 +174,7 @@ class EpicClosingCommentTest(unittest.TestCase):
             epic_summary(self._children()),
             (
                 "completed",
+                "<!-- dev-workflow:epic-closed -->\n"
                 "Fechado automaticamente pelo fluxo de epics: as 2 sub-issues estão fechadas.\n\n"
                 "- #2 Export — concluída\n- #3 Import — dispensada\n\n"
                 "Se algum critério de conclusão do epic ainda faltar, reabra o epic e registre o que falta.",
@@ -197,6 +198,7 @@ class EpicClosingCommentTest(unittest.TestCase):
                 (
                     1,
                     "completed",
+                    "<!-- dev-workflow:epic-closed -->\n"
                     "Closed automatically by the epic flow: all 2 sub-issues are closed.\n\n"
                     "- #2 Export — completed\n- #3 Import — completed\n\n"
                     "If any completion criterion of the epic is still missing, reopen the epic and record what is left.",

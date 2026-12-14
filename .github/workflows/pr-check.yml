@@ -37,14 +37,16 @@ jobs:
       - name: PR já verificado antes de entrar na fila de merge
         if: github.event_name == 'merge_group'
         run: echo "Fila de merge; o PR passou por esta verificação para entrar nela. Nada a refazer."
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - id: checkout-base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         if: github.event_name == 'pull_request'
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0 # tags: a versão corrente vem da última tag alcançável
           persist-credentials: false
       # Os arquivos do PR, só como dados: nada desta pasta é executado.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - id: checkout-head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         if: github.event_name == 'pull_request'
         with:
           ref: ${{ github.event.pull_request.head.sha }}
@@ -62,14 +64,14 @@ jobs:
           if [ ! -f "$script" ]; then echo "A branch base ainda não tem o skill; a verificação vale a partir do merge que o adota."; exit 0; fi
           python3 "$script" check-pr
       - name: Arquivos de versão do PR coerentes com a versão corrente
-        if: always() && github.event_name == 'pull_request'
+        if: "!cancelled() && steps.checkout-base.outcome == 'success' && steps.checkout-head.outcome == 'success' && github.event_name == 'pull_request'"
         run: |
           script=".claude/skills/dev-workflow/scripts/release.py"
           if [ ! -f "$script" ]; then exit 0; fi
           python3 "$script" check --tree .pr-head
       - name: Pedido de versão do PR pode ser publicado
         # Só reprova quando o PR tem label de versão e o problema vem do pedido dele.
-        if: always() && github.event_name == 'pull_request'
+        if: "!cancelled() && steps.checkout-base.outcome == 'success' && steps.checkout-head.outcome == 'success' && github.event_name == 'pull_request'"
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -118,4 +120,9 @@ jobs:
           # o plano é feito sobre a ponta atual dela, que o checkout com fetch-depth 0 já trouxe.
           base="refs/remotes/origin/$BASE_REF"
           git rev-parse --verify --quiet "$base^{commit}" >/dev/null || base="$BASE_SHA"
-          python3 "$script" preview --pr "$PR_NUMBER" --base-ref "$base" --head-ref "$HEAD_SHA" --comment
+          head_ref="$HEAD_SHA"
+          if ! git rev-parse --verify --quiet "$head_ref^{commit}" >/dev/null; then
+            git fetch --quiet --no-tags origin "refs/pull/$PR_NUMBER/head:refs/dev-workflow/pr-head"
+            head_ref="refs/dev-workflow/pr-head"
+          fi
+          python3 "$script" preview --pr "$PR_NUMBER" --base-ref "$base" --head-ref "$head_ref" --comment

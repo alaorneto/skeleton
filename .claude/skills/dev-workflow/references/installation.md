@@ -80,6 +80,8 @@ Acrescente em `.claude/settings.json` do projeto:
 }
 ```
 
+No Windows, o exemplo acima pressupõe Git Bash (padrão do Claude Code); se o ambiente executar comandos de hook sob PowerShell ou `cmd.exe`, troque `"$CLAUDE_PROJECT_DIR/..."` por `"$env:CLAUDE_PROJECT_DIR/..."` ou `"%CLAUDE_PROJECT_DIR%/..."` conforme o shell configurado. O hook lê `language` de `.github/dev-workflow.toml` e emite os lembretes e recusas em português ou inglês.
+
 | Gatilho | O que o agente recebe |
 |---|---|
 | Pedido no modo de planejamento, ou o agente entra nele | Carregar o skill antes de planejar; o plano termina com "Itens do GitHub" |
@@ -116,6 +118,27 @@ nenhuma mudança versionada sem issue; nunca `--no-verify`; ninguém edita a ver
 ```
 
 Os hooks do Claude Code (seção anterior) disparam o mesmo lembrete no modo de planejamento e nos pedidos que falam do fluxo; o texto acima é o que vale para qualquer agente e para pessoas.
+
+Para projetos em inglês (`language = "en"`):
+
+```markdown
+## Development workflow
+
+This repository follows the `dev-workflow` skill (`.claude/skills/dev-workflow/`, configured in
+`.github/dev-workflow.toml`). Load and follow it (in Claude Code via the Skill tool; in another
+agent or by hand by reading `.claude/skills/dev-workflow/SKILL.md`) whenever you:
+
+- enter plan mode or write a plan: end it with a "GitHub items" (`Itens do GitHub`) section;
+- have a plan accepted: create the issues and epic before editing any file;
+- start any change to a versioned file without a plan (code, tests, docs, CI, dependencies);
+- create or update an issue or epic, create a branch, commit, or open a PR;
+- decide whether a PR publishes a version and at which level, or touch releases, changelog, or tags;
+- close an issue.
+
+Read-only questions and investigations with no file edits do not need the skill. These rules always
+apply: no versioned change without an issue; never use `--no-verify`; never edit version files or
+the changelog by hand.
+```
 
 ## Atualizar o skill
 

@@ -46,7 +46,7 @@ from .plan import (
     validate_analysis,
 )
 from .semver import LEVELS, Version, highest, next_version
-from .text import MERGE_PR, REVERTS
+from .text import MERGE_PR, REVERTS, escape_actions, escape_table_cell
 
 PREVIEW_MARK = "<!-- dev-workflow:preview -->"
 RELEASED_MARK = "<!-- dev-workflow:released {tag} -->"
@@ -256,22 +256,44 @@ def cycle_versions(plan: Plan, cfg: Config) -> list[Version]:
     return [version for version in versions if version is not None]
 
 
+_SECTION_END = re.compile(r"^(?:##\s|\[[^\]]+\]:\s+\S)", re.MULTILINE)
+
+
+def _section_end(text: str, start: int) -> int:
+    match = _SECTION_END.search(text, start)
+    return match.start() if match else len(text)
+
+
 def drop_sections(text: str, versions: Iterable[Version]) -> str:
     """Tira de ``text`` as seções das versões dadas.
 
     A versão é lida do título de cada seção e comparada inteira, nunca por prefixo de texto:
     ``1.3.0-beta.1`` não se confunde com ``1.3.0``, ``1.3.0-beta.10`` nem ``1.30.0-beta.1``.
+    Preserva rodapés (seções ``##`` não-versão ou links de referência) e quebras de linha CRLF.
     """
     gone = set(versions)
-    matches = list(VERSION_HEADING.finditer(text)) if gone else []
-    kept, removed = [text[: matches[0].start()]] if matches else [text], False
-    for index, match in enumerate(matches):
-        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+    if not gone:
+        return text
+    crlf = "\r\n" in text
+    normalized = text.replace("\r\n", "\n") if crlf else text
+    matches = list(VERSION_HEADING.finditer(normalized))
+    if not matches:
+        return text
+    kept: list[str] = []
+    cursor = 0
+    removed = False
+    for match in matches:
+        end = _section_end(normalized, match.end())
         if Version.try_parse(match.group("version")) in gone:
+            kept.append(normalized[cursor : match.start()])
+            cursor = end
             removed = True
-        else:
-            kept.append(text[match.start() : end])
-    return "".join(kept).rstrip("\n") + "\n" if removed else text
+    if not removed:
+        return text
+    kept.append(normalized[cursor:])
+    result = "".join(kept)
+    result = re.sub(r"\n{3,}", "\n\n", result).rstrip("\n") + "\n"
+    return result.replace("\n", "\r\n") if crlf else result
 
 
 def update_changelog(
@@ -282,21 +304,27 @@ def update_changelog(
     ``superseded`` são as pré-releases do ciclo que esta versão cobre: as seções delas saem, porque
     a seção nova traz a lista inteira desde a última versão final.
     """
+    crlf = bool(existing and "\r\n" in existing)
+    normalized = existing.replace("\r\n", "\n") if existing and crlf else existing
     block = f"{heading}\n\n{body.strip()}\n"
-    if existing:
-        existing = drop_sections(existing, (old for old in superseded if str(old) != version))
-    if not existing or not existing.strip():
-        return f"{cfg.changelog['title']}\n\n{cfg.changelog['intro']}\n\n{block}"
+    if normalized:
+        normalized = drop_sections(normalized, (old for old in superseded if str(old) != version))
+    if not normalized or not normalized.strip():
+        result = f"{cfg.changelog['title']}\n\n{cfg.changelog['intro']}\n\n{block}"
+        return result.replace("\n", "\r\n") if crlf else result
     own = re.compile(rf"^## \[?v?{re.escape(version)}\]?(?=[\s(]|$)", re.MULTILINE)
-    match = own.search(existing)
+    match = own.search(normalized)
     if match:
-        following = VERSION_HEADING.search(existing, match.end())
-        tail = existing[following.start() :] if following else ""
-        return existing[: match.start()] + block + ("\n" + tail if tail else "")
-    first = VERSION_HEADING.search(existing)
+        end = _section_end(normalized, match.end())
+        tail = normalized[end:]
+        result = normalized[: match.start()] + block + ("\n" + tail if tail else "")
+        return result.replace("\n", "\r\n") if crlf else result
+    first = VERSION_HEADING.search(normalized)
     if first:
-        return existing[: first.start()] + block + "\n" + existing[first.start() :]
-    return existing.rstrip("\n") + "\n\n" + block
+        result = normalized[: first.start()] + block + "\n" + normalized[first.start() :]
+        return result.replace("\n", "\r\n") if crlf else result
+    result = normalized.rstrip("\n") + "\n\n" + block
+    return result.replace("\n", "\r\n") if crlf else result
 
 
 def truncate_lines(text: str, limit: int, note: str) -> str:
@@ -473,52 +501,57 @@ def prepare(session: Session, plan: Plan) -> str:
     return git("rev-parse", "HEAD")
 
 
-def release_commit_refusal(session: Session, collector: Collector, commit: Commit, revision: str) -> str | None:
-    """Por que um commit com assunto de release não é da automação; ``None`` quando é.
-
-    Só dois caminhos trazem um commit de release legítimo: o push direto (o commit está no primeiro
-    pai e nenhum PR o trouxe) e o merge do PR de release deste repositório. O assunto sozinho não
-    prova nada, porque qualquer PR pode conter um commit com esse texto.
-    """
+def release_commit_refusal(
+    session: Session,
+    collector: Collector,
+    commit: Commit,
+    revision: str,
+    *,
+    mainline: Sequence[Commit] | None = None,
+) -> tuple[str | None, Commit | None]:
+    """``(motivo_recusa, carrier)``: por que um commit de release não é da automação, ou ``None``."""
     cfg, git, github = session.cfg, session.git, session.github
-    mainline = session.repo.log(revision, first_parent=True)
+    first_parents = mainline if mainline is not None else session.repo.log(revision, first_parent=True)
     carrier = next(
-        (c for c in mainline if c.sha == commit.sha or git.ok("merge-base", "--is-ancestor", commit.sha, c.sha)),
+        (c for c in first_parents if c.sha == commit.sha or git.ok("merge-base", "--is-ancestor", commit.sha, c.sha)),
         None,
     )
     if carrier is None:
-        return None  # fora do primeiro pai deste intervalo: `find_prepared` já não o publica
+        return None, None  # fora do primeiro pai deste intervalo: `find_prepared` já não o publica
     branch = cfg.release["pr_branch"]
     if not github.enabled:  # sem a API vale o que o git mostra: o assunto do merge
         merge = MERGE_PR.match(carrier.subject)
         owner = (github.repository or "").split("/", 1)[0].lower()
-        ours = merge is not None and merge.group("branch") == branch
+        merged_branch = merge.group("branch") if merge is not None else ""
+        ours = merge is not None and bool(merged_branch) and cfg.is_release_pr_branch(merged_branch)
         if carrier.sha == commit.sha or (
             ours and merge is not None and (not owner or str(merge.group("owner")).lower() == owner)
         ):
-            return None
-        return cfg.t("release.forged.merge", sha=carrier.sha[:7], branch=branch)
+            return None, carrier
+        return cfg.t("release.forged.merge", sha=carrier.sha[:7], branch=branch), carrier
     number = collector.pr_number(carrier)
     if number is None:
         if carrier.sha == commit.sha:
-            return None
-        return cfg.t("release.forged.not_pr", sha=carrier.sha[:7])
+            return None, carrier
+        return cfg.t("release.forged.not_pr", sha=carrier.sha[:7]), carrier
     if cfg.is_release_pull(collector.pull(number)):
-        return None
-    return cfg.t("release.forged.other_pr", number=number, branch=branch)
+        return None, carrier
+    return cfg.t("release.forged.other_pr", number=number, branch=branch), carrier
 
 
 def find_prepared(session: Session, base_tag: str | None, head: str = "HEAD") -> tuple[str, Version, str] | None:
     """Commit de release ainda sem tag: ``(tag, versão, commit a marcar)``.
 
     Cobre a retomada depois de uma falha entre o push e a tag, e o modo por PR, em que o commit
-    chega à branch por merge, squash ou rebase. Um commit de release revertido não conta, nem um
-    que não veio da automação (veja ``release_commit_refusal``).
+    chega à branch por merge, squash ou rebase. Um commit de release revertido (direto ou via
+    revert do merge commit que o trouxe) não conta, nem um que não veio da automação.
     """
     cfg, repo = session.cfg, session.repo
     marker = cfg.release_subject_pattern()
     collector = Collector(cfg, repo, session.github)
-    commits = repo.log(f"{base_tag}..{head}" if base_tag else head)
+    revision = f"{base_tag}..{head}" if base_tag else head
+    commits = repo.log(revision)
+    mainline = repo.log(revision, first_parent=True)
     reverted = {sha for commit in commits for sha in REVERTS.findall(commit.body)}
     existing = repo.version_tags()
     base_version = existing.get(base_tag or "")
@@ -532,16 +565,22 @@ def find_prepared(session: Session, base_tag: str | None, head: str = "HEAD") ->
             continue
         if base_version is not None and version.key() <= base_version.key():
             continue
-        refusal = release_commit_refusal(session, collector, commit, f"{base_tag}..{head}" if base_tag else head)
+        refusal, carrier = release_commit_refusal(session, collector, commit, revision, mainline=mainline)
+        if carrier is None:
+            continue
+        if any(carrier.sha.startswith(sha) for sha in reverted):
+            continue
         if refusal:
             text = cfg.t("release.forged.ignored", sha=commit.sha[:7], tag=tag, reason=refusal)
-            print(f"::warning title=Release::{text}" if os.environ.get("GITHUB_ACTIONS") else _warning(cfg, text))
+            print(
+                f"::warning title=Release::{escape_actions(text)}"
+                if os.environ.get("GITHUB_ACTIONS")
+                else _warning(cfg, text)
+            )
             continue
-        for candidate in repo.log(f"{base_tag}..{head}" if base_tag else head, first_parent=True):
-            if candidate.sha == commit.sha or session.git.ok("merge-base", "--is-ancestor", commit.sha, candidate.sha):
-                # A tag vai no commit de release, não no merge que o trouxe: o que entrou na branch
-                # depois de ele ser preparado fica depois da tag e sai na versão seguinte.
-                return tag, version, commit.sha
+        # A tag vai no commit de release, não no merge que o trouxe: o que entrou na branch
+        # depois de ele ser preparado fica depois da tag e sai na versão seguinte.
+        return tag, version, commit.sha
     return None
 
 
@@ -580,7 +619,10 @@ def mark_included(session: Session, plan: Plan, tag: str) -> None:
         except CommandError as exc:
             print(_warning(cfg, cfg.t("release.mark.failed", number=number, error=exc)))
     if milestone is not None:
-        github.update_milestone(milestone, {"state": "closed"})
+        try:
+            github.update_milestone(milestone, {"state": "closed"})
+        except CommandError as exc:
+            print(_warning(cfg, cfg.t("release.milestone.close_failed", tag=tag, error=exc)))
 
 
 def publish(session: Session, tag: str, version: Version, target: str, plan: Plan | None = None) -> None:
@@ -636,22 +678,33 @@ def publish(session: Session, tag: str, version: Version, target: str, plan: Pla
 def open_release_pr(session: Session, plan: Plan) -> None:
     """Modo por PR: publica a branch de release e abre ou atualiza o PR."""
     cfg, git, github = session.cfg, session.git, session.github
-    tag, branch = str(plan.tag(cfg)), cfg.release["pr_branch"]
-    git("push", "--force", REMOTE, f"HEAD:refs/heads/{branch}")
-    title = cfg.release_subject(tag)
-    header = f"{RELEASE_PR_MARK}\n{cfg.t('release.pr.header', tag=tag)}\n\n"
-    limit = BODY_LIMIT - NOTES_MARGIN - len(header)
-    body = header + release_notes(plan, cfg, session.links, limit=limit, ref=branch)
-    existing = github.open_pulls_from(branch) if github.enabled else []
-    if not github.enabled:  # sem a API não há PR: dizer o que de fato aconteceu e como concluir
-        print(cfg.t("release.pr.offline", branch=branch, tag=tag, base=plan.branch, title=title))
-    elif existing:
-        github.update_pull(int(existing[0]["number"]), {"title": title, "body": body})
-        print(cfg.t("release.pr.updated", number=existing[0]["number"], tag=tag))
-    else:
-        created = github.create_pull({"title": title, "head": branch, "base": plan.branch, "body": body})
-        print(cfg.t("release.pr.opened", number=(created or {}).get("number", "?"), tag=tag))
-    git("reset", "--hard", "HEAD~1")
+    tag, branch = str(plan.tag(cfg)), cfg.release_pr_branch(plan.branch)
+    try:
+        if session.has_remote:
+            git("push", "--force", REMOTE, f"HEAD:refs/heads/{branch}")
+        title = cfg.release_subject(tag)
+        header = f"{RELEASE_PR_MARK}\n{cfg.t('release.pr.header', tag=tag)}\n\n"
+        limit = BODY_LIMIT - NOTES_MARGIN - len(header)
+        body = header + release_notes(plan, cfg, session.links, limit=limit, ref=branch)
+        existing = (
+            [
+                pull
+                for pull in github.open_pulls_from(branch)
+                if ((pull.get("base") or {}).get("ref") or plan.branch) == plan.branch
+            ]
+            if github.enabled
+            else []
+        )
+        if not github.enabled:  # sem a API não há PR: dizer o que de fato aconteceu e como concluir
+            print(cfg.t("release.pr.offline", branch=branch, tag=tag, base=plan.branch, title=title))
+        elif existing:
+            github.update_pull(int(existing[0]["number"]), {"title": title, "body": body})
+            print(cfg.t("release.pr.updated", number=existing[0]["number"], tag=tag))
+        else:
+            created = github.create_pull({"title": title, "head": branch, "base": plan.branch, "body": body})
+            print(cfg.t("release.pr.opened", number=(created or {}).get("number", "?"), tag=tag))
+    finally:
+        git("reset", "--hard", "HEAD~1")
     assert plan.version is not None
     if not session.published:  # uma versão publicada nesta execução é a que os jobs seguintes recebem
         _output(released="false", **version_outputs(plan.version, tag))
@@ -682,7 +735,7 @@ def run(session: Session, args: argparse.Namespace) -> int:
     if not cfg.is_release_branch(branch):
         print(cfg.t("release.branch.not_release", branch=branch))
         return 0
-    if branch == cfg.release["pr_branch"]:
+    if cfg.is_release_pr_branch(branch):
         # O nome casa com `release/*`, e um push feito com RELEASE_TOKEN dispara o workflow nela.
         print(cfg.t("release.branch.release_pr", branch=branch))
         _output(released="false")
@@ -708,8 +761,11 @@ def run(session: Session, args: argparse.Namespace) -> int:
         reconcile_latest(session)
         base = session.repo.current("HEAD")
         prepared = find_prepared(session, base[0] if base else None)
-        if prepared and not args.dry_run:
+        if prepared:
             tag, version, target = prepared
+            if args.dry_run:
+                print(cfg.t("release.prepared.dry_run", tag=tag, sha=target[:7]))
+                return 0
             print(cfg.t("release.prepared.publishing", tag=tag))
             publish(session, tag, version, target)
             continue
@@ -738,7 +794,11 @@ def run(session: Session, args: argparse.Namespace) -> int:
         print(report(plan, cfg, session.links))
         if plan.problems or plan.version is None:
             for problem in plan.problems:
-                print(f"::error title=Release::{problem}" if os.environ.get("GITHUB_ACTIONS") else _error(cfg, problem))
+                print(
+                    f"::error title=Release::{escape_actions(problem)}"
+                    if os.environ.get("GITHUB_ACTIONS")
+                    else _error(cfg, problem)
+                )
             return 1
         if args.dry_run:
             return 0
@@ -754,6 +814,7 @@ def run(session: Session, args: argparse.Namespace) -> int:
         if session.has_remote:
             pushed = git.raw("push", REMOTE, f"HEAD:refs/heads/{branch}")
             if pushed.returncode != 0 and push_refused(pushed.stderr):
+                git("reset", "--hard", "HEAD~1")
                 raise ReleaseError(refused_push_message(branch, pushed.stderr))
             if pushed.returncode != 0:  # a branch andou: refaz o plano sobre o novo estado
                 print(cfg.t("release.push.moved"))
@@ -797,9 +858,9 @@ def report(plan: Plan, cfg: Config, links: Links, *, pr: int | None = None, tabl
     tag = plan.tag(cfg)
     release = cfg.label("release")
     base = plan.base_tag or cfg.t("release.beginning")
-    if pr is not None:
+    if pr is not None and plan.version is not None:
         current = next((change for change in plan.changes if change.number == pr), None)
-        others = len(plan.changes) - 1
+        others = max(len(plan.changes) - (1 if current else 0), 0)
         asks = bool(current and cfg.version_labels(current.labels))
         waiting = [change for change in plan.changes if change.key in plan.requested_by and change.number != pr]
         if asks and plan.prerelease:
@@ -817,7 +878,9 @@ def report(plan: Plan, cfg: Config, links: Links, *, pr: int | None = None, tabl
                 cycle = ", ".join(plan.cycle)
                 lines.append(cfg.t("preview.final.closes_cycle", cycle=cycle, base=base))
         elif waiting:
-            asked = ", ".join(f"{change.key} (`{cfg.version_labels(change.labels)[0]}`)" for change in waiting)
+            asked = ", ".join(
+                f"{change.key} (`{_primary_version_label(change.labels, cfg)}`)" for change in waiting
+            )
             lines.append(cfg.t("preview.pending.title", tag=tag, level=plan.level))
             lines.append(cfg.t("preview.pending.body", asked=asked, tag=tag))
         else:
@@ -841,6 +904,14 @@ def report(plan: Plan, cfg: Config, links: Links, *, pr: int | None = None, tabl
     return "\n".join(lines).strip() + "\n"
 
 
+def _primary_version_label(labels: Iterable[str], cfg: Config) -> str:
+    """O label de versão mais maduro do PR: ``release`` vence; senão, o último canal."""
+    asked = cfg.version_labels(labels)
+    if not asked:
+        return ""
+    return asked[0] if asked[0] == cfg.label("release") else asked[-1]
+
+
 def _problem_key(problem: str) -> str:
     """A chave de um problema do plano; o próprio texto quando ele não traz uma."""
     return problem.key if isinstance(problem, Problem) else problem
@@ -861,8 +932,8 @@ def check_request(session: Session, args: argparse.Namespace, plan: Plan, collec
     """
     cfg = session.cfg
     current = next((change for change in plan.changes if change.number == args.pr), None)
-    labels = cfg.version_labels(current.labels) if current else []
-    if not labels:
+    label = _primary_version_label(current.labels, cfg) if current else ""
+    if not label:
         print(cfg.t("check.request.none", pr=args.pr))
         return 0
     before = build_plan(
@@ -881,18 +952,18 @@ def check_request(session: Session, args: argparse.Namespace, plan: Plan, collec
     own = [problem for problem in brought if problem not in waiting]
     actions = bool(os.environ.get("GITHUB_ACTIONS"))
     for problem in own:
-        print(f"::error title=Release::{problem}" if actions else _error(cfg, problem))
+        print(f"::error title=Release::{escape_actions(problem)}" if actions else _error(cfg, problem))
     for problem in [*inherited, *waiting]:
-        print(f"::warning title=Release::{problem}" if actions else _warning(cfg, problem))
+        print(f"::warning title=Release::{escape_actions(problem)}" if actions else _warning(cfg, problem))
     if own:
-        print(cfg.t("check.request.refused", pr=args.pr, label=labels[0], count=len(own)))
+        print(cfg.t("check.request.refused", pr=args.pr, label=label, count=len(own)))
         return 1
     if waiting:
-        print(cfg.t("check.request.analysis", pr=args.pr, label=labels[0]))
+        print(cfg.t("check.request.analysis", pr=args.pr, label=label))
     if inherited:
-        print(cfg.t("check.request.inherited", pr=args.pr, label=labels[0], count=len(inherited)))
+        print(cfg.t("check.request.inherited", pr=args.pr, label=label, count=len(inherited)))
     if not (waiting or inherited):
-        print(cfg.t("check.request.ok", pr=args.pr, label=labels[0], tag=plan.tag(cfg)))
+        print(cfg.t("check.request.ok", pr=args.pr, label=label, tag=plan.tag(cfg)))
     return 0
 
 
@@ -919,7 +990,8 @@ def preview(session: Session, args: argparse.Namespace) -> int:
         if len(PREVIEW_MARK) + len(text) + len(footer) + 1 > BODY_LIMIT - NOTES_MARGIN:
             note = cfg.t("release.preview.table_note", count=len(plan.changes))
             compact = report(plan, cfg, session.links, pr=args.pr, table_note=note)
-            text = truncate_lines(compact, BODY_LIMIT - NOTES_MARGIN - len(PREVIEW_MARK) - len(footer) - 1, note)
+            cut_note = cfg.t("release.notes.cut")
+            text = truncate_lines(compact, BODY_LIMIT - NOTES_MARGIN - len(PREVIEW_MARK) - len(footer) - 1, cut_note)
         body = f"{PREVIEW_MARK}\n{text}{footer}"
         try:
             trusted = cfg.versioning["trusted_bots"]
@@ -956,12 +1028,13 @@ def analysis_comment(data: dict[str, Any]) -> str:
     ]
     for entry in data["changes"]:
         key = f"#{entry['pr']}" if "pr" in entry else entry["commit"][:7]
-        shown = (" ".join(item.replace("`", "'").split()) for item in entry["evidence"][:6])
+        shown = (escape_table_cell(item.replace("`", "'")) for item in entry["evidence"][:6])
         evidence = "<br>".join(f"`{item}`" for item in shown)
-        summary = " ".join(entry["summary"].replace("|", "/").split()) + (f"<br>{evidence}" if evidence else "")
+        summary = escape_table_cell(entry["summary"]) + (f"<br>{evidence}" if evidence else "")
         lines.append(f"| {key} | {entry['level']}{' ⚠' if entry['breaking'] else ''} | {summary} |")
     if data["notes"]:
-        lines += ["", data["notes"]]
+        safe_notes = data["notes"].replace("<!--", "&lt;!--").replace("-->", "--&gt;")
+        lines += ["", safe_notes]
     lines += ["", i18n.t("release.analysis.comment.footer")]
     return "\n".join(lines) + "\n"
 
@@ -981,6 +1054,8 @@ def record_analysis(session: Session, args: argparse.Namespace) -> int:
             print(cfg.t("release.analysis.head_filled", sha=head[:7]))
     if not data["head"]:
         print(cfg.t("release.analysis.no_head"), file=sys.stderr)
+        if not args.dry_run and session.github.enabled:
+            return 1
     if args.dry_run or not session.github.enabled:
         print(analysis_comment(data))
         return 0
@@ -1004,9 +1079,12 @@ def baseline(session: Session, args: argparse.Namespace) -> int:
     message = f"{tag}\n\n{cfg.t('release.baseline.message', version=version)}\n"
     git(*session.identity(), "tag", "-a", tag, args.ref, "-m", message)
     print(cfg.t("release.baseline.created", tag=tag, sha=git("rev-parse", "--short", args.ref)))
-    if args.push and session.has_remote:
-        git("push", REMOTE, f"refs/tags/{tag}")
-        print(cfg.t("release.baseline.pushed"))
+    if args.push:
+        if session.has_remote:
+            git("push", REMOTE, f"refs/tags/{tag}")
+            print(cfg.t("release.baseline.pushed"))
+        else:
+            print(_warning(cfg, cfg.t("release.baseline.no_remote", remote=REMOTE, tag=tag)))
     return 0
 
 

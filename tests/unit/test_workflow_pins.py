@@ -12,6 +12,8 @@ WORKFLOWS = sorted(
     ]
 )
 USES = re.compile(r"^\s*-?\s*uses:\s*(\S+)(.*)$")
+# A template of the skill marks a line kept only under a flag of its bootstrap (``# __IF_SELF_REPO__``).
+TEMPLATE_FLAG = re.compile(r"\s*# __IF_\w+__$")
 IMAGE = re.compile(r"python:3\.14\.\d+-slim@sha256:[0-9a-f]{64}")
 
 
@@ -20,7 +22,7 @@ def uses_lines():
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             match = USES.match(line)
             if match:
-                yield path, number, match.group(1), match.group(2).strip()
+                yield path, number, match.group(1), TEMPLATE_FLAG.sub("", match.group(2)).strip()
 
 
 def test_every_action_is_pinned_by_commit_sha():

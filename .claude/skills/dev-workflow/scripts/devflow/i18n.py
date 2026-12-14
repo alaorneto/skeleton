@@ -37,12 +37,18 @@ def _locale(language: str) -> ModuleType:
 
 
 def messages(language: str) -> dict[str, str]:
-    return _locale(language).MESSAGES
+    resolved = normalize(language)
+    if resolved is None:
+        raise KeyError(language)
+    return _locale(resolved).MESSAGES
 
 
 def defaults(language: str) -> dict[str, Any]:
     """Cópia dos padrões de configuração do idioma."""
-    return copy.deepcopy(_locale(language).DEFAULTS)
+    resolved = normalize(language)
+    if resolved is None:
+        raise KeyError(language)
+    return copy.deepcopy(_locale(resolved).DEFAULTS)
 
 
 # Nomes de seção dos padrões: o nome na mesma posição em cada idioma é o mesmo nome em outra língua.
@@ -93,9 +99,10 @@ class _Keep(dict):
 
 def translate(language: str, key: str, /, **values: Any) -> str:
     """O texto de ``key`` em ``language``, com os marcadores ``{nome}`` preenchidos."""
+    resolved = normalize(language)
     template = None
-    for candidate in (language, DEFAULT_LANGUAGE):
-        if candidate in LANGUAGES:
+    for candidate in (resolved, DEFAULT_LANGUAGE):
+        if candidate is not None and candidate in LANGUAGES:
             template = messages(candidate).get(key)
         if template is not None:
             break
@@ -110,7 +117,7 @@ def translate(language: str, key: str, /, **values: Any) -> str:
 def activate(language: str) -> None:
     """Idioma das mensagens de quem não tem uma ``Config`` à mão. ``config.load`` chama isto."""
     global _active  # noqa: PLW0603
-    _active = language if language in LANGUAGES else DEFAULT_LANGUAGE
+    _active = normalize(language) or DEFAULT_LANGUAGE
 
 
 def active() -> str:

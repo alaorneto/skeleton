@@ -1,8 +1,11 @@
 """Bootstrap: caminho do skill, manifesto, update atômico, desinstalação e doctor."""
 
 import json
+import os
 import re
 import unittest
+from pathlib import Path
+from unittest import mock
 
 import support  # noqa: F401  (põe scripts/ no sys.path antes de importar devflow)
 from devflow.bootstrap import (
@@ -10,11 +13,14 @@ from devflow.bootstrap import (
     MANIFEST,
     Manifest,
     ManifestError,
+    Transaction,
     digest,
     normalize_skill_dir,
     read_manifest,
     render,
+    template_values,
 )
+from devflow.gh import Git
 from support import BASE_CONFIG, SCRIPTS, Sandbox
 
 VENDORED = ".claude/skills/dev-workflow"
@@ -52,9 +58,56 @@ class ManifestTest(unittest.TestCase):
     def test_the_skill_dir_stays_inside_the_repository(self):
         self.assertEqual(normalize_skill_dir("./.agents/skills/dev-workflow/"), ".agents/skills/dev-workflow")
         self.assertEqual(normalize_skill_dir("vendor\\dev-workflow"), "vendor/dev-workflow")
-        for bad in ("", ".", "../fora", "a/../../b", "/abs", "C:/x", ".git/hooks"):
+        for bad in (
+            "",
+            ".",
+            "../fora",
+            "a/../../b",
+            "/abs",
+            "C:/x",
+            ".git/hooks",
+            ".GIT/hooks",
+            "dir com espaco",
+            "dir;rm",
+            "dir$HOME",
+        ):
             with self.assertRaises(ValueError, msg=bad):
                 normalize_skill_dir(bad)
+
+    def test_manifest_refuses_file_paths_outside_the_repository_or_in_git(self):
+        box = Sandbox()
+        self.addCleanup(box.close)
+        for bad in ("../fora.yml", "/etc/passwd", "C:/windows/win.ini", ".git/config", ".GIT/HEAD", ".", ""):
+            payload = {"schema": 1, "version": "1.0.0", "skill_dir": VENDORED, "files": {bad: digest("x")}}
+            box.write({MANIFEST: json.dumps(payload)})
+            with self.assertRaises(ManifestError, msg=bad):
+                read_manifest(box.work)
+
+    def test_transaction_rolls_back_on_chmod_error_and_warns_on_commit_cleanup_failure(self):
+        box = Sandbox()
+        self.addCleanup(box.close)
+        target = box.work / "script.sh"
+        target.write_bytes(b"original\n")
+        tx = Transaction()
+        with mock.patch.object(Path, "chmod", side_effect=OSError("chmod denied")), self.assertRaises(OSError):
+            tx.write(target, "novo\n", executable=True)
+        self.assertEqual(tx.rollback(), [])
+        self.assertEqual(target.read_bytes(), b"original\n")
+
+        leftover = box.work / ".backup-locked"
+        leftover.mkdir()
+        tx._leftovers.append(leftover)
+        with mock.patch("devflow.bootstrap._rmtree", side_effect=PermissionError("locked")):
+            errors = tx.commit()
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(errors[0][0], leftover)
+
+    def test_template_values_uses_github_server_url(self):
+        box = Sandbox()
+        self.addCleanup(box.close)
+        with mock.patch.dict(os.environ, {"GITHUB_SERVER_URL": "https://ghe.exemplo.com/"}):
+            values = template_values(box.work, VENDORED, "main", None, Git(box.work), repository="acme/demo")
+        self.assertEqual(values["REPOSITORY_URL"], "https://ghe.exemplo.com/acme/demo")
 
 
 class BootstrapLifecycleTest(unittest.TestCase):
@@ -335,6 +388,82 @@ class BootstrapLifecycleTest(unittest.TestCase):
         self.assertNotIn("semver-analysis.yml não corresponde", again.stdout)
         self.assertIn("pr-merged.yml não corresponde à configuração", again.stdout)
 
+    def test_doctor_in_an_untagged_repo_suggests_the_initial_version_tag(self):
+        box = Sandbox(tag=None)
+        self.addCleanup(box.close)
+        completed = box.run("bootstrap.py", "init", "--no-labels")
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        script = str(box.work / VENDORED / "scripts/bootstrap.py")
+        doctor = box.run(script, "doctor")
+        self.assertIn("release.py baseline --push` (v1.2.0)", doctor.stdout, doctor.stdout)
+        self.assertNotIn("## Issues", doctor.stdout)
+
+    def test_init_with_invalid_initial_version_leaves_no_skill_copy(self):
+        box = Sandbox(config="", files={"README.md": "x\n"}, tag=None)
+        self.addCleanup(box.close)
+        completed = box.run("bootstrap.py", "init", "--no-labels", "--initial-version", "nao-e-semver")
+        self.assertEqual(completed.returncode, 1)
+        self.assertFalse((box.work / VENDORED).exists())
+
+    def test_init_handles_missing_gh_during_sync_labels(self):
+        box = Sandbox(config="", files={"README.md": "x\n"}, tag=None)
+        self.addCleanup(box.close)
+        missing = json.dumps(["gh-que-nao-existe-dev-workflow"])
+        completed = box.run("bootstrap.py", "init", env={"DEV_WORKFLOW_GH": missing, "DEV_WORKFLOW_GH_MODULE": ""})
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        self.assertIn("Próximos passos", completed.stdout)
+
+    def test_doctor_handles_403_on_workflow_permissions_in_pull_request_mode(self):
+        box = self._installed()
+        box.write({".github/dev-workflow.toml": box.read(".github/dev-workflow.toml") + '\n[release]\nmode = "pull-request"\n'})
+        box.update_state(lambda state: state.__setitem__("workflow_permissions", 403))
+        script = str(box.work / VENDORED / "scripts/bootstrap.py")
+        doctor = box.run(script, "doctor")
+        self.assertEqual(doctor.returncode, 0, doctor.stdout + doctor.stderr)
+        self.assertNotIn("Traceback", doctor.stderr)
+
+    def test_doctor_reports_non_utf8_template_and_corrupted_manifest_cleanly(self):
+        box = self._installed()
+        (box.work / ".github/pull_request_template.md").write_bytes("## Versão\n# descrição\n".encode("latin-1"))
+        box.write({MANIFEST: "{quebrado"})
+        script = str(box.work / VENDORED / "scripts/bootstrap.py")
+        doctor = box.run(script, "doctor")
+        self.assertEqual(doctor.returncode, 1, doctor.stdout)
+        self.assertNotIn("Traceback", doctor.stderr)
+        self.assertIn(".github/pull_request_template.md não está em UTF-8", doctor.stdout)
+        self.assertIn(f"{MANIFEST} ilegível", doctor.stdout)
+        self.assertNotIn(f"sem {MANIFEST}", doctor.stdout)
+
+    def test_doctor_and_uninstall_work_with_external_and_bom_config(self):
+        box = self._installed()
+        external = box.base / "external.toml"
+        external.write_bytes(b"\xef\xbb\xbf" + box.read(".github/dev-workflow.toml").encode("utf-8"))
+        # Também testa manifesto e settings do Claude com UTF-8 BOM.
+        (box.work / MANIFEST).write_bytes(b"\xef\xbb\xbf" + box.read(MANIFEST).encode("utf-8"))
+        (box.work / ".claude/settings.json").write_bytes(b'\xef\xbb\xbf{"hooks": {}}\n')
+        script = str(box.work / VENDORED / "scripts/bootstrap.py")
+        doctor = box.run(script, "doctor", env={"DEV_WORKFLOW_CONFIG": str(external)})
+        self.assertEqual(doctor.returncode, 0, doctor.stdout + doctor.stderr)
+        self.assertIn(str(external.resolve()), doctor.stdout)
+
+        rel = os.path.relpath(external, box.work)
+        doctor_rel = box.run(script, "doctor", env={"DEV_WORKFLOW_CONFIG": rel})
+        self.assertEqual(doctor_rel.returncode, 0, doctor_rel.stdout + doctor_rel.stderr)
+        listed = box.run(script, "uninstall", env={"DEV_WORKFLOW_CONFIG": rel})
+        self.assertEqual(listed.returncode, 0, listed.stdout + listed.stderr)
+
+    def test_init_force_and_update_preserve_alternative_config_path(self):
+        box = Sandbox(config="", files={"dev-workflow.toml": 'schema = 1\n[repository]\ndefault_branch = "main"\n'})
+        self.addCleanup(box.close)
+        box.write({".github/dev-workflow.toml": None})
+        completed = box.run("bootstrap.py", "init", "--no-labels", "--force")
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        self.assertTrue((box.work / "dev-workflow.toml").is_file())
+        self.assertFalse((box.work / ".github/dev-workflow.toml").exists())
+        updated = box.run("bootstrap.py", "update")
+        self.assertEqual(updated.returncode, 0, updated.stdout + updated.stderr)
+        self.assertIn("dev-workflow.toml mantido", updated.stdout)
+
 
 def _jobs(workflow):
     """``{job: bloco}`` do ``jobs:`` de um workflow (dois espaços de recuo por nível, como os modelos)."""
@@ -372,6 +501,24 @@ class WorkflowHardeningTest(unittest.TestCase):
             if template.name != "dev-workflow-selftest.yml":  # de outra issue
                 for job, block in _jobs(template.read_text(encoding="utf-8")).items():
                     self.assertIn("timeout-minutes:", block, f"{template.name}: {job}")
+
+    def test_no_workflow_is_triggered_by_pull_request_target(self):
+        # O GitHub bloqueia o gatilho por padrão em repositórios públicos desde 2026-12-02 (#80).
+        trigger = re.compile(r"(?m)^  pull_request_target:")
+        box = self._box()
+        for name in ("pr-check.yml", "pr-merged.yml", "release.yml", "epic-checklist.yml", "semver-analysis.yml"):
+            self.assertNotRegex(box.read(f".github/workflows/{name}"), trigger, name)
+        for template in (SCRIPTS.parent / "assets/workflows").glob("*.yml"):
+            self.assertNotRegex(template.read_text(encoding="utf-8"), trigger, template.name)
+
+    def test_evidence_runs_after_the_merge_on_the_target_branch_of_a_pr_of_the_repository(self):
+        merged = self._box().read(".github/workflows/pr-merged.yml")
+        self.assertRegex(merged, r"(?m)^on:\n  pull_request:\n    types: \[closed\]$")
+        job = _jobs(merged)["evidence"]
+        self.assertIn("github.event.pull_request.merged == true", job)
+        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", job)
+        self.assertIn("ref: ${{ github.event.pull_request.base.ref }}", job)
+        self.assertIn("persist-credentials: false", job)
 
     def test_the_analysis_is_recorded_by_a_copy_made_before_the_agent_runs(self):
         analysis = self._box().read(".github/workflows/semver-analysis.yml")
@@ -419,8 +566,47 @@ class WorkflowHardeningTest(unittest.TestCase):
         self.assertIn("if: github.event_name == 'merge_group'", first)
         self.assertRegex(first, r"run: echo ")
         for step in verification:
-            self.assertRegex(step, r"if: (always\(\) && )?github\.event_name == 'pull_request'", step[:80])
+            self.assertRegex(step, r"if: .*github\.event_name == 'pull_request'", step[:160])
+        self.assertNotIn("if: always() && github.event_name == 'pull_request'", check)
         self.assertIn("if: github.event_name == 'pull_request' &&", jobs["version-preview"])
+
+    def test_doctor_checks_dev_workflow_selftest_when_present(self):
+        box = Sandbox(BASE_CONFIG)
+        self.addCleanup(box.close)
+        completed = box.run("bootstrap.py", "init", "--no-labels", "--selftest")
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        selftest = box.read(".github/workflows/dev-workflow-selftest.yml")
+        self.assertNotIn("  lint:\n", selftest)  # projeto adotante não sobe runner no-op de lint
+        box.write({".github/workflows/dev-workflow-selftest.yml": selftest + "# alterado\n"})
+        script = str(box.work / VENDORED / "scripts/bootstrap.py")
+        doctor = box.run(script, "doctor")
+        self.assertIn(".github/workflows/dev-workflow-selftest.yml difere do modelo", doctor.stdout)
+
+    # O script é deste repositório e não vai para a cópia instalada num projeto (COPY_IGNORE, #82).
+    @unittest.skipUnless((SCRIPTS / "sync_action_pins.py").is_file(), "fora do repositório do skill")
+    def test_sync_action_pins_propagates_new_shas_and_keeps_the_template_flags(self):
+        import sync_action_pins
+
+        box = Sandbox(BASE_CONFIG)
+        self.addCleanup(box.close)
+        # sync_action_pins propaga novos SHAs preservando flags `# __IF_*__` e detecta divergência.
+        src = box.base / "src_wf"
+        dst = box.base / "dst_wf"
+        src.mkdir()
+        dst.mkdir()
+        new_sha = "a" * 40
+        old_sha = "b" * 40
+        (src / "ci.yml").write_text(f"      - uses: actions/checkout@{new_sha} # v8\n", encoding="utf-8")
+        (dst / "ci.yml").write_text(
+            f"      - uses: actions/checkout@{old_sha} # v7 # __IF_SELF_REPO__\n", encoding="utf-8"
+        )
+        self.assertEqual(sync_action_pins.sync_directory(src, dst, check=True), [dst / "ci.yml"])
+        self.assertEqual(sync_action_pins.sync_directory(src, dst, check=False), [dst / "ci.yml"])
+        self.assertEqual(
+            (dst / "ci.yml").read_text(encoding="utf-8"),
+            f"      - uses: actions/checkout@{new_sha} # v8 # __IF_SELF_REPO__\n",
+        )
+        self.assertEqual(sync_action_pins.sync_directory(src, dst, check=True), [])
 
 
 if __name__ == "__main__":
