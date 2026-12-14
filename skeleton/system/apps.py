@@ -36,6 +36,9 @@ class SystemConfig(AppConfig):
 
         # First-party default-on apps (#1327), after the package so its apps are already decided.
         register_organization_created(on_organization_created)
+        from .help_scope import register_help_scope
+
+        register_help_scope()  # The person's Ajuda across organizations (#1328).
         from .limits import register_limits
 
         # Organization limits (#695): the core metrics and the resolver, with or without billing.

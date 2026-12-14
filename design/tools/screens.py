@@ -1170,8 +1170,93 @@ ORG_SCREENS = (
     ("Organização · Portal e Página pública", screen_public_portal),
 )
 
+
+def screen_account_help(s: Script, lib: dict, icons, x: float, y: float, mode: str) -> Ref:
+    """``/help/`` (#1328): one Ajuda per person, outside any organization.
+
+    The same articles the person reads in every organization (the apps of her organizations and,
+    with a platform role, the platform's); no source of an organization and no "Abrir chamado",
+    which stay inside ``/o/<org>/help/``.
+    """
+    screen, content = _desktop(s, "Conta · Ajuda", x, y, lib, "Organização", mode)
+    s.instance(
+        lib["Cabeçalho de página"],
+        content,
+        sizingH="fill",
+        props={
+            "Ações": "Sem ações",
+            "Área": "Suporte",
+            "Título": "Ajuda",
+            "Descrição": "Procure na documentação da plataforma e dos aplicativos disponíveis para você.",
+        },
+    )
+    s.instance(
+        lib["Campo de texto"],
+        content,
+        sizingH="fill",
+        props={
+            "Rótulo": "Buscar na Ajuda",
+            "Valor": "Busque por um assunto, como abrir um chamado",
+            "Estado": "Padrão",
+            "Mostrar ajuda": False,
+        },
+    )
+    panels = s.frame(
+        content, "Painéis", layout="horizontal", gap=16, crossAlign="min", sizingH="fill", sizingV="hug", clip=False
+    )
+    for title, rows in (
+        (
+            "Sobre a página em que você estava",
+            (("Acompanhar um chamado", "Suporte"), ("Fila de chamados da plataforma", "Plataforma")),
+        ),
+        (
+            "Para começar",
+            (("Como usar a Ajuda", "Primeiros passos"), ("Abrir um chamado para a plataforma", "Suporte")),
+        ),
+    ):
+        panel = box(
+            s,
+            panels,
+            title,
+            fill="base/card",
+            stroke="base/line",
+            radius=12,
+            layout="vertical",
+            align="min",
+            sizing=("fill", "hug"),
+        )
+        shadow(s, panel, "Sombra/Cartão")
+        head = box(s, panel, "Cabeçalho", pad=[14, 16, 14, 16], sizing=("fill", "hug"))
+        s.text(head, title, "Texto/Corpo forte", "base/heading", name="Título")
+        for item_title, detail in rows:
+            s.instance(
+                lib["Item de lista"],
+                panel,
+                sizingH="fill",
+                props={"Tipo": "Com ícone", "Título": item_title, "Detalhe": detail},
+            )
+    s.text(content, "Por assunto", "Título/Seção", "base/heading", name="Por assunto")
+    grid = box(s, content, "Assuntos", layout="vertical", gap=12, align="min", sizing=("fill", "hug"))
+    subjects = (
+        (("Primeiros passos", "3 artigos", "book-open"), ("Suporte", "4 artigos", "lifebuoy")),
+        (("Plataforma", "2 artigos", "shield"), ("Aplicativos", "5 artigos", "document-search")),
+    )
+    for idx, pair in enumerate(subjects):
+        row = box(s, grid, f"Linha {idx + 1}", gap=12, align="min", sizing=("fill", "hug"))
+        for title, desc, ic in pair:
+            s.instance(
+                lib["Cartão de atalho"],
+                row,
+                sizingH="fill",
+                height=96,
+                props={"Estado": "Padrão", "Título": title, "Descrição": desc, "Ícone": icons[ic, 20]},
+            )
+    return screen
+
+
 ACCOUNT_PLATFORM_SCREENS = (
     ("Conta · Perfil e Aparência", screen_account_profile),
+    ("Conta · Ajuda", screen_account_help),
     ("Plataforma · Visão geral", screen_platform_overview),
     ("Plataforma · Atualização (Fluxo)", screen_platform_update_flow),
     ("Plataforma · Painel lateral (Ajustar limite)", screen_platform_side_panel),

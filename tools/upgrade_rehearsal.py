@@ -369,6 +369,7 @@ def totp_code(secret: str, at: float | None = None) -> str:
 
 TERMINAL = frozenset({"succeeded", "failed", "cancelled", "restored", "interrupted", "discarded"})
 OPERATION_PATH = re.compile(r"/platform/updates/operations/([0-9a-f-]{36})/")
+VOID_TAGS = frozenset({"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "wbr"})
 RESCUE_CODE = re.compile(r"\b[A-Z0-9]{5}(?:-[A-Z0-9]{5}){5}\b")
 
 
@@ -379,13 +380,20 @@ class Forms(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.forms: list[dict] = []
         self.states: list[str] = []
+        self.messages: list[str] = []
         self._select: str | None = None
         self._textarea: str | None = None
+        self._flash = 0  # Depth inside a flash message (``data-flash``), 0 outside.
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         values = {name: value or "" for name, value in attrs}
         if "data-operation-state" in values:
             self.states.append(values["data-operation-state"])
+        if self._flash and tag not in VOID_TAGS:
+            self._flash += 1
+        elif "data-flash" in values and tag not in VOID_TAGS:
+            self._flash = 1
+            self.messages.append("")
         if tag == "form":
             self.forms.append(
                 {
@@ -420,12 +428,18 @@ class Forms(HTMLParser):
             fields[name] = ""
 
     def handle_endtag(self, tag: str) -> None:
+        if self._flash and tag not in VOID_TAGS:
+            self._flash -= 1
+            if not self._flash:
+                self.messages[-1] = " ".join(self.messages[-1].split())
         if tag == "select":
             self._select = None
         elif tag == "textarea":
             self._textarea = None
 
     def handle_data(self, data: str) -> None:
+        if self._flash:
+            self.messages[-1] += data
         if self._textarea is not None and self.forms:
             self.forms[-1]["fields"][self._textarea] += data
 
@@ -498,6 +512,12 @@ class Browser:
         parser = Forms()
         parser.feed(self.body)
         return parser.states
+
+    def messages(self) -> list[str]:
+        """The flash messages of the page (``data-flash``), as their text: what the screen said."""
+        parser = Forms()
+        parser.feed(self.body)
+        return [message for message in parser.messages if message]
 
     def form(self, *, action: str | None = None, field: str | None = None) -> dict:
         """The first ``POST`` form of the page whose action ends with ``action`` or that has ``field``."""
@@ -576,6 +596,7 @@ def follow(browser: Browser, operation_id: str, *, timeout: float, interval: flo
             states = browser.states()
             if states and states[0] in TERMINAL:
                 return {"id": operation_id, "state": states[0]}
+            never_started(browser, operation_id)  # Not approved, or refused by the agent: never ends.
         elif browser.status == 503 and "/deployment-rescue/" in browser.body:
             phase = public_phase(browser)
             if phase == "attention":  # The launcher says the operation stopped and waits for a decision.
@@ -634,7 +655,31 @@ def operator_update(browser: Browser, package: Path, *, timeout: float) -> dict:
     if approval is None:
         raise SystemExit(f"No approval form at {browser.path}")
     browser.submit({**approval, "target": browser.path})
+    never_started(browser, operation_id)
     return follow(browser, operation_id, timeout=timeout)
+
+
+SUPPORT_CODE = re.compile(r"<code>([a-z][a-z0-9_]{0,99})</code>")
+
+
+def never_started(browser: Browser, operation_id: str) -> None:
+    """Stop at once when the page shows an operation that will never start by itself (#1338).
+
+    Still ``preview``: the screen refused the approval and showed the plan again with a message
+    (the plan or the installation changed, the confirmation does not match). ``submission_failed``:
+    the agent refused the approved plan, and the page shows its code for the support. Waiting for
+    either would only time out, with nothing said about why.
+    """
+    if browser.status != 200:
+        return
+    state = browser.states()[:1]
+    if state == ["preview"]:
+        said = " | ".join(browser.messages()) or "no message on the page"
+        raise SystemExit(f"The approval of {operation_id} was refused at {browser.path}: {said}")
+    if state == ["submission_failed"]:
+        codes = SUPPORT_CODE.findall(browser.body)
+        said = " | ".join([*browser.messages(), *(f"code {code}" for code in codes)]) or "no code on the page"
+        raise SystemExit(f"The agent refused the operation {operation_id}: {said}")
 
 
 def operator_setting(browser: Browser, key: str, value: str) -> None:

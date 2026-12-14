@@ -4,10 +4,13 @@ Every operation runs in the caller's transaction and decides, in this order:
 
 1. **Which ticket.** In an organization, only through ``authorized_queryset`` (``read``): the
    requester owns it, the organization's administrator reads every ticket, and the agents of an
-   organization queue read the tickets shared with their group. On the platform, only inside
-   ``in_organization`` (``system:platform:support``) and only tickets of the platform queue.
+   organization queue read the tickets shared with their group. A ticket of the platform queue
+   is read only by the administration and, while in the group of the platform requesters
+   profile, by whoever opened it (#1329). On the platform, only inside ``in_organization``
+   (``system:platform:support``) and only tickets of the platform queue.
 2. **Which side.** ``agent`` (the platform, or an agent of an organization queue) or
-   ``requester`` (who opened it; for the platform queue, any administrator of the organization).
+   ``requester`` (who opened it; for the platform queue, any administrator of the organization,
+   or the member of the platform requesters group who opened it).
 3. **Which revision.** Every change takes ``expected_revision`` of the ticket, under
    ``select_for_update``: two answers to the same revision have one winner (``stale_revision``).
 4. **Which step.** The ticket's ``status`` mirrors the step its flow waits on; the operation
@@ -37,7 +40,7 @@ from skeleton.tenancy.context import current_context
 
 from . import flows
 from .models import Ticket, TicketMessage
-from .queues import AGENTS_PROFILE, PLATFORM_QUEUE, QueueSpec, get_queue
+from .queues import AGENTS_PROFILE, PLATFORM_QUEUE, PLATFORM_REQUESTERS_PROFILE, QueueSpec, get_queue
 
 PLATFORM_SOURCE = "system:platform:support"
 # Only the organization's administrator holds both (skeleton.access.capabilities).
@@ -88,6 +91,18 @@ def agents_group(actor: Any) -> UUID | None:
     return group.sysid if group is not None else None
 
 
+def is_platform_requester(actor: Any) -> bool:
+    """A member of the group of the platform requesters profile (#1329).
+
+    Read at every call, never cached: leaving the group takes the right away at once.
+    """
+    from skeleton.service_api.access import AccessService
+
+    service = AccessService()
+    group = service.profile_group(actor=actor, profile_id=PLATFORM_REQUESTERS_PROFILE)
+    return group is not None and any(item.sysid == group.sysid for item in service.my_groups(actor=actor))
+
+
 def is_agent(actor: Any, ticket: Ticket) -> bool:
     """An agent of an organization queue: a member of the group the ticket is shared with."""
     from skeleton.service_api.access import AccessService
@@ -102,7 +117,9 @@ def side_of(actor: Any, ticket: Ticket) -> str | None:
     if ticket.queue == PLATFORM_QUEUE:
         if on_platform():
             return AGENT
-        return REQUESTER if is_organization_admin(actor) else None
+        if is_organization_admin(actor):
+            return REQUESTER
+        return REQUESTER if ticket.owner_id == actor_id(actor) and is_platform_requester(actor) else None
     if is_agent(actor, ticket):
         return AGENT
     return REQUESTER if ticket.owner_id == actor_id(actor) else None
@@ -116,9 +133,13 @@ def readable(actor: Any) -> Any:
     if on_platform():
         return Ticket.objects.filter(queue=PLATFORM_QUEUE)
     try:
-        return authorized_queryset(Ticket, user=actor, action="read")
+        queryset = authorized_queryset(Ticket, user=actor, action="read")
     except PermissionDenied:  # No read on the table: no ticket, the same answer as an empty list.
         return Ticket.objects.none()
+    if not is_organization_admin(actor) and not is_platform_requester(actor):
+        # Whoever opened a platform ticket and left the platform requesters reads it no more (#1329).
+        queryset = queryset.exclude(queue=PLATFORM_QUEUE)
+    return queryset
 
 
 def ticket_for(actor: Any, ticket_id: Any, *, lock: bool = False) -> Ticket:
@@ -310,7 +331,7 @@ def may_open(actor: Any, queue: QueueSpec) -> bool:
     if on_platform():
         return False
     if queue.is_platform:
-        return is_organization_admin(actor)
+        return is_organization_admin(actor) or is_platform_requester(actor)
     return has_table_permission(Ticket, user=actor, action="create")
 
 
@@ -322,7 +343,7 @@ def open_ticket(actor: Any, opening: Opening) -> tuple[Ticket, bool]:
     queue = _queue(opening.queue)
     if not may_open(actor, queue):
         raise Forbidden(
-            gettext("Só a administração da organização abre chamados para a plataforma.")
+            gettext("Você não pode abrir chamados para a plataforma. Peça à administração da organização.")
             if queue.is_platform
             else gettext("Você não pode abrir chamados nesta fila."),
             code="cannot_open",

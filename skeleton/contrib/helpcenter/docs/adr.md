@@ -16,3 +16,20 @@ O pedido ([#1284](https://github.com/alaorneto/skeleton/issues/1284)) é um cent
 - Artigos escritos pela organização não cabem no catálogo do pacote: entram por uma app que os guarde e se registre como fonte (`register_article_source`), com a autorização dela.
 - Mudar um artigo exige uma nova versão da app que o publica.
 - Uma segunda central na mesma instalação é recusada pelo check `skeleton.E072`.
+
+## Uma Ajuda por pessoa (#1328)
+
+**Context.** A Ajuda de cada organização e a da plataforma mostravam conteúdos diferentes à mesma pessoa, e a conta e a lista de organizações não tinham Ajuda. O pedido ([#1328](https://github.com/alaorneto/skeleton/issues/1328)) é o mesmo catálogo em toda tela: os artigos das apps das organizações da pessoa e, só para quem tem papel da plataforma, os da plataforma. Uma requisição só lê uma organização, e `system_context` não cabe numa página.
+
+**Decision.**
+
+- O núcleo monta `/help/` (o `account_urls` da central) fora de qualquer organização, e `/platform/help/` passa a redirecionar para lá.
+- As outras organizações da pessoa chegam pela cópia `HelpScope` do núcleo: tabela operacional, uma linha por membro e organização com os rótulos das apps efetivas e se a pessoa administra ali, legível só pela própria pessoa (autodescoberta por `user_id`). O job `system.help_scope` a refaz a cada hora e logo depois de entrada ou saída de membro e de ativação ou desativação de app. A organização da requisição é sempre lida na hora.
+- A leitura do escopo é memorizada por requisição: uma consulta indexada por página, sem cache por processo. A issue previa um cache chaveado por `auth_version`, que não muda quando uma app é ligada ou desligada.
+- `HelpService` continua lendo a organização do contexto: é ajuda dentro das telas de uma app, e o contrato da API de serviços não muda.
+
+**Consequences.**
+
+- Uma mudança de papel numa organização que não é a da requisição aparece em até uma hora, porque papéis não publicam eventos.
+- As fontes de artigos (`register_article_source`) e as ações dos encaixes rodam no contexto da organização, então só aparecem em `/o/<org>/help/`.
+- A página nunca nomeia a organização de onde veio um artigo.

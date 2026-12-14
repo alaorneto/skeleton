@@ -281,6 +281,61 @@ def test_preparation_of_a_record_that_is_no_longer_preparing_does_nothing(agent)
     assert not list(agent.releases.iterdir())
 
 
+def test_the_plan_is_frozen_before_it_is_ready(agent):
+    """``ready`` is the last write of the preparation (#1338): an approval never finds the lock held."""
+    seen = []
+    real = planning.freeze
+
+    def freeze(release):
+        seen.append(agent.service.store.get("plans", summary["id"])["state"])
+        real(release)
+
+    agent.monkeypatch.setattr(planning, "freeze", freeze)
+    summary, worker = start(agent)
+    run(worker)
+    assert seen == ["preparing"]
+    assert agent.service.plan_status(summary["id"])["state"] == "ready"
+
+
+def test_submit_waits_for_a_short_hold_of_the_lock(agent, monkeypatch):
+    """Approved the moment the plan showed ready, while the lock was still held (#1338)."""
+    import threading
+    import time
+
+    from deployment_agent import execution
+    from deployment_agent.storage import deployment_lock
+
+    monkeypatch.setattr(execution, "SUBMIT_LOCK_WAIT_S", 5.0)
+    held, release = threading.Event(), threading.Event()
+
+    def hold():
+        with deployment_lock(agent.service.store.root):
+            held.set()
+            release.wait(5)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    held.wait(5)
+    threading.Timer(0.6, release.set).start()
+    started = time.monotonic()
+    result = agent.service.submit(**agent.values)
+    holder.join(5)
+    assert result["state"] == "queued" and time.monotonic() - started >= 0.5
+    assert len(agent.pending) == 1
+
+
+def test_submit_still_refuses_a_lock_held_past_the_wait(agent, monkeypatch):
+    from deployment_agent import execution
+    from deployment_agent.storage import deployment_lock
+
+    monkeypatch.setattr(execution, "SUBMIT_LOCK_WAIT_S", 0.6)
+    with deployment_lock(agent.service.store.root):
+        with pytest.raises(AgentError) as raised:
+            agent.service.submit(**agent.values)
+    assert (raised.value.code, raised.value.status) == ("deployment_busy", 409)
+    assert not agent.service.store.path("operations", agent.values["operation_id"]).exists()
+
+
 @pytest.mark.parametrize("state", ["preparing", "failed"])
 def test_submit_refuses_plan_that_is_not_ready(agent, state):
     values = agent.values

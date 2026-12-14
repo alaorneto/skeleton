@@ -4,6 +4,30 @@ Registro do que rodou em cada rodada, com os comandos da época. As rodadas ante
 
 As rodadas anteriores à primeira release publicada (`v0.1.0`, #569) citam números de versão do desenvolvimento ("core/agente 0.3.0", "0.4.0", "0.5.0"), que nunca foram publicados e não correspondem às releases de mesmo número: são marcos internos daquela época, conservados como foram registrados. As versões publicadas e o que cada uma trouxe estão no [CHANGELOG](../CHANGELOG.md).
 
+## Uma Ajuda por pessoa (#1328)
+
+Rodada de 2026-12-14. Windows 11, PostgreSQL 16 local de `tools/dev_postgres.py`, bancos de teste próprios do worktree, `SKELETON_ENABLE_EXAMPLE_APP=true`.
+
+| Comando | Resultado |
+|---|---|
+| `pytest tests -n 8`, sem apps first-party | 6341 passed, 332 skipped. As 3 falhas e 5 erros também acontecem sem esta mudança: 7 testes do agente (`test_agent_bus.py`, `test_agent_rollout.py`: trava disputada no PostgreSQL compartilhado e `insecure_storage_root` no Windows) e `test_dev_postgres.py::test_start_applies_the_bootstrap_to_every_database_not_only_the_new_ones`, só no Windows |
+| `pytest tests/contrib/helpcenter/test_person_help.py` (`SKELETON_BUNDLED_APPS=helpcenter,support`) | audiências de membro, administração e plataforma; `/platform/help/` redireciona mantendo `from`; botão em todas as telas; fontes e ações só na organização; nenhum nome de outra organização no conteúdo; organização atual ao vivo e as outras depois da atualização; linhas de `HelpScope` e RLS; busca só por `POST` |
+| `test_the_help_pages_cost` | `/help/` com 12 consultas (mediana 26 ms) e `/o/<org>/help/` com 21 (37 ms), uma só em `sk_system_helpscope` |
+| Navegador, banco local migrado e fixture de segurança | `alice` (membro, Chamados só em A) vê os artigos de membro, sem os de plataforma e de administração; o administrador da plataforma sem organização vê só o artigo de plataforma; `/platform/help/?from=...` vai para `/help/?from=...` |
+| Código junto com #1329 e a `main`, `SKELETON_BUNDLED_APPS=calendar,ledger,helpcenter,support`: `pytest tests/contrib` e os testes de encaixes, rotas da Ajuda, jobs periódicos e consumidores de eventos (`-n 8`) | 439 passed, 6 failed, 7 errors, de duas causas, ambas corrigidas: o teste da Ajuda usava "Abrir um chamado" como artigo de administração, e a #1329 o passou para membros; e `test_jobs_periodic.py` esvaziava os tipos de job sem esvaziar os consumidores de eventos, que a central de Ajuda registra. Depois disso, `tests/contrib/helpcenter`, `tests/contrib/support`, `test_jobs_periodic.py`, `test_help_center_routes.py` e `test_event_consumers.py` deram 85 passed |
+| `ruff check .` e `ruff format --check .` | sem apontamentos |
+
+## Grupo que abre chamados para a plataforma (#1329)
+
+Rodada de 2026-12-14. Windows 11, PostgreSQL 16 local de `tools/dev_postgres.py`, bancos de teste próprios do worktree, `SKELETON_ENABLE_EXAMPLE_APP=true`.
+
+| Comando | Resultado |
+|---|---|
+| `pytest tests/contrib/support/test_platform_requesters.py` (`SKELETON_BUNDLED_APPS=helpcenter,support`) | 7 passed: o grupo existe em cada organização; quem está nele abre e lê só os próprios chamados e a administração lê todos; a plataforma responde e quem abriu é avisado e confirma; sair do grupo revoga na hora; isolamento A/B; idempotência e CAS; "Abrir chamado" na Ajuda só para o grupo |
+| `pytest tests/contrib -n 4` (`SKELETON_BUNDLED_APPS=calendar,ledger,helpcenter,support`) | 400 passed em 14 min 33 s |
+| `pytest tests/unit -n 6` | 3212 passed, 298 skipped; das 8 falhas, 7 precisam do PostgreSQL e passam com ele (7 passed), e `test_dev_postgres.py::test_start_applies_the_bootstrap_to_every_database_not_only_the_new_ones` falha só no Windows |
+| `ruff check .` e `ruff format --check .` | sem apontamentos |
+
 ## Índice de listagem das tabelas expostas (#1224)
 
 Rodada de 2026-12-13. Windows 11, PostgreSQL 16 local de `tools/dev_postgres.py` (servidor próprio do worktree), `SKELETON_ENABLE_EXAMPLE_APP=true`. Banco migrado do zero, fixture de segurança (`tools/security_fixtures.py`) e 100 000 notas na organização A, todas de `alice` e privadas, mais as três notas da fixture. `ANALYZE` depois da carga. Os planos foram tirados com a role runtime (RLS ativa), montando a consulta da view (`record_queryset(...).order_by("created_at", "sysid")`) no contexto de cada pessoa; os tempos de página, com `tools/page_cost.measure` (mediana de 10 requisições depois do aquecimento). Três pessoas: o administrador (vê tudo), `alice` (dona de todas) e `bob` (membro que só vê 2 notas, pela visibilidade de organização e de grupo).

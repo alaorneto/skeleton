@@ -67,20 +67,6 @@ def test_search_is_a_post_and_finds_by_folded_prefix(helpdesk, login):
     assert "Artigos dos aplicativos" not in hidden.text  # The admin article never shows to a member.
 
 
-def test_platform_help_shows_every_audience(helpdesk, login):
-    from django.db import transaction
-
-    from skeleton.tenancy.context import system_context
-
-    with transaction.atomic(), system_context(reason="test:platform-admin"):
-        helpdesk.outsider.is_staff = helpdesk.outsider.is_superuser = True
-        helpdesk.outsider.save(update_fields=["is_staff", "is_superuser"])
-    admin = login(helpdesk.outsider)
-    page = admin.get(reverse("platform:help:home"))
-    assert page.status_code == 200 and "Artigos dos aplicativos" in page.text
-    assert login(helpdesk.alice).get(reverse("platform:help:home")).status_code == 403
-
-
 def test_help_service_contract(helpdesk):
     service = HelpService()
     with acting_as(helpdesk.alice, helpdesk.a) as actor:

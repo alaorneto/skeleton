@@ -642,7 +642,7 @@ def test_submission_failure_is_logged(monkeypatch, caplog):
         row.save()
 
     def submit(**values):
-        raise AgentError("agent_unavailable")
+        raise AgentError("recovery_or_operation_pending", 409)
 
     monkeypatch.setattr(
         releases, "agent_client", lambda: SimpleNamespace(inventory=lambda: {"generation": 4}, submit=submit)
@@ -652,7 +652,21 @@ def test_submission_failure_is_logged(monkeypatch, caplog):
             releases.confirm_operation(user=user, operation_id=row.pk, revision=row.revision)
     [record] = [item for item in caplog.records if getattr(item, "event", "") == "deployment.submission_failed"]
     assert record.target_sysid == str(row.pk) and record.error_class == "AgentError"
+    # The agent's refusal, not only the class (#1338): the operator sees why nothing started.
+    assert record.reason_code == "recovery_or_operation_pending"
+    with request_context(actor=user, request_id=uuid4(), source="test:deployment"):
+        row.refresh_from_db()
+    assert (row.state, row.error_code) == ("submission_failed", "recovery_or_operation_pending")
     assert "never-logged" not in caplog.text and row.plan_digest not in caplog.text
+
+
+def test_a_submission_that_fails_without_an_agent_code_keeps_the_class():
+    from skeleton.system import releases
+    from skeleton.system.deployment_client import AgentError
+
+    assert releases.submission_error_code(RuntimeError("boom")) == "RuntimeError"
+    assert releases.submission_error_code(AgentError("stale_approval", 409)) == "stale_approval"
+    assert releases.submission_error_code(AgentError("not a code!")) == "AgentError"
 
 
 def test_sync_deployment_state_skips_organizations_without_retained_apps(tmp_path, monkeypatch):

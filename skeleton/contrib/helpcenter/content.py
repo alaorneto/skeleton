@@ -4,10 +4,13 @@ The articles come from the core's catalog (``skeleton.system.help``): every inst
 ``runtime.help``, read once per process. This module decides, per request, which of them the
 person sees and prepares the values the pages draw:
 
-- **Audience.** In an organization everyone sees ``member`` articles; ``organization_admin``
-  articles need an administrative capability (``apps.manage`` or ``members.manage``). On the
-  platform's help (``/platform/help/``) every audience is shown, ``platform`` included.
-- **Apps.** In an organization only the apps effective there (``effective_help_catalog``).
+- **The person's articles** (#1328). The pages show one catalog per person, the same at
+  ``/help/`` and in every organization: the core's ``person_help_catalog`` (``member`` articles
+  of the apps effective in her organizations, ``organization_admin`` ones where she administers,
+  ``platform`` ones with a platform role). An organization only adds what is its own: the
+  sources below and the actions of the ``help_actions`` slot.
+- **HelpService** keeps its contract: inside an organization, only the apps effective there and
+  the audiences the person has there (:func:`organization_catalog`).
 - **Article page.** The Markdown is rendered by the core's closed dialect with heading anchors;
   the table of contents comes from the same headings, so each entry points at an existing id.
 - **Sources.** Other apps may add articles kept in their own tables (a knowledge base of the
@@ -26,7 +29,7 @@ from typing import Any
 from django.utils.safestring import mark_safe
 
 from skeleton.common.markdown import Heading, headings, render_html
-from skeleton.system.help import HelpArticle, HelpCatalog, effective_help_catalog, help_catalog
+from skeleton.system.help import HelpArticle, HelpCatalog, effective_help_catalog, help_catalog, person_help_catalog
 
 from .search import index_for
 
@@ -38,10 +41,8 @@ _SOURCE_NAME = re.compile(r"(?P<owner>[a-z][a-z0-9_]*)\.(?P<slug>[a-z0-9_]{1,40}
 MAX_SOURCE_HITS = 10
 
 
-def audiences(*, actor: Any, platform: bool) -> tuple[str, ...]:
-    """The audiences the person reads: everything on the platform, by capability in an organization."""
-    if platform:
-        return AUDIENCES
+def organization_audiences(*, actor: Any) -> tuple[str, ...]:
+    """The audiences the person reads in the current organization, by capability."""
     from skeleton.service_api.access import AccessService
 
     capabilities = set(AccessService().capabilities(actor=actor))
@@ -50,8 +51,14 @@ def audiences(*, actor: Any, platform: bool) -> tuple[str, ...]:
     return ("member",)
 
 
-def visible_catalog(*, actor: Any, platform: bool) -> HelpCatalog:
-    return effective_help_catalog(audiences=audiences(actor=actor, platform=platform))
+def organization_catalog(*, actor: Any) -> HelpCatalog:
+    """HelpService's catalog: the apps effective in the current organization, the person's audiences there."""
+    return effective_help_catalog(audiences=organization_audiences(actor=actor))
+
+
+def person_catalog(*, actor: Any) -> HelpCatalog:
+    """The pages' catalog (#1328): the person's articles, the same in every organization and at ``/help/``."""
+    return person_help_catalog(actor)
 
 
 @dataclass(frozen=True)

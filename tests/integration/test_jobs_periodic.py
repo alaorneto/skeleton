@@ -12,7 +12,7 @@ from skeleton.jobs.models import Job
 from skeleton.jobs.periodic import periodic_problems, register_periodic, schedule_due
 from skeleton.jobs.registry import JobType, register_job_type
 from skeleton.tenancy.context import system_context
-from skeleton.testing.registries import isolated_job_types
+from skeleton.testing.registries import isolated_event_types, isolated_job_types
 
 pytestmark = pytest.mark.usefixtures("skeleton_db")
 PASSWORD = "Jobs-periodic-Password!36"
@@ -25,7 +25,9 @@ def noop(**kwargs):
 
 @pytest.fixture(autouse=True)
 def declarations(monkeypatch):
-    with isolated_job_types():
+    # Without the core job types, the event consumers of the installed apps (the help scope,
+    # #1328) could not enqueue their deliveries: they go too.
+    with isolated_job_types(), isolated_event_types():
         register_job_type(JobType("test.tick", noop, {}))
         register_job_type(JobType("test.global_tick", noop, {}, scope="global"))
         yield

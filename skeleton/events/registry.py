@@ -80,6 +80,11 @@ def register_consumer(
     return consumer
 
 
+def unregister_consumer(code: str) -> None:
+    """Remove a consumer registered only while something else is (the help scope's, #1328)."""
+    _consumers.pop(code, None)
+
+
 def get_consumer(code: str) -> Consumer:
     return _consumers[code]
 

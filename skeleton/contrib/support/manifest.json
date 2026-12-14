@@ -34,6 +34,12 @@
         "label": "Atendentes",
         "description": "Leem e respondem os chamados das filas de atendimento das apps da organização",
         "table_permissions": [{"table_key": "skeleton_support.ticket", "actions": ["read", "update"]}]
+      },
+      {
+        "id": "skeleton_support.platform_requesters",
+        "label": "Solicitantes à plataforma",
+        "description": "Abrem chamados para a plataforma e acompanham só os que abriram; a administração da organização vê todos",
+        "table_permissions": [{"table_key": "skeleton_support.ticket", "actions": ["read"]}]
       }
     ],
     "administration": {
