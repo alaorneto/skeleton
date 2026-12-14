@@ -10,9 +10,20 @@
       "file": "abrir-um-chamado.md",
       "summary": "Quem abre, o que escrever e como o chamado recebe o código.",
       "keywords": ["chamado", "suporte", "plataforma", "abrir", "código"],
-      "audience": "organization_admin",
+      "audience": "member",
       "routes": ["skeleton_support:new"],
       "order": 10
+    },
+    {
+      "slug": "liberar-chamados",
+      "title": "Deixar outras pessoas abrirem chamados",
+      "category": "suporte",
+      "file": "liberar-chamados.md",
+      "summary": "O grupo Solicitantes à plataforma: quem entra nele abre chamados para a plataforma e acompanha os seus.",
+      "keywords": ["chamado", "grupo", "solicitantes", "permissão", "liberar", "plataforma"],
+      "audience": "organization_admin",
+      "routes": [],
+      "order": 15
     },
     {
       "slug": "acompanhar-um-chamado",

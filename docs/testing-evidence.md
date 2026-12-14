@@ -4,6 +4,17 @@ Registro do que rodou em cada rodada, com os comandos da época. As rodadas ante
 
 As rodadas anteriores à primeira release publicada (`v0.1.0`, #569) citam números de versão do desenvolvimento ("core/agente 0.3.0", "0.4.0", "0.5.0"), que nunca foram publicados e não correspondem às releases de mesmo número: são marcos internos daquela época, conservados como foram registrados. As versões publicadas e o que cada uma trouxe estão no [CHANGELOG](../CHANGELOG.md).
 
+## Grupo que abre chamados para a plataforma (#1329)
+
+Rodada de 2026-12-14. Windows 11, PostgreSQL 16 local de `tools/dev_postgres.py`, bancos de teste próprios do worktree, `SKELETON_ENABLE_EXAMPLE_APP=true`.
+
+| Comando | Resultado |
+|---|---|
+| `pytest tests/contrib/support/test_platform_requesters.py` (`SKELETON_BUNDLED_APPS=helpcenter,support`) | 7 passed: o grupo existe em cada organização; quem está nele abre e lê só os próprios chamados e a administração lê todos; a plataforma responde e quem abriu é avisado e confirma; sair do grupo revoga na hora; isolamento A/B; idempotência e CAS; "Abrir chamado" na Ajuda só para o grupo |
+| `pytest tests/contrib -n 4` (`SKELETON_BUNDLED_APPS=calendar,ledger,helpcenter,support`) | 400 passed em 14 min 33 s |
+| `pytest tests/unit -n 6` | 3212 passed, 298 skipped; das 8 falhas, 7 precisam do PostgreSQL e passam com ele (7 passed), e `test_dev_postgres.py::test_start_applies_the_bootstrap_to_every_database_not_only_the_new_ones` falha só no Windows |
+| `ruff check .` e `ruff format --check .` | sem apontamentos |
+
 ## Índice de listagem das tabelas expostas (#1224)
 
 Rodada de 2026-12-13. Windows 11, PostgreSQL 16 local de `tools/dev_postgres.py` (servidor próprio do worktree), `SKELETON_ENABLE_EXAMPLE_APP=true`. Banco migrado do zero, fixture de segurança (`tools/security_fixtures.py`) e 100 000 notas na organização A, todas de `alice` e privadas, mais as três notas da fixture. `ANALYZE` depois da carga. Os planos foram tirados com a role runtime (RLS ativa), montando a consulta da view (`record_queryset(...).order_by("created_at", "sysid")`) no contexto de cada pessoa; os tempos de página, com `tools/page_cost.measure` (mediana de 10 requisições depois do aquecimento). Três pessoas: o administrador (vê tudo), `alice` (dona de todas) e `bob` (membro que só vê 2 notas, pela visibilidade de organização e de grupo).

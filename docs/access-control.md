@@ -354,6 +354,7 @@ Não existe escrita agregada entre organizações: toda operação de escrita oc
 - Dentro de `in_organization` a app canal lê e grava as próprias tabelas daquela organização, e cada linha escrita é auditada pelos triggers com o administrador da plataforma como ator. Ela deve tocar só os chamados dirigidos à plataforma; o índice diz quais são. Isso é regra da app canal, conferida em revisão e nos testes dela, não pelo banco.
 - A organização que desliga a app de chamados some da fila na prática: `in_organization` passa a responder `NotFound`, e as linhas do índice ficam como histórico.
 - O papel limitado de plataforma não atende chamados: só o administrador da plataforma abre `platform:support`.
+- Do lado da organização, quem abre um chamado para a plataforma é decisão da app canal. Na app de chamados, abre a administração da organização e, desde 0.28.0 ([#1329](https://github.com/alaorneto/skeleton/issues/1329)), o grupo do perfil de acesso **Solicitantes à plataforma** (`skeleton_support.platform_requesters`): cada membro dele lê só os chamados que abriu, e a pertença ao grupo é lida a cada chamada, então sair dele revoga na hora. O perfil só concede `read` na tabela de chamados, nunca capacidade.
 
 ### Ordem dos bloqueios administrativos
 

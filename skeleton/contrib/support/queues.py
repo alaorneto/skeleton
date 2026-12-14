@@ -3,8 +3,9 @@
 A queue says who answers its tickets and how they are numbered:
 
 - the **platform** queue (``skeleton_support.platform``) belongs to this app: the organization's
-  administrators open tickets to the platform, which answers them through the core's support
-  channel (``skeleton.service_api.platform_support``);
+  administrators, and the members of the platform requesters profile (#1329), open tickets to the
+  platform, which answers them through the core's support channel
+  (``skeleton.service_api.platform_support``);
 - an **organization** queue is registered by another app (an internal help desk, a service desk
   of a product) through ``SupportService.register_queue``: the organization's members with the
   requester profile open tickets and the members of the agents profile answer them.
@@ -27,6 +28,8 @@ AUDIENCES = (PLATFORM, ORGANIZATION)
 # Profiles of this app (manifest ``access_profiles``) that organization queues rely on.
 REQUESTERS_PROFILE = "skeleton_support.requesters"
 AGENTS_PROFILE = "skeleton_support.agents"
+# Who, besides the administration, opens tickets to the platform (#1329): each reads only their own.
+PLATFORM_REQUESTERS_PROFILE = "skeleton_support.platform_requesters"
 
 _KEY = re.compile(r"[a-z][a-z0-9_]{0,49}\.[a-z][a-z0-9_]{0,48}")
 _PREFIX = re.compile(r"[A-Z]{2,6}")
@@ -155,6 +158,6 @@ def register_platform_queue() -> None:
                 ("cobranca", gettext_lazy("Cobrança")),
                 ("sugestao", gettext_lazy("Sugestão")),
             ),
-            description=gettext_lazy("Chamados da administração da organização para a equipe da plataforma."),
+            description=gettext_lazy("Chamados da organização para a equipe da plataforma."),
         )
     )
