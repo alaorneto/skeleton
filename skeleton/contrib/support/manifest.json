@@ -5,7 +5,7 @@
   "app_label": "skeleton_support",
   "package_name": "support",
   "app_config": "skeleton.contrib.support.apps.SupportConfig",
-  "name": "Suporte",
+  "name": "Chamados",
   "description": "Chamados das organizações para a plataforma, com código, conversa e ciclo de vida pelo motor de fluxos; base para filas de atendimento de outras apps",
   "version": "0.27.0",
   "publisher": "skeleton-core",

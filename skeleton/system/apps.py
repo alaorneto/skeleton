@@ -32,6 +32,10 @@ class SystemConfig(AppConfig):
         from .product_packages import apply_default_package
 
         register_organization_created(apply_default_package)  # The default base package (#1034).
+        from .default_apps import on_organization_created
+
+        # First-party default-on apps (#1327), after the package so its apps are already decided.
+        register_organization_created(on_organization_created)
         from .limits import register_limits
 
         # Organization limits (#695): the core metrics and the resolver, with or without billing.

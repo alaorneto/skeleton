@@ -134,6 +134,10 @@ def _validate_header(value):
     return validate_header(json.loads(canonical_json(value)))
 
 
+# How a first-party app comes on in the organizations (#1327); third-party apps have no such field.
+ACTIVATION_MODES = ("manual", "default_on")
+
+
 def _runtime_fields(m, bundled):
     runtime_fields = (
         "urls",
@@ -167,7 +171,8 @@ def _runtime_fields(m, bundled):
     if bundled:
         if m["manifest_version"] != 2:
             _fail("First-party apps use manifest v2.")
-        runtime_fields += ("user_urls",)
+        # Only a first-party app may come on by itself in every organization (#1327).
+        runtime_fields += ("user_urls", "activation")
     return runtime_fields
 
 
@@ -549,6 +554,10 @@ def _validate_runtime(m, label, prefix, bundled):
     if m["kind"] == BUNDLED_LIBRARY_KIND and (r["default_enabled"] or r["configuration_fields"]):
         # A library has no activation of its own, so nothing to switch on nor configure (#792).
         _fail("A first-party library has no activation nor configuration of its own.")
+    if "activation" in r and (r["activation"] not in ACTIVATION_MODES or m["kind"] == BUNDLED_LIBRARY_KIND):
+        # "default_on" (#1327): the app comes on in every organization that never switched it,
+        # and the administrator may turn it off. A library follows its dependents instead.
+        _fail('runtime.activation is "manual" or "default_on", and only in a first-party app.')
     if m["kind"] == BUNDLED_LIBRARY_KIND and (
         r["navigation"] or any(r.get(key) for key in ("portal_urls", "portal_api_urls", "model_ui"))
     ):

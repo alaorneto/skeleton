@@ -150,6 +150,9 @@ class AppManifest:
     # First-party library (#792): no availability nor activation of its own; effective in an
     # organization while an effective app depends on it. Always bundled.
     library: bool = False
+    # A first-party app that comes on in every organization that never switched it (#1327),
+    # through skeleton.system.default_apps; the administrator may still turn it off.
+    default_on: bool = False
     # The portal of external people (#533): /portal/<org>/apps/<label>/ and its API twin.
     portal_urls: str | None = None
     portal_api_urls: str | None = None
@@ -277,6 +280,7 @@ class AppManifest:
             service_api=service_api,
             bundled=bundled,
             library=contract["kind"] == BUNDLED_LIBRARY_KIND,
+            default_on=bundled and runtime.get("activation") == "default_on",
             user_urls=module(runtime.get("user_urls")),
             portal_urls=module(runtime.get("portal_urls")),
             portal_api_urls=module(runtime.get("portal_api_urls")),
@@ -523,6 +527,11 @@ def is_library(app_label):
     """Whether app_label is a registered first-party library (#792); an unknown label is not."""
     manifest = _manifests.get(app_label)
     return manifest is not None and manifest.library
+
+
+def default_on_labels():
+    """The first-party apps that come on by themselves in the organizations (#1327), sorted."""
+    return tuple(sorted(label for label, manifest in _manifests.items() if manifest.default_on))
 
 
 def library_labels():

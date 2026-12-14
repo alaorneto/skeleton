@@ -5,8 +5,8 @@
   "app_label": "skeleton_helpcenter",
   "package_name": "helpcenter",
   "app_config": "skeleton.contrib.helpcenter.apps.HelpCenterConfig",
-  "name": "Central de Ajuda",
-  "description": "Artigos de ajuda que as apps publicam, com categorias, busca e ajuda sobre a página em que a pessoa está",
+  "name": "Suporte",
+  "description": "Ajuda no cabeçalho de todas as telas: os artigos que as apps publicam, com categorias, busca e ajuda sobre a página em que a pessoa está",
   "version": "0.27.0",
   "publisher": "skeleton-core",
   "compatibility": {"skeleton": ">=0.27.0,<0.28.0", "python": ">=3.12,<3.15", "django": ">=6.1,<6.2"},
@@ -14,6 +14,7 @@
   "conflicts": {},
   "runtime": {
     "default_enabled": false,
+    "activation": "default_on",
     "configuration_fields": [],
     "navigation": [],
     "documentation_root": "docs",
@@ -24,5 +25,5 @@
   "files": [],
   "python_dependencies": [],
   "lifecycle": {"data_retention": "retain", "maintenance": true, "backup": true},
-  "release_notes": "Central de Ajuda: artigos das apps por categoria, busca, sumário e ajuda contextual."
+  "release_notes": "Suporte (central de Ajuda), ativo por padrão em toda organização: artigos das apps por categoria, busca, sumário e ajuda contextual."
 }

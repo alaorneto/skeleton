@@ -6,7 +6,9 @@ is installed by ``SKELETON_BUNDLED_APPS``. ``sync_bundled_components`` mirrors t
 ``manage.py sync_bundled_apps``:
 
 - an opted-in app gets ``state=bundled``; the first time, its availability is born ``selected``
-  with no grant, so it is unavailable and inactive in every organization (#21/#22);
+  with no grant, so it is unavailable and inactive in every organization (#21/#22). A default-on
+  app (``runtime.activation: "default_on"``, #1327) is born ``all`` instead, and
+  ``skeleton.system.default_apps`` turns it on in the organizations;
 - an app listed in ``SKELETON_BUNDLED_RETAINED`` (opted out after its migrations ran) becomes
   ``schema_retained``: its tables stay, validated by the frozen snapshot shipped in the wheel,
   and every organization's activation is turned off;
@@ -50,6 +52,16 @@ def _component(manifest: Any) -> dict[str, Any]:
     }
 
 
+def _open_new_app(app_label: str, *, using: str = "default") -> None:
+    """A newly installed default-on app starts ``all``; an existing decision of the platform stands."""
+    from .models import AppAvailability
+
+    if not AppAvailability.all_objects.using(using).filter(app_label=app_label).exists():
+        AppAvailability(
+            app_label=app_label, mode=AppAvailability.Mode.ALL, upgrade_state=AppAvailability.UPGRADE_DONE
+        ).save(using=using)
+
+
 def sync_bundled_components(*, using: str = "default") -> dict[str, list[str]]:
     from skeleton.tenancy.models import Organization
 
@@ -67,7 +79,9 @@ def sync_bundled_components(*, using: str = "default") -> dict[str, list[str]]:
             row = ComponentInstallation.all_objects.using(using).filter(component_id=identifier).first()
             if row is None:
                 ComponentInstallation(component_id=identifier, **values).save(using=using)
-                if not manifest.library:  # A library has no availability of its own (#792).
+                if manifest.default_on:  # Offered to every organization from the start (#1327).
+                    _open_new_app(manifest.app_label, using=using)
+                elif not manifest.library:  # A library has no availability of its own (#792).
                     _close_new_app(manifest.app_label, using=using)
                 report["installed"].append(manifest.app_label)
                 continue

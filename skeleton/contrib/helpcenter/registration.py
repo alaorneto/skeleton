@@ -65,7 +65,7 @@ def register() -> None:
             owner_app=LABEL,
             kind="action",
             subject=("organization_id",),
-            label=gettext_lazy("Ações da central de Ajuda"),
+            label=gettext_lazy("Ações do Suporte"),
             description=gettext_lazy("Botões no cabeçalho da central, como abrir um chamado de suporte."),
             limit=4,
         )
