@@ -1,0 +1,512 @@
+"""Live search fields and the formatted text editor (Campos e escolhas).
+
+Live search ("Busca ao vivo") is the field that asks the server while the person
+types, like the Ctrl K palette: the magnifier inside the field, no "Buscar"
+button, results under the field, chosen with the arrows and Enter. It picks one
+record or several (chips inside the field, a checkbox on each result). The list
+filter ("Busca/Filtro da lista") is the same field without a floating list: the
+table below is the result.
+
+The formatted text editor is skeleton/web/markdown_widget.py (MarkdownTextarea)
+with markdown_editor.js: the options bar, the two icon-only mode tabs and the
+editing area.
+"""
+
+from __future__ import annotations
+
+from components import box, comp_props, focus_ring, icon, shadow, style_layer
+from figcraft_script import Ref, Script, var
+
+FIELD_W = 400
+EXAMPLES = (
+    # (title, detail) of a generic record search
+    ("Ana Exemplo", "Cliente · desde março de 2024"),
+    ("Ana Demonstração", "Cliente · desde maio de 2025"),
+    ("Anderson Fictício", "Fornecedor · desde janeiro de 2023"),
+)
+
+
+def checkbox(s: Script, icons, parent, on: bool) -> Ref:
+    mark = box(
+        s,
+        parent,
+        "Caixa",
+        radius=4,
+        main="center",
+        sizing=("fixed", "fixed"),
+        width=18,
+        height=18,
+        fill="tema/marca" if on else "base/card",
+        stroke=None if on else "base/edge",
+        stroke_weight=1.5,
+    )
+    if on:
+        icon(s, icons, mark, "check", 14, "Sobre a marca")
+    return mark
+
+
+def live_search(s: Script, icons, parent, atoms) -> dict:
+    out = {}
+
+    # -- one result ------------------------------------------------------------------------
+    def option(kind, state):
+        many = kind == "Várias"
+
+        def build(main):
+            style_layer(
+                s,
+                main,
+                fill={"Ativa": "base/wash", "Escolhida": "" if many else "tema/marca-névoa"}.get(state, ""),
+            )
+            if many:
+                checkbox(s, icons, main, state == "Escolhida")
+            texts = box(s, main, "Textos", layout="vertical", gap=0, align="min", sizing=("fill", "hug"))
+            chosen = state == "Escolhida" and not many
+            title = s.text(
+                texts,
+                "Ana Exemplo",
+                "Texto/Corpo médio",
+                "tema/marca-tinta" if chosen else "base/heading",
+                name="Título",
+                sizingH="fill",
+                textAutoResize="height",
+            )
+            detail = s.text(
+                texts,
+                "Cliente · desde março de 2024",
+                "Texto/Legenda",
+                "base/secondary",
+                name="Detalhe",
+                sizingH="fill",
+                textAutoResize="height",
+            )
+            check = icon(s, icons, main, "check", 16, "Marca tinta")
+            if not chosen:
+                s.set(check, visible=False)
+            enter = s.text(main, "Enter", "Texto/Legenda", "base/secondary", name="Tecla")
+            if state != "Ativa":
+                s.set(enter, visible=False)
+            return {"Título": title, "Detalhe": detail}
+
+        return ({"Tipo": kind, "Estado": state}, build)
+
+    out["Busca ao vivo/Opção"], _ = s.variant_set(
+        parent,
+        "Busca ao vivo/Opção",
+        [option(k, st) for k in ("Uma", "Várias") for st in ("Padrão", "Ativa", "Escolhida")],
+        columns=3,
+        text_props=["Título", "Detalhe"],
+        description="role=option do combobox (site.js, .combobox-option); Ativa é a do teclado "
+        "(aria-activedescendant). Em Várias, a marca diz o que já está escolhido. Rótulo e detalhe "
+        "(data-detail) entram por textContent.",
+        **comp_props(radius=6, gap=10, pad=[6, 10, 6, 10], sizing=("fixed", "hug"), width=FIELD_W - 12),
+    )
+
+    # -- a chosen record inside the field (Várias) -----------------------------------------
+    def chosen(state):
+        def build(main):
+            if state == "Foco":
+                focus_ring(s, main)
+            label = s.text(main, "Ana Exemplo", "Texto/Legenda média", "tema/marca-tinta", name="Rótulo")
+            icon(s, icons, main, "close", 14, "Marca tinta", layer="Remover")
+            return {"Rótulo": label}
+
+        return ({"Estado": state}, build)
+
+    out["Busca ao vivo/Escolhido"], _ = s.variant_set(
+        parent,
+        "Busca ao vivo/Escolhido",
+        [chosen("Padrão"), chosen("Foco")],
+        columns=2,
+        text_props=["Rótulo"],
+        description='Escolhido dentro do campo de várias escolhas (.combobox-chip): o "×" (aria-label '
+        '"Remover …") tira; Backspace no campo vazio tira o último. Cada um é uma option selected do select.',
+        **comp_props(
+            fill="tema/marca-névoa",
+            stroke="tema/marca-névoa-linha",
+            radius=6,
+            gap=4,
+            pad=[0, 4, 0, 8],
+            height=26,
+            sizing=("hug", "fixed"),
+        ),
+    )
+
+    # -- the open list ---------------------------------------------------------------------
+    def panel(kind):
+        def build(main):
+            body = box(s, main, "Resultados", layout="vertical", gap=2, pad=6, align="min", sizing=("fill", "hug"))
+            if kind in ("Uma", "Várias"):
+                many = kind == "Várias"
+                states = ("Escolhida", "Ativa", "Padrão") if many else ("Ativa", "Padrão", "Padrão")
+                for (title, detail), state in zip(EXAMPLES, states, strict=True):
+                    s.instance(
+                        out["Busca ao vivo/Opção"],
+                        body,
+                        props={"Tipo": kind, "Estado": state, "Título": title, "Detalhe": detail},
+                        sizingH="fill",
+                    )
+                more = box(s, body, "Mais", pad=[4, 10, 2, 10], sizing=("fill", "hug"))
+                s.text(
+                    more,
+                    "Mais 9 resultados: continue digitando para chegar a eles.",
+                    "Texto/Legenda",
+                    "base/secondary",
+                    name="Texto",
+                )
+            elif kind == "Sem resultado":
+                empty = box(
+                    s,
+                    body,
+                    "Vazio",
+                    layout="vertical",
+                    gap=2,
+                    pad=[10, 10, 10, 10],
+                    align="min",
+                    sizing=("fill", "hug"),
+                )
+                s.text(empty, "Nada encontrado.", "Texto/Corpo médio", "base/heading", name="Título")
+                s.text(
+                    empty,
+                    "Confira a grafia ou busque por outra parte do nome.",
+                    "Texto/Legenda",
+                    "base/secondary",
+                    name="Dica",
+                )
+            else:  # Carregando
+                for width in (260, 200, 230):
+                    row = box(
+                        s,
+                        body,
+                        "Linha carregando",
+                        layout="vertical",
+                        gap=6,
+                        pad=[8, 10, 8, 10],
+                        align="min",
+                        sizing=("fill", "hug"),
+                    )
+                    s.node("rectangle", row, "Título", width=width, height=10, fill=var("base/wash"), cornerRadius=4)
+                    s.node(
+                        "rectangle", row, "Detalhe", width=width - 90, height=8, fill=var("base/wash"), cornerRadius=4
+                    )
+            foot = box(s, main, "Rodapé", gap=16, pad=[8, 12, 8, 12], sizing=("fill", "hug"), fill="base/wash")
+            hint = {
+                "Uma": "↑ ↓ para andar · Enter para escolher · Esc para fechar",
+                "Várias": "↑ ↓ para andar · Enter marca e continua · Esc para fechar",
+                "Sem resultado": "Esc para fechar",
+                "Carregando": "Buscando…",
+            }[kind]
+            s.text(foot, hint, "Texto/Legenda", "base/secondary", name="Dicas")
+
+        return ({"Tipo": kind}, build)
+
+    out["Busca ao vivo/Painel"], _ = s.variant_set(
+        parent,
+        "Busca ao vivo/Painel",
+        [panel(k) for k in ("Uma", "Várias", "Sem resultado", "Carregando")],
+        columns=4,
+        description="role=listbox sob o campo (aria-multiselectable em Várias). As opções vêm da rota da app "
+        "(live_search_response, JSON por POST com CSRF) a cada pausa de 250 ms; a contagem vai para aria-live.",
+        **comp_props(
+            fill="base/card",
+            stroke="base/line",
+            radius=8,
+            layout="vertical",
+            align="min",
+            clip=True,
+            sizing=("fixed", "hug"),
+            width=FIELD_W,
+        ),
+    )
+    shadow(s, out["Busca ao vivo/Painel"])
+
+    # -- the field -------------------------------------------------------------------------
+    def field(kind, state):
+        many = kind == "Várias"
+        focused = state in ("Digitando", "Escolhendo")
+
+        def build(main):
+            label = s.text(main, "Cliente" if not many else "Participantes", "Texto/Rótulo", "base/body", name="Rótulo")
+            control = box(
+                s,
+                main,
+                "Controle",
+                fill="base/card",
+                stroke="tema/foco" if focused else ("estado/falha/sólido" if state == "Erro" else "base/edge"),
+                stroke_weight=2 if focused else 1,
+                radius=8,
+                gap=6,
+                crossGap=6,
+                wrap=many,
+                pad=([7, 12, 7, 12] if state in ("Escolhidos", "Escolhendo") else [10, 12, 10, 12])
+                if many
+                else [0, 12, 0, 12],
+                sizing=("fixed", "hug") if many else ("fill", "fixed"),
+                width=FIELD_W,
+                height=40,
+            )
+            if focused:
+                focus_ring(s, control)
+            icon(s, icons, control, "search", 16, "Secundário", layer="Lupa")
+            if many and state in ("Escolhidos", "Escolhendo"):
+                for name in ("Ana Exemplo", "Bruno Demonstração"):
+                    s.instance(out["Busca ao vivo/Escolhido"], control, props={"Rótulo": name})
+            term_text, ink = {
+                "Vazio": ("Digite o nome, o código ou o email", "base/secondary"),
+                "Digitando": ("an", "base/body"),
+                "Escolhido": ("Ana Exemplo", "base/body"),
+                "Erro": ("Digite o nome, o código ou o email", "base/secondary"),
+                "Escolhidos": ("Adicionar outro", "base/secondary"),
+                "Escolhendo": ("an", "base/body"),
+            }[state]
+            term = s.text(control, term_text, "Texto/Corpo", ink, name="Termo", textAutoResize="height")
+            s.set(term, sizingH="fill") if not many else s.set(term, width=120)
+            clear = icon(s, icons, control, "close", 16, "Secundário", layer="Limpar")
+            if state in ("Vazio", "Erro", "Escolhidos"):
+                s.set(clear, visible=False)
+            if state in ("Digitando", "Escolhendo"):
+                s.instance(
+                    out["Busca ao vivo/Painel"], main, props={"Tipo": "Várias" if many else "Uma"}, sizingH="fill"
+                )
+            if state == "Erro":
+                row = box(s, main, "Erro", gap=6, sizing=("fill", "hug"))
+                icon(s, icons, row, "error", 16, "Falha")
+                helper = s.text(
+                    row,
+                    "Escolha um cliente da lista.",
+                    "Texto/Legenda",
+                    "estado/falha/texto",
+                    name="Ajuda",
+                    sizingH="fill",
+                    textAutoResize="height",
+                )
+                return {"Rótulo": label, "Ajuda": helper}
+            helper = s.text(
+                main,
+                "Digite duas letras para ver os resultados." if not many else "Escolha quantos precisar.",
+                "Texto/Legenda",
+                "base/secondary",
+                name="Ajuda",
+                sizingH="fill",
+                textAutoResize="height",
+            )
+            return {"Rótulo": label, "Ajuda": helper}
+
+        return ({"Tipo": kind, "Estado": state}, build)
+
+    variants = [field("Uma", st) for st in ("Vazio", "Digitando", "Escolhido", "Erro")]
+    variants += [field("Várias", st) for st in ("Vazio", "Escolhidos", "Escolhendo")]
+    out["Busca ao vivo"], _ = s.variant_set(
+        parent,
+        "Busca ao vivo",
+        variants,
+        columns=4,
+        text_props=["Rótulo", "Ajuda"],
+        description="skeleton.web.form_widgets.LiveSearch / LiveSearchMultiple (data-combobox-source, site.js): "
+        "a lupa dentro do campo, sem botão Buscar; resultados do servidor enquanto se digita (POST com CSRF, "
+        "nunca na URL). Sem script: o select com a escolha atual e as sugestões.",
+        **comp_props(layout="vertical", gap=6, align="min", sizing=("fixed", "hug"), width=FIELD_W),
+    )
+
+    # -- the list filter: the table below is the result -----------------------------------
+    def list_filter(state):
+        def build(main):
+            control = box(
+                s,
+                main,
+                "Controle",
+                fill="base/card",
+                stroke="base/edge",
+                radius=8,
+                gap=8,
+                pad=[0, 10, 0, 12],
+                sizing=("fixed", "fixed"),
+                width=320,
+                height=36,
+            )
+            icon(s, icons, control, "search", 16, "Secundário", layer="Lupa")
+            term = s.text(
+                control,
+                "Buscar clientes" if state == "Vazio" else "ana",
+                "Texto/Corpo",
+                "base/secondary" if state == "Vazio" else "base/body",
+                name="Termo",
+                sizingH="fill",
+                textAutoResize="height",
+            )
+            clear = icon(s, icons, control, "close", 16, "Secundário", layer="Limpar")
+            count = s.text(main, "12 de 240", "Texto/Legenda", "base/secondary", name="Contagem")
+            if state == "Vazio":
+                s.set([clear, count], visible=False)
+            return {"Termo": term, "Contagem": count}
+
+        return ({"Estado": state}, build)
+
+    out["Filtro da lista"], _ = s.variant_set(
+        parent,
+        "Busca/Filtro da lista",
+        [list_filter("Vazio"), list_filter("Filtrando")],
+        columns=2,
+        text_props=["Termo", "Contagem"],
+        description="components/search-field.html com data-live-search no form: a mesma lupa sem lista "
+        "flutuante; a região abaixo é trocada a cada pausa (a página da mesma view, por POST) e o status vai "
+        "para aria-live. Sem script, Enter envia.",
+        **comp_props(gap=12, sizing=("hug", "hug")),
+    )
+    return out
+
+
+TOOL_GROUPS = (
+    ("format-bold", "format-italic", "format-underline", "format-strike"),
+    ("format-code", "format-heading"),
+    ("format-list-bullet", "format-list-number", "format-quote"),
+    ("format-link",),
+)
+BASIC_GROUPS = (("format-bold", "format-italic"), ("format-list-bullet", "format-list-number"), ("format-link",))
+
+
+def markdown_editor(s: Script, icons, parent, atoms) -> dict:
+    out = {}
+
+    def editor(features, state):
+        def build(main):
+            label = s.text(main, "Observações", "Texto/Rótulo", "base/body", name="Rótulo")
+            control = box(
+                s,
+                main,
+                "Controle",
+                fill="base/card",
+                stroke={"Foco": "tema/foco", "Erro": "estado/falha/sólido"}.get(state, "base/edge"),
+                stroke_weight=2 if state == "Foco" else 1,
+                radius=8,
+                layout="vertical",
+                align="min",
+                clip=True,
+                sizing=("fill", "hug"),
+            )
+            if state == "Foco":
+                focus_ring(s, control)
+            bar = box(
+                s,
+                control,
+                "Barra de opções",
+                gap=2,
+                pad=[4, 4, 4, 6],
+                sizing=("fill", "hug"),
+                fill="base/wash",
+                stroke="base/line",
+                strokeBottomWeight=1,
+                strokeTopWeight=0,
+                strokeLeftWeight=0,
+                strokeRightWeight=0,
+            )
+            groups = TOOL_GROUPS if features == "Todos" else BASIC_GROUPS
+            for index, group in enumerate(groups):
+                if index:
+                    s.node("rectangle", bar, "Divisória", width=1, height=18, fill=var("base/line"))
+                for name in group:
+                    button = box(
+                        s,
+                        bar,
+                        name,
+                        radius=6,
+                        main="center",
+                        sizing=("fixed", "fixed"),
+                        width=30,
+                        height=30,
+                        fill="base/card" if name == "format-bold" and state == "Foco" else None,
+                    )
+                    icon(
+                        s,
+                        icons,
+                        button,
+                        name,
+                        16,
+                        "Corpo" if name == "format-bold" and state == "Foco" else "Secundário",
+                    )
+            s.frame(bar, "Espaço", sizingH="fill", height=1)
+            tabs = box(s, bar, "Modos", gap=2, radius=6, pad=2, fill="base/line")
+            for name, active in (("eye", True), ("format-markdown", False)):
+                tab = box(
+                    s,
+                    tabs,
+                    "Visual" if name == "eye" else "Markdown",
+                    radius=4,
+                    main="center",
+                    sizing=("fixed", "fixed"),
+                    width=28,
+                    height=26,
+                    fill="base/card" if active else None,
+                )
+                icon(s, icons, tab, name, 16, "Corpo" if active else "Secundário")
+            area = box(
+                s, control, "Área", layout="vertical", gap=6, pad=[10, 12, 12, 12], align="min", sizing=("fill", "hug")
+            )
+            para = s.text(
+                area,
+                "Prefere contato por mensagem depois das 18 h.",
+                "Texto/Corpo",
+                "base/body",
+                name="Parágrafo",
+                sizingH="fill",
+                textAutoResize="height",
+            )
+            items = box(s, area, "Lista", layout="vertical", gap=4, align="min", sizing=("fill", "hug"))
+            first = s.text(
+                items,
+                "•  Confirmar o retorno dois dias antes",
+                "Texto/Corpo",
+                "base/body",
+                name="Item 1",
+                sizingH="fill",
+                textAutoResize="height",
+            )
+            second = s.text(
+                items,
+                "•  Enviar o recibo por email",
+                "Texto/Corpo",
+                "base/body",
+                name="Item 2",
+                sizingH="fill",
+                textAutoResize="height",
+            )
+            shown = {"Texto": para, "Item 1": first, "Item 2": second, "Mostrar lista": items}
+            if state == "Erro":
+                row = box(s, main, "Erro", gap=6, sizing=("fill", "hug"))
+                icon(s, icons, row, "error", 16, "Falha")
+                helper = s.text(
+                    row,
+                    "Escreva até 2.000 caracteres.",
+                    "Texto/Legenda",
+                    "estado/falha/texto",
+                    name="Ajuda",
+                    sizingH="fill",
+                    textAutoResize="height",
+                )
+                return {"Rótulo": label, "Ajuda": helper, **shown}
+            helper = s.text(
+                main,
+                "Visível só para a equipe.",
+                "Texto/Legenda",
+                "base/secondary",
+                name="Ajuda",
+                sizingH="fill",
+                textAutoResize="height",
+            )
+            return {"Rótulo": label, "Ajuda": helper, **shown}
+
+        return ({"Recursos": features, "Estado": state}, build)
+
+    out["Editor de texto"], _ = s.variant_set(
+        parent,
+        "Editor de texto formatado",
+        [editor("Todos", st) for st in ("Padrão", "Foco", "Erro")] + [editor("Básicos", "Padrão")],
+        columns=4,
+        text_props=["Rótulo", "Ajuda", "Texto", "Item 1", "Item 2"],
+        bool_props={"Mostrar lista": True},
+        description="skeleton.web.markdown_widget.MarkdownTextarea (markdown_editor.js): barra só com os recursos "
+        "do campo, abas de modo só com ícone (Visual, Markdown). Grava só Markdown; o HTML vem de render_html "
+        "no servidor. Sem script, o textarea.",
+        **comp_props(layout="vertical", gap=6, align="min", sizing=("fixed", "hug"), width=560),
+    )
+    return out
