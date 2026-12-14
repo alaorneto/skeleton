@@ -350,8 +350,10 @@ svg[data-icon] {
   body:has(.with-sidebar) .app-header-inner {
     @apply lg:max-w-none! lg:ps-0!;
   }
+  /* A célula da marca tem cantos retos: a divisória dela continua, sem recorte, a do trilho.
+     `lg:rounded-none!` vence o `rounded-base` do próprio link (o anel de foco fora do trilho). */
   body:has(.with-sidebar) .app-header .brand {
-    @apply lg:me-0 lg:h-16 lg:w-64 lg:rounded-none lg:border-e lg:border-default lg:px-4;
+    @apply lg:me-0 lg:h-16 lg:w-64 lg:rounded-none! lg:border-e lg:border-default lg:px-4;
   }
   .nav-link {
     @apply flex items-center gap-2 rounded-base px-3 py-2 text-sm/5 font-medium text-body no-underline transition-colors hover:bg-neutral-tertiary hover:text-heading;

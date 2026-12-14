@@ -35,6 +35,8 @@ def test_the_header_with_a_rail_drops_its_width_cap_and_start_padding_over_its_u
 def test_the_brand_cell_and_the_rail_have_the_same_width_and_both_draw_the_divider():
     brand = _rule("body:has(.with-sidebar) .app-header .brand")
     assert "width:calc(var(--spacing) * 64)" in brand and "border-inline-end-width:1px" in brand
+    # Square corners over the link's own `rounded-base`: the divider runs on into the rail's.
+    assert "border-radius:0!important" in brand
     assert re.search(r"\.with-sidebar\{[^}]*grid-template-columns:16rem minmax\(0,1fr\)", COMPILED)
 
 
