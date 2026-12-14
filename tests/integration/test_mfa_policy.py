@@ -179,5 +179,10 @@ def test_only_the_administrator_reaches_the_security_page(scenario):
 
 def test_the_settings_area_links_the_security_page(scenario):
     enrol(scenario.admin_a)
-    html = session(scenario.admin_a).get(url("web:organization-admin", scenario.a)).content.decode()
-    assert f'href="{url("web:organization-security", scenario.a)}"' in html
+    client = session(scenario.admin_a)
+    target = url("web:organization-security", scenario.a)
+    # A tab of "Entrada e segurança" (#1323): listed by the overview's areas, linked by the area's tabs.
+    hub = client.get(url("web:organization-admin", scenario.a))
+    assert target in {item["url"] for group in hub.context["groups"] for item in group["items"]}
+    tabs = client.get(url("web:join-requests", scenario.a)).content.decode().split('class="link-tabs"', 1)[1]
+    assert f'href="{target}"' in tabs.split("</nav>", 1)[0]

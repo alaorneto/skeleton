@@ -1,0 +1,5 @@
+{% load i18n %}{% comment %}
+Sobretítulo das telas da área de configuração da organização (#1323): "Seção · Área" do trilho (só a
+seção quando a tela tem o nome da área), de skeleton/web/navigation.py (settings_current), para que
+a tela diga onde está do mesmo jeito que o trilho. Telas com trilha de navegação não o usam.
+{% endcomment %}{% if settings_current.eyebrow %}<p class="page-eyebrow">{{ settings_current.eyebrow }}</p>{% endif %}

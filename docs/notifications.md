@@ -111,7 +111,7 @@ As configurações ficam em duas tabelas globais auditadas com revisão: `Instan
 
 ## Configuração da organização
 
-Quem possui a capacidade `notifications.manage` (incluída no papel Administrador) configura os avisos da organização em **Configuração › Organização › Notificações** (`/o/<org>/admin/notifications/`, [#785](https://github.com/alaorneto/skeleton/issues/785)). A tela agrupa os avisos recebíveis pela organização em **Da plataforma**, **Da organização** e um grupo para cada aplicativo ativo, sem exibir códigos técnicos. Avisos de uma app só aparecem — e só são entregues — enquanto ela estiver ativa na organização.
+Quem possui a capacidade `notifications.manage` (incluída no papel Administrador) configura os avisos da organização em **Configuração › Comunicação › Notificações** (`/o/<org>/admin/notifications/`, [#785](https://github.com/alaorneto/skeleton/issues/785)). A tela agrupa os avisos recebíveis pela organização em **Da plataforma**, **Da organização** e um grupo para cada aplicativo ativo, sem exibir códigos técnicos. Avisos de uma app só aparecem — e só são entregues — enquanto ela estiver ativa na organização.
 
 | Contexto do aviso | O que a organização pode fazer |
 |---|---|

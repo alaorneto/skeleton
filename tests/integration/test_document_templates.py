@@ -325,8 +325,14 @@ def test_pages_are_closed_without_the_capability_and_to_other_organizations(scen
 def test_the_settings_menu_shows_the_entry_only_to_who_manages_templates(scenario):
     url = reverse("web:organization-admin", kwargs={"organization_id": scenario.a.pk})
     target = urls(scenario.a)["list"]
-    assert target in login(scenario.admin_a).get(url).content.decode()
-    assert target not in login(scenario.member).get(url).content.decode()
+
+    def tabs(client):
+        # The overview links the areas; the templates are a tab of "Comunicação" (#1323).
+        return {item["url"] for group in client.get(url).context["groups"] for item in group["items"]}
+
+    assert target in tabs(login(scenario.admin_a))
+    assert target not in tabs(login(scenario.member))
+    assert f'href="{target}" aria-current="page"' in login(scenario.admin_a).get(target).content.decode()
 
 
 def test_csrf_is_required_to_write(scenario):

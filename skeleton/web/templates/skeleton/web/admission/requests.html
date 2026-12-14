@@ -2,9 +2,10 @@
 {% load i18n skeleton_format %}{% block title %}{% translate "Solicitações de ingresso" %} · {{ site_name }}{% endblock %}
 {% block content %}
 <div class="page-header"><div class="min-w-0">
-{% include 'skeleton/web/components/breadcrumbs.html' %}
+{% include "skeleton/web/components/settings-eyebrow.html" %}
 <h1>{% translate "Solicitações de ingresso" %}</h1>
 <p class="page-description">{% translate "Pedidos abertos, do mais antigo para o mais novo. Aprovar cria o vínculo com o papel indicado; recusar não apaga nada, e a pessoa pode pedir de novo. Pedidos expiram em 30 dias." %}</p></div></div>
+{% include "skeleton/web/components/settings-tabs.html" %}
 {% include "skeleton/web/components/limit_meter.html" %}
 {% include "skeleton/web/components/error-summary.html" with message=error title=_("Não foi possível decidir") extra_class="mb-4" %}
 <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Pessoa" %}</th><th scope="col">{% translate "Mensagem" %}</th><th scope="col">{% translate "Papel" %}</th><th scope="col" class="col-date">{% translate "Enviado em" %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Decisão" %}</span></th></tr></thead><tbody>

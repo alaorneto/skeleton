@@ -3,10 +3,11 @@
 {% block content %}
 <div class="page-header">
   <div class="min-w-0">
-    {% include 'skeleton/web/components/breadcrumbs.html' %}
+    {% include "skeleton/web/components/settings-eyebrow.html" %}
     <h1>{% translate "Catálogo de tabelas" %}</h1>
     <p class="page-description">{% translate "Tabelas que você pode consultar nesta organização, agrupadas por app." %}</p>
   </div>
 </div>
+{% include "skeleton/web/components/settings-tabs.html" %}
 {% include 'skeleton/web/components/model-groups.html' %}
 {% endblock %}

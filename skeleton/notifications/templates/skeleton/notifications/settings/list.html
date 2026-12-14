@@ -4,11 +4,12 @@
 <div>
 <div class="page-header">
   <div class="min-w-0">
-    {% include 'skeleton/web/components/breadcrumbs.html' %}
+    {% include "skeleton/web/components/settings-eyebrow.html" %}
     <h1>{% translate "Notificações" %}</h1>
     <p class="page-description">{% translate "Escolha quais avisos a organização envia aos membros e como eles são escritos." %}</p>
   </div>
 </div>
+{% include "skeleton/web/components/settings-tabs.html" %}
 {% for group in groups %}
 <section class="mt-8" aria-labelledby="org-notification-group-{{ forloop.counter }}">
   <h2 id="org-notification-group-{{ forloop.counter }}" class="section-heading">{{ group.label }}</h2>

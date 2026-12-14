@@ -62,7 +62,7 @@ Os logs de progresso do motor (`weasyprint`, `fontTools`) ficam em `WARNING`.
 
 ## Templates de documento
 
-O administrador cadastra os templates da organização em **Configuração › Organização › Templates de documento** (`/o/<org>/admin/documents/templates/`) ([#1185](https://github.com/alaorneto/skeleton/issues/1185)). Um template guarda a página (`PageSpec`), o timbre (logo e papel timbrado), o cabeçalho, o rodapé e o **corpo-padrão**, que já vem preenchido ao emitir um documento.
+O administrador cadastra os templates da organização em **Configuração › Comunicação › Templates de documento** (`/o/<org>/admin/documents/templates/`) ([#1185](https://github.com/alaorneto/skeleton/issues/1185)). Um template guarda a página (`PageSpec`), o timbre (logo e papel timbrado), o cabeçalho, o rodapé e o **corpo-padrão**, que já vem preenchido ao emitir um documento.
 
 ### Quem altera
 
