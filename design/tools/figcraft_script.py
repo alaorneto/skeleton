@@ -15,7 +15,16 @@ from pathlib import Path
 
 FONT = "IBM Plex Sans"
 MONO = "IBM Plex Mono"
-TEXT_OVERRIDES = ("fontSize", "lineHeight", "fontWeight", "letterSpacing", "fontFamily", "textDecoration", "features")
+TEXT_OVERRIDES = (
+    "fontSize",
+    "lineHeight",
+    "fontWeight",
+    "letterSpacing",
+    "fontFamily",
+    "textDecoration",
+    "features",
+    "textAutoResize",
+)
 
 
 class Ref(dict):
@@ -111,7 +120,11 @@ class Script:
         if color:
             props["fill"] = var(color)
         # Overrides of the text style go after it, or applying the style undoes them.
+        # Also re-apply textAutoResize after style.apply so FigCraft re-measures with
+        # the applied font size and weight instead of clipping the last character.
         after = {k: props.pop(k) for k in TEXT_OVERRIDES if k in props}
+        if "textAutoResize" not in after and "width" not in props and props.get("sizingH") != "fill":
+            after["textAutoResize"] = "widthAndHeight"
         ref = self.node("text", parent, name or chars[:40], text=chars, **props)
         self.cmd("style.apply", {"ids": [ref], "style": style})
         if after:
@@ -262,7 +275,10 @@ class Script:
 
 
 def run(script: Path, out: Path, source: Path | None = None) -> str:
-    args = ["figcraft-cli", "run", str(script), "--out", str(out)]
+    import shutil
+
+    exe = shutil.which("figcraft-cli") or r"C:\Program Files\ArtCraft\FigCraft\figcraft-cli.exe"
+    args = [exe, "run", str(script), "--out", str(out)]
     if source is not None:
         args[3:3] = ["--in", str(source)]
         if source.resolve() == out.resolve():

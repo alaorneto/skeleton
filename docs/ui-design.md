@@ -23,9 +23,12 @@ Os neutros (ardósia fria no claro e ardósia noturna no escuro) são fixos na b
 | Chão da página | `ground` (`canvas`) | `#FAFBFD` | `#0A0C12` | fundo da página (`body`) |
 | Superfície | `card` (`neutral-primary-soft`) | `#FFFFFF` | `#11141C` | cartões, cabeçalho, tabelas e campos |
 | Superfície auxiliar | `wash` (`neutral-secondary-soft`) | `#F1F5F9` | `#1B2030` | trilhos, hover neutro, esqueletos e divisórias internas |
+| Cabeçalho de tabela | `table-head` (`table-head`) | `#ECF1F6` | `#1C2333` | fundo estrutural do `thead`, distinto das linhas de dados |
+| Realce de linha | `row-hover` (`row-hover`) | `#F5FAFA` | `#162029` | hover/zebra de linha de tabela (cinza claro azul-esverdeado) |
 | Divisórias | `line` (`default`) | `#E2E8F0` | `#2A3142` | bordas estruturais de cartões, tabelas e divisórias |
 | Contorno de controle | `edge` (`default-medium`) | `#7C8BA1` | `#64748B` | bordas de inputs, selects e botões secundários |
 | Texto secundário | `secondary` (`body-subtle`) | `#5B6B82` | `#94A3B8` | metadados, descrições, rótulos e cabeçalhos auxiliares |
+| Desabilitado | `disabled` (`fg-disabled`) | `#5E6D82` | `#8B9BB2` | texto de controle desabilitado (contraste WCAG AA >= 4,5:1) |
 | Apoio forte | `strong` (`default-strong`) | `#475569` | `#CBD5E1` | texto de apoio forte e hover de bordas de controle |
 | Tinta principal | `body` / `heading` | `#0F172A` | `#E2E8F0` / `#F1F5F9` | títulos e corpo de texto |
 
@@ -211,7 +214,7 @@ Planos aguardando aprovação aparecem no topo da área com ações de revisar e
 
 Regras complementares de navegação:
 
-- **Seletor de contexto:** lista os vínculos ativos via `memberships_for_user` e, para `staff` + `superuser`, a entrada "Plataforma · Administração" (rótulo "Administração", tipo "Plataforma"); apenas gera links, e toda view destino revalida autorização.
+- **Seletor de contexto:** lista os vínculos ativos via `memberships_for_user` e, para `staff` + `superuser`, a entrada "Plataforma · Administração" (rótulo "Administração", tipo "Plataforma"); apenas gera links, e toda view destino revalida autorização. Em páginas sem trilho ele fica no cabeçalho, exceto na página inicial da conta (`/`, "Minhas organizações"), que já lista as organizações no corpo e não o repete ([#1326](https://github.com/alaorneto/skeleton/issues/1326)); ali, quem abre alguma área da plataforma vê o botão "Administração da plataforma" na barra de ações da página, com o mesmo destino e o mesmo ponto de avisos.
 - **Endereço da organização:** o processador `organization_shell` injeta em todo contexto (inclusive anônimo) `site_mode` (`True` em `<slug>.<domínio base>`) e `organization_site` (o `Site` do índice — nomeado assim porque o allauth já ocupa `site` — com `organization_id`, `slug`, `name`, `brand_color`, `logo_key` e `default_language`). Em `site_mode`, o casco oculta o seletor de contexto, "Todas as organizações" e "Administração da plataforma" (mesmo para administradores da plataforma); "Avisos" e "Tarefas" filtram e contam apenas aquela organização; o rodapé exibe apenas o nome da organização. Textos visíveis a membros comuns que mencionam "organizações" ou plataforma usam `{% if site_mode %}`; telas administrativas que necessariamente citam a plataforma (cobrança, disponibilidade de apps) mantêm o texto original.
 - **Cadastro obrigatório de MFA:** enquanto uma regra exigir MFA ainda não cadastrado ([quem cadastra o MFA](authentication-sso.md#mfa-cifrado-e-obrigatório)), toda página redireciona ao cadastro de MFA e o shell oculta navegação principal, barra lateral e menu "Minha conta" (`request.mfa_enrollment_pending` em `skeleton/web/base.html` e `account/base_manage.html`), exibindo apenas a marca (link para a página de MFA) e o botão de sair.
 - **Telas de código MFA** ([#1136](https://github.com/alaorneto/skeleton/issues/1136)): o código pedido no login (`mfa/base_entrance.html`) e a confirmação de identidade por MFA (`mfa/reauthenticate.html`) mostram só o fundo da entrada e o cartão com o formulário, sem cabeçalho nem rodapé. Elas esvaziam os blocos `app_header` e `app_footer` de `skeleton/web/base.html` e trocam a altura do `<main>` da entrada (bloco `entrance_height`) por `flex-1`; a marca continua no cartão. Login, cadastro, senha e confirmação por senha mantêm o shell.

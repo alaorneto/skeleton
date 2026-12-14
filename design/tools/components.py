@@ -143,6 +143,7 @@ BUTTON_KINDS = {
         "Marca tinta",
     ),
     "Fantasma": (None, None, "tema/link", "base/wash", None, "Link"),
+    "Neutro": (None, None, "base/strong", "base/wash", None, "Corpo"),
     "Perigo contorno": (
         "base/card",
         "estado/falha/borda",
@@ -187,6 +188,7 @@ def buttons(s: Script, icons, parent) -> dict:
             variants.append(make(kind, state, "Padrão")[0])
     for kind in BUTTON_KINDS:
         variants.append(make(kind, "Padrão", "Pequeno")[0])
+    variants.append(make("Secundário", "Desabilitado", "Pequeno")[0])
 
     # Two component shapes (40 and 32 px): build the sets with per-variant size.
     mains = []
@@ -228,7 +230,7 @@ def buttons(s: Script, icons, parent) -> dict:
 
 def icon_buttons(s: Script, icons, parent) -> Ref:
     variants = []
-    for kind in ("Secundário", "Fantasma", "Suave", "Perigo contorno"):
+    for kind in ("Secundário", "Fantasma", "Neutro", "Suave", "Perigo contorno"):
         fill, stroke, _, hfill, hstroke, tone = BUTTON_KINDS[kind]
         for size in (36, 32):
             for state in ("Padrão", "Hover", "Foco"):
@@ -454,6 +456,7 @@ def identity(s: Script, icons, parent) -> dict:
         description="data-tooltip: aparece no hover e no foco, sem script.",
         **comp_props(fill="base/inverso", radius=6, pad=[4, 8, 4, 8]),
     )
+    shadow(s, tooltip, "Sombra/Cartão")
     return {"Avatar": av, "Ladrilho de ícone": tl, "Dica": tooltip}
 
 
@@ -654,6 +657,75 @@ def fields(s: Script, icons, parent) -> dict:
         "sem script, o select nativo.",
         **comp_props(layout="vertical", gap=6, align="min", sizing=("fixed", "hug"), width=320),
     )
+
+    def otp_field(main):
+        label = s.text(main, "Código de verificação", "Texto/Rótulo", "base/body", name="Rótulo", textAlign="center")
+        otp_wrap = box(
+            s,
+            main,
+            "Campo OTP",
+            fill="base/card",
+            stroke="tema/marca-névoa-linha",
+            stroke_weight=2,
+            radius=8,
+            gap=24,
+            pad=[4, 12, 8, 12],
+            align="max",
+            main="center",
+        )
+        for group_idx, slots_cfg in enumerate(
+            (
+                (("*", False), ("*", False), ("*", False)),
+                (("*", False), ("", True), ("", False)),
+            )
+        ):
+            grp = box(s, otp_wrap, f"Grupo {group_idx + 1}", gap=8, align="max")
+            for slot_idx, (char, is_current) in enumerate(slots_cfg):
+                slot = box(
+                    s,
+                    grp,
+                    f"Posição {group_idx * 3 + slot_idx + 1}",
+                    stroke="tema/marca" if is_current else "base/strong",
+                    strokeBottomWeight=2,
+                    strokeTopWeight=0,
+                    strokeLeftWeight=0,
+                    strokeRightWeight=0,
+                    main="center",
+                    align="center",
+                    sizing=("fixed", "fixed"),
+                    width=38,
+                    height=56,
+                )
+                if char:
+                    s.text(
+                        slot,
+                        char,
+                        "Título/Página",
+                        "base/heading",
+                        name="Dígito",
+                        fontFamily="IBM Plex Mono",
+                        fontSize=34,
+                        lineHeight=40,
+                        fontWeight=600,
+                    )
+        helper = s.text(
+            main,
+            "O código renova a cada 30 segundos.",
+            "Texto/Legenda",
+            "base/secondary",
+            name="Ajuda",
+            textAlign="center",
+        )
+        return {"Rótulo": label, "Ajuda": helper}
+
+    out["Código MFA"] = s.single(
+        parent,
+        "Campo/Código MFA",
+        otp_field,
+        text_props=["Rótulo", "Ajuda"],
+        description="otp-input (#1118): seis posições sublinhadas em dois grupos de três; dígitos mascarados em asterisco grande e posição ativa na cor da marca.",
+        **comp_props(layout="vertical", gap=10, align="center", sizing=("fixed", "hug"), width=360),
+    )
     return out
 
 
@@ -724,10 +796,12 @@ def choices(s: Script, icons, parent) -> dict:
                 stroke="tema/marca" if chosen else "base/line",
                 stroke_weight=2 if chosen else 1,
             )
+            if not chosen and state != "Desabilitado":
+                shadow(s, main, "Sombra/Cartão")
             if state == "Desabilitado":
                 s.set(main, opacity=0.5)
             ic = icon(s, icons, main, "cube", 20, "Marca tinta" if chosen else "Secundário")
-            texts = box(s, main, "Textos", layout="vertical", gap=2, align="min", sizing=("fill", "hug"))
+            texts = box(s, main, "Textos", layout="vertical", gap=4, align="min", sizing=("fill", "hug"))
             title = s.text(
                 texts, "Pacote base", "Texto/Corpo forte", "tema/marca-tinta" if chosen else "base/body", name="Título"
             )
@@ -768,7 +842,7 @@ def choices(s: Script, icons, parent) -> dict:
         swap_props=["Ícone"],
         description="ChoiceCards: 2 a 5 opções com descrição; 72 px de altura mínima; 12 px entre cartões.",
         **comp_props(
-            radius=12, gap=12, pad=[14, 16, 14, 16], align="min", sizing=("fixed", "hug"), width=300, minHeight=72
+            radius=12, gap=12, pad=[16, 16, 16, 16], align="min", sizing=("fixed", "hug"), width=352, minHeight=76
         ),
     )
     return out
@@ -835,11 +909,12 @@ def navigation(s: Script, icons, parent, atoms) -> dict:
         parent,
         "Navegação/Barra de abas",
         tabbar,
-        description='Linha de base de 1 px sob as abas; abas excedentes vão para "Mais".',
+        description='Linha de base de 1 px sob as abas em toda a largura da página; abas excedentes vão para "Mais".',
         **comp_props(
             gap=4,
             align="max",
-            sizing=("hug", "hug"),
+            sizing=("fixed", "hug"),
+            width=TABLE_WIDTH,
             stroke="base/line",
             strokeBottomWeight=1,
             strokeTopWeight=0,
@@ -1042,7 +1117,11 @@ def navigation(s: Script, icons, parent, atoms) -> dict:
     def pagination(main):
         summary = s.text(main, "Mostrando 1–20 de 143", "Texto/Apoio", "base/secondary", name="Resumo")
         s.frame(main, "Espaço", sizingH="fill", height=1)
-        s.instance(atoms["Botão"], main, props={"Tipo": "Secundário", "Tamanho": "Pequeno", "Rótulo": "Anterior"})
+        s.instance(
+            atoms["Botão"],
+            main,
+            props={"Tipo": "Secundário", "Estado": "Desabilitado", "Tamanho": "Pequeno", "Rótulo": "Anterior"},
+        )
         s.instance(atoms["Botão"], main, props={"Tipo": "Secundário", "Tamanho": "Pequeno", "Rótulo": "Próxima"})
         return {"Resumo": summary}
 
@@ -1111,13 +1190,24 @@ def surfaces(s: Script, icons, parent, atoms) -> dict:
         ),
     )
     s.bind(out["Cartão"], "cornerRadius", "raio/cartão")
+    shadow(s, out["Cartão"], "Sombra/Cartão")
 
     def link_card(state):
         def build(main):
             style_layer(s, main, stroke="base/strong" if state == "Hover" else "base/line")
-            if state == "Hover":
-                shadow(s, main, "Sombra/Cartão")
-            s.instance(atoms["Ladrilho de ícone"], main, name="Ícone", props={"Tamanho": "40"})
+            shadow(s, main, "Sombra/Cartão")
+            tile = box(
+                s,
+                main,
+                "Ícone",
+                fill="tema/identidade-névoa",
+                radius=8,
+                main="center",
+                sizing=("fixed", "fixed"),
+                width=40,
+                height=40,
+            )
+            ic = icon(s, icons, tile, "building", 20, "Identidade")
             texts = box(s, main, "Textos", layout="vertical", gap=4, align="min", sizing=("fill", "hug"))
             title = s.text(texts, "Webhooks", "Texto/Corpo forte", "base/heading", name="Título")
             detail = s.text(
@@ -1129,8 +1219,8 @@ def surfaces(s: Script, icons, parent, atoms) -> dict:
                 sizingH="fill",
                 textAutoResize="height",
             )
-            icon(s, icons, main, "chevron-right", 16, "Secundário")
-            return {"Título": title, "Descrição": detail}
+            icon(s, icons, main, "chevron-right", 16, "Corpo" if state == "Hover" else "Secundário")
+            return {"Título": title, "Descrição": detail, "Ícone": ic}
 
         return ({"Estado": state}, build)
 
@@ -1140,8 +1230,18 @@ def surfaces(s: Script, icons, parent, atoms) -> dict:
         [link_card("Padrão"), link_card("Hover")],
         columns=2,
         text_props=["Título", "Descrição"],
-        description="link-card: o cartão inteiro é o link; título e duas linhas de descrição.",
-        **comp_props(fill="base/card", radius=12, gap=12, pad=16, align="min", sizing=("fixed", "hug"), width=360),
+        swap_props=["Ícone"],
+        description="link-card: o cartão inteiro é o link; altura uniforme na mesma área.",
+        **comp_props(
+            fill="base/card",
+            radius=12,
+            gap=12,
+            pad=16,
+            align="min",
+            sizing=("fixed", "fixed"),
+            width=360,
+            height=96,
+        ),
     )
 
     def stat(state):
@@ -1154,18 +1254,35 @@ def surfaces(s: Script, icons, parent, atoms) -> dict:
                 stroke_weight=2 if active else 1,
                 fill="tema/marca-névoa" if active else "base/card",
             )
-            tile = s.instance(atoms["Ladrilho de ícone"], main, name="Ícone", props={"Tamanho": "40"})
-            texts = box(s, main, "Textos", layout="vertical", gap=2, align="min", sizing=("fill", "hug"))
+            if not active:
+                shadow(s, main, "Sombra/Cartão")
+            tile = box(
+                s,
+                main,
+                "Ícone",
+                fill="base/card" if active else "tema/identidade-névoa",
+                stroke="tema/marca-névoa-linha" if active else None,
+                radius=8,
+                main="center",
+                sizing=("fixed", "fixed"),
+                width=40,
+                height=40,
+            )
+            ic = icon(s, icons, tile, "building", 20, "Marca tinta" if active else "Identidade")
+            texts = box(s, main, "Textos", layout="vertical", gap=4, align="min", sizing=("fill", "hug"))
             label = s.text(texts, "Organizações ativas", "Texto/Apoio", "base/secondary", name="Rótulo")
             value = s.text(texts, "45", "Título/Indicador", "base/heading", name="Valor")
+            hint_row = box(s, texts, "Dica", gap=4, align="center", sizing=("fill", "hug"))
+            if active:
+                icon(s, icons, hint_row, "filter", 14, "Marca tinta")
             hint = s.text(
-                texts,
-                "Filtrando" if active else "3 novas neste mês",
-                "Texto/Legenda",
+                hint_row,
+                "Filtrando · limpar" if active else "3 novas neste mês",
+                "Texto/Legenda média" if active else "Texto/Legenda",
                 "tema/marca-tinta" if active else "base/secondary",
                 name="Dica",
             )
-            return {"Rótulo": label, "Valor": value, "Dica": hint, "Mostrar ícone": tile}
+            return {"Rótulo": label, "Valor": value, "Dica": hint, "Mostrar ícone": tile, "Ícone": ic}
 
         return ({"Estado": state}, build)
 
@@ -1176,8 +1293,9 @@ def surfaces(s: Script, icons, parent, atoms) -> dict:
         columns=2,
         text_props=["Rótulo", "Valor", "Dica"],
         bool_props={"Mostrar ícone": True},
+        swap_props=["Ícone"],
         description="components/stat.html (stat-grid): com href o cartão inteiro filtra a lista; active = Filtrando.",
-        **comp_props(radius=12, gap=12, pad=16, align="min", sizing=("fixed", "hug"), width=280),
+        **comp_props(radius=12, gap=12, pad=16, align="min", sizing=("fixed", "fixed"), width=280, height=106),
     )
 
     def seal(main):
@@ -1235,8 +1353,8 @@ def tables(s: Script, icons, parent, atoms) -> dict:
         [head_cell("Esquerda"), head_cell("Direita")],
         columns=2,
         text_props=["Rótulo"],
-        description="th scope=col: 12/600 em caixa de frase; col-num à direita.",
-        **comp_props(fill="base/card", pad=[0, 16, 0, 16], height=40, sizing=("fixed", "fixed"), width=200),
+        description="th scope=col: 12/600 em caixa de frase sobre superfície de cabeçalho; col-num à direita.",
+        **comp_props(fill="base/table-head", pad=[0, 16, 0, 16], height=40, sizing=("fixed", "fixed"), width=200),
     )
 
     def cell(kind):
@@ -1267,7 +1385,11 @@ def tables(s: Script, icons, parent, atoms) -> dict:
                     props={"Tipo": "Suave", "Tamanho": "Pequeno", "Rótulo": "Atribuir pacote"},
                 )
             elif kind == "Abrir":
-                icon(s, icons, main, "chevron-right", 16, "Secundário")
+                ic = icon(s, icons, main, "chevron-right", 16, "Secundário")
+                layers["Ícone"] = ic
+            elif kind == "Abrir hover":
+                ic = icon(s, icons, main, "chevron-right", 16, "Link")
+                layers["Ícone"] = ic
             else:
                 text = {"Texto": "Pacote completo", "Número": "14", "Data": "02/03/2026"}[kind]
                 layers["Texto"] = s.text(
@@ -1281,7 +1403,7 @@ def tables(s: Script, icons, parent, atoms) -> dict:
 
         return ({"Tipo": kind}, build)
 
-    kinds = ("Principal", "Texto", "Número", "Data", "Estado", "Pessoa", "Ação", "Abrir")
+    kinds = ("Principal", "Texto", "Número", "Data", "Estado", "Pessoa", "Ação", "Abrir", "Abrir hover")
     out["Célula"], _ = s.variant_set(
         parent,
         "Tabela/Célula",
@@ -1319,14 +1441,16 @@ def tables(s: Script, icons, parent, atoms) -> dict:
 
     def row(state):
         def build(main):
-            style_layer(s, main, fill={"Hover": "base/wash", "Escolhida": "tema/marca-névoa"}.get(state, "base/card"))
+            style_layer(
+                s, main, fill={"Hover": "base/row-hover", "Escolhida": "tema/marca-névoa"}.get(state, "base/card")
+            )
             values = (
                 ("Principal", "Organização Exemplo", "organizacao-exemplo"),
                 ("Texto", "Pacote completo", None),
                 ("Número", "14", None),
                 ("Estado", None, None),
                 ("Data", "02/03/2026", None),
-                ("Abrir", None, None),
+                ("Abrir hover" if state == "Hover" else "Abrir", None, None),
             )
             layers = {}
             for (kind, text, detail), (_label, width, align) in zip(values, COLUMNS, strict=False):
@@ -1362,7 +1486,7 @@ def tables(s: Script, icons, parent, atoms) -> dict:
 
     def empty_row(main):
         s.instance(atoms["Ladrilho de ícone"], main, name="Ícone", props={"Tamanho": "40"})
-        message = s.text(main, "Nenhuma organização.", "Texto/Corpo forte", "base/heading", name="Mensagem")
+        message = s.text(main, "Nenhuma organização", "Texto/Corpo forte", "base/heading", name="Mensagem")
         hint = s.text(
             main,
             "Crie a primeira organização para começar.",
@@ -1371,13 +1495,14 @@ def tables(s: Script, icons, parent, atoms) -> dict:
             name="Próximo passo",
             textAlign="center",
         )
-        action = s.instance(
+        action_wrap = box(s, main, "Ação", paddingTop=6)
+        s.instance(
             atoms["Botão"],
-            main,
+            action_wrap,
             name="Ação",
             props={"Tipo": "Secundário", "Tamanho": "Pequeno", "Rótulo": "Nova organização", "Mostrar ícone": True},
         )
-        return {"Mensagem": message, "Próximo passo": hint, "Mostrar ação": action}
+        return {"Mensagem": message, "Próximo passo": hint, "Mostrar ação": action_wrap}
 
     out["Linha vazia"] = s.single(
         parent,
@@ -1391,7 +1516,7 @@ def tables(s: Script, icons, parent, atoms) -> dict:
             fill="base/card",
             layout="vertical",
             gap=8,
-            pad=[32, 16, 32, 16],
+            pad=[48, 16, 48, 16],
             main="center",
             sizing=("fixed", "hug"),
             width=TABLE_WIDTH,
@@ -1437,12 +1562,93 @@ def tables(s: Script, icons, parent, atoms) -> dict:
         ),
     )
 
+    def _data_row(parent_row, state, org, slug, pkg, members, status_tone, status_label, created):
+        r = box(
+            s,
+            parent_row,
+            org,
+            fill="base/row-hover" if state == "Hover" else "base/card",
+            stroke="base/line",
+            strokeBottomWeight=1,
+            strokeTopWeight=0,
+            strokeLeftWeight=0,
+            strokeRightWeight=0,
+            sizing=("hug", "hug"),
+        )
+        values = (
+            ("Principal", org, slug),
+            ("Texto", pkg, None),
+            ("Número", members, None),
+            ("Estado", None, None),
+            ("Data", created, None),
+            ("Abrir hover" if state == "Hover" else "Abrir", None, None),
+        )
+        for (kind, text, detail), (_label, width, align) in zip(values, COLUMNS, strict=False):
+            if kind == "Estado":
+                c = box(
+                    s,
+                    r,
+                    "Estado",
+                    pad=[0, 16, 0, 16],
+                    sizing=("fixed", "fixed"),
+                    width=width,
+                    height=56,
+                )
+                s.instance(
+                    atoms["Pílula de estado"],
+                    c,
+                    name="Estado",
+                    props={"Tom": status_tone, "Rótulo": status_label},
+                )
+            else:
+                props = {"Tipo": kind}
+                if text:
+                    props["Texto"] = text
+                if detail:
+                    props["Detalhe"] = detail
+                c = s.instance(out["Célula"], r, props=props, width=width, fill="none")
+                if align == "Direita":
+                    s.set(c, mainAlign="max")
+
     def table(content):
         def build(main):
+            shadow(s, main, "Sombra/Cartão")
             s.instance(out["Linha de cabeçalho"], main)
             if content == "Com dados":
-                for state in ("Padrão", "Hover", "Padrão"):
-                    s.instance(out["Linha"], main, props={"Estado": state})
+                sample_rows = (
+                    (
+                        "Padrão",
+                        "Organização Exemplo",
+                        "organizacao-exemplo",
+                        "Pacote completo",
+                        "14",
+                        "Feito",
+                        "Ativa",
+                        "02/03/2026",
+                    ),
+                    (
+                        "Hover",
+                        "Cooperativa Norte",
+                        "cooperativa-norte",
+                        "Pacote base",
+                        "6",
+                        "Feito",
+                        "Ativa",
+                        "18/02/2026",
+                    ),
+                    (
+                        "Padrão",
+                        "Instituto Sul",
+                        "instituto-sul",
+                        "Pacote completo",
+                        "28",
+                        "Feito",
+                        "Ativa",
+                        "04/01/2026",
+                    ),
+                )
+                for row_args in sample_rows:
+                    _data_row(main, *row_args)
             elif content == "Vazia":
                 s.instance(out["Linha vazia"], main)
             else:
@@ -1535,7 +1741,7 @@ def records(s: Script, icons, parent, atoms) -> dict:
             line = s.node("rectangle", rail, "Linha", width=1.5, height=40, fill=var("base/line"))
             s.set(line, sizingV="fill")
             body = box(
-                s, main, "Conteúdo", layout="vertical", gap=4, align="min", sizing=("fill", "hug"), paddingBottom=20
+                s, main, "Conteúdo", layout="vertical", gap=4, align="min", sizing=("fill", "hug"), paddingBottom=12
             )
             title = s.text(
                 body,
@@ -1551,7 +1757,7 @@ def records(s: Script, icons, parent, atoms) -> dict:
                 textAutoResize="height",
             )
             meta = s.text(body, "Ana Souza", "Texto/Legenda", "base/secondary", name="Autoria")
-            layers = {"Título": title, "Autoria": meta, "Data": date}
+            layers = {"Título": title, "Autoria": meta, "Data": date, "Mostrar conector": line}
             if kind == "Estado":
                 s.instance(atoms["Pílula de estado"], body, props={"Tom": "Feito", "Rótulo": "Ativa"})
             return layers
@@ -1564,6 +1770,7 @@ def records(s: Script, icons, parent, atoms) -> dict:
         [item(k) for k in ("Auditoria", "Anexo", "Estado")],
         columns=3,
         text_props=["Título", "Autoria", "Data"],
+        bool_props={"Mostrar conector": True},
         description="Linha do tempo do registro: data completa à esquerda em algarismos tabulares, marcador, "
         "o que mudou e quem fez. Mais recente em cima; só exibe, não edita.",
         **comp_props(gap=12, align="min", sizing=("fixed", "hug"), width=520),
@@ -1571,13 +1778,24 @@ def records(s: Script, icons, parent, atoms) -> dict:
 
     def timeline(main):
         s.text(main, "Histórico", "Título/Bloco", "base/heading", name="Título")
-        for kind, title in (
-            ("Estado", "Mudou a situação para Ativa"),
-            ("Auditoria", "Alterou nome e pacote"),
-            ("Anexo", "Anexou contrato.pdf"),
-            ("Auditoria", "Criou a organização"),
-        ):
-            s.instance(out["Item da linha do tempo"], main, props={"Tipo": kind, "Título": title}, sizingH="fill")
+        entries = (
+            ("Estado", "Mudou a situação para Ativa", "15/11/2026\n14:30"),
+            ("Auditoria", "Alterou nome e pacote", "12/11/2026\n09:15"),
+            ("Anexo", "Anexou contrato.pdf", "04/11/2026\n16:42"),
+            ("Auditoria", "Criou a organização", "02/03/2026\n10:05"),
+        )
+        for i, (kind, title, when) in enumerate(entries):
+            s.instance(
+                out["Item da linha do tempo"],
+                main,
+                props={
+                    "Tipo": kind,
+                    "Título": title,
+                    "Data": when,
+                    "Mostrar conector": i < len(entries) - 1,
+                },
+                sizingH="fill",
+            )
         return {}
 
     out["Linha do tempo"] = s.single(
@@ -1597,6 +1815,7 @@ def records(s: Script, icons, parent, atoms) -> dict:
             width=560,
         ),
     )
+    shadow(s, out["Linha do tempo"], "Sombra/Cartão")
 
     def comment(main):
         s.instance(atoms["Avatar"], main, props={"Tamanho": "32", "Iniciais": "AS"})
@@ -1682,16 +1901,19 @@ def records(s: Script, icons, parent, atoms) -> dict:
             strokeLeftWeight=0,
             strokeRightWeight=0,
         )
-        title = s.text(head, "Avisos", "Texto/Corpo forte", "base/heading", name="Título")
-        for kind, title, detail in (
+        heading = s.text(head, "Avisos", "Texto/Corpo forte", "base/heading", name="Título")
+        for kind, item_title, detail in (
             ("Aviso", "Atualização disponível: 0.25.0", "Há 2 horas"),
             ("Aviso", "Fatura de novembro emitida", "Ontem"),
             ("Com ícone", "Organização Exemplo", "organizacao-exemplo"),
         ):
             s.instance(
-                out["Item de lista"], main, props={"Tipo": kind, "Título": title, "Detalhe": detail}, sizingH="fill"
+                out["Item de lista"],
+                main,
+                props={"Tipo": kind, "Título": item_title, "Detalhe": detail},
+                sizingH="fill",
             )
-        return {"Título": title}
+        return {"Título": heading}
 
     out["Lista"] = s.single(
         parent,
@@ -1710,6 +1932,7 @@ def records(s: Script, icons, parent, atoms) -> dict:
             width=400,
         ),
     )
+    shadow(s, out["Lista"], "Sombra/Cartão")
     return out
 
 
