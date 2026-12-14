@@ -2,6 +2,27 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.28.0](https://github.com/alaorneto/skeleton/compare/v0.27.0...v0.28.0) — 2026-12-14
+
+### Funcionalidades
+
+- Ativar por padrão a app de Suporte e renomear as apps de Ajuda e de chamados ([#1327](https://github.com/alaorneto/skeleton/issues/1327)) — PR [#1332](https://github.com/alaorneto/skeleton/pull/1332)
+- Mostrar a Ajuda em todas as telas com artigos escolhidos por pessoa ([#1328](https://github.com/alaorneto/skeleton/issues/1328)) — PR [#1337](https://github.com/alaorneto/skeleton/pull/1337)
+- Deixar um perfil de acesso abrir chamados para a plataforma ([#1329](https://github.com/alaorneto/skeleton/issues/1329)) — PR [#1337](https://github.com/alaorneto/skeleton/pull/1337)
+
+### Melhorias
+
+- Iterar UI/UX do sistema de design FigCraft, cobrir todas as telas e exigir Design-First ([#1320](https://github.com/alaorneto/skeleton/issues/1320)) — PR [#1324](https://github.com/alaorneto/skeleton/pull/1324)
+- Retirar o seletor de organizações do cabeçalho da página inicial ([#1326](https://github.com/alaorneto/skeleton/issues/1326)) — PR [#1331](https://github.com/alaorneto/skeleton/pull/1331)
+- Reorganizar a área de configuração da organização em áreas com abas e visão geral ([#1323](https://github.com/alaorneto/skeleton/issues/1323)) — PR [#1325](https://github.com/alaorneto/skeleton/pull/1325)
+- Editor de Markdown: seletor de modo com ícones e na mesma linha da barra no mobile ([#1334](https://github.com/alaorneto/skeleton/issues/1334)) — PR [#1335](https://github.com/alaorneto/skeleton/pull/1335)
+- Reduzir o custo fixo das contribuições de encaixe e dos painéis adiados ([#1333](https://github.com/alaorneto/skeleton/issues/1333)) — PR [#1336](https://github.com/alaorneto/skeleton/pull/1336)
+
+### Correções
+
+- Cantos retos na célula da marca do cabeçalho ao lado do trilho ([#1321](https://github.com/alaorneto/skeleton/issues/1321)) — PR [#1322](https://github.com/alaorneto/skeleton/pull/1322)
+- Corrigir a aprovação recusada pelo agente quando o plano acaba de ficar pronto ([#1338](https://github.com/alaorneto/skeleton/issues/1338)) — PR [#1337](https://github.com/alaorneto/skeleton/pull/1337)
+
 ## [0.27.0](https://github.com/alaorneto/skeleton/compare/v0.26.1...v0.27.0) — 2026-12-14
 
 ### Correções
