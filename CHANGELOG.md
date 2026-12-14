@@ -2,6 +2,12 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.26.1](https://github.com/alaorneto/skeleton/compare/v0.26.0...v0.26.1) — 2026-12-14
+
+### Correções
+
+- Manter a ordem dos membros da suíte no trilho agrupado por assunto ([#1316](https://github.com/alaorneto/skeleton/issues/1316)) — PR [#1317](https://github.com/alaorneto/skeleton/pull/1317)
+
 ## [0.26.0](https://github.com/alaorneto/skeleton/compare/v0.25.0...v0.26.0) — 2026-12-14
 
 ### Funcionalidades
