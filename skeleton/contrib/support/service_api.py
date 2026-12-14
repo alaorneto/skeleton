@@ -194,7 +194,8 @@ class SupportService(ServiceAPI):
     def queues(self, *, actor: AbstractBaseUser) -> tuple[QueueInfo, ...]:
         """The queues where the actor may open a ticket now.
 
-        Autorização: a fila da plataforma para a administração da organização; uma fila de
+        Autorização: a fila da plataforma para a administração da organização e para o grupo do
+        perfil Solicitantes à plataforma (desde 0.28.0, #1329); uma fila de
         organização para quem tem ``create`` na tabela de chamados (perfil Solicitantes), enquanto
         a app dona da fila está efetiva.
         Erros: Unavailable com a app de chamados desativada.
@@ -231,7 +232,8 @@ class SupportService(ServiceAPI):
 
         Autorização: a da fila (veja ``queues``). Um chamado de fila de organização é compartilhado
         com o grupo do perfil Atendentes; o da plataforma fica privado de quem abriu (a
-        administração da organização lê todos).
+        administração da organização lê todos; quem sai do grupo Solicitantes à plataforma deixa
+        de ler os que abriu).
         Erros: Forbidden(cannot_open); InvalidInput para fila, assunto (até 200), texto (até
         20.000, Markdown do dialeto), categoria fora da fila, prioridade ou chave inválidos;
         Conflict(no_agents) numa fila de organização sem o grupo de atendentes.
@@ -268,7 +270,8 @@ class SupportService(ServiceAPI):
         """The tickets the actor reads, the most recent activity first.
 
         Autorização: ``read`` em cada chamado (quem abriu, os atendentes do grupo da fila e a
-        administração da organização). ``mine`` limita aos abertos pelo ator.
+        administração da organização); um chamado da plataforma, só a administração e quem o
+        abriu enquanto está no grupo Solicitantes à plataforma. ``mine`` limita aos abertos pelo ator.
         Erros: InvalidInput para status desconhecido ou cursor inválido.
         Efeitos: nenhum.
         """
@@ -316,8 +319,9 @@ class SupportService(ServiceAPI):
     def reply(self, *, actor: AbstractBaseUser, ticket_id: UUID, body: str, expected_revision: int) -> TicketInfo:
         """Answer in the conversation; when it was the actor's side to act, the turn passes.
 
-        Autorização: quem abriu (na fila da plataforma, a administração da organização), um
-        atendente da fila ou a plataforma (``in_organization``).
+        Autorização: quem abriu (na fila da plataforma, a administração da organização ou quem o
+        abriu no grupo Solicitantes à plataforma), um atendente da fila ou a plataforma
+        (``in_organization``).
         Erros: NotFound; Forbidden(read_only); InvalidInput para texto; Conflict(stale_revision);
         Conflict(ticket_closed).
         Efeitos: grava a mensagem, avança o fluxo e o status, o índice, o evento e o aviso.

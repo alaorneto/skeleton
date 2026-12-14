@@ -20,3 +20,19 @@ O pedido ([#1285](https://github.com/alaorneto/skeleton/issues/1285)) é um app 
 - Uma organização que desliga a app deixa de ter chamados abertos na fila da plataforma; os chamados continuam nas tabelas dela.
 - Filas de organização dependem do grupo de atendentes, criado na primeira ativação da app na organização.
 - O fechamento automático roda como job de sistema da organização, sem ator.
+
+## Quem abre chamados para a plataforma (#1329)
+
+**Context.** Só a administração da organização abria chamados para a plataforma. Organizações em que outras pessoas também precisam pedir suporte não tinham como liberar isso ([#1329](https://github.com/alaorneto/skeleton/issues/1329)).
+
+**Decision.**
+
+- Um perfil de acesso próprio, **Solicitantes à plataforma** (`skeleton_support.platform_requesters`), em vez de um grupo qualquer da organização: o grupo nasce com a app (reconciliação dos perfis, também depois de cada `migrate`), e o administrador só escolhe quem entra.
+- O perfil concede só `read` na tabela de chamados. Sem `create`, quem está nele não abre chamados nas filas de organização das outras apps; a abertura na fila da plataforma é decidida pelo serviço (administração ou grupo do perfil).
+- Quem está no grupo lê e age só nos chamados que abriu (o chamado da plataforma é privado de quem o abriu), e a administração lê todos.
+- A pertença é lida a cada chamada (`AccessService.profile_group` e `my_groups`), sem cache: sair do grupo tira na hora a abertura e a leitura dos chamados da plataforma, mesmo dos que a pessoa abriu e mesmo que outro perfil lhe dê `read` na tabela.
+
+**Consequences.**
+
+- Os chamados de quem sai do grupo continuam abertos e com a administração da organização.
+- Os avisos `skeleton_support.ticket_updated` do lado da organização vão para quem abriu o chamado, como antes.

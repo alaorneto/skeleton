@@ -12,7 +12,7 @@ A app Chamados (`skeleton_support`, `org.skeleton.support`, [#1285](https://gith
 
 ### Filas
 
-- Fila da plataforma `skeleton_support.platform` (prefixo `CH`, categorias dúvida, problema, acesso, cobrança, sugestão): só a administração da organização abre (`integrations.manage` e `access.manage`); a administração toda lê e responde do lado da organização; a plataforma responde pela tela `queue`.
+- Fila da plataforma `skeleton_support.platform` (prefixo `CH`, categorias dúvida, problema, acesso, cobrança, sugestão): abre a administração da organização (`integrations.manage` e `access.manage`) e, desde 0.28.0 ([#1329](https://github.com/alaorneto/skeleton/issues/1329)), quem ela põe no grupo do perfil **Solicitantes à plataforma** (`skeleton_support.platform_requesters`, só leitura na tabela de chamados); a administração toda lê e responde todos do lado da organização; quem está no grupo lê e age (responder, confirmar, reabrir, cancelar) só nos que abriu, e deixa de abrir e de ler na hora em que sai do grupo, com os chamados ficando com a administração; os demais membros não leem nenhum; a plataforma responde pela tela `queue`.
 - Filas de organização: registradas por outras apps com `register_queue` (`audience="organization"`). Abre quem tem `create` na tabela (perfil **Solicitantes de atendimento**); o chamado nasce compartilhado com o grupo do perfil **Atendentes** (`visibility="group"`), e cada pessoa desse grupo responde do lado do atendimento. Sem esse grupo na organização, a abertura é recusada (`no_agents`). A fila só funciona enquanto a app dona dela está efetiva.
 - Cada fila numera os chamados com uma sequência própria, `<PREFIXO>-<ano>-<número:06d>`, sem lacunas por organização e ano.
 
@@ -41,7 +41,8 @@ O fluxo `skeleton_support.platform_ticket` (fila da plataforma) ou `skeleton_sup
 ## Acceptance
 
 - Código `CH-AAAA-NNNNNN` sem lacunas por organização e ano; a mesma `idempotency_key` de quem abriu devolve o mesmo chamado.
-- Só a administração da organização abre chamado para a plataforma; membro comum recebe `cannot_open`.
+- Só a administração da organização e o grupo Solicitantes à plataforma abrem chamado para a plataforma; membro comum recebe `cannot_open` ("Você não pode abrir chamados para a plataforma. Peça à administração da organização.").
+- Quem está no grupo lê só os chamados que abriu (o de outro membro responde como inexistente); ao sair do grupo, deixa de abrir e de ler na hora; o grupo de uma organização não concede nada em outra.
 - Ciclo completo pelo fluxo: abrir, responder dos dois lados, resolver, confirmar, reabrir, cancelar e fechar sozinho depois do prazo.
 - Isolamento entre organizações na lista, no detalhe, na conversa e no índice; chamado de outra organização responde `NotFound`.
 - A plataforma lê e responde só pela tela da plataforma; os links na central só aparecem com esta app efetiva.

@@ -1777,11 +1777,13 @@ svg[data-icon] {
       @apply border-danger ring-danger;
     }
   }
+  /* O seletor de modo nunca desce para uma linha própria (#1334): quem quebra é a barra de
+     formatação, que ocupa o resto da largura; o seletor fica à direita, alinhado à primeira linha. */
   .markdown-editor-bar {
-    @apply flex flex-wrap items-center justify-between gap-2 border-b border-default bg-neutral-secondary-soft px-2 py-1.5;
+    @apply flex items-start gap-2 border-b border-default bg-neutral-secondary-soft px-2 py-1.5;
   }
   .markdown-toolbar {
-    @apply flex flex-wrap items-center gap-1;
+    @apply flex min-w-0 flex-1 flex-wrap items-center gap-1;
   }
   .markdown-toolbar-group {
     @apply flex items-center gap-0.5;
@@ -1795,10 +1797,11 @@ svg[data-icon] {
       @apply bg-brand-softer text-fg-brand;
     }
   }
+  /* Abas de modo só com ícone (olho e marca do Markdown), com a mesma altura dos botões da barra. */
   .markdown-modes {
-    @apply inline-flex rounded-sm border border-default bg-neutral-primary p-0.5;
+    @apply inline-flex shrink-0 rounded-sm border border-default bg-neutral-primary p-0.5;
     & .markdown-mode {
-      @apply rounded-xs bg-transparent px-2.5 py-1 text-xs/5 font-medium text-body hover:text-heading focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus;
+      @apply inline-flex h-6.5 w-7 items-center justify-center rounded-xs bg-transparent text-body hover:text-heading focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus;
     }
     & .markdown-mode[aria-selected="true"] {
       @apply bg-brand-softer text-fg-brand;

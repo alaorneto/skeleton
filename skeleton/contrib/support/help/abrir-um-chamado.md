@@ -2,7 +2,9 @@ Um chamado é um pedido de ajuda à equipe que administra a plataforma: uma dúv
 
 ## Quem pode abrir
 
-Só a administração da organização abre chamados para a plataforma. Assim a equipe da plataforma conversa com quem pode decidir pela organização. As outras pessoas da organização leem os chamados que abriram em filas de atendimento das apps, quando a organização tem essas filas.
+Abrem chamados para a plataforma a administração da organização e as pessoas que ela colocou no grupo **Solicitantes à plataforma**. Se você não vê **Abrir chamado**, peça à administração da organização.
+
+Quem está no grupo acompanha só os chamados que abriu; a administração vê todos os chamados da organização. Quem sai do grupo deixa de abrir chamados e de ver os que abriu, e esses chamados continuam com a administração.
 
 ## Como abrir
 

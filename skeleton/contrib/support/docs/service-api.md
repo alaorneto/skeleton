@@ -19,13 +19,13 @@ Para só **contribuir** com um painel abaixo de um chamado, nenhuma dependência
 Todos os métodos exigem organização no contexto e o ator do contexto, e respondem `Unavailable` com a app desativada.
 
 #### `queues(*, actor) -> tuple[QueueInfo, ...]`
-Filas em que o ator pode abrir chamado agora.
+Filas em que o ator pode abrir chamado agora. A fila da plataforma aparece para a administração da organização e, desde 0.28.0 ([#1329](https://github.com/alaorneto/skeleton/issues/1329)), para o grupo do perfil Solicitantes à plataforma.
 
 #### `open_ticket(*, actor, queue, subject, body, category="", priority="normal", idempotency_key=None) -> TicketInfo`
 Abre o chamado, gera o código e inicia o fluxo. Erros: `Forbidden(cannot_open)`; `InvalidInput` (fila, assunto até 200, texto até 20.000 no dialeto Markdown, categoria fora da fila, prioridade, chave); `Conflict(no_agents)` numa fila de organização sem o grupo de atendentes. A mesma `idempotency_key` de quem abriu devolve o primeiro chamado.
 
 #### `tickets(*, actor, queue=None, status=None, mine=False, page_size=25, cursor=None) -> Page[TicketSummary]`
-Chamados que o ator lê, atividade mais recente primeiro.
+Chamados que o ator lê, atividade mais recente primeiro. Um chamado da plataforma é lido pela administração e por quem o abriu, enquanto está no grupo Solicitantes à plataforma.
 
 #### `ticket(*, actor, ticket_id) -> TicketInfo`
 Um chamado, com `side` (`agent`, `requester` ou `None`) e `actions` (o que o ator pode fazer agora). Erros: `NotFound` para inexistente, de outra organização ou ilegível.
