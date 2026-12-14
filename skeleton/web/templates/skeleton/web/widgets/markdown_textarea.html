@@ -9,8 +9,8 @@ e monta o editor. Só os botões dos recursos do campo são renderizados (skelet
       {% for group in widget.markdown_tools %}<div class="markdown-toolbar-group">{% for tool in group %}<button type="button" class="markdown-tool" data-command="{{ tool.command }}" aria-label="{{ tool.label }}" title="{{ tool.label }} ({{ tool.shortcut }})" aria-pressed="false">{% include "skeleton/web/components/icon.html" with name=tool.icon class="size-4" stroke="2" %}</button>{% endfor %}</div>{% endfor %}
     </div>
     <div class="markdown-modes" role="tablist" aria-label="{% translate 'Modo de edição' %}">
-      <button type="button" class="markdown-mode" role="tab" data-mode="visual" aria-selected="true">{% translate "Visual" %}</button>
-      <button type="button" class="markdown-mode" role="tab" data-mode="source" aria-selected="false">{% translate "Markdown" %}</button>
+      <button type="button" class="markdown-mode" role="tab" data-mode="visual" aria-selected="true" aria-label="{% translate 'Visual' %}" title="{% translate 'Visual' %}">{% include "skeleton/web/components/icon.html" with name="eye" class="size-4" stroke="2" %}</button>
+      <button type="button" class="markdown-mode" role="tab" data-mode="source" aria-selected="false" aria-label="{% translate 'Markdown' %}" title="{% translate 'Markdown' %}">{% include "skeleton/web/components/icon.html" with name="format-markdown" class="size-4" stroke="2" %}</button>
     </div>
   </div>
   <div class="markdown-editor-surface" role="tabpanel" data-markdown-surface></div>
