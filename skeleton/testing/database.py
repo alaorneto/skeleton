@@ -5,9 +5,11 @@ destructive reset runs only with ``SKELETON_TEST_ALLOW_SCHEMA_RESET=1``, on a da
 name ends with ``_skeleton_test``, distinct from ``DATABASE_URL``, through the dedicated
 ``skeleton_owner`` role; every assertion runs as ``skeleton_runtime``.
 
-``skeleton_db`` gives every test a recreated schema ``skeleton`` (never a flush or a TRUNCATE).
-Each process migrates once and keeps a ``pg_dump`` of the migrated schema, restored before each
-test; without ``pg_dump`` (or with ``SKELETON_TEST_POSTGRES_TEMPLATE=0``) it migrates for each
+``skeleton_db`` gives every test schema ``skeleton`` as the migrations leave it (never a flush or
+a TRUNCATE). Each process takes a ``pg_dump`` of the migrated schema, from the cache of a previous
+run when nothing that shapes the schema changed, and before each test either deletes, as the
+owner, the rows the previous test wrote or recreates the schema from it (``skeleton.testing.schema``,
+#1340); without ``pg_dump`` (or with ``SKELETON_TEST_POSTGRES_TEMPLATE=0``) it migrates for each
 test. Under pytest-xdist each worker uses its own database, ``<base>_gwN_skeleton_test``,
 provisioned beforehand (``provision --workers N``). Loaded as a plugin
 (``-p skeleton.testing.database``), the module also checks, once and before any worker starts,
@@ -522,9 +524,10 @@ def _postgres_config(dsn: str) -> dict[str, Any]:
     return config
 
 
-# How the schemas of this process were built: ``migrate`` and ``restore`` count per test, so a
-# test (or whoever runs the suite) can see whether the template was used.
-SCHEMA_STATS = {"migrate": 0, "restore": 0}
+# How the schemas of this process were built: ``migrate``, ``restore`` and ``reuse`` count per
+# test and ``cached`` per template read from the cache, so a test (or whoever runs the suite) can
+# see whether the template was used. ``skeleton.testing.schema.SchemaSummary`` prints the totals.
+SCHEMA_STATS = {"migrate": 0, "cached": 0, "restore": 0, "reuse": 0}
 # One template per process and database: None when it is disabled or there is no pg_dump.
 _TEMPLATES: dict[str, SchemaTemplate | None] = {}
 
@@ -568,25 +571,45 @@ def _migrate(pair: DatabasePair) -> None:
     SCHEMA_STATS["migrate"] += 1
 
 
-def _schema_template(pair: DatabasePair) -> SchemaTemplate | None:
-    """The template of this process: migrate once and dump, or None to migrate for each test."""
+def _schema_template(pair: DatabasePair, directory: Path | None = None) -> SchemaTemplate | None:
+    """The template of this process: from the cache in ``directory``, or migrate once and dump.
+
+    None to migrate for each test. The cache key covers the installed apps of the checkout and
+    the settings module (``skeleton.testing.schema.installed_app_sources``).
+    """
     if pair.database in _TEMPLATES:
         return _TEMPLATES[pair.database]
     template = None
     if template_enabled() and pg_dump_executable() is not None:
-        _migrate(pair)
-        template = dump_schema(pair)
+        from skeleton.testing.schema import cached_schema_template, installed_app_sources
+
+        def build() -> SchemaTemplate:
+            _migrate(pair)
+            return dump_schema(pair)
+
+        template, cached = cached_schema_template(pair, directory, build=build, sources=installed_app_sources())
+        if cached:
+            SCHEMA_STATS["cached"] += 1
     _TEMPLATES[pair.database] = template
     return template
 
 
+def _default_cache_dir(request: pytest.FixtureRequest | None) -> Path | None:
+    """The template cache in pytest's own cache directory, or None when pytest keeps none."""
+    cache = getattr(getattr(request, "config", None), "cache", None)
+    return Path(cache.mkdir("skeleton-schema-template")) if cache is not None else None
+
+
 @pytest.fixture
 def skeleton_db(request: pytest.FixtureRequest, tmp_path: Path, django_db_blocker: Any) -> Iterator[None]:
-    """Per-test database: schema skeleton recreated by skeleton_owner, assertions as skeleton_runtime.
+    """Per-test database: schema skeleton as migrated, kept by skeleton_owner, assertions as skeleton_runtime.
 
-    The first test of a process migrates and keeps a ``pg_dump`` template, which every test
-    restores (without ``pg_dump`` or with ``SKELETON_TEST_POSTGRES_TEMPLATE=0``, every test
-    migrates). A pytest-xdist worker uses its own database. Apps start closed (#22):
+    The first test of a process reads the ``pg_dump`` template from the cache
+    (``SKELETON_TEST_TEMPLATE_CACHE``, else pytest's cache directory; ``0`` turns it off) or
+    migrates and keeps it. Before each test the rows the previous test wrote are deleted and the
+    schema is checked against the template, or it is recreated from it
+    (``SKELETON_TEST_SCHEMA_REUSE=0`` always recreates). Without ``pg_dump`` or with
+    ``SKELETON_TEST_POSTGRES_TEMPLATE=0``, every test migrates. A pytest-xdist worker uses its own database. Apps start closed (#22):
     ``build_service_scenario`` makes the model's app available and active. Missing variables, a
     database that is not disposable or a missing worker database stop the run with a usage error.
     """
@@ -603,15 +626,16 @@ def skeleton_db(request: pytest.FixtureRequest, tmp_path: Path, django_db_blocke
             raise pytest.UsageError(str(exc)) from exc
         try:
             try:
-                template = _schema_template(pair)
+                from skeleton.testing.schema import template_cache_dir, template_schema
+
+                template = _schema_template(pair, template_cache_dir(_default_cache_dir(request)))
             except RuntimeError as exc:
                 raise pytest.UsageError(str(exc)) from exc
             if template is None:
                 _migrate(pair)
             else:
-                # Same starting point as migrate: a recreated schema, never a flushed one.
-                restore_schema(pair, template)
-                SCHEMA_STATS["restore"] += 1
+                # Same starting point as migrate: the template, recreated or checked against it.
+                SCHEMA_STATS[template_schema(pair, template)] += 1
             # migrate's post_migrate handlers clear this cache; the restore does not run them.
             ContentType.objects.clear_cache()
             _configure(_postgres_config(pair.runtime))
@@ -628,7 +652,14 @@ def skeleton_db(request: pytest.FixtureRequest, tmp_path: Path, django_db_blocke
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    """With ``-p skeleton.testing.database``: a worker selects its database, the controller checks them all."""
+    """With ``-p skeleton.testing.database``: a worker selects its database, the controller checks them all.
+
+    The run also ends with one line of how its schemas were built (``SchemaSummary``).
+    """
+    from skeleton.testing.schema import register_schema_summary
+
+    if getattr(config, "pluginmanager", None) is not None:
+        register_schema_summary(config.pluginmanager)
     if hasattr(config, "workerinput"):
         if not worker_database_selected():
             select_worker_database()
