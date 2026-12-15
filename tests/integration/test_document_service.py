@@ -183,3 +183,196 @@ def test_content_refuses_a_file_that_differs_from_the_seal(scenario, renders, ch
         with pytest.raises(Conflict) as refused:
             service.content(actor=actor, document_id=info.sysid)
     assert refused.value.code == "document_changed"
+
+
+SIGNED = PDF + b"\n1 0 obj << /Type /Sig >> endobj\n%%EOF\n"
+
+
+def _rendered(scenario, code):
+    record = scenario.create(scenario.a, owner=scenario.member, code=code, title="Nota")
+    service = DocumentService()
+    with acting_as(scenario.member, scenario.a) as actor:
+        info = issue(service, actor, record)
+    run_pending_jobs()
+    return record, info
+
+
+def _objects(scenario):
+    from skeleton.files.storage import list_prefix
+
+    return sorted(list_prefix(f"org/{scenario.a.pk}/documents/"))
+
+
+@pytest.mark.needs_example_app
+def test_derive_stores_an_incremental_update_read_like_the_original(scenario, renders):
+    from django.urls import reverse
+
+    from skeleton.testing.service_api import FIXTURE_PASSWORD
+    from tests import support
+
+    record, original = _rendered(scenario, "DS-10")
+    service = DocumentService()
+    with acting_as(scenario.member, scenario.a) as actor:
+        derived = service.derive(
+            actor=actor, document_id=original.sysid, content=SIGNED, label="Assinado digitalmente", idempotency_key="a1"
+        )
+        assert (derived.state, derived.sealed, derived.derived_from, derived.derivation_label) == (
+            "available",
+            True,
+            original.sysid,
+            "Assinado digitalmente",
+        )
+        assert (derived.table_key, derived.record_id, derived.title, derived.page_count, derived.size) == (
+            TABLE,
+            record.pk,
+            original.title,
+            1,
+            len(SIGNED),
+        )
+        assert service.content(actor=actor, document_id=derived.sysid) == SIGNED
+        assert service.content(actor=actor, document_id=original.sysid) == PDF
+        assert service.get(actor=actor, document_id=original.sysid).derived_from is None
+        listed = service.list_for_record(actor=actor, table_key=TABLE, record_id=record.pk).items
+        assert {item.sysid for item in listed} == {original.sysid, derived.sysid}
+        assert service.download_url(actor=actor, document_id=derived.sysid).endswith(f"/{derived.sysid}/download/")
+        again = service.derive(
+            actor=actor, document_id=original.sysid, content=SIGNED, label="Assinado digitalmente", idempotency_key="a1"
+        )
+        assert again.sysid == derived.sysid
+        with pytest.raises(Conflict) as reused:
+            service.derive(
+                actor=actor, document_id=original.sysid, content=SIGNED + b"%", label="Outro", idempotency_key="a1"
+            )
+        assert reused.value.code == "idempotency_conflict"
+        countersigned = service.derive(
+            actor=actor,
+            document_id=derived.sysid,
+            content=SIGNED + b"2 0 obj << >> endobj\n%%EOF",
+            label="Assinado duas vezes",
+            idempotency_key="a2",
+        )
+        assert countersigned.derived_from == derived.sysid
+    kwargs = {"organization_id": scenario.a.pk, "document_id": derived.sysid}
+    page = reverse("documents:document", kwargs=kwargs)
+    client = support.login(scenario.member, password=FIXTURE_PASSWORD)
+    body = client.get(page).content.decode()
+    original_page = reverse("documents:document", kwargs={**kwargs, "document_id": original.sysid})
+    assert "Assinado digitalmente" in body and original_page in body
+    response = client.get(reverse("documents:download", kwargs=kwargs))
+    content = response.getvalue() if hasattr(response, "getvalue") else b"".join(response.streaming_content)
+    assert content == SIGNED
+    for user in (scenario.admin_b, scenario.denied):
+        assert support.login(user, password=FIXTURE_PASSWORD).get(page).status_code == 404
+
+
+@pytest.mark.needs_example_app
+def test_derive_follows_the_read_of_the_target(scenario, renders):
+    own = scenario.create(scenario.a, owner=scenario.member, code="DS-11", title="T")
+    foreign = scenario.create(scenario.b, owner=scenario.member, code="DS-12", title="B secret")
+    service = DocumentService()
+    with acting_as(scenario.member, scenario.a) as actor:
+        mine = issue(service, actor, own)
+        with pytest.raises(NotFound):
+            service.derive(actor=actor, document_id=mine.sysid, content=SIGNED, label="A", idempotency_key="p1")
+    with acting_as(scenario.member, scenario.b) as actor_b:
+        theirs = issue(service, actor_b, foreign)
+    run_pending_jobs()
+    with acting_as(scenario.member, scenario.a) as actor:
+        with pytest.raises(NotFound):
+            service.derive(actor=actor, document_id=theirs.sysid, content=SIGNED, label="A", idempotency_key="p2")
+    with acting_as(scenario.denied, scenario.a) as denied:
+        with pytest.raises(NotFound):
+            service.derive(actor=denied, document_id=mine.sysid, content=SIGNED, label="A", idempotency_key="p3")
+    assert_rejects_other_actor(
+        scenario.caller(
+            lambda actor: service.derive(
+                actor=scenario.denied, document_id=mine.sysid, content=SIGNED, label="A", idempotency_key="p4"
+            )
+        )
+    )
+
+
+@pytest.mark.needs_example_app
+@pytest.mark.parametrize(
+    ("content", "label", "field"),
+    [
+        ("texto", "Assinado", "content"),
+        (PDF, "Assinado", "content"),
+        (b"%PDF-1.7 outro" + b"\n%%EOF", "Assinado", "content"),
+        (PDF + b" " * (2 * 1024 * 1024 + 1) + b"%%EOF", "Assinado", "content"),
+        (PDF + b"\n1 0 obj << >> endobj\n", "Assinado", "content"),
+        (SIGNED, "", "label"),
+        (SIGNED, "x" * 81, "label"),
+    ],
+    ids=["not-bytes", "only-the-original", "other-prefix", "too-large", "no-eof", "no-label", "long-label"],
+)
+def test_derive_refuses_what_is_not_an_update_of_the_original(scenario, renders, content, label, field):
+    _, original = _rendered(scenario, "DS-13")
+    before = _objects(scenario)
+    service = DocumentService()
+    with acting_as(scenario.member, scenario.a) as actor:
+        with pytest.raises(InvalidInput) as refused:
+            service.derive(actor=actor, document_id=original.sysid, content=content, label=label, idempotency_key="r1")
+        assert field in refused.value.errors
+        assert len(service.list_for_record(actor=actor, table_key=TABLE, record_id=original.record_id).items) == 1
+    assert _objects(scenario) == before
+
+
+@pytest.mark.needs_example_app
+def test_derive_refuses_a_changed_original_and_a_full_quota(scenario, renders, monkeypatch):
+    from skeleton.files import quota
+
+    _, original = _rendered(scenario, "DS-14")
+    service = DocumentService()
+    path = _stored(scenario, original.sysid)
+    path.write_bytes(PDF[:-1] + b"X")
+    with acting_as(scenario.member, scenario.a) as actor:
+        with pytest.raises(Conflict) as changed:
+            service.derive(
+                actor=actor, document_id=original.sysid, content=SIGNED, label="Assinado", idempotency_key="c1"
+            )
+    assert changed.value.code == "document_changed"
+    path.write_bytes(PDF)
+    before = _objects(scenario)
+
+    def full(organization_id, size):
+        raise quota.QuotaExceeded()
+
+    monkeypatch.setattr(quota, "reserve", full)
+    with acting_as(scenario.member, scenario.a) as actor:
+        with pytest.raises(Conflict) as exceeded:
+            service.derive(
+                actor=actor, document_id=original.sysid, content=SIGNED, label="Assinado", idempotency_key="c2"
+            )
+    assert exceeded.value.code == "quota_exceeded"
+    assert _objects(scenario) == before
+
+
+@pytest.mark.needs_example_app
+@pytest.mark.parametrize("column", ["derived_from_id", "derivation_label"])
+def test_the_database_guard_keeps_the_origin_of_a_derived_document(scenario, renders, column):
+    """Whoever writes: the guard refuses a change to the origin or the label (#1394), the ORM before it."""
+    from django.db import DatabaseError, connection, transaction
+
+    from skeleton.common.exceptions import UnsafeBulkMutation
+    from skeleton.documents.models import Document
+    from skeleton.tenancy.context import system_context
+
+    _, original = _rendered(scenario, "DS-15")
+    service = DocumentService()
+    with acting_as(scenario.member, scenario.a) as actor:
+        derived = service.derive(
+            actor=actor, document_id=original.sysid, content=SIGNED, label="Assinado", idempotency_key="g1"
+        )
+    with system_context(reason="test:doc-derive", organization_id=scenario.a.pk):
+        with pytest.raises(UnsafeBulkMutation), transaction.atomic():
+            Document.objects.filter(pk=derived.sysid).update(**{column: None if column == "derived_from_id" else "x"})
+        with pytest.raises(DatabaseError), transaction.atomic(), connection.cursor() as cursor:
+            value = "NULL" if column == "derived_from_id" else "'Outro'"
+            cursor.execute(
+                f"UPDATE skeleton.sk_documents_document SET {column} = {value}, revision = revision + 1 "
+                "WHERE sysid = %s",
+                [derived.sysid],
+            )
+        fresh = Document.objects.get(pk=derived.sysid)
+    assert (fresh.derived_from_id, fresh.derivation_label) == (original.sysid, "Assinado")

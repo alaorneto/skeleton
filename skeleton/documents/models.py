@@ -190,6 +190,12 @@ class Document(SealableMixin, OrganizationRecord):
     requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
     rendered_at = models.DateTimeField(null=True, blank=True)
     idempotency_key = models.CharField(max_length=100, blank=True, default="")
+    # A PDF an app derived from another one, such as the signed one (#1394): the same target, read
+    # like it, and starting with the sealed bytes of ``derived_from``. Empty for a rendered PDF.
+    derived_from = models.ForeignKey(
+        "self", on_delete=models.PROTECT, null=True, blank=True, related_name="derivations"
+    )
+    derivation_label = models.CharField(max_length=80, blank=True, default="")
 
     immutable_fields = (
         "target_table_id",
@@ -198,6 +204,8 @@ class Document(SealableMixin, OrganizationRecord):
         "template_code",
         "requested_by_id",
         "idempotency_key",
+        "derived_from_id",
+        "derivation_label",
     )
     seal_fields = (
         "target_table",

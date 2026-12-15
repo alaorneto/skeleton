@@ -7,6 +7,7 @@
     {% include 'skeleton/web/components/breadcrumbs.html' %}
     <h1>{{ document.title }}</h1>
     <p class="mt-2">{{ document.state|status_badge }}{% if document.sealed_at %} {{ "sealed"|marker }}{% endif %}</p>
+    {% if document.derived_from_id %}<p class="mt-2 text-sm/6 text-body">{{ document.derivation_label }} · <a href="{% url 'documents:document' organization_id document.derived_from_id %}">{% translate "Ver o documento original" %}</a></p>{% endif %}
   </div>
 </div>
 <section class="card" aria-labelledby="document-state">
