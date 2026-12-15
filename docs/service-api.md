@@ -131,7 +131,7 @@ O decorador valida que `actor` coincide com `current_context().actor` (`skeleton
 - Um serviço de app pode retornar DTOs de uma [tabela derivada](access-control.md#tabelas-derivadas): aplicam-se as mesmas regras de campos, autorizando o filho por `authorized_queryset`/`require_record_action` (e `require_parent_action` na criação), que decidem pela âncora. Valide com [`assert_derived_access_contract`](testing.md#kit-de-tabelas-derivadas).
 - Listagens retornam `Page[T]` (`items`, `next_cursor`, `page_size`, máximo de 100 itens), nunca listas ilimitadas. Cursores ou páginas com deslocamento superior a `MAX_OFFSET` (1 000 000 de linhas) respondem `InvalidInput` — consultas profundas devem usar filtros. Exceção: coleções naturalmente pequenas e documentadas no método podem retornar tupla (organizações do ator, grupos do ator, apps instaladas).
 - `paginate(rows, convert=..., page_size=..., cursor=..., key=(...))` utiliza paginação por chave (*keyset*) ao receber `key` — tupla com os campos de ordenação (`-` para decrescente), último campo único e nenhum anulável, como `("code", "sysid")` ou `("-created_at", "-record_revision", "sysid")`. Cada página parte após a última linha lida, evitando pulos ou duplicações em mudanças concorrentes e mantendo custo constante em qualquer profundidade. Utilize apenas sobre colunas imutáveis (colunas mutáveis, como `updated_at` da caixa de entrada, seguem no modo por deslocamento). O cursor continua opaco, não concede acesso e mantém compatibilidade com cursores antigos por deslocamento. `OrganizationService.members`/`groups`, `AuditService.history` e `FileService.list` usam paginação por chave.
-- Retornar instância de modelo, `QuerySet` ou `dict` mutável viola o contrato: `@service_method` rejeita em tempo de execução e `assert_service_contract` reprova a anotação. A validação em runtime usa a lista fechada do contrato (`None`, `bool`, `int`, `str`, `Decimal`, `date`, `datetime`, `UUID`, enum de texto, tupla e dataclass congelada, incluindo `Page`), recursivamente. Geradores, iteradores, `float`, `bytes`, `frozenset`, objetos comuns, dataclasses mutáveis e enums não textuais levantam `TypeError`.
+- Retornar instância de modelo, `QuerySet` ou `dict` mutável viola o contrato: `@service_method` rejeita em tempo de execução e `assert_service_contract` reprova a anotação. A validação em runtime usa a lista fechada do contrato (`None`, `bool`, `int`, `str`, `bytes`, `Decimal`, `date`, `datetime`, `UUID`, enum de texto, tupla e dataclass congelada, incluindo `Page`), recursivamente. `bytes` entra desde 0.30.0 ([#1356](https://github.com/alaorneto/skeleton/issues/1356)): imutável e já lido, como `str`. Geradores, iteradores, `float`, `bytearray`, `memoryview`, `frozenset`, objetos comuns, dataclasses mutáveis e enums não textuais levantam `TypeError`.
 
 ## Erros
 
@@ -288,7 +288,7 @@ O núcleo expõe sua própria API de serviços em submódulos de `skeleton.servi
 | `NotificationService` | `skeleton.service_api.notifications` | `notify`, `settings`, `unread_count`, `inbox`, `mark_read`, `archive` | [#107](https://github.com/alaorneto/skeleton/issues/107) |
 | `JobService`, `EventService` | `skeleton.service_api.jobs`, `skeleton.service_api.events` | `enqueue`, `publish` | [#108](https://github.com/alaorneto/skeleton/issues/108) |
 | `FileService` | `skeleton.service_api.files` | `attach`, `list`, `download_url`, `external_download_url`, `remove` | [#109](https://github.com/alaorneto/skeleton/issues/109) |
-| `DocumentService` | `skeleton.service_api.documents` | `list_templates`, `issue`, `get`, `list_for_record`, `download_url` | [#1187](https://github.com/alaorneto/skeleton/issues/1187) |
+| `DocumentService` | `skeleton.service_api.documents` | `list_templates`, `issue`, `get`, `list_for_record`, `download_url`, `content` | [#1187](https://github.com/alaorneto/skeleton/issues/1187), [#1356](https://github.com/alaorneto/skeleton/issues/1356) |
 | `CommentService` | `skeleton.service_api.comments` | `comments`, `add_comment`, `edit_comment`, `delete_comment`, `restore_comment` | [#187](https://github.com/alaorneto/skeleton/issues/187) |
 | `SearchService` | `skeleton.service_api.search` | `search` | [#583](https://github.com/alaorneto/skeleton/issues/583) |
 | `SequenceService` | `skeleton.service_api.sequences` | `next_number` | [#155](https://github.com/alaorneto/skeleton/issues/155) |
@@ -489,7 +489,7 @@ Apps nunca acessam o storage diretamente. O alvo pode ser uma tabela exposta ou 
 
 ### DocumentService
 
-Emite [documentos para impressão](documents.md#emissão) em PDF a partir de registros de tabelas que declaram `DocumentPolicy`, autorizados pelo registro alvo como no `FileService`. A renderização roda sempre no job `documents.render`: `issue` só valida e enfileira, e o documento volta `pending`. Todos os métodos têm `since="0.22.0"`.
+Emite [documentos para impressão](documents.md#emissão) em PDF a partir de registros de tabelas que declaram `DocumentPolicy`, autorizados pelo registro alvo como no `FileService`. A renderização roda sempre no job `documents.render`: `issue` só valida e enfileira, e o documento volta `pending`. Os métodos têm `since="0.22.0"`, menos `content`, de 0.30.0.
 
 ```python
 from skeleton.service_api.documents import DocumentService
@@ -516,8 +516,9 @@ info = documents.issue(
 | `get(*, actor, document_id) -> DocumentInfo` | leitura do alvo, conferida a cada chamada | `NotFound` |
 | `list_for_record(*, actor, table_key, record_id, cursor=None, page_size=25) -> Page[DocumentInfo]` | leitura do alvo; mais novos primeiro | `NotFound`, `InvalidInput` |
 | `download_url(*, actor, document_id) -> str` | leitura do alvo e documento `available`; a view reautoriza a cada pedido | `NotFound` (inclusive pendente, em geração ou com falha) |
+| `content(*, actor, document_id) -> bytes` | leitura do alvo e documento `available`, como em `download_url`; chame num job, porque lê o armazenamento | `NotFound` (como em `download_url`); `Conflict("document_changed")` (o arquivo sumiu do armazenamento ou difere do tamanho ou do SHA-256 gravados ao selar) |
 
-`DocumentTemplateInfo` traz `code`, `name`, `source` (`organization` ou `app`) e `is_default`. `DocumentInfo` traz `sysid`, `table_key`, `record_id`, `template_code`, `title`, `number`, `state`, `error_code`, `page_count`, `size`, `sha256`, `sealed`, `revision`, `created_at` e `rendered_at`; o corpo, os valores e a chave do armazenamento nunca saem do núcleo. Quem emitiu recebe a notificação `documents.ready` quando a geração termina.
+`DocumentTemplateInfo` traz `code`, `name`, `source` (`organization` ou `app`) e `is_default`. `DocumentInfo` traz `sysid`, `table_key`, `record_id`, `template_code`, `title`, `number`, `state`, `error_code`, `page_count`, `size`, `sha256`, `sealed`, `revision`, `created_at` e `rendered_at`; o corpo, os valores e a chave do armazenamento nunca saem do núcleo. `content` devolve os bytes do PDF exatamente como foram selados, para a app que trabalha sobre o arquivo, como uma assinatura digital ([#1356](https://github.com/alaorneto/skeleton/issues/1356)); ele nunca entrega um arquivo trocado ou cortado no armazenamento. Quem emitiu recebe a notificação `documents.ready` quando a geração termina.
 
 ### CommentService
 

@@ -155,6 +155,10 @@ A página do documento (`/o/<org>/documents/<id>/`) mostra o estado e acompanha 
 
 Quando a geração termina, o job `documents.notify` avisa quem emitiu com a notificação `documents.ready` (contexto `organization`), com o estado e o link para a página do documento.
 
+### O PDF lido por uma app
+
+Uma app que trabalha sobre o próprio arquivo, como uma assinatura digital, lê os bytes do PDF com `DocumentService.content` ([API de serviços](service-api.md#documentservice), [#1356](https://github.com/alaorneto/skeleton/issues/1356)). A autorização é a do download: leitura do registro alvo, conferida a cada chamada, e documento `available`. O núcleo lê o arquivo até o tamanho gravado e confere o SHA-256 do selo; um arquivo que sumiu, cresceu, encolheu ou mudou falha com `Conflict("document_changed")`, sem entregar nenhum byte. A leitura toca o armazenamento, que pode ser remoto, e por isso roda num job. A chave do armazenamento continua sem sair do núcleo, e o documento selado não muda: um PDF derivado, como o assinado, é da app que o produz.
+
 ## Modelos trazidos por apps
 
 Uma app pode trazer templates prontos no pacote, declarados em `runtime.document_templates` do manifesto ([#1189](https://github.com/alaorneto/skeleton/issues/1189), [manifesto](extending.md#manifest-ativação-e-superfícies-próprias)). Cada modelo é um diretório com:

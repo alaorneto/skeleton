@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from skeleton.documents import templates as template_service
@@ -110,3 +112,74 @@ def test_default_deny_isolation_and_invalid_input(scenario, renders):
     assert_rejects_other_actor(
         scenario.caller(lambda actor: service.list_for_record(actor=scenario.denied, table_key=TABLE, record_id=own.pk))
     )
+
+
+def _stored(scenario, document_id):
+    """The stored file of the document, as the local test storage keeps it."""
+    from skeleton.documents.models import Document
+    from skeleton.files import storage
+
+    with acting_as(scenario.admin_a, scenario.a):
+        key = Document.objects.get(pk=document_id).storage_key
+    return Path(storage.storage_for_key(key).path(key))
+
+
+@pytest.mark.needs_example_app
+def test_content_returns_the_sealed_pdf_only_when_available(scenario, renders):
+    record = scenario.create(scenario.a, owner=scenario.member, code="DS-6", title="Nota")
+    service = DocumentService()
+    with acting_as(scenario.member, scenario.a) as actor:
+        info = issue(service, actor, record)
+        with pytest.raises(NotFound):
+            service.content(actor=actor, document_id=info.sysid)
+    run_pending_jobs()
+    with acting_as(scenario.member, scenario.a) as actor:
+        assert service.content(actor=actor, document_id=info.sysid) == PDF
+        with pytest.raises(InvalidInput):
+            service.content(actor=actor, document_id="nao-e-uuid")
+    assert _stored(scenario, info.sysid).read_bytes() == PDF
+
+
+@pytest.mark.needs_example_app
+def test_content_follows_the_read_of_the_target(scenario, renders):
+    own = scenario.create(scenario.a, owner=scenario.member, code="DS-7", title="T")
+    foreign = scenario.create(scenario.b, owner=scenario.member, code="DS-8", title="B secret")
+    service = DocumentService()
+    with acting_as(scenario.member, scenario.a) as actor:
+        mine = issue(service, actor, own)
+    with acting_as(scenario.member, scenario.b) as actor_b:
+        theirs = issue(service, actor_b, foreign)
+    run_pending_jobs()
+    with acting_as(scenario.member, scenario.a) as actor:
+        with pytest.raises(NotFound):
+            service.content(actor=actor, document_id=theirs.sysid)
+    with acting_as(scenario.denied, scenario.a) as denied:
+        with pytest.raises(NotFound):
+            service.content(actor=denied, document_id=mine.sysid)
+    assert_rejects_other_actor(
+        scenario.caller(lambda actor: service.content(actor=scenario.denied, document_id=mine.sysid))
+    )
+
+
+@pytest.mark.needs_example_app
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda path: path.write_bytes(PDF[:-1] + b"X"),
+        lambda path: path.write_bytes(PDF[:-1]),
+        lambda path: path.write_bytes(PDF + b"%"),
+        lambda path: path.unlink(),
+    ],
+    ids=["same-size", "shorter", "longer", "gone"],
+)
+def test_content_refuses_a_file_that_differs_from_the_seal(scenario, renders, change):
+    record = scenario.create(scenario.a, owner=scenario.member, code="DS-9", title="Nota")
+    service = DocumentService()
+    with acting_as(scenario.member, scenario.a) as actor:
+        info = issue(service, actor, record)
+    run_pending_jobs()
+    change(_stored(scenario, info.sysid))
+    with acting_as(scenario.member, scenario.a) as actor:
+        with pytest.raises(Conflict) as refused:
+            service.content(actor=actor, document_id=info.sysid)
+    assert refused.value.code == "document_changed"

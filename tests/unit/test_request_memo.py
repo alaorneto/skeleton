@@ -175,7 +175,7 @@ def test_a_model_and_a_queryset_are_refused(request_scope, subtests):
         "mutable dataclass": Mutable("a"),
         "generator": (item for item in (1, 2)),
         "float": 1.5,
-        "bytes": b"a",
+        "bytearray": bytearray(b"a"),
         "DTO with a list inside": Summary(uuid4(), "a", ([1],)),  # type: ignore[arg-type]
         "frozenset of floats": frozenset({1.5}),
     }

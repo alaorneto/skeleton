@@ -1,8 +1,10 @@
 """DocumentService: issue printable PDF documents from records and read them, authorized by the target (#1187).
 
 The rendering always runs in the job ``documents.render``: ``issue`` only validates and queues, and
-returns the document as ``pending``. Bytes never cross the boundary; ``download_url`` gives the
-internal path of the view, which authorizes again on every request.
+returns the document as ``pending``. ``download_url`` gives the internal path of the view, which
+authorizes again on every request; ``content`` gives the PDF itself, checked against the sealed size
+and SHA-256 (#1356), for an app that works on the file (a digital signature). The storage key never
+leaves the core.
 """
 
 from __future__ import annotations
@@ -230,3 +232,36 @@ class DocumentService(ServiceAPI):
             "documents:download",
             kwargs={"organization_id": document.organization_id, "document_id": document.pk},
         )
+
+    @service_method(read_only=True, since="0.30.0")
+    def content(self, *, actor: AbstractBaseUser, document_id: UUID) -> bytes:
+        """The bytes of an ``available`` document's PDF, exactly as sealed (#1356).
+
+        Read from the private storage up to the sealed size (bounded by the render limit when it was
+        issued) and checked against the sealed SHA-256: a file changed or gone from the storage is never
+        handed over. The read touches the storage, which may be remote: call it from a job.
+
+        Autorização: leitura do registro alvo e documento ``available``, como em ``download_url``.
+        Erros: NotFound para documento inexistente, de outra organização, de alvo ilegível ou ainda não
+        disponível (pendente, em geração ou com falha); Conflict("document_changed") quando o arquivo
+        sumiu do armazenamento ou difere do tamanho ou do SHA-256 gravados.
+        Efeitos: nenhum.
+        """
+        import hashlib
+
+        from skeleton.documents.models import Document
+        from skeleton.files import storage
+
+        document = _document(actor, document_id)
+        if document.state != Document.State.AVAILABLE or not document.storage_key:
+            raise NotFound()
+        size = document.size or 0
+        try:
+            with storage.open_object(document.storage_key) as stream:
+                # One byte more than the sealed size, to tell a grown file from a whole one.
+                data = stream.read(size + 1)
+        except (OSError, storage.StorageError):
+            raise Conflict("document_changed") from None
+        if len(data) != size or hashlib.sha256(data).hexdigest() != document.sha256:
+            raise Conflict("document_changed")
+        return data

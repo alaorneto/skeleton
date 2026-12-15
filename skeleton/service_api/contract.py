@@ -24,7 +24,8 @@ from uuid import UUID
 from .base import SPEC_ATTRIBUTE, ServiceAPI, ServiceMethodSpec
 from .dto import Page
 
-PRIMITIVES: frozenset[type] = frozenset({type(None), bool, int, str, Decimal, date, datetime, UUID})
+# bytes since 0.30.0 (#1356): immutable and already read, like str; bytearray and memoryview stay out.
+PRIMITIVES: frozenset[type] = frozenset({type(None), bool, int, str, bytes, Decimal, date, datetime, UUID})
 DOCSTRING_SECTIONS = ("Autorização", "Erros", "Efeitos")
 _BASE_MEMBERS = frozenset(dir(ServiceAPI))
 _MAX_DEPTH = 8
