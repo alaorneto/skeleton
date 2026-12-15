@@ -180,8 +180,30 @@ class Color(enum.StrEnum):
 
 @pytest.mark.parametrize(
     "value",
-    [(x for x in ()), iter(()), map(str, ()), 1.5, b"x", frozenset({1}), object(), MutableInfo("x"), Level.LOW],
-    ids=["generator", "iterator", "map", "float", "bytes", "frozenset", "object", "mutable-dataclass", "int-enum"],
+    [
+        (x for x in ()),
+        iter(()),
+        map(str, ()),
+        1.5,
+        bytearray(b"x"),
+        memoryview(b"x"),
+        frozenset({1}),
+        object(),
+        MutableInfo("x"),
+        Level.LOW,
+    ],
+    ids=[
+        "generator",
+        "iterator",
+        "map",
+        "float",
+        "bytearray",
+        "memoryview",
+        "frozenset",
+        "object",
+        "mutable-dataclass",
+        "int-enum",
+    ],
 )
 def test_only_contract_values_cross_the_boundary(value):
     """The return check is an allow-list: anything outside the contract is refused (#272)."""
@@ -197,6 +219,7 @@ def test_only_contract_values_cross_the_boundary(value):
         True,
         1,
         "x",
+        b"%PDF-1.7",
         Decimal("1.0"),
         date(2026, 11, 12),
         datetime(2026, 11, 12, tzinfo=UTC),

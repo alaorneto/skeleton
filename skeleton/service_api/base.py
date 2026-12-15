@@ -194,8 +194,9 @@ def require_boundary_value(value: object, *, where: str, depth: int = 0) -> None
     """Accept only what the contract allows: primitives, text enums, tuples and frozen DTOs (#272).
 
     An allow-list, the same types ``assert_service_contract`` requires of the annotations: a
-    generator over a queryset, a float, bytes or a plain object would otherwise cross the
-    boundary, and a lazy value could read the database after the service context ended.
+    generator over a queryset, a float or a plain object would otherwise cross the boundary, and a
+    lazy value could read the database after the service context ended. ``bytes`` crosses since
+    0.30.0 (#1356): immutable and already read, like ``str``; ``bytearray`` and ``memoryview`` do not.
     """
     import enum
     from datetime import date
@@ -208,7 +209,7 @@ def require_boundary_value(value: object, *, where: str, depth: int = 0) -> None
         if not isinstance(value, str):
             raise TypeError(f"{where}: enums crossing the boundary must be text enums.")
         return
-    if value is None or isinstance(value, bool | int | str | Decimal | date | UUID):
+    if value is None or isinstance(value, bool | int | str | bytes | Decimal | date | UUID):
         return
     if isinstance(value, tuple):
         for item in value:
