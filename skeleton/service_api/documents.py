@@ -3,8 +3,9 @@
 The rendering always runs in the job ``documents.render``: ``issue`` only validates and queues, and
 returns the document as ``pending``. ``download_url`` gives the internal path of the view, which
 authorizes again on every request; ``content`` gives the PDF itself, checked against the sealed size
-and SHA-256 (#1356), for an app that works on the file (a digital signature). The storage key never
-leaves the core.
+and SHA-256 (#1356), for an app that works on the file (a digital signature); ``derive`` stores the
+PDF the app made from it, an incremental update such as the signed one, on the same target and read
+like it (#1394). The storage key never leaves the core.
 """
 
 from __future__ import annotations
@@ -51,6 +52,9 @@ class DocumentInfo:
     revision: int
     created_at: datetime
     rendered_at: datetime | None
+    # The document this one was derived from, and the label shown for it (#1394); None and "" otherwise.
+    derived_from: UUID | None = None
+    derivation_label: str = ""
 
 
 def _spec(table_key: Any) -> Any:
@@ -83,6 +87,8 @@ def _info(document: Any) -> DocumentInfo:
         revision=document.revision,
         created_at=as_utc(document.created_at),
         rendered_at=as_utc(document.rendered_at) if document.rendered_at else None,
+        derived_from=document.derived_from_id,
+        derivation_label=document.derivation_label,
     )
 
 
@@ -247,21 +253,64 @@ class DocumentService(ServiceAPI):
         sumiu do armazenamento ou difere do tamanho ou do SHA-256 gravados.
         Efeitos: nenhum.
         """
-        import hashlib
-
+        from skeleton.documents import services
         from skeleton.documents.models import Document
-        from skeleton.files import storage
 
         document = _document(actor, document_id)
         if document.state != Document.State.AVAILABLE or not document.storage_key:
             raise NotFound()
-        size = document.size or 0
         try:
-            with storage.open_object(document.storage_key) as stream:
-                # One byte more than the sealed size, to tell a grown file from a whole one.
-                data = stream.read(size + 1)
-        except (OSError, storage.StorageError):
+            return services.sealed_content(document)
+        except services.DocumentChanged:
             raise Conflict("document_changed") from None
-        if len(data) != size or hashlib.sha256(data).hexdigest() != document.sha256:
-            raise Conflict("document_changed")
-        return data
+
+    @service_method(read_only=False, since="0.31.0")
+    def derive(
+        self,
+        *,
+        actor: AbstractBaseUser,
+        document_id: UUID,
+        content: bytes,
+        label: str,
+        idempotency_key: str,
+    ) -> DocumentInfo:
+        """Store a PDF derived from an ``available`` document, such as the signed one, on the same target (#1394).
+
+        ``content`` is an incremental update of the original: it starts with the original's sealed
+        bytes, grows by at most 2 MiB and ends with ``%%EOF``. The core does not check what the update
+        adds (the app that signs checks its signature). The new document is ``available`` and sealed,
+        with the original's title, number, template and pages, ``derived_from`` and ``label`` (shown
+        on its page and in the record's list, up to 80 characters). It is read, listed and downloaded
+        like the original. The storage is written: call it from a job.
+
+        Autorização: leitura do registro alvo e documento de origem ``available``, como em ``content``.
+        Erros: NotFound para documento inexistente, de outra organização, de alvo ilegível ou ainda não
+        disponível; InvalidInput para conteúdo que não é ``bytes``, não começa com o original, só o
+        repete, cresce mais de 2 MiB ou não termina em ``%%EOF``, etiqueta vazia ou longa e chave
+        inválida; Conflict("document_changed") quando o original sumiu ou mudou no armazenamento;
+        Conflict("quota_exceeded") sem espaço na cota; Conflict("idempotency_conflict") para a chave já
+        usada com outra origem ou outro conteúdo.
+        Efeitos: grava o objeto e o documento selado, e conta o tamanho na cota de arquivos. A mesma
+        chave com a mesma origem e o mesmo conteúdo devolve o mesmo documento.
+        """
+        from django.http import Http404
+
+        from skeleton.documents import services
+
+        try:
+            document = services.derive(
+                actor=actor,
+                document_id=as_uuid(document_id, field="document_id"),
+                content=content,
+                label=label,
+                idempotency_key=idempotency_key,
+            )
+        except Http404:
+            raise NotFound() from None
+        except services.IdempotencyConflict:
+            raise Conflict("idempotency_conflict") from None
+        except services.DocumentChanged:
+            raise Conflict("document_changed") from None
+        except services.QuotaExceeded:
+            raise Conflict("quota_exceeded") from None
+        return _info(document)

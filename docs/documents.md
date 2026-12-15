@@ -157,7 +157,19 @@ Quando a geração termina, o job `documents.notify` avisa quem emitiu com a not
 
 ### O PDF lido por uma app
 
-Uma app que trabalha sobre o próprio arquivo, como uma assinatura digital, lê os bytes do PDF com `DocumentService.content` ([API de serviços](service-api.md#documentservice), [#1356](https://github.com/alaorneto/skeleton/issues/1356)). A autorização é a do download: leitura do registro alvo, conferida a cada chamada, e documento `available`. O núcleo lê o arquivo até o tamanho gravado e confere o SHA-256 do selo; um arquivo que sumiu, cresceu, encolheu ou mudou falha com `Conflict("document_changed")`, sem entregar nenhum byte. A leitura toca o armazenamento, que pode ser remoto, e por isso roda num job. A chave do armazenamento continua sem sair do núcleo, e o documento selado não muda: um PDF derivado, como o assinado, é da app que o produz.
+Uma app que trabalha sobre o próprio arquivo, como uma assinatura digital, lê os bytes do PDF com `DocumentService.content` ([API de serviços](service-api.md#documentservice), [#1356](https://github.com/alaorneto/skeleton/issues/1356)). A autorização é a do download: leitura do registro alvo, conferida a cada chamada, e documento `available`. O núcleo lê o arquivo até o tamanho gravado e confere o SHA-256 do selo; um arquivo que sumiu, cresceu, encolheu ou mudou falha com `Conflict("document_changed")`, sem entregar nenhum byte. A leitura toca o armazenamento, que pode ser remoto, e por isso roda num job. A chave do armazenamento continua sem sair do núcleo, e o documento selado não muda.
+
+### PDF derivado
+
+A app que produz um PDF a partir do documento, como o assinado, grava-o com `DocumentService.derive` ([#1394](https://github.com/alaorneto/skeleton/issues/1394)). Ele vira um documento novo no mesmo registro alvo, já `available` e selado, com o título, o número, o modelo e as páginas do original, o original em `derived_from` e uma etiqueta visível (`derivation_label`, até 80 caracteres, como "Assinado digitalmente"). Por isso é lido, listado e baixado exatamente como o original, pela leitura do alvo, e nunca pela tabela da app que o produziu.
+
+O núcleo só aceita uma atualização incremental do original:
+
+- o conteúdo começa com os bytes do original, conferidos contra o tamanho e o SHA-256 do selo;
+- cresce no máximo 2 MiB;
+- termina em `%%EOF`.
+
+O núcleo não confere o que a atualização acrescenta: quem assina confere a assinatura. O tamanho conta na cota de arquivos da organização. O original continua como estava; a página do derivado mostra a etiqueta e leva a ele, e a lista do registro mostra a etiqueta abaixo do título.
 
 ## Modelos trazidos por apps
 

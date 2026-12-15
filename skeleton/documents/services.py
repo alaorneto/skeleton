@@ -34,10 +34,21 @@ TITLE_MAX = 200
 NUMBER_MAX = 60
 VALUE_MAX = 1_000
 IDEMPOTENCY_MAX = 100
+# A derived PDF adds at most this to the original (#1394): a signature with its chain, not a new document.
+DERIVED_MAX_GROWTH = 2 * 1024 * 1024
+DERIVATION_LABEL_MAX = 80
 
 
 class IdempotencyConflict(ValidationError):
     """The ``idempotency_key`` already named a document of another record."""
+
+
+class DocumentChanged(Exception):
+    """The stored PDF is gone or differs from the sealed size and SHA-256 (#1356)."""
+
+
+class QuotaExceeded(Exception):
+    """The organization's file quota has no room for a derived PDF (#1394)."""
 
 
 @dataclass(frozen=True)
@@ -311,3 +322,127 @@ def download_filename(document: Document) -> str:
 
     stem = slugify(document.title)[:80] or "documento"
     return f"{stem}.pdf"
+
+
+def sealed_content(document: Document) -> bytes:
+    """The PDF of an ``available`` document exactly as sealed; ``DocumentChanged`` otherwise (#1356).
+
+    Read up to the sealed size plus one byte, to tell a grown file from a whole one.
+    """
+    import hashlib
+
+    from skeleton.files import storage
+
+    size = document.size or 0
+    try:
+        with storage.open_object(document.storage_key) as stream:
+            data = stream.read(size + 1)
+    except (OSError, storage.StorageError):
+        raise DocumentChanged() from None
+    if len(data) != size or hashlib.sha256(data).hexdigest() != document.sha256:
+        raise DocumentChanged()
+    return data
+
+
+def _derived_content(original: bytes, content: Any) -> bytes:
+    """``content`` when it is an incremental update of ``original``; else ``ValidationError``."""
+    if not isinstance(content, bytes):
+        raise ValidationError({"content": gettext("Envie o PDF.")}, code="invalid")
+    if len(content) <= len(original) or not content.startswith(original):
+        raise ValidationError(
+            {"content": gettext("O PDF derivado precisa começar com o documento original.")}, code="not_derived"
+        )
+    if len(content) - len(original) > DERIVED_MAX_GROWTH:
+        raise ValidationError({"content": gettext("O PDF derivado cresceu demais.")}, code="too_large")
+    if not content.rstrip(b"\r\n \t\x00").endswith(b"%%EOF"):
+        raise ValidationError({"content": gettext("O PDF derivado não termina como um PDF.")}, code="not_pdf")
+    return content
+
+
+def derive(*, actor: Any, document_id: Any, content: Any, label: Any, idempotency_key: Any) -> Document:
+    """Store a PDF derived from an ``available`` document on the same target, sealed (#1394).
+
+    Read authorization is the original's (the target, checked again here). The content must start with
+    the sealed bytes of the original, grow by at most ``DERIVED_MAX_GROWTH`` and end with ``%%EOF``:
+    an incremental update, as a PAdES signature is. It counts in the organization's file quota. A
+    repeated ``idempotency_key`` of the same actor returns the document it created, when the origin
+    and the content are the same. Raises ``Http404``, ``ValidationError``, ``IdempotencyConflict``,
+    ``DocumentChanged`` or ``QuotaExceeded``; a failure leaves no object in the storage.
+    """
+    import hashlib
+    import io
+
+    from skeleton.files import quota, storage
+    from skeleton.records.sealing import seal_record
+
+    from .storage import object_key
+
+    original = readable_document(document_id, user=actor)
+    if original.state != Document.State.AVAILABLE or not original.storage_key:
+        raise Http404
+    text = _line(label, field="label", limit=DERIVATION_LABEL_MAX, required=False)
+    if not text:
+        raise ValidationError({"label": gettext("Informe a etiqueta do PDF derivado.")}, code="required")
+    if not isinstance(idempotency_key, str) or not 0 < len(idempotency_key) <= IDEMPOTENCY_MAX:
+        raise ValidationError({"idempotency_key": gettext("Chave inválida.")}, code="invalid")
+    existing = Document.objects.filter(requested_by=actor, idempotency_key=idempotency_key).first()
+    if existing is not None:
+        same = (
+            existing.derived_from_id == original.pk
+            and isinstance(content, bytes)
+            and existing.sha256 == hashlib.sha256(content).hexdigest()
+        )
+        if not same:
+            raise IdempotencyConflict(
+                {"idempotency_key": gettext("Chave já usada em outro documento.")}, code="conflict"
+            )
+        return existing
+    data = _derived_content(sealed_content(original), content)
+    key = object_key(original.organization_id)
+    try:
+        size = storage.put_stream(key, io.BytesIO(data), max_bytes=len(data))
+    except storage.StorageError:
+        raise DocumentChanged() from None
+    try:
+        with transaction.atomic():
+            quota.reserve(original.organization_id, size)
+            document = Document(
+                organization_id=original.organization_id,
+                target_table=original.target_table,
+                target_sysid=original.target_sysid,
+                template=original.template,
+                template_code=original.template_code,
+                template_snapshot=original.template_snapshot,
+                title=original.title,
+                number=original.number,
+                body_markdown=original.body_markdown,
+                values=original.values,
+                state=Document.State.AVAILABLE,
+                storage_key=key,
+                size=size,
+                sha256=hashlib.sha256(data).hexdigest(),
+                page_count=original.page_count,
+                requested_by=actor,
+                rendered_at=timezone.now(),
+                idempotency_key=idempotency_key,
+                derived_from=original,
+                derivation_label=text,
+            )
+            document.save()
+            document = seal_record(document, user=actor, expected_revision=document.revision)
+    except quota.QuotaExceeded:
+        _discard(key)
+        raise QuotaExceeded() from None
+    except BaseException:
+        _discard(key)
+        raise
+    return document
+
+
+def _discard(key: str) -> None:
+    from skeleton.files import storage
+
+    try:
+        storage.delete(key)
+    except storage.StorageError:
+        pass
