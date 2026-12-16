@@ -13,7 +13,7 @@ from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
 
-from skeleton.records.search import global_search
+from skeleton.records.search import global_search, list_recent
 from skeleton.service_api.errors import Forbidden, InvalidInput
 from skeleton.service_api.memo import request_memo
 from skeleton.service_api.search import SearchService
@@ -21,7 +21,6 @@ from skeleton.system.models import RecentAccess
 from skeleton.system.recent_access import (
     STORED_LIMIT,
     VISIBLE_LIMIT,
-    list_recent,
     purge_here,
 )
 from skeleton.system.search_providers import (

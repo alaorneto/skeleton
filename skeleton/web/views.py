@@ -1067,7 +1067,7 @@ def _palette_recent_response(request, organization_id, *, items, undo_notice=Non
 @require_http_methods(["POST"])
 def global_search_palette_recent(request, organization_id):
     """Recent accesses for the Ctrl K palette opened without a term (#1384): POST with CSRF only."""
-    from skeleton.system.recent_access import list_recent
+    from skeleton.records.search import list_recent
 
     items = list_recent(request.user)
     return _palette_recent_response(request, organization_id, items=items)
@@ -1077,7 +1077,7 @@ def global_search_palette_recent(request, organization_id):
 @require_http_methods(["GET"])
 def global_search_recent(request, organization_id):
     """Recent accesses for the search page's deferred region and no-JS fallback (#1384)."""
-    from skeleton.system.recent_access import list_recent
+    from skeleton.records.search import list_recent
     from skeleton.web.fragments import is_fragment_request, render_fragment
 
     items = list_recent(request.user)
@@ -1102,7 +1102,8 @@ def global_search_recent_remove(request, organization_id):
     """Mark one recent access of the current user as cleared (#1384); never deletes rows by HTTP."""
     from uuid import UUID as _UUID
 
-    from skeleton.system.recent_access import list_recent, remove_recent
+    from skeleton.records.search import list_recent
+    from skeleton.system.recent_access import remove_recent
     from skeleton.web.undo import undo_message
 
     concept = request.POST.get("concept", "")
@@ -1161,7 +1162,8 @@ def global_search_recent_undo(request, organization_id):
     from datetime import datetime
     from uuid import UUID as _UUID
 
-    from skeleton.system.recent_access import list_recent, undo_recent
+    from skeleton.records.search import list_recent
+    from skeleton.system.recent_access import undo_recent
 
     scope = request.POST.get("scope", "")
     try:

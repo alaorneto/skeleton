@@ -8,6 +8,7 @@ import pytest
 from django.core.exceptions import ValidationError
 
 from skeleton.common.logging import SecurityJSONFormatter
+from skeleton.records import search as record_search
 from skeleton.system import recent_access
 from skeleton.system import search_providers as providers
 from skeleton.system.models import RecentAccess
@@ -125,7 +126,7 @@ def test_sanitize_resolved_hits_drops_invalid_urls_and_unrequested_refs(caplog):
         resolve=_resolve_nothing,
     )
     with caplog.at_level(logging.WARNING, logger="skeleton.security"):
-        cleaned = recent_access.sanitize_resolved_hits(
+        cleaned = record_search.sanitize_resolved_hits(
             prov,
             "example_notes.patient",
             {
@@ -146,7 +147,7 @@ def test_sanitize_resolved_hits_drops_invalid_urls_and_unrequested_refs(caplog):
             "CPF ok",
         )
     }
-    records = [r for r in caplog.records if getattr(r, "event", "") == recent_access.DISCARDED_EVENT]
+    records = [r for r in caplog.records if getattr(r, "event", "") == record_search.RECENT_DISCARDED_EVENT]
     assert len(records) == 1
     payload = json.loads(SecurityJSONFormatter().format(records[0]))
     assert payload["reason_code"] == "example_notes.patients" and payload["count"] == 3
@@ -154,7 +155,7 @@ def test_sanitize_resolved_hits_drops_invalid_urls_and_unrequested_refs(caplog):
     assert "secreto" not in dumped and "evil.test" not in dumped
 
     with pytest.raises(TypeError):
-        recent_access.sanitize_resolved_hits(prov, "example_notes.patient", ["not-a-mapping"], (r_ok,))
+        record_search.sanitize_resolved_hits(prov, "example_notes.patient", ["not-a-mapping"], (r_ok,))
 
 
 def test_validate_concept_and_ref():
