@@ -7,6 +7,7 @@ from tools.integration_database import disposable_database_pair
 
 TEMPLATE = "sk_documents_documenttemplate"
 PREVIEW = "sk_documents_documentpreview"
+TEXT_IMAGE = "sk_documents_documenttemplateimage"  # #1392
 
 
 def _owner_execute(statement, *identifiers):
@@ -26,7 +27,10 @@ def pristine(skeleton_db):
     assert check_deployed_schema() == []
 
 
-@pytest.mark.parametrize(("table", "triggers"), [(TEMPLATE, {"_sk_guard", "_sk_audit"}), (PREVIEW, {"_sk_guard"})])
+@pytest.mark.parametrize(
+    ("table", "triggers"),
+    [(TEMPLATE, {"_sk_guard", "_sk_audit"}), (PREVIEW, {"_sk_guard"}), (TEXT_IMAGE, {"_sk_guard", "_sk_audit"})],
+)
 def test_tenant_policy_rls_and_triggers_are_installed(pristine, table, triggers):
     from django.db import connection
 
@@ -46,13 +50,16 @@ def test_tenant_policy_rls_and_triggers_are_installed(pristine, table, triggers)
         assert {table + suffix for suffix in triggers} <= {row[0] for row in cursor.fetchall()}
 
 
-@pytest.mark.parametrize(("table", "kind"), [(TEMPLATE, "guard"), (TEMPLATE, "audit"), (PREVIEW, "guard")])
+@pytest.mark.parametrize(
+    ("table", "kind"),
+    [(TEMPLATE, "guard"), (TEMPLATE, "audit"), (PREVIEW, "guard"), (TEXT_IMAGE, "guard"), (TEXT_IMAGE, "audit")],
+)
 def test_missing_trigger_fails_schema_check(pristine, table, kind):
     _owner_execute("DROP TRIGGER {} ON skeleton.{}", f"{table}_sk_{kind}", table)
     assert any(table in error for error in check_deployed_schema())
 
 
-@pytest.mark.parametrize("table", [TEMPLATE, PREVIEW])
+@pytest.mark.parametrize("table", [TEMPLATE, PREVIEW, TEXT_IMAGE])
 def test_missing_tenant_policy_fails_schema_check(pristine, table):
     _owner_execute("DROP POLICY {} ON skeleton.{}", "skeleton_tenant", table)
     assert any(table in error for error in check_deployed_schema())

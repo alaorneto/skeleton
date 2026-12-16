@@ -6,7 +6,23 @@
 // Markdown a cada edição. Alternar de modo sem editar não altera o valor.
 import { COMMANDS, activeVisual, commandsFor, linkAtVisual, setLinkVisual } from "./commands.js";
 import { isAllowedLink, validateFeatures } from "./dialect.js";
+import { PrepareError, prepareImage } from "./prepare.js";
+import {
+  UploadError,
+  UploadQueue,
+  altFromFilename,
+  csrfToken,
+  imageFiles,
+  imageInLine,
+  imageMarkdown,
+  sendImage,
+  uploadTarget,
+} from "./uploads.js";
 import { VisualMode } from "./visual-mode.js";
+import { addPlaceholder, imageAtVisual, relabelPlaceholder, resolvePlaceholder } from "./visual-uploads.js";
+
+// O worker do preparo das imagens (#1375), gerado ao lado deste módulo.
+const IMAGE_WORKER = new URL("./markdown_editor-image-worker.js", import.meta.url);
 
 // O modo Markdown (CodeMirror) é carregado só quando alguém o abre: o modo visual é o padrão.
 let sourceModule = null;
@@ -59,13 +75,23 @@ class MarkdownEditor {
     this.textarea = textarea;
     this.features = validateFeatures((textarea.dataset.markdownFeatures || "").split(/\s+/).filter(Boolean));
     this.commands = commandsFor(this.features);
-    this.visual = new VisualMode({ features: this.features });
+    // As imagens (#1371) só são aceitas no campo que as declara, e só as da organização dele.
+    this.imageOrganization = this.features.includes("image") ? textarea.dataset.markdownImageOrganization || null : null;
+    this.visual = new VisualMode({ features: this.features, imageOrganization: this.imageOrganization });
     this.root = chrome.content.firstElementChild.cloneNode(true);
     this.surface = this.root.querySelector("[data-markdown-surface]");
     this.error = this.root.querySelector("[data-markdown-error]");
     this.buttons = [...this.root.querySelectorAll("[data-command]")];
     this.tabs = [...this.root.querySelectorAll("[data-mode]")];
     this.dialog = this.root.querySelector("[data-markdown-link-dialog]");
+    // O envio de imagens (#1374): só com o recurso, a organização e a rota de envio do campo.
+    this.upload = this.imageOrganization ? uploadTarget(textarea.dataset) : null;
+    this.imageDialog = this.root.querySelector("[data-markdown-image-dialog]");
+    this.fileInput = this.root.querySelector("[data-markdown-image-input]");
+    this.status = this.root.querySelector("[data-markdown-status]");
+    this.texts = this.root.dataset;
+    this.uploads = new UploadQueue(pending => this.uploadsChanged(pending));
+    this.uploadSeq = 0;
     this.view = null;
     this.mode = null;
     this.source = null;
@@ -96,6 +122,7 @@ class MarkdownEditor {
     this.wireToolbar();
     this.wireTabs();
     this.wireDialog();
+    this.wireImages();
     this.wireTextarea();
     this.setMode(storedMode(), { focus: focused });
   }
@@ -116,6 +143,8 @@ class MarkdownEditor {
 
   setMode(mode, { focus = true } = {}) {
     if (mode === this.mode) return;
+    // Os marcadores de envio vivem no editor aberto: trocar de modo esperaria o fim dos envios.
+    if (this.uploads.pending && this.mode) return;
     if (mode === "source" && !this.source) {
       const ticket = (this.pending = {});
       loadSource().then(
@@ -144,6 +173,7 @@ class MarkdownEditor {
     }
     const onChange = value => this.write(value);
     const onUpdate = () => this.refreshToolbar();
+    const onFiles = this.upload ? (files, pos) => this.insertFiles(files, pos) : null;
     if (mode === "source") {
       this.view = this.source.createSourceEditor({
         parent: this.surface,
@@ -153,6 +183,7 @@ class MarkdownEditor {
         contentAttributes: this.contentAttributes(),
         onChange,
         onUpdate,
+        onFiles,
       });
     } else {
       this.view = this.visual.mount({
@@ -162,6 +193,7 @@ class MarkdownEditor {
         attributes: { ...this.contentAttributes(), class: "markdown" },
         onChange,
         onUpdate,
+        onFiles,
       });
     }
     this.refreshToolbar();
@@ -184,6 +216,10 @@ class MarkdownEditor {
   run(id) {
     const command = COMMANDS[id];
     if (!command || !this.commands.some(([name]) => name === id)) return false;
+    if (command.dialog === "image") {
+      this.imageCommand();
+      return true;
+    }
     if (command.dialog) {
       this.openLinkDialog();
       return true;
@@ -306,17 +342,175 @@ class MarkdownEditor {
     this.dialog.close();
   }
 
+  // ------------------------------------------------------------- imagens (#1374)
+
+  wireImages() {
+    if (!this.fileInput || !this.upload) return;
+    this.fileInput.addEventListener("change", () => {
+      const files = [...this.fileInput.files];
+      this.fileInput.value = "";
+      if (files.length) this.insertFiles(files, this.cursor());
+    });
+    if (!this.imageDialog) return;
+    const field = name => this.imageDialog.querySelector(`[data-image-${name}]`);
+    this.imageAlt = field("alt");
+    field("apply").addEventListener("click", () => this.applyImage(this.imageAlt.value));
+    field("remove").addEventListener("click", () => this.applyImage(null));
+    field("cancel").addEventListener("click", () => this.imageDialog.close());
+    this.imageAlt.addEventListener("keydown", event => {
+      if (event.key !== "Enter") return;
+      event.preventDefault(); // Enter aqui não envia o formulário do registro.
+      this.applyImage(this.imageAlt.value);
+    });
+    this.imageDialog.addEventListener("close", () => this.focus());
+  }
+
+  cursor() {
+    return this.mode === "source" ? this.view.state.selection.main.head : this.view.state.selection.from;
+  }
+
+  /** O botão Imagem: com uma imagem selecionada, o texto alternativo dela; senão, a escolha de arquivos. */
+  imageCommand() {
+    if (!this.upload) return;
+    const image = this.selectedImage();
+    if (image && this.imageDialog) {
+      this.image = image;
+      this.imageAlt.value = image.alt;
+      this.imageDialog.showModal();
+      this.imageAlt.focus();
+      this.imageAlt.select();
+      return;
+    }
+    if (this.fileInput) this.fileInput.click();
+  }
+
+  selectedImage() {
+    if (!this.view) return null;
+    if (this.mode !== "source") return imageAtVisual(this.view.state);
+    const head = this.view.state.selection.main.head;
+    const line = this.view.state.doc.lineAt(head);
+    const found = imageInLine(line.text, head - line.from);
+    return found ? { ...found, line: line.from } : null;
+  }
+
+  applyImage(alt) {
+    const image = this.image;
+    this.imageDialog.close();
+    if (!image || !this.view) return;
+    if (this.mode === "source") {
+      const from = image.line + image.from;
+      const insert = alt === null ? "" : imageMarkdown(alt, image.src);
+      this.view.dispatch({ changes: { from, to: image.line + image.to, insert }, userEvent: "input" });
+      return;
+    }
+    const { tr } = this.view.state;
+    if (alt === null) tr.delete(image.pos, image.pos + image.node.nodeSize);
+    else tr.setNodeMarkup(image.pos, null, { ...image.node.attrs, alt: alt.replace(/\s+/g, " ").trim() });
+    this.view.dispatch(tr.scrollIntoView());
+  }
+
+  /** Envia os arquivos de imagem e os cita em `pos`, na ordem; devolve se o evento foi tratado. */
+  insertFiles(list, pos) {
+    if (!this.upload || !this.view) return false;
+    const { files, refused } = imageFiles(list, this.upload.types);
+    if (!files.length) {
+      if (refused.length) this.fieldMessage(this.texts.textNotImage);
+      return refused.length > 0;
+    }
+    if (refused.length) this.fieldMessage(this.texts.textNotImage);
+    const csrf = csrfToken(this.textarea.form);
+    files.forEach((file, index) => {
+      const id = `upload-${(this.uploadSeq += 1)}`;
+      const side = index + 1;
+      const label = this.texts.textUploading;
+      if (this.mode === "source") this.source.addSourceUpload(this.view, id, pos, label, side);
+      else this.view.dispatch(addPlaceholder(this.view.state, id, pos, label, side));
+      const alt = altFromFilename(file.name, this.texts.textDefaultAlt);
+      this.uploads.add(
+        async () => {
+          const ready = await this.prepare(file, id);
+          return sendImage(ready, this.upload, { csrf, fallback: this.texts.textFailed });
+        },
+        (result, error) => this.settleUpload(id, alt, result, error),
+      );
+    });
+    this.announce(this.texts.textUploading);
+    return true;
+  }
+
+  /** Reduz a imagem antes do envio (#1375), mostrando "Reduzindo imagem…" no marcador. */
+  async prepare(file, id) {
+    let reducing = false;
+    try {
+      const ready = await prepareImage(file, this.upload.limits, {
+        workerUrl: IMAGE_WORKER,
+        onReducing: () => {
+          reducing = true;
+          this.relabel(id, this.texts.textReducing);
+        },
+      });
+      return ready;
+    } catch (error) {
+      const messages = { too_heavy: this.texts.textTooHeavy, animated_too_large: this.texts.textAnimated };
+      throw new UploadError((error instanceof PrepareError && messages[error.code]) || this.texts.textUnreadable || this.texts.textFailed);
+    } finally {
+      if (reducing) this.relabel(id, this.texts.textUploading);
+    }
+  }
+
+  relabel(id, label) {
+    if (!this.view || !label) return;
+    if (this.mode === "source") this.source.relabelSourceUpload(this.view, id, label);
+    else this.view.dispatch(relabelPlaceholder(this.view.state, id, label));
+  }
+
+  settleUpload(id, alt, result, error) {
+    if (!this.view) return;
+    if (this.mode === "source") this.source.resolveSourceUpload(this.view, id, result ? imageMarkdown(alt, result.url) : "");
+    else this.view.dispatch(resolvePlaceholder(this.view.state, id, result ? { src: result.url, alt } : null));
+    if (error) this.fieldMessage(error.message || this.texts.textFailed);
+    else this.announce(this.texts.textUploaded);
+  }
+
+  uploadsChanged(pending) {
+    this.root.toggleAttribute("data-uploading", pending > 0);
+    for (const tab of this.tabs) {
+      if (pending) tab.setAttribute("aria-disabled", "true");
+      else tab.removeAttribute("aria-disabled");
+    }
+    if (!pending && this.waiting) {
+      this.waiting = false;
+      this.fieldMessage("");
+    }
+  }
+
+  announce(message) {
+    if (!this.status || !message) return;
+    // Trocar o texto (mesmo igual) faz o leitor de tela anunciar de novo.
+    this.status.textContent = "";
+    requestAnimationFrame(() => (this.status.textContent = message));
+  }
+
+  /** Uma mensagem no campo (recusa do servidor, espera) sem remontar o editor. */
+  fieldMessage(message) {
+    this.error.textContent = message || "";
+    this.error.hidden = !message;
+    this.root.toggleAttribute("data-invalid", Boolean(message) || this.textarea.getAttribute("aria-invalid") === "true");
+    this.refreshAttributes();
+    if (message) this.announce(message);
+  }
+
+  refreshAttributes() {
+    if (!this.view) return;
+    if (this.mode === "source") this.source.setSourceAttributes(this.view, this.contentAttributes());
+    else this.view.setProps({ attributes: { ...this.contentAttributes(), class: "markdown" } });
+  }
+
   // ------------------------------------------------------------- formulário
 
   showError(message) {
-    this.error.textContent = message;
-    this.error.hidden = !message;
-    this.root.toggleAttribute("data-invalid", Boolean(message) || this.textarea.getAttribute("aria-invalid") === "true");
-    if (this.view) {
-      const mode = this.mode;
-      this.mode = null;
-      this.setMode(mode, { focus: Boolean(message) });
-    }
+    this.fieldMessage(message);
+    if (message) this.focus();
   }
 
   wireTextarea() {
@@ -330,6 +524,21 @@ class MarkdownEditor {
       this.root.scrollIntoView({ block: "center" });
     });
     const form = textarea.form;
+    if (form && this.upload) {
+      // Com envio em andamento o formulário espera: a imagem ainda não está no texto.
+      form.addEventListener(
+        "submit",
+        event => {
+          if (!this.uploads.pending) return;
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          this.waiting = true;
+          this.fieldMessage(this.texts.textWait);
+          this.root.scrollIntoView({ block: "center" });
+        },
+        true,
+      );
+    }
     if (form) {
       form.addEventListener("reset", () =>
         setTimeout(() => {

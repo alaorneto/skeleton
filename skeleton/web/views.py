@@ -46,6 +46,7 @@ from skeleton.tenancy.context import current_context
 from skeleton.web.color_scheme import store_cookie
 from skeleton.web.errors import error_response, safe_referer
 from skeleton.web.forms import (
+    IMAGE_DRAFT,
     ColorSchemeForm,
     ProfileForm,
     dedicated_form,
@@ -1234,7 +1235,9 @@ def record_edit(request, organization_id, table_key, sysid=None, operation="edit
                     check_html_revision(form, item)
                 values = wire_values(form.cleaned_data)
                 if item is None:
-                    item = create_record(spec, user=request.user, data=values)
+                    item = create_record(
+                        spec, user=request.user, data=values, image_draft=form.cleaned_data.get(IMAGE_DRAFT)
+                    )
                 elif operation == "access":
                     change_record_access(item, user=request.user, data=values)
                 elif operation in ("delete", "restore"):

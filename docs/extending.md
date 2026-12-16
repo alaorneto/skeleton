@@ -89,7 +89,7 @@ A seção `runtime` define campos de configuração escalares, navegação, mód
 
 O `id` é `<app_label>.<nome>` da própria app, com até 64 caracteres e único entre as apps; `label` tem até 150 caracteres e `description`, até 500. Cada perfil ou contribuição traz de 1 a 64 entradas em `table_permissions`, uma por tabela **da própria app**, com ações únicas entre `read`, `create`, `update`, `delete`, `restore`, `manage_access` e `audit`; tabelas de outra app, capacidades e campos desconhecidos são recusados no `package build` e no `package doctor`, e `skeleton.E057` confere na carga que cada tabela é um `SecuredRecord` exposto da app. Uma contribuição nomeia o perfil de outra app e fica inerte enquanto nenhuma app instalada o oferece. Na organização, cada perfil vira um papel e um grupo geridos, reconciliados a cada ativação e desativação ([perfis de acesso das apps](access-control.md#perfis-de-acesso-das-apps)); o setup da app usa `AccessService.profile_group` para sugerir o grupo do perfil ao conceder acesso a registros.
 
-**Templates de documento embarcados.** No formato 2, `runtime.document_templates` declara até 8 modelos de documento para impressão (`{"slug": "recibo", "path": "document_templates/recibo"}`), com `slug` único em `[a-z][a-z0-9-]{0,39}` e as mesmas regras de `path` dos temas. Exige piso `DOCUMENT_TEMPLATES_CORE_MINIMUM` (0.22.0) em `compatibility.skeleton`. O formato do diretório está em [modelos trazidos por apps](documents.md#modelos-trazidos-por-apps); modelos inválidos são bloqueados em `package build`, reportados em `package doctor` (`document_template_invalid`) e convertidos em `skeleton.E064` na carga.
+**Templates de documento embarcados.** No formato 2, `runtime.document_templates` declara até 8 modelos de documento para impressão (`{"slug": "recibo", "path": "document_templates/recibo"}`), com `slug` único em `[a-z][a-z0-9-]{0,39}` e as mesmas regras de `path` dos temas. Exige piso `DOCUMENT_TEMPLATES_CORE_MINIMUM` (0.22.0) em `compatibility.skeleton`. O formato do diretório está em [modelos trazidos por apps](documents.md#modelos-trazidos-por-apps); modelos inválidos são bloqueados em `package build`, reportados em `package doctor` (`document_template_invalid`) e convertidos em `skeleton.E064` na carga. Um modelo pode trazer imagens para os textos em `images/`, citadas como `model-image:<nome>` ([imagens dos textos do modelo](documents.md#imagens-dos-textos-do-modelo)); isso exige piso `DOCUMENT_TEMPLATE_IMAGES_CORE_MINIMUM` (0.33.0), e uma imagem não citada gera o aviso `document_template_warning` no `package doctor`.
 
 **Artigos de ajuda.** No formato 2, `runtime.help` declara o diretório dos artigos de uso da app (`{"root": "help"}`), dentro da app e fora de `migrations/`, `templates/`, `static/`, `docs/` e `wheels/`. Exige piso `HELP_CORE_MINIMUM` (0.25.0) em `compatibility.skeleton`. O formato do diretório e a central que os mostra estão em [artigos de ajuda e central de Ajuda](#artigos-de-ajuda-e-central-de-ajuda); artigos inválidos são bloqueados em `package build`, reportados em `package doctor` (`help_invalid`) e convertidos em `skeleton.E071` na carga.
 
@@ -1186,6 +1186,38 @@ def test_items_follow_the_workspace(isolated_db):
 - Eventos de domínio, notificações, anexos, comentários, selo, `AccessService.can`/`require`, histórico de auditoria e origem de lançamento no livro contábil suportam filhos derivando a autorização da âncora.
 - Permanecem fechados para tabelas derivadas: gateway genérico de registros, API REST genérica e OpenAPI, seletor de referências, `RecordOperations`, concessão direta de `TablePermission`/`RecordGrant`, CSV, interface declarativa e sujeito de fluxo. A app apresenta e edita os filhos em suas próprias páginas.
 
+## Imagens no texto formatado
+
+Um campo de texto formatado aceita imagens quando a tabela e o campo declaram as duas pontas ([#1373](https://github.com/alaorneto/skeleton/issues/1373)): a tabela lista o campo em `AttachmentPolicy.image_fields` ([imagens do texto formatado](files.md#imagens-do-texto-formatado)), e o layout dá ao campo `"widget": "markdown"` com `"image"` em `markdown_features` (piso `MARKDOWN_IMAGES_CORE_MINIMUM`, 0.33.0; `skeleton.E076` reprova uma ponta sem a outra):
+
+```json
+{"name": "body", "widget": "markdown", "markdown_features": ["paragraph", "emphasis", "lists", "link", "image"]}
+```
+
+Na interface declarativa o núcleo faz o resto: o editor recebe a rota de envio e o registro (ou, num registro novo, um rascunho assinado no campo oculto `__image_draft`), e o gateway de registros, em toda criação e edição pela web, pela API ou pela importação CSV, **liga ao registro as imagens que o texto cita** na mesma transação e recusa citar a imagem de outro registro, de outra pessoa ou de outra organização com a mensagem do campo ("Esta imagem não pertence a este registro. Envie a imagem de novo."; 400 na API). A imagem que deixou de ser citada continua anexada ao registro, para que uma versão antiga do texto restaurada continue mostrando-a.
+
+Num formulário próprio da app, que grava o registro pelo serviço dela, o mesmo caminho passa pelo [`FileService`](service-api.md#fileservice):
+
+```python
+from skeleton.common.markdown import FEATURES
+from skeleton.service_api.files import FileService
+from skeleton.web.markdown_widget import MarkdownTextarea
+
+files = FileService()
+upload = files.inline_image_upload(actor=request.user, table_key="minha_app.relato", field="texto",
+                                   draft=request.POST.get("rascunho"))  # None no primeiro GET
+form.fields["texto"].widget = MarkdownTextarea(features=(*FEATURES, "image"), images=upload)
+form.fields["rascunho"].initial = upload.draft  # campo oculto, devolvido no envio
+
+# no envio, na transação da app:
+relato = Relato(sysid=upload.draft_record_id, ...)   # o registro novo fica com o sysid do rascunho
+relato.save()
+files.bind_inline_images(actor=request.user, table_key="minha_app.relato", record_id=relato.pk,
+                         texts={"texto": relato.texto}, expected_revision=relato.revision)
+```
+
+Na edição, `inline_image_upload(..., record_id=relato.pk)` dispensa o rascunho, e `bind_inline_images` também confere as citações. Sem `bind_inline_images`, as imagens de um registro novo continuam provisórias e o job `files.orphans` as exclui no prazo.
+
 ## Documentos para impressão
 
 Uma tabela emite documentos em PDF a partir dos seus registros ao declarar `DocumentPolicy` no `TableSpec` ([emissão de documentos](documents.md#emissão)). A política diz quais marcadores o corpo pode usar e como preenchê-los a partir do registro; o template (timbre, página e corpo-padrão) é escolhido na emissão entre os da organização.
@@ -1211,6 +1243,7 @@ register(
 - `values` roda no job de emissão e na tela, com o registro já autorizado; devolva só campos declarados em `fields` e nada que a pessoa não possa ler.
 - `issue_action` (padrão `update`) é a ação exigida no registro para emitir; ver e baixar exigem `read`.
 - `templates` restringe os códigos de template oferecidos; sem ele, valem todos os templates ativos da organização.
+- `markdown_fields` (desde a 0.33.0) lista os campos de `fields` cujo valor é Markdown do dialeto, como um campo de texto formatado do registro. O marcador sozinho numa linha do corpo (`{descricao}`) imprime o texto formatado e as imagens do registro; em outro lugar, sai como texto escapado ([imagens no corpo](documents.md#imagens-no-corpo)). As imagens precisam ser do registro de onde se emite.
 - Uma app que precisa funcionar em núcleos anteriores ao 0.22.0 importa `DocumentPolicy` dentro de `try`/`except ImportError`, como `examples/notes`.
 
 ## Integrações externas das apps

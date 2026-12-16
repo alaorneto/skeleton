@@ -6,14 +6,14 @@
 import { MarkdownParser, MarkdownSerializer, defaultMarkdownSerializer } from "prosemirror-markdown";
 import { Slice } from "prosemirror-model";
 
-import { createMarkdownIt } from "./dialect.js";
+import { altText, createMarkdownIt, organizationImages } from "./dialect.js";
 
 function listIsTight(tokens, index) {
   while (++index < tokens.length) if (tokens[index].type !== "list_item_open") return tokens[index].hidden;
   return false;
 }
 
-export function createParser(schema, features) {
+export function createParser(schema, features, { imageOrganization = null } = {}) {
   const tokens = {
     paragraph: { block: "paragraph" },
     hardbreak: { node: "hard_break" },
@@ -40,7 +40,16 @@ export function createParser(schema, features) {
   if (marks.link) {
     tokens.link = { mark: "link", getAttrs: token => ({ href: token.attrGet("href"), title: token.attrGet("title") || null }) };
   }
-  return new MarkdownParser(schema, createMarkdownIt(features), tokens);
+  let tokenizer = createMarkdownIt(features);
+  if (nodes.image) {
+    // As imagens são decididas como o servidor as desenha: só as da organização do campo; as
+    // outras viram o texto alternativo (#1371).
+    tokens.image = { node: "image", getAttrs: token => ({ src: token.attrGet("src"), alt: altText(token) }) };
+    const md = tokenizer;
+    const imageSrc = imageOrganization ? organizationImages(imageOrganization) : null;
+    tokenizer = { parse: (text, env) => md.parse(text, { ...env, skeletonImageSrc: imageSrc }) };
+  }
+  return new MarkdownParser(schema, tokenizer, tokens);
 }
 
 /** O texto colado (sem HTML) é lido como Markdown do dialeto. */
@@ -95,6 +104,11 @@ export function createSerializer(schema) {
         const number = String(start + i);
         return state.repeat(" ", width - number.length) + number + delimiter + " ";
       });
+    };
+  }
+  if (schema.nodes.image) {
+    nodes.image = (state, node) => {
+      state.write(`![${state.esc(node.attrs.alt || "")}](${linkDestination(node.attrs.src)})`);
     };
   }
   const marks = {};

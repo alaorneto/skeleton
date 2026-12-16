@@ -82,7 +82,7 @@ def run_preview(*, actor: Any, preview_id: Any) -> None:
     from skeleton.files.storage import StorageError, delete, put_stream
 
     from .models import DocumentPreview
-    from .rendering import RenderError, render_pdf
+    from .rendering import RenderError, document_images, render_pdf
     from .storage import assets_of, object_key
 
     preview = (
@@ -98,15 +98,25 @@ def run_preview(*, actor: Any, preview_id: Any) -> None:
         _fail(preview, "forbidden")
         return
     snapshot = template.snapshot()
+    values = sample_values(template)
     try:
+        sources = document_images(
+            template.body_markdown,
+            values,
+            header_markdown=template.header_markdown,
+            footer_markdown=template.footer_markdown,
+        )
+        # The images of the template, read as an issue would read them (#1392).
+        images, _ = resolve_images(sources, snapshot=snapshot, organization_id=preview.organization_id)
         result = render_pdf(
             template.page_spec(),
             title=template.name,
             body_markdown=template.body_markdown,
             header_markdown=template.header_markdown,
             footer_markdown=template.footer_markdown,
-            values=sample_values(template),
+            values=values,
             assets=assets_of(snapshot),
+            images=images,
         )
     except RenderError as error:
         _fail(preview, error.code)
@@ -193,19 +203,32 @@ def _render(actor: Any, document: Any, stored: list[str]) -> str:
     from skeleton.files.storage import StorageError, put_stream
     from skeleton.records.sealing import seal_record
 
-    from .rendering import PageSpec, RenderError, render_pdf
+    from .rendering import PageSpec, RenderError, document_images, render_pdf
     from .services import document_spec, issuable_target
     from .storage import assets_of, object_key
 
     try:
         spec = document_spec(document.target_table.model_label)
-        issuable_target(spec, document.target_sysid, user=actor)
+        record = issuable_target(spec, document.target_sysid, user=actor)
     except (Http404, PermissionDenied):
         return "forbidden"
     document.state = document.State.RENDERING
     document.save(update_fields={"state"})
     snapshot = document.template_snapshot or {}
     try:
+        sources = document_images(
+            document.body_markdown,
+            document.values,
+            header_markdown=snapshot.get("header_markdown", ""),
+            footer_markdown=snapshot.get("footer_markdown", ""),
+        )
+        images, printed = resolve_images(
+            sources,
+            snapshot=snapshot,
+            organization_id=document.organization_id,
+            record=record,
+            table_id=document.target_table_id,
+        )
         result = render_pdf(
             PageSpec.from_dict(snapshot),
             title=document.title,
@@ -214,6 +237,7 @@ def _render(actor: Any, document: Any, stored: list[str]) -> str:
             footer_markdown=snapshot.get("footer_markdown", ""),
             values=document.values,
             assets=assets_of(snapshot),
+            images=images,
         )
     except RenderError as error:
         return error.code
@@ -233,9 +257,117 @@ def _render(actor: Any, document: Any, stored: list[str]) -> str:
     document.sha256 = hashlib.sha256(result.content).hexdigest()
     document.page_count = result.page_count
     document.rendered_at = timezone.now()
-    document.save(update_fields={"state", "storage_key", "size", "sha256", "page_count", "rendered_at"})
+    document.images = printed
+    document.save(update_fields={"state", "storage_key", "size", "sha256", "page_count", "rendered_at", "images"})
     seal_record(document, user=actor, expected_revision=document.revision)
     return ""
+
+
+def max_images() -> int:
+    from django.conf import settings
+
+    return int(getattr(settings, "SKELETON_DOCUMENTS_MAX_IMAGES", 50))
+
+
+def max_image_bytes() -> int:
+    from django.conf import settings
+
+    return int(getattr(settings, "SKELETON_DOCUMENTS_MAX_IMAGE_BYTES", 20 * 1024 * 1024))
+
+
+def resolve_images(
+    sources: Any, *, snapshot: Any, organization_id: Any, record: Any = None, table_id: Any = None, read: bool = True
+) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    """The bytes of the images the texts cite and what the seal records of them (#1391, #1392).
+
+    ``sources`` comes from ``rendering.document_images``. An image of a record must be a live,
+    ``available`` image of ``record``, which the caller has just authorized for the person who
+    issued (never a system context). An image of a template must be in the template's
+    ``snapshot``, taken at the issue, so a later change of the template changes nothing printed.
+    An image of an app's model (#1393) must be in the snapshot's ``app_images``, of the model the
+    snapshot names, with the app still effective: its bytes come from the app's package. Every
+    other byte comes from the organization's storage; all are checked against size and SHA-256. With
+    ``read=False`` only the citations and the limits are checked. Raises ``RenderError`` with
+    ``too_many_images``, ``image_unavailable`` or ``images_too_large``.
+    """
+    from skeleton.common.links import inline_image_ref, model_image_ref, template_image_ref
+    from skeleton.files.inline_images import ImageUnavailable, image_content, record_images
+
+    from .app_templates import available_app_template, text_image_bytes
+    from .rendering import Asset, RenderError
+    from .storage import read_checked
+
+    sources = tuple(sources)
+    if not sources:
+        return {}, []
+    if len(sources) > max_images():
+        raise RenderError("too_many_images", f"{len(sources)} images")
+    organization = str(organization_id)
+    of_template = {str(entry.get("id")): entry for entry in (snapshot or {}).get("images") or ()}
+    model_id = str((snapshot or {}).get("app_template") or "")
+    of_model = {str(entry.get("name")): entry for entry in (snapshot or {}).get("app_images") or ()}
+    of_record = [src for src in sources if inline_image_ref(src) is not None]
+    rows = {}
+    if of_record:
+        if record is None:
+            raise RenderError("image_unavailable")
+        try:
+            found = record_images(record, of_record, table_id=table_id)
+        except ImageUnavailable:
+            raise RenderError("image_unavailable") from None
+        rows = dict(zip(of_record, found, strict=True))
+    chosen: list[tuple[str, str, Any]] = []
+    for src in sources:
+        if src in rows:
+            row = rows[src]
+            chosen.append((src, "record", row))
+            continue
+        ref = template_image_ref(src)
+        entry = of_template.get(str(ref[1])) if ref is not None and str(ref[0]) == organization else None
+        if entry is not None:
+            chosen.append((src, "template", entry))
+            continue
+        model_ref = model_image_ref(src)
+        if model_ref is not None and str(model_ref[0]) == organization and model_ref[1] == model_id and model_id:
+            entry = of_model.get(model_ref[2])
+        if entry is None:
+            raise RenderError("image_unavailable")
+        chosen.append((src, "model", entry))
+    sizes = [item.size if kind == "record" else int(item.get("size") or 0) for _, kind, item in chosen]
+    if sum(sizes) > max_image_bytes():
+        raise RenderError("images_too_large")
+    images: dict[str, Any] = {}
+    printed = []
+    for src, kind, item in chosen:
+        if kind == "record":
+            sysid, digest, content_type = str(item.pk), item.sha256, item.content_type
+        elif kind == "template":
+            sysid, digest, content_type = str(item["id"]), str(item.get("sha256") or ""), str(item.get("type") or "")
+        else:
+            sysid, digest, content_type = "", str(item.get("sha256") or ""), str(item.get("type") or "")
+        # A model's image is known by its name in the package; the others by their row.
+        printed.append(
+            {"name": str(item["name"]), "sha256": digest, "kind": kind}
+            if kind == "model"
+            else {"sysid": sysid, "sha256": digest, "kind": kind}
+        )
+        if not read:
+            continue
+        try:
+            if kind == "record":
+                content = image_content(item)
+            elif kind == "template":
+                content = read_checked(str(item.get("key") or ""), int(item.get("size") or 0), digest)
+            else:
+                model = available_app_template(model_id)
+                packed = text_image_bytes(model, str(item["name"]), digest) if model is not None else None
+                if packed is None:
+                    raise ImageUnavailable()
+                content = packed[0]
+        except ImageUnavailable:
+            raise RenderError("image_unavailable") from None
+        images[src] = Asset(content, content_type)
+    return images, printed
 
 
 def _delete(key: str) -> None:

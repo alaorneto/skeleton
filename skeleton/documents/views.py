@@ -27,7 +27,7 @@ from skeleton.web.confirm import Confirmation, confirmation_step
 from skeleton.web.views import tenant_page
 
 from . import templates as service
-from .models import DocumentPreview, DocumentTemplate
+from .models import DocumentPreview, DocumentTemplate, DocumentTemplateImage
 from .rendering import FONT_SIZE_RANGE, LINE_HEIGHT_RANGE, LOGO_HEIGHT_RANGE, MARGIN_RANGE
 
 TEMPLATES = "skeleton/documents/templates/"
@@ -83,13 +83,16 @@ class TemplateForm(forms.Form):
         max_length=service.MARGIN_TEXT_MAX,
         help_text=gettext_lazy(
             "Repetido em todas as páginas. Marcadores: {organizacao}, {titulo}, {numero}, {data}, {pagina} e {paginas}."
+            " As imagens saem com a altura do logo."
         ),
     )
     footer_markdown = forms.CharField(
         label=gettext_lazy("Rodapé"),
         required=False,
         max_length=service.MARGIN_TEXT_MAX,
-        help_text=gettext_lazy("Repetido em todas as páginas, com os mesmos marcadores do cabeçalho."),
+        help_text=gettext_lazy(
+            "Repetido em todas as páginas, com os mesmos marcadores do cabeçalho. As imagens saem com a altura do logo."
+        ),
     )
     body_markdown = forms.CharField(
         label=gettext_lazy("Corpo-padrão"),
@@ -121,12 +124,16 @@ class TemplateForm(forms.Form):
         (gettext_lazy("Corpo-padrão"), ("body_markdown",)),
     )
 
-    def __init__(self, *args: Any, disabled: bool = False, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, disabled: bool = False, template: Any = None, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         from skeleton.web.markdown_widget import MarkdownTextarea
 
+        from .rendering import BODY_FEATURES
+
+        # The texts take images of the template (#1392), sent once the template exists.
         for name in service.TEXT_FIELDS:
-            self.fields[name].widget = MarkdownTextarea()
+            images = _template_upload(template, name) if template is not None and not disabled else None
+            self.fields[name].widget = MarkdownTextarea(features=BODY_FEATURES, images=images)
         if disabled:
             for field in self.fields.values():
                 field.disabled = True
@@ -135,6 +142,24 @@ class TemplateForm(forms.Form):
         data = dict(self.cleaned_data)
         data.pop("revision", None)
         return data
+
+
+def _template_upload(template: DocumentTemplate, field: str) -> Any:
+    """Where the editor of a template text sends images: the template's route, with its revision (CAS)."""
+    from skeleton.files.inline_images import UploadContext
+
+    url = reverse(
+        "documents:template-text-image-upload",
+        kwargs={"organization_id": template.organization_id, "template_id": template.pk},
+    )
+    return UploadContext(
+        url=f"{url}?revision={template.revision}",
+        organization_id=template.organization_id,
+        table_key="sk_documents.documenttemplate",
+        field=field,
+        record_id=template.pk,
+        types=service.TEXT_IMAGE_TYPES,
+    )
 
 
 def _initial(template: DocumentTemplate | None) -> dict[str, Any]:
@@ -294,7 +319,7 @@ def template_create(request, organization_id):
 @transaction.atomic
 def template_detail(request, organization_id, template_id):
     template = _template(template_id)
-    form = TemplateForm(request.POST or None, initial=_initial(template), disabled=service.locked())
+    form = TemplateForm(request.POST or None, initial=_initial(template), disabled=service.locked(), template=template)
     status = 200
     if request.method == "POST":
         if form.is_valid():
@@ -318,6 +343,107 @@ def template_detail(request, organization_id, template_id):
         else:
             status = 400
     return _form_page(request, organization_id, form, template, status)
+
+
+TEXT_IMAGE_FIELDS = {"csrfmiddlewaretoken", "table", "field", "record"}
+
+
+def _json_error(message: str, *, status: int, code: str) -> Any:
+    from django.http import JsonResponse
+
+    return JsonResponse({"error": {"code": code, "message": message}}, status=status)
+
+
+@tenant_page()
+@require_POST
+@transaction.atomic
+def template_text_image_upload(request, organization_id, template_id):
+    """Store one image for the texts of a template (#1392) and answer ``{url, width, height, state}``.
+
+    ``documents.manage`` (else 403), the lock open and ``?revision=`` equal to the template's (else
+    409): the revision is compared, not changed, so the form the image came from still saves.
+    """
+    from django.http import JsonResponse
+
+    from skeleton.common.links import template_image_path
+
+    uploaded = request.FILES.get("file")
+    if uploaded is None or set(request.FILES) != {"file"} or set(request.POST) - TEXT_IMAGE_FIELDS:
+        return _json_error(gettext("Selecione uma imagem."), status=400, code="invalid")
+    try:
+        revision = int(request.GET.get("revision", ""))
+    except ValueError:
+        revision = None
+    try:
+        with transaction.atomic():
+            image = service.upload_text_image(
+                actor=request.user, template_id=template_id, stream=uploaded, expected_revision=revision
+            )
+    except (DocumentTemplate.DoesNotExist, Http404):
+        return _json_error(gettext("Não encontrado."), status=404, code="not_found")
+    except PermissionDenied:
+        return _json_error(gettext("Você não pode alterar templates de documento."), status=403, code="forbidden")
+    except ConcurrentUpdate:
+        return _json_error(
+            gettext("O template mudou desde que você abriu esta página. Atualize a página e insira a imagem de novo."),
+            status=409,
+            code="conflict",
+        )
+    except ValidationError as error:
+        return _json_error(" ".join(error.messages), status=400, code=getattr(error, "code", None) or "invalid")
+    return JsonResponse(
+        {
+            "url": template_image_path(image.organization_id, image.pk),
+            "width": image.width,
+            "height": image.height,
+            "state": "available",
+        },
+        status=201,
+    )
+
+
+@tenant_page()
+@require_safe
+def template_text_image(request, organization_id, image_id):
+    """Show an image of a template text to the members, checked on every request (also for the ``304``)."""
+    from skeleton.files.responses import DetachedInlineImage
+
+    try:
+        image = service.readable_text_image(image_id, user=request.user)
+    except DocumentTemplateImage.DoesNotExist:
+        raise Http404 from None
+    etag = f'"{image.sha256}"'
+    tags = {tag.strip() for tag in request.headers.get("If-None-Match", "").split(",")}
+    return DetachedInlineImage(
+        storage_key=image.storage_key,
+        content_type=image.content_type,
+        sha256=image.sha256,
+        not_modified=etag in tags or f"W/{etag}" in tags,
+    )
+
+
+@tenant_page()
+@require_safe
+def model_text_image(request, organization_id, model_id, name):
+    """An image of the texts of an app's model (#1393), for the members where the app is effective.
+
+    The app is checked on every request (also for the ``304``): once it stops being effective, its
+    images stop being served. The bytes are read from the package and checked again.
+    """
+    from skeleton.files.responses import DetachedInlineBytes
+
+    from .app_templates import available_app_template, text_image_bytes
+
+    model = available_app_template(model_id)
+    found = text_image_bytes(model, name) if model is not None else None
+    if model is None or found is None:
+        raise Http404
+    digest = next(item[4] for item in model.text_images if item[0] == name)
+    etag = f'"{digest}"'
+    tags = {tag.strip() for tag in request.headers.get("If-None-Match", "").split(",")}
+    return DetachedInlineBytes(
+        found[0], content_type=found[1], sha256=digest, not_modified=etag in tags or f"W/{etag}" in tags
+    )
 
 
 class DuplicateForm(forms.Form):
@@ -519,6 +645,11 @@ FAILURES = {
     "renderer_unavailable": gettext_lazy("O gerador de PDF não está instalado neste servidor."),
     "too_many_pages": gettext_lazy("O documento passou do limite de páginas."),
     "too_large": gettext_lazy("O PDF passou do tamanho máximo."),
+    "image_unavailable": gettext_lazy(
+        "Uma imagem do texto não está mais disponível neste registro. Insira a imagem de novo e emita outro documento."
+    ),
+    "too_many_images": gettext_lazy("O texto passou do limite de imagens de um documento."),
+    "images_too_large": gettext_lazy("As imagens do texto passaram do tamanho máximo de um documento."),
     "forbidden": gettext_lazy("Você não pode mais ver este template."),
 }
 
@@ -724,11 +855,24 @@ class IssueForm(forms.Form):
     template = forms.CharField(widget=forms.HiddenInput, max_length=120)
     sections = ((None, (("title", 8), ("number", 4), "body_markdown")),)
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, images: Any = None, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         from skeleton.web.markdown_widget import MarkdownTextarea
 
-        self.fields["body_markdown"].widget = MarkdownTextarea()
+        from .rendering import BODY_FEATURES
+
+        # The text takes the images of the record (#1391), sent with the record's own upload context.
+        self.fields["body_markdown"].widget = MarkdownTextarea(features=BODY_FEATURES, images=images)
+
+
+def _record_upload(spec: Any, record: Any, user: Any) -> Any:
+    """Where the issue's editor sends images: the first formatted text field of the record that takes them."""
+    policy = getattr(spec, "attachments", None)
+    if policy is None or not policy.image_fields:
+        return None
+    from skeleton.files.inline_images import upload_context
+
+    return upload_context(spec, policy.image_fields[0], user=user, record=record)
 
 
 @tenant_page()
@@ -762,6 +906,7 @@ def issue_page(request, organization_id, table_key, sysid):
     form = IssueForm(
         request.POST or None,
         initial={"template": chosen.code, "title": chosen.name, "body_markdown": chosen.body_markdown},
+        images=_record_upload(spec, record, request.user),
     )
     status = 200
     if request.method == "POST":

@@ -37,7 +37,7 @@ Em uma instância de produto, os arquivos de cada organização podem ser direci
 
 ## Anexos
 
-`sk_files.Attachment` (`OrganizationRecord`, auditado) registra os metadados de cada arquivo anexado a um registro: `target_table` (FK `PROTECT` para o catálogo), `target_sysid`, `filename`, `content_type`, `size`, `sha256`, `storage_key` (campo sensível, redigido na auditoria e nunca devolvido), `state` (`pending`, `available`, `quarantined`, `rejected`), `scanned_at` e `scan_result_code`. Os bytes permanecem no armazenamento privado.
+`sk_files.Attachment` (`OrganizationRecord`, auditado) registra os metadados de cada arquivo anexado a um registro: `target_table` (FK `PROTECT` para o catálogo), `target_sysid`, `filename`, `content_type`, `size`, `sha256`, `storage_key` (campo sensível, redigido na auditoria e nunca devolvido), `state` (`pending`, `available`, `quarantined`, `rejected`), `scanned_at` e `scan_result_code`. Os bytes permanecem no armazenamento privado. `purpose` distingue o anexo comum (`attachment`) da [imagem do texto formatado](#imagens-do-texto-formatado) (`inline_image`, com `width`, `height` e `provisional_until`).
 
 Para habilitar anexos em uma tabela, declare `AttachmentPolicy` no `TableSpec`:
 
@@ -88,13 +88,51 @@ Como o middleware de tenant recusa respostas em streaming enquanto a transação
 | Apache ou lighttpd | `SKELETON_FILES_ACCEL=sendfile`: envia `X-Sendfile` com o caminho local |
 | S3 | Redirecionamento para URL pré-assinada de no máximo 60 s, forçando `Content-Disposition: attachment` |
 
-Toda resposta de download inclui `Content-Disposition: attachment` (nome codificado segundo a RFC 5987), `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox`, `Cache-Control: no-store` e `Referrer-Policy: no-referrer`. Nenhum anexo é servido inline (nem imagens); tipos fora da lista segura (como HTML ou SVG) saem como `application/octet-stream`.
+Toda resposta de download inclui `Content-Disposition: attachment` (nome codificado segundo a RFC 5987), `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox`, `Cache-Control: no-store` e `Referrer-Policy: no-referrer`. Nenhum anexo é servido inline por essa rota (nem imagens); tipos fora da lista segura (como HTML ou SVG) saem como `application/octet-stream`. Só as [imagens do texto formatado](#imagens-do-texto-formatado) saem inline, pela rota delas.
 
 ### Download pelo portal (#534)
 
 Pessoas externas baixam anexos exclusivamente pelo [portal](portal.md), na rota `/portal/<org>/files/<attachment_id>/`, e somente quando a tabela declara `AttachmentPolicy(..., external_reader=função)` em código. Essa função recebe o registro-alvo vivo e a pessoa externa e decide se ela pode lê-lo; sem `external_reader`, nenhum anexo da tabela é exposto no portal.
 
 Anexos excluídos, expurgados, pendentes, em quarentena, de outra organização ou recusados pela função respondem 404, seguindo o mesmo padrão do download de membros. A view reautoriza a cada requisição e entrega os bytes apenas após a transação. O portal permite somente `GET` (não há upload, remoção nem restauração). Para montar o endereço em views de portal, a app usa `FileService().external_download_url(actor=..., attachment_id=...)` (`allow_external=True`). Assim como o download de membros, o download pelo portal não grava auditoria nem log próprio.
+
+## Imagens do texto formatado
+
+Um campo de texto formatado com o recurso `image` do [dialeto Markdown](ui-design.md#texto-formatado-markdown) cita imagens pelo endereço fixo `/o/<org>/images/<uuid>/` ([#1372](https://github.com/alaorneto/skeleton/issues/1372)). Cada imagem é um `Attachment` do registro com `purpose = "inline_image"`: herda a autorização do registro, o local de armazenamento e a cota da organização, o antivírus, o selo, os órfãos e o expurgo, e nunca aparece no painel "Anexos", na API de anexos nem no `FileService` de anexos. Uma biblioteca de mídia da organização foi descartada: legível por todo membro, ela vazaria a imagem de um registro restrito a quem tivesse o endereço.
+
+A tabela declara os campos que aceitam imagens na própria política de anexos, e o campo declara o recurso no layout (`markdown_features`); `skeleton.E076` reprova um campo com `image` fora de `image_fields` e um `image_fields` que não é campo de texto gravável:
+
+```python
+TableSpec(
+    ...,
+    attachments=AttachmentPolicy(
+        max_bytes=5 * 1024 * 1024,
+        types=("application/pdf",),  # anexos comuns
+        image_fields=("body",),  # campos de texto formatado com imagens
+        image_types=("image/png", "image/jpeg", "image/webp"),  # padrão; GIF só se listado, SVG nunca
+    ),
+)
+```
+
+**Envio.** `POST /o/<org>/images/` (multipart com CSRF; campos `file`, `table`, `field` e `record`, ou `draft` enquanto o registro está sendo criado) devolve `201` com `{url, width, height, state}`. O envio exige `update` no registro (quem não lê recebe 404; quem só lê, 403), ou `create` na tabela para uma imagem provisória; tabela ou campo sem imagens respondem 404. Os erros vêm em JSON (`{"error": {"code", "message"}}`):
+
+| Situação | Resposta |
+|---|---|
+| Tipo pelo conteúdo fora de `image_types`, SVG, HTML renomeado ou imagem truncada | 400 `unsupported_type` |
+| Mais pixels que `SKELETON_INLINE_IMAGE_MAX_PIXELS` (padrão 40 milhões, contra bomba de descompressão) | 400 `too_many_pixels` |
+| Rascunho vencido, de outra pessoa, tabela ou organização, ou forjado | 400 `draft_expired` |
+| Acima de `max_bytes` da política ou de `SKELETON_UPLOAD_MAX_BYTES` | 413 `too_large` |
+| Cota da organização, registro selado, troca do local de armazenamento | 409 `quota_exceeded`, `sealed`, `storage_changed` |
+
+O servidor nunca recodifica nem reduz a imagem (a redução é no navegador, [#1375](https://github.com/alaorneto/skeleton/issues/1375)) e não depende de biblioteca de imagens: `skeleton/files/image_metadata.py` reconhece PNG, JPEG, WebP e GIF pelo conteúdo, lê largura e altura do cabeçalho e **remove os metadados antes de gravar** — EXIF (com GPS, câmera e datas), XMP, IPTC e comentários de JPEG, os blocos de texto e de data do PNG e os blocos EXIF e XMP do WebP. Do JPEG fica só a orientação (num EXIF mínimo), para a foto aparecer de pé; o perfil de cor ICC fica. O GIF passa como veio, com o tamanho lido do cabeçalho.
+
+**Imagem provisória.** Enquanto o registro ainda não existe, o formulário recebe um rascunho assinado pelo servidor (`skeleton.files.inline_images.draft_token`), preso à organização, à tabela e à pessoa, com o `sysid` que o registro vai receber. A imagem enviada com ele é provisória (`provisional_until`): só quem enviou a vê, e ela espera `SKELETON_INLINE_IMAGE_DRAFT_HOURS` (padrão 24 horas) pelo registro. Salvar o registro com o texto que a cita a torna definitiva; a que vence é excluída logicamente pelo job [`files.orphans`](#objetos-órfãos), que devolve a cota, e os bytes saem com o [expurgo](#expurgo-de-anexos-excluídos). O `sysid` vem sempre do servidor, nunca do cliente.
+
+**Exibição.** `GET /o/<org>/images/<uuid>/` reautoriza a leitura do registro **a cada pedido**, inclusive o `304`: exige a imagem viva e `available` de um registro que o leitor lê (ou a provisória do próprio leitor); outra pessoa, outra organização, registro excluído, imagem `pending` e acesso revogado respondem 404. A resposta leva `Content-Disposition: inline` só para PNG, JPEG, WebP e GIF revalidados pelo conteúdo, com `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy: same-origin`, `Cache-Control: private, no-cache` e `ETag` pelo `sha256`. `no-cache` (em vez do `no-store` do download) deixa o navegador guardar a imagem e perguntar de novo a cada uso, de modo que a revogação vale no pedido seguinte. Os bytes passam sempre pela aplicação, também no S3 (sem URL pré-assinada), para a página continuar só com `img-src 'self'`.
+
+**Ligação ao salvar ([#1373](https://github.com/alaorneto/skeleton/issues/1373)).** Em toda criação e edição pelo gateway de registros (web, API e importação CSV), as imagens citadas nos campos de `image_fields` são conferidas no servidor, na transação do registro: o texto só cita imagens do próprio registro ou as provisórias de quem salva, que deixam de ser provisórias; a imagem de outro registro, de outra pessoa, de outra organização ou inexistente recusa o campo ("Esta imagem não pertence a este registro. Envie a imagem de novo."; 400 na API). A cópia automática da imagem de outro registro fica de fora: a pessoa envia de novo. A imagem que deixou de ser citada continua anexada até o expurgo do registro, de modo que desfazer, restaurar ou voltar a um texto antigo não quebra a imagem. Apps que gravam o registro pelo próprio serviço usam `FileService.inline_image_upload`, `upload_inline_image` e `bind_inline_images` ([formulários de app](extending.md#imagens-no-texto-formatado)). O envio é idempotente pelo conteúdo: a mesma imagem enviada de novo pela mesma pessoa para o mesmo registro devolve a já guardada.
+
+O texto que cita uma imagem só a desenha onde há organização e membro: na plataforma, no portal e em jobs sem organização, a imagem vira o seu texto alternativo.
 
 ## Cota por organização
 
@@ -131,9 +169,11 @@ Como o download exige `available`, arquivos `pending`, `quarantined` ou `rejecte
 
 Como o upload grava os bytes antes do commit da linha no banco, um rollback ou queda entre as duas etapas pode deixar um objeto sem metadado correspondente. O job periódico `files.orphans` (a cada 6 horas, por organização) lista `org/<organização>/` no armazenamento e remove apenas objetos **sem nenhuma linha `Attachment`** cuja idade exceda o prazo de carência (`SKELETON_FILES_ORPHAN_GRACE_SECONDS`, padrão 1 hora, para não interferir em uploads em andamento). Objetos ligados a linhas vivas ou excluídas logicamente nunca são removidos por esse job, preservando a capacidade de restauração.
 
+Antes de listar o armazenamento, o mesmo job exclui logicamente as [imagens provisórias](#imagens-do-texto-formatado) vencidas, devolvendo a cota; os bytes delas saem com o expurgo.
+
 O mesmo job também inspeciona `org/<organização>/branding/`, onde fica o logo da organização ([#168](https://github.com/alaorneto/skeleton/issues/168)): o logo ativo (`OrganizationSettings.logo_key`) é preservado, enquanto arquivos substituídos ou deixados por rollback são removidos após a carência (a troca e a remoção pela tela já apagam o objeto anterior depois do commit). O logo não consome a cota de anexos.
 
-Também inspeciona `org/<organização>/documents/` ([documentos](documents.md#imagens)): preserva as imagens de todo template, vivo ou excluído logicamente, os PDFs das prévias de template, os PDFs de todo documento emitido e as imagens que um documento à espera da renderização ainda cita; uma imagem substituída sai depois da carência, quando nada mais a cita.
+Também inspeciona `org/<organização>/documents/` ([documentos](documents.md#imagens)): preserva as imagens de todo template, vivo ou excluído logicamente (do timbre e do texto, [#1392](https://github.com/alaorneto/skeleton/issues/1392)), os PDFs das prévias de template, os PDFs de todo documento emitido e as imagens que um documento à espera da renderização ainda cita; uma imagem substituída sai depois da carência, quando nada mais a cita.
 
 ## Expurgo de anexos excluídos
 

@@ -7,7 +7,8 @@
 // estilo vira <strong>, <em>, <u> ou <s>, e todo atributo fora de href, title e start sai. O schema continua sendo quem decide o que
 // sobrevive: link só https:// ou caminho local, e nada de imagem, tabela, script ou estilo.
 const INLINE_ATTRIBUTE = /(\s)(style|on[a-z]+)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi;
-const KEPT = new Set(["href", "title", "start"]);
+// `src` e `alt` ficam para o schema decidir: só imagem da organização do campo vira imagem (#1371).
+const KEPT = new Set(["href", "title", "start", "src", "alt"]);
 const WRAPPERS = [
   ["strong", /font-weight\s*:\s*(bold|bolder|[6-9]00)\b/],
   ["em", /font-style\s*:\s*(italic|oblique)\b/],

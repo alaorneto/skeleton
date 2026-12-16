@@ -3,11 +3,14 @@
 // Um nó ou marca que o campo não aceita não existe: colar HTML ou digitar um atalho não o
 // cria. As regras parseDOM decidem o que sobrevive a uma colagem de HTML; o resto vira texto.
 // Formatação por `style` chega aqui já convertida em tags (paste.js).
+//
+// A imagem (#1371) só existe com o recurso `image` e só com o caminho de uma imagem da
+// organização do campo (`imageOrganization`): uma <img> colada de outro site nunca vira imagem.
 import { Schema } from "prosemirror-model";
 
-import { LINK_REL, MAX_HEADING_LEVEL, isAllowedLink } from "./dialect.js";
+import { LINK_REL, MAX_HEADING_LEVEL, isAllowedLinkTarget, organizationImages } from "./dialect.js";
 
-export function buildSchema(features) {
+export function buildSchema(features, { imageOrganization = null } = {}) {
   const on = new Set(features);
   const nodes = {
     doc: { content: "block+" },
@@ -21,6 +24,26 @@ export function buildSchema(features) {
       toDOM: () => ["br"],
     },
   };
+  if (on.has("image")) {
+    const accepted = imageOrganization ? organizationImages(imageOrganization) : () => null;
+    nodes.image = {
+      inline: true,
+      group: "inline",
+      atom: true,
+      draggable: true,
+      attrs: { src: {}, alt: { default: "" } },
+      parseDOM: [
+        {
+          tag: "img[src]",
+          getAttrs: dom => {
+            const src = accepted(dom.getAttribute("src"));
+            return src ? { src, alt: (dom.getAttribute("alt") || "").replace(/\s+/g, " ").trim() } : false;
+          },
+        },
+      ],
+      toDOM: node => ["img", { src: node.attrs.src, alt: node.attrs.alt, loading: "lazy", decoding: "async" }],
+    };
+  }
   if (on.has("heading")) {
     nodes.heading = {
       attrs: { level: { default: 2 } },
@@ -78,7 +101,7 @@ export function buildSchema(features) {
           tag: "a[href]",
           getAttrs: dom => {
             const href = dom.getAttribute("href");
-            return isAllowedLink(href) ? { href, title: dom.getAttribute("title") || null } : false;
+            return isAllowedLinkTarget(href) ? { href, title: dom.getAttribute("title") || null } : false;
           },
         },
       ],
