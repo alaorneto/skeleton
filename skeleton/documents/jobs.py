@@ -284,13 +284,16 @@ def resolve_images(
     ``available`` image of ``record``, which the caller has just authorized for the person who
     issued (never a system context). An image of a template must be in the template's
     ``snapshot``, taken at the issue, so a later change of the template changes nothing printed.
-    Every byte comes from the organization's storage, checked against its size and SHA-256. With
+    An image of an app's model (#1393) must be in the snapshot's ``app_images``, of the model the
+    snapshot names, with the app still effective: its bytes come from the app's package. Every
+    other byte comes from the organization's storage; all are checked against size and SHA-256. With
     ``read=False`` only the citations and the limits are checked. Raises ``RenderError`` with
     ``too_many_images``, ``image_unavailable`` or ``images_too_large``.
     """
-    from skeleton.common.links import inline_image_ref, template_image_ref
+    from skeleton.common.links import inline_image_ref, model_image_ref, template_image_ref
     from skeleton.files.inline_images import ImageUnavailable, image_content, record_images
 
+    from .app_templates import available_app_template, text_image_bytes
     from .rendering import Asset, RenderError
     from .storage import read_checked
 
@@ -301,6 +304,8 @@ def resolve_images(
         raise RenderError("too_many_images", f"{len(sources)} images")
     organization = str(organization_id)
     of_template = {str(entry.get("id")): entry for entry in (snapshot or {}).get("images") or ()}
+    model_id = str((snapshot or {}).get("app_template") or "")
+    of_model = {str(entry.get("name")): entry for entry in (snapshot or {}).get("app_images") or ()}
     of_record = [src for src in sources if inline_image_ref(src) is not None]
     rows = {}
     if of_record:
@@ -319,9 +324,15 @@ def resolve_images(
             continue
         ref = template_image_ref(src)
         entry = of_template.get(str(ref[1])) if ref is not None and str(ref[0]) == organization else None
+        if entry is not None:
+            chosen.append((src, "template", entry))
+            continue
+        model_ref = model_image_ref(src)
+        if model_ref is not None and str(model_ref[0]) == organization and model_ref[1] == model_id and model_id:
+            entry = of_model.get(model_ref[2])
         if entry is None:
             raise RenderError("image_unavailable")
-        chosen.append((src, "template", entry))
+        chosen.append((src, "model", entry))
     sizes = [item.size if kind == "record" else int(item.get("size") or 0) for _, kind, item in chosen]
     if sum(sizes) > max_image_bytes():
         raise RenderError("images_too_large")
@@ -330,16 +341,29 @@ def resolve_images(
     for src, kind, item in chosen:
         if kind == "record":
             sysid, digest, content_type = str(item.pk), item.sha256, item.content_type
-        else:
+        elif kind == "template":
             sysid, digest, content_type = str(item["id"]), str(item.get("sha256") or ""), str(item.get("type") or "")
-        printed.append({"sysid": sysid, "sha256": digest, "kind": kind})
+        else:
+            sysid, digest, content_type = "", str(item.get("sha256") or ""), str(item.get("type") or "")
+        # A model's image is known by its name in the package; the others by their row.
+        printed.append(
+            {"name": str(item["name"]), "sha256": digest, "kind": kind}
+            if kind == "model"
+            else {"sysid": sysid, "sha256": digest, "kind": kind}
+        )
         if not read:
             continue
         try:
             if kind == "record":
                 content = image_content(item)
-            else:
+            elif kind == "template":
                 content = read_checked(str(item.get("key") or ""), int(item.get("size") or 0), digest)
+            else:
+                model = available_app_template(model_id)
+                found = text_image_bytes(model, str(item["name"]), digest) if model is not None else None
+                if found is None:
+                    raise ImageUnavailable()
+                content = found[0]
         except ImageUnavailable:
             raise RenderError("image_unavailable") from None
         images[src] = Asset(content, content_type)

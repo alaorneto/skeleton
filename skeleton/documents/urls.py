@@ -27,6 +27,12 @@ urlpatterns = [
         name="template-text-image-upload",
     ),
     path(f"{ORG}documents/images/<uuid:image_id>/", views.template_text_image, name="template-text-image"),
+    # Images of the texts of an app's model (#1393), while the app is effective in the organization.
+    path(
+        f"{ORG}documents/models/<str:model_id>/images/<slug:name>/",
+        views.model_text_image,
+        name="model-text-image",
+    ),
     path(
         f"{ORG}admin/documents/templates/<uuid:template_id>/preview/",
         views.template_preview,

@@ -215,6 +215,7 @@ Uma app pode trazer templates prontos no pacote, declarados em `runtime.document
 | `document-template.json` | `name` (obrigatório, até 120 caracteres), `description`, os campos de página de `PageSpec` (papel, orientação, margens, fonte, numeração, logo e papel timbrado), `header_markdown`, `footer_markdown` e `body_markdown`. Uma chave desconhecida é recusada |
 | `logo.png` ou `logo.jpg` | Opcional; PNG ou JPEG de até 2 MB, provado pelo conteúdo |
 | `letterhead.png` ou `letterhead.jpg` | Opcional; o papel timbrado, com as mesmas regras |
+| `images/` | Opcional; as imagens dos textos ([imagens dos textos do modelo](#imagens-dos-textos-do-modelo)) |
 
 Nenhum outro arquivo é aceito: o modelo é só dado, nunca código, CSS, HTML ou caminho.
 
@@ -237,3 +238,15 @@ Nenhum outro arquivo é aceito: o modelo é só dado, nunca código, CSS, HTML o
 - As imagens ficam no pacote da app e são lidas quando o PDF é gerado.
 
 Na tela de templates, a seção **Modelos das apps** lista os modelos das apps efetivas. "Usar como base" copia um modelo para um template da organização (página, textos e imagens, gravadas no armazenamento dela) com `based_on` igual ao código do modelo. Daí em diante, a cópia ativa ocupa o lugar do modelo: ela é oferecida no lugar dele, e uma emissão que cita o código do modelo usa a cópia.
+
+### Imagens dos textos do modelo
+
+O corpo, o cabeçalho e o rodapé de um modelo podem citar imagens do próprio pacote, como um selo ou uma assinatura institucional ([#1393](https://github.com/alaorneto/skeleton/issues/1393)).
+
+- **Formato:** o diretório `images/` do modelo tem até 16 imagens PNG, JPEG ou WebP, chamadas `<nome>.png`, `<nome>.jpg` ou `<nome>.webp`, com `<nome>` em `[a-z0-9][a-z0-9-]{0,39}`. O tipo é provado pelo conteúdo, e a imagem não pode ter metadados (EXIF, XMP, comentários, blocos de texto). Cada uma tem até 2 MB, e todas somam até 8 MB. SVG, GIF, subdiretórios e links simbólicos são recusados.
+- **Citação:** o texto cita a imagem por `![texto alternativo](model-image:<nome>)`. O esquema `model-image:` só vale no modelo de uma app. Citar uma imagem que não está em `images/` é erro (`unknown_image`), e uma imagem que nenhum texto cita gera o aviso `unused_image` no `package doctor`.
+- **Piso:** um modelo com `images/` exige `DOCUMENT_TEMPLATE_IMAGES_CORE_MINIMUM` (0.33.0) em `compatibility.skeleton`, porque núcleos anteriores recusam o diretório (`core_minimum`). `package build` e `package doctor` conferem tudo sem Django, e na carga o núcleo confere de novo (`skeleton.E064`).
+- **Na emissão:** cada citação vira o endereço da organização, `/o/<org>/documents/models/<modelo>/images/<nome>/`. É por ele que o editor da emissão mostra a imagem. A rota atende só membros da organização onde a app está efetiva, conferida a cada pedido (inclusive o `304`), com `private, no-cache`, `nosniff` e `sandbox`. Os bytes saem do pacote, conferidos pelo tamanho e pelo SHA-256 lidos na carga.
+- **No PDF:** o retrato do documento grava o nome, o tipo, o tamanho e o SHA-256 de cada imagem (`template_snapshot["app_images"]`). O job lê os bytes do pacote e os entrega ao motor em memória. Se a app deixou de estar efetiva ou o arquivo mudou, o documento falha com `image_unavailable`. O selo guarda o nome e o SHA-256 de cada imagem impressa (`images`, com `kind` `model`). Os documentos já selados continuam com o PDF.
+- **"Usar como base":** as imagens viram imagens do texto do template novo ([imagens do texto](#imagens-do-texto)), gravadas no armazenamento da organização, e as citações passam para o endereço delas.
+- Um template da organização e o texto de um registro não citam imagens de modelo.

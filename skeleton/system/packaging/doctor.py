@@ -117,10 +117,12 @@ def _doctor_instance_themes(root, manifest, report):
 
 def _doctor_document_templates(root, manifest, report):
     """Every problem of the document templates the app ships (#1189)."""
-    from .document_templates import document_template_problems
+    from .document_templates import document_template_problems, document_template_warnings
 
     for slug, code, message, path in document_template_problems(root, manifest):
         report("document_template_invalid", message, template=slug, template_code=code, path=path)
+    for slug, code, message, path in document_template_warnings(root, manifest):
+        report("document_template_warning", message, template=slug, template_code=code, path=path, severity="warning")
 
 
 def _doctor_help(root, manifest, report):

@@ -88,12 +88,46 @@ class DetachedInlineImage(HttpResponse):
         else:
             response = FileResponse(storage.open_object(self.storage_key), content_type=self.file_type)
             response["Content-Disposition"] = "inline"
-        response["ETag"] = self.etag
-        response["X-Content-Type-Options"] = "nosniff"
-        response["Content-Security-Policy"] = "sandbox"
-        response["Cache-Control"] = "private, no-cache"
-        response["Referrer-Policy"] = "no-referrer"
-        response["Cross-Origin-Resource-Policy"] = "same-origin"
+        _inline_headers(response, self.etag)
+        if "X-Request-ID" in self:
+            response["X-Request-ID"] = self["X-Request-ID"]
+        return response
+
+
+def _inline_headers(response: HttpResponse, etag: str) -> HttpResponse:
+    response["ETag"] = etag
+    response["X-Content-Type-Options"] = "nosniff"
+    response["Content-Security-Policy"] = "sandbox"
+    response["Cache-Control"] = "private, no-cache"
+    response["Referrer-Policy"] = "no-referrer"
+    response["Cross-Origin-Resource-Policy"] = "same-origin"
+    return response
+
+
+class DetachedInlineBytes(HttpResponse):
+    """An image already in memory (a model's image in an app's package, #1393), served as above.
+
+    Detached like :class:`DetachedInlineImage`, so the response keeps ``private, no-cache``.
+    """
+
+    detached = True
+
+    def __init__(self, content: bytes, *, content_type: str, sha256: str, not_modified: bool = False):
+        super().__init__(status=200)
+        if content_type not in INLINE_IMAGE_TYPES:
+            raise ValueError("Only raster images revalidated by content are served inline.")
+        self.image = content
+        self.file_type = content_type
+        self.etag = f'"{sha256}"'
+        self.not_modified = not_modified
+
+    def materialize(self) -> HttpResponse:
+        if self.not_modified:
+            response = HttpResponseNotModified()
+        else:
+            response = HttpResponse(self.image, content_type=self.file_type)
+            response["Content-Disposition"] = "inline"
+        _inline_headers(response, self.etag)
         if "X-Request-ID" in self:
             response["X-Request-ID"] = self["X-Request-ID"]
         return response

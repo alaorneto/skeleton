@@ -24,6 +24,7 @@ from urllib.parse import SplitResult, urlsplit
 
 __all__ = [
     "INLINE_IMAGE_PATH",
+    "MODEL_IMAGE_PATH",
     "TEMPLATE_IMAGE_PATH",
     "absolute_url_parts",
     "has_unsafe_characters",
@@ -31,6 +32,8 @@ __all__ = [
     "inline_image_ref",
     "is_allowed_link",
     "is_local_path",
+    "model_image_path",
+    "model_image_ref",
     "template_image_path",
     "template_image_ref",
 ]
@@ -41,6 +44,12 @@ INLINE_IMAGE_PATH = re.compile(rf"^/o/(?P<organization>{_UUID})/images/(?P<image
 # An image of the text of a document template (#1392): material of the template, not of a record.
 # Also written in frontend/src/markdown-editor/dialect.js (TEMPLATE_IMAGE_PATH).
 TEMPLATE_IMAGE_PATH = re.compile(rf"^/o/(?P<organization>{_UUID})/documents/images/(?P<image>{_UUID})/$")
+# An image of a document model an app ships (#1393), shown in one organization: the model's id
+# (``<app_id>.<slug>``) and the image's name in the package. Also in dialect.js (MODEL_IMAGE_PATH).
+MODEL_IMAGE_PATH = re.compile(
+    rf"^/o/(?P<organization>{_UUID})/documents/models/(?P<model>[a-z0-9][a-z0-9._-]{{0,119}})"
+    r"/images/(?P<image>[a-z0-9][a-z0-9-]{0,39})/$"
+)
 
 
 def has_unsafe_characters(url: str) -> bool:
@@ -114,3 +123,21 @@ def template_image_ref(url: object) -> tuple[uuid.UUID, uuid.UUID] | None:
 def template_image_path(organization_id: object, image_id: object) -> str:
     """The address the text of a document template stores for one of its images (#1392)."""
     return f"/o/{uuid.UUID(str(organization_id))}/documents/images/{uuid.UUID(str(image_id))}/"
+
+
+def model_image_ref(url: object) -> tuple[uuid.UUID, str, str] | None:
+    """``(organization, model, image)`` when ``url`` is exactly the route of a model's image (#1393)."""
+    if not isinstance(url, str):
+        return None
+    match = MODEL_IMAGE_PATH.match(url)
+    if match is None:
+        return None
+    return uuid.UUID(match["organization"]), match["model"], match["image"]
+
+
+def model_image_path(organization_id: object, model_id: str, name: str) -> str:
+    """The address an issue in one organization uses for the image ``name`` of the model ``model_id``."""
+    path = f"/o/{uuid.UUID(str(organization_id))}/documents/models/{model_id}/images/{name}/"
+    if not MODEL_IMAGE_PATH.match(path):
+        raise ValueError("Not a model image.")
+    return path

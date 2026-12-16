@@ -30,7 +30,7 @@ from typing import Any
 from django.conf import settings
 from django.core.exceptions import ValidationError
 
-from skeleton.common.links import inline_image_ref, template_image_ref
+from skeleton.common.links import inline_image_ref, model_image_ref, template_image_ref
 from skeleton.common.markdown import FEATURES, MarkdownError, MarkdownTooLong, image_sources, render_html
 
 from . import engine
@@ -205,8 +205,8 @@ def _source(text: str, values: Mapping[str, Any], *, allowed, page_counters: boo
 
 
 def _drawable(src: str) -> bool:
-    """An image route of an organization: of a record or of a document template."""
-    return inline_image_ref(src) is not None or template_image_ref(src) is not None
+    """An image route of an organization: of a record, of a document template or of an app's model."""
+    return any(ref(src) is not None for ref in (inline_image_ref, template_image_ref, model_image_ref))
 
 
 def _text_images(text: str, values: Mapping[str, Any], *, allowed, page_counters: bool) -> tuple[str, ...]:

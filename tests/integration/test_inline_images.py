@@ -311,7 +311,8 @@ def test_citing_an_image_of_another_record_person_or_organization_is_refused(sce
     elsewhere = f"/o/{scenario.b.pk}/images/{uuid4()}/"
     missing = f"/o/{scenario.a.pk}/images/{uuid4()}/"
     of_template = f"/o/{scenario.a.pk}/documents/images/{uuid4()}/"  # #1392: a template's, never a record's
-    for url in (foreign_url, other_url, elsewhere, missing, of_template):
+    of_model = f"/o/{scenario.a.pk}/documents/models/org.test.demo.laudo/images/selo/"  # #1393: an app's model
+    for url in (foreign_url, other_url, elsewhere, missing, of_template, of_model):
         with scenario.acting(scenario.member, scenario.a), pytest.raises(ValidationError) as refused:
             from examples.notes.models import Note
 

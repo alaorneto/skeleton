@@ -11,11 +11,18 @@ table offers the models of its own app; ``DocumentPolicy.templates`` may name mo
 explicitly. The organization's active copy of a model (``based_on``, made by "Usar como base") wins
 over the model itself. The images stay in the app's package: they are read from disk when a
 document is rendered, never copied to the organization's storage unless the model is copied.
+
+The texts may cite images of ``images/`` as ``model-image:<name>`` (#1393). An issue in one
+organization sees them at ``/o/<org>/documents/models/<model>/images/<name>/`` (rewritten by
+:func:`localize`), served only while the app is effective there; the PDF gets their bytes in
+memory, checked against the SHA-256 the issue froze.
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -40,9 +47,15 @@ class AppDocumentTemplate:
     body_markdown: str
     path: str  # Absolute directory inside the app; never shown, logged or put in a URL.
     images: tuple[tuple[str, str, str], ...] = ()  # (name, file, content type)
+    # The images of the texts (#1393): (name, file under images/, content type, size, SHA-256).
+    text_images: tuple[tuple[str, str, str, int, str], ...] = ()
 
-    def snapshot(self) -> dict[str, Any]:
-        """What an issued document freezes of the model (the images by the model's id, not by a key)."""
+    def snapshot(self, organization_id: Any = None) -> dict[str, Any]:
+        """What an issued document freezes of the model (the images by the model's id, not by a key).
+
+        With ``organization_id``, the header and the footer cite the images of the texts at the
+        organization's route, and ``app_images`` freezes their names, types, sizes and SHA-256.
+        """
         return {
             **self.page,
             "template_code": self.id,
@@ -52,9 +65,38 @@ class AppDocumentTemplate:
             "logo_type": "",
             "letterhead_key": "",
             "letterhead_type": "",
-            "header_markdown": self.header_markdown,
-            "footer_markdown": self.footer_markdown,
+            "header_markdown": localize(self.header_markdown, self, organization_id),
+            "footer_markdown": localize(self.footer_markdown, self, organization_id),
+            "app_images": [
+                {"name": name, "type": kind, "size": size, "sha256": digest}
+                for name, _file, kind, size, digest in self.text_images
+            ],
         }
+
+
+_CITATION = re.compile(r"(!\[[^\]\n]*\]\(\s*)model-image:([a-z0-9][a-z0-9-]{0,39})(?=[\s)])")
+
+
+def localize(text: str, template: AppDocumentTemplate, organization_id: Any, paths: Any = None) -> str:
+    """``text`` with each ``model-image:<name>`` image at the route of the organization (#1393).
+
+    ``paths`` (name → address) replaces the route, as "Usar como base" does with the copies. Without
+    an organization the text is kept as the package has it.
+    """
+    from skeleton.common.links import model_image_path
+
+    names = {item[0] for item in template.text_images}
+    if not names or (organization_id is None and paths is None):
+        return text
+
+    def swap(match: re.Match) -> str:
+        name = match.group(2)
+        if name not in names:
+            return match.group(0)
+        target = paths[name] if paths is not None else model_image_path(organization_id, template.id, name)
+        return match.group(1) + target
+
+    return _CITATION.sub(swap, text)
 
 
 _CACHE: dict[str, dict[str, AppDocumentTemplate] | None] = {"templates": None}
@@ -80,6 +122,13 @@ def check_declared_template(manifest: Any, declaration: Any) -> tuple[AppDocumen
         package = read_template_directory(declaration.path)
     except DocumentTemplateError as error:
         return None, f"{error.code}: {error}"
+    from skeleton.common.links import model_image_path
+
+    try:
+        for name in package.text_images:
+            model_image_path("00000000-0000-0000-0000-000000000000", identifier, name)
+    except ValueError:
+        return None, f"o identificador {identifier} não forma o endereço das imagens"
     wrong = PageSpec.from_dict(package.page).problems()
     if wrong:
         return None, "campos de página inválidos: " + ", ".join(wrong)
@@ -103,6 +152,10 @@ def check_declared_template(manifest: Any, declaration: Any) -> tuple[AppDocumen
             body_markdown=package.body_markdown,
             path=declaration.path,
             images=tuple((name, file, kind) for name, (file, kind) in sorted(package.images.items())),
+            text_images=tuple(
+                (name, file, kind, size, digest)
+                for name, (file, kind, size, digest) in sorted(package.text_images.items())
+            ),
         ),
         "",
     )
@@ -192,9 +245,18 @@ def _for_table(spec: Any) -> list[AppDocumentTemplate]:
 
 
 def resolved(template: AppDocumentTemplate) -> Any:
+    from skeleton.tenancy.context import current_context
+
     from .services import Resolved
 
-    return Resolved(template.id, template.name, None, template.snapshot(), template.body_markdown)
+    organization_id = current_context().organization_id
+    return Resolved(
+        template.id,
+        template.name,
+        None,
+        template.snapshot(organization_id),
+        localize(template.body_markdown, template, organization_id),
+    )
 
 
 def offered_app_templates(spec: Any, *, exclude: set[str]) -> list[Any]:
@@ -224,6 +286,30 @@ def image_bytes(template: AppDocumentTemplate, name: str) -> tuple[bytes, str] |
             return None
         signature = PNG if kind == "image/png" else JPEG
         if not 0 < len(content) <= IMAGE_MAX_BYTES or not content.startswith(signature):
+            return None
+        return content, kind
+    return None
+
+
+def text_image_bytes(template: AppDocumentTemplate, name: str, sha256: str = "") -> tuple[bytes, str] | None:
+    """The bytes and type of an image of the texts (#1393), read again and checked; None when gone or changed.
+
+    The size and the SHA-256 must be the ones read at load (and ``sha256``, the one an issue froze).
+    """
+    for image, file, kind, size, digest in template.text_images:
+        if image != name:
+            continue
+        if sha256 and sha256 != digest:
+            return None
+        path = Path(template.path) / file
+        try:
+            if path.is_symlink() or not path.is_file() or path.parent.is_symlink():
+                return None
+            with path.open("rb") as stream:
+                content = stream.read(size + 1)
+        except OSError:
+            return None
+        if len(content) != size or hashlib.sha256(content).hexdigest() != digest:
             return None
         return content, kind
     return None

@@ -422,6 +422,30 @@ def template_text_image(request, organization_id, image_id):
     )
 
 
+@tenant_page()
+@require_safe
+def model_text_image(request, organization_id, model_id, name):
+    """An image of the texts of an app's model (#1393), for the members where the app is effective.
+
+    The app is checked on every request (also for the ``304``): once it stops being effective, its
+    images stop being served. The bytes are read from the package and checked again.
+    """
+    from skeleton.files.responses import DetachedInlineBytes
+
+    from .app_templates import available_app_template, text_image_bytes
+
+    model = available_app_template(model_id)
+    found = text_image_bytes(model, name) if model is not None else None
+    if found is None:
+        raise Http404
+    digest = next(item[4] for item in model.text_images if item[0] == name)
+    etag = f'"{digest}"'
+    tags = {tag.strip() for tag in request.headers.get("If-None-Match", "").split(",")}
+    return DetachedInlineBytes(
+        found[0], content_type=found[1], sha256=digest, not_modified=etag in tags or f"W/{etag}" in tags
+    )
+
+
 class DuplicateForm(forms.Form):
     code = forms.SlugField(label=gettext_lazy("Código da cópia"), max_length=60)
     name = forms.CharField(label=gettext_lazy("Nome da cópia"), max_length=service.NAME_MAX)

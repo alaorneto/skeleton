@@ -32,7 +32,7 @@ from markdown_it import MarkdownIt
 from markdown_it.rules_inline.state_inline import Delimiter, StateInline
 from markdown_it.token import Token
 
-from .links import inline_image_ref, is_allowed_link, is_local_path, template_image_ref
+from .links import inline_image_ref, is_allowed_link, is_local_path, model_image_ref, template_image_ref
 
 __all__ = [
     "ALL_FEATURES",
@@ -129,8 +129,8 @@ def organization_images(organization_id) -> ImageSource:
     organization = uuid.UUID(str(organization_id))
 
     def source(src: str) -> str | None:
-        # An image of a record or of a document template (#1392), each at its own route.
-        ref = inline_image_ref(src) or template_image_ref(src)
+        # An image of a record, of a document template (#1392) or of an app's model (#1393).
+        ref = inline_image_ref(src) or template_image_ref(src) or model_image_ref(src)
         return src if ref is not None and ref[0] == organization else None
 
     return source
@@ -304,7 +304,12 @@ def _dialect_core_rule(state) -> None:
 
 def _allowed_link_target(url: str) -> bool:
     """A link target of the dialect: never the image route, which is cited only as an image."""
-    return is_allowed_link(url) and inline_image_ref(url) is None and template_image_ref(url) is None
+    return (
+        is_allowed_link(url)
+        and inline_image_ref(url) is None
+        and template_image_ref(url) is None
+        and model_image_ref(url) is None
+    )
 
 
 def _filter_links(children: list[Token]) -> list[Token]:

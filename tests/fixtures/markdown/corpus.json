@@ -244,6 +244,34 @@
     "html": "<p>x</p>\n"
   },
   {
+    "name": "imagem-de-modelo",
+    "markdown": "![selo](/o/11111111-1111-4111-8111-111111111111/documents/models/org.test.demo.recibo/images/selo/)",
+    "features": [
+      "image"
+    ],
+    "image_organization": "11111111-1111-4111-8111-111111111111",
+    "html": "<p><img src=\"/o/11111111-1111-4111-8111-111111111111/documents/models/org.test.demo.recibo/images/selo/\" alt=\"selo\" loading=\"lazy\" decoding=\"async\"></p>\n"
+  },
+  {
+    "name": "imagem-de-modelo-como-link",
+    "markdown": "[x](/o/11111111-1111-4111-8111-111111111111/documents/models/org.test.demo.recibo/images/selo/)",
+    "features": [
+      "link",
+      "image"
+    ],
+    "image_organization": "11111111-1111-4111-8111-111111111111",
+    "html": "<p>x</p>\n"
+  },
+  {
+    "name": "esquema-model-image-fica-texto",
+    "markdown": "![selo](model-image:selo)",
+    "features": [
+      "image"
+    ],
+    "image_organization": "11111111-1111-4111-8111-111111111111",
+    "html": "<p>![selo](model-image:selo)</p>\n"
+  },
+  {
     "name": "imagem-sem-organizacao",
     "markdown": "![x](/o/11111111-1111-4111-8111-111111111111/images/22222222-2222-4222-8222-222222222222/)",
     "features": [

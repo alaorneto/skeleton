@@ -16,6 +16,10 @@ const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 export const INLINE_IMAGE_PATH = new RegExp(`^/o/(${UUID})/images/(${UUID})/$`);
 // Uma imagem do texto de um template de documento (#1392), igual a TEMPLATE_IMAGE_PATH.
 export const TEMPLATE_IMAGE_PATH = new RegExp(`^/o/(${UUID})/documents/images/(${UUID})/$`);
+// Uma imagem de um modelo de documento trazido por uma app (#1393), igual a MODEL_IMAGE_PATH.
+export const MODEL_IMAGE_PATH = new RegExp(
+  `^/o/(${UUID})/documents/models/([a-z0-9][a-z0-9._-]{0,119})/images/([a-z0-9][a-z0-9-]{0,39})/$`
+);
 const IMAGE_ATTRIBUTES = [["loading", "lazy"], ["decoding", "async"]];
 const ASSET = /^skeleton-asset:[a-z0-9-]{1,64}$/;
 export const MAX_HEADING_LEVEL = 3;
@@ -60,10 +64,16 @@ export function templateImageRef(url) {
   return match ? [match[1], match[2]] : null;
 }
 
-/** As imagens de uma organização (de registro ou de template), no próprio caminho; outra origem é recusada. */
+/** `[organização, modelo, imagem]` quando `url` é exatamente a rota de uma imagem de modelo; senão `null`. */
+export function modelImageRef(url) {
+  const match = typeof url === "string" ? MODEL_IMAGE_PATH.exec(url) : null;
+  return match ? [match[1], match[2], match[3]] : null;
+}
+
+/** As imagens de uma organização (de registro, de template ou de modelo), no próprio caminho; outra origem é recusada. */
 export function organizationImages(organizationId) {
   return src => {
-    const ref = inlineImageRef(src) || templateImageRef(src);
+    const ref = inlineImageRef(src) || templateImageRef(src) || modelImageRef(src);
     return ref && ref[0] === organizationId ? src : null;
   };
 }
@@ -125,7 +135,9 @@ function dialectCoreRule(state) {
 
 /** Um destino de link do dialeto: nunca a rota de imagens, citada só como imagem. */
 export function isAllowedLinkTarget(url) {
-  return isAllowedLink(url) && inlineImageRef(url) === null && templateImageRef(url) === null;
+  return (
+    isAllowedLink(url) && inlineImageRef(url) === null && templateImageRef(url) === null && modelImageRef(url) === null
+  );
 }
 
 /** O texto alternativo de uma imagem, sem marcadores, como o `alt` desenhado. */

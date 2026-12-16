@@ -115,7 +115,7 @@ def _clean(data: Mapping[str, Any], *, current: DocumentTemplate | None = None) 
 
 def _check_text_images(values: Mapping[str, Any], *, template: DocumentTemplate | None) -> None:
     """Each image a text cites must be of ``template`` (#1392): never of a record nor of another one."""
-    from skeleton.common.links import inline_image_ref, template_image_ref
+    from skeleton.common.links import inline_image_ref, model_image_ref, template_image_ref
     from skeleton.common.markdown import MarkdownError, image_sources
     from skeleton.tenancy.context import current_context
 
@@ -130,7 +130,7 @@ def _check_text_images(values: Mapping[str, Any], *, template: DocumentTemplate 
         for src in sources:
             ref = template_image_ref(src)
             foreign = ref is not None and (ref[0] != organization_id or ref[1] not in own)
-            if inline_image_ref(src) is not None or foreign:
+            if inline_image_ref(src) is not None or model_image_ref(src) is not None or foreign:
                 errors[name] = gettext(NOT_THIS_TEMPLATE)
     if errors:
         raise ValidationError(errors, code="image_unavailable")
@@ -265,8 +265,6 @@ def upload_text_image(
     from django.conf import settings
 
     from skeleton.files.image_metadata import ImageRejected, strip_metadata
-    from skeleton.files.quota import QuotaExceeded, reserve
-    from skeleton.files.storage import StorageError, delete, put_stream
 
     _check_revision(expected_revision)
     data = stream.read(IMAGE_MAX_BYTES + 1)
@@ -284,40 +282,52 @@ def upload_text_image(
             code="too_many_pixels",
         )
     digest = hashlib.sha256(stripped).hexdigest()
-    with _write(actor) as organization:
+    with _write(actor):
         _require_unlocked()
         template = _locked(template_id, expected_revision)
         same = template.text_images.filter(sha256=digest).order_by("created_at", "sysid").first()
         if same is not None:
             return same
-        key = object_key(organization.pk)
-        try:
-            put_stream(key, io.BytesIO(stripped), max_bytes=len(stripped))
-        except StorageError:
-            raise ValidationError(gettext("Não foi possível guardar a imagem."), code="storage") from None
-        try:
-            with transaction.atomic():
-                reserve(organization.pk, len(stripped))
-                image = DocumentTemplateImage(
-                    organization=organization,
-                    template=template,
-                    storage_key=key,
-                    content_type=info.content_type,
-                    size=len(stripped),
-                    sha256=digest,
-                    width=info.width,
-                    height=info.height,
-                )
-                image.save()
-        except QuotaExceeded:
-            delete(key)
-            raise ValidationError(
-                gettext("O espaço de armazenamento da organização acabou."), code="quota_exceeded"
-            ) from None
-        except BaseException:
-            delete(key)
-            raise
-        return image
+        return _store_text_image(template, stripped, info)
+
+
+def _store_text_image(template: DocumentTemplate, content: bytes, info: Any, *, sysid: Any = None) -> Any:
+    """Write ``content`` (already proven and without metadata) as an image of ``template``'s texts.
+
+    The bytes count in the organization's quota; the object is removed when the row is not saved.
+    """
+    from skeleton.files.quota import QuotaExceeded, reserve
+    from skeleton.files.storage import StorageError, delete, put_stream
+
+    key = object_key(template.organization_id)
+    try:
+        put_stream(key, io.BytesIO(content), max_bytes=len(content))
+    except StorageError:
+        raise ValidationError(gettext("Não foi possível guardar a imagem."), code="storage") from None
+    try:
+        with transaction.atomic():
+            reserve(template.organization_id, len(content))
+            image = DocumentTemplateImage(
+                sysid=sysid or uuid.uuid4(),
+                organization_id=template.organization_id,
+                template=template,
+                storage_key=key,
+                content_type=info.content_type,
+                size=len(content),
+                sha256=hashlib.sha256(content).hexdigest(),
+                width=info.width,
+                height=info.height,
+            )
+            image.save()
+    except QuotaExceeded:
+        delete(key)
+        raise ValidationError(
+            gettext("O espaço de armazenamento da organização acabou."), code="quota_exceeded"
+        ) from None
+    except BaseException:
+        delete(key)
+        raise
+    return image
 
 
 def readable_text_image(image_id: Any, *, user: Any) -> DocumentTemplateImage:
@@ -353,27 +363,41 @@ def copy_app_template(*, actor: Any, model_id: str) -> DocumentTemplate:
 
     The copy takes the model's page, texts and images (written to the organization's storage) and
     keeps its id in ``based_on``: from then on an issue that names the model uses the copy. The
-    model must be valid and its app effective in the organization; otherwise ``DoesNotExist``.
+    images of the texts (#1393) become images of the copy, and the texts cite them at the copy's
+    route. The model must be valid and its app effective in the organization; otherwise
+    ``DoesNotExist``.
     """
-    import io
-
+    from skeleton.common.links import template_image_path
+    from skeleton.files.image_metadata import ImageRejected, strip_metadata
     from skeleton.files.storage import delete
 
-    from .app_templates import available_app_template, image_bytes
+    from .app_templates import available_app_template, image_bytes, localize, text_image_bytes
 
     with _write(actor) as organization:
         _require_unlocked()
         model = available_app_template(model_id) if isinstance(model_id, str) else None
         if model is None:
             raise DocumentTemplate.DoesNotExist
+        texts: dict[str, tuple[bytes, Any]] = {}
+        for name, *_rest in model.text_images:
+            found = text_image_bytes(model, name)
+            try:
+                _stripped, info = strip_metadata(found[0]) if found is not None else (b"", None)
+            except ImageRejected:
+                info = None
+            if info is None:
+                raise DocumentTemplate.DoesNotExist  # The package changed since it was loaded.
+            texts[name] = (found[0], info)
+        ids = {name: uuid.uuid4() for name in texts}
+        paths = {name: template_image_path(organization.pk, sysid) for name, sysid in ids.items()}
         data = {
             "code": _free_code(model.slug),
             "name": model.name,
             "description": model.description,
             **{name: model.page[name] for name in PAGE_FIELDS},
-            "header_markdown": model.header_markdown,
-            "footer_markdown": model.footer_markdown,
-            "body_markdown": model.body_markdown,
+            "header_markdown": localize(model.header_markdown, model, None, paths),
+            "footer_markdown": localize(model.footer_markdown, model, None, paths),
+            "body_markdown": localize(model.body_markdown, model, None, paths),
         }
         template = DocumentTemplate(organization=organization, **_clean(data), based_on=model.id)
         written: list[str] = []
@@ -386,7 +410,10 @@ def copy_app_template(*, actor: Any, model_id: str) -> DocumentTemplate:
                 written.append(key)
                 setattr(template, key_field, key)
                 setattr(template, type_field, found[1])
-            return _save(template)
+            template = _save(template)
+            for name, (content, info) in texts.items():
+                written.append(_store_text_image(template, content, info, sysid=ids[name]).storage_key)
+            return template
         except BaseException:
             for key in written:
                 delete(key)

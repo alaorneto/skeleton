@@ -6,7 +6,13 @@ Each entry of ``runtime.document_templates`` names a directory of the app with:
   ``skeleton.documents.rendering.PageSpec`` and ``header_markdown``, ``footer_markdown`` and
   ``body_markdown``; any other key is refused, never ignored;
 - optionally ``logo.png`` or ``logo.jpg`` and ``letterhead.png`` or ``letterhead.jpg``, proven by
-  their content.
+  their content;
+- optionally ``images/`` (#1393): up to 16 PNG, JPEG or WebP images for the texts, named
+  ``<name>.<extension>`` with ``<name>`` in ``[a-z0-9][a-z0-9-]{0,39}``, proven by their content,
+  without metadata, at most 2 MB each and 8 MB in all. The texts cite them as
+  ``![alt](model-image:<name>)``; citing an image that is not there is an error, an image no text
+  cites is a warning. A template with ``images/`` needs a core floor of at least
+  ``DOCUMENT_TEMPLATE_IMAGES_CORE_MINIMUM``, because older cores refuse the directory.
 
 Nothing else may be in the directory: a template is data, never code, CSS, HTML or a path. This
 module reads it without Django settings, so it runs where ``package build`` runs. The placeholders
@@ -16,6 +22,7 @@ loads the templates (check E064) and on every issue.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import dataclass, field
@@ -40,6 +47,16 @@ _NAME = re.compile(r"[a-z][a-z0-9_]{0,39}\Z")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 PNG = b"\x89PNG\r\n\x1a\n"
 JPEG = b"\xff\xd8\xff"
+# The images of the texts (#1393); the floor is the core that reads them.
+DOCUMENT_TEMPLATE_IMAGES_CORE_MINIMUM = "0.33.0"
+IMAGES_DIR = "images"
+TEXT_IMAGE_MAX = 16
+TEXT_IMAGES_MAX_BYTES = 8 * 1024 * 1024
+TEXT_IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
+IMAGE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}\Z")
+MODEL_IMAGE_SCHEME = "model-image:"
+# An image of the Markdown dialect whose source uses the scheme: ![alt](model-image:<anything>).
+_MODEL_CITATION = re.compile(r"!\[[^\]\n]*\]\(\s*model-image:([^)\s]*)")
 ERROR_CODES = (
     "archive",
     "missing_file",
@@ -50,6 +67,9 @@ ERROR_CODES = (
     "invalid_placeholder",
     "invalid_image",
     "too_large",
+    "image_metadata",
+    "unknown_image",
+    "core_minimum",
 )
 
 
@@ -73,6 +93,9 @@ class DocumentTemplatePackage:
     footer_markdown: str
     body_markdown: str
     images: dict[str, tuple[str, str]] = field(default_factory=dict)  # name -> (file, content type)
+    # The images of the texts (#1393): name -> (file under images/, content type, size, SHA-256).
+    text_images: dict[str, tuple[str, str, int, str]] = field(default_factory=dict)
+    unused_images: tuple[str, ...] = ()
 
 
 def _page_rules() -> tuple[dict[str, tuple[str, ...]], dict[str, tuple[int, int]], int, dict[str, Any]]:
@@ -178,17 +201,89 @@ def _image(path: Path) -> str:
     raise DocumentTemplateError("invalid_image", "Images must be PNG or JPEG, as their extension says.", path.name)
 
 
+def model_image_citations(text: str) -> list[str]:
+    """The names a text cites as ``model-image:<name>``, in order (the name as written, maybe invalid)."""
+    return [match.group(1) for match in _MODEL_CITATION.finditer(text or "")]
+
+
+def _text_image(path: Path) -> tuple[str, str, int, str]:
+    from skeleton.files.image_metadata import ImageRejected, strip_metadata
+
+    relative = f"{IMAGES_DIR}/{path.name}"
+    if path.is_symlink() or not path.is_file():
+        raise DocumentTemplateError("unexpected_file", "Images must be regular files.", relative)
+    kind = TEXT_IMAGE_TYPES.get(path.suffix)
+    if kind is None or not IMAGE_NAME.fullmatch(path.stem):
+        raise DocumentTemplateError(
+            "unexpected_file",
+            "Images are named <name>.png, .jpg or .webp, the name with lowercase letters, digits and -.",
+            relative,
+        )
+    size = path.stat().st_size
+    if not 0 < size <= IMAGE_MAX_BYTES:
+        raise DocumentTemplateError("too_large", "Images must have at most 2 MB.", relative)
+    content = path.read_bytes()
+    try:
+        stripped, info = strip_metadata(content)
+    except ImageRejected:
+        info = None
+    if info is None or info.content_type != kind:
+        raise DocumentTemplateError(
+            "invalid_image", "Images must be PNG, JPEG or WebP, as their extension says.", relative
+        )
+    if stripped != content:
+        raise DocumentTemplateError(
+            "image_metadata", "Remove the metadata of the image (EXIF, XMP, comments, text chunks).", relative
+        )
+    return relative, kind, size, hashlib.sha256(content).hexdigest()
+
+
+def _text_images(directory: Path) -> dict[str, tuple[str, str, int, str]]:
+    folder = directory / IMAGES_DIR
+    if not folder.exists() and not folder.is_symlink():
+        return {}
+    if folder.is_symlink() or not folder.is_dir():
+        raise DocumentTemplateError("unexpected_file", "images must be a directory.", IMAGES_DIR)
+    entries = sorted(folder.iterdir())
+    if len(entries) > TEXT_IMAGE_MAX:
+        raise DocumentTemplateError("too_large", f"Use at most {TEXT_IMAGE_MAX} images.", IMAGES_DIR)
+    images: dict[str, tuple[str, str, int, str]] = {}
+    for entry in entries:
+        found = _text_image(entry)
+        if entry.stem in images:
+            raise DocumentTemplateError("unexpected_file", f"Only one image named {entry.stem}.", found[0])
+        images[entry.stem] = found
+    if sum(item[2] for item in images.values()) > TEXT_IMAGES_MAX_BYTES:
+        raise DocumentTemplateError("too_large", "The images must have at most 8 MB in all.", IMAGES_DIR)
+    return images
+
+
+def _citations(texts: tuple[str, ...], images: dict[str, Any]) -> tuple[str, ...]:
+    """Check every ``model-image:`` citation and return the images no text cites."""
+    cited = set()
+    for text in texts:
+        for name in model_image_citations(text):
+            if not IMAGE_NAME.fullmatch(name) or name not in images:
+                raise DocumentTemplateError(
+                    "unknown_image", f"The texts cite model-image:{name}, which is not in images/.", TEMPLATE_FILE
+                )
+            cited.add(name)
+    return tuple(sorted(set(images) - cited))
+
+
 def read_template_directory(directory: Path | str) -> DocumentTemplatePackage:
     """The template of ``directory``, or ``DocumentTemplateError`` with the first problem found."""
     directory = Path(directory)
     if directory.is_symlink() or not directory.is_dir():
         raise DocumentTemplateError("missing_file", "The template directory does not exist.")
-    allowed_files = {TEMPLATE_FILE, *(name for names in IMAGE_FILES.values() for name in names)}
+    allowed_files = {TEMPLATE_FILE, IMAGES_DIR, *(name for names in IMAGE_FILES.values() for name in names)}
     entries = sorted(directory.iterdir())
     for entry in entries:
         if entry.name not in allowed_files:
             raise DocumentTemplateError(
-                "unexpected_file", "Only document-template.json, logo and letterhead images are allowed.", entry.name
+                "unexpected_file",
+                "Only document-template.json, logo and letterhead images and images/ are allowed.",
+                entry.name,
             )
     source = directory / TEMPLATE_FILE
     if source.is_symlink() or not source.is_file():
@@ -226,29 +321,67 @@ def read_template_directory(directory: Path | str) -> DocumentTemplatePackage:
             raise DocumentTemplateError("unexpected_file", f"Only one {image} image is allowed.", present[1].name)
         if present:
             images[image] = (present[0].name, _image(present[0]))
+    header = _text(data, "header_markdown", TEXT_LIMITS["header_markdown"], allowed=margins)
+    footer = _text(data, "footer_markdown", TEXT_LIMITS["footer_markdown"], allowed=margins)
+    # The body's own fields come from the tables' policies: only the grammar is checked here.
+    body = _text(data, "body_markdown", TEXT_LIMITS["body_markdown"], allowed=None)
+    text_images = _text_images(directory)
+    unused = _citations((header, footer, body), text_images)
     return DocumentTemplatePackage(
         name=" ".join(name.split()),
         description=" ".join(description.split()),
         page=_page(data),
-        header_markdown=_text(data, "header_markdown", TEXT_LIMITS["header_markdown"], allowed=margins),
-        footer_markdown=_text(data, "footer_markdown", TEXT_LIMITS["footer_markdown"], allowed=margins),
-        # The body's own fields come from the tables' policies: only the grammar is checked here.
-        body_markdown=_text(data, "body_markdown", TEXT_LIMITS["body_markdown"], allowed=None),
+        header_markdown=header,
+        footer_markdown=footer,
+        body_markdown=body,
         images=images,
+        text_images=text_images,
+        unused_images=unused,
     )
 
 
-def document_template_problems(root: Path | str, manifest: dict[str, Any]) -> list[tuple[str, str, str, str]]:
-    """``[(slug, code, message, path)]`` of every declared template; ``[]`` when all are valid."""
-    problems = []
+def _templates(root: Path | str, manifest: dict[str, Any]):
     root = Path(root).resolve()
     for entry in manifest["runtime"].get("document_templates", ()):
         slug, directory = entry["slug"], (root / entry["path"]).resolve()
         if not directory.is_relative_to(root):
-            problems.append((slug, "archive", "The template directory escapes the application root.", entry["path"]))
+            yield (
+                slug,
+                None,
+                DocumentTemplateError("archive", "The template directory escapes the application root.", entry["path"]),
+            )
             continue
         try:
-            read_template_directory(directory)
+            yield slug, read_template_directory(directory), None
         except DocumentTemplateError as error:
+            yield slug, None, error
+
+
+def document_template_problems(root: Path | str, manifest: dict[str, Any]) -> list[tuple[str, str, str, str]]:
+    """``[(slug, code, message, path)]`` of every declared template; ``[]`` when all are valid."""
+    from skeleton_protocol.primitives import _core_floor_at_least
+
+    problems = []
+    floor_ok = _core_floor_at_least(manifest["compatibility"]["skeleton"], DOCUMENT_TEMPLATE_IMAGES_CORE_MINIMUM)
+    for slug, package, error in _templates(root, manifest):
+        if error is not None:
             problems.append((slug, error.code, str(error), error.path))
+        elif package.text_images and not floor_ok:
+            problems.append(
+                (
+                    slug,
+                    "core_minimum",
+                    "Images in the texts require a core minimum of " + DOCUMENT_TEMPLATE_IMAGES_CORE_MINIMUM + ".",
+                    IMAGES_DIR,
+                )
+            )
     return problems
+
+
+def document_template_warnings(root: Path | str, manifest: dict[str, Any]) -> list[tuple[str, str, str, str]]:
+    """``[(slug, code, message, path)]`` of what does not fail: an image of ``images/`` no text cites."""
+    warnings = []
+    for slug, package, _error in _templates(root, manifest):
+        for name in package.unused_images if package is not None else ():
+            warnings.append((slug, "unused_image", f"No text cites model-image:{name}.", package.text_images[name][0]))
+    return warnings

@@ -38,7 +38,7 @@ from django.http import Http404
 from django.utils import timezone
 from django.utils.translation import gettext
 
-from skeleton.common.links import inline_image_path, inline_image_ref, template_image_ref
+from skeleton.common.links import inline_image_path, inline_image_ref, model_image_ref, template_image_ref
 
 from . import services
 from .image_metadata import ImageRejected, strip_metadata
@@ -360,8 +360,9 @@ def bind_images(spec, record, texts: dict[str, Any], *, user) -> None:
         if not isinstance(text, str) or not text:
             continue
         try:
-            # An image of a document template (#1392) belongs to the template, never to a record.
-            if any(template_image_ref(src) for src in image_sources(text, features=("image",))):
+            # An image of a document template (#1392) or of an app's model (#1393) is never a record's.
+            sources = image_sources(text, features=("image",))
+            if any(template_image_ref(src) or model_image_ref(src) for src in sources):
                 errors.setdefault(field, [gettext(NOT_THIS_RECORD)])
         except MarkdownError:
             pass
