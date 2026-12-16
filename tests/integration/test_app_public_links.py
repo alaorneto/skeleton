@@ -274,7 +274,212 @@ def test_the_organization_host_serves_the_link_and_e068_checks_the_handlers(scen
     assert not allowed_global(f"/l/{scenario.b.pk}/token/", site)
     assert public_link_checks() == []
     monkeypatch.setattr(services, "_handlers", {})
-    assert [error.id for error in public_link_checks()] == ["skeleton.E068"]
+    assert [error.id for error in public_link_checks()] == ["skeleton.E068", "skeleton.E068"]  # confirm, verify
     services.register("example_notes.confirm", lambda visit: None)
+    services.register("example_notes.verify", lambda visit: None)
     services.register("example_notes.undeclared", lambda visit: None)
     assert [error.id for error in public_link_checks()] == ["skeleton.E068"]
+
+
+# Permanent links (#1404): no validity, GET only, the declared query and the attached document.
+
+
+def permanent(organization, record_id, *, actor=None):
+    return issue(organization, record_id, actor=actor, scope="verify", expires_at=None)
+
+
+def recording(monkeypatch, scope, answer):
+    """Swap the handler of ``scope`` for one that records each visit and answers ``answer(visit)``."""
+    seen = []
+
+    def handler(visit):
+        seen.append(visit)
+        return answer(visit)
+
+    monkeypatch.setitem(
+        services._handlers, ("example_notes", scope), services.PublicLinkRegistration("example_notes", scope, handler)
+    )
+    return seen
+
+
+@pytest.fixture
+def document(scenario, note):
+    """A rendered document of the note, read by the scenario's member."""
+    from skeleton.documents import templates as template_service
+    from skeleton.service_api.documents import DocumentService
+    from skeleton.testing.documents import pdf_engine_double
+    from skeleton.testing.jobs import run_pending_jobs
+
+    with acting_as(scenario.admin_a, scenario.a) as actor:
+        template_service.create_template(
+            actor=actor, data={"code": "recibo", "name": "Recibo", "body_markdown": "Recibo de {anotacao}."}
+        )
+    with acting_as(scenario.member, scenario.a) as actor:
+        info = DocumentService().issue(
+            actor=actor, table_key=NOTE, record_id=note.pk, template="recibo", title="Recibo"
+        )
+    with pdf_engine_double():
+        run_pending_jobs()
+    with acting_as(scenario.member, scenario.a) as actor:
+        return info.sysid, DocumentService().content(actor=actor, document_id=info.sysid)
+
+
+def attach(scenario, link, document_id, *, actor=None):
+    call = as_module(APP, PublicLinkService().attach_document)
+    with acting_as(actor or scenario.member, scenario.a) as acting:
+        return call(actor=acting, link_id=link.sysid, document_id=document_id)
+
+
+def test_a_permanent_link_has_no_validity_and_answers_only_get(scenario, note, monkeypatch):
+    seen = recording(monkeypatch, "verify", lambda visit: HttpResponse("ok"))
+    link = permanent(scenario.a, note.pk)
+    assert (link.permanent, link.expires_at) == (True, None)
+    [row] = stored(scenario.a)
+    assert (row.permanent, row.expires_at, row.document_id) == (True, None, None)
+    client = Client()
+    assert client.get(link.path).status_code == 200
+    assert client.head(link.path).status_code == 200
+    later = timezone.now() + timedelta(days=400)
+    monkeypatch.setattr(services.timezone, "now", lambda: later)
+    assert client.get(link.path).status_code == 200  # Past any validity a common link may have.
+    monkeypatch.undo()
+    seen = recording(monkeypatch, "verify", lambda visit: HttpResponse("ok"))
+    unknown = client.get(f"/l/{scenario.a.pk}/{'x' * 43}/")
+    posted = client.post(link.path)
+    assert (posted.status_code, posted.content) == (404, unknown.content)
+    assert seen == [] and stored(scenario.a)[0].uses == 0  # The handler never saw the POST.
+    with system_context(reason="job:example_notes", organization_id=scenario.a.pk):
+        assert as_module(APP, PublicLinkService().revoke)(actor=None, link_id=link.sysid) is True
+    revoked = client.get(link.path)
+    assert (revoked.status_code, revoked.content) == (404, unknown.content)
+
+
+def test_the_validity_follows_the_kind_of_scope(scenario, note):
+    with pytest.raises(InvalidInput):
+        issue(scenario.a, note.pk, scope="verify", expires_at=timezone.now() + timedelta(days=1))
+    with pytest.raises(InvalidInput):
+        issue(scenario.a, note.pk, scope="confirm", expires_at=None)
+    assert stored(scenario.a) == []
+
+
+def test_a_get_hands_the_handler_only_the_declared_query(scenario, note, monkeypatch, settings):
+    settings.SKELETON_PUBLIC_URL = "https://app.example.test"
+    seen = recording(monkeypatch, "verify", lambda visit: HttpResponse("ok"))
+    link = permanent(scenario.a, note.pk)
+    client = Client()
+    client.get(link.path, {"code": ["first", "second"], "other": "x", "_format": "json"})
+    client.get(link.path, {"code": "a" * 300})
+    client.get(link.path)
+    assert [visit.query for visit in seen] == [{"code": "first"}, {"code": "a" * 256}, {}]
+    assert all(visit.permanent and visit.method == "GET" and not visit.has_document for visit in seen)
+    # The handler gets its own address, to point a page back at itself, but never in a repr.
+    assert {visit.url for visit in seen} == {link.url} and link.token not in repr(seen[0])
+    # A scope that declares no query gets none, and a POST of a common link neither.
+    confirmed = recording(monkeypatch, "confirm", lambda visit: HttpResponse("ok"))
+    common = issue(scenario.a, note.pk, max_uses=2)
+    client.get(common.path, {"code": "x"})
+    client.post(f"{common.path}?code=x")
+    assert [(visit.method, visit.query) for visit in confirmed] == [("GET", {}), ("POST", {})]
+
+
+def test_the_attached_document_is_handed_over_to_whoever_has_the_code(scenario, note, document):
+    document_id, content = document
+    link = permanent(scenario.a, note.pk)
+    client = Client()
+    neutral = client.get(f"/l/{scenario.a.pk}/{'x' * 43}/").content
+    # Before the attachment: the right code finds no document.
+    assert client.get(link.path, {"code": note.code}).status_code == 401
+    assert attach(scenario, link, document_id) is True
+    assert attach(scenario, link, document_id) is False  # The same one again: nothing changes.
+    assert stored(scenario.a)[0].document_id == document_id
+    page = client.get(link.path)
+    assert page.status_code == 200 and "Código da anotação" in page.content.decode()
+    wrong = client.get(link.path, {"code": "errado"})
+    assert wrong.status_code == 401 and content not in wrong.content
+    pdf = client.get(link.path, {"code": note.code})
+    assert (pdf.status_code, pdf["Content-Type"], pdf.content) == (200, "application/pdf", content)
+    assert pdf["Content-Disposition"] == 'inline; filename="documento.pdf"'
+    assert "no-store" in pdf["Cache-Control"] and pdf["Referrer-Policy"] == "same-origin"
+    assert pdf["X-Content-Type-Options"] == "nosniff"
+    # A file that no longer matches the seal is never handed over.
+    from tests.integration.test_document_service import _stored
+
+    _stored(scenario, document_id).write_bytes(content[:-1] + b"X")
+    changed = client.get(link.path, {"code": note.code})
+    assert (changed.status_code, changed.content) == (404, neutral)
+
+
+def test_a_handler_that_answers_the_document_without_one_gets_the_neutral_page(scenario, note, monkeypatch):
+    from skeleton.service_api.public_links import PublicLinkDocument
+
+    recording(monkeypatch, "verify", lambda visit: PublicLinkDocument())
+    link = permanent(scenario.a, note.pk)
+    client = Client()
+    neutral = client.get(f"/l/{scenario.a.pk}/{'x' * 43}/").content
+    answer = client.get(link.path)
+    assert (answer.status_code, answer.content) == (404, neutral)
+
+
+def rendered_document(scenario, record):
+    from skeleton.service_api.documents import DocumentService
+    from skeleton.testing.documents import pdf_engine_double
+    from skeleton.testing.jobs import run_pending_jobs
+
+    with acting_as(scenario.member, scenario.a) as actor:
+        info = DocumentService().issue(
+            actor=actor, table_key=NOTE, record_id=record.pk, template="recibo", title="Recibo"
+        )
+    with pdf_engine_double():
+        run_pending_jobs()
+    return info.sysid
+
+
+def test_attach_document_refuses_what_the_person_does_not_read_and_a_second_document(scenario, note, document):
+    from skeleton.service_api.documents import DocumentService
+    from skeleton.service_api.errors import Conflict
+
+    document_id, _ = document
+    link = permanent(scenario.a, note.pk)
+    with pytest.raises(NotFound):
+        attach(scenario, link, document_id, actor=scenario.denied)
+    with pytest.raises(NotFound):
+        attach(scenario, link, uuid.uuid4())
+    with pytest.raises(InvalidInput):
+        attach(scenario, link, "nao-e-uuid")
+    with pytest.raises(NotFound):
+        attach(scenario, IssuedLink(uuid.uuid4(), "verify", "", "", None, 1, "x" * 43), document_id)
+    with acting_as(scenario.member, scenario.a) as acting, pytest.raises(Forbidden):
+        PublicLinkService().attach_document(actor=acting, link_id=link.sysid, document_id=document_id)
+    # A document of organization B, which the same person reads there.
+    foreign = scenario.create(scenario.b, owner=scenario.member, code="b-2", title="De B")
+    with acting_as(scenario.admin_b, scenario.b) as actor:
+        from skeleton.documents import templates as template_service
+
+        template_service.create_template(
+            actor=actor, data={"code": "recibo", "name": "Recibo", "body_markdown": "Recibo de {anotacao}."}
+        )
+    with acting_as(scenario.member, scenario.b) as actor:
+        theirs = DocumentService().issue(
+            actor=actor, table_key=NOTE, record_id=foreign.pk, template="recibo", title="B"
+        )
+    with pytest.raises(NotFound):
+        attach(scenario, link, theirs.sysid)
+    # Not available yet.
+    other = scenario.create(scenario.a, owner=scenario.member, code="n-2", title="Outra")
+    with acting_as(scenario.member, scenario.a) as actor:
+        pending = DocumentService().issue(actor=actor, table_key=NOTE, record_id=other.pk, template="recibo", title="R")
+    with pytest.raises(NotFound):
+        attach(scenario, link, pending.sysid)
+    assert stored(scenario.a)[0].document_id is None
+    # Once attached, the link keeps that document.
+    assert attach(scenario, link, document_id) is True
+    second = rendered_document(scenario, other)
+    with pytest.raises(Conflict) as refused:
+        attach(scenario, link, second)
+    assert refused.value.code == "document_attached"
+    # A revoked link takes no document.
+    revoked = permanent(scenario.a, note.pk)
+    with system_context(reason="job:example_notes", organization_id=scenario.a.pk):
+        as_module(APP, PublicLinkService().revoke)(actor=None, link_id=revoked.sysid)
+    with pytest.raises(NotFound):
+        attach(scenario, revoked, document_id)
