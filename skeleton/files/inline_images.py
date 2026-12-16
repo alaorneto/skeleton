@@ -274,6 +274,59 @@ def readable_image(image_id, *, user):
     return image
 
 
+class ImageUnavailable(Exception):
+    """A cited image is not a live image of the record, or its bytes differ from what was stored."""
+
+
+def record_images(record, sources, *, table_id) -> list:
+    """The images ``sources`` cite, each a live, ``available`` image of ``record`` (#1391); else ``ImageUnavailable``.
+
+    For a printed document: the caller has just authorized the reader of ``record`` (in its own
+    tenant context, never a system one). A source of another organization, of another record, a
+    provisional, deleted or pending image, or an address that is not the image route all fail the
+    same way. The images come back in the order of ``sources``.
+    """
+    from .models import Attachment
+
+    wanted = []
+    for src in sources:
+        ref = inline_image_ref(src)
+        if ref is None or ref[0] != record.organization_id:
+            raise ImageUnavailable()
+        wanted.append(ref[1])
+    if not wanted:
+        return []
+    found = {
+        row.pk: row
+        for row in Attachment.objects.filter(
+            pk__in=wanted,
+            purpose=Attachment.Purpose.INLINE_IMAGE,
+            state=Attachment.State.AVAILABLE,
+            provisional_until__isnull=True,
+            organization_id=record.organization_id,
+            target_table_id=table_id,
+            target_sysid=record.pk,
+        )
+    }
+    if any(image_id not in found for image_id in wanted):
+        raise ImageUnavailable()
+    return [found[image_id] for image_id in wanted]
+
+
+def image_content(image) -> bytes:
+    """The stored bytes of ``image``, checked against its size and SHA-256; else ``ImageUnavailable``."""
+    from . import storage
+
+    try:
+        with storage.open_object(image.storage_key) as stream:
+            data = stream.read(image.size + 1)
+    except (OSError, storage.StorageError):
+        raise ImageUnavailable() from None
+    if len(data) != image.size or hashlib.sha256(data).hexdigest() != image.sha256:
+        raise ImageUnavailable()
+    return data
+
+
 # --------------------------------------------------------------------------- citations (#1373)
 
 

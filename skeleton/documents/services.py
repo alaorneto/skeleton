@@ -26,7 +26,7 @@ from django.utils.translation import gettext
 
 from skeleton.common.markdown import MAX_SOURCE_LENGTH
 
-from .fields import BODY_FIXED, validate_text
+from .fields import BODY_FIXED, expand_markdown, validate_text
 from .models import Document, DocumentTemplate
 
 RENDER_JOB = "documents.render"
@@ -218,7 +218,8 @@ def _values(spec: Any, record: Any, values: Mapping[str, Any] | None) -> dict[st
     result = {}
     for name in policy.fields:
         text = format_value(merged.get(name))
-        if len(text) > VALUE_MAX:
+        # A formatted text field (#1391) is Markdown as long as the body: printed by expand_markdown.
+        if len(text) > (MAX_SOURCE_LENGTH if name in policy.markdown_fields else VALUE_MAX):
             raise ValidationError(
                 {"values": gettext("Valor longo demais em %(name)s.") % {"name": name}}, code="too_long"
             )
@@ -243,6 +244,28 @@ def _organization_name() -> str:
     from .jobs import organization_name
 
     return organization_name()
+
+
+def _check_images(spec: Any, record: Any, body: str, values: Mapping[str, str]) -> None:
+    """Refuse at once a body citing images that are not of the record (#1391); the job checks again."""
+    from skeleton.files.inline_images import NOT_THIS_RECORD, ImageUnavailable, record_images
+
+    from .jobs import max_images
+    from .rendering import RenderError, body_images
+
+    try:
+        sources = body_images(body, values)
+    except RenderError as error:
+        raise ValidationError({"body_markdown": gettext("Texto inválido.")}, code=error.code) from None
+    if len(sources) > max_images():
+        raise ValidationError(
+            {"body_markdown": gettext("Use até %(limit)s imagens no documento.") % {"limit": max_images()}},
+            code="too_many_images",
+        )
+    try:
+        record_images(record, sources, table_id=_table(spec).pk)
+    except ImageUnavailable:
+        raise ValidationError({"body_markdown": gettext(NOT_THIS_RECORD)}, code="image_unavailable") from None
 
 
 def issue(
@@ -282,15 +305,18 @@ def issue(
         body = validate_text(body, allowed=(*BODY_FIXED, *spec.documents.fields))
     except ValidationError as error:
         raise ValidationError({"body_markdown": error.messages}, code=error.code) from None
+    filled = _values(spec, record, values)
+    # The formatted text fields alone on a line go into the body: it is stored as printed (#1391).
+    body = expand_markdown(body, filled, spec.documents.markdown_fields)
     if len(body) > MAX_SOURCE_LENGTH:
         raise ValidationError({"body_markdown": gettext("Texto longo demais.")}, code="too_long")
-    filled = _values(spec, record, values)
     filled.update(
         organizacao=_organization_name(),
         titulo=title_text,
         numero=number_text,
         data=formats.date_format(timezone.localdate(), "SHORT_DATE_FORMAT"),
     )
+    _check_images(spec, record, body, filled)
     document = Document(
         organization_id=record.organization_id,
         target_table=_table(spec),
@@ -422,6 +448,7 @@ def derive(*, actor: Any, document_id: Any, content: Any, label: Any, idempotenc
                 size=size,
                 sha256=hashlib.sha256(data).hexdigest(),
                 page_count=original.page_count,
+                images=original.images,
                 requested_by=actor,
                 rendered_at=timezone.now(),
                 idempotency_key=idempotency_key,

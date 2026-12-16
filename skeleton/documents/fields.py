@@ -7,6 +7,11 @@ ASCII punctuation sign of the value is escaped for Markdown before the text is r
 value never opens a link, a heading or an emphasis. The page placeholders exist only in the
 header, the footer and the format of the page number, where they become the page counters of the
 PDF.
+
+A placeholder of a formatted text field of the record (``DocumentPolicy.markdown_fields``, #1391)
+alone on a line of the body is the exception: :func:`expand_markdown` puts the field's Markdown in
+its place when the document is issued, so the stored body is the text as printed. Anywhere else
+the same placeholder is text like the others.
 """
 
 from __future__ import annotations
@@ -26,6 +31,7 @@ __all__ = [
     "PAGE_MARK",
     "PAGES_MARK",
     "escape_markdown",
+    "expand_markdown",
     "fill",
     "placeholders",
     "strip_marks",
@@ -98,3 +104,31 @@ def fill(text: str, values: Mapping[str, Any], *, page_counters: bool = False) -
         else:
             parts.append(escape_markdown(values.get(segment.name)))
     return "".join(parts)
+
+
+def _literal_braces(text: str) -> str:
+    """Markdown inserted into a body: its braces are literal, so it never adds a placeholder."""
+    return text.replace("{", "{{").replace("}", "}}")
+
+
+def expand_markdown(text: str, values: Mapping[str, Any], names: Collection[str]) -> str:
+    """``text`` with each line that is exactly ``{name}`` (``name`` in ``names``) replaced by its Markdown.
+
+    The value comes in as blocks of its own (a blank line around it), with the page marks and the
+    control characters removed and every brace made literal; an empty value removes the line. A
+    placeholder that shares its line with anything else is left for :func:`fill`, as text.
+    """
+    if not names:
+        return text
+    wanted = set(names)
+    lines = []
+    for line in text.split("\n"):
+        match = re.fullmatch(r"\{([a-z][a-z0-9_]{0,39})\}", line)
+        if match is None or match.group(1) not in wanted:
+            lines.append(line)
+            continue
+        value = strip_marks(str(values.get(match.group(1)) or ""))
+        value = _CONTROL.sub("", value.replace("\r\n", "\n").replace("\r", "\n")).strip("\n")
+        if value:
+            lines.extend(("", _literal_braces(value), ""))
+    return "\n".join(lines)

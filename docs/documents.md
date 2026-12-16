@@ -13,7 +13,7 @@ O motor é o [WeasyPrint](https://weasyprint.org/), que transforma HTML e CSS pa
 
 ## Renderização
 
-`skeleton.documents.rendering.render_pdf(spec, *, title, body_markdown, header_markdown, footer_markdown, values, assets)` transforma o texto e o template num PDF ([#1184](https://github.com/alaorneto/skeleton/issues/1184)). É uma função pura, sem banco: quem chama entrega o texto, os valores já formatados e as imagens em memória, e recebe `RenderedPdf(content, page_count)` ou `RenderError` com um `code`.
+`skeleton.documents.rendering.render_pdf(spec, *, title, body_markdown, header_markdown, footer_markdown, values, assets, images)` transforma o texto e o template num PDF ([#1184](https://github.com/alaorneto/skeleton/issues/1184)). É uma função pura, sem banco: quem chama entrega o texto, os valores já formatados e as imagens em memória, e recebe `RenderedPdf(content, page_count)` ou `RenderError` com um `code`.
 
 ### Página e timbre (`PageSpec`)
 
@@ -28,11 +28,11 @@ Todo campo é enumerado ou limitado. Um valor fora da lista gera `invalid_spec`,
 | `logo_position`, `logo_height_mm` | `left`, `center` ou `right` no cabeçalho; 5 a 40 mm de altura |
 | `letterhead_pages` | O papel timbrado (imagem de fundo da página inteira) em `all` as páginas ou só na `first` |
 
-As imagens (`assets`) são só `logo` e `letterhead`, em PNG ou JPEG.
+As imagens do timbre (`assets`) são só `logo` e `letterhead`, em PNG ou JPEG. As imagens do corpo chegam em `images` ([imagens no corpo](#imagens-no-corpo)).
 
 ### Texto e marcadores
 
-O corpo, o cabeçalho e o rodapé são Markdown do [dialeto fechado](ui-design.md) do núcleo: ênfase, sublinhado, tachado, código, títulos de 1 a 3, listas, citação e links `https://` ou caminhos locais. HTML bruto, imagens e tabelas viram texto.
+O corpo, o cabeçalho e o rodapé são Markdown do [dialeto fechado](ui-design.md) do núcleo: ênfase, sublinhado, tachado, código, títulos de 1 a 3, listas, citação e links `https://` ou caminhos locais. O corpo aceita também as imagens do registro ([imagens no corpo](#imagens-no-corpo)). HTML bruto e tabelas viram texto, e o cabeçalho e o rodapé não desenham imagens do texto.
 
 Os marcadores seguem a gramática fechada das notificações. `{campo}` é um marcador, `{{` e `}}` são chaves literais, e qualquer outra chave é um erro. Não existe acesso a atributo nem formatação.
 
@@ -43,9 +43,22 @@ Os marcadores seguem a gramática fechada das notificações. `{campo}` é um ma
 
 O valor de um marcador entra **como texto**. Toda pontuação dele é escapada antes do Markdown, e quebras de linha viram espaço. Assim, um valor como `**x** [y](https://…)` aparece literalmente e nunca abre ênfase, link ou título.
 
+A única exceção é um campo de texto formatado declarado em `DocumentPolicy.markdown_fields` ([#1391](https://github.com/alaorneto/skeleton/issues/1391)). Quando o marcador ocupa sozinho uma linha do corpo (`{descricao}`, sem espaço nem outro texto na linha), a emissão põe no lugar dele o Markdown do campo, com as imagens do registro, como blocos próprios. As chaves desse texto viram chaves literais, então ele nunca acrescenta marcador. O corpo gravado no documento já é o texto como foi impresso. Em qualquer outro lugar, como `Resumo: {descricao}`, o mesmo marcador entra como texto escapado.
+
+### Imagens no corpo
+
+O corpo desenha as imagens do registro alvo, citadas pelo endereço fixo `/o/<org>/images/<imagem>/` ([imagens do texto formatado](files.md#imagens-do-texto-formatado)) ([#1391](https://github.com/alaorneto/skeleton/issues/1391)). Qualquer outro endereço de imagem fica só com o texto alternativo, como nas páginas.
+
+- **No job, nunca no motor:** `rendering.body_images(body_markdown, values)` lista, sem banco, as imagens que o corpo cita. Antes de chamar `render_pdf`, o job `documents.render` confere cada uma no contexto de quem emitiu, logo depois de conferir de novo o acesso ao registro. A imagem precisa estar viva, `available`, ser do registro alvo e não ser provisória. Os bytes saem do armazenamento da organização, conferidos pelo tamanho e pelo SHA-256 gravados, e chegam ao motor em `images` (endereço citado → `Asset`). No HTML, cada imagem vira `skeleton-asset:image-<n>`. O motor continua sem rede e sem disco, e nunca se abre `system_context` para ler uma imagem.
+- **Formatos:** PNG, JPEG, WebP e GIF vão direto ao motor, que lê imagens com o Pillow. O GIF sai pelo primeiro quadro, e o JPEG entra no PDF byte a byte. Se o Pillow instalado não ler WebP, o documento falha com `renderer_unavailable`. Essa matriz é testada com o WeasyPrint 70 em `tests/unit/test_documents_images.py`.
+- **No PDF:** a imagem ocupa no máximo a largura útil da página (`max-width: 100%`), não é cortada entre páginas (`break-inside: avoid`) e leva o texto alternativo como `alt`.
+- **Nunca sem a imagem:** uma imagem citada que não chega ao motor falha a renderização com `image_unavailable`, sem PDF gravado. Como o documento selado é definitivo, um PDF sem a imagem não teria correção.
+- **Limites:** até `SKELETON_DOCUMENTS_MAX_IMAGES` (padrão 50) imagens e `SKELETON_DOCUMENTS_MAX_IMAGE_BYTES` (padrão 20 MB) somados por documento. A emissão já recusa no campo do texto uma imagem de outro registro e o excesso de imagens. O job confere tudo de novo, porque a imagem pode ter sido excluída ou o acesso revogado nesse meio-tempo.
+
 ### Segurança
 
-- **Sem rede nem disco:** o `url_fetcher` da renderização só atende `skeleton-asset:logo` e `skeleton-asset:letterhead`, a partir da memória. Qualquer outro endereço (`file:`, `http:`, `https:`, `data:`) é recusado e registrado em log com `reason_code=asset_refused`. O HTML gerado pelo núcleo só aponta para esses dois.
+- **Sem rede nem disco:** o `url_fetcher` da renderização só atende `skeleton-asset:logo`, `skeleton-asset:letterhead` e as imagens do corpo (`skeleton-asset:image-<n>`), a partir da memória. Qualquer outro endereço (`file:`, `http:`, `https:`, `data:`) é recusado e registrado em log com `reason_code=asset_refused`. O HTML gerado pelo núcleo só aponta para esses endereços.
+- **Imagens já autorizadas:** as imagens do corpo chegam ao motor como bytes que o job já autorizou no contexto de quem emitiu. A chave do armazenamento nunca sai do núcleo.
 - **Sem HTML vindo de fora:** o texto passa pelo dialeto Markdown, que escapa todo `<`, e os valores passam pelo escape descrito acima.
 
 ### Limites e códigos de falha
@@ -53,11 +66,14 @@ O valor de um marcador entra **como texto**. Toda pontuação dele é escapada a
 | Código | Quando |
 |---|---|
 | `renderer_unavailable` | O motor de PDF não está instalado |
-| `invalid_spec` | Campo de `PageSpec` fora do permitido ou imagem que não é PNG/JPEG |
+| `invalid_spec` | Campo de `PageSpec` fora do permitido, imagem do timbre que não é PNG/JPEG ou imagem do corpo fora de PNG, JPEG, WebP e GIF |
 | `invalid_placeholder`, `unknown_placeholder` | Marcador mal formado ou que o lugar não aceita |
 | `too_long` | Texto acima do limite do dialeto (100.000 caracteres) |
 | `too_many_pages` | Mais páginas que `SKELETON_DOCUMENTS_MAX_PAGES` (padrão 200) |
 | `too_large` | PDF maior que `SKELETON_DOCUMENTS_MAX_BYTES` (padrão 20 MB) |
+| `image_unavailable` | Imagem do corpo excluída, de outro registro, provisória, com bytes diferentes dos gravados ou sem acesso de quem emitiu |
+| `too_many_images` | Mais imagens no corpo que `SKELETON_DOCUMENTS_MAX_IMAGES` (padrão 50) |
+| `images_too_large` | Imagens do corpo somando mais que `SKELETON_DOCUMENTS_MAX_IMAGE_BYTES` (padrão 20 MB) |
 
 Os logs de progresso do motor (`weasyprint`, `fontTools`) ficam em `WARNING`.
 
@@ -114,6 +130,7 @@ Uma tabela só emite documentos se declarar `TableSpec(documents=DocumentPolicy(
 | `values` | `values(registro) -> {campo: valor}`, declarado em código, preenche os campos a partir do registro. Datas saem no formato da pessoa, `None` vazio e booleanos como "Sim"/"Não" |
 | `templates` | Os códigos de template permitidos (`None`: todos os ativos e os modelos da app da tabela) |
 | `issue_action` | A ação exigida no registro para emitir: `read`, `create` ou `update` (padrão) |
+| `markdown_fields` | Os campos de `fields` cujo valor é Markdown do dialeto, como um campo de texto formatado com imagens. Sozinho numa linha, o marcador imprime o texto formatado; em outro lugar, sai como texto ([#1391](https://github.com/alaorneto/skeleton/issues/1391)) |
 
 ### Quem emite e quem lê
 
@@ -122,7 +139,7 @@ Uma tabela só emite documentos se declarar `TableSpec(documents=DocumentPolicy(
 | Emitir | `read` e `issue_action` no registro alvo |
 | Ver, acompanhar e baixar | `read` no registro alvo, conferido de novo a cada pedido |
 
-Um registro inexistente, de outra organização, excluído, não legível ou de uma tabela sem política responde 404. A emissão valida o template (ativo e permitido pela política), o título (até 200 caracteres), o número (até 60), o corpo (marcadores conhecidos, até 100.000 caracteres) e os valores (só os campos da política, até 1.000 caracteres cada).
+Um registro inexistente, de outra organização, excluído, não legível ou de uma tabela sem política responde 404. A emissão valida o template (ativo e permitido pela política), o título (até 200 caracteres), o número (até 60), o corpo (marcadores conhecidos, até 100.000 caracteres) e os valores (só os campos da política, até 1.000 caracteres cada, ou 100.000 nos `markdown_fields`). As imagens do corpo precisam ser do registro alvo, até o limite de imagens.
 
 Os marcadores fixos são preenchidos na emissão e gravados com o documento: `{organizacao}`, `{titulo}`, `{numero}` e `{data}` (a data da emissão).
 
@@ -143,6 +160,7 @@ O job roda no contexto de quem emitiu e confere de novo o acesso ao registro (`f
 
 - O PDF fica em `org/<organização>/documents/<uuid>`, chave sensível (`storage_key`), e conta na cota de armazenamento da organização ([arquivos](files.md#cota-por-organização)).
 - O documento guarda o tamanho, o SHA-256 e o número de páginas, e um retrato do template (`template_snapshot`): página, timbre, cabeçalho e rodapé no momento da emissão.
+- O documento guarda também o `sysid` e o SHA-256 de cada imagem impressa no corpo (`images`). Esse retrato entra no selo, e `verify_seal` acusa qualquer divergência. Um PDF derivado leva as imagens do original.
 - Ao ficar `available`, o documento é selado: o conteúdo, o retrato, o arquivo e o hash ficam congelados no banco, e o documento selado não pode ser excluído. Para corrigir, emita outro documento.
 - `title`, `body_markdown` e `values` são dados pessoais: saem como `[REDACTED]` na auditoria.
 

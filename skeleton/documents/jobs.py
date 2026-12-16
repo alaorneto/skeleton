@@ -199,13 +199,14 @@ def _render(actor: Any, document: Any, stored: list[str]) -> str:
 
     try:
         spec = document_spec(document.target_table.model_label)
-        issuable_target(spec, document.target_sysid, user=actor)
+        record = issuable_target(spec, document.target_sysid, user=actor)
     except (Http404, PermissionDenied):
         return "forbidden"
     document.state = document.State.RENDERING
     document.save(update_fields={"state"})
     snapshot = document.template_snapshot or {}
     try:
+        images, printed = body_images_of(document, record)
         result = render_pdf(
             PageSpec.from_dict(snapshot),
             title=document.title,
@@ -214,6 +215,7 @@ def _render(actor: Any, document: Any, stored: list[str]) -> str:
             footer_markdown=snapshot.get("footer_markdown", ""),
             values=document.values,
             assets=assets_of(snapshot),
+            images=images,
         )
     except RenderError as error:
         return error.code
@@ -233,9 +235,54 @@ def _render(actor: Any, document: Any, stored: list[str]) -> str:
     document.sha256 = hashlib.sha256(result.content).hexdigest()
     document.page_count = result.page_count
     document.rendered_at = timezone.now()
-    document.save(update_fields={"state", "storage_key", "size", "sha256", "page_count", "rendered_at"})
+    document.images = printed
+    document.save(update_fields={"state", "storage_key", "size", "sha256", "page_count", "rendered_at", "images"})
     seal_record(document, user=actor, expected_revision=document.revision)
     return ""
+
+
+def max_images() -> int:
+    from django.conf import settings
+
+    return int(getattr(settings, "SKELETON_DOCUMENTS_MAX_IMAGES", 50))
+
+
+def max_image_bytes() -> int:
+    from django.conf import settings
+
+    return int(getattr(settings, "SKELETON_DOCUMENTS_MAX_IMAGE_BYTES", 20 * 1024 * 1024))
+
+
+def body_images_of(document: Any, record: Any) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    """The bytes of the images the body cites and what the seal records of them (#1391).
+
+    Runs in the job, in the context of the person who issued, right after ``record`` was authorized
+    again: each image must be a live, ``available`` image of that record (never a system context),
+    read from the organization's storage and checked against its SHA-256. Raises ``RenderError``
+    with ``too_many_images``, ``image_unavailable`` or ``images_too_large``.
+    """
+    from skeleton.files.inline_images import ImageUnavailable, image_content, record_images
+
+    from .rendering import Asset, RenderError, body_images
+
+    sources = body_images(document.body_markdown, document.values)
+    if not sources:
+        return {}, []
+    if len(sources) > max_images():
+        raise RenderError("too_many_images", f"{len(sources)} images")
+    try:
+        rows = record_images(record, sources, table_id=document.target_table_id)
+    except ImageUnavailable:
+        raise RenderError("image_unavailable") from None
+    if sum(row.size for row in rows) > max_image_bytes():
+        raise RenderError("images_too_large")
+    images = {}
+    for src, row in zip(sources, rows, strict=True):
+        try:
+            images[src] = Asset(image_content(row), row.content_type)
+        except ImageUnavailable:
+            raise RenderError("image_unavailable") from None
+    return images, [{"sysid": str(row.pk), "sha256": row.sha256} for row in rows]
 
 
 def _delete(key: str) -> None:

@@ -1208,6 +1208,7 @@ register(
 - `values` roda no job de emissão e na tela, com o registro já autorizado; devolva só campos declarados em `fields` e nada que a pessoa não possa ler.
 - `issue_action` (padrão `update`) é a ação exigida no registro para emitir; ver e baixar exigem `read`.
 - `templates` restringe os códigos de template oferecidos; sem ele, valem todos os templates ativos da organização.
+- `markdown_fields` (desde a 0.33.0) lista os campos de `fields` cujo valor é Markdown do dialeto, como um campo de texto formatado do registro. O marcador sozinho numa linha do corpo (`{descricao}`) imprime o texto formatado e as imagens do registro; em outro lugar, sai como texto escapado ([imagens no corpo](documents.md#imagens-no-corpo)). As imagens precisam ser do registro de onde se emite.
 - Uma app que precisa funcionar em núcleos anteriores ao 0.22.0 importa `DocumentPolicy` dentro de `try`/`except ImportError`, como `examples/notes`.
 
 ## Integrações externas das apps

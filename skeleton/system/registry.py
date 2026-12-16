@@ -59,12 +59,18 @@ class DocumentPolicy:
     API). ``templates`` limits the template codes offered (``None``: every active template, plus
     the models of the table's app). Issuing needs ``read`` and ``issue_action`` on the record
     (``update`` by default); reading and downloading need ``read``.
+
+    ``markdown_fields`` (#1391) are the names of ``fields`` whose value is Markdown of the dialect,
+    such as a formatted text field of the record with its images. Alone on a line of the body
+    (``{descricao}``) such a placeholder prints the formatted text, images included; anywhere else
+    it is escaped text like the others. The images must be of the record the document is issued from.
     """
 
     fields: tuple[str, ...] = ()
     values: Callable[[Any], Any] | None = None
     templates: tuple[str, ...] | None = None
     issue_action: str = "update"
+    markdown_fields: tuple[str, ...] = ()
 
     def __post_init__(self):
         import re
@@ -87,6 +93,12 @@ class DocumentPolicy:
             raise ValueError("DocumentPolicy.issue_action is read, create or update.")
         if self.values is not None and not callable(self.values):
             raise TypeError("DocumentPolicy.values must be callable.")
+        if isinstance(self.markdown_fields, str) or not all(isinstance(name, str) for name in self.markdown_fields):
+            raise TypeError("DocumentPolicy.markdown_fields must be a tuple of placeholder names.")
+        object.__setattr__(self, "markdown_fields", tuple(self.markdown_fields))
+        unknown = sorted(set(self.markdown_fields) - set(self.fields))
+        if unknown:
+            raise ValueError(f"DocumentPolicy.markdown_fields names fields it does not offer: {unknown}.")
 
 
 @dataclass(frozen=True)

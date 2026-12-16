@@ -196,6 +196,8 @@ class Document(SealableMixin, OrganizationRecord):
         "self", on_delete=models.PROTECT, null=True, blank=True, related_name="derivations"
     )
     derivation_label = models.CharField(max_length=80, blank=True, default="")
+    # The images printed in the body (#1391): ``{"sysid", "sha256"}`` of each, in order, sealed with it.
+    images = models.JSONField(default=list, blank=True)
 
     immutable_fields = (
         "target_table_id",
@@ -222,6 +224,7 @@ class Document(SealableMixin, OrganizationRecord):
         "sha256",
         "page_count",
         "rendered_at",
+        "images",
     )
     seal_allows_delete = False
     # Only a stored PDF is sealed.

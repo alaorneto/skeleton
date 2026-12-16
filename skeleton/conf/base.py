@@ -386,6 +386,9 @@ SKELETON_TRANSFER_RETENTION_DAYS = env.int("SKELETON_TRANSFER_RETENTION_DAYS", d
 # Printable documents (#1184): a rendering above these limits fails with too_many_pages or too_large.
 SKELETON_DOCUMENTS_MAX_PAGES = env.int("SKELETON_DOCUMENTS_MAX_PAGES", default=200)
 SKELETON_DOCUMENTS_MAX_BYTES = env.int("SKELETON_DOCUMENTS_MAX_BYTES", default=20 * 1024 * 1024)
+# The images of a document's body (#1391): above them it fails with too_many_images or images_too_large.
+SKELETON_DOCUMENTS_MAX_IMAGES = env.int("SKELETON_DOCUMENTS_MAX_IMAGES", default=50)
+SKELETON_DOCUMENTS_MAX_IMAGE_BYTES = env.int("SKELETON_DOCUMENTS_MAX_IMAGE_BYTES", default=20 * 1024 * 1024)
 SKELETON_WEBHOOK_RETENTION_DAYS = env.int("SKELETON_WEBHOOK_RETENTION_DAYS", default=30)
 # API tokens (#45): maximum validity in days of a newly issued token.
 SKELETON_API_TOKEN_MAX_DAYS = env.int("SKELETON_API_TOKEN_MAX_DAYS", default=365)

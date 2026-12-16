@@ -519,6 +519,11 @@ FAILURES = {
     "renderer_unavailable": gettext_lazy("O gerador de PDF não está instalado neste servidor."),
     "too_many_pages": gettext_lazy("O documento passou do limite de páginas."),
     "too_large": gettext_lazy("O PDF passou do tamanho máximo."),
+    "image_unavailable": gettext_lazy(
+        "Uma imagem do texto não está mais disponível neste registro. Insira a imagem de novo e emita outro documento."
+    ),
+    "too_many_images": gettext_lazy("O texto passou do limite de imagens de um documento."),
+    "images_too_large": gettext_lazy("As imagens do texto passaram do tamanho máximo de um documento."),
     "forbidden": gettext_lazy("Você não pode mais ver este template."),
 }
 
@@ -724,11 +729,24 @@ class IssueForm(forms.Form):
     template = forms.CharField(widget=forms.HiddenInput, max_length=120)
     sections = ((None, (("title", 8), ("number", 4), "body_markdown")),)
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, images: Any = None, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         from skeleton.web.markdown_widget import MarkdownTextarea
 
-        self.fields["body_markdown"].widget = MarkdownTextarea()
+        from .rendering import BODY_FEATURES
+
+        # The text takes the images of the record (#1391), sent with the record's own upload context.
+        self.fields["body_markdown"].widget = MarkdownTextarea(features=BODY_FEATURES, images=images)
+
+
+def _record_upload(spec: Any, record: Any, user: Any) -> Any:
+    """Where the issue's editor sends images: the first formatted text field of the record that takes them."""
+    policy = getattr(spec, "attachments", None)
+    if policy is None or not policy.image_fields:
+        return None
+    from skeleton.files.inline_images import upload_context
+
+    return upload_context(spec, policy.image_fields[0], user=user, record=record)
 
 
 @tenant_page()
@@ -762,6 +780,7 @@ def issue_page(request, organization_id, table_key, sysid):
     form = IssueForm(
         request.POST or None,
         initial={"template": chosen.code, "title": chosen.name, "body_markdown": chosen.body_markdown},
+        images=_record_upload(spec, record, request.user),
     )
     status = 200
     if request.method == "POST":
