@@ -164,7 +164,14 @@ PUBLIC_CORE_NAMES: dict[str, frozenset[str] | None] = {
         }
     ),
     "skeleton.service_api.public_links": frozenset(
-        {"IssuedLink", "PublicLinkPage", "PublicLinkService", "PublicLinkVisit", "register_public_link"}
+        {
+            "IssuedLink",
+            "PublicLinkDocument",
+            "PublicLinkPage",
+            "PublicLinkService",
+            "PublicLinkVisit",
+            "register_public_link",
+        }
     ),
     "skeleton.service_api.mail": frozenset({"MailReceipt", "MailService"}),
     # A read kept for the time of one request (#1222).

@@ -2,6 +2,25 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.33.0](https://github.com/alaorneto/skeleton/compare/v0.32.0...v0.33.0) — 2026-12-16
+
+### Funcionalidades
+
+- Destacar e priorizar resultados da busca global com sinais de contexto das apps ([#1382](https://github.com/alaorneto/skeleton/issues/1382)) — PR [#1400](https://github.com/alaorneto/skeleton/pull/1400)
+- Aceitar imagens da organização no dialeto Markdown ([#1371](https://github.com/alaorneto/skeleton/issues/1371)) — PR [#1403](https://github.com/alaorneto/skeleton/pull/1403)
+- Guardar e exibir as imagens do texto formatado no armazenamento da organização ([#1372](https://github.com/alaorneto/skeleton/issues/1372)) — PR [#1403](https://github.com/alaorneto/skeleton/pull/1403)
+- Ligar as imagens ao registro ao salvar e recusar imagens de outros registros ([#1373](https://github.com/alaorneto/skeleton/issues/1373)) — PR [#1403](https://github.com/alaorneto/skeleton/pull/1403)
+- Inserir imagens no editor pelo botão, colando ou arrastando, no ponto do cursor ([#1374](https://github.com/alaorneto/skeleton/issues/1374)) — PR [#1403](https://github.com/alaorneto/skeleton/pull/1403)
+- Levar as imagens do texto formatado para o PDF dos documentos ([#1391](https://github.com/alaorneto/skeleton/issues/1391)) — PR [#1403](https://github.com/alaorneto/skeleton/pull/1403)
+- Permitir imagens no texto dos templates de documento ([#1392](https://github.com/alaorneto/skeleton/issues/1392)) — PR [#1403](https://github.com/alaorneto/skeleton/pull/1403)
+- Permitir imagens no texto dos modelos de documento trazidos por apps ([#1393](https://github.com/alaorneto/skeleton/issues/1393)) — PR [#1403](https://github.com/alaorneto/skeleton/pull/1403)
+- Mostrar os acessos recentes ao abrir a busca global, com limpeza por item e da lista ([#1384](https://github.com/alaorneto/skeleton/issues/1384)) — PR [#1407](https://github.com/alaorneto/skeleton/pull/1407)
+- Oferecer o link público permanente, com consulta e documento anexo ([#1404](https://github.com/alaorneto/skeleton/issues/1404)) — PR [#1405](https://github.com/alaorneto/skeleton/pull/1405)
+
+### Melhorias
+
+- Reduzir e comprimir imagens grandes no navegador antes do envio ([#1375](https://github.com/alaorneto/skeleton/issues/1375)) — PR [#1403](https://github.com/alaorneto/skeleton/pull/1403)
+
 ## [0.32.0](https://github.com/alaorneto/skeleton/compare/v0.31.0...v0.32.0) — 2026-12-16
 
 ### Funcionalidades

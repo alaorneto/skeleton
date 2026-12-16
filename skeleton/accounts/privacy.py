@@ -80,6 +80,7 @@ def _organization_part(user: Any):
         from skeleton.files.models import Attachment
         from skeleton.flows.retention import submissions_of
         from skeleton.notifications.models import NotificationRecipient
+        from skeleton.system.recent_access import export_for_person as recent_accesses_of
         from skeleton.tenancy.models import Membership
 
         membership = Membership.objects.filter(user=user).first()
@@ -112,6 +113,7 @@ def _organization_part(user: Any):
             "notifications": notifications,
             "attachments_uploaded": attachments,
             "flow_submissions": submissions_of(user.pk),
+            "recent_accesses": recent_accesses_of(user.pk),
         }
 
     return collect

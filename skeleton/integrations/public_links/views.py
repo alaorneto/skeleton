@@ -30,7 +30,7 @@ def _refused(request, status):
 
 
 @never_cache
-@require_http_methods(["GET", "POST"])
+@require_http_methods(["GET", "HEAD", "POST"])
 def public_link(request, organization_id: UUID, token: str):
     from skeleton.common.client_ip import client_ip
     from skeleton.service_api.public_links import PublicLinkPage
@@ -48,9 +48,12 @@ def public_link(request, organization_id: UUID, token: str):
         else {}
     )
     form.pop("csrfmiddlewaretoken", None)
+    # The first value of each query parameter (#1404); the service keeps only those the scope declares.
+    query = {name: request.GET.getlist(name)[0] for name in list(request.GET)[:50]} if request.method != "POST" else {}
     try:
         with system_context(reason=services.REASON, organization_id=organization_id):
-            answer = services.visit(organization_id=organization_id, token=token, method=request.method, form=form)
+            method = "GET" if request.method == "HEAD" else request.method
+            answer = services.visit(organization_id=organization_id, token=token, method=method, form=form, query=query)
             if isinstance(answer, PublicLinkPage):
                 answer = render(request, answer.template, dict(answer.context), status=answer.status)
     except services.InvalidPublicLink:

@@ -211,6 +211,11 @@ def _validate_configuration_fields(m, r):
 
 # The subject of a menu entry (#1276): the rail groups the apps of a domain under it.
 NAVIGATION_SUBJECT_CORE_MINIMUM = "0.26.0"
+# ``permanent`` and ``query`` in runtime.public_links (#1404): a link without validity that answers
+# GET with the declared query parameters; ``package build`` writes this floor when an app uses one.
+PERMANENT_PUBLIC_LINKS_CORE_MINIMUM = "0.33.0"
+MAX_PUBLIC_LINK_QUERY = 5
+PUBLIC_LINK_QUERY_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,39}\Z")
 
 
 def _validate_navigation(m, r, label):
@@ -544,8 +549,28 @@ def _validate_integrations(m, r):
         )
     if "public_links" in r:
         _validate_named_entries(
-            r["public_links"], "public_links", "scope", MAX_PUBLIC_LINKS, ("scope", "label"), ("scope",)
+            r["public_links"],
+            "public_links",
+            "scope",
+            MAX_PUBLIC_LINKS,
+            ("scope", "label", "permanent", "query"),
+            ("scope",),
         )
+        for entry in r["public_links"]:
+            if "permanent" in entry and type(entry["permanent"]) is not bool:
+                _fail("runtime.public_links permanent is a boolean.")
+            if "query" in entry:
+                query = entry["query"]
+                if (
+                    not isinstance(query, list)
+                    or not 1 <= len(query) <= MAX_PUBLIC_LINK_QUERY
+                    or len(set(map(str, query))) != len(query)
+                    or not all(isinstance(name, str) and PUBLIC_LINK_QUERY_NAME.fullmatch(name) for name in query)
+                ):
+                    _fail(
+                        f"runtime.public_links query lists 1 to {MAX_PUBLIC_LINK_QUERY} unique parameter names "
+                        "of letters, digits and underscores."
+                    )
 
 
 def _validate_runtime(m, label, prefix, bundled):

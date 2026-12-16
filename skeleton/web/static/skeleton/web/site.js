@@ -1658,14 +1658,16 @@ document.addEventListener("click", async (event) => {
   }
 });
 
-// Command palette (#1257): Ctrl K / Cmd K opens the dialog over the global search. The term goes by
+// Command palette (#1257, #1384): Ctrl K / Cmd K opens the dialog over the global search. The term goes by
 // POST with CSRF to the fragment route and never reaches an address; the server renders the list.
+// Opened without a term (in an organization), it loads recent accesses by POST with CSRF.
 (() => {
   const dialog = document.getElementById("search-palette");
   if (!dialog || typeof dialog.showModal !== "function") return;
   const form = dialog.querySelector("form");
   const input = dialog.querySelector("input[name=q]");
   const results = dialog.querySelector(".palette-results");
+  const recentUrl = dialog.dataset.paletteRecentUrl || "";
   const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
   for (const hint of document.querySelectorAll("[data-palette-hint]")) {
     if (mac) hint.textContent = "⌘ K";  // Elsewhere the translated "Ctrl K" of the template.
@@ -1673,6 +1675,7 @@ document.addEventListener("click", async (event) => {
   }
   let opener = null;
   let timer = 0;
+  let undoTimer = 0;
   let controller = null;
   let active = -1;
   const options = () => [...results.querySelectorAll("[role=option]")];
@@ -1685,15 +1688,55 @@ document.addEventListener("click", async (event) => {
       list[active].scrollIntoView({block: "nearest"});
     } else input.removeAttribute("aria-activedescendant");
   };
+  const armUndoTimer = () => {
+    clearTimeout(undoTimer);
+    const notice = results.querySelector("[data-palette-undo]");
+    if (!notice) return;
+    undoTimer = setTimeout(() => {
+      notice.remove();
+      if (!results.children.length) input.setAttribute("aria-expanded", "false");
+    }, undoDelay);
+  };
+  const renderFragment = html => {
+    results.replaceChildren(document.createRange().createContextualFragment(html));
+    input.setAttribute("aria-expanded", options().length ? "true" : "false");
+    mark(options().length ? 0 : -1);
+    armUndoTimer();
+  };
   const clear = () => {
+    clearTimeout(undoTimer);
     results.replaceChildren();
     input.setAttribute("aria-expanded", "false");
     mark(-1);
   };
+  const csrfData = () => {
+    const data = new FormData();
+    const token = form.querySelector("input[name=csrfmiddlewaretoken]");
+    if (token) data.append("csrfmiddlewaretoken", token.value);
+    return data;
+  };
+  const loadRecent = async () => {
+    if (!recentUrl) return clear();
+    if (controller) controller.abort();
+    controller = new AbortController();
+    try {
+      const response = await fetch(recentUrl, {
+        method: "POST",
+        body: csrfData(),
+        credentials: "same-origin",
+        headers: {"X-Requested-With": "fetch"},
+        signal: controller.signal,
+      });
+      if (!response.ok) return clear();
+      renderFragment(await response.text());
+    } catch (error) {
+      if (error.name !== "AbortError") clear();
+    }
+  };
   const search = async () => {
     const term = input.value.trim();
     if (controller) controller.abort();
-    if (term.length < 2) return clear();
+    if (term.length < 2) return recentUrl ? loadRecent() : clear();
     controller = new AbortController();
     try {
       const response = await fetch(dialog.dataset.paletteUrl, {
@@ -1704,10 +1747,7 @@ document.addEventListener("click", async (event) => {
         signal: controller.signal,
       });
       if (!response.ok) return;
-      const html = await response.text();
-      results.replaceChildren(document.createRange().createContextualFragment(html));
-      input.setAttribute("aria-expanded", options().length ? "true" : "false");
-      mark(options().length ? 0 : -1);
+      renderFragment(await response.text());
     } catch (error) {
       if (error.name !== "AbortError") clear();
     }
@@ -1717,14 +1757,49 @@ document.addEventListener("click", async (event) => {
     opener = document.activeElement;
     dialog.showModal();
     input.select();
+    if (input.value.trim().length < 2 && recentUrl) loadRecent();
   };
   dialog.addEventListener("close", () => {
     if (controller) controller.abort();
+    clearTimeout(undoTimer);
     input.value = "";
     clear();
     if (opener && typeof opener.focus === "function") opener.focus();
   });
   dialog.addEventListener("click", event => { if (event.target === dialog) dialog.close(); });
+  dialog.addEventListener("keydown", event => {
+    if (
+      event.key.toLowerCase() === "z" &&
+      (event.ctrlKey || event.metaKey) &&
+      !event.shiftKey &&
+      !event.altKey &&
+      !input.value
+    ) {
+      const submit = results.querySelector("[data-palette-undo] form button[type=submit]");
+      if (submit) {
+        event.preventDefault();
+        submit.click();
+      }
+    }
+  });
+  results.addEventListener("submit", async event => {
+    const actionForm = event.target.closest("form[data-palette-recent-action]");
+    if (!actionForm) return;
+    event.preventDefault();
+    try {
+      const response = await fetch(actionForm.action, {
+        method: "POST",
+        body: new FormData(actionForm),
+        credentials: "same-origin",
+        headers: {"X-Requested-With": "fetch"},
+      });
+      if (!response.ok) return;
+      renderFragment(await response.text());
+      input.focus();
+    } catch {
+      // Ignore transient network failures; the list stays usable.
+    }
+  });
   document.addEventListener("keydown", event => {
     if (event.key.toLowerCase() === "k" && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
       event.preventDefault();

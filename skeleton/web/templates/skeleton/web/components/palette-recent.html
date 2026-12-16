@@ -1,0 +1,13 @@
+{% load i18n skeleton_format %}{% comment %}
+Recent accesses inside the command palette (Ctrl K, #1384): shown when opened without a term,
+loaded by POST with CSRF. Each item shows its concept label, title, detail, context signal pills
+(#1382) and a POST button to remove it; the header offers "Limpar recentes". Both actions return
+this same fragment with an inline Undo notice (8 s, Ctrl Z).
+{% endcomment %}{% if recent_items %}
+<div class="palette-group" role="group" aria-labelledby="palette-recent-label">
+  <div class="palette-group-header">
+    <p class="palette-group-label" id="palette-recent-label">{% translate "Recentes" %}</p>
+    <form method="post" action="{% url 'web:search-recent-clear' organization_id %}" data-palette-recent-action>{% csrf_token %}<button type="submit" class="palette-clear-btn">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Limpar recentes" %}</button></form>
+  </div>
+  <ul role="presentation">{% for item in recent_items %}<li class="palette-recent-row" role="presentation"><a class="palette-option" role="option" id="palette-recent-{{ forloop.counter }}" href="{{ item.url }}" tabindex="-1"><span class="palette-option-text"><span class="palette-option-label">{{ item.label }}</span><span class="palette-option-detail">{{ item.concept_label }}{% if item.detail %} · {{ item.detail }}{% endif %}</span></span>{% if item.badges %}<span class="palette-option-badges">{% for badge in item.badges %}{{ badge|status_badge }}{% endfor %}</span>{% endif %}</a><form method="post" action="{% url 'web:search-recent-remove' organization_id %}" data-palette-recent-action>{% csrf_token %}<input type="hidden" name="concept" value="{{ item.concept }}"><input type="hidden" name="ref" value="{{ item.ref }}"><button type="submit" class="palette-remove-btn" aria-label="{% translate "Remover dos recentes" %} — {{ item.label }}" title="{% translate "Remover dos recentes" %}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" %}</button></form></li>{% endfor %}</ul>
+</div>{% endif %}{% if undo_notice %}<div class="palette-undo" role="status" data-palette-undo><span>{{ undo_notice.message }}</span><form method="post" action="{{ undo_notice.url }}" data-palette-recent-action>{% csrf_token %}{% for key, value in undo_notice.fields.items %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}<button type="submit" class="palette-undo-btn">{% include "skeleton/web/components/icon.html" with name="restore" class="size-4" only %}{% translate "Desfazer" %}</button><kbd>{% translate "Ctrl Z" %}</kbd></form></div>{% endif %}

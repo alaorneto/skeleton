@@ -10,6 +10,12 @@ not an error (a form the handler refuses with 4xx spends nothing): two concurren
 single-use link never both succeed; a handler that raises rolls everything back. Both are rate limited per address and per link.
 The handler gets a ``PublicLinkVisit`` (organization, scope, record, method, form data), never the
 request, the session or a member.
+
+A link of a permanent scope (#1404) has no validity and answers only GET (and HEAD): a POST gets the
+neutral refusal without calling the handler. A GET hands the handler the query parameters the scope
+declares (``runtime.public_links[].query``), the first value of each, cut at ``QUERY_VALUE_LENGTH``.
+A handler that answers ``PublicLinkDocument`` gets the document of the core attached to the link
+(``attach``), checked against its seal; without one, the neutral refusal.
 """
 
 from __future__ import annotations
@@ -31,6 +37,8 @@ REASON = "public_link:validated"
 MAX_USES = 100
 MAX_DAYS = 90
 ATTEMPTS_PER_MINUTE = 30
+QUERY_VALUE_LENGTH = 256
+SAFE_METHODS = ("GET", "HEAD")
 
 
 class InvalidPublicLink(Exception):  # noqa: N818 - one neutral refusal for every case
@@ -88,7 +96,16 @@ def digest(token: Any) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def issue(*, app_label: str, scope: str, table_key: str, record_id: UUID, expires_at: datetime, max_uses: int):
+def issue(
+    *,
+    app_label: str,
+    scope: str,
+    table_key: str,
+    record_id: UUID,
+    expires_at: datetime | None,
+    max_uses: int,
+    permanent: bool = False,
+):
     """Store a new link in the current organization; ``(record, token text)``."""
     from skeleton.tenancy.context import current_context
 
@@ -104,9 +121,30 @@ def issue(*, app_label: str, scope: str, table_key: str, record_id: UUID, expire
         token_digest=digest(token),
         expires_at=expires_at,
         max_uses=max_uses,
+        permanent=permanent,
     )
     link.save()
     return link, token
+
+
+class AlreadyAttached(Exception):  # noqa: N818
+    pass
+
+
+def attach(*, app_label: str, link_id: UUID, document_id: UUID) -> bool:
+    """Attach ``document_id`` to the link, once; False when it already holds that one (#1404)."""
+    from .models import PublicLink
+
+    link = PublicLink.objects.select_for_update().filter(pk=link_id, app_label=app_label).first()
+    if link is None or link.revoked_at is not None:
+        raise InvalidPublicLink()
+    if link.document_id is not None:
+        if link.document_id == document_id:
+            return False
+        raise AlreadyAttached()
+    link.document_id = document_id
+    link.save()
+    return True
 
 
 def revoke(*, app_label: str, link_id: UUID) -> bool:
@@ -135,7 +173,9 @@ def _usable(link: Any, now: datetime) -> PublicLinkRegistration:
     from skeleton.system.app_registry import get_app
     from skeleton.system.applications import require_application_enabled
 
-    if link is None or link.revoked_at is not None or link.expires_at <= now or link.uses >= link.max_uses:
+    if link is None or link.revoked_at is not None:
+        raise InvalidPublicLink()
+    if not link.permanent and (link.expires_at is None or link.expires_at <= now or link.uses >= link.max_uses):
         raise InvalidPublicLink()
     registration = get_registration(link.app_label, link.scope)
     try:
@@ -151,7 +191,45 @@ def _usable(link: Any, now: datetime) -> PublicLinkRegistration:
     return registration
 
 
-def visit(*, organization_id: Any, token: Any, method: str, form: dict[str, str]) -> Any:
+def declared_query(link: Any, query: dict[str, str]) -> dict[str, str]:
+    """The parameters of ``query`` the link's scope declares, each cut at ``QUERY_VALUE_LENGTH``."""
+    from skeleton.system.app_registry import get_app
+
+    try:
+        names = dict(get_app(link.app_label).public_link_query).get(link.scope, ())
+    except KeyError:
+        names = ()
+    return {name: str(query[name])[:QUERY_VALUE_LENGTH] for name in names if name in query}
+
+
+def document_response(link: Any) -> Any:
+    """The PDF attached to the link, exactly as sealed; ``InvalidPublicLink`` otherwise (#1404)."""
+    from django.http import HttpResponse
+
+    from skeleton.documents.models import Document
+    from skeleton.documents.services import DocumentChanged, sealed_content
+
+    document = (
+        Document.objects.filter(pk=link.document_id, organization_id=link.organization_id).first()
+        if link.document_id
+        else None
+    )
+    if document is None or document.state != Document.State.AVAILABLE or not document.storage_key:
+        raise InvalidPublicLink()
+    try:
+        content = sealed_content(document)
+    except DocumentChanged:
+        raise InvalidPublicLink() from None
+    response = HttpResponse(content, content_type="application/pdf")
+    # A neutral name: the title of the document may carry personal data.
+    response["Content-Disposition"] = 'inline; filename="documento.pdf"'
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+def visit(
+    *, organization_id: Any, token: Any, method: str, form: dict[str, str], query: dict[str, str] | None = None
+) -> Any:
     """Validate and, for a POST, consume one use; the handler's answer. Inside ``system_context``."""
     from skeleton.tenancy.models import Organization
 
@@ -167,7 +245,11 @@ def visit(*, organization_id: Any, token: Any, method: str, form: dict[str, str]
     link = links.first()
     registration = _usable(link, now)
     posted = method == "POST"
-    from skeleton.service_api.public_links import PublicLinkVisit
+    if posted and link.permanent:
+        # A permanent link has no uses to spend: it only shows (#1404).
+        raise InvalidPublicLink()
+    from skeleton.service_api.public_links import PublicLinkDocument, PublicLinkVisit
+    from skeleton.tenancy.site import shareable_url
 
     answer = registration.handler(
         PublicLinkVisit(
@@ -180,8 +262,14 @@ def visit(*, organization_id: Any, token: Any, method: str, form: dict[str, str]
             form=form,
             uses_left=link.max_uses - link.uses - (1 if posted else 0),
             expires_at=link.expires_at,
+            query=declared_query(link, query or {}) if method in SAFE_METHODS else {},
+            permanent=link.permanent,
+            has_document=link.document_id is not None,
+            url=shareable_url(None, link.organization_id, f"/l/{link.organization_id}/{token}/") or "",
         )
     )
+    if isinstance(answer, PublicLinkDocument):
+        answer = document_response(link)
     status = getattr(answer, "status_code", None) or getattr(answer, "status", 200)
     if posted and int(status) < 400:
         # Counted under the row lock taken above; a refused form (4xx) spends nothing.

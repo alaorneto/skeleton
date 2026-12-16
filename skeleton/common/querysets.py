@@ -174,15 +174,18 @@ class OperationalQuerySet(models.QuerySet):
         if not kwargs:
             return 0
         kwargs.setdefault("updated_at", timezone.now())
-        record_written()  # What the request memoized from reads is dropped (#1222).
+        if getattr(self.model, "invalidates_request_memo", True):
+            record_written()  # What the request memoized from reads is dropped (#1222).
         return super().update(**kwargs)
 
     def delete(self):
-        record_written()  # What the request memoized from reads is dropped (#1222).
+        if getattr(self.model, "invalidates_request_memo", True):
+            record_written()  # What the request memoized from reads is dropped (#1222).
         return super().delete()
 
     def bulk_create(self, objs, *args, **kwargs):
-        record_written()  # What the request memoized from reads is dropped (#1222).
+        if getattr(self.model, "invalidates_request_memo", True):
+            record_written()  # What the request memoized from reads is dropped (#1222).
         return super().bulk_create(objs, *args, **kwargs)
 
 

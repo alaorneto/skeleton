@@ -30,7 +30,13 @@ from skeleton.service_api.inbound_webhooks import (
 )
 from skeleton.service_api.mail import MailService
 from skeleton.service_api.outbound import OutboundService
-from skeleton.service_api.public_links import PublicLinkPage, PublicLinkService, PublicLinkVisit, register_public_link
+from skeleton.service_api.public_links import (
+    PublicLinkDocument,
+    PublicLinkPage,
+    PublicLinkService,
+    PublicLinkVisit,
+    register_public_link,
+)
 
 PROVIDER = "https://api.notes-provider.example"
 PROCESS_JOB = "example_notes.process_provider"
@@ -107,6 +113,24 @@ def confirm(visit: PublicLinkVisit) -> HttpResponse | PublicLinkPage:
     )
 
 
+def verify(visit: PublicLinkVisit) -> HttpResponse | PublicLinkDocument | PublicLinkPage:
+    """A permanent link (#1404): the document attached to the note, for whoever types its code.
+
+    Without the code, the page asks for it; a wrong code gets the same page with 401.
+    """
+    from .models import Note
+
+    note = Note.objects.filter(pk=visit.record_id).first()
+    if note is None:
+        return HttpResponse(status=404)
+    code = visit.query.get("code")
+    if code is not None and code == note.code and visit.has_document:
+        return PublicLinkDocument()
+    return PublicLinkPage(
+        "example_notes/public_verify.html", {"refused": code is not None}, status=401 if code is not None else 200
+    )
+
+
 def register() -> None:
     from skeleton.jobs.registry import JobType, register_job_type
 
@@ -123,3 +147,4 @@ def register() -> None:
     )
     register_inbound_webhook("example_notes.provider", ProviderVerifier(), PROCESS_JOB)
     register_public_link("example_notes.confirm", confirm)
+    register_public_link("example_notes.verify", verify)

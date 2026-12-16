@@ -231,10 +231,12 @@ def forget_in_organization(*, user_id: str) -> None:
     from skeleton.flows.retention import forget_person as forget_in_flows
     from skeleton.integrations.webhooks.services import disable_endpoints_of_principal
     from skeleton.notifications.retention import forget_person
+    from skeleton.system.recent_access import forget_person as forget_recent_accesses
 
     forget_person(UUID(user_id))
     disable_endpoints_of_principal(UUID(user_id))
     forget_in_flows(UUID(user_id))
+    forget_recent_accesses(UUID(user_id))
     _close_external_accesses(UUID(user_id))
 
 

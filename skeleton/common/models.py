@@ -799,6 +799,9 @@ class OperationalRecord(models.Model):
     all_objects = OperationalInfrastructureManager()
     immutable_fields: ClassVar[tuple[str, ...]] = ()
     lifecycle: ClassVar[str] = "operational"
+    # Operational tables written as a side effect of a read page (``RecentAccess``, #1384) opt out so
+    # they do not invalidate the caller's ``request_memo``; all other operational writes drop it (#1222).
+    invalidates_request_memo: ClassVar[bool] = True
     _loaded_values: dict[str, Any]
 
     @classmethod
@@ -841,7 +844,8 @@ class OperationalRecord(models.Model):
         if args:
             raise TypeError("Use keyword arguments for record save().")
         using = kwargs.get("using") or router.db_for_write(type(self), instance=self)
-        record_written()  # What the request memoized from reads is dropped (#1222).
+        if self.invalidates_request_memo:
+            record_written()  # What the request memoized from reads is dropped (#1222).
         if self._state.adding:
             self._validate_context()
             self.created_at = self.updated_at = timezone.now()
@@ -873,5 +877,6 @@ class OperationalRecord(models.Model):
         self._loaded_values = {**getattr(self, "_loaded_values", {}), **identity}
 
     def delete(self, using: Any = None, keep_parents: bool = False) -> tuple[int, dict[str, int]]:
-        record_written()  # What the request memoized from reads is dropped (#1222).
+        if self.invalidates_request_memo:
+            record_written()  # What the request memoized from reads is dropped (#1222).
         return super().delete(using=using, keep_parents=keep_parents)
