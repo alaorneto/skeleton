@@ -10,7 +10,7 @@ the transaction. Moved here from ``skeleton.common.responses`` (#927): it reads 
 from __future__ import annotations
 
 from django.conf import settings
-from django.http import FileResponse, HttpResponse, HttpResponseRedirect
+from django.http import FileResponse, HttpResponse, HttpResponseNotModified, HttpResponseRedirect
 
 from skeleton.common.responses import SAFE_TYPES, protect
 
@@ -53,3 +53,47 @@ class DetachedFileResponse(HttpResponse):
             if name.lower() not in {"content-type", "content-length"} and name not in response:
                 response[name] = value
         return protect(response, filename=self.filename)
+
+
+# Raster images revalidated by their content (#1372): the only types ever served inline.
+INLINE_IMAGE_TYPES = frozenset({"image/png", "image/jpeg", "image/webp", "image/gif"})
+
+
+class DetachedInlineImage(HttpResponse):
+    """An image of formatted text (#1372), shown in the page: inline, but never executable.
+
+    The view authorized the reader in its tenant context; this placeholder carries only the key,
+    the type and the ``ETag`` (the SHA-256 of the bytes). The browser keeps a private copy and
+    asks again on every use (``no-cache``): a ``304`` comes only after the same authorization, so a
+    revoked reader stops seeing the image on the next request. The bytes always come through the
+    application (never a redirect to the bucket), so the page's ``img-src 'self'`` is enough.
+    """
+
+    detached = True
+
+    def __init__(self, *, storage_key: str, content_type: str, sha256: str, not_modified: bool = False):
+        super().__init__(status=200)
+        if content_type not in INLINE_IMAGE_TYPES:
+            raise ValueError("Only raster images revalidated by content are served inline.")
+        self.storage_key = storage_key
+        self.file_type = content_type
+        self.etag = f'"{sha256}"'
+        self.not_modified = not_modified
+
+    def materialize(self) -> HttpResponse:
+        from skeleton.files import storage
+
+        if self.not_modified:
+            response = HttpResponseNotModified()
+        else:
+            response = FileResponse(storage.open_object(self.storage_key), content_type=self.file_type)
+            response["Content-Disposition"] = "inline"
+        response["ETag"] = self.etag
+        response["X-Content-Type-Options"] = "nosniff"
+        response["Content-Security-Policy"] = "sandbox"
+        response["Cache-Control"] = "private, no-cache"
+        response["Referrer-Policy"] = "no-referrer"
+        response["Cross-Origin-Resource-Policy"] = "same-origin"
+        if "X-Request-ID" in self:
+            response["X-Request-ID"] = self["X-Request-ID"]
+        return response

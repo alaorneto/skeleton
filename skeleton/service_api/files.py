@@ -63,7 +63,7 @@ def _attachment(attachment_id: UUID) -> Any:
 
     attachment = (
         Attachment.objects.select_related("target_table")
-        .filter(pk=as_uuid(attachment_id, field="attachment_id"))
+        .filter(pk=as_uuid(attachment_id, field="attachment_id"), purpose=Attachment.Purpose.ATTACHMENT)
         .first()
     )
     if attachment is None or not attachment.target_table.model_label:

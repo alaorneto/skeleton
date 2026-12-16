@@ -275,6 +275,11 @@ SKELETON_FILES_LOCATIONS_ROOT = env("SKELETON_FILES_LOCATIONS_ROOT", default=str
 SKELETON_ORGANIZATION_MEMBER_LIMIT = env.int("SKELETON_ORGANIZATION_MEMBER_LIMIT", default=0) or None
 # Deleted attachments keep their bytes this long, then files.purge removes them (#192).
 SKELETON_FILES_DELETED_RETENTION_DAYS = env.int("SKELETON_FILES_DELETED_RETENTION_DAYS", default=90)
+# Images of formatted text (#1372): a larger image is refused before it is stored (a decompression
+# bomb declares a huge size in a small file), and one sent while its record is being created
+# waits this long for the record to be saved before the orphans job removes it.
+SKELETON_INLINE_IMAGE_MAX_PIXELS = env.int("SKELETON_INLINE_IMAGE_MAX_PIXELS", default=40_000_000)
+SKELETON_INLINE_IMAGE_DRAFT_HOURS = env.int("SKELETON_INLINE_IMAGE_DRAFT_HOURS", default=24)
 # Form data of closed flow instances is emptied after this many days; 0 keeps it (#422).
 SKELETON_FLOWS_FORM_RETENTION_DAYS = env.int("SKELETON_FLOWS_FORM_RETENTION_DAYS", default=0)
 # Antivirus (#62): "none" (files are available at once) or "clamav" (clamd INSTREAM).

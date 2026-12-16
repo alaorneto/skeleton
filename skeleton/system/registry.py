@@ -15,11 +15,31 @@ class AttachmentPolicy:
     ``external_reader(record, user) -> bool`` (#534), declared in code, lets an external person
     download the attachments of a record from the portal when it answers true; without it, no
     attachment of the table ever leaves through the portal.
+
+    ``image_fields`` (#1372) are the formatted text fields whose Markdown may cite images of the
+    record (the ``image`` feature); ``image_types`` the raster types they accept, proven by the
+    content (PNG, JPEG and WebP by default; GIF only when listed; SVG never). The images share
+    ``max_bytes``, the quota and the antivirus of the attachments, but never ``types``.
     """
 
     max_bytes: int
     types: tuple[str, ...]
     external_reader: Callable[[Any, Any], bool] | None = None
+    image_fields: tuple[str, ...] = ()
+    image_types: tuple[str, ...] = ("image/png", "image/jpeg", "image/webp")
+
+    def __post_init__(self):
+        from skeleton.files.image_metadata import IMAGE_TYPES
+
+        if isinstance(self.image_fields, str) or isinstance(self.image_types, str):
+            raise ValueError("AttachmentPolicy image_fields and image_types are sequences of names.")
+        object.__setattr__(self, "image_fields", tuple(self.image_fields))
+        object.__setattr__(self, "image_types", tuple(self.image_types))
+        if len(set(self.image_fields)) != len(self.image_fields):
+            raise ValueError("AttachmentPolicy image_fields repeat a field.")
+        unknown = set(self.image_types) - set(IMAGE_TYPES)
+        if unknown or (self.image_fields and not self.image_types):
+            raise ValueError("AttachmentPolicy image_types accept only PNG, JPEG, WebP and GIF.")
 
 
 @dataclass(frozen=True)

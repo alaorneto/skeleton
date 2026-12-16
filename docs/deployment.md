@@ -373,6 +373,8 @@ Os logs da aplicação e do Django usam `SecurityJSONFormatter`, com um evento d
 
 **Antivírus de anexos (opcional):** rode um `clamd` numa rede privada (por exemplo, a imagem `clamav/clamav` com a porta 3310 sem publicação externa), defina `SKELETON_FILES_SCANNER=clamav` e `SKELETON_FILES_CLAMAV_ADDRESS=tcp://clamav:3310` e mantenha o worker de jobs rodando: sem ele, os anexos ficam `pending` e não podem ser baixados. Ajuste `StreamMaxLength` do `clamd` para pelo menos `SKELETON_UPLOAD_MAX_BYTES`, senão o `clamd` responde erro e o anexo fica pendente. A cota de armazenamento e a limpeza de órfãos também dependem do worker. Veja [arquivos e anexos](files.md#antivírus).
 
+**Imagens do texto formatado:** usam o mesmo limite de envio, cota, local e antivírus dos anexos. `SKELETON_INLINE_IMAGE_MAX_PIXELS` (padrão 40 milhões) recusa imagens com mais pixels, contra bomba de descompressão, e `SKELETON_INLINE_IMAGE_DRAFT_HOURS` (padrão 24) é o prazo das imagens enviadas antes de o registro ser salvo, excluídas depois pelo job `files.orphans`. Veja [imagens do texto formatado](files.md#imagens-do-texto-formatado).
+
 Backups PostgreSQL devem incluir entidades, audit e estado de migrations; proteja DSNs e chaves Fernet separadamente. Teste restore em DB vazio com mesmas versões/apps, check de schema e contagens/IDs. Backups de Authenticator exigem chaves antigas; não exclua chave só porque runtime novo deixou de usá-la. Banco/audit não é WORM contra DBA. Nunca use purge/flush/TRUNCATE no runtime protegido.
 
 ## Observabilidade (#87)

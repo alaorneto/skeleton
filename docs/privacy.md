@@ -22,6 +22,10 @@ A página inicial pública (`/platform/appearance/home/`, [#622](appearance.md#p
 
 `sk_color_scheme` é um cookie funcional ([#666](https://github.com/alaorneto/skeleton/issues/666)): guarda só `light` ou `dark`, a escolha de tema da pessoa, para as telas antes do login e depois do logout no mesmo navegador. Não carrega identificador, não é lido por terceiros (`HttpOnly`, `SameSite=Lax`, `Secure` como o de sessão) e vale um ano, no mesmo domínio do cookie de sessão. "Seguir o sistema" o apaga; o logout o mantém. A fonte de verdade é o perfil ([modo escuro](ui-design.md#modo-escuro)).
 
+## Metadados das imagens do texto formatado
+
+Uma foto pode levar no arquivo onde e quando foi tirada e com qual aparelho. Antes de gravar uma [imagem do texto formatado](files.md#imagens-do-texto-formatado), o servidor remove esses metadados sem recodificar a imagem ([#1372](https://github.com/alaorneto/skeleton/issues/1372)): o EXIF inteiro (GPS, câmera, número de série, datas), XMP, IPTC e comentários de JPEG, os blocos de texto, data e EXIF do PNG e os blocos EXIF e XMP do WebP. Do JPEG fica só a orientação, num EXIF mínimo, e o perfil de cor fica em todos. O GIF é guardado como veio. O nome original do arquivo fica só nos metadados do anexo, nunca na chave do objeto.
+
 ## Termo da busca global
 
 O que a pessoa digita na busca da organização pode ser um dado pessoal (o nome de alguém) e, conforme a app, um dado sensível. Por isso o termo não fica em lugar algum além da requisição que o usa ([#1245](https://github.com/alaorneto/skeleton/issues/1245)):
