@@ -10,7 +10,7 @@ import pytest
 
 from skeleton.documents import rendering
 from skeleton.documents.fields import expand_markdown
-from skeleton.documents.rendering import Asset, PageSpec, RenderError, body_images, render_pdf
+from skeleton.documents.rendering import Asset, PageSpec, RenderError, document_images, render_pdf
 from skeleton.system.registry import DocumentPolicy
 from skeleton.testing.documents import pdf_engine_double
 from tests.documents_support import make_png, page_images, read_pdf
@@ -29,23 +29,35 @@ def render(body, *, images=None, values=None, **kwargs):
     )
 
 
-def test_body_images_lists_each_cited_image_once_in_order():
+def test_document_images_lists_each_cited_image_once_in_order():
     first, second = src(), src()
     body = (
         f"![Raio X]({first})\n\nTexto {{titulo}}.\n\n![Outra]({second}) e ![de novo]({first})"
         "\n\n![Fora](https://exemplo.test/a.png)"
     )
-    assert body_images(body, FIXED) == (first, second)
+    assert document_images(body, FIXED) == (first, second)
+
+
+def test_the_header_and_the_footer_add_the_images_of_the_template():
+    template = f"/o/{ORG}/documents/images/{uuid.uuid4()}/"
+    record = src()
+    found = document_images(
+        f"![a]({record})\n\n![b]({template})",
+        FIXED,
+        header_markdown=f"![c]({template}) {{pagina}}",
+        footer_markdown=f"![d]({template})",
+    )
+    assert found == (record, template)
 
 
 def test_a_value_never_adds_an_image():
     image = src()
-    assert body_images("Campo: {descricao}", {**FIXED, "descricao": f"![x]({image})"}) == ()
+    assert document_images("Campo: {descricao}", {**FIXED, "descricao": f"![x]({image})"}) == ()
 
 
-def test_body_images_reports_a_wrong_text_with_a_code():
+def test_document_images_reports_a_wrong_text_with_a_code():
     with pytest.raises(RenderError) as caught:
-        body_images("{desconhecido}", FIXED)
+        document_images("{desconhecido}", FIXED)
     assert caught.value.code == "unknown_placeholder"
 
 
@@ -215,3 +227,28 @@ def test_the_fetcher_only_ever_sees_the_assets_of_the_document(monkeypatch):
     body = f"![a]({image})\n\n![b](file:///etc/passwd)\n\n![c](https://exemplo.test/x.png)\n\n![d](data:image/png;base64,AA==)"
     render(body, images={image: Asset(make_png(), "image/png")})
     assert calls == ["skeleton-asset:image-1"]
+
+
+@pytest.mark.needs_pdf_engine
+def test_a_footer_image_prints_on_every_page_at_most_as_tall_as_the_logo():
+    pytest.importorskip("PIL")
+    image = f"/o/{ORG}/documents/images/{uuid.uuid4()}/"
+    spec = PageSpec(logo_height_mm=10)
+    body = "\n\n".join(f"Parágrafo {index}. " + "texto de exemplo " * 40 for index in range(40))
+    reader = read_pdf(
+        render_pdf(
+            spec,
+            title="Laudo",
+            body_markdown=body,
+            footer_markdown=f"![Selo]({image})",
+            values=FIXED,
+            images={image: Asset(_image("PNG", (300, 600)), "image/png")},
+        ).content
+    )
+    assert len(reader.pages) >= 3
+    for index in range(len(reader.pages)):
+        content = reader.pages[index].get_contents().get_data().decode("latin-1")
+        heights = [
+            float(value) for value in re.findall(r"[\d.]+ 0 0 -?([\d.]+) -?[\d.]+ -?[\d.]+ cm\s*/\S+ Do", content)
+        ]
+        assert heights and max(heights) == pytest.approx(10 / 25.4 * 96, rel=0.02)

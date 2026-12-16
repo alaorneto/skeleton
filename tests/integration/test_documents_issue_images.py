@@ -115,7 +115,7 @@ def test_the_job_hands_the_images_bytes_and_seals_what_it_printed(scenario, rend
     assert call["images"][src].content_type == "image/png"
     document = reread(scenario.a, document.pk)
     assert document.state == "available"
-    assert document.images == [{"sysid": str(image.pk), "sha256": image.sha256}]
+    assert document.images == [{"sysid": str(image.pk), "sha256": image.sha256, "kind": "record"}]
     with system_context(reason="test:doc-images", organization_id=scenario.a.pk):
         assert verify_seal(document)
         changed = Document.objects.get(pk=document.pk)
@@ -256,7 +256,7 @@ def test_a_derived_pdf_keeps_the_images_of_its_original(scenario, renders):
         derived = services.derive(
             actor=actor, document_id=original.pk, content=PDF + b"\n%%EOF\n", label="Assinado", idempotency_key="d-1"
         )
-    assert derived.images == original.images == [{"sysid": str(image.pk), "sha256": image.sha256}]
+    assert derived.images == original.images == [{"sysid": str(image.pk), "sha256": image.sha256, "kind": "record"}]
 
 
 def test_the_issue_page_sends_images_with_the_upload_context_of_the_record(scenario):

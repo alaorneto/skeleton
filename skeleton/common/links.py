@@ -24,17 +24,23 @@ from urllib.parse import SplitResult, urlsplit
 
 __all__ = [
     "INLINE_IMAGE_PATH",
+    "TEMPLATE_IMAGE_PATH",
     "absolute_url_parts",
     "has_unsafe_characters",
     "inline_image_path",
     "inline_image_ref",
     "is_allowed_link",
     "is_local_path",
+    "template_image_path",
+    "template_image_ref",
 ]
 
 _UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 # The same pattern is written in frontend/src/markdown-editor/dialect.js (INLINE_IMAGE_PATH).
 INLINE_IMAGE_PATH = re.compile(rf"^/o/(?P<organization>{_UUID})/images/(?P<image>{_UUID})/$")
+# An image of the text of a document template (#1392): material of the template, not of a record.
+# Also written in frontend/src/markdown-editor/dialect.js (TEMPLATE_IMAGE_PATH).
+TEMPLATE_IMAGE_PATH = re.compile(rf"^/o/(?P<organization>{_UUID})/documents/images/(?P<image>{_UUID})/$")
 
 
 def has_unsafe_characters(url: str) -> bool:
@@ -93,3 +99,18 @@ def inline_image_ref(url: object) -> tuple[uuid.UUID, uuid.UUID] | None:
 def inline_image_path(organization_id: object, image_id: object) -> str:
     """The canonical address of an image of formatted text, the one the Markdown stores."""
     return f"/o/{uuid.UUID(str(organization_id))}/images/{uuid.UUID(str(image_id))}/"
+
+
+def template_image_ref(url: object) -> tuple[uuid.UUID, uuid.UUID] | None:
+    """``(organization, image)`` when ``url`` is exactly ``/o/<uuid>/documents/images/<uuid>/``; else ``None``."""
+    if not isinstance(url, str):
+        return None
+    match = TEMPLATE_IMAGE_PATH.match(url)
+    if match is None:
+        return None
+    return uuid.UUID(match["organization"]), uuid.UUID(match["image"])
+
+
+def template_image_path(organization_id: object, image_id: object) -> str:
+    """The address the text of a document template stores for one of its images (#1392)."""
+    return f"/o/{uuid.UUID(str(organization_id))}/documents/images/{uuid.UUID(str(image_id))}/"

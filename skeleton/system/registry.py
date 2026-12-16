@@ -808,6 +808,12 @@ def register_core_specs():
             "organization",
             ("logo_key", "letterhead_key"),
         ),
+        "sk_documents.documenttemplateimage": (
+            gettext_lazy("Imagens de template de documento"),
+            gettext_lazy("Imagem do corpo, do cabeçalho ou do rodapé de um template de documento (#1392)."),
+            "organization",
+            ("storage_key",),
+        ),
         "sk_documents.document": (
             gettext_lazy("Documentos emitidos"),
             gettext_lazy("PDF emitido a partir de um registro, selado quando fica pronto (#1186)."),

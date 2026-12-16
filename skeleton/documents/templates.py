@@ -8,11 +8,19 @@ carries CSS, HTML or a file path, only enumerated values, Markdown and the keys 
 
 Members read the active templates when they issue a document (#1186); the administration lists
 every live one.
+
+The texts may cite images of the template itself (#1392), sent by :func:`upload_text_image`
+(``documents.manage``, the lock and the template's revision compared, never changed, so the open
+form still saves) and cited at ``/o/<organization>/documents/images/<image>/``. Saving a text
+refuses an image of a record or of another template.
 """
 
 from __future__ import annotations
 
+import hashlib
+import io
 import re
+import uuid
 from collections.abc import Iterable, Mapping
 from typing import IO, Any
 
@@ -25,9 +33,9 @@ from skeleton.common.exceptions import ConcurrentUpdate
 from skeleton.common.markdown import MAX_SOURCE_LENGTH
 
 from .fields import BODY_FIXED, PAGE, validate_text
-from .models import PAGE_FIELDS, DocumentTemplate
-from .rendering import PageSpec
-from .storage import IMAGE_FIELDS, checked_image, store_image
+from .models import PAGE_FIELDS, DocumentTemplate, DocumentTemplateImage
+from .rendering import BODY_FEATURES, PageSpec
+from .storage import IMAGE_FIELDS, IMAGE_MAX_BYTES, checked_image, object_key, store_image
 
 LOCK_KEY = "documents.templates"
 CODE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,59}$")
@@ -36,6 +44,9 @@ DESCRIPTION_MAX = 500
 MARGIN_TEXT_MAX = 2_000
 TEXT_FIELDS = ("header_markdown", "footer_markdown", "body_markdown")
 WRITE_FIELDS = ("code", "name", "description", *PAGE_FIELDS, *TEXT_FIELDS)
+# The images of the texts (#1392): proven by the content, metadata removed, at most 2 MB each.
+TEXT_IMAGE_TYPES = ("image/png", "image/jpeg", "image/webp")
+NOT_THIS_TEMPLATE = "Esta imagem não é deste template. Insira a imagem de novo."
 _INT_FIELDS = frozenset(name for name in PAGE_FIELDS if name.endswith("_mm") or name in ("font_size_pt", "line_height"))
 
 
@@ -102,6 +113,29 @@ def _clean(data: Mapping[str, Any], *, current: DocumentTemplate | None = None) 
     return values
 
 
+def _check_text_images(values: Mapping[str, Any], *, template: DocumentTemplate | None) -> None:
+    """Each image a text cites must be of ``template`` (#1392): never of a record nor of another one."""
+    from skeleton.common.links import inline_image_ref, template_image_ref
+    from skeleton.common.markdown import MarkdownError, image_sources
+    from skeleton.tenancy.context import current_context
+
+    organization_id = current_context().organization_id
+    own = set(template.text_images.values_list("pk", flat=True)) if template is not None else set()
+    errors: dict[str, str] = {}
+    for name in TEXT_FIELDS:
+        try:
+            sources = image_sources(values.get(name) or "", features=BODY_FEATURES)
+        except MarkdownError:
+            continue
+        for src in sources:
+            ref = template_image_ref(src)
+            foreign = ref is not None and (ref[0] != organization_id or ref[1] not in own)
+            if inline_image_ref(src) is not None or foreign:
+                errors[name] = gettext(NOT_THIS_TEMPLATE)
+    if errors:
+        raise ValidationError(errors, code="image_unavailable")
+
+
 def _require_unlocked() -> None:
     from skeleton.tenancy.setting_locks import require_keys_unlocked
 
@@ -150,6 +184,7 @@ def create_template(*, actor: Any, data: Mapping[str, Any], based_on: str = "") 
     values = _clean(data)
     with _write(actor) as organization:
         _require_unlocked()
+        _check_text_images(values, template=None)
         template = DocumentTemplate(organization=organization, **values, based_on=based_on)
         return _save(template)
 
@@ -162,6 +197,7 @@ def update_template(
         _require_unlocked()
         template = _locked(template_id, expected_revision)
         values = _clean(data, current=template)
+        _check_text_images(values, template=template)
         changed = {name for name, value in values.items() if getattr(template, name) != value}
         if not changed:
             return template
@@ -171,7 +207,13 @@ def update_template(
 
 
 def duplicate_template(*, actor: Any, template_id: Any, code: str, name: str) -> DocumentTemplate:
-    """A copy of a template with its own code and name; it shares the images and is never the default."""
+    """A copy of a template with its own code and name; it shares the images and is never the default.
+
+    The images of its texts (#1392) come along: each one gets a row of the copy, over the same
+    stored object, and the texts cite the copy's rows.
+    """
+    from skeleton.common.links import template_image_path
+
     with _write(actor) as organization:
         _require_unlocked()
         source = DocumentTemplate.objects.filter(pk=template_id).first()
@@ -179,12 +221,119 @@ def duplicate_template(*, actor: Any, template_id: Any, code: str, name: str) ->
             raise DocumentTemplate.DoesNotExist
         data = {field: getattr(source, field) for field in WRITE_FIELDS}
         data.update(code=code, name=name)
+        rows = list(source.text_images.order_by("created_at", "sysid"))
+        moved = {row.pk: uuid.uuid4() for row in rows}
+        for field in TEXT_FIELDS:
+            for old, new in moved.items():
+                data[field] = data[field].replace(
+                    template_image_path(organization.pk, old), template_image_path(organization.pk, new)
+                )
         values = _clean(data)
         copy = DocumentTemplate(organization=organization, **values, based_on=source.based_on)
         for key_field, type_field in IMAGE_FIELDS.values():
             setattr(copy, key_field, getattr(source, key_field))
             setattr(copy, type_field, getattr(source, type_field))
-        return _save(copy)
+        copy = _save(copy)
+        for row in rows:
+            _copy_image(row, copy, sysid=moved[row.pk])
+        _check_text_images(values, template=copy)
+        return copy
+
+
+def _copy_image(row: DocumentTemplateImage, template: DocumentTemplate, *, sysid: Any) -> DocumentTemplateImage:
+    """A row of ``template`` over the object of ``row``: the bytes are shared, never copied."""
+    image = DocumentTemplateImage(
+        sysid=sysid,
+        organization_id=template.organization_id,
+        template=template,
+        **{name: getattr(row, name) for name in ("storage_key", "content_type", "size", "sha256", "width", "height")},
+    )
+    image.save()
+    return image
+
+
+def upload_text_image(
+    *, actor: Any, template_id: Any, stream: IO[bytes], expected_revision: Any
+) -> DocumentTemplateImage:
+    """Store an image for the texts of a template and return its row (#1392).
+
+    Needs ``documents.manage`` and the lock open; the template's revision is compared (CAS) but not
+    changed, so the form the image came from still saves. The type is proven by the content (PNG,
+    JPEG or WebP), the metadata is removed and the bytes count in the organization's quota. The
+    same image sent again for the same template is the row already stored.
+    """
+    from django.conf import settings
+
+    from skeleton.files.image_metadata import ImageRejected, strip_metadata
+    from skeleton.files.quota import QuotaExceeded, reserve
+    from skeleton.files.storage import StorageError, delete, put_stream
+
+    _check_revision(expected_revision)
+    data = stream.read(IMAGE_MAX_BYTES + 1)
+    if len(data) > IMAGE_MAX_BYTES:
+        raise ValidationError(gettext("A imagem pode ter até 2 MB."), code="too_large")
+    try:
+        stripped, info = strip_metadata(data)
+    except ImageRejected:
+        info = None
+    if info is None or info.content_type not in TEXT_IMAGE_TYPES:
+        raise ValidationError(gettext("Use uma imagem PNG, JPEG ou WebP."), code="invalid_type")
+    if info.pixels > int(getattr(settings, "SKELETON_INLINE_IMAGE_MAX_PIXELS", 40_000_000)):
+        raise ValidationError(
+            gettext("A imagem tem dimensões grandes demais. Reduza a imagem e envie de novo."),
+            code="too_many_pixels",
+        )
+    digest = hashlib.sha256(stripped).hexdigest()
+    with _write(actor) as organization:
+        _require_unlocked()
+        template = _locked(template_id, expected_revision)
+        same = template.text_images.filter(sha256=digest).order_by("created_at", "sysid").first()
+        if same is not None:
+            return same
+        key = object_key(organization.pk)
+        try:
+            put_stream(key, io.BytesIO(stripped), max_bytes=len(stripped))
+        except StorageError:
+            raise ValidationError(gettext("Não foi possível guardar a imagem."), code="storage") from None
+        try:
+            with transaction.atomic():
+                reserve(organization.pk, len(stripped))
+                image = DocumentTemplateImage(
+                    organization=organization,
+                    template=template,
+                    storage_key=key,
+                    content_type=info.content_type,
+                    size=len(stripped),
+                    sha256=digest,
+                    width=info.width,
+                    height=info.height,
+                )
+                image.save()
+        except QuotaExceeded:
+            delete(key)
+            raise ValidationError(
+                gettext("O espaço de armazenamento da organização acabou."), code="quota_exceeded"
+            ) from None
+        except BaseException:
+            delete(key)
+            raise
+        return image
+
+
+def readable_text_image(image_id: Any, *, user: Any) -> DocumentTemplateImage:
+    """An image of a template text the person may see now; ``DoesNotExist`` otherwise (#1392).
+
+    Members read the images of live templates, which they issue with; ``documents.manage`` also
+    reads those of a deleted template. Another organization's image is not visible here (RLS).
+    """
+    from skeleton.access.capabilities import has_capability
+
+    image = DocumentTemplateImage.objects.select_related("template").filter(pk=image_id).first()
+    if image is None:
+        raise DocumentTemplateImage.DoesNotExist
+    if image.template.deleted_at is not None and not has_capability(user, DOCUMENTS_MANAGE):
+        raise DocumentTemplateImage.DoesNotExist
+    return image
 
 
 def _free_code(base: str) -> str:

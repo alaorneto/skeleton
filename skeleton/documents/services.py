@@ -246,26 +246,33 @@ def _organization_name() -> str:
     return organization_name()
 
 
-def _check_images(spec: Any, record: Any, body: str, values: Mapping[str, str]) -> None:
-    """Refuse at once a body citing images that are not of the record (#1391); the job checks again."""
-    from skeleton.files.inline_images import NOT_THIS_RECORD, ImageUnavailable, record_images
+def _check_images(spec: Any, record: Any, body: str, values: Mapping[str, str], snapshot: Mapping[str, Any]) -> None:
+    """Refuse at once images that are neither of the record nor of the template (#1391); the job checks again."""
+    from skeleton.files.inline_images import NOT_THIS_RECORD
 
-    from .jobs import max_images
-    from .rendering import RenderError, body_images
+    from .jobs import max_images, resolve_images
+    from .rendering import RenderError, document_images
 
     try:
-        sources = body_images(body, values)
-    except RenderError as error:
-        raise ValidationError({"body_markdown": gettext("Texto inválido.")}, code=error.code) from None
-    if len(sources) > max_images():
-        raise ValidationError(
-            {"body_markdown": gettext("Use até %(limit)s imagens no documento.") % {"limit": max_images()}},
-            code="too_many_images",
+        sources = document_images(body, values)
+        resolve_images(
+            sources,
+            snapshot=snapshot,
+            organization_id=record.organization_id,
+            record=record,
+            table_id=_table(spec).pk,
+            read=False,
         )
-    try:
-        record_images(record, sources, table_id=_table(spec).pk)
-    except ImageUnavailable:
-        raise ValidationError({"body_markdown": gettext(NOT_THIS_RECORD)}, code="image_unavailable") from None
+    except RenderError as error:
+        if error.code == "too_many_images":
+            message = gettext("Use até %(limit)s imagens no documento.") % {"limit": max_images()}
+        elif error.code in ("image_unavailable", "images_too_large"):
+            message = (
+                gettext(NOT_THIS_RECORD) if error.code == "image_unavailable" else gettext("Imagens pesadas demais.")
+            )
+        else:
+            message = gettext("Texto inválido.")
+        raise ValidationError({"body_markdown": message}, code=error.code) from None
 
 
 def issue(
@@ -316,7 +323,7 @@ def issue(
         numero=number_text,
         data=formats.date_format(timezone.localdate(), "SHORT_DATE_FORMAT"),
     )
-    _check_images(spec, record, body, filled)
+    _check_images(spec, record, body, filled, resolved.snapshot)
     document = Document(
         organization_id=record.organization_id,
         target_table=_table(spec),

@@ -20,6 +20,13 @@ urlpatterns = [
         views.template_image,
         name="template-image",
     ),
+    # Images of the texts of a template (#1392): sent by its administrator, read by the members.
+    path(
+        f"{ORG}admin/documents/templates/<uuid:template_id>/text-images/",
+        views.template_text_image_upload,
+        name="template-text-image-upload",
+    ),
+    path(f"{ORG}documents/images/<uuid:image_id>/", views.template_text_image, name="template-text-image"),
     path(
         f"{ORG}admin/documents/templates/<uuid:template_id>/preview/",
         views.template_preview,

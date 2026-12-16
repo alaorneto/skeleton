@@ -68,6 +68,25 @@ def read_asset(key: str, content_type: str) -> Asset | None:
     return Asset(content, content_type)
 
 
+def read_checked(key: str, size: int, sha256: str) -> bytes:
+    """The object at ``key`` when it has exactly ``size`` bytes and that SHA-256 (#1392); else ``ImageUnavailable``."""
+    import hashlib
+
+    from skeleton.files.inline_images import ImageUnavailable
+    from skeleton.files.storage import StorageError, open_object
+
+    if not key or size <= 0:
+        raise ImageUnavailable()
+    try:
+        with open_object(key) as stream:
+            content = stream.read(size + 1)
+    except (StorageError, FileNotFoundError, OSError):
+        raise ImageUnavailable() from None
+    if len(content) != size or hashlib.sha256(content).hexdigest() != sha256:
+        raise ImageUnavailable()
+    return content
+
+
 def assets_of(snapshot: dict[str, Any]) -> dict[str, Asset]:
     """The logo and the letterhead named by a template snapshot, those that still exist."""
     if snapshot.get("app_template"):
@@ -90,6 +109,10 @@ def referenced_keys() -> set[str]:
     keys: set[str] = set()
     for row in DocumentTemplate.objects.with_deleted().values_list("logo_key", "letterhead_key"):
         keys |= {key for key in row if key}
+    from .models import DocumentTemplateImage
+
+    # The images of the texts of templates (#1392), deleted templates included.
+    keys |= set(DocumentTemplateImage.objects.with_deleted().values_list("storage_key", flat=True))
     keys |= {key for key in DocumentPreview.objects.values_list("file_key", flat=True) if key}
     from .models import Document
 
@@ -101,4 +124,7 @@ def referenced_keys() -> set[str]:
             key = (snapshot or {}).get(key_field)
             if key:
                 keys.add(key)
+        for entry in (snapshot or {}).get("images") or ():
+            if isinstance(entry, dict) and entry.get("key"):
+                keys.add(str(entry["key"]))
     return keys

@@ -173,7 +173,7 @@ Antes de listar o armazenamento, o mesmo job exclui logicamente as [imagens prov
 
 O mesmo job também inspeciona `org/<organização>/branding/`, onde fica o logo da organização ([#168](https://github.com/alaorneto/skeleton/issues/168)): o logo ativo (`OrganizationSettings.logo_key`) é preservado, enquanto arquivos substituídos ou deixados por rollback são removidos após a carência (a troca e a remoção pela tela já apagam o objeto anterior depois do commit). O logo não consome a cota de anexos.
 
-Também inspeciona `org/<organização>/documents/` ([documentos](documents.md#imagens)): preserva as imagens de todo template, vivo ou excluído logicamente, os PDFs das prévias de template, os PDFs de todo documento emitido e as imagens que um documento à espera da renderização ainda cita; uma imagem substituída sai depois da carência, quando nada mais a cita.
+Também inspeciona `org/<organização>/documents/` ([documentos](documents.md#imagens)): preserva as imagens de todo template, vivo ou excluído logicamente (do timbre e do texto, [#1392](https://github.com/alaorneto/skeleton/issues/1392)), os PDFs das prévias de template, os PDFs de todo documento emitido e as imagens que um documento à espera da renderização ainda cita; uma imagem substituída sai depois da carência, quando nada mais a cita.
 
 ## Expurgo de anexos excluídos
 

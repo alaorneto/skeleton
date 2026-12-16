@@ -11,10 +11,11 @@ hands them to the PDF engine (``skeleton.documents.engine``):
 - the engine fetches nothing but ``skeleton-asset:<name>`` from the in-memory ``assets`` (the
   logo and the letterhead) and ``images``: any other address (``file:``, ``http:``, ``data:``...)
   is refused, so a rendering never reads the disk or the network;
-- the body draws the images of the record (#1391): the caller lists them with
-  :func:`body_images`, reads and authorizes each one, and hands their bytes in ``images`` (cited
-  source → :class:`Asset`); each becomes ``skeleton-asset:image-<n>``. A cited image without bytes
-  fails the rendering with ``image_unavailable``, never a PDF without it.
+- the body draws the images of the record (#1391) and the body, the header and the footer those
+  of the template (#1392): the caller lists them with :func:`document_images`, reads and
+  authorizes each one, and hands their bytes in ``images`` (cited source → :class:`Asset`); each
+  becomes ``skeleton-asset:image-<n>``. A cited image without bytes fails the rendering with
+  ``image_unavailable``, never a PDF without it.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ from typing import Any
 from django.conf import settings
 from django.core.exceptions import ValidationError
 
-from skeleton.common.links import inline_image_ref
+from skeleton.common.links import inline_image_ref, template_image_ref
 from skeleton.common.markdown import FEATURES, MarkdownError, MarkdownTooLong, image_sources, render_html
 
 from . import engine
@@ -48,7 +49,7 @@ __all__ = [
     "PageSpec",
     "RenderError",
     "RenderedPdf",
-    "body_images",
+    "document_images",
     "render_pdf",
 ]
 
@@ -60,7 +61,8 @@ ASSET_NAMES = ("logo", "letterhead")
 # The images of the body (#1391): WeasyPrint decodes them with Pillow, GIF by its first frame.
 IMAGE_TYPES = ("image/png", "image/jpeg", "image/webp", "image/gif")
 IMAGE_PREFIX = "image-"
-# The body takes the images of the record; the header and the footer stay as before.
+# Every text of a document takes images: the body those of the record and of the template, the
+# header and the footer those of the template (#1392), at most as tall as the logo.
 BODY_FEATURES = (*FEATURES, "image")
 DEFAULT_MAX_PAGES = 200
 DEFAULT_MAX_BYTES = 20 * 1024 * 1024
@@ -202,22 +204,47 @@ def _source(text: str, values: Mapping[str, Any], *, allowed, page_counters: boo
     return fill(text, values, page_counters=page_counters)
 
 
-def body_images(body_markdown: str, values: Mapping[str, Any] | None = None) -> tuple[str, ...]:
-    """The sources of the images the body draws, in order and without repeats (no database).
+def _drawable(src: str) -> bool:
+    """An image route of an organization: of a record or of a document template."""
+    return inline_image_ref(src) is not None or template_image_ref(src) is not None
 
-    Only images at the image route of an organization (``/o/<org>/images/<image>/``) are listed:
-    any other address stays its alternative text, as on the pages. The caller resolves each one
-    before :func:`render_pdf`; the values never add an image, since they enter as escaped text.
-    """
-    values = dict(values or {})
-    source = _source(body_markdown, values, allowed=set(values) - set(PAGE), page_counters=False)
+
+def _text_images(text: str, values: Mapping[str, Any], *, allowed, page_counters: bool) -> tuple[str, ...]:
+    source = _source(text, values, allowed=allowed, page_counters=page_counters)
     try:
         found = image_sources(source, features=BODY_FEATURES)
     except MarkdownTooLong as exc:
         raise RenderError("too_long", str(exc)) from exc
     except MarkdownError as exc:
         raise RenderError("invalid_placeholder", str(exc)) from exc
-    return tuple(src for src in found if inline_image_ref(src) is not None)
+    return tuple(src for src in found if _drawable(src))
+
+
+def document_images(
+    body_markdown: str,
+    values: Mapping[str, Any] | None = None,
+    *,
+    header_markdown: str = "",
+    footer_markdown: str = "",
+) -> tuple[str, ...]:
+    """The sources of the images the texts draw, in order and without repeats (no database).
+
+    Only images at an image route of an organization are listed: of a record
+    (``/o/<org>/images/<image>/``) or of a template (``/o/<org>/documents/images/<image>/``). Any
+    other address stays its alternative text, as on the pages. The caller resolves each one before
+    :func:`render_pdf`; the values never add an image, since they enter as escaped text.
+    """
+    values = dict(values or {})
+    found: dict[str, None] = {}
+    margin_allowed = set(BODY_FIXED) | set(PAGE)
+    for text, allowed, counters in (
+        (body_markdown, set(values) - set(PAGE), False),
+        (header_markdown, margin_allowed, True),
+        (footer_markdown, margin_allowed, True),
+    ):
+        if text:
+            found.update(dict.fromkeys(_text_images(text, values, allowed=allowed, page_counters=counters)))
+    return tuple(found)
 
 
 def _markdown(
@@ -270,6 +297,8 @@ def _css(spec: PageSpec, *, has_letterhead: bool) -> str:
         f"code {{ font-family: {FONT_STACKS['mono']}; font-size: 0.92em; }}",
         "a { color: inherit; } h1, h2, h3 { break-after: avoid; }",
         "main img { max-width: 100%; height: auto; break-inside: avoid; page-break-inside: avoid; }",
+        f".sk-header-text img, .sk-footer-text img {{ max-height: {spec.logo_height_mm}mm; max-width: 100%;"
+        " width: auto; vertical-align: middle; }",
         ".sk-header { position: running(sk-header); display: flex; align-items: center; gap: 4mm;"
         f" flex-direction: {logo_direction}; font-size: 0.85em; line-height: 1.25; padding-bottom: 3mm; }}",
         f".sk-logo {{ height: {spec.logo_height_mm}mm; width: auto; }}",
@@ -353,7 +382,7 @@ def render_pdf(
     placeholders and the page counters.
 
     ``images`` holds the bytes of each image of the body, by the source it cites
-    (:func:`body_images`); an image of the body missing from it raises ``image_unavailable``.
+    (:func:`document_images`); an image of the texts missing from it raises ``image_unavailable``.
     """
     values = dict(values or {})
     assets = dict(assets or {})
@@ -372,7 +401,7 @@ def render_pdf(
     missing: list[str] = []
 
     def image_src(src: str) -> str | None:
-        if inline_image_ref(src) is None:
+        if not _drawable(src):
             return None
         if src not in images:
             missing.append(src)
@@ -382,14 +411,13 @@ def render_pdf(
 
     body_allowed = set(values) - set(PAGE)
     margin_allowed = set(BODY_FIXED) | set(PAGE)
-    body = _markdown(
-        body_markdown, values, allowed=body_allowed, page_counters=False, features=BODY_FEATURES, image_src=image_src
-    )
+    text = {"features": BODY_FEATURES, "image_src": image_src}
+    body = _markdown(body_markdown, values, allowed=body_allowed, page_counters=False, **text)
+    header = _markdown(header_markdown, values, allowed=margin_allowed, page_counters=True, **text)
+    footer = _markdown(footer_markdown, values, allowed=margin_allowed, page_counters=True, **text)
     if missing:
         raise RenderError("image_unavailable", f"{len(missing)} image(s) without content")
     assets.update({name: images[src] for src, name in drawn.items()})
-    header = _markdown(header_markdown, values, allowed=margin_allowed, page_counters=True)
-    footer = _markdown(footer_markdown, values, allowed=margin_allowed, page_counters=True)
     html = _document_html(
         spec,
         title=str(title),

@@ -6,6 +6,10 @@
 letterhead live in the private storage under ``org/<organization>/documents/``; their keys are
 sensitive and never leave the core.
 
+``DocumentTemplateImage`` (#1392) is an image cited by the texts of a template (the body, the
+header or the footer), stored like the logo under ``org/<organization>/documents/`` and read at
+``/o/<organization>/documents/images/<image>/`` by the members, who issue with the template.
+
 ``DocumentPreview`` is pipeline state (``OperationalRecord``): a sample PDF of a template the
 administrator asked to see, deleted with its bytes by ``documents.preview_retention``.
 
@@ -119,7 +123,21 @@ class DocumentTemplate(OrganizationRecord):
         return PageSpec(**{name: getattr(self, name) for name in PAGE_FIELDS})
 
     def snapshot(self) -> dict[str, Any]:
-        """The page, the letterhead and the texts as they are now, for an issued document (#1186)."""
+        """The page, the letterhead and the texts as they are now, for an issued document (#1186).
+
+        ``images`` lists the live images of its texts (#1392) with the SHA-256 of each: the job
+        prints them from here, so a later change of the template never changes an issued document.
+        """
+        images = [
+            {
+                "id": str(row.pk),
+                "key": row.storage_key,
+                "type": row.content_type,
+                "size": row.size,
+                "sha256": row.sha256,
+            }
+            for row in self.text_images.order_by("created_at", "sysid")
+        ]
         return {
             **self.page_spec().as_dict(),
             "template_code": self.code,
@@ -130,7 +148,33 @@ class DocumentTemplate(OrganizationRecord):
             "letterhead_type": self.letterhead_type,
             "header_markdown": self.header_markdown,
             "footer_markdown": self.footer_markdown,
+            "images": images,
         }
+
+
+class DocumentTemplateImage(OrganizationRecord):
+    """An image of the texts of a template (#1392): written only by ``skeleton.documents.templates``."""
+
+    template = models.ForeignKey(DocumentTemplate, on_delete=models.PROTECT, related_name="text_images")
+    storage_key = models.CharField(max_length=300)
+    content_type = models.CharField(max_length=32)
+    size = models.PositiveIntegerField()
+    sha256 = models.CharField(max_length=64)
+    width = models.PositiveIntegerField()
+    height = models.PositiveIntegerField()
+    immutable_fields = ("template_id", "storage_key", "content_type", "size", "sha256", "width", "height")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.CheckConstraint(
+                condition=Q(content_type__in=("image/png", "image/jpeg", "image/webp")),
+                name="sk_documents_template_image_type",
+            ),
+        ]
+        indexes = [models.Index(fields=("organization", "template", "sha256"), name="sk_documents_template_image")]
+
+    def __str__(self) -> str:
+        return f"Template image {self.pk}"
 
 
 class DocumentPreview(OperationalRecord):

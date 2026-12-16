@@ -225,6 +225,25 @@
     "html": "<p>x</p>\n"
   },
   {
+    "name": "imagem-de-template",
+    "markdown": "![assinatura](/o/11111111-1111-4111-8111-111111111111/documents/images/22222222-2222-4222-8222-222222222222/)",
+    "features": [
+      "image"
+    ],
+    "image_organization": "11111111-1111-4111-8111-111111111111",
+    "html": "<p><img src=\"/o/11111111-1111-4111-8111-111111111111/documents/images/22222222-2222-4222-8222-222222222222/\" alt=\"assinatura\" loading=\"lazy\" decoding=\"async\"></p>\n"
+  },
+  {
+    "name": "imagem-de-template-como-link",
+    "markdown": "[x](/o/11111111-1111-4111-8111-111111111111/documents/images/22222222-2222-4222-8222-222222222222/)",
+    "features": [
+      "link",
+      "image"
+    ],
+    "image_organization": "11111111-1111-4111-8111-111111111111",
+    "html": "<p>x</p>\n"
+  },
+  {
     "name": "imagem-sem-organizacao",
     "markdown": "![x](/o/11111111-1111-4111-8111-111111111111/images/22222222-2222-4222-8222-222222222222/)",
     "features": [
