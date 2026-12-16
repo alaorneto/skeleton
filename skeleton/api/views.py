@@ -187,8 +187,20 @@ AUDIT_EVENT = obj(
     }
 )
 # A provider's group (#1245) has no table: its items carry no sysid and the group no table_key.
+# Context signals (#1382) add up to two status pills in badges (without exposing internal weight).
+SEARCH_BADGE = obj(
+    {"text": string(), "tone": string(enum=["brand", "danger", "neutral", "success", "warning"])},
+    required=("text", "tone"),
+)
 SEARCH_HIT = obj(
-    {"sysid": UUID, "label": string(), "url": string(), "detail": string()}, required=("label", "url", "detail")
+    {
+        "sysid": UUID,
+        "label": string(),
+        "url": string(),
+        "detail": string(),
+        "badges": array(SEARCH_BADGE),
+    },
+    required=("label", "url", "detail", "badges"),
 )
 SEARCH_GROUP = obj(
     {"key": string(), "table_key": string(), "label": string(), "has_more": BOOLEAN, "items": array(SEARCH_HIT)},
@@ -480,8 +492,9 @@ class GlobalSearchView(TenantAPI):
                 "Um grupo por tabela marcada com global_search e por provedor de busca de uma app em que há "
                 "resultado, na ordem declarada. key identifica o grupo: o table_key da tabela ou o nome do "
                 "provedor. Grupo de tabela traz table_key e sysid em cada item; grupo de provedor não traz "
-                "nenhum dos dois. url é o caminho da página do resultado na mesma origem e detail a segunda "
-                "linha de um provedor. has_more indica que o grupo tem mais resultados."
+                "nenhum dos dois. url é o caminho da página do resultado na mesma origem, detail a segunda "
+                "linha de um provedor e badges até duas pílulas de estado (text, tone) de sinais de contexto. "
+                "has_more indica que o grupo tem mais resultados."
             ),
         )
     }
@@ -513,6 +526,7 @@ def search_group_data(group):
                 "label": hit.label,
                 "url": hit.url,
                 "detail": hit.detail,
+                "badges": [{"text": badge.text, "tone": badge.tone} for badge in hit.badges],
             }
             for hit in group.hits
         ],

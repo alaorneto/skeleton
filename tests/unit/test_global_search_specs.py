@@ -325,3 +325,211 @@ def test_the_search_post_is_a_read_for_a_restricted_organization(subtests):
     for method in ("put", "patch", "delete"):
         with subtests.test(method=method):
             assert _reads(getattr(factory, method)(f"/o/{organization}/search/")) is False
+
+
+# --- Context signals (#1382): registry, check E075, sanitization and merging. ---
+
+
+def empty_signal(*, actor, refs):
+    return {}
+
+
+def make_signal(
+    name="example_notes.status",
+    owner_app="example_notes",
+    concept="example_notes.thing",
+    providers_list=("example_notes.things",),
+    **changes,
+):
+    values = {"annotate": empty_signal, **changes}
+    return providers.SearchSignal(
+        name=name,
+        owner_app=owner_app,
+        concept=concept,
+        providers=providers_list,
+        **values,
+    )
+
+
+def e075():
+    from skeleton.system.checks.search_providers import search_provider_checks
+
+    return [error.msg for error in search_provider_checks(None) if error.id == "skeleton.E075"]
+
+
+def test_signal_registry_order_and_idempotency(registry_of_the_test):
+    providers.register_search_provider(provider(concept="example_notes.thing"))
+    later = make_signal(order=200)
+    first = make_signal("example_notes.a", order=5)
+    same_order = make_signal("example_notes.b")
+    for item in (later, first, same_order, make_signal("example_notes.c", order=200)):
+        assert providers.register_search_signal(item) is item
+    assert providers.register_search_signal(later) is later
+    assert providers.register_search_signal(make_signal(order=200)) is later
+    names = [item.name for item in providers.search_signals()]
+    assert names == ["example_notes.a", "example_notes.b", "example_notes.c", "example_notes.status"]
+    assert providers.get_search_signal("example_notes.a") is first
+    assert providers.get_search_signal("example_notes.none") is None
+    assert e075() == []
+
+
+def test_invalid_signal_shape_is_left_out_and_reported(registry_of_the_test, subtests):
+    def bad_signature(actor):
+        return {}
+
+    providers.register_search_provider(provider(concept="example_notes.thing"))
+    cases = {
+        "name without owner": (make_signal("status"), "name must be '<owner_app>.<slug>'"),
+        "name of another app": (make_signal("other_app.status"), "name must start with its owner_app"),
+        "invalid concept": (make_signal(concept="Thing"), "concept must be '<app>.<slug>'"),
+        "providers not a tuple": (make_signal(providers_list=["example_notes.things"]), "providers must be a tuple"),
+        "provider name invalid": (make_signal(providers_list=("Bad",)), "providers must be a tuple"),
+        "annotate not callable": (make_signal(annotate="nope"), "annotate is not callable"),
+        "annotate wrong kwargs": (make_signal(annotate=bad_signature), "annotate must accept the keyword arguments"),
+        "negative order": (make_signal(order=-1), "order must be an integer from 0 to 9999"),
+        "bool order": (make_signal(order=True), "order must be an integer from 0 to 9999"),
+        "gate not text": (make_signal(table_key=None), "table_key must be text"),
+    }
+    for name, (invalid, problem) in cases.items():
+        with subtests.test(name):
+            providers._rejected_signals.clear()
+            providers.register_search_signal(invalid)
+            assert providers.search_signals() == ()
+            assert len(e075()) == 1 and problem in e075()[0]
+    with subtests.test("duplicate signal under registered name"):
+        providers._rejected_signals.clear()
+        first = providers.register_search_signal(make_signal())
+        assert providers.register_search_signal(make_signal(order=50)) is first
+        assert providers.search_signals() == (first,)
+        assert e075() == ["example_notes.status: another search signal is already registered under this name"]
+        providers.register_search_signal(make_signal(order=50))
+        assert len(e075()) == 1
+
+
+def test_e075_checks_declared_concepts_providers_owner_and_gates(registry_of_the_test, monkeypatch, subtests):
+    from skeleton.system import app_registry
+
+    providers.register_search_provider(provider(concept="example_notes.thing"))
+    cases = {
+        "undeclared concept": (
+            make_signal(concept="example_notes.ghost"),
+            "concept 'example_notes.ghost' is not declared",
+        ),
+        "unknown provider": (
+            make_signal(providers_list=("example_notes.missing",)),
+            "provider 'example_notes.missing' is not a registered",
+        ),
+        "owner app not installed": (
+            make_signal("ghost_app.sig", "ghost_app"),
+            "is not an installed app",
+        ),
+        "core owner outside core": (
+            make_signal("skeleton.sig", "skeleton"),
+            "is reserved to the core",
+        ),
+        "unknown table_key": (
+            make_signal(table_key="example_notes.nothing"),
+            "has no registered TableSpec",
+        ),
+        "invalid action": (
+            make_signal(action="explode"),
+            "is not a table action",
+        ),
+        "unknown capability": (
+            make_signal(capability="things.rule"),
+            "is not an organization capability",
+        ),
+    }
+    for name, (invalid, problem) in cases.items():
+        with subtests.test(name):
+            providers._signal_registry.clear()
+            providers.register_search_signal(invalid)
+            assert len(e075()) == 1 and problem in e075()[0]
+    with subtests.test("owner is a first-party library"):
+        providers._signal_registry.clear()
+        providers.register_search_signal(make_signal())
+        monkeypatch.setattr(app_registry, "is_library", lambda label: label == "example_notes")
+        assert len(e075()) == 1 and "is a first-party library" in e075()[0]
+    with subtests.test("searchable table concept passes without a custom provider"):
+        providers._signal_registry.clear()
+        providers._registry.clear()
+        providers.register_search_signal(
+            make_signal(concept="example_notes.note", providers_list=("example_notes.note",))
+        )
+        monkeypatch.setattr(app_registry, "is_library", lambda label: False)
+        assert e075() == []
+
+
+def test_signal_sanitization_cuts_long_text_and_discards_invalid_tone_and_weight(caplog, subtests):
+    import json
+    import logging
+    from uuid import uuid4
+
+    from skeleton.common.logging import SecurityJSONFormatter
+    from skeleton.system.search_providers import HitBadge, Signal
+
+    r1, r2, r3, r4, unrequested = uuid4(), uuid4(), uuid4(), uuid4(), uuid4()
+    with caplog.at_level(logging.WARNING, logger="skeleton.security"):
+        cleaned = search.sanitize_signal_results(
+            "example_notes.status",
+            {
+                r1: Signal(badge=HitBadge(text="  A" + "x" * 300, tone="warning"), weight=80),
+                r2: Signal(badge=HitBadge(text="Tom secreto ruim", tone="purple"), weight=80),
+                r3: Signal(badge=HitBadge(text="Peso secreto 500", tone="success"), weight=500),
+                r4: Signal(badge=HitBadge(text="   ", tone="neutral"), weight=10),
+                unrequested: Signal(badge=HitBadge(text="Fora", tone="brand"), weight=90),
+            },
+            (r1, r2, r3, r4),
+        )
+    assert set(cleaned) == {r1}
+    assert cleaned[r1].weight == 80
+    assert cleaned[r1].badge == HitBadge(text="A" + "x" * 39, tone="warning")
+    assert len(cleaned[r1].badge.text) == 40
+    records = [record for record in caplog.records if getattr(record, "event", "") == search.SIGNAL_DISCARDED_EVENT]
+    payload = json.loads(SecurityJSONFormatter().format(records[0]))
+    assert payload["reason_code"] == "example_notes.status" and payload["count"] == 3
+    assert "secreto" not in json.dumps(payload).casefold()
+    with subtests.test("weight boundaries and bool rejected"):
+        assert search.sanitize_signal(Signal(badge=HitBadge("Ok", "success"), weight=0)) is not None
+        assert search.sanitize_signal(Signal(badge=HitBadge("Ok", "danger"), weight=100)) is not None
+        assert search.sanitize_signal(Signal(badge=HitBadge("Ok", "brand"), weight=-1)) is None
+        assert search.sanitize_signal(Signal(badge=HitBadge("Ok", "brand"), weight=True)) is None
+        assert search.sanitize_signal("not-a-signal") is None
+
+
+def test_merge_group_signals_uses_max_weight_caps_at_two_badges_and_is_stable():
+    from uuid import uuid4
+
+    from skeleton.system.search_providers import HitBadge
+
+    id_a, id_b, id_c, id_d = uuid4(), uuid4(), uuid4(), uuid4()
+    group = search._CandidateGroup(
+        key="app.patients",
+        label="Pacientes",
+        candidates=(
+            search._CandidateHit(None, "Maria A", "/o/x/a/", "", id_a, "app.patient", 0),
+            search._CandidateHit(None, "Maria B", "/o/x/b/", "", id_b, "app.patient", 1),
+            search._CandidateHit(None, "Maria C", "/o/x/c/", "", id_c, "app.patient", 2),
+            search._CandidateHit(None, "Maria D", "/o/x/d/", "", id_d, "app.patient", 3),
+        ),
+        has_more=False,
+    )
+    # Maria B has two weak signals (40 + 40 -> max 40, NOT 80); Maria C has three signals (80, 30, 10 -> max 80, top 2 badges).
+    # Maria A and D have no signals -> keep original order A before D.
+    annotations = {
+        ("app.patients", 1): [
+            (40, 10, "app.s1", HitBadge("Retorno", "brand")),
+            (40, 20, "app.s2", HitBadge("Lembrete", "neutral")),
+        ],
+        ("app.patients", 2): [
+            (10, 5, "app.s_low", HitBadge("Antigo", "neutral")),
+            (80, 10, "app.s_high", HitBadge("Aguardando", "warning")),
+            (30, 15, "app.s_mid", HitBadge("14:30", "brand")),
+        ],
+    }
+    merged = search.merge_group_signals(group, annotations)
+    assert [hit.label for hit in merged.hits] == ["Maria C", "Maria B", "Maria A", "Maria D"]
+    assert merged.hits[0].badges == (HitBadge("Aguardando", "warning"), HitBadge("14:30", "brand"))
+    assert merged.hits[1].badges == (HitBadge("Retorno", "brand"), HitBadge("Lembrete", "neutral"))
+    assert merged.hits[2].badges == ()
+    assert merged.hits[3].badges == ()

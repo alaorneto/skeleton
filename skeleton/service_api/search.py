@@ -1,4 +1,4 @@
-"""SearchService: the global search over the marked tables (#583) and the providers of apps (#1245)."""
+"""SearchService: the global search over marked tables (#583), providers (#1245) and signals (#1382)."""
 
 from __future__ import annotations
 
@@ -7,7 +7,11 @@ from uuid import UUID
 
 from django.contrib.auth.base_user import AbstractBaseUser
 
+from skeleton.system.search_providers import HitBadge
+
 from .base import ServiceAPI, service_method
+
+__all__ = ["HitBadge", "SearchGroup", "SearchHit", "SearchResults", "SearchService"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -17,13 +21,15 @@ class SearchHit:
     ``sysid`` identifies the record and is ``None`` in a provider's group. ``label`` is the title
     (the table's title field, never ``__str__``, or the provider's own). Since 0.24.0: ``url``,
     the path of the result's page on the same origin (the record's page, or the app's own screen),
-    and ``detail``, the second line a provider gives (a code, a state; empty for a table).
+    and ``detail``, the second line a provider gives (a code, a state; empty for a table). Since
+    0.33.0: ``badges``, up to two ``HitBadge(text, tone)`` status pills added by context signals.
     """
 
     sysid: UUID | None
     label: str
     url: str = ""
     detail: str = ""
+    badges: tuple[HitBadge, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,12 +61,12 @@ class SearchService(ServiceAPI):
         """Search the marked tables and the providers of the current organization, in groups.
 
         Autorização: leitura de cada tabela (TablePermission, escopos do token e app ativa) e de
-        cada registro (``authorized_queryset``); cada provedor só roda com a app dona efetiva e o
-        portão dele satisfeito, e autoriza pela API de serviços da própria app. Tabela ilegível e
-        provedor recusado não geram grupo.
+        cada registro (``authorized_queryset``); cada provedor e cada sinal só rodam com a app dona
+        efetiva e o portão satisfeito, e autorizam pela API de serviços da própria app. Tabela
+        ilegível e provedor recusado não geram grupo; sinal recusado não gera pílula.
         Erros: InvalidInput para ``query`` fora de 2 a 200 caracteres ou ``limit`` fora de 1 a 20;
         Forbidden para ator divergente ou pessoa externa; ContextRequired sem organização no
-        contexto. A falha de um provedor nunca é erro da busca: o grupo dele fica de fora.
+        contexto. A falha de um provedor ou sinal nunca é erro da busca.
         Efeitos: nenhum.
         """
         from skeleton.records.search import global_search
@@ -74,7 +80,7 @@ class SearchService(ServiceAPI):
                     table_key=group.table_key,
                     label=group.label,
                     hits=tuple(
-                        SearchHit(sysid=hit.sysid, label=hit.label, url=hit.url, detail=hit.detail)
+                        SearchHit(sysid=hit.sysid, label=hit.label, url=hit.url, detail=hit.detail, badges=hit.badges)
                         for hit in group.hits
                     ),
                     has_more=group.has_more,

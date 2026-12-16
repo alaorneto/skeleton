@@ -113,10 +113,11 @@ def isolated_setup_steps() -> Iterator[None]:
 
 @contextmanager
 def isolated_search_providers(*, keep_existing: bool = True) -> Iterator[None]:
-    """Search providers (#1245) start as a copy of the registered ones, or empty without ``keep_existing``.
+    """Search providers (#1245) and signals (#1382) start as a copy of the registered ones, or empty.
 
-    Register the providers of the test inside the block with ``register_search_provider``; the
-    refused registrations (what check ``skeleton.E070`` reports) start empty and are restored too.
+    Register the providers and signals of the test inside the block with ``register_search_provider``
+    and ``register_search_signal``; the refused registrations (what checks ``skeleton.E070`` and
+    ``skeleton.E075`` report) start empty and are restored too.
     """
     from skeleton.system import search_providers
 
@@ -124,6 +125,8 @@ def isolated_search_providers(*, keep_existing: bool = True) -> Iterator[None]:
         [
             (search_providers, "_registry", dict(search_providers._registry) if keep_existing else {}),
             (search_providers, "_rejected", []),
+            (search_providers, "_signal_registry", dict(search_providers._signal_registry) if keep_existing else {}),
+            (search_providers, "_rejected_signals", []),
         ]
     ):
         yield
