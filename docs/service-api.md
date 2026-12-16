@@ -248,7 +248,7 @@ Uma app só pode importar do núcleo os nomes listados abaixo. A coluna "Uso" re
 | `skeleton.integrations.tokens.scopes` | `register_token_scope` em `ready()` (escopos nomeados, como o feed do calendário) |
 | `skeleton.tenancy.aggregate` | `aggregate_route`, `for_each_organization` (leitura de várias organizações) e `user_context` (contexto global da pessoa na parte sem organização de uma rota agregada; recusa aninhar) |
 | `skeleton.system.applications` | `application_state` e `require_application_enabled`, transitórios até o `ApplicationService` substituí-los |
-| `skeleton.testing` | Kit de contrato e cenários, só em testes; `skeleton.testing.outbound` (desde 0.22.0) traz o dublê da saída HTTP (`outbound_double`, `block_network`) |
+| `skeleton.testing` | Kit de contrato e cenários, só em testes; `skeleton.testing.outbound` (desde 0.22.0) traz o dublê da saída HTTP (`outbound_double`, `block_network`); `skeleton.testing.documents` traz o dublê do motor de PDF (`pdf_engine_double`, `minimal_pdf`) |
 
 Para ler a própria configuração ou verificar se outra app está ativa, use o `ApplicationService` ([#105](https://github.com/alaorneto/skeleton/issues/105)); `skeleton.system.applications.application_state` segue permitido temporariamente nesta versão. Importar outros módulos do núcleo gera o aviso `skeleton.W019` nesta versão e passará a erro numa próxima. A restrição abrange também `from skeleton.common import models` e imports sob `TYPE_CHECKING`; para tipar o parâmetro `actor` sem importar o modelo do núcleo, use `django.contrib.auth.base_user.AbstractBaseUser`.
 
