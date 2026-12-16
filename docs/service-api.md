@@ -290,7 +290,7 @@ O núcleo expõe sua própria API de serviços em submódulos de `skeleton.servi
 | `FileService` | `skeleton.service_api.files` | `attach`, `list`, `download_url`, `external_download_url`, `remove` | [#109](https://github.com/alaorneto/skeleton/issues/109) |
 | `DocumentService` | `skeleton.service_api.documents` | `list_templates`, `issue`, `get`, `list_for_record`, `download_url`, `content`, `derive` | [#1187](https://github.com/alaorneto/skeleton/issues/1187), [#1356](https://github.com/alaorneto/skeleton/issues/1356), [#1394](https://github.com/alaorneto/skeleton/issues/1394) |
 | `CommentService` | `skeleton.service_api.comments` | `comments`, `add_comment`, `edit_comment`, `delete_comment`, `restore_comment` | [#187](https://github.com/alaorneto/skeleton/issues/187) |
-| `SearchService` | `skeleton.service_api.search` | `search` | [#583](https://github.com/alaorneto/skeleton/issues/583) |
+| `SearchService` | `skeleton.service_api.search` | `search`, `record_recent_access` | [#583](https://github.com/alaorneto/skeleton/issues/583), [#1384](https://github.com/alaorneto/skeleton/issues/1384) |
 | `SequenceService` | `skeleton.service_api.sequences` | `next_number` | [#155](https://github.com/alaorneto/skeleton/issues/155) |
 | `RecordSealService` | `skeleton.service_api.records` | `seal`, `status`, `verify` | [#527](https://github.com/alaorneto/skeleton/issues/527) |
 | `FeedTokenService` | `skeleton.service_api.tokens` | `issue`, `issue_for_record` | [#76](https://github.com/alaorneto/skeleton/issues/76) |
@@ -547,6 +547,7 @@ for group in results.groups:  # Um SearchGroup por tabela ou provedor com result
 | Método | Autorização | Erros |
 |---|---|---|
 | `search(*, actor, query, limit=5) -> SearchResults` | leitura de cada tabela (`TablePermission`, escopos do token e app ativa) e de cada registro (`authorized_queryset`); cada provedor só roda com a app dona efetiva e a porta dele satisfeita, e autoriza pela API de serviços da própria app; tabelas ilegíveis e provedores recusados não geram grupo, assim como grupos sem resultados | `InvalidInput` (`query` fora de 2 a 200 caracteres ou não textual, `limit` fora de 1 a 20 ou não inteiro); `Forbidden` (ator divergente ou pessoa externa); `ContextRequired` (sem organização no contexto). A falha de um provedor nunca é erro da busca: o grupo dele fica de fora |
+| `record_recent_access(*, actor, concept, ref) -> None` (desde 0.33.0, [#1384](https://github.com/alaorneto/skeleton/issues/1384)) | apenas o próprio membro no contexto de tenant da organização; requisições de API/token são ignoradas sem gravar; pessoa externa recusada | `InvalidInput` (`concept` fora de `<app>.<slug>` ou `ref` não UUID); `Forbidden` (ator divergente ou pessoa externa); `ContextRequired` (sem organização no contexto) |
 
 `SearchResults` traz `query` (termo normalizado com espaços colapsados) e `groups`, na ordem declarada (tabelas e provedores juntos). Cada `SearchGroup` traz `table_key`, `label` (rótulo do grupo), `hits` e `has_more` (indica haver mais resultados além de `limit`); cada `SearchHit` traz `sysid` e `label` (o campo de título do registro, nunca `__str__`, ou o título dado pelo provedor). A operação é puramente de leitura, sem efeitos, commit ou contexto próprio.
 

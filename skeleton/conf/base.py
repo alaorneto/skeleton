@@ -424,6 +424,8 @@ SKELETON_REQUEST_BUDGET_MS = env("SKELETON_REQUEST_BUDGET_MS", default="300")
 SKELETON_NOTIFICATION_READ_RETENTION_DAYS = env.int("SKELETON_NOTIFICATION_READ_RETENTION_DAYS", default=90)
 SKELETON_NOTIFICATION_UNREAD_RETENTION_DAYS = env.int("SKELETON_NOTIFICATION_UNREAD_RETENTION_DAYS", default=180)
 SKELETON_NOTIFICATION_DELIVERY_RETENTION_DAYS = env.int("SKELETON_NOTIFICATION_DELIVERY_RETENTION_DAYS", default=30)
+# Recent search accesses (#1384): operational rows holding only (organization, user, concept, ref, timestamps).
+SKELETON_RECENT_ACCESS_RETENTION_DAYS = env.int("SKELETON_RECENT_ACCESS_RETENTION_DAYS", default=90)
 # Notices of the platform to its administrators (#788): the watcher on or off, and the queue lag
 # (seconds of the oldest due job) that counts as late.
 SKELETON_PLATFORM_ALERTS_ENABLED = env.bool("SKELETON_PLATFORM_ALERTS_ENABLED", default=True)

@@ -75,8 +75,8 @@ DESTRUCTIVE = (
     "Redefinir MFA",
     "Destravar",
 )
-# Labels that start like a destructive verb but switch a personal preference back and forth.
-REVERSIBLE = {"Desativar neste navegador"}
+# Labels that start like a destructive verb but switch a personal preference or are reversible with Undo (#1384).
+REVERSIBLE = {"Desativar neste navegador", "Remover dos recentes"}
 BUTTON = re.compile(
     r"""class=["']btn (?P<variant>btn-(?:primary|secondary|ghost))\b[^"']*["'][^>]*>"""
     r"""(?:\s*(?:<[^>]*>|\{%(?!\s*(?:translate|if|else|elif|endif))[^%]*%\}))*"""

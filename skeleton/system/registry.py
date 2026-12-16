@@ -500,6 +500,14 @@ def register_core_specs():
             "organization",
             (),
         ),
+        "sk_system.recentaccess": (
+            gettext_lazy("Acessos recentes"),
+            gettext_lazy(
+                "Identificadores e horários dos registros abertos recentemente por cada pessoa na organização; sem rótulo, detalhe nem URL."
+            ),
+            "organization",
+            (),
+        ),
         "sk_jobs.job": (
             gettext_lazy("Jobs"),
             gettext_lazy("Fila de trabalho em segundo plano; payload só com identificadores, sem dados de negócio."),

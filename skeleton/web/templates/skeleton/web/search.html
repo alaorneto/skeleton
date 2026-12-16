@@ -1,5 +1,5 @@
 {% extends 'skeleton/web/base.html' %}
-{% load i18n skeleton_format %}{% block title %}{% translate "Busca" %} · {{ site_name }}{% endblock %}
+{% load i18n skeleton_deferred skeleton_format %}{% block title %}{% translate "Busca" %} · {{ site_name }}{% endblock %}
 {% block content %}
 <div class="page-header">
   <div class="min-w-0">
@@ -28,5 +28,7 @@
   <div class="card">{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum resultado.") hint=_("Tente outro termo, com pelo menos dois caracteres.") %}</div>
   {% endfor %}
 </div>
+{% else %}
+{% deferred_region "web:search-recent" organization_id label=_("Carregando acessos recentes…") title=_("Acessos recentes") %}
 {% endif %}
 {% endblock %}

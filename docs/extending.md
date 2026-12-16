@@ -929,6 +929,14 @@ register_search_signal(
 - **Saneamento e ordem:** `HitBadge(text, tone)` aceita apenas os cinco tons fixos de estado (`success`, `brand`, `warning`, `danger`, `neutral`) e texto de 1 a 40 caracteres (cortado no limite e escapado no template); `weight` aceita inteiros de 0 a 100. Tom desconhecido, texto vazio ou peso fora da faixa são descartados (`search.signal_discarded` só com o nome do sinal e a contagem). Cada resultado recebe até duas pílulas e seu peso final é o **maior** peso entre os sinais dele (nunca a soma), ordenando de forma estável dentro do próprio grupo sem mover os grupos entre si. O sinal nunca acrescenta resultados.
 - **Validação e tempo:** registros inválidos — inclusive sobre `concept` que nenhum provedor nem tabela pesquisável declara ou com provedor inexistente — ficam fora da busca e são apontados por [`skeleton.E075`](checks.md#tabela). Os sinais entram no orçamento de tempo da página e da paleta (`SKELETON_REQUEST_BUDGET_MS`): faça uma única consulta por sinal e use `request_memo` para o que se relê.
 
+#### Acessos recentes
+
+Ao abrir a paleta (`Ctrl K`) ou a página de busca sem termo, a pessoa vê até os 10 registros mais recentes que abriu na organização ([#1384](https://github.com/alaorneto/skeleton/issues/1384)). Para participar dos acessos recentes:
+
+1. **Declarar `concept` e `resolve` no `SearchProvider`:** `resolve(*, actor, refs) -> Mapping[UUID, ProviderHit]` recebe em lote os `UUID` abertos recentemente pela pessoa, autoriza pela API de serviços da própria app (default deny, no contexto de tenant da requisição, dentro de um savepoint, nunca em `system_context`) e devolve `ProviderHit(label, url, detail)` para os que continuam visíveis. Itens ausentes (sem leitura, excluídos, anonimizados ou app desativada) somem silenciosamente. Tabelas marcadas com `TableSpec.global_search` são resolvidas automaticamente pelo núcleo.
+2. **Gravar na tela de detalhe (apenas `GET` bem-sucedido):** chame `SearchService().record_recent_access(actor=request.user, concept="<app>.<conceito>", ref=record.sysid)` (ou `record_recent_access` de `skeleton.service_api.search`) apenas na view `GET` bem-sucedida da tela do registro — nunca em `HEAD`, API REST, redirecionamento, portal ou pessoa externa. O núcleo já grava na página genérica `web:record` das tabelas com `TableSpec.global_search`. A gravação roda em `on_commit`, em contexto isolado, sem zerar o `request_memo` da requisição.
+3. **Sinal do núcleo `skeleton.recent`:** resultados abertos pela própria pessoa no dia ganham automaticamente a pílula neutra `"Aberto por você hoje"` (peso 10) na busca com termo.
+
 ### Migration de segurança
 
 `examples/notes/migrations/0001_initial.py` cria o modelo e instala sua infraestrutura de segurança no mesmo arquivo, dependendo de `("sk_audit", "0002_record_infrastructure")`. Mantenha todos os campos herdados, constraints e managers gerados pelo Django. Exemplo da operação:
