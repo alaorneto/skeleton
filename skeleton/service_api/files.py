@@ -266,11 +266,12 @@ class FileService(ServiceAPI):
 
         spec = _image_spec(table_key, field)
         record = None
+        user: Any = actor  # The policies take the project's User; the actor is that same person.
         if record_id is not None:
             record = services.readable_target(spec, as_uuid(record_id, field="record_id"), user=actor)
-            require_record_action(record, user=actor, action="update")
+            require_record_action(record, user=user, action="update")
         else:
-            authorized_queryset(spec.model, user=actor, action="create")
+            authorized_queryset(spec.model, user=user, action="create")
         if draft is not None and record is None:
             inline_images.draft_sysid(draft, spec, user=actor)  # Vencido ou alheio: InvalidInput.
         context = inline_images.upload_context(spec, field, user=actor, record=record, draft=draft)

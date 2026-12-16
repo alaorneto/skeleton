@@ -436,7 +436,7 @@ def model_text_image(request, organization_id, model_id, name):
 
     model = available_app_template(model_id)
     found = text_image_bytes(model, name) if model is not None else None
-    if found is None:
+    if model is None or found is None:
         raise Http404
     digest = next(item[4] for item in model.text_images if item[0] == name)
     etag = f'"{digest}"'

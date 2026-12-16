@@ -380,14 +380,14 @@ def copy_app_template(*, actor: Any, model_id: str) -> DocumentTemplate:
             raise DocumentTemplate.DoesNotExist
         texts: dict[str, tuple[bytes, Any]] = {}
         for name, *_rest in model.text_images:
-            found = text_image_bytes(model, name)
-            try:
-                _stripped, info = strip_metadata(found[0]) if found is not None else (b"", None)
-            except ImageRejected:
-                info = None
-            if info is None:
+            packed = text_image_bytes(model, name)
+            if packed is None:
                 raise DocumentTemplate.DoesNotExist  # The package changed since it was loaded.
-            texts[name] = (found[0], info)
+            try:
+                _stripped, info = strip_metadata(packed[0])
+            except ImageRejected:
+                raise DocumentTemplate.DoesNotExist from None
+            texts[name] = (packed[0], info)
         ids = {name: uuid.uuid4() for name in texts}
         paths = {name: template_image_path(organization.pk, sysid) for name, sysid in ids.items()}
         data = {

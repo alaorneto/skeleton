@@ -360,10 +360,10 @@ def resolve_images(
                 content = read_checked(str(item.get("key") or ""), int(item.get("size") or 0), digest)
             else:
                 model = available_app_template(model_id)
-                found = text_image_bytes(model, str(item["name"]), digest) if model is not None else None
-                if found is None:
+                packed = text_image_bytes(model, str(item["name"]), digest) if model is not None else None
+                if packed is None:
                     raise ImageUnavailable()
-                content = found[0]
+                content = packed[0]
         except ImageUnavailable:
             raise RenderError("image_unavailable") from None
         images[src] = Asset(content, content_type)
