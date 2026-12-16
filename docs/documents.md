@@ -9,6 +9,7 @@ O motor é o [WeasyPrint](https://weasyprint.org/), que transforma HTML e CSS pa
 - `skeleton.documents.engine.load()` importa o motor só quando um documento é renderizado; `available()` diz se ele existe neste processo. Nenhum módulo do núcleo importa `weasyprint` no topo, o que um teste confere.
 - Sem o motor, o núcleo parte normalmente: só a renderização falha, com `EngineUnavailable` (código `renderer_unavailable`).
 - Nos testes, `needs_pdf_engine` marca o que renderiza. Sem o motor, o teste é pulado; com `SKELETON_TEST_REQUIRE_PDF_ENGINE=1` (ativo no CI), a falta do motor é um erro ([testes](testing.md)).
+- O teste de uma app que precisa de um documento `available`, sem o WeasyPrint, usa o dublê `skeleton.testing.documents.pdf_engine_double(pages=1)` ([#1397](https://github.com/alaorneto/skeleton/issues/1397)). Dentro do bloco, só o motor muda: o Markdown, o HTML, os limites de páginas e de bytes, o arquivo, a cota e o selo seguem como em produção. O motor falso escreve `minimal_pdf(pages, text)`, um PDF 1.7 válido com uma linha de texto ASCII em cada página, que uma biblioteca de PDF lê e ao qual acrescenta uma atualização incremental, e guarda em `rendered` o HTML de cada renderização. O motor de antes volta ao fim do bloco, também depois de uma exceção. É o caminho para testar, numa app, `DocumentService.content` e `derive` sobre um documento gerado pelo núcleo.
 
 ## Renderização
 

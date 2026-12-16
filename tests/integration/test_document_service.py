@@ -376,3 +376,30 @@ def test_the_database_guard_keeps_the_origin_of_a_derived_document(scenario, ren
             )
         fresh = Document.objects.get(pk=derived.sysid)
     assert (fresh.derived_from_id, fresh.derivation_label) == (original.sysid, "Assinado")
+
+
+@pytest.mark.needs_example_app
+def test_the_public_engine_double_renders_seals_reads_and_derives_without_weasyprint(scenario):
+    """#1397: an app's test with ``skeleton.testing.documents``, the core's render job and seal untouched."""
+    from skeleton.testing.documents import minimal_pdf, pdf_engine_double
+
+    record = scenario.create(scenario.a, owner=scenario.member, code="DS-20", title="Nota")
+    service = DocumentService()
+    with pdf_engine_double(pages=2) as engine:
+        with acting_as(scenario.member, scenario.a) as actor:
+            info = issue(service, actor, record, number="R-20")
+        run_pending_jobs()
+    with acting_as(scenario.member, scenario.a) as actor:
+        rendered = service.get(actor=actor, document_id=info.sysid)
+        assert (rendered.state, rendered.sealed, rendered.page_count) == ("available", True, 2)
+        content = service.content(actor=actor, document_id=info.sysid)
+        assert content == minimal_pdf(2)
+        assert rendered.size == len(content)
+        signed = content + b"\n1 0 obj << /Type /Sig >> endobj\n%%EOF\n"
+        derived = service.derive(
+            actor=actor, document_id=info.sysid, content=signed, label="Assinado digitalmente", idempotency_key="d20"
+        )
+        assert (derived.state, derived.derived_from, derived.page_count) == ("available", info.sysid, 2)
+        assert service.content(actor=actor, document_id=derived.sysid) == signed
+    assert len(engine.rendered) == 1
+    assert "<p>Recibo de Nota.</p>" in engine.rendered[0]
