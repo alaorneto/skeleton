@@ -7,9 +7,9 @@
   "app_config": "skeleton.contrib.support.apps.SupportConfig",
   "name": "Chamados",
   "description": "Chamados das organizações para a plataforma, com código, conversa e ciclo de vida pelo motor de fluxos; base para filas de atendimento de outras apps",
-  "version": "0.31.0",
+  "version": "0.32.0",
   "publisher": "skeleton-core",
-  "compatibility": {"skeleton": ">=0.31.0,<0.32.0", "python": ">=3.12,<3.15", "django": ">=6.1,<6.2"},
+  "compatibility": {"skeleton": ">=0.32.0,<0.33.0", "python": ">=3.12,<3.15", "django": ">=6.1,<6.2"},
   "dependencies": {},
   "conflicts": {},
   "runtime": {
