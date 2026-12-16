@@ -387,3 +387,42 @@ def test_command_palette(scenario, subtests):
         )
     with subtests.test("another organization's route stays closed"):
         assert login(scenario.admin_a).post(palette_url(scenario.b), {"q": "contr"}).status_code == 404
+
+
+def test_context_signals_render_on_search_page_and_palette(scenario, subtests):
+    """Signals (#1382): pill badges and priority ordering on search.html and palette-results.html, escaped."""
+    from skeleton.system.search_providers import HitBadge, SearchSignal, Signal, register_search_signal
+
+    extra = scenario.create(scenario.a, owner=scenario.member, code="S-20", title="Contrato prioritário")
+    member = login(scenario.member)
+    with isolated_search_providers():
+        register_search_signal(
+            SearchSignal(
+                name="example_notes.web_badge",
+                owner_app="example_notes",
+                concept=KEY,
+                providers=(KEY,),
+                annotate=lambda *, actor, refs: {
+                    extra.pk: Signal(badge=HitBadge("Aguardando <script>x</script>", "warning"), weight=80),
+                },
+            )
+        )
+        with subtests.test("search page without JS shows the badge escaped and puts the weighted hit first"):
+            response = member.post(page(scenario.a), {"q": "contrato"})
+            content = response.content.decode()
+            assert response.status_code == 200
+            assert "badge badge-warning badge-dot" in content
+            assert "Aguardando &lt;script&gt;x&lt;/script&gt;" in content
+            assert "<script>x</script>" not in content
+            assert content.index("Contrato prioritário") < content.index("Contrato de locação")
+        with subtests.test("palette renders the weighted hit as the first option with its badge"):
+            response = member.post(palette_url(scenario.a), {"q": "contrato"})
+            content = response.content.decode()
+            assert response.status_code == 200
+            assert "badge badge-warning badge-dot" in content
+            assert "Aguardando &lt;script&gt;x&lt;/script&gt;" in content
+            first_option = re.search(r'<a class="palette-option" role="option"[^>]*>.*?</a>', content, re.DOTALL).group(
+                0
+            )
+            assert "Contrato prioritário" in first_option
+            assert "badge-warning" in first_option

@@ -425,3 +425,225 @@ def test_providers_cost_a_fixed_number_of_queries(scenario):
         return [query["sql"] for query in queries if "SAVEPOINT" not in query["sql"].upper()]
 
     assert len(measure(1)) == len(measure(6))
+
+
+def test_context_signals_annotate_prioritize_and_isolate(scenario, caplog, subtests):
+    """Context signals (#1382): batch call, max weight, up to 2 badges, gates, failures and tenant isolation."""
+    from skeleton.common.logging import SecurityJSONFormatter
+    from skeleton.records.search import SIGNAL_FAILED_EVENT
+    from skeleton.system.search_providers import HitBadge, SearchSignal, Signal, register_search_signal
+
+    n1 = scenario.notes["S-1"]
+    n2 = scenario.create(scenario.a, owner=scenario.member, code="S-10", title="Contrato de manutenção")
+    n3 = scenario.create(scenario.a, owner=scenario.member, code="S-11", title="Contrato de consultoria")
+    calls = []
+
+    def provider_with_refs(*, actor, term, limit):
+        return ProviderResults(
+            hits=(
+                ProviderHit(label="Primeiro", url="/o/x/1/", ref=n1.pk, concept="example_notes.patient"),
+                ProviderHit(label="Segundo", url="/o/x/2/", ref=n2.pk, concept="example_notes.patient"),
+                ProviderHit(label="Terceiro", url="/o/x/3/", ref=n3.pk, concept="example_notes.patient"),
+            )
+        )
+
+    def strong_signal(*, actor, refs):
+        calls.append(("strong", actor.pk, tuple(refs)))
+        return {
+            n3.pk: Signal(badge=HitBadge("Aguardando", "warning"), weight=80),
+            n2.pk: Signal(badge=HitBadge("Confirmada", "brand"), weight=30),
+        }
+
+    def weak_signal(*, actor, refs):
+        calls.append(("weak", actor.pk, tuple(refs)))
+        return {
+            n3.pk: Signal(badge=HitBadge("14:30", "brand"), weight=40),
+            n2.pk: Signal(badge=HitBadge("Retorno", "neutral"), weight=30),
+        }
+
+    with subtests.test("single batch call, max weight ordering, two badges"), isolated_search_providers():
+        register_search_provider(
+            SearchProvider(
+                name="example_notes.patients",
+                owner_app="example_notes",
+                label="Pacientes",
+                search=provider_with_refs,
+                order=10,
+                concept="example_notes.patient",
+            )
+        )
+        register_search_signal(
+            SearchSignal(
+                name="example_notes.strong",
+                owner_app="example_notes",
+                concept="example_notes.patient",
+                providers=("example_notes.patients",),
+                annotate=strong_signal,
+                order=10,
+            )
+        )
+        register_search_signal(
+            SearchSignal(
+                name="example_notes.weak",
+                owner_app="example_notes",
+                concept="example_notes.patient",
+                providers=("example_notes.patients",),
+                annotate=weak_signal,
+                order=20,
+            )
+        )
+        groups = run(scenario.member, scenario.a, "contrato")
+        patients = next(g for g in groups if g.key == "example_notes.patients")
+        assert [hit.label for hit in patients.hits] == ["Terceiro", "Segundo", "Primeiro"]
+        assert patients.hits[0].badges == (HitBadge("Aguardando", "warning"), HitBadge("14:30", "brand"))
+        assert patients.hits[1].badges == (HitBadge("Confirmada", "brand"), HitBadge("Retorno", "neutral"))
+        assert patients.hits[2].badges == ()
+        assert calls == [
+            ("strong", scenario.member.pk, (n1.pk, n2.pk, n3.pk)),
+            ("weak", scenario.member.pk, (n1.pk, n2.pk, n3.pk)),
+        ]
+
+    with subtests.test("table with global_search receives ref and table_key as concept"), isolated_search_providers():
+        register_search_signal(
+            SearchSignal(
+                name="example_notes.note_priority",
+                owner_app="example_notes",
+                concept=KEY,
+                providers=(KEY,),
+                annotate=lambda *, actor, refs: {
+                    n3.pk: Signal(badge=HitBadge("Urgente", "danger"), weight=90),
+                },
+            )
+        )
+        groups = run(scenario.member, scenario.a, "contrato")
+        table_group = next(g for g in groups if g.key == KEY)
+        assert table_group.hits[0].sysid == n3.pk
+        assert table_group.hits[0].badges == (HitBadge("Urgente", "danger"),)
+
+    with (
+        subtests.test("failing and refusing signals drop only themselves, without leaking text"),
+        isolated_search_providers(),
+    ):
+
+        def broken(*, actor, refs):
+            raise RuntimeError("segredo da pilula confidencial")
+
+        def denied(*, actor, refs):
+            raise PermissionDenied("sem acesso")
+
+        register_search_signal(
+            SearchSignal(
+                name="example_notes.broken",
+                owner_app="example_notes",
+                concept=KEY,
+                annotate=broken,
+                order=1,
+            )
+        )
+        register_search_signal(
+            SearchSignal(
+                name="example_notes.denied",
+                owner_app="example_notes",
+                concept=KEY,
+                annotate=denied,
+                order=2,
+            )
+        )
+        register_search_signal(
+            SearchSignal(
+                name="example_notes.ok",
+                owner_app="example_notes",
+                concept=KEY,
+                annotate=lambda *, actor, refs: {n2.pk: Signal(badge=HitBadge("Ativa", "success"), weight=70)},
+                order=3,
+            )
+        )
+        caplog.clear()
+        with caplog.at_level(logging.ERROR, logger="skeleton.security"):
+            groups = run(scenario.member, scenario.a, "contrato")
+        table_group = next(g for g in groups if g.key == KEY)
+        assert table_group.hits[0].sysid == n2.pk
+        assert table_group.hits[0].badges == (HitBadge("Ativa", "success"),)
+        records = [record for record in caplog.records if getattr(record, "event", "") == SIGNAL_FAILED_EVENT]
+        assert len(records) == 1
+        payload = json.loads(SecurityJSONFormatter().format(records[0]))
+        assert payload["reason_code"] == "example_notes.broken"
+        dumped = json.dumps(payload).casefold()
+        assert "contrato" not in dumped and "segredo" not in dumped and "confidencial" not in dumped
+
+    with subtests.test("gate unsatisfied and disabled app skip signal"), isolated_search_providers():
+        ran = []
+        register_search_signal(
+            SearchSignal(
+                name="example_notes.gated",
+                owner_app="example_notes",
+                concept=KEY,
+                annotate=lambda *, actor, refs: ran.append("called") or {},
+                capability="members.view",
+            )
+        )
+        run(scenario.member, scenario.a, "contrato")
+        assert ran == []
+        run(scenario.admin_a, scenario.a, "contrato")
+        assert ran == ["called"]
+        ran.clear()
+        with scenario.application_disabled():
+            run(scenario.admin_a, scenario.a, "contrato")
+        assert ran == []
+
+    with subtests.test("organization B never receives organization A signals"), isolated_search_providers():
+        from skeleton.tenancy.context import current_context
+
+        seen_orgs = []
+
+        def org_scoped_signal(*, actor, refs):
+            org = current_context().organization_id
+            seen_orgs.append((org, tuple(refs)))
+            if org == scenario.a.pk:
+                return {ref: Signal(badge=HitBadge("Org A", "brand"), weight=50) for ref in refs}
+            return {}
+
+        register_search_signal(
+            SearchSignal(
+                name="example_notes.org_scoped",
+                owner_app="example_notes",
+                concept=KEY,
+                annotate=org_scoped_signal,
+            )
+        )
+        b_groups = run(scenario.admin_b, scenario.b, "contrato")
+        assert b_groups[0].hits[0].badges == ()
+        assert seen_orgs == [(scenario.b.pk, (scenario.notes["B-1"].pk,))]
+
+    with subtests.test("external person is refused before any signal runs"), isolated_search_providers():
+        from skeleton.system.search_providers import visible_signals
+        from skeleton.tenancy.context import external_context, system_context
+        from skeleton.tenancy.models import ExternalAccess, ExternalAccessPolicy
+        from skeleton.testing.people import make_person
+
+        external_person = make_person(email="external@global-search.example.test", first_name="Externa")
+        with system_context(reason="test:external-access", organization_id=scenario.a.pk):
+            ExternalAccessPolicy.objects.update_or_create(organization=scenario.a, defaults={"enabled": True})
+            ExternalAccess.objects.create(
+                organization=scenario.a, user=external_person, app_label="example_notes", is_active=True
+            )
+
+        ran = []
+        register_search_signal(
+            SearchSignal(
+                name="example_notes.ext_check",
+                owner_app="example_notes",
+                concept=KEY,
+                annotate=lambda *, actor, refs: ran.append("called") or {},
+            )
+        )
+        with external_context(
+            organization_id=scenario.a.pk,
+            actor=external_person,
+            request_id=n1.pk,
+            source="test:external-search",
+        ):
+            assert visible_signals(external_person) == ()
+            with pytest.raises(PermissionDenied):
+                global_search(user=external_person, term="contrato")
+        assert ran == []

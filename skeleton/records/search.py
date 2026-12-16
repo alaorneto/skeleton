@@ -1,11 +1,12 @@
-"""Global search (#581, #1245): one term over the marked tables and the registered providers.
+"""Global search (#581, #1245, #1382): one term over marked tables, providers and context signals.
 
 Tables: for each table marked with ``TableSpec.global_search`` that the actor reads
 (``readable_specs``: TablePermission, token scopes and the app enabled) it runs the table's own
 full-text search (``apply_search``, #180) on top of ``authorized_queryset`` and keeps the best
 ``limit`` rows: one query per table, each on the GIN index the table's migration installed. No
 table of its own and no copy of business data. Ranks are comparable inside one table only, so
-results come grouped by table.
+results come grouped by table. Each table hit receives ``ref = row.pk`` and ``concept = table_key``
+so context signals can annotate it.
 
 Providers (#1245, ``skeleton.system.search_providers``): for each provider of an effective app
 whose gate the actor passes, the app's own ``search`` runs in the request's tenant context with
@@ -15,14 +16,22 @@ whose query string repeats the term, is discarded and logged; the list is cut at
 refusal of the app's own authorization leaves the group out, and so does any other error, logged
 by its class and code position only, never with the term. The search never fails because of an app.
 
+Signals (#1382, ``SearchSignal``): after every table and provider has run, each visible signal
+whose ``concept`` appears in its declared ``providers`` (or any group when ``providers`` is empty)
+runs once in batch with the distinct ``ref`` values, inside a savepoint, in the request's tenant
+context, never in ``system_context``. A refusal or error drops only that signal's annotations.
+Invalid tones, out-of-range weights (outside 0..100) and empty texts are discarded; badge text is
+truncated to 40 characters. Each hit keeps up to two badges and orders inside its group by the
+maximum weight among its signals (never the sum), preserving the provider's order on ties.
+
 Groups come in the declared ``order``, tables and providers together, then by label and key. An
-external person is refused before any table or provider (``refuse_external``).
+external person is refused before any table, provider or signal (``refuse_external``).
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
@@ -35,15 +44,18 @@ from django.utils.translation import gettext
 from skeleton.common.exceptions import ServiceRefusal
 from skeleton.common.links import is_local_path
 from skeleton.service_api.errors import NotFound
+from skeleton.system.search_providers import BADGE_TEXT_LIMIT, BADGE_TONES, MAX_BADGES, MAX_WEIGHT, HitBadge, Signal
 
 DEFAULT_LIMIT = 5
 MAX_LIMIT = 20
 MAX_GROUP_KEY = 100
 TEXT_LIMIT = 200  # Characters of a provider's title or detail that reach a surface.
-# Refusals of the app's own authorization: the provider's group simply is not there.
+# Refusals of the app's own authorization: the provider's group (or signal) simply is not there.
 REFUSALS = (PermissionDenied, ServiceRefusal, NotFound, Http404)
 FAILED_EVENT = "search.provider_failed"
 DISCARDED_EVENT = "search.provider_discarded"
+SIGNAL_FAILED_EVENT = "search.signal_failed"
+SIGNAL_DISCARDED_EVENT = "search.signal_discarded"
 _SOURCE = "records:search"
 _PAGE_PARAMETERS = frozenset({"q", "limit", "group", "csrfmiddlewaretoken"})
 
@@ -53,13 +65,15 @@ class Hit:
     """One result: a record of a table (``sysid``) or what a provider found (``sysid`` is ``None``).
 
     ``url`` is the path of its page on the same origin: the record's page for a table, the app's
-    own screen for a provider. ``detail`` is the provider's second line.
+    own screen for a provider. ``detail`` is the provider's second line. ``badges`` holds up to two
+    status pills contributed by context signals (#1382).
     """
 
     sysid: UUID | None
     label: str
     url: str = ""
     detail: str = ""
+    badges: tuple[HitBadge, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +91,37 @@ class Group:
     has_more: bool
     table_key: str = ""
     more_url: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class _CandidateHit:
+    sysid: UUID | None
+    label: str
+    url: str
+    detail: str
+    ref: UUID | None
+    concept: str
+    position: int
+
+
+@dataclass(frozen=True, slots=True)
+class _CandidateGroup:
+    key: str
+    label: str
+    candidates: tuple[_CandidateHit, ...]
+    has_more: bool
+    table_key: str = ""
+    more_url: str = ""
+
+    def to_group(self) -> Group:
+        return Group(
+            key=self.key,
+            label=self.label,
+            hits=tuple(Hit(sysid=c.sysid, label=c.label, url=c.url, detail=c.detail) for c in self.candidates),
+            has_more=self.has_more,
+            table_key=self.table_key,
+            more_url=self.more_url,
+        )
 
 
 def global_search_declared(
@@ -164,16 +209,17 @@ def global_search(*, user: Any, term: Any, limit: int = DEFAULT_LIMIT, only: str
     from skeleton.records.services import refuse_external
     from skeleton.system.search import clean_term
 
-    refuse_external()  # Before any table or provider: the portal never searches here (#531).
+    refuse_external()  # Before any table, provider or signal: the portal never searches here (#531).
     term = clean_term(term)
     limit = _limit(limit)
     only = _only(only)
     found = [*_table_groups(user, term, limit, only), *_provider_groups(user, term, limit, only)]
     found.sort(key=lambda item: item[0])
-    return tuple(group for _, group in found)
+    candidate_groups = [group for _, group in found]
+    return _annotate_groups(candidate_groups, user=user)
 
 
-_Ranked = tuple[tuple[int, str, str], Group]
+_Ranked = tuple[tuple[int, str, str], _CandidateGroup]
 
 
 def _table_groups(user: Any, term: str, limit: int, only: str | None) -> Iterator[_Ranked]:
@@ -193,11 +239,19 @@ def _table_groups(user: Any, term: str, limit: int, only: str | None) -> Iterato
         if not rows:
             continue
         label = _label(spec)
-        hits = tuple(
-            Hit(sysid=row.pk, label=reference_label(row, user=user), url=_record_url(organization_id, key, row.pk))
-            for row in rows[:limit]
+        candidates = tuple(
+            _CandidateHit(
+                sysid=row.pk,
+                label=reference_label(row, user=user),
+                url=_record_url(organization_id, key, row.pk),
+                detail="",
+                ref=row.pk if isinstance(row.pk, UUID) else None,
+                concept=key,
+                position=index,
+            )
+            for index, row in enumerate(rows[:limit])
         )
-        group = Group(key=key, label=label, hits=hits, has_more=len(rows) > limit, table_key=key)
+        group = _CandidateGroup(key=key, label=label, candidates=candidates, has_more=len(rows) > limit, table_key=key)
         yield (spec.global_search.order, label.casefold(), key), group
 
 
@@ -224,7 +278,7 @@ def _provider_groups(user: Any, term: str, limit: int, only: str | None) -> Iter
             yield (provider.order, group.label.casefold(), provider.name), group
 
 
-def _run_provider(provider: Any, *, user: Any, term: str, limit: int) -> Group | None:
+def _run_provider(provider: Any, *, user: Any, term: str, limit: int) -> _CandidateGroup | None:
     """The provider's group, or ``None`` when it has nothing, refuses or fails."""
     from django.db import transaction
 
@@ -233,13 +287,66 @@ def _run_provider(provider: Any, *, user: Any, term: str, limit: int) -> Group |
     try:
         with transaction.atomic():  # A failed query of the app never breaks the request's transaction.
             results = provider.search(actor=user, term=term, limit=limit)
-            return provider_group(provider, results, term=term, limit=limit)
+            return _provider_candidate_group(provider, results, term=term, limit=limit)
     except REFUSALS:
         return None  # The app's own authorization said no: no group, and nothing to log.
     except Exception as error:  # noqa: BLE001 - a provider never takes the search down
         # Class and code position only (log_internal_error): never the message, never the term.
         log_internal_error(FAILED_EVENT, error, source=_SOURCE, reason_code=provider.name)
         return None
+
+
+def _provider_candidate_group(provider: Any, results: Any, *, term: str, limit: int) -> _CandidateGroup | None:
+    """Validated candidate hits of ``provider``; ``None`` without a valid hit."""
+    from skeleton.common.logging import security_event
+    from skeleton.system.search_providers import ProviderHit, ProviderResults
+
+    if not isinstance(results, ProviderResults):
+        raise TypeError("A search provider must return ProviderResults.")
+    candidates: list[_CandidateHit] = []
+    discarded = 0
+    has_more = bool(results.has_more)
+    default_concept = getattr(provider, "concept", "") or ""
+    for hit in results.hits:
+        if not isinstance(hit, ProviderHit):
+            raise TypeError("ProviderResults.hits must hold ProviderHit objects.")
+        if len(candidates) >= limit:
+            has_more = True  # The provider returned more than it was asked for: the rest is cut.
+            break
+        label = _text(hit.label)
+        if not label or not _local(hit.url, term):
+            discarded += 1
+            continue
+        ref = hit.ref if isinstance(hit.ref, UUID) else None
+        concept = hit.concept if isinstance(hit.concept, str) and hit.concept else default_concept
+        candidates.append(
+            _CandidateHit(
+                sysid=None,
+                label=label,
+                url=hit.url,
+                detail=_text(hit.detail),
+                ref=ref,
+                concept=concept,
+                position=len(candidates),
+            )
+        )
+    more_url = results.more_url if has_more else ""
+    if more_url and not _local(more_url, term):
+        discarded += 1
+        more_url = ""
+    if discarded:
+        security_event(
+            DISCARDED_EVENT, level=logging.WARNING, source=_SOURCE, reason_code=provider.name, count=discarded
+        )
+    if not candidates:
+        return None
+    return _CandidateGroup(
+        key=provider.name,
+        label=str(provider.label),
+        candidates=tuple(candidates),
+        has_more=has_more,
+        more_url=more_url,
+    )
 
 
 def provider_group(provider: Any, results: Any, *, term: str, limit: int) -> Group | None:
@@ -249,36 +356,153 @@ def provider_group(provider: Any, results: Any, *, term: str, limit: int) -> Gro
     A hit without a title or with an address that is not a local path is discarded; the discards
     are logged by the provider's name and their count, never with the address or the term.
     """
-    from skeleton.common.logging import security_event
-    from skeleton.system.search_providers import ProviderHit, ProviderResults
+    group = _provider_candidate_group(provider, results, term=term, limit=limit)
+    return None if group is None else group.to_group()
 
-    if not isinstance(results, ProviderResults):
-        raise TypeError("A search provider must return ProviderResults.")
-    hits: list[Hit] = []
+
+def _annotate_groups(candidate_groups: list[_CandidateGroup], *, user: Any) -> tuple[Group, ...]:
+    """Run every visible context signal once in batch over the matching refs and order hits inside each group."""
+    from skeleton.system.search_providers import visible_signals
+
+    if not candidate_groups:
+        return ()
+    has_refs = any(c.ref is not None and c.concept for g in candidate_groups for c in g.candidates)
+    signals = visible_signals(user) if has_refs else ()
+    if not signals:
+        return tuple(group.to_group() for group in candidate_groups)
+
+    annotations: dict[tuple[str, int], list[tuple[int, int, str, HitBadge | None]]] = {}
+    for signal in signals:
+        matching_groups = [g for g in candidate_groups if not signal.providers or g.key in signal.providers]
+        refs = _collect_refs(matching_groups, signal.concept)
+        if not refs:
+            continue
+        annotated = _run_signal(signal, user=user, refs=refs)
+        if not annotated:
+            continue
+        for group in matching_groups:
+            for candidate in group.candidates:
+                if candidate.concept != signal.concept or candidate.ref is None:
+                    continue
+                result = annotated.get(candidate.ref)
+                if result is None:
+                    continue
+                annotations.setdefault((group.key, candidate.position), []).append(
+                    (result.weight, signal.order, signal.name, result.badge)
+                )
+
+    return tuple(merge_group_signals(group, annotations) for group in candidate_groups)
+
+
+def _collect_refs(groups: list[_CandidateGroup], concept: str) -> tuple[UUID, ...]:
+    seen: set[UUID] = set()
+    ordered: list[UUID] = []
+    for group in groups:
+        for candidate in group.candidates:
+            if candidate.concept == concept and candidate.ref is not None and candidate.ref not in seen:
+                seen.add(candidate.ref)
+                ordered.append(candidate.ref)
+    return tuple(ordered)
+
+
+def _run_signal(signal: Any, *, user: Any, refs: tuple[UUID, ...]) -> dict[UUID, Signal]:
+    """Run one signal's ``annotate`` in a savepoint; refusals and errors drop only this signal."""
+    from django.db import transaction
+
+    from skeleton.common.logging import log_internal_error
+
+    try:
+        with transaction.atomic():
+            raw = signal.annotate(actor=user, refs=refs)
+            return sanitize_signal_results(signal.name, raw, refs)
+    except REFUSALS:
+        return {}
+    except Exception as error:  # noqa: BLE001 - a signal never takes the search down
+        # Class and code position only: never the message, never the term, never the badge text.
+        log_internal_error(SIGNAL_FAILED_EVENT, error, source=_SOURCE, reason_code=signal.name)
+        return {}
+
+
+def sanitize_signal_results(signal_name: str, raw: Any, allowed_refs: tuple[UUID, ...]) -> dict[UUID, Signal]:
+    """Validate and sanitize a signal's mapping: only ``allowed_refs``, weight 0..100, known tone, <= 40 chars."""
+    from skeleton.common.logging import security_event
+
+    if not isinstance(raw, Mapping):
+        raise TypeError("A search signal must return a Mapping[UUID, Signal].")
+    allowed = set(allowed_refs)
+    clean: dict[UUID, Signal] = {}
     discarded = 0
-    has_more = bool(results.has_more)
-    for hit in results.hits:
-        if not isinstance(hit, ProviderHit):
-            raise TypeError("ProviderResults.hits must hold ProviderHit objects.")
-        if len(hits) >= limit:
-            has_more = True  # The provider returned more than it was asked for: the rest is cut.
-            break
-        label = _text(hit.label)
-        if not label or not _local(hit.url, term):
+    for ref, entry in raw.items():
+        if ref not in allowed:
+            continue
+        sanitized = sanitize_signal(entry)
+        if sanitized is None:
             discarded += 1
             continue
-        hits.append(Hit(sysid=None, label=label, url=hit.url, detail=_text(hit.detail)))
-    more_url = results.more_url if has_more else ""
-    if more_url and not _local(more_url, term):
-        discarded += 1
-        more_url = ""
+        clean[ref] = sanitized
     if discarded:
         security_event(
-            DISCARDED_EVENT, level=logging.WARNING, source=_SOURCE, reason_code=provider.name, count=discarded
+            SIGNAL_DISCARDED_EVENT, level=logging.WARNING, source=_SOURCE, reason_code=signal_name, count=discarded
         )
-    if not hits:
+    return clean
+
+
+def sanitize_signal(entry: Any) -> Signal | None:
+    """Return a clean ``Signal`` or ``None`` if weight or badge is invalid."""
+    if not isinstance(entry, Signal):
         return None
-    return Group(key=provider.name, label=str(provider.label), hits=tuple(hits), has_more=has_more, more_url=more_url)
+    if type(entry.weight) is not int or not 0 <= entry.weight <= MAX_WEIGHT:
+        return None
+    if entry.badge is None:
+        return Signal(badge=None, weight=entry.weight)
+    if not isinstance(entry.badge, HitBadge):
+        return None
+    tone = entry.badge.tone
+    if not isinstance(tone, str) or tone not in BADGE_TONES:
+        return None
+    text = _badge_text(entry.badge.text)
+    if not text:
+        return None
+    return Signal(badge=HitBadge(text=text, tone=tone), weight=entry.weight)
+
+
+def merge_group_signals(
+    group: _CandidateGroup,
+    annotations: Mapping[tuple[str, int], list[tuple[int, int, str, HitBadge | None]]],
+) -> Group:
+    """Apply collected annotations to a group: max weight, up to 2 badges, stable sort inside the group."""
+    scored: list[tuple[int, int, Hit]] = []
+    for candidate in group.candidates:
+        entries = annotations.get((group.key, candidate.position), [])
+        weight = max((entry[0] for entry in entries), default=0)
+        ordered_badges = sorted(entries, key=lambda item: (-item[0], item[1], item[2]))
+        badges = tuple(item[3] for item in ordered_badges if item[3] is not None)[:MAX_BADGES]
+        hit = Hit(
+            sysid=candidate.sysid,
+            label=candidate.label,
+            url=candidate.url,
+            detail=candidate.detail,
+            badges=badges,
+        )
+        scored.append((-weight, candidate.position, hit))
+    scored.sort(key=lambda item: (item[0], item[1]))
+    return Group(
+        key=group.key,
+        label=group.label,
+        hits=tuple(item[2] for item in scored),
+        has_more=group.has_more,
+        table_key=group.table_key,
+        more_url=group.more_url,
+    )
+
+
+def _badge_text(value: Any) -> str:
+    """One line of at most ``BADGE_TEXT_LIMIT`` characters; ``""`` for anything but text."""
+    from django.utils.functional import Promise
+
+    if not isinstance(value, (str, Promise)):
+        return ""
+    return " ".join(str(value).split())[:BADGE_TEXT_LIMIT]
 
 
 def _text(value: Any) -> str:

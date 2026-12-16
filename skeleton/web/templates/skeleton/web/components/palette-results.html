@@ -1,8 +1,9 @@
 {% load i18n %}{% comment %}
-Results of the command palette (Ctrl K, #1257), a fragment that site.js puts in the dialog: one group per
-table or provider, each hit an option link. The texts are escaped here, never built in the script.
+Results of the command palette (Ctrl K, #1257, #1382), a fragment that site.js puts in the dialog: one group per
+table or provider, each hit an option link with optional status pills from context signals. The texts are escaped
+here, never built in the script.
 {% endcomment %}{% if error %}<p class="palette-empty">{{ error }}</p>{% else %}{% for group in groups %}
 <div class="palette-group" role="group" aria-labelledby="palette-group-{{ forloop.counter }}">
   <p class="palette-group-label" id="palette-group-{{ forloop.counter }}">{{ group.label }}</p>
-  <ul role="presentation">{% for hit in group.hits %}<li role="presentation"><a class="palette-option" role="option" id="palette-option-{{ forloop.parentloop.counter }}-{{ forloop.counter }}" href="{{ hit.url }}" tabindex="-1"><span class="palette-option-label">{{ hit.label }}</span>{% if hit.detail %}<span class="palette-option-detail">{{ hit.detail }}</span>{% endif %}</a></li>{% endfor %}</ul>
+  <ul role="presentation">{% for hit in group.hits %}<li role="presentation"><a class="palette-option" role="option" id="palette-option-{{ forloop.parentloop.counter }}-{{ forloop.counter }}" href="{{ hit.url }}" tabindex="-1"><span class="palette-option-text"><span class="palette-option-label">{{ hit.label }}</span>{% if hit.detail %}<span class="palette-option-detail">{{ hit.detail }}</span>{% endif %}</span>{% if hit.badges %}<span class="palette-option-badges">{% for badge in hit.badges %}<span class="badge badge-{{ badge.tone }} badge-dot">{{ badge.text }}</span>{% endfor %}</span>{% endif %}</a></li>{% endfor %}</ul>
 </div>{% empty %}<p class="palette-empty">{% translate "Nenhum resultado." %}</p>{% endfor %}{% endif %}

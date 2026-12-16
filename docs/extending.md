@@ -874,7 +874,7 @@ def register():
     register_search_provider(CODES)  # chamado no NotesConfig.ready()
 ```
 
-- **Contrato de `search`:** recebe só argumentos nomeados: `actor`, `term` já normalizado (2 a 200 caracteres, espaços colapsados) e `limit` já validado (1 a 20). Devolve `ProviderResults(hits, has_more=False, more_url="")` com `ProviderHit(label, url, detail="")`. O que vier além de `limit` é cortado (e o grupo passa a ter `has_more`). `label` e `detail` são texto simples, de uma linha e até 200 caracteres, sempre escapados na página. Qualquer outro retorno é erro da app e o grupo fica de fora.
+- **Contrato de `search`:** recebe só argumentos nomeados: `actor`, `term` já normalizado (2 a 200 caracteres, espaços colapsados) e `limit` já validado (1 a 20). Devolve `ProviderResults(hits, has_more=False, more_url="")` com `ProviderHit(label, url, detail="", ref=None, concept="")`. `ref` (UUID do objeto) e `concept` (`"<app>.<slug>"`, herdado de `SearchProvider.concept` quando omitido no hit) são opcionais e permitem que [sinais de contexto](#sinais-de-contexto) anotem e priorizem o resultado; tabelas com `TableSpec.global_search` recebem `ref` (o `sysid`) e `concept` (a `table_key`) automaticamente do núcleo. O que vier além de `limit` é cortado (e o grupo passa a ter `has_more`). `label` e `detail` são texto simples, de uma linha e até 200 caracteres, sempre escapados na página. Qualquer outro retorno é erro da app e o grupo fica de fora.
 - **Endereços:** `url` e `more_url` são caminhos da mesma origem, gerados com `reverse` (`/o/<org>/...`). Um resultado com outro endereço (`https://…`, `//host`, `javascript:`, caminho relativo) é descartado, e também o endereço cuja query string repete o termo. O descarte gera o log `search.provider_discarded` só com o nome do provedor e a quantidade.
 - **Nome e validação:** `register_search_provider` nunca levanta exceção, para que uma app não derrube a instância. O registro que não serve (nome fora de `<owner_app>.<slug>`, nome repetido por outro provedor, `search` não chamável ou que não aceita `actor`, `term` e `limit`, `order` fora de 0 a 9999) fica fora da busca e é apontado pelo check [`skeleton.E070`](checks.md#tabela), que também recusa `owner_app` não instalada ou biblioteca first-party, `table_key` sem `TableSpec`, `action` inválida, capacidade desconhecida e rótulo vazio. O dono `skeleton` é reservado ao núcleo.
 - **Quando roda:** o núcleo só chama o provedor com a app dona efetiva na organização (instalada, disponível, ativa e com dependências) e com a porta satisfeita (`(table_key, action)` entre as permissões de tabela da pessoa ou `capability` entre as capacidades dela). Nunca chama para uma pessoa externa nem fora de uma organização. Estados de app e permissões são lidos uma vez por requisição, qualquer que seja o número de provedores. A porta apenas oculta o grupo — nunca concede acesso: `search` roda no contexto de tenant da requisição, com o ator, dentro de um savepoint, nunca em `system_context`, e deve autorizar pela API de serviços da própria app (default deny, `authorized_queryset`). Com token de API, os escopos do token valem pelo mesmo caminho.
@@ -893,6 +893,41 @@ def register():
 **O que não entra.** Conteúdo sensível nunca vai para a busca: nenhum campo de `sensitive_fields`, corpo de texto livre, conteúdo de documento ou anexo, nem como critério de procura nem no título ou no detalhe. Dado pessoal só entra quando é o próprio identificador do conceito (o nome de um cliente) e apenas para quem já o lê na tela da app.
 
 O núcleo registra um provedor próprio, `skeleton.people` ("Pessoas", ordem 900): acha um membro da organização pelo nome ou pelo email e abre o vínculo na área de acesso. Só existe para quem lê a lista de membros (capacidade `members.view`, que um token de API nunca tem).
+
+#### Sinais de contexto
+
+Uma app — ou um add-on — pode anotar e priorizar resultados de um conceito de outra app sem inverter dependências registrando um `SearchSignal` em `AppConfig.ready()` (desde 0.33.0, [#1382](https://github.com/alaorneto/skeleton/issues/1382)):
+
+```python
+from skeleton.system.search_providers import HitBadge, SearchSignal, Signal, register_search_signal
+
+
+def annotate_patients(*, actor, refs):
+    # Uma única consulta em lote pela API de serviços da própria app (default deny).
+    appointments = AppointmentService().today_by_patient(actor=actor, patient_ids=refs)
+    return {
+        patient_id: Signal(badge=HitBadge(text=info.label, tone="warning"), weight=80)
+        for patient_id, info in appointments.items()
+    }
+
+
+register_search_signal(
+    SearchSignal(
+        name="med_scheduling.today_appointment",
+        owner_app="med_scheduling",
+        concept="med_patients.patient",
+        providers=("med_patients.patients",),  # vazio () anota qualquer grupo que emita o conceito
+        annotate=annotate_patients,
+        order=100,
+        table_key="med_scheduling.appointment",
+        action="read",
+    )
+)
+```
+
+- **Execução e isolamento:** depois de todos os provedores e tabelas rodarem, cada sinal visível (app dona efetiva e porta satisfeita; nunca para pessoa externa) é chamado uma única vez com o lote de `refs` distintos do conceito (até 20 por grupo), no contexto de tenant da requisição, com o ator, dentro de um savepoint e nunca em `system_context`. Recusas (`PermissionDenied`, `ServiceRefusal`, `NotFound`, `Http404`) ou exceções descartam só as anotações daquele sinal (`search.signal_failed` registra apenas classe e posição no código, nunca o termo nem o texto da pílula).
+- **Saneamento e ordem:** `HitBadge(text, tone)` aceita apenas os cinco tons fixos de estado (`success`, `brand`, `warning`, `danger`, `neutral`) e texto de 1 a 40 caracteres (cortado no limite e escapado no template); `weight` aceita inteiros de 0 a 100. Tom desconhecido, texto vazio ou peso fora da faixa são descartados (`search.signal_discarded` só com o nome do sinal e a contagem). Cada resultado recebe até duas pílulas e seu peso final é o **maior** peso entre os sinais dele (nunca a soma), ordenando de forma estável dentro do próprio grupo sem mover os grupos entre si. O sinal nunca acrescenta resultados.
+- **Validação e tempo:** registros inválidos — inclusive sobre `concept` que nenhum provedor nem tabela pesquisável declara ou com provedor inexistente — ficam fora da busca e são apontados por [`skeleton.E075`](checks.md#tabela). Os sinais entram no orçamento de tempo da página e da paleta (`SKELETON_REQUEST_BUDGET_MS`): faça uma única consulta por sinal e use `request_memo` para o que se relê.
 
 ### Migration de segurança
 

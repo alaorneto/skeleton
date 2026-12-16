@@ -45,7 +45,7 @@ Toda tela implementada em `skeleton/web/templates/` deve estar coberta por uma t
 | **Telas · Entrada e Sistema** | `Setup inicial · Etapas` | Assistente de instalação inicial em etapas (`skeleton/setup/*`, `setup_wizard_step.html`) |
 | **Telas · Entrada e Sistema** | `Sistema · Erro e Manutenção` | Páginas de erro 400/403/404/500 e página de manutenção (`400.html`–`500.html`, `error.html`, `maintenance.html`, `portal/unavailable.html`) |
 | **Telas · Organização** | `Organização · Início` | Painel inicial da organização com indicadores, linha do dia, atalhos de apps e avisos (`home.html`, `dashboard.html`, `applications.html`) |
-| **Telas · Organização** | `Organização · Busca global (Ctrl K)` | Paleta de comandos e busca global via POST com CSRF (`components/palette.html`, `search.html`, `platform/search.html`) |
+| **Telas · Organização** | `Organização · Busca global (Ctrl K)` | Paleta de comandos e busca global via POST com CSRF, com pílulas de estado de sinais de contexto nos resultados (`components/palette.html`, `components/palette-results.html`, `search.html`, `platform/search.html`, [#1382](https://github.com/alaorneto/skeleton/issues/1382)) |
 | **Telas · Organização** | `Organização · Configurações (Hub)` | Hub administrativo da organização agrupado por assunto (`settings/hub.html`, `settings/*`, `application_admin.html`) |
 | **Telas · Organização** | `Organização · Membros e Acesso` | Membros, papéis, convites, admissão e domínios (`access_list.html`, `admission/*`, `settings/membership.html`) |
 | **Telas · Organização** | `Organização · Cobrança e Limites` | Pacote vigente, medidores de consumo/limites e faturas (`billing.html`, `billing_package.html`, `consumption.html`, `platform/organization_billing.html`) |
