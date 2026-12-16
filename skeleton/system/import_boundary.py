@@ -80,9 +80,18 @@ PUBLIC_CORE_NAMES: dict[str, frozenset[str] | None] = {
     "skeleton.system.administration": frozenset({"register_admin_handler", "register_admin_requirement"}),
     # Widgets of the organization dashboard (#620): registration in AppConfig.ready().
     "skeleton.system.dashboard_widgets": frozenset({"DashboardWidget", "register_dashboard_widget"}),
-    # Providers of the global search (#1245): one per concept of the app, registered in AppConfig.ready().
+    # Providers (#1245) and context signals (#1382) of the global search: registered in AppConfig.ready().
     "skeleton.system.search_providers": frozenset(
-        {"ProviderHit", "ProviderResults", "SearchProvider", "register_search_provider"}
+        {
+            "HitBadge",
+            "ProviderHit",
+            "ProviderResults",
+            "SearchProvider",
+            "SearchSignal",
+            "Signal",
+            "register_search_provider",
+            "register_search_signal",
+        }
     ),
     # Whether an app's menu entries appear to a person (#1078): registration in AppConfig.ready().
     "skeleton.system.navigation_visibility": frozenset({"register_navigation_visibility"}),

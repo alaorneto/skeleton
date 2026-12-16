@@ -439,13 +439,28 @@ svg[data-icon] {
     @apply px-3 pt-2 pb-1 text-xs/5 font-semibold text-body-subtle label-case;
   }
   .palette-option {
-    @apply flex flex-col rounded-base px-3 py-2 text-heading no-underline aria-selected:bg-brand-softer aria-selected:text-fg-brand;
+    @apply flex items-center justify-between gap-3 rounded-base px-3 py-2 text-heading no-underline aria-selected:bg-brand-softer aria-selected:text-fg-brand;
+  }
+  .palette-option-text {
+    @apply flex min-w-0 flex-1 flex-col;
+  }
+  .palette-option-badges {
+    @apply flex shrink-0 flex-wrap items-center justify-end gap-1.5;
   }
   .palette-option-label {
     @apply truncate text-sm/5 font-medium;
   }
   .palette-option-detail {
     @apply truncate text-xs/5 text-body-subtle;
+  }
+  .search-hit {
+    @apply flex flex-wrap items-center justify-between gap-x-3 gap-y-1;
+  }
+  .search-hit-text {
+    @apply min-w-0;
+  }
+  .search-hit-badges {
+    @apply flex shrink-0 flex-wrap items-center gap-1.5;
   }
   .palette-empty {
     @apply px-3 py-6 text-center text-sm text-body-subtle;

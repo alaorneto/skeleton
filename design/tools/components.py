@@ -2069,7 +2069,7 @@ def menus(s: Script, icons, parent, atoms) -> dict:
         ),
     )
 
-    def result(state):
+    def result(state, with_signal):
         def build(main):
             style_layer(s, main, fill="tema/marca-névoa" if state == "Escolhido" else "")
             ic = icon(s, icons, main, "building", 16, "Marca tinta" if state == "Escolhido" else "Secundário")
@@ -2082,21 +2082,38 @@ def menus(s: Script, icons, parent, atoms) -> dict:
                 name="Título",
             )
             detail = s.text(texts, "Organizações", "Texto/Legenda", "base/secondary", name="Detalhe")
+            if with_signal == "Sim":
+                badges = box(s, main, "Pílulas", gap=6, sizing=("hug", "hug"))
+                s.instance(
+                    atoms["Pílula de estado"],
+                    badges,
+                    props={"Tom": "Atenção", "Rótulo": "Aguardando"},
+                )
+                s.instance(
+                    atoms["Pílula de estado"],
+                    badges,
+                    props={"Tom": "Em andamento", "Rótulo": "14:30"},
+                )
             enter = s.text(main, "Enter", "Texto/Legenda", "base/secondary", name="Tecla")
             if state != "Escolhido":
                 s.set(enter, visible=False)
             return {"Título": title, "Detalhe": detail, "Ícone": ic}
 
-        return ({"Estado": state}, build)
+        return ({"Estado": state, "Sinal": with_signal}, build)
 
     out["Resultado"], _ = s.variant_set(
         parent,
         "Busca/Resultado",
-        [result("Padrão"), result("Escolhido")],
+        [
+            result("Padrão", "Não"),
+            result("Escolhido", "Não"),
+            result("Padrão", "Sim"),
+            result("Escolhido", "Sim"),
+        ],
         columns=2,
         text_props=["Título", "Detalhe"],
         swap_props=["Ícone"],
-        description="role=option com aria-activedescendant; título e detalhe sempre escapados.",
+        description="role=option com aria-activedescendant; título, detalhe e até duas pílulas de estado (#1382) sempre escapados.",
         **comp_props(radius=6, gap=10, pad=[6, 10, 6, 10], sizing=("fixed", "hug"), width=600),
     )
 
@@ -2125,19 +2142,19 @@ def menus(s: Script, icons, parent, atoms) -> dict:
             (
                 "Registros",
                 (
-                    ("Organização Exemplo", "Organizações", "building", "Escolhido"),
-                    ("Ana Exemplo", "Pessoas", "users", "Padrão"),
+                    ("Organização Exemplo", "Organizações", "building", "Escolhido", "Sim"),
+                    ("Ana Exemplo", "Pessoas", "users", "Padrão", "Não"),
                 ),
             ),
-            ("Ações", (("Nova organização", "Organizações", "plus", "Padrão"),)),
-            ("Ir para", (("Aparência", "Instância", "paint-brush", "Padrão"),)),
+            ("Ações", (("Nova organização", "Organizações", "plus", "Padrão", "Não"),)),
+            ("Ir para", (("Aparência", "Instância", "paint-brush", "Padrão", "Não"),)),
         ):
             s.text(body, group, "Texto/Cabeçalho de tabela", "base/secondary", name=group)
-            for title, detail, ic, state in items:
+            for title, detail, ic, state, sig in items:
                 s.instance(
                     out["Resultado"],
                     body,
-                    props={"Estado": state, "Título": title, "Detalhe": detail, "Ícone": icons[ic]},
+                    props={"Estado": state, "Sinal": sig, "Título": title, "Detalhe": detail, "Ícone": icons[ic]},
                     sizingH="fill",
                 )
         foot = box(s, main, "Rodapé", gap=16, pad=[10, 16, 10, 16], sizing=("fill", "hug"), fill="base/wash")

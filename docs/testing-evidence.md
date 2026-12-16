@@ -4,6 +4,21 @@ Registro do que rodou em cada rodada, com os comandos da época. As rodadas ante
 
 As rodadas anteriores à primeira release publicada (`v0.1.0`, #569) citam números de versão do desenvolvimento ("core/agente 0.3.0", "0.4.0", "0.5.0"), que nunca foram publicados e não correspondem às releases de mesmo número: são marcos internos daquela época, conservados como foram registrados. As versões publicadas e o que cada uma trouxe estão no [CHANGELOG](../CHANGELOG.md).
 
+## Sinais de contexto na busca global (#1382)
+
+Rodada de 2026-12-16 na branch `feat/1382-destacar-e-priorizar-resultados-da-busca`, a partir da `main` (`v0.32.0`). Windows 11, Python 3.14 do `.venv`, PostgreSQL 16 local de `tools/dev_postgres.py` com a role runtime, `SKELETON_ENABLE_EXAMPLE_APP=true`.
+
+| Comando | Resultado |
+|---|---|
+| `py -3 design/tools/build_library.py` e `design.audit` (`figcraft-cli`) | `design/skeleton.figcraft` regenerado com variantes de sinal em `Busca/Resultado` e `Busca/Paleta de comandos`; `Telas · Organização` e `Temas` com `high: 0` (scores 96 e 93); captura da paleta inspecionada |
+| `npm --prefix frontend run build` e `npm --prefix frontend run check` | CSS recompilado (Tailwind 4.3.5) e conferido sem divergência |
+| `pytest tests/unit/test_global_search_specs.py tests/unit/test_check_reference.py tests/unit/test_import_boundary.py tests/unit/test_design_tokens.py tests/unit/test_documentation_references.py tests/unit/test_testing_registries.py tests/unit/test_core_layering.py -q` | 98 passed, 1 skipped (symlink no Windows), 211 subtests passed: registro, idempotência, `skeleton.E075` (conceito não declarado, provedor inexistente, dono e portas), saneamento (corte em 40 caracteres, tom desconhecido e peso fora de 0..100 descartados sem vazar texto no log), mescla (maior peso, estabilidade, teto de 2 pílulas), fronteira de imports e links de documentação |
+| `pytest tests/integration/test_global_search.py tests/integration/test_global_search_web.py tests/integration/test_global_search_api.py tests/integration/test_core_search_service.py -q` (PostgreSQL, role runtime) | 32 passed, 136 subtests passed: lote único por sinal, ordenação por maior peso em provedor e tabela marcada, 2 pílulas na página sem JS, na paleta (primeira opção), em `SearchService` e no REST (sem expor peso), falha/recusa isoladas sem vazar termo ou texto da pílula, porta e app desativada, isolamento A/B, pessoa externa recusada antes dos sinais e escape XSS |
+| `manage.py check` (perfil de teste com exemplo ligado) | `System check identified no issues (0 silenced).` |
+| `mypy` nos 7 módulos alterados; `ruff check` e `ruff format --check` | sem apontamentos |
+
+Não executado nesta rodada: smoke no navegador com Playwright e a suíte completa de integração/CI.
+
 ## Coluna cifrada das apps (#1341)
 
 Rodada de 2026-12-14. Windows 11, PostgreSQL 16 local de `tools/dev_postgres.py` (servidor próprio do worktree), `SKELETON_ENABLE_EXAMPLE_APP=true`.

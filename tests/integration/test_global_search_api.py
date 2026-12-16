@@ -69,7 +69,13 @@ def test_session_search(scenario, subtests):
                     "label": "Anotações",
                     "has_more": False,
                     "items": [
-                        {"sysid": str(scenario.locacao.pk), "label": "Contrato de locação", "url": record, "detail": ""}
+                        {
+                            "sysid": str(scenario.locacao.pk),
+                            "label": "Contrato de locação",
+                            "url": record,
+                            "detail": "",
+                            "badges": [],
+                        }
                     ],
                 }
             ]
@@ -135,7 +141,7 @@ def test_provider_group_of_the_example_app(scenario, subtests):
             "key": CODES,
             "label": "Anotações por código",
             "has_more": False,
-            "items": [{"label": "Contrato de locação", "url": note, "detail": "S-1"}],
+            "items": [{"label": "Contrato de locação", "url": note, "detail": "S-1", "badges": []}],
         }
         records = reverse("web:records", kwargs={"organization_id": scenario.a.pk, "table_key": KEY})
         assert not note.startswith(records) and member.get(note).status_code == 200  # Never the generic record page.
@@ -201,4 +207,32 @@ def test_operation_is_in_the_openapi_schema(scenario):
     assert set(group["properties"]) == {"key", "table_key", "label", "has_more", "items"}
     assert "table_key" not in group["required"] and "key" in group["required"]  # Added, never removed (#1245).
     item = group["properties"]["items"]["items"]
-    assert set(item["properties"]) == {"sysid", "label", "url", "detail"} and "sysid" not in item["required"]
+    assert set(item["properties"]) == {"sysid", "label", "url", "detail", "badges"} and "sysid" not in item["required"]
+
+
+def test_context_signals_in_rest_response(scenario):
+    """REST search (#1382): exposes badges without exposing internal weight, ordered by max weight."""
+    from skeleton.system.search_providers import HitBadge, SearchSignal, Signal, register_search_signal
+    from skeleton.testing.registries import isolated_search_providers
+
+    extra = scenario.create(scenario.a, owner=scenario.member, code="S-99", title="Contrato prioritário")
+    member = login(scenario.member)
+    with isolated_search_providers():
+        register_search_signal(
+            SearchSignal(
+                name="example_notes.api_signal",
+                owner_app="example_notes",
+                concept=KEY,
+                providers=(KEY,),
+                annotate=lambda *, actor, refs: {
+                    extra.pk: Signal(badge=HitBadge("Aguardando", "warning"), weight=80),
+                },
+            )
+        )
+        response = member.get(url(scenario.a), {"q": "contrato"})
+    assert response.status_code == 200
+    items = groups_by_key(response)[KEY]["items"]
+    assert items[0]["label"] == "Contrato prioritário"
+    assert items[0]["badges"] == [{"text": "Aguardando", "tone": "warning"}]
+    assert "weight" not in items[0]
+    assert items[1]["badges"] == []

@@ -78,9 +78,28 @@ def test_search_reads_only_what_the_actor_reads(scenario, subtests):
             key="example_notes.codes",
         )
         assert plain_values(results)  # The provider's lazy label reaches the consumer as text.
-    with subtests.test("the fields added in 0.24.0 have defaults"):
-        assert SearchHit(sysid=scenario.locacao.pk, label="x") == SearchHit(scenario.locacao.pk, "x", "", "")
+    with subtests.test("the fields added in 0.24.0 and 0.33.0 have defaults"):
+        assert SearchHit(sysid=scenario.locacao.pk, label="x") == SearchHit(scenario.locacao.pk, "x", "", "", ())
         assert SearchGroup(table_key=TABLE, label="x", hits=(), has_more=False).key == ""
+    with subtests.test("context signal badges appear as plain HitBadge tuples (#1382)"):
+        from skeleton.system.search_providers import HitBadge, SearchSignal, Signal, register_search_signal
+        from skeleton.testing.registries import isolated_search_providers
+
+        with isolated_search_providers():
+            register_search_signal(
+                SearchSignal(
+                    name="example_notes.svc_sig",
+                    owner_app="example_notes",
+                    concept=TABLE,
+                    annotate=lambda *, actor, refs: {
+                        scenario.locacao.pk: Signal(badge=HitBadge("Em dia", "success"), weight=75),
+                    },
+                )
+            )
+            with scenario.as_member() as actor:
+                signaled = service.search(actor=actor, query="contrato")
+        assert signaled.groups[0].hits[0].badges == (HitBadge("Em dia", "success"),)
+        assert plain_values(signaled)
     with subtests.test("provider: default deny, A/B and private of another person"):
         with scenario.as_denied() as actor:
             assert service.search(actor=actor, query="SS-1").groups == ()

@@ -1,5 +1,5 @@
 {% extends 'skeleton/web/base.html' %}
-{% load i18n %}{% block title %}{% translate "Busca" %} · {{ site_name }}{% endblock %}
+{% load i18n skeleton_format %}{% block title %}{% translate "Busca" %} · {{ site_name }}{% endblock %}
 {% block content %}
 <div class="page-header">
   <div class="min-w-0">
@@ -18,7 +18,7 @@
   <section class="card" aria-labelledby="search-group-{{ forloop.counter }}">
     <h2 id="search-group-{{ forloop.counter }}" class="mb-3">{{ group.label }}</h2>
     <ul class="space-y-1.5">
-      {% for hit in group.hits %}<li><a href="{{ hit.url }}">{{ hit.label }}</a>{% if hit.detail %}<span class="block text-xs text-body-subtle">{{ hit.detail }}</span>{% endif %}</li>{% endfor %}
+      {% for hit in group.hits %}<li class="search-hit"><span class="search-hit-text"><a href="{{ hit.url }}">{{ hit.label }}</a>{% if hit.detail %}<span class="block text-xs text-body-subtle">{{ hit.detail }}</span>{% endif %}</span>{% if hit.badges %}<span class="search-hit-badges">{% for badge in hit.badges %}{{ badge|status_badge }}{% endfor %}</span>{% endif %}</li>{% endfor %}
     </ul>
     {% if group.more_url %}<p class="mt-4"><a class="btn btn-secondary btn-sm" href="{{ group.more_url }}">{% translate "Ver todos os resultados" %}<span class="sr-only"> — {{ group.label }}</span></a></p>
     {% elif group.expand %}<form method="post" action="{% url 'web:search' organization_id %}" class="mt-4">{% csrf_token %}<input type="hidden" name="q" value="{{ term }}"><input type="hidden" name="limit" value="{{ max_limit }}"><input type="hidden" name="group" value="{{ group.key }}"><button type="submit" class="btn btn-secondary btn-sm">{% translate "Ver mais resultados" %}<span class="sr-only"> — {{ group.label }}</span></button></form>
