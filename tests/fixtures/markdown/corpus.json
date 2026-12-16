@@ -185,5 +185,103 @@
       "emphasis"
     ],
     "html": "<p><strong>b</strong> ~~s~~ `c`</p>\n"
+  },
+  {
+    "name": "imagem-da-organizacao",
+    "markdown": "![a *b* <c> & \"d\"](/o/11111111-1111-4111-8111-111111111111/images/22222222-2222-4222-8222-222222222222/)",
+    "features": [
+      "link",
+      "image"
+    ],
+    "image_organization": "11111111-1111-4111-8111-111111111111",
+    "html": "<p><img src=\"/o/11111111-1111-4111-8111-111111111111/images/22222222-2222-4222-8222-222222222222/\" alt=\"a *b* &lt;c&gt; &amp; &quot;d&quot;\" loading=\"lazy\" decoding=\"async\"></p>\n"
+  },
+  {
+    "name": "imagem-com-titulo",
+    "markdown": "![x](/o/11111111-1111-4111-8111-111111111111/images/22222222-2222-4222-8222-222222222222/ \"título\")",
+    "features": [
+      "image"
+    ],
+    "image_organization": "11111111-1111-4111-8111-111111111111",
+    "html": "<p><img src=\"/o/11111111-1111-4111-8111-111111111111/images/22222222-2222-4222-8222-222222222222/\" alt=\"x\" loading=\"lazy\" decoding=\"async\"></p>\n"
+  },
+  {
+    "name": "imagem-em-link",
+    "markdown": "[![x](/o/11111111-1111-4111-8111-111111111111/images/22222222-2222-4222-8222-222222222222/)](https://exemplo.test)",
+    "features": [
+      "link",
+      "image"
+    ],
+    "image_organization": "11111111-1111-4111-8111-111111111111",
+    "html": "<p><a href=\"https://exemplo.test\" rel=\"nofollow noopener noreferrer\"><img src=\"/o/11111111-1111-4111-8111-111111111111/images/22222222-2222-4222-8222-222222222222/\" alt=\"x\" loading=\"lazy\" decoding=\"async\"></a></p>\n"
+  },
+  {
+    "name": "imagem-de-outra-organizacao",
+    "markdown": "![x](/o/33333333-3333-4333-8333-333333333333/images/22222222-2222-4222-8222-222222222222/)",
+    "features": [
+      "image"
+    ],
+    "image_organization": "11111111-1111-4111-8111-111111111111",
+    "html": "<p>x</p>\n"
+  },
+  {
+    "name": "imagem-sem-organizacao",
+    "markdown": "![x](/o/11111111-1111-4111-8111-111111111111/images/22222222-2222-4222-8222-222222222222/)",
+    "features": [
+      "image"
+    ],
+    "html": "<p>x</p>\n"
+  },
+  {
+    "name": "imagem-externa-com-recurso",
+    "markdown": "![x](https://exemplo.test/i.png)",
+    "features": [
+      "link",
+      "image"
+    ],
+    "image_organization": "11111111-1111-4111-8111-111111111111",
+    "html": "<p>x</p>\n"
+  },
+  {
+    "name": "imagem-outro-caminho",
+    "markdown": "![x](/o/a/files/b/)",
+    "features": [
+      "image"
+    ],
+    "image_organization": "11111111-1111-4111-8111-111111111111",
+    "html": "<p>x</p>\n"
+  },
+  {
+    "name": "imagem-data",
+    "markdown": "![x](data:image/png;base64,AAAA)",
+    "features": [
+      "link",
+      "image"
+    ],
+    "image_organization": "11111111-1111-4111-8111-111111111111",
+    "html": "<p>![x](data:image/png;base64,AAAA)</p>\n"
+  },
+  {
+    "name": "imagem-maiusculas",
+    "markdown": "![x](/O/11111111-1111-4111-8111-111111111111/IMAGES/22222222-2222-4222-8222-222222222222/)",
+    "features": [
+      "image"
+    ],
+    "image_organization": "11111111-1111-4111-8111-111111111111",
+    "html": "<p>x</p>\n"
+  },
+  {
+    "name": "imagem-sem-recurso",
+    "markdown": "![x](/o/11111111-1111-4111-8111-111111111111/images/22222222-2222-4222-8222-222222222222/)",
+    "features": [
+      "link"
+    ],
+    "image_organization": "11111111-1111-4111-8111-111111111111",
+    "html": "<p>!x</p>\n"
+  },
+  {
+    "name": "link-para-a-rota-de-imagens",
+    "markdown": "[x](/o/11111111-1111-4111-8111-111111111111/images/22222222-2222-4222-8222-222222222222/)",
+    "html": "<p>x</p>\n"
   }
 ]

@@ -774,10 +774,12 @@ Campos de texto longo podem habilitar **texto formatado**, armazenado em um dial
 | `lists` | `- item`, `1. item` | `<ul>`, `<ol>` |
 | `quote` | `> citação` | `<blockquote>` |
 | `link` | `[rótulo](https://…)` ou `[rótulo](/caminho)` | `<a rel="nofollow noopener noreferrer">` |
+| `image` (opcional) | `![texto alternativo](/o/<organização>/images/<imagem>/)` | `<img alt loading="lazy" decoding="async">` |
 
-Parágrafos (linha em branco), quebras de linha simples (`<br>`), escape com `\` e entidades funcionam sempre. Não são suportados HTML bruto, imagens, tabelas, blocos de código (indentados ou cercados), títulos sublinhados (`===`), linhas horizontais, autolinks nem referências de link: construções desse tipo permanecem como texto comum. Um campo pode habilitar apenas um subconjunto de recursos; a sintaxe de recursos desabilitados também permanece como texto.
+Parágrafos (linha em branco), quebras de linha simples (`<br>`), escape com `\` e entidades funcionam sempre. Não são suportados HTML bruto, imagens fora do recurso `image`, tabelas, blocos de código (indentados ou cercados), títulos sublinhados (`===`), linhas horizontais, autolinks nem referências de link: construções desse tipo permanecem como texto comum. Um campo pode habilitar apenas um subconjunto de recursos; a sintaxe de recursos desabilitados também permanece como texto.
 
 - **Segurança:** o servidor nunca recebe nem persiste HTML. O parser roda com HTML bruto desativado, escapando todo `<` e `&`. Links aceitam apenas `https://` (com host) ou caminhos locais (`/…`, nunca `//` nem `\`); qualquer outro esquema (`javascript:`, `data:`, `http:`, `mailto:`) é mantido como texto. O aninhamento é limitado e a entrada tem teto de `MAX_SOURCE_LENGTH` (100 000 caracteres), levantando `MarkdownTooLong` acima disso.
+- **Imagens** ([#1371](https://github.com/alaorneto/skeleton/issues/1371)): `image` é o único recurso **fora do conjunto padrão** (`FEATURES`, o que vale quando nenhuma lista é dada): um campo só aceita imagem quando a declara (`features=(..., "image")`), e nenhum texto existente, artigo de ajuda, documento ou notificação passa a aceitá-la sem decisão. O endereço só pode ser o caminho fixo de uma imagem guardada pela organização (`/o/<organização>/images/<imagem>/`, em `skeleton/common/links.py`), servida pela [rota autorizada de imagens](files.md#imagens-do-texto-formatado); um endereço externo, `data:`, outro caminho ou a imagem de outra organização mostram só o texto alternativo, como um link recusado. Um link nunca aponta para esse caminho: a rota de imagens só é citada como imagem. Quem desenha decide as imagens com `render_html(..., image_src=...)`: `organization_images(org)` aceita só as daquela organização, e `context_images()` usa a organização da página de um membro (nunca no portal nem num contexto de sistema). Sem `image_src`, nenhuma imagem é desenhada. Notificações, e-mail, a listagem e a busca mostram só o texto alternativo (`to_plain_text`); o PDF dos documentos mostra a imagem ([documentos](documents.md#texto-e-marcadores)).
 - **Uso em Python** (superfície pública para apps; [API de serviços](service-api.md#superfícies-públicas-do-núcleo-para-apps)):
 
 ```python
@@ -786,9 +788,11 @@ from skeleton.common.markdown import render_html, to_plain_text
 render_html("**a** <b>")  # '<p><strong>a</strong> &lt;b&gt;</p>\n'
 render_html("# t", features=["lists"])  # '<p># t</p>\n'
 to_plain_text("- **a**\n- b")  # 'a\nb'
+render_html("![planta](/o/<org>/images/<id>/)", features=["image"], image_src=organization_images(org))
+# '<p><img src="/o/<org>/images/<id>/" alt="planta" loading="lazy" decoding="async"></p>\n'
 ```
 
-Nos templates, carregue `{% load skeleton_markdown %}`: `{{ texto|markdown }}` envolve o HTML em `<div class="markdown">` (estilizado em `site.css` para claro e escuro), `{{ texto|markdown:"emphasis,lists" }}` restringe os recursos (use a mesma lista configurada no campo) e `{{ texto|markdown_plain }}` devolve o texto sem marcadores para listas e resumos. Valores persistidos acima do limite saem como texto escapado. Nunca marque texto formatado como seguro (`|safe`, `mark_safe`) por fora destes filtros.
+Nos templates, carregue `{% load skeleton_markdown %}`: `{{ texto|markdown }}` envolve o HTML em `<div class="markdown">` (estilizado em `site.css` para claro e escuro), `{{ texto|markdown:"emphasis,lists" }}` restringe os recursos (use a mesma lista configurada no campo; com `image` na lista, só as imagens da organização da página são desenhadas) e `{{ texto|markdown_plain }}` devolve o texto sem marcadores para listas e resumos. Valores persistidos acima do limite saem como texto escapado. Nunca marque texto formatado como seguro (`|safe`, `mark_safe`) por fora destes filtros.
 
 ### Editor Markdown
 
@@ -818,13 +822,13 @@ O `<textarea>` mantém sempre o Markdown atualizado a cada edição (disparando 
 
 ### Campo formatado na interface declarativa
 
-Na [interface declarativa](application-admin-ui-plan.md#5-formulário-e-detalhe-padronizados), um `TextField` ou `CharField` pode declarar `"widget": "markdown"` ([#826](https://github.com/alaorneto/skeleton/issues/826)), aceitando opcionalmente `markdown_features` (lista não vazia de recursos sem repetição; padrão: todos) e `rows`:
+Na [interface declarativa](application-admin-ui-plan.md#5-formulário-e-detalhe-padronizados), um `TextField` ou `CharField` pode declarar `"widget": "markdown"` ([#826](https://github.com/alaorneto/skeleton/issues/826)), aceitando opcionalmente `markdown_features` (lista não vazia de recursos sem repetição; padrão: todos os do conjunto padrão, sem `image`) e `rows`:
 
 ```json
 {"name": "body", "label": "Texto", "widget": "markdown", "markdown_features": ["emphasis", "lists", "link"], "rows": 8}
 ```
 
-O formulário utiliza `MarkdownTextarea` com esses recursos; a página de detalhe e campos somente leitura renderizam o HTML no servidor com a mesma lista; a listagem exibe texto plano via `to_plain_text`, truncado como os demais campos. O widget exige o piso `MARKDOWN_WIDGET_CORE_MINIMUM` (0.9.0) em `compatibility.skeleton`: `package build` aplica o piso e a validação recusa versões inferiores. Declarar `markdown_features` sem o widget, informar recursos desconhecidos ou repetidos, ou aplicar o widget a campos não textuais é recusado tanto na validação pura quanto em `skeleton.E013`.
+O formulário utiliza `MarkdownTextarea` com esses recursos; a página de detalhe e campos somente leitura renderizam o HTML no servidor com a mesma lista; a listagem exibe texto plano via `to_plain_text`, truncado como os demais campos. O widget exige o piso `MARKDOWN_WIDGET_CORE_MINIMUM` (0.9.0) em `compatibility.skeleton`: `package build` aplica o piso e a validação recusa versões inferiores. Um campo com `"image"` em `markdown_features` exige `MARKDOWN_IMAGES_CORE_MINIMUM` (0.33.0), e a tabela precisa aceitar imagens na `AttachmentPolicy` ([imagens do texto formatado](files.md#imagens-do-texto-formatado)). Declarar `markdown_features` sem o widget, informar recursos desconhecidos ou repetidos, ou aplicar o widget a campos não textuais é recusado tanto na validação pura quanto em `skeleton.E013`.
 
 Campos de texto longo usam o editor mesmo sem declarar `markdown` ([#1181](https://github.com/alaorneto/skeleton/issues/1181)): `"widget": "textarea"` (em `TextField` ou `CharField`) e um `TextField` sem widget, inclusive quando a tabela não declara `form`, valem como `markdown` com todos os recursos no formulário, no detalhe e na listagem, sem exigir piso de núcleo. Para restringir os recursos, declare `markdown` com `markdown_features`. Continuam em texto simples os campos só de escrita (fora de `read_fields`, como segredos), os campos com `choices` e os demais widgets (`text`, `json` e outros). Um texto simples já gravado continua legível, porque o dialeto preserva as quebras de linha, mas linhas iniciadas por `-`, `#`, `>` ou `1.` passam a aparecer como listas, títulos ou citações.
 

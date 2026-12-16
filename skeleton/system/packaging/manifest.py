@@ -7,6 +7,7 @@ from pathlib import Path
 from skeleton.system.presentation import (
     FIELD_DIMENSIONS_CORE_MINIMUM,
     MANIFEST_V2_CORE_MINIMUM,
+    MARKDOWN_IMAGES_CORE_MINIMUM,
     MARKDOWN_WIDGET_CORE_MINIMUM,
     required_presentation_core,
     validate_runtime_presentation,
@@ -283,6 +284,10 @@ def _validate_presentation(m, r, label, prefix):
         m["compatibility"]["skeleton"], MARKDOWN_WIDGET_CORE_MINIMUM
     ):
         _fail("The markdown widget requires a core minimum of " + MARKDOWN_WIDGET_CORE_MINIMUM + ".")
+    if required == MARKDOWN_IMAGES_CORE_MINIMUM and not _core_floor_at_least(
+        m["compatibility"]["skeleton"], MARKDOWN_IMAGES_CORE_MINIMUM
+    ):
+        _fail("Images in formatted text require a core minimum of " + MARKDOWN_IMAGES_CORE_MINIMUM + ".")
     screens = r.get("administration", {}).get("screens", ())
     if any(screen.get("require") is not None for screen in screens) and not _core_floor_at_least(
         m["compatibility"]["skeleton"], ADMIN_REQUIREMENT_CORE_MINIMUM

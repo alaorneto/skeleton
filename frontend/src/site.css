@@ -1821,6 +1821,10 @@ svg[data-icon] {
     & u {
       @apply underline-offset-2;
     }
+    /* Imagens do texto (#1371): nunca mais largas que o texto, sempre na proporção. */
+    & img {
+      @apply inline-block h-auto max-w-full rounded-sm align-bottom;
+    }
   }
   /* Editor de texto formatado (#825): markdown_editor.js sobre o textarea do campo. */
   .markdown-editor {
@@ -1868,6 +1872,9 @@ svg[data-icon] {
     & .ProseMirror {
       @apply px-3 py-3 text-sm/6 text-heading outline-none sm:text-base/7;
       min-height: var(--markdown-min-height);
+    }
+    & .ProseMirror img.ProseMirror-selectednode {
+      @apply outline-2 outline-offset-2 outline-brand;
     }
   }
   .markdown-editor-source {

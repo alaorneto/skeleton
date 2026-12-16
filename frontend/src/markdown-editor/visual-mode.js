@@ -39,9 +39,9 @@ function hardBreak(schema) {
 }
 
 export class VisualMode {
-  constructor({ features }) {
-    this.schema = buildSchema(features);
-    this.parser = createParser(this.schema, features);
+  constructor({ features, imageOrganization = null }) {
+    this.schema = buildSchema(features, { imageOrganization });
+    this.parser = createParser(this.schema, features, { imageOrganization });
     this.serializer = createSerializer(this.schema);
   }
 

@@ -15,6 +15,8 @@ MANIFEST_V2_CORE_MINIMUM = "0.0.0"
 FIELD_DIMENSIONS_CORE_MINIMUM = "0.0.0"
 # Formatted text (#826): the release that publishes the markdown widget.
 MARKDOWN_WIDGET_CORE_MINIMUM = "0.9.0"
+# Images in formatted text (#1371): the release that publishes the ``image`` feature.
+MARKDOWN_IMAGES_CORE_MINIMUM = "0.33.0"
 # The name of a registered condition: the app label, a dot and a simple identifier.
 _REQUIREMENT = re.compile(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\Z")
 _CAPABILITY = re.compile(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\Z")

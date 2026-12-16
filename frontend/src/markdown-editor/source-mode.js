@@ -47,20 +47,24 @@ const Underline = {
 };
 
 // O que o dialeto nunca tem, e o que só existe com o recurso.
-const ALWAYS_REMOVED = ["LinkReference", "IndentedCode", "FencedCode", "HorizontalRule", "HTMLBlock", "SetextHeading", "HTMLTag", "Image"];
+const ALWAYS_REMOVED = ["LinkReference", "IndentedCode", "FencedCode", "HorizontalRule", "HTMLBlock", "SetextHeading", "HTMLTag"];
 const FEATURE_PARSERS = {
   emphasis: ["Emphasis"],
   code: ["InlineCode"],
   heading: ["ATXHeading"],
   lists: ["BulletList", "OrderedList"],
   quote: ["Blockquote"],
-  link: ["Link", "LinkEnd"],
+  link: ["Link"],
+  // `![texto](endereço)` (#1371): realçada como o link (tok-link e tok-url).
+  image: ["Image"],
 };
 
 export function sourceLanguage(features) {
   const on = new Set(features);
   const remove = [...ALWAYS_REMOVED];
   for (const [feature, names] of Object.entries(FEATURE_PARSERS)) if (!on.has(feature)) remove.push(...names);
+  // O fechamento `](…)` é comum ao link e à imagem.
+  if (!on.has("link") && !on.has("image")) remove.push("LinkEnd");
   const extensions = [{ remove }];
   if (on.has("strike")) extensions.push(Strikethrough);
   if (on.has("underline")) extensions.push(Underline);

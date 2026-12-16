@@ -59,7 +59,9 @@ class MarkdownEditor {
     this.textarea = textarea;
     this.features = validateFeatures((textarea.dataset.markdownFeatures || "").split(/\s+/).filter(Boolean));
     this.commands = commandsFor(this.features);
-    this.visual = new VisualMode({ features: this.features });
+    // As imagens (#1371) só são aceitas no campo que as declara, e só as da organização dele.
+    this.imageOrganization = this.features.includes("image") ? textarea.dataset.markdownImageOrganization || null : null;
+    this.visual = new VisualMode({ features: this.features, imageOrganization: this.imageOrganization });
     this.root = chrome.content.firstElementChild.cloneNode(true);
     this.surface = this.root.querySelector("[data-markdown-surface]");
     this.error = this.root.querySelector("[data-markdown-error]");

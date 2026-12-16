@@ -10,13 +10,31 @@ organization's site); what lives here is only what they used to repeat:
 - ``absolute_url_parts``: the parts of an absolute URL with a host and no credentials, after
   refusing a backslash and control characters, the tricks that make a browser and a parser
   disagree on the host. The caller still checks the scheme and the host it accepts.
+- ``inline_image_ref``: the organization and the image of the only address an image of formatted
+  text may cite (#1371), ``/o/<organization>/images/<image>/``: a fixed path of the route that
+  authorizes every read (``skeleton.files``), never an external address or ``data:``. It is only
+  text here (R1): ``skeleton.common`` never imports ``skeleton.files``.
 """
 
 from __future__ import annotations
 
+import re
+import uuid
 from urllib.parse import SplitResult, urlsplit
 
-__all__ = ["absolute_url_parts", "has_unsafe_characters", "is_allowed_link", "is_local_path"]
+__all__ = [
+    "INLINE_IMAGE_PATH",
+    "absolute_url_parts",
+    "has_unsafe_characters",
+    "inline_image_path",
+    "inline_image_ref",
+    "is_allowed_link",
+    "is_local_path",
+]
+
+_UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+# The same pattern is written in frontend/src/markdown-editor/dialect.js (INLINE_IMAGE_PATH).
+INLINE_IMAGE_PATH = re.compile(rf"^/o/(?P<organization>{_UUID})/images/(?P<image>{_UUID})/$")
 
 
 def has_unsafe_characters(url: str) -> bool:
@@ -60,3 +78,18 @@ def absolute_url_parts(url: object) -> SplitResult | None:
     if not parts.netloc or "@" in parts.netloc:
         return None
     return parts
+
+
+def inline_image_ref(url: object) -> tuple[uuid.UUID, uuid.UUID] | None:
+    """``(organization, image)`` when ``url`` is exactly ``/o/<uuid>/images/<uuid>/`` (lowercase); else ``None``."""
+    if not isinstance(url, str):
+        return None
+    match = INLINE_IMAGE_PATH.match(url)
+    if match is None:
+        return None
+    return uuid.UUID(match["organization"]), uuid.UUID(match["image"])
+
+
+def inline_image_path(organization_id: object, image_id: object) -> str:
+    """The canonical address of an image of formatted text, the one the Markdown stores."""
+    return f"/o/{uuid.UUID(str(organization_id))}/images/{uuid.UUID(str(image_id))}/"

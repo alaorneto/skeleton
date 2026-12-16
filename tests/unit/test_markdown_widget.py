@@ -10,6 +10,7 @@ from django import forms
 from skeleton.common.markdown import FEATURES, MarkdownError
 from skeleton.system.packages import PackageError, validate_manifest
 from skeleton.system.presentation import (
+    MARKDOWN_IMAGES_CORE_MINIMUM,
     MARKDOWN_WIDGET_CORE_MINIMUM,
     WIDGETS,
     FieldUISpec,
@@ -123,6 +124,18 @@ def test_manifest_with_the_markdown_widget_needs_the_core_floor():
     ):
         validate_manifest(manifest)
     manifest["compatibility"]["skeleton"] = f">={MARKDOWN_WIDGET_CORE_MINIMUM},<1.0.0"
+    validate_manifest(manifest)
+
+
+def test_markdown_images_need_their_own_core_floor():
+    manifest = manifest_v2()
+    field = manifest["runtime"]["model_ui"][0]["form"]["sections"][0]["fields"][0]
+    field.update(widget="markdown", markdown_features=["emphasis", "image"])
+    assert required_presentation_core(manifest["runtime"]) == MARKDOWN_IMAGES_CORE_MINIMUM
+    manifest["compatibility"]["skeleton"] = f">={MARKDOWN_WIDGET_CORE_MINIMUM},<1.0.0"
+    with pytest.raises(PackageError, match="Images in formatted text require a core minimum of"):
+        validate_manifest(manifest)
+    manifest["compatibility"]["skeleton"] = f">={MARKDOWN_IMAGES_CORE_MINIMUM},<1.0.0"
     validate_manifest(manifest)
 
 
