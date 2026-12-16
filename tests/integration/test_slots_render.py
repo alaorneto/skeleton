@@ -154,10 +154,16 @@ def test_the_owner_screen_draws_one_contribution_of_each_kind(scenario, calls):
     assert 'class="message warning"' in html and "Pagamento em atraso" in html and "Atenção:" in html
     assert '<section class="card" aria-labelledby="slot-slots-crm-summary">' in html
     assert "Resumo do relacionamento" in html and "Nenhuma anotação ainda." in html
-    assert f'<a class="btn btn-secondary" href="{prefix}/loyalty/">Abrir no CRM</a>' in html
+    assert (
+        f'<a class="btn btn-secondary" href="{prefix}/loyalty/"><svg ' in html
+        and "</svg>Abrir no CRM</a>" in html.replace("\n", "")
+    )
     assert f'<form method="post" action="{prefix}/history/"><input type="hidden" name="csrfmiddlewaretoken"' in html
-    assert '<button type="button" class="btn btn-secondary" disabled>Reabrir</button>' in html
-    assert f'<a href="{prefix}/history/">Histórico</a>' in html
+    assert (
+        '<button type="button" class="btn btn-secondary" disabled><svg ' in html
+        and "</svg>Reabrir</button>" in html.replace("\n", "")
+    )
+    assert f'<a href="{prefix}/history/"><svg ' in html and "</svg>Histórico</a>" in html.replace("\n", "")
     assert 'id="found">1 destaque(s)' in html
     # slot_items and render_slot on the same screen ran each context once.
     assert calls == [("loyalty", False), ("overdue", False)]

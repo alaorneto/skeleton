@@ -6,7 +6,7 @@
 <section class="card">
   <h2>{% translate "Exportar meus dados" %}</h2>
   <p class="mt-2 text-sm/6 text-body">{% if site_mode %}{% translate "O arquivo é um ZIP com JSON. Ele não inclui os registros de negócio." %}{% else %}{% translate "O arquivo é um ZIP com JSON. Ele não inclui os registros de negócio das organizações, que pertencem a cada uma delas." %}{% endif %}</p>
-  <form method="post" action="{% url 'web:privacy-export' %}" class="mt-4">{% csrf_token %}<button type="submit" class="btn btn-primary">{% translate "Baixar meus dados" %}</button></form>
+  <form method="post" action="{% url 'web:privacy-export' %}" class="mt-4">{% csrf_token %}<button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="transfers"|concept_icon class="size-4" only %}{% translate "Baixar meus dados" %}</button></form>
 </section>
 <section class="card mt-5 border-danger-subtle" aria-labelledby="erasure-title">
   <h2 id="erasure-title">{% translate "Eliminar minha identidade" %}</h2>
@@ -14,10 +14,10 @@
   {% if erasure %}
   <p class="mt-4 text-sm/6"><strong>{% translate "Situação:" %}</strong> {{ erasure.get_status_display }} · {{ erasure.created_at|moment }}</p>
   {% if erasure.status == "pending" %}
-  <form method="post" action="{% url 'web:privacy-erasure' %}" class="mt-3">{% csrf_token %}<input type="hidden" name="intent" value="withdraw"><input type="hidden" name="request" value="{{ erasure.sysid }}"><input type="hidden" name="revision" value="{{ erasure.revision }}"><button type="submit" class="btn btn-secondary">{% translate "Retirar o pedido" %}</button></form>
+  <form method="post" action="{% url 'web:privacy-erasure' %}" class="mt-3">{% csrf_token %}<input type="hidden" name="intent" value="withdraw"><input type="hidden" name="request" value="{{ erasure.sysid }}"><input type="hidden" name="revision" value="{{ erasure.revision }}"><button type="submit" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="no_access"|concept_icon class="size-4" only %}{% translate "Retirar o pedido" %}</button></form>
   {% endif %}
   {% else %}
-  <a class="btn btn-danger-outline mt-4" href="{% url 'web:privacy-erasure' %}">{% translate "Pedir a eliminação" %}</a>
+  <a class="btn btn-danger-outline mt-4" href="{% url 'web:privacy-erasure' %}">{% include "skeleton/web/components/icon.html" with name="email"|concept_icon class="size-4" only %}{% translate "Pedir a eliminação" %}</a>
   {% endif %}
 </section>
 </div>

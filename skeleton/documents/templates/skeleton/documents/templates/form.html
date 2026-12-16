@@ -25,7 +25,7 @@
   {% csrf_token %}
   {% include "skeleton/web/components/form-errors.html" %}
   {% include "skeleton/web/components/form-fields.html" %}
-  {% if not locked %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% if template %}{% translate "Salvar template" %}{% else %}{% translate "Criar template" %}{% endif %}</button><a class="btn btn-secondary" href="{% url 'documents:templates' organization_id %}">{% translate "Cancelar" %}</a></div>{% endif %}
+  {% if not locked %}<div class="form-actions"><a class="btn btn-secondary" href="{% url 'documents:templates' organization_id %}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% if template %}{% translate "Salvar template" %}{% else %}{% translate "Criar template" %}{% endif %}</button></div>{% endif %}
 </form>
 {% if template %}
 {% for image in images %}<section aria-labelledby="{{ image.name }}-heading" class="mt-8">

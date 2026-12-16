@@ -304,7 +304,7 @@ def test_recovery_codes_page_finishes_only_after_the_saved_confirmation(local_us
         checkbox = re.search(r'<input [^>]*id="codes_saved"[^>]*>', form[2])
         assert checkbox and "required" in checkbox[0] and 'type="checkbox"' in checkbox[0]
         assert "name=" not in checkbox[0]
-        assert re.search(r'<button [^>]*type="submit"[^>]*>\s*Concluir\s*</button>', form[2])
+        assert re.search(r'<button [^>]*type="submit"[^>]*>\s*<svg[^>]*>[\s\S]*?</svg>\s*Concluir\s*</button>', form[2])
         assert client.get(form[1]).status_code == 200
 
         # Shown once: the second view masks the codes, has no confirmation and offers new codes.

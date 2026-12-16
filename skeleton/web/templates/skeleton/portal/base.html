@@ -19,7 +19,7 @@
       {% if organization_brand.logo_url %}<img class="h-8 w-auto max-w-32 rounded-base object-contain" src="{{ organization_brand.logo_url }}" alt="">{% else %}<span class="grid size-7 place-items-center rounded-marker bg-brand text-white" aria-hidden="true">{% include "skeleton/web/components/icon.html" with name="logo" class="size-[1.125rem]" %}</span>{% endif %}
       <span class="text-[0.9375rem] font-semibold tracking-tight">{% firstof organization_brand.display_name _("Portal") %}</span>
     </a>
-    <nav aria-label="{% translate "Conta" %}" class="ms-auto">{% if user.is_authenticated %}<form method="post" action="{% url 'account_logout' %}">{% csrf_token %}<button type="submit" class="btn btn-secondary btn-sm">{% translate "Sair" %}</button></form>{% endif %}</nav>
+    <nav aria-label="{% translate "Conta" %}" class="ms-auto">{% if user.is_authenticated %}<form method="post" action="{% url 'account_logout' %}">{% csrf_token %}<button type="submit" class="btn btn-secondary btn-sm">{% include "skeleton/web/components/icon.html" with name="logout" class="size-4" only %}{% translate "Sair" %}</button></form>{% endif %}</nav>
   </div>
 </header>
 <main id="conteudo" tabindex="-1" class="mx-auto w-full max-w-5xl min-w-0 px-4 py-6 focus:outline-none sm:px-6 sm:py-8">

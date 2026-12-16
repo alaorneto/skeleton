@@ -19,7 +19,7 @@
   {% empty %}{% include "skeleton/web/components/empty-state.html" with message=_("Nenhum pacote disponível.") hint=_("Peça a quem administra a plataforma para publicar um pacote.") icon="billing"|concept_icon %}{% endfor %}
   </div></fieldset>
   <label class="mt-4 flex items-center gap-2 text-sm"><input type="checkbox" name="accept_terms" required> {% translate "Aceito os termos de uso" %}</label>
-  <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Trocar de pacote" %}</button><a class="btn btn-secondary" href="{{ back_url }}">{% translate "Cancelar" %}</a></div>
+  <div class="form-actions"><a class="btn btn-secondary" href="{{ back_url }}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="refresh" class="size-4" only %}{% translate "Trocar de pacote" %}</button></div>
 </form>
 </div>
 {% endblock %}

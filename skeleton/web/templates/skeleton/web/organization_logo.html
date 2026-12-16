@@ -24,7 +24,7 @@
 </div>
 <div class="form-actions">
   <button class="btn btn-primary" type="submit" name="action" value="upload">{% include "skeleton/web/components/icon.html" with name="arrow-up-tray" %}{% translate "Enviar logo" %}</button>
-  <a class="btn btn-secondary" href="{{ settings_url }}">{% translate "Cancelar" %}</a>
+  <a class="btn btn-secondary" href="{{ settings_url }}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a>
 </div>
 </form>
 {% endif %}

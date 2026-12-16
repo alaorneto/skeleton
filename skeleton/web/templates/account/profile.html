@@ -9,6 +9,6 @@
 {% csrf_token %}
 {% include 'skeleton/web/components/form-errors.html' %}
 {% include 'skeleton/web/components/form-fields.html' %}
-<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar perfil" %}</button></div>
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Salvar perfil" %}</button></div>
 </form>
 {% endblock %}

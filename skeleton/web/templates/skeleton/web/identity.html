@@ -19,7 +19,7 @@
     {% csrf_token %}
     {% include "skeleton/web/components/form-errors.html" %}
     {% include "skeleton/web/components/form-fields.html" %}
-    <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar regras" %}<span class="sr-only"> {% blocktranslate with name=item.name %}de {{ name }}{% endblocktranslate %}</span></button></div>
+    <div class="form-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Salvar regras" %}<span class="sr-only"> {% blocktranslate with name=item.name %}de {{ name }}{% endblocktranslate %}</span></button></div>
   </form>
 </section>
 {% endwith %}{% empty %}

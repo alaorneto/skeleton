@@ -1,4 +1,4 @@
-{% extends "skeleton/web/platform/base.html" %}{% load i18n %}
+{% extends "skeleton/web/platform/base.html" %}{% load skeleton_format %}{% load i18n %}
 {% block page_title %}{% translate "Conceder acesso" %} · {{ suite.name }}{% endblock %}
 {% block content %}
 <div class="page-header">
@@ -13,7 +13,7 @@
     {% csrf_token %}
     {% with form=grant_form %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}{% endwith %}
     <p class="mt-2 text-sm/6 text-body-subtle">{% translate "No modo “todas”, a concessão só passa a valer quando o modo voltar a “selecionadas”." %}</p>
-    <div class="form-actions"><a class="btn btn-secondary" href="{% url 'platform:suite-availability' suite.suite_id %}">{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% translate "Conceder acesso" %}</button></div>
+    <div class="form-actions"><a class="btn btn-secondary" href="{% url 'platform:suite-availability' suite.suite_id %}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="security"|concept_icon class="size-4" only %}{% translate "Conceder acesso" %}</button></div>
   </form>
 </section>
 {% endblock %}

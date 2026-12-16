@@ -11,7 +11,7 @@
   {% include "skeleton/web/components/error-summary.html" with message=error extra_class="mb-4" %}
   <p class="confirmation">{{ message }}</p>
   {% if terms %}<label class="mt-4 flex items-center gap-2 text-sm"><input type="checkbox" name="accept_terms" required> {% translate "Aceito os termos de uso" %}</label>{% endif %}
-  <div class="form-actions"><button type="submit" class="btn btn-primary">{{ submit_label }}</button><a class="btn btn-secondary" href="{{ cancel_url }}">{% translate "Cancelar" %}</a></div>
+  <div class="form-actions"><a class="btn btn-secondary" href="{{ cancel_url }}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{{ submit_label }}</button></div>
 </form>
 </div>
 {% endblock %}

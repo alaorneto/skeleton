@@ -1,4 +1,4 @@
-{% extends "skeleton/web/platform/base.html" %}
+{% extends "skeleton/web/platform/base.html" %}{% load skeleton_format %}
 {% load i18n %}{% block page_title %}{% if location %}{{ location.label }}{% else %}{% translate "Novo local" %}{% endif %}{% endblock %}
 {% block content %}
 <div>
@@ -16,13 +16,13 @@
     {% include "skeleton/web/components/form-errors.html" %}
     {% include "skeleton/web/components/form-fields.html" %}
     <p class="mt-2 text-sm/6 text-body-subtle">{% translate "A chave secreta é cifrada e nunca exibida. Toda mudança é auditada e exige autenticação recente." %}</p>
-    <div class="form-actions"><button type="submit" class="btn btn-primary">{% if location %}{% translate "Salvar local" %}{% else %}{% translate "Criar local" %}{% endif %}</button><a class="btn btn-secondary" href="{% url 'platform:storage' %}">{% translate "Voltar" %}</a></div>
+    <div class="form-actions"><a class="btn btn-secondary" href="{% url 'platform:storage' %}">{% include "skeleton/web/components/icon.html" with name="arrow-left" class="size-4" only %}{% translate "Voltar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% if location %}{% translate "Salvar local" %}{% else %}{% translate "Criar local" %}{% endif %}</button></div>
   </form>
 </section>
 {% if location %}<section class="card mt-5">
   <div class="toolbar">
-    <form method="post" action="{% url 'platform:storage-location-test' location.pk %}">{% csrf_token %}<button type="submit" class="btn btn-secondary">{% translate "Testar conexão" %}</button></form>
-    {% if location.is_active %}<a class="btn btn-danger-outline" href="{% url 'platform:storage-location' location.pk %}?action=deactivate">{% translate "Desativar" %}</a>{% endif %}
+    <form method="post" action="{% url 'platform:storage-location-test' location.pk %}">{% csrf_token %}<button type="submit" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="check-circle" class="size-4" only %}{% translate "Testar conexão" %}</button></form>
+    {% if location.is_active %}<a class="btn btn-danger-outline" href="{% url 'platform:storage-location' location.pk %}?action=deactivate">{% include "skeleton/web/components/icon.html" with name="no_access"|concept_icon class="size-4" only %}{% translate "Desativar" %}</a>{% endif %}
   </div>
 </section>{% endif %}
 </div>

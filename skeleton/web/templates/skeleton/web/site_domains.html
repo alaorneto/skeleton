@@ -15,8 +15,8 @@
 <td>{{ item.status|status_badge:"domains" }}{% if item.last_error_code %}<span class="cell-secondary"><code>{{ item.last_error_code }}</code></span>{% endif %}</td>
 <td class="whitespace-nowrap!">{{ item.last_checked_at|moment }}</td>
 <td class="text-right"><div class="row-actions"><form method="post" action="{% url 'web:site-domain-action' organization_id item.pk %}">{% csrf_token %}<input type="hidden" name="revision" value="{{ item.revision }}">
-<button type="submit" name="action" value="verify" class="btn btn-secondary btn-sm">{% translate "Verificar agora" %}<span class="sr-only"> {{ item.domain }}</span></button></form>
-<a class="btn btn-danger-outline btn-sm" href="{% url 'web:site-domain-action' organization_id item.pk %}?action=revoke">{% translate "Remover" %}<span class="sr-only"> {{ item.domain }}</span></a></div></td>
+<button type="submit" name="action" value="verify" class="btn btn-secondary btn-sm">{% include "skeleton/web/components/icon.html" with name="check-circle" class="size-4" only %}{% translate "Verificar agora" %}<span class="sr-only"> {{ item.domain }}</span></button></form>
+<a class="btn btn-danger-outline btn-sm" href="{% url 'web:site-domain-action' organization_id item.pk %}?action=revoke">{% include "skeleton/web/components/icon.html" with name="trash" class="size-4" only %}{% translate "Remover" %}<span class="sr-only"> {{ item.domain }}</span></a></div></td>
 </tr>
 {% if item.status != "verified" %}<tr><td colspan="4">
 <ol class="list-decimal space-y-1 ps-5 text-sm">
@@ -30,7 +30,7 @@
 <form method="post" class="card">{% csrf_token %}
 {% include "skeleton/web/components/form-errors.html" %}
 {% include "skeleton/web/components/form-fields.html" %}
-<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Adicionar domínio" %}</button></div>
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="plus" class="size-4" only %}{% translate "Adicionar domínio" %}</button></div>
 </form></section>
 </div>
 {% endblock %}

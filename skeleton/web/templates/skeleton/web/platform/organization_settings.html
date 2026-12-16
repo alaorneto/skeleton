@@ -17,8 +17,8 @@
     <td data-label="{% translate "Configuração" %}"><span class="cell-primary">{{ row.label }}</span><span class="cell-secondary"><code>{{ row.key }}</code></span></td>
     <td data-label="{% translate "Valor atual" %}" class="col-text">{{ row.current }}</td>
     <td data-label="{% translate "Trava" %}">{% if row.lock %}{{ "locked"|marker }} <span class="cell-secondary">{{ row.locked }} · {{ row.lock.reason }}</span>{% else %}—{% endif %}</td>
-    <td data-label="" class="col-actions"><div class="row-actions"><a class="btn btn-secondary btn-sm" href="?key={{ row.key|urlencode }}#lock-form">{% if row.lock %}{% translate "Mudar" %}{% else %}{% translate "Travar" %}{% endif %}<span class="sr-only"> {{ row.label }}</span></a>
-      {% if row.lock %}<form method="post" data-reversible>{% csrf_token %}<input type="hidden" name="action" value="unlock"><input type="hidden" name="key" value="{{ row.key }}"><input type="hidden" name="expected_revision" value="{{ row.lock.revision }}"><button type="submit" class="btn btn-danger-outline btn-sm">{% translate "Destravar" %}<span class="sr-only"> {{ row.label }}</span></button></form>{% endif %}</div></td>
+    <td data-label="" class="col-actions"><div class="row-actions"><a class="btn btn-secondary btn-sm" href="?key={{ row.key|urlencode }}#lock-form">{% include "skeleton/web/components/icon.html" with name="pencil" class="size-4" only %}{% if row.lock %}{% translate "Mudar" %}{% else %}{% translate "Travar" %}{% endif %}<span class="sr-only"> {{ row.label }}</span></a>
+      {% if row.lock %}<form method="post" data-reversible>{% csrf_token %}<input type="hidden" name="action" value="unlock"><input type="hidden" name="key" value="{{ row.key }}"><input type="hidden" name="expected_revision" value="{{ row.lock.revision }}"><button type="submit" class="btn btn-danger-outline btn-sm">{% include "skeleton/web/components/icon.html" with name="security"|concept_icon class="size-4" only %}{% translate "Destravar" %}<span class="sr-only"> {{ row.label }}</span></button></form>{% endif %}</div></td>
   </tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhuma configuração neste grupo.") hint=_("Escolha outro grupo de configurações.") icon="configuration"|concept_icon %}{% endfor %}
   </tbody></table></div>
 </section>{% endfor %}
@@ -29,7 +29,7 @@
     {% include "skeleton/web/components/form-errors.html" %}
     {% include "skeleton/web/components/form-fields.html" %}
     <p class="mt-2 text-sm/6 text-body-subtle">{% translate "A trava é auditada e exige autenticação recente." %}</p>
-    <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Travar" %}</button><a class="btn btn-secondary" href="{% url 'platform:organization' subject.pk %}">{% translate "Voltar" %}</a></div>
+    <div class="form-actions"><a class="btn btn-secondary" href="{% url 'platform:organization' subject.pk %}">{% include "skeleton/web/components/icon.html" with name="arrow-left" class="size-4" only %}{% translate "Voltar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="password"|concept_icon class="size-4" only %}{% translate "Travar" %}</button></div>
   </form>
 </section>
 </div>

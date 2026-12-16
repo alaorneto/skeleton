@@ -9,6 +9,6 @@
   {% include "skeleton/web/components/form-errors.html" %}
   {% include "skeleton/web/components/form-fields.html" %}
   <p class="mt-2 text-sm/6 text-body-subtle">{% translate "Criar exige autenticação recente. O token aparece uma única vez." %}</p>
-  <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Criar token" %}</button></div>
+  <div class="form-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="plus" class="size-4" only %}{% translate "Criar token" %}</button></div>
 </form>
 {% endblock %}

@@ -381,16 +381,19 @@ enhancer(root => { for (const input of within(root, "input[type=password][data-r
   if (input.id) button.setAttribute("aria-controls", input.id);
   const show = input.dataset.revealShow || "Mostrar";
   const hide = input.dataset.revealHide || "Ocultar";
-  button.textContent = show;
+  const label = document.createElement("span");
+  button.append(label);
+  prependActionIcon(button, "eye");
+  label.textContent = show;
   const conceal = () => {
     input.type = "password";
-    button.textContent = show;
+    label.textContent = show;
     button.setAttribute("aria-pressed", "false");
   };
   button.addEventListener("click", () => {
     const visible = input.type === "password";
     input.type = visible ? "text" : "password";
-    button.textContent = visible ? hide : show;
+    label.textContent = visible ? hide : show;
     button.setAttribute("aria-pressed", String(visible));
     input.focus();
   });
@@ -1551,6 +1554,8 @@ document.addEventListener("submit", (event) => {
   confirm.type = "button";
   confirm.className = form.dataset.confirmTone === "danger" ? "btn btn-danger" : "btn btn-primary";
   confirm.textContent = form.dataset.confirmSubmit || (submitter && submitter.textContent.trim()) || title.textContent;
+  prependActionIcon(cancel, "close");
+  prependActionIcon(confirm, form.dataset.confirmTone === "danger" ? "warning" : "check");
   actions.append(cancel, confirm);
   dialog.append(actions);
   cancel.addEventListener("click", () => dialog.close());
@@ -1764,3 +1769,9 @@ document.addEventListener("click", async (event) => {
     }
   });
 })();
+
+// Reuse the decorative glyphs of the server-rendered controls, keeping the accessible name.
+function prependActionIcon(button, name) {
+  const template = document.getElementById("action-icon-" + name);
+  if (template) button.prepend(template.content.cloneNode(true));
+}

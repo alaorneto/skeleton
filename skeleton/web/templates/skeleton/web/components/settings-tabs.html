@@ -1,5 +1,5 @@
-{% load i18n %}{% comment %}
+{% load i18n skeleton_format %}{% comment %}
 Abas de nível 1 da área de configuração da organização (#1323), logo abaixo do cabeçalho da tela: as
 telas irmãs da área que a pessoa pode abrir (settings_current, em skeleton/web/navigation.py). Uma
 área de uma tela só não tem abas. Links não concedem acesso: cada tela revalida no servidor.
-{% endcomment %}{% if settings_current.tabs %}<nav class="link-tabs" aria-label="{{ settings_current.area.label }}">{% for tab in settings_current.tabs %}<a href="{{ tab.url }}"{% if tab.current %} aria-current="page"{% endif %}>{{ tab.label }}</a>{% endfor %}</nav>{% endif %}
+{% endcomment %}{% if settings_current.tabs %}<nav class="link-tabs" aria-label="{{ settings_current.area.label }}">{% for tab in settings_current.tabs %}<a href="{{ tab.url }}"{% if tab.current %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name=tab.icon|concept_icon|default:"settings" only %}{{ tab.label }}</a>{% endfor %}</nav>{% endif %}
