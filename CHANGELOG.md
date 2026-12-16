@@ -2,6 +2,12 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.31.0](https://github.com/alaorneto/skeleton/compare/v0.30.0...v0.31.0) — 2026-12-16
+
+### Funcionalidades
+
+- Gravar um PDF derivado de um documento, lido como o original ([#1394](https://github.com/alaorneto/skeleton/issues/1394)) — PR [#1395](https://github.com/alaorneto/skeleton/pull/1395)
+
 ## [0.30.0](https://github.com/alaorneto/skeleton/compare/v0.29.0...v0.30.0) — 2026-12-15
 
 ### Funcionalidades
