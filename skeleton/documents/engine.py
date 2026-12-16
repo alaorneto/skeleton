@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from types import ModuleType
 
-__all__ = ["EngineUnavailable", "available", "load"]
+__all__ = ["EngineUnavailable", "available", "load", "reads_webp"]
 
 _loaded: ModuleType | None = None
 
@@ -41,3 +41,12 @@ def available() -> bool:
     except EngineUnavailable:
         return False
     return True
+
+
+def reads_webp() -> bool:
+    """Whether the engine decodes WebP: WeasyPrint reads raster images with Pillow (#1391)."""
+    try:
+        from PIL import features
+    except ImportError:
+        return False
+    return bool(features.check("webp"))

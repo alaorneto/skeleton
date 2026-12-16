@@ -19,6 +19,8 @@ from skeleton.testing.service_api import acting_as
 
 MEMBER_ARTICLE = "skeleton_helpcenter/usar-a-ajuda"
 ADMIN_ARTICLE = "skeleton_helpcenter/publicar-artigos"
+# The member article on inline images (#1374), last of the category.
+IMAGES_ARTICLE = "skeleton_helpcenter/inserir-imagens"
 
 
 def home(org):
@@ -72,9 +74,11 @@ def test_help_service_contract(helpdesk):
     with acting_as(helpdesk.alice, helpdesk.a) as actor:
         # Other first-party apps installed with the center may add their own categories and articles.
         assert "primeiros-passos" in [item.id for item in service.categories(actor=actor)]
-        assert [item.key for item in service.articles(actor=actor, app_label="skeleton_helpcenter")] == [MEMBER_ARTICLE]
+        keys = [item.key for item in service.articles(actor=actor, app_label="skeleton_helpcenter")]
+        assert keys == [MEMBER_ARTICLE, IMAGES_ARTICLE]
         data = service.article(actor=actor, key=MEMBER_ARTICLE)
-        assert data.toc[0].anchor == "secao-navegar-pelas-categorias" and data.next is None
+        # The admin article between them is skipped for a member.
+        assert data.toc[0].anchor == "secao-navegar-pelas-categorias" and data.next == IMAGES_ARTICLE
         assert f'id="{data.toc[0].anchor}"' in data.html
         with pytest.raises(NotFound):
             service.article(actor=actor, key=ADMIN_ARTICLE)  # Same answer as a missing article.
@@ -88,6 +92,7 @@ def test_help_service_contract(helpdesk):
         assert {item.key for item in service.articles(actor=actor, app_label="skeleton_helpcenter")} == {
             MEMBER_ARTICLE,
             ADMIN_ARTICLE,
+            IMAGES_ARTICLE,
         }
     with acting_as(helpdesk.bob, helpdesk.b) as actor, pytest.raises(Unavailable):
         service.categories(actor=actor)  # The app is off in B.
@@ -143,7 +148,7 @@ def test_previous_and_next_follow_the_category(helpdesk):
         first = service.article(actor=actor, key=MEMBER_ARTICLE)
         second = service.article(actor=actor, key=ADMIN_ARTICLE)
     assert (first.previous, first.next) == (None, ADMIN_ARTICLE)
-    assert (second.previous, second.next) == (MEMBER_ARTICLE, None)
+    assert (second.previous, second.next) == (MEMBER_ARTICLE, IMAGES_ARTICLE)
 
 
 def test_a_known_origin_shows_the_articles_of_that_page(helpdesk, login):

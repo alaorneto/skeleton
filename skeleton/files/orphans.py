@@ -80,8 +80,11 @@ def clean_orphans(*, now: Any = None) -> int:
     """Job handler (periodic, system context of one organization)."""
     from skeleton.tenancy.context import current_context
 
+    from .inline_images import expire_provisional
     from .storage import delete
 
+    # Images of drafts never saved (#1372) are soft deleted first; files.purge takes their bytes.
+    expire_provisional(now=now)
     removed = 0
     for key in orphan_keys(current_context().organization_id, now=now):
         delete(key)

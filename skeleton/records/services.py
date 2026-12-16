@@ -208,14 +208,37 @@ def filter_records(queryset, spec, params, *, ignore_empty=False):
     return queryset
 
 
+def _bind_images(spec, record, values, *, user):
+    """The images cited by the formatted text fields become the record's (#1373), before it is written.
+
+    A citation of an image of another record, person or organization refuses the field; a
+    provisional image of ``user`` for this record stops being provisional, in this transaction.
+    """
+    policy = getattr(spec, "attachments", None)
+    if policy is None or not policy.image_fields:
+        return
+    texts = {name: values[name] for name in policy.image_fields if name in values}
+    if texts:
+        from skeleton.files.inline_images import bind_images
+
+        bind_images(spec, record, texts, user=user)
+
+
 @transaction.atomic
-def create_record(spec, *, user, data):
+def create_record(spec, *, user, data, image_draft=None):
+    """Create a record; ``image_draft`` is the signed draft of its form, whose images it adopts (#1373)."""
     refuse_external()
     require_writable()
     assert_fields(data, spec.write_fields)
     record_queryset(spec, user=user, action="create")
     values = coerce_fields(spec.model, data, user=user)
     record = spec.model(organization_id=current_context().organization_id, owner=user, visibility="private", **values)
+    from skeleton.files.inline_images import new_record_sysid
+
+    reserved = new_record_sysid(spec, image_draft, user=user)
+    if reserved is not None:
+        record.sysid = reserved  # Chosen and signed by the server, never by the client.
+    _bind_images(spec, record, values, user=user)
     if spec.sequence_fields:
         from skeleton.sequences.services import next_number
 
@@ -244,6 +267,7 @@ def update_record(record, spec, *, user, data):
 
     service = require_operation(spec, "update")
     values = coerce_fields(spec.model, data, user=user)
+    _bind_images(spec, record, values, user=user)
     if service is None:
         for name, value in values.items():
             setattr(record, name, value)

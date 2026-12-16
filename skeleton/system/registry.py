@@ -15,11 +15,31 @@ class AttachmentPolicy:
     ``external_reader(record, user) -> bool`` (#534), declared in code, lets an external person
     download the attachments of a record from the portal when it answers true; without it, no
     attachment of the table ever leaves through the portal.
+
+    ``image_fields`` (#1372) are the formatted text fields whose Markdown may cite images of the
+    record (the ``image`` feature); ``image_types`` the raster types they accept, proven by the
+    content (PNG, JPEG and WebP by default; GIF only when listed; SVG never). The images share
+    ``max_bytes``, the quota and the antivirus of the attachments, but never ``types``.
     """
 
     max_bytes: int
     types: tuple[str, ...]
     external_reader: Callable[[Any, Any], bool] | None = None
+    image_fields: tuple[str, ...] = ()
+    image_types: tuple[str, ...] = ("image/png", "image/jpeg", "image/webp")
+
+    def __post_init__(self):
+        from skeleton.files.image_metadata import IMAGE_TYPES
+
+        if isinstance(self.image_fields, str) or isinstance(self.image_types, str):
+            raise ValueError("AttachmentPolicy image_fields and image_types are sequences of names.")
+        object.__setattr__(self, "image_fields", tuple(self.image_fields))
+        object.__setattr__(self, "image_types", tuple(self.image_types))
+        if len(set(self.image_fields)) != len(self.image_fields):
+            raise ValueError("AttachmentPolicy image_fields repeat a field.")
+        unknown = set(self.image_types) - set(IMAGE_TYPES)
+        if unknown or (self.image_fields and not self.image_types):
+            raise ValueError("AttachmentPolicy image_types accept only PNG, JPEG, WebP and GIF.")
 
 
 @dataclass(frozen=True)
@@ -39,12 +59,18 @@ class DocumentPolicy:
     API). ``templates`` limits the template codes offered (``None``: every active template, plus
     the models of the table's app). Issuing needs ``read`` and ``issue_action`` on the record
     (``update`` by default); reading and downloading need ``read``.
+
+    ``markdown_fields`` (#1391) are the names of ``fields`` whose value is Markdown of the dialect,
+    such as a formatted text field of the record with its images. Alone on a line of the body
+    (``{descricao}``) such a placeholder prints the formatted text, images included; anywhere else
+    it is escaped text like the others. The images must be of the record the document is issued from.
     """
 
     fields: tuple[str, ...] = ()
     values: Callable[[Any], Any] | None = None
     templates: tuple[str, ...] | None = None
     issue_action: str = "update"
+    markdown_fields: tuple[str, ...] = ()
 
     def __post_init__(self):
         import re
@@ -67,6 +93,12 @@ class DocumentPolicy:
             raise ValueError("DocumentPolicy.issue_action is read, create or update.")
         if self.values is not None and not callable(self.values):
             raise TypeError("DocumentPolicy.values must be callable.")
+        if isinstance(self.markdown_fields, str) or not all(isinstance(name, str) for name in self.markdown_fields):
+            raise TypeError("DocumentPolicy.markdown_fields must be a tuple of placeholder names.")
+        object.__setattr__(self, "markdown_fields", tuple(self.markdown_fields))
+        unknown = sorted(set(self.markdown_fields) - set(self.fields))
+        if unknown:
+            raise ValueError(f"DocumentPolicy.markdown_fields names fields it does not offer: {unknown}.")
 
 
 @dataclass(frozen=True)
@@ -783,6 +815,12 @@ def register_core_specs():
             gettext_lazy("Timbre, página e textos-padrão dos documentos em PDF da organização (#1185)."),
             "organization",
             ("logo_key", "letterhead_key"),
+        ),
+        "sk_documents.documenttemplateimage": (
+            gettext_lazy("Imagens de template de documento"),
+            gettext_lazy("Imagem do corpo, do cabeçalho ou do rodapé de um template de documento (#1392)."),
+            "organization",
+            ("storage_key",),
         ),
         "sk_documents.document": (
             gettext_lazy("Documentos emitidos"),

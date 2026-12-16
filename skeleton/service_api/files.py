@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, BinaryIO
@@ -29,6 +30,37 @@ class AttachmentInfo:
     state: str
     revision: int
     created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class InlineImageUpload:
+    """What an editor needs to send images for one formatted text field (#1373).
+
+    ``record_id`` names the record being edited; for a new record it is ``None`` and ``draft`` is
+    the signed draft, whose ``draft_record_id`` the app gives to the record it creates. Pass it to
+    ``MarkdownTextarea(features=..., images=...)``.
+    """
+
+    url: str
+    organization_id: UUID
+    table_key: str
+    field: str
+    record_id: UUID | None
+    draft: str | None
+    draft_record_id: UUID | None
+    types: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class InlineImageInfo:
+    """An image of formatted text: the address the Markdown cites, never the storage key."""
+
+    sysid: UUID
+    url: str
+    width: int
+    height: int
+    state: str
+    provisional: bool
 
 
 def _spec(table_key: str) -> Any:
@@ -63,7 +95,7 @@ def _attachment(attachment_id: UUID) -> Any:
 
     attachment = (
         Attachment.objects.select_related("target_table")
-        .filter(pk=as_uuid(attachment_id, field="attachment_id"))
+        .filter(pk=as_uuid(attachment_id, field="attachment_id"), purpose=Attachment.Purpose.ATTACHMENT)
         .first()
     )
     if attachment is None or not attachment.target_table.model_label:
@@ -208,3 +240,159 @@ class FileService(ServiceAPI):
             raise InvalidInput({"expected_revision": [gettext("Use a revisão inteira do anexo.")]})
         attachment, spec = _attachment(attachment_id)
         services.remove(spec, attachment.target_sysid, attachment.pk, user=actor, revision=expected_revision)
+
+    @service_method(read_only=True, since="0.33.0")
+    def inline_image_upload(
+        self,
+        *,
+        actor: AbstractBaseUser,
+        table_key: str,
+        field: str,
+        record_id: UUID | None = None,
+        draft: str | None = None,
+    ) -> InlineImageUpload:
+        """The upload context of a formatted text field with images, for a form of the app.
+
+        Autorização: ``update`` no registro (``record_id``) ou, sem registro, ``create`` na tabela;
+        o campo precisa estar em ``AttachmentPolicy.image_fields``.
+        Erros: NotFound para tabela ou campo sem imagens e registro inexistente, de outra
+        organização ou ilegível; Forbidden sem ``update`` ou ``create``; InvalidInput para
+        ``draft`` vencido ou de outra pessoa, tabela ou organização.
+        Efeitos: nenhum; sem registro, assina um rascunho que reserva o ``sysid`` do registro novo
+        (ou confere o ``draft`` que o formulário devolveu, para o envio do mesmo formulário).
+        """
+        from skeleton.access.policies import authorized_queryset, require_record_action
+        from skeleton.files import inline_images, services
+
+        spec = _image_spec(table_key, field)
+        record = None
+        user: Any = actor  # The policies take the project's User; the actor is that same person.
+        if record_id is not None:
+            record = services.readable_target(spec, as_uuid(record_id, field="record_id"), user=actor)
+            require_record_action(record, user=user, action="update")
+        else:
+            authorized_queryset(spec.model, user=user, action="create")
+        if draft is not None and record is None:
+            inline_images.draft_sysid(draft, spec, user=actor)  # Vencido ou alheio: InvalidInput.
+        context = inline_images.upload_context(spec, field, user=actor, record=record, draft=draft)
+        if context is None:
+            raise Forbidden()
+        draft_record = inline_images.draft_sysid(context.draft, spec, user=actor) if context.draft is not None else None
+        return InlineImageUpload(
+            url=context.url,
+            organization_id=context.organization_id,
+            table_key=context.table_key,
+            field=context.field,
+            record_id=context.record_id,
+            draft=context.draft,
+            draft_record_id=draft_record,
+            types=context.types,
+        )
+
+    @service_method(read_only=False, since="0.33.0")
+    def upload_inline_image(
+        self,
+        *,
+        actor: AbstractBaseUser,
+        table_key: str,
+        field: str,
+        filename: str,
+        stream: BinaryIO,
+        record_id: UUID | None = None,
+        draft: str | None = None,
+    ) -> InlineImageInfo:
+        """Store one image for a formatted text field of a record, or of the draft of a new one.
+
+        Idempotente pelo conteúdo: a mesma imagem enviada de novo pela mesma pessoa para o mesmo
+        registro devolve a já guardada, sem segunda cópia nem cota.
+        Autorização: ``update`` no registro, ou ``create`` na tabela com o rascunho da própria pessoa.
+        Erros: NotFound para tabela ou campo sem imagens e registro inexistente ou ilegível;
+        Forbidden sem ``update``/``create``; InvalidInput para tipo fora da política, SVG, imagem
+        truncada, pixels ou bytes acima do limite e rascunho vencido ou alheio;
+        Conflict("quota_exceeded"), Conflict("storage_changed") e Conflict("record_sealed").
+        Efeitos: grava os bytes sem metadados no armazenamento da organização e a linha na transação
+        do chamador; a imagem de rascunho é provisória até ``bind_inline_images`` ou o salvamento.
+        """
+        from skeleton.common.exceptions import RecordSealed
+        from skeleton.files import inline_images, services
+
+        spec = _image_spec(table_key, field)
+        if record_id is None and not draft:
+            raise InvalidInput({"record_id": [gettext("Informe o registro ou o rascunho da imagem.")]})
+        try:
+            image = inline_images.upload_image(
+                spec,
+                field,
+                user=actor,
+                stream=stream,
+                filename=filename,
+                record_id=as_uuid(record_id, field="record_id") if record_id is not None else None,
+                draft=draft,
+            )
+        except services.QuotaExceeded:
+            raise Conflict("quota_exceeded") from None
+        except services.StorageChanged:
+            raise Conflict("storage_changed") from None
+        except RecordSealed:
+            raise Conflict("record_sealed") from None
+        except services.UploadTooLarge:
+            raise InvalidInput({"file": [gettext("A imagem excede o limite permitido.")]}) from None
+        except services.UnsupportedFileType:
+            raise InvalidInput({"file": [gettext("Tipo de imagem não permitido.")]}) from None
+        return InlineImageInfo(
+            sysid=image.pk,
+            url=inline_images.image_url(image),
+            width=image.width,
+            height=image.height,
+            state=image.state,
+            provisional=image.provisional_until is not None,
+        )
+
+    @service_method(read_only=False, since="0.33.0")
+    def bind_inline_images(
+        self,
+        *,
+        actor: AbstractBaseUser,
+        table_key: str,
+        record_id: UUID,
+        texts: Mapping[str, str],
+        expected_revision: int,
+    ) -> None:
+        """Check the images cited by ``texts`` (field → Markdown) and make the record own them.
+
+        For an app that writes the record through its own service: call it in the same
+        transaction, after saving, with the revision just written. The record gateway already does
+        this on every create and update.
+        Autorização: ``update`` no registro; os campos precisam estar em ``image_fields``.
+        Erros: NotFound para tabela sem imagens e registro inexistente, de outra organização ou
+        ilegível; Forbidden sem ``update``; Conflict("stale_revision") para revisão divergente;
+        InvalidInput para campo sem imagens ou citação de imagem de outro registro, de outra
+        pessoa ou de outra organização.
+        Efeitos: as imagens provisórias da pessoa citadas pelo texto deixam de ser provisórias.
+        """
+        from skeleton.files import inline_images, services
+
+        if type(expected_revision) is not int:
+            raise InvalidInput({"expected_revision": [gettext("Use a revisão inteira do registro.")]})
+        if not isinstance(texts, Mapping) or not texts:
+            raise InvalidInput({"texts": [gettext("Informe os campos de texto.")]})
+        spec = _spec(table_key)
+        for name, text in texts.items():
+            if not inline_images.accepts_images(spec, name) or not isinstance(text, str):
+                raise InvalidInput({str(name): [gettext("Este campo não aceita imagens.")]})
+        record = services.writable_target(spec, as_uuid(record_id, field="record_id"), user=actor)
+        locked = type(record).objects.select_for_update().get(pk=record.pk)
+        if locked.revision != expected_revision:
+            raise Conflict("stale_revision")
+        inline_images.bind_images(spec, locked, dict(texts), user=actor)
+
+
+def _image_spec(table_key: str, field: str) -> Any:
+    from django.http import Http404
+
+    from skeleton.files.inline_images import image_spec
+
+    try:
+        return image_spec(table_key, field)
+    except Http404:
+        raise NotFound() from None

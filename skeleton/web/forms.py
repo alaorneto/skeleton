@@ -392,6 +392,8 @@ def dedicated_form(resource, *, user, data=None, instance=None):
 
 
 CHANGE_PREFIX = "__change_"
+# The signed draft of a new record whose formatted text has images (#1373); "__" never names a model field.
+IMAGE_DRAFT = "__image_draft"
 
 
 def _optional_change_required(initial):
@@ -476,6 +478,9 @@ def record_form(spec, *, user, data=None, instance=None, operation="edit"):
     fields = {}
     initial = {}
     readable = set(spec.read_fields)
+    draft = None
+    if instance is None and data is not None:
+        draft = data.get(IMAGE_DRAFT) or None
     if instance is not None:
         projected = records_data([instance], tuple(name for name in spec.write_fields if name in readable), user=user)[
             0
@@ -489,8 +494,15 @@ def record_form(spec, *, user, data=None, instance=None, operation="edit"):
         if features is not None:
             from .markdown_widget import MarkdownTextarea
 
+            images = None
+            if "image" in features:
+                from skeleton.files.inline_images import upload_context
+
+                images = upload_context(spec, name, user=user, record=instance, draft=draft)
+                if images is not None and instance is None:
+                    draft = images.draft  # One draft for every field of the form.
             # Keep what Django already set on the textarea (maxlength from the model field).
-            field.widget = MarkdownTextarea(attrs=dict(field.widget.attrs), features=features)
+            field.widget = MarkdownTextarea(attrs=dict(field.widget.attrs), features=features, images=images)
         elif item is not None and item.widget == "textarea":
             field.widget = forms.Textarea(attrs=dict(field.widget.attrs))
         if item is not None:
@@ -533,6 +545,9 @@ def record_form(spec, *, user, data=None, instance=None, operation="edit"):
     if instance is not None:
         fields["revision"] = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
         initial["revision"] = instance.revision
+    elif draft is not None:
+        fields[IMAGE_DRAFT] = forms.CharField(required=False, max_length=400, widget=forms.HiddenInput)
+        initial[IMAGE_DRAFT] = draft
     write_only = tuple(name for name in spec.write_fields if name not in readable) if instance is not None else ()
     form_class = type("BusinessRecordForm", (RecordForm,), fields)
     return form_class(data=data, initial=initial, write_only=write_only)
@@ -543,7 +558,7 @@ def wire_values(cleaned):
     return {
         name: str(value.pk) if hasattr(value, "_meta") else value
         for name, value in cleaned.items()
-        if name != "revision" and not name.startswith(CHANGE_PREFIX)
+        if name not in ("revision", IMAGE_DRAFT) and not name.startswith(CHANGE_PREFIX)
     }
 
 

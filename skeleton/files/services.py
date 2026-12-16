@@ -117,7 +117,10 @@ def attachments_for(spec, target_sysid, *, user, include_deleted: bool = False):
 
     record = readable_target(spec, target_sysid, user=user)
     queryset = Attachment.objects.with_deleted() if include_deleted else Attachment.objects.all()
-    return queryset.filter(target_table=_table(spec), target_sysid=record.pk).order_by("created_at", "sysid")
+    # The images of formatted text (#1372) belong to the record too, but are never listed here.
+    return queryset.filter(
+        target_table=_table(spec), target_sysid=record.pk, purpose=Attachment.Purpose.ATTACHMENT
+    ).order_by("created_at", "sysid")
 
 
 def _clean_filename(name: str) -> str:
@@ -131,11 +134,10 @@ def _clean_filename(name: str) -> str:
 
 def upload(spec, target_sysid, *, user, stream: IO[bytes], filename: str, size: int | None = None):
     """Store the bytes privately and record the metadata in the current transaction."""
-    from .models import Attachment
 
     rules = policy(spec)
     record = writable_target(spec, target_sysid, user=user)
-    limit = min(rules.max_bytes, settings.SKELETON_UPLOAD_MAX_BYTES)
+    limit = upload_limit(rules)
     if size is not None and size > limit:
         raise UploadTooLarge()
     if size is not None:
@@ -145,6 +147,30 @@ def upload(spec, target_sysid, *, user, stream: IO[bytes], filename: str, size: 
     kind = detect(head, name)
     if kind is None or kind not in rules.types:
         raise UnsupportedFileType()
+    return store(
+        spec,
+        organization_id=record.organization_id,
+        target_sysid=record.pk,
+        filename=name,
+        content_type=kind,
+        head=head,
+        stream=stream,
+        limit=limit,
+    )
+
+
+def upload_limit(rules) -> int:
+    return min(rules.max_bytes, settings.SKELETON_UPLOAD_MAX_BYTES)
+
+
+def store(spec, *, organization_id, target_sysid, filename, content_type, head, stream, limit, **fields):
+    """Write the bytes and the row of an attachment already authorized by the caller (also #1372).
+
+    The bytes go first; the quota is reserved under the organization lock, then the row is saved
+    in the caller's transaction and, with an antivirus, the scan job is queued with it.
+    """
+    from .models import Attachment
+
     digest = hashlib.sha256()
 
     class Hashing:
@@ -160,11 +186,11 @@ def upload(spec, target_sysid, *, user, stream: IO[bytes], filename: str, size: 
             return chunk
 
     attachment_id = uuid.uuid4()
-    key = object_key(record.organization_id, attachment_id)
+    key = object_key(organization_id, attachment_id)
     from .locations import assigned_location_id, location_for, storage_of
     from .storage import private_storage
 
-    used = location_for(record.organization_id)
+    used = location_for(organization_id)
     try:
         stored = put_stream(key, Hashing(), max_bytes=limit)
     except ObjectTooLarge:
@@ -172,8 +198,8 @@ def upload(spec, target_sysid, *, user, stream: IO[bytes], filename: str, size: 
     try:
         # Organization, then usage locked in this transaction: concurrent uploads serialize here,
         # and so does a change of the organization's location (assign_storage takes the same lock).
-        reserve(record.organization_id, stored)
-        if assigned_location_id(record.organization_id) != getattr(used, "pk", None):
+        reserve(organization_id, stored)
+        if assigned_location_id(organization_id) != getattr(used, "pk", None):
             raise StorageChanged()
     except (QuotaExceeded, StorageChanged):
         # The bytes went to ``used``: delete them there, whatever the cache answers now.
@@ -182,15 +208,16 @@ def upload(spec, target_sysid, *, user, stream: IO[bytes], filename: str, size: 
     scan = scanning_enabled()
     attachment = Attachment(
         sysid=attachment_id,
-        organization_id=record.organization_id,
+        organization_id=organization_id,
         target_table=_table(spec),
-        target_sysid=record.pk,
-        filename=name,
-        content_type=kind,
+        target_sysid=target_sysid,
+        filename=filename,
+        content_type=content_type,
         size=stored,
         sha256=digest.hexdigest(),
         storage_key=key,
         state=Attachment.State.PENDING if scan else Attachment.State.AVAILABLE,
+        **fields,
     )
     try:
         attachment.save()
@@ -210,7 +237,14 @@ def _locked(spec, target_sysid, attachment_id, *, user, include_deleted: bool):
     record = writable_target(spec, target_sysid, user=user)
     queryset = Attachment.objects.with_deleted() if include_deleted else Attachment.objects.all()
     attachment = (
-        queryset.select_for_update().filter(pk=attachment_id, target_table=_table(spec), target_sysid=record.pk).first()
+        queryset.select_for_update()
+        .filter(
+            pk=attachment_id,
+            target_table=_table(spec),
+            target_sysid=record.pk,
+            purpose=Attachment.Purpose.ATTACHMENT,
+        )
+        .first()
     )
     if attachment is None:
         raise Http404
@@ -287,7 +321,7 @@ def external_attachment(attachment_id, *, user):
         raise Http404
     attachment = (
         Attachment.objects.select_related("target_table")
-        .filter(pk=attachment_id, state=Attachment.State.AVAILABLE)
+        .filter(pk=attachment_id, state=Attachment.State.AVAILABLE, purpose=Attachment.Purpose.ATTACHMENT)
         .first()
     )
     if attachment is None or not attachment.target_table.model_label:

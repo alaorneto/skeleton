@@ -41,6 +41,7 @@ ALLOWED = tuple(
         r"markdown_editor\.js",
         r"markdown_editor\.LICENSES\.txt",
         r"markdown_editor-[a-z0-9]+(?:-[a-z0-9]+)*-[A-Z0-9]{8}\.js",
+        r"markdown_editor-image-worker\.js",  # The worker that reduces images (#1375), without a hash.
         r"vendor/VENDOR\.json",
         rf"vendor/flowbite-{_VERSION}/(?:flowbite\.min\.js|LICENSE\.md)",
         rf"vendor/ibm-plex-sans-{_VERSION}/(?:ibm-plex-sans-latin(?:-ext)?-wght-(?:normal|italic)\.woff2|LICENSE)",

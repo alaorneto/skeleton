@@ -17,7 +17,9 @@ from skeleton.common.markdown import (
     MAX_SOURCE_LENGTH,
     MarkdownError,
     MarkdownTooLong,
+    image_sources,
     is_allowed_link,
+    organization_images,
     render_html,
     to_plain_text,
     validate_features,
@@ -48,7 +50,9 @@ ATTACKS = (
 
 @pytest.mark.parametrize("case", CORPUS, ids=[case["name"] for case in CORPUS])
 def test_corpus(case):
-    assert render_html(case["markdown"], features=case.get("features")) == case["html"]
+    organization = case.get("image_organization")
+    image_src = organization_images(organization) if organization else None
+    assert render_html(case["markdown"], features=case.get("features"), image_src=image_src) == case["html"]
 
 
 @pytest.mark.parametrize("source", ATTACKS)
@@ -191,3 +195,58 @@ def test_headings_give_unique_ascii_anchors_and_render_ids():
     assert "id=" not in render_html(text)  # Without anchors the output is the one it always was.
     assert headings(text, features=("emphasis",)) == ()  # No heading feature: no heading.
     assert headings("# !!!")[0].anchor == "secao-topico"
+
+
+ORG = "11111111-1111-4111-8111-111111111111"
+IMAGE = "22222222-2222-4222-8222-222222222222"
+IMAGE_PATH = f"/o/{ORG}/images/{IMAGE}/"
+REFUSED_IMAGES = (
+    "https://evil.test/pixel.png",
+    "//evil.test/pixel.png",
+    "data:image/png;base64,AAAA",
+    "javascript:alert(1)",
+    "/o/33333333-3333-4333-8333-333333333333/images/22222222-2222-4222-8222-222222222222/",
+    f"/o/{ORG}/images/{IMAGE}/../../x/",
+    f"/o/{ORG}/files/{IMAGE}/",
+    f"{IMAGE_PATH}?x=1",
+)
+
+
+def test_image_is_never_a_default_feature():
+    assert "image" not in FEATURES
+    assert "image" not in validate_features(None)
+    assert validate_features(["image", "emphasis"]) == ("emphasis", "image")
+    # A field without the feature shows the citation as text, even with every default feature.
+    assert "<img" not in render_html(f"![x]({IMAGE_PATH})", image_src=organization_images(ORG))
+
+
+@pytest.mark.parametrize("src", REFUSED_IMAGES)
+def test_only_images_of_the_organization_are_drawn(src):
+    html = render_html(f"![x]({src})", features=["image", "link"], image_src=organization_images(ORG))
+    assert "<img" not in html
+    assert "href" not in html
+
+
+def test_image_draws_only_with_a_source_decision():
+    features = ["image"]
+    assert "<img" not in render_html(f"![x]({IMAGE_PATH})", features=features)
+    assert render_html(f"![x]({IMAGE_PATH})", features=features, image_src=lambda src: None) == "<p>x</p>\n"
+    # The decision may only give the same origin or a PDF asset, never another site.
+    assert "<img" not in render_html(
+        f"![x]({IMAGE_PATH})", features=features, image_src=lambda src: "https://evil.test/a.png"
+    )
+    pdf = render_html(f"![x]({IMAGE_PATH})", features=features, image_src=lambda src: "skeleton-asset:image-1")
+    assert 'src="skeleton-asset:image-1"' in pdf
+
+
+def test_image_alternative_text_is_escaped():
+    html = render_html(f'![<script>"&</script>]({IMAGE_PATH})', features=["image"], image_src=organization_images(ORG))
+    assert 'alt="&lt;script&gt;&quot;&amp;&lt;/script&gt;"' in html
+    assert "<script" not in html
+
+
+def test_image_sources_and_plain_text():
+    text = f"a ![um *dois*]({IMAGE_PATH}) b ![x](https://e.test/a.png) ![y]({IMAGE_PATH})"
+    assert image_sources(text, features=["image"]) == (IMAGE_PATH, "https://e.test/a.png")
+    assert image_sources(text) == ()
+    assert to_plain_text(text, features=["image", "emphasis"]) == "a um dois b x y"

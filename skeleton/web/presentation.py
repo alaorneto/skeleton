@@ -15,7 +15,7 @@ from django.utils.translation import gettext, gettext_lazy
 
 from skeleton.access.capabilities import APPS_MANAGE, has_capability
 from skeleton.access.policies import has_table_permission
-from skeleton.common.markdown import MarkdownTooLong, render_html, to_plain_text
+from skeleton.common.markdown import MarkdownTooLong, context_images, render_html, to_plain_text
 from skeleton.common.models import SecuredRecord
 from skeleton.records.references import target_queryset
 from skeleton.records.services import SYSTEM_FIELDS, records_data
@@ -148,7 +148,9 @@ def _markdown_entry(entry, value, features):
     if value in (None, ""):
         return entry
     try:
-        html = render_html(str(value), features=features)
+        # Images only of the organization of the page (#1371); the route authorizes each read.
+        images = context_images() if "image" in features else None
+        html = render_html(str(value), features=features, image_src=images)
     except MarkdownTooLong:
         return entry  # Shown as escaped text, as every other value.
     # render_html escapes everything typed by a person (skeleton.common.markdown).

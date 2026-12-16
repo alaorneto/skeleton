@@ -85,6 +85,7 @@ Todo apagamento físico é executado por um job declarado em código — por org
 | Arquivos de exportação e importação CSV | `transfer.retention` | `SKELETON_TRANSFER_RETENTION_DAYS` (7) |
 | Prévias de template de documento | `documents.preview_retention` | Fixo: um dia |
 | Objetos sem linha, deixados por rollback | `files.orphans` | `SKELETON_FILES_ORPHAN_GRACE_SECONDS` (1 hora) |
+| Imagens provisórias do texto formatado cujo registro não foi salvo (exclusão lógica; os bytes saem com `files.purge`) | `files.orphans` | `SKELETON_INLINE_IMAGE_DRAFT_HOURS` (24) |
 | Imagens da marca da instância sem referência | `appearance.orphans` | `SKELETON_FILES_ORPHAN_GRACE_SECONDS` (1 hora) |
 | Bytes de anexos excluídos | `files.purge` | `SKELETON_FILES_DELETED_RETENTION_DAYS` (90) |
 | Valores de formulário de instâncias de fluxo encerradas | `flows.purge_form_data` | `FlowSpec.retention_days` ou `SKELETON_FLOWS_FORM_RETENTION_DAYS` (0: mantém) |

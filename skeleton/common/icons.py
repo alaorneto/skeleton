@@ -129,6 +129,7 @@ ACTION_ICONS: frozenset[str] = frozenset(
         "format-list-number",
         "format-quote",
         "format-link",
+        "format-image",
         # The mode tabs of the same editor (#1334): "Visual" uses "eye".
         "format-markdown",
         # The product mark.

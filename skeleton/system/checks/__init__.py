@@ -15,6 +15,7 @@ from . import (
     extensions,  # noqa: F401 - registers its checks
     frozen,  # noqa: F401 - registers its checks
     help,  # noqa: F401 - registers its checks
+    inline_images,  # noqa: F401 - registers its checks
     migrations,  # noqa: F401 - registers its checks
     schema,  # noqa: F401 - registers its checks
     search_providers,  # noqa: F401 - registers its checks

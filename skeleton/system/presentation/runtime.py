@@ -2,7 +2,7 @@
 
 import re
 
-from skeleton.common.markdown import FEATURES as MARKDOWN_FEATURES
+from skeleton.common.markdown import ALL_FEATURES as MARKDOWN_FEATURES
 
 from .specs import (
     _CAPABILITY,
@@ -11,6 +11,7 @@ from .specs import (
     _REQUIREMENT,
     FIELD_DIMENSIONS_CORE_MINIMUM,
     MANIFEST_V2_CORE_MINIMUM,
+    MARKDOWN_IMAGES_CORE_MINIMUM,
     MARKDOWN_WIDGET_CORE_MINIMUM,
     MAX_ADMIN_ENTRIES,
     MAX_HELP_TEXT_LENGTH,
@@ -314,15 +315,19 @@ def validate_runtime_presentation(runtime, app_label, *, error_class=ValueError)
 
 def required_presentation_core(runtime) -> str:
     """Return the minimum core for validated JSON without adding signed defaults."""
-    dimensions = False
+    dimensions = markdown = False
     for model in runtime.get("model_ui", ()):
         for section in model.get("form", {}).get("sections", ()):
             for field in section["fields"]:
                 if not isinstance(field, dict):
                     continue
                 if field.get("widget") == "markdown":
-                    return MARKDOWN_WIDGET_CORE_MINIMUM
+                    if "image" in (field.get("markdown_features") or ()):
+                        return MARKDOWN_IMAGES_CORE_MINIMUM
+                    markdown = True
                 dimensions = dimensions or "col_span" in field or "rows" in field
+    if markdown:
+        return MARKDOWN_WIDGET_CORE_MINIMUM
     return FIELD_DIMENSIONS_CORE_MINIMUM if dimensions else MANIFEST_V2_CORE_MINIMUM
 
 

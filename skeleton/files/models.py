@@ -7,7 +7,19 @@ from skeleton.common.models import OperationalRecord, OrganizationRecord, System
 
 
 class Attachment(OrganizationRecord):
-    """Metadata of a file attached to a record; authorization always derives from the target."""
+    """Metadata of a file attached to a record; authorization always derives from the target.
+
+    An image of formatted text (#1372) is an attachment of the record too (``purpose`` =
+    ``inline_image``): the same quota, location, antivirus, seal, orphans and purge, read only
+    by the image route and never listed with the attachments. One sent while its record is
+    being created is provisional (``provisional_until``): its target is the server-chosen
+    ``sysid`` the new record will take (``skeleton.files.inline_images``), only its sender reads
+    it, and saving the record that cites it clears the deadline; the orphans job removes it after.
+    """
+
+    class Purpose(models.TextChoices):
+        ATTACHMENT = "attachment", gettext_lazy("Anexo")
+        INLINE_IMAGE = "inline_image", gettext_lazy("Imagem do texto")
 
     class State(models.TextChoices):
         PENDING = "pending", gettext_lazy("Aguardando verificação")
@@ -29,7 +41,23 @@ class Attachment(OrganizationRecord):
     scan_result_code = models.CharField(max_length=64, blank=True, default="")
     # When ``files.purge`` deleted the bytes of a purged tombstone (#903): never looked up again.
     bytes_deleted_at = models.DateTimeField(null=True, blank=True)
-    immutable_fields = ("target_table_id", "target_sysid", "filename", "content_type", "size", "sha256", "storage_key")
+    purpose = models.CharField(max_length=16, choices=Purpose.choices, default=Purpose.ATTACHMENT)
+    # The size of an image as shown (after its EXIF orientation); empty for other files.
+    width = models.PositiveIntegerField(null=True, blank=True)
+    height = models.PositiveIntegerField(null=True, blank=True)
+    provisional_until = models.DateTimeField(null=True, blank=True)
+    immutable_fields = (
+        "target_table_id",
+        "target_sysid",
+        "filename",
+        "content_type",
+        "size",
+        "sha256",
+        "storage_key",
+        "purpose",
+        "width",
+        "height",
+    )
 
     class Meta(OrganizationRecord.Meta):
         constraints = OrganizationRecord.Meta.constraints + [
@@ -37,9 +65,21 @@ class Attachment(OrganizationRecord):
                 condition=Q(state__in=("pending", "available", "quarantined", "rejected", "purged")),
                 name="sk_files_attachment_state",
             ),
+            models.CheckConstraint(
+                condition=Q(purpose__in=("attachment", "inline_image")), name="sk_files_attachment_purpose"
+            ),
+            models.CheckConstraint(
+                condition=Q(provisional_until__isnull=True) | Q(purpose="inline_image"),
+                name="sk_files_attachment_provisional_image",
+            ),
         ]
         indexes = [
-            models.Index(fields=("organization", "target_table", "target_sysid"), name="sk_files_attachment_target")
+            models.Index(fields=("organization", "target_table", "target_sysid"), name="sk_files_attachment_target"),
+            models.Index(
+                fields=("organization", "provisional_until"),
+                condition=Q(provisional_until__isnull=False),
+                name="sk_files_attach_provisional",
+            ),
         ]
 
     def __str__(self):

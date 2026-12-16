@@ -1866,6 +1866,10 @@ svg[data-icon] {
     & u {
       @apply underline-offset-2;
     }
+    /* Imagens do texto (#1371): nunca mais largas que o texto, sempre na proporção. */
+    & img {
+      @apply inline-block h-auto max-w-full rounded-sm align-bottom;
+    }
   }
   /* Editor de texto formatado (#825): markdown_editor.js sobre o textarea do campo. */
   .markdown-editor {
@@ -1906,6 +1910,14 @@ svg[data-icon] {
     & .markdown-mode[aria-selected="true"] {
       @apply bg-brand-softer text-fg-brand;
     }
+    /* Com envio de imagem em andamento o modo não muda (#1374). */
+    & .markdown-mode[aria-disabled="true"] {
+      @apply cursor-not-allowed opacity-50;
+    }
+  }
+  /* O marcador de uma imagem sendo enviada (#1374), no ponto do cursor, nos dois modos. */
+  .markdown-upload {
+    @apply mx-0.5 inline-flex items-center rounded-sm border border-default bg-neutral-secondary-soft px-2 py-0.5 align-middle text-xs/5 font-medium text-body-subtle select-none;
   }
   /* O modo Markdown (CodeMirror) tem o tema em src/markdown-editor/source-mode.js. */
   .markdown-editor-surface {
@@ -1913,6 +1925,9 @@ svg[data-icon] {
     & .ProseMirror {
       @apply px-3 py-3 text-sm/6 text-heading outline-none sm:text-base/7;
       min-height: var(--markdown-min-height);
+    }
+    & .ProseMirror img.ProseMirror-selectednode {
+      @apply outline-2 outline-offset-2 outline-brand;
     }
   }
   .markdown-editor-source {

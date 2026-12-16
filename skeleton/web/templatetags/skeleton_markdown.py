@@ -1,8 +1,9 @@
 """Formatted text in templates (#824): ``{% load skeleton_markdown %}``.
 
 ``{{ text|markdown }}`` renders the stored Markdown as HTML in a ``<div class="markdown">``,
-with every feature of the dialect; ``{{ text|markdown:"emphasis,lists" }}`` keeps only those
-(use the field's own list, the one its editor offers). ``{{ text|markdown_plain }}`` is the
+with every default feature of the dialect; ``{{ text|markdown:"emphasis,lists" }}`` keeps only
+those (use the field's own list, the one its editor offers). With ``image`` in the list, only the
+images of the organization of the current context are drawn (#1371). ``{{ text|markdown_plain }}`` is the
 text without markers, for lists and summaries. The HTML comes only from
 :func:`skeleton.common.markdown.render_html`, which escapes everything typed by a person.
 """
@@ -14,7 +15,7 @@ from django.template.defaultfilters import linebreaksbr
 from django.utils.html import escape
 from django.utils.safestring import mark_safe
 
-from skeleton.common.markdown import MarkdownTooLong, render_html, to_plain_text
+from skeleton.common.markdown import MarkdownTooLong, context_images, render_html, to_plain_text
 
 register = template.Library()
 
@@ -31,7 +32,9 @@ def markdown_filter(value, features=None):
     if value is None or value == "":
         return ""
     try:
-        html = render_html(str(value), features=_features(features))
+        names = _features(features)
+        images = context_images() if names is not None and "image" in names else None
+        html = render_html(str(value), features=names, image_src=images)
     except MarkdownTooLong:
         # A value stored before a limit existed is still shown, as escaped plain text.
         html = linebreaksbr(escape(value))
