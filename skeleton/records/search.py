@@ -56,6 +56,8 @@ FAILED_EVENT = "search.provider_failed"
 DISCARDED_EVENT = "search.provider_discarded"
 SIGNAL_FAILED_EVENT = "search.signal_failed"
 SIGNAL_DISCARDED_EVENT = "search.signal_discarded"
+RECENT_FAILED_EVENT = "search.recent_resolve_failed"
+RECENT_DISCARDED_EVENT = "search.recent_resolve_discarded"
 _SOURCE = "records:search"
 _PAGE_PARAMETERS = frozenset({"q", "limit", "group", "csrfmiddlewaretoken"})
 
@@ -372,9 +374,17 @@ def _annotate_groups(candidate_groups: list[_CandidateGroup], *, user: Any) -> t
         return tuple(group.to_group() for group in candidate_groups)
 
     annotations: dict[tuple[str, int], list[tuple[int, int, str, HitBadge | None]]] = {}
+    resolvable: frozenset[str] | None = None
     for signal in signals:
         matching_groups = [g for g in candidate_groups if not signal.providers or g.key in signal.providers]
-        refs = _collect_refs(matching_groups, signal.concept)
+        if signal.concept == "*":
+            if resolvable is None:
+                from skeleton.system.search_providers import resolvable_concepts
+
+                resolvable = resolvable_concepts()
+            refs = _collect_refs_in_concepts(matching_groups, resolvable)
+        else:
+            refs = _collect_refs(matching_groups, signal.concept)
         if not refs:
             continue
         annotated = _run_signal(signal, user=user, refs=refs)
@@ -382,7 +392,12 @@ def _annotate_groups(candidate_groups: list[_CandidateGroup], *, user: Any) -> t
             continue
         for group in matching_groups:
             for candidate in group.candidates:
-                if candidate.concept != signal.concept or candidate.ref is None:
+                if candidate.ref is None:
+                    continue
+                if signal.concept == "*":
+                    if resolvable is None or candidate.concept not in resolvable:
+                        continue
+                elif candidate.concept != signal.concept:
                     continue
                 result = annotated.get(candidate.ref)
                 if result is None:
@@ -403,6 +418,223 @@ def _collect_refs(groups: list[_CandidateGroup], concept: str) -> tuple[UUID, ..
                 seen.add(candidate.ref)
                 ordered.append(candidate.ref)
     return tuple(ordered)
+
+
+def _collect_refs_in_concepts(groups: list[_CandidateGroup], concepts: frozenset[str]) -> tuple[UUID, ...]:
+    seen: set[UUID] = set()
+    ordered: list[UUID] = []
+    for group in groups:
+        for candidate in group.candidates:
+            if candidate.concept in concepts and candidate.ref is not None and candidate.ref not in seen:
+                seen.add(candidate.ref)
+                ordered.append(candidate.ref)
+    return tuple(ordered)
+
+
+@dataclass(frozen=True, slots=True)
+class RecentItem:
+    """One resolved recent access ready for the palette or search page (#1384)."""
+
+    concept: str
+    concept_label: str
+    ref: UUID
+    label: str
+    url: str
+    detail: str = ""
+    badges: tuple[HitBadge, ...] = ()
+    accessed_at: Any = None
+
+
+def list_recent(user: Any, *, limit: int = 10) -> tuple[RecentItem, ...]:
+    """Resolve up to ``limit`` (max 10) recent accesses of ``user`` in the current organization (#1384).
+
+    Reads only ``user``'s own non-cleared rows from ``skeleton.system.recent_access``, resolves each
+    concept in one batch call under the request's tenant context (inside a savepoint, never
+    ``system_context``), drops unreadable or disabled items silently, and attaches context signal
+    badges (#1382, excluding ``skeleton.recent``).
+    """
+    from skeleton.system.recent_access import STORED_LIMIT, VISIBLE_LIMIT, recent_rows
+
+    cap = max(1, min(int(limit), VISIBLE_LIMIT))
+    rows = recent_rows(user, limit=STORED_LIMIT)
+    if not rows:
+        return ()
+
+    by_concept: dict[str, list[UUID]] = {}
+    for concept, ref, _accessed_at in rows:
+        refs = by_concept.setdefault(concept, [])
+        if ref not in refs:
+            refs.append(ref)
+
+    resolved: dict[tuple[str, UUID], tuple[str, str, str, str, str]] = {}
+    table_specs = {spec.model._meta.label_lower: spec for spec in searchable_specs(user)}
+    providers_by_concept = _resolvable_providers(user)
+
+    for concept, refs in by_concept.items():
+        if concept in table_specs:
+            resolved.update(_resolve_recent_table(table_specs[concept], user=user, refs=tuple(refs)))
+        elif concept in providers_by_concept:
+            resolved.update(
+                _resolve_recent_provider(providers_by_concept[concept], user=user, concept=concept, refs=tuple(refs))
+            )
+
+    items: list[tuple[str, RecentItem]] = []
+    for concept, ref, accessed_at in rows:
+        hit = resolved.get((concept, ref))
+        if hit is None:
+            continue
+        group_key, concept_label, label, url, detail = hit
+        items.append(
+            (
+                group_key,
+                RecentItem(
+                    concept=concept,
+                    concept_label=concept_label,
+                    ref=ref,
+                    label=label,
+                    url=url,
+                    detail=detail,
+                    accessed_at=accessed_at,
+                ),
+            )
+        )
+        if len(items) >= cap:
+            break
+
+    if not items:
+        return ()
+    return annotate_recent_items(items, user=user)
+
+
+def _resolvable_providers(user: Any) -> dict[str, Any]:
+    from skeleton.system.search_providers import visible_providers
+
+    mapping: dict[str, Any] = {}
+    for provider in visible_providers(user):
+        if provider.concept and provider.resolve is not None and provider.concept not in mapping:
+            mapping[provider.concept] = provider
+    return mapping
+
+
+def _resolve_recent_table(
+    spec: Any, *, user: Any, refs: tuple[UUID, ...]
+) -> dict[tuple[str, UUID], tuple[str, str, str, str, str]]:
+    from skeleton.records.references import label_field, reference_label
+    from skeleton.records.services import record_queryset
+    from skeleton.tenancy.context import current_context
+
+    organization_id = current_context().organization_id
+    key = spec.model._meta.label_lower
+    concept_label = _label(spec)
+    name = label_field(spec.model)
+    queryset = record_queryset(spec, user=user).filter(pk__in=refs).only("sysid", *([name] if name else []))
+    out: dict[tuple[str, UUID], tuple[str, str, str, str, str]] = {}
+    for row in queryset:
+        url = _record_url(organization_id, key, row.pk)
+        label = _text(reference_label(row, user=user))
+        if label and is_local_path(url):
+            out[(key, row.pk)] = (key, concept_label, label, url, "")
+    return out
+
+
+def _resolve_recent_provider(
+    provider: Any, *, user: Any, concept: str, refs: tuple[UUID, ...]
+) -> dict[tuple[str, UUID], tuple[str, str, str, str, str]]:
+    from django.db import transaction
+
+    from skeleton.common.logging import log_internal_error
+
+    try:
+        with transaction.atomic():
+            raw = provider.resolve(actor=user, refs=refs)
+            return sanitize_resolved_hits(provider, concept, raw, refs)
+    except REFUSALS:
+        return {}
+    except Exception as error:  # noqa: BLE001 - a broken resolver drops only its own items
+        log_internal_error(RECENT_FAILED_EVENT, error, source=_SOURCE, reason_code=provider.name)
+        return {}
+
+
+def sanitize_resolved_hits(
+    provider: Any, concept: str, raw: Any, allowed_refs: tuple[UUID, ...]
+) -> dict[tuple[str, UUID], tuple[str, str, str, str, str]]:
+    """Validate and sanitize what ``provider.resolve`` returned: only ``allowed_refs`` and local URLs."""
+    from skeleton.common.logging import security_event
+    from skeleton.system.search_providers import ProviderHit
+
+    if not isinstance(raw, Mapping):
+        raise TypeError("A search provider resolve must return Mapping[UUID, ProviderHit].")
+    allowed = set(allowed_refs)
+    concept_label = _text(provider.label)
+    out: dict[tuple[str, UUID], tuple[str, str, str, str, str]] = {}
+    discarded = 0
+    for ref, hit in raw.items():
+        if ref not in allowed:
+            continue
+        if not isinstance(hit, ProviderHit):
+            discarded += 1
+            continue
+        label = _text(hit.label)
+        if not label or not is_local_path(hit.url):
+            discarded += 1
+            continue
+        out[(concept, ref)] = (provider.name, concept_label, label, hit.url, _text(hit.detail))
+    if discarded:
+        security_event(
+            RECENT_DISCARDED_EVENT, level=logging.WARNING, source=_SOURCE, reason_code=provider.name, count=discarded
+        )
+    return out
+
+
+def annotate_recent_items(items: list[tuple[str, Any]], *, user: Any) -> tuple[Any, ...]:
+    """Attach context signal badges (#1382) to resolved recent items without changing recency order.
+
+    Skips ``skeleton.recent`` itself so the recent list does not stamp "Aberto por você hoje" on
+    every item while still showing app context signals (e.g. "Aguardando").
+    """
+    from dataclasses import replace
+
+    from skeleton.system.recent_access import SIGNAL_NAME as RECENT_SIGNAL_NAME
+    from skeleton.system.search_providers import visible_signals
+
+    signals = tuple(signal for signal in visible_signals(user) if signal.name != RECENT_SIGNAL_NAME)
+    if not signals:
+        return tuple(item for _, item in items)
+
+    annotations: dict[int, list[tuple[int, int, str, HitBadge | None]]] = {}
+    for signal in signals:
+        seen: set[UUID] = set()
+        refs: list[UUID] = []
+        matching_indices: list[int] = []
+        for idx, (group_key, item) in enumerate(items):
+            if signal.providers and group_key not in signal.providers:
+                continue
+            if signal.concept != "*" and item.concept != signal.concept:
+                continue
+            matching_indices.append(idx)
+            if item.ref not in seen:
+                seen.add(item.ref)
+                refs.append(item.ref)
+        if not refs:
+            continue
+        annotated = _run_signal(signal, user=user, refs=tuple(refs))
+        if not annotated:
+            continue
+        for idx in matching_indices:
+            result = annotated.get(items[idx][1].ref)
+            if result is not None:
+                annotations.setdefault(idx, []).append((result.weight, signal.order, signal.name, result.badge))
+
+    out = []
+    for idx, (_group_key, item) in enumerate(items):
+        entries = annotations.get(idx)
+        if entries:
+            ordered_badges = sorted(entries, key=lambda entry: (-entry[0], entry[1], entry[2]))
+            badges = tuple(entry[3] for entry in ordered_badges if entry[3] is not None)[:MAX_BADGES]
+            out.append(replace(item, badges=badges))
+        else:
+            out.append(item)
+    return tuple(out)
 
 
 def _run_signal(signal: Any, *, user: Any, refs: tuple[UUID, ...]) -> dict[UUID, Signal]:

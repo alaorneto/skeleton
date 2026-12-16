@@ -39,6 +39,9 @@ class SystemConfig(AppConfig):
         from .help_scope import register_help_scope
 
         register_help_scope()  # The person's Ajuda across organizations (#1328).
+        from .recent_access import register_recent_access
+
+        register_recent_access()  # Recent search accesses, retention job and core signal (#1384).
         from .limits import register_limits
 
         # Organization limits (#695): the core metrics and the resolver, with or without billing.
