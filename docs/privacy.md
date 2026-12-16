@@ -36,6 +36,14 @@ A exceção é a API REST: `GET /api/v1/o/<org>/search/?q=…` continua `GET` pa
 
 O que um provedor mostra no título e no detalhe de um resultado é dado da app, lido com a autorização dela: só aparece o que a tela aberta pelo resultado já mostra àquela pessoa, e conteúdo sensível nunca entra na busca ([o que não entra](extending.md#provedores-de-busca)). O grupo "Pessoas" do núcleo mostra nome e email dos membros apenas a quem já lê a lista de membros.
 
+## Acessos recentes
+
+Ao abrir a busca sem termo (paleta `Ctrl K` ou página de busca), a pessoa vê até os 10 registros que abriu por último na organização ([#1384](https://github.com/alaorneto/skeleton/issues/1384), [acessos recentes](extending.md#acessos-recentes)):
+
+- **O que fica:** a tabela operacional `RecentAccess` (`sk_system.recentaccess`) guarda apenas `organization`, `user`, `concept`, `ref` (`sysid`), `accessed_at` e `cleared_at`. Nenhum rótulo, detalhe ou URL é copiado para o banco: a cada abertura da lista, a app dona redesenha os itens sob a autorização vigente da pessoa, e nada vai para log, evento ou URL.
+- **Quem lê:** exclusivamente a própria pessoa, na organização do contexto (`user_id` do ator). Não existe rota nem serviço para ler os recentes de outro membro, nem para administradores, e nada cruza organizações; pessoas externas não têm acessos recentes.
+- **Limpeza e retenção:** "Remover dos recentes" e "Limpar recentes" marcam `cleared_at` (com Desfazer em 8 s / `Ctrl Z`) e nunca apagam linhas por HTTP. A lista não é trilha de auditoria nem de leitura. O apagamento físico acontece apenas pelo job periódico `system.recent_access_retention` (linhas de ex-membros, linhas mais antigas que `SKELETON_RECENT_ACCESS_RETENTION_DAYS`, padrão 90 dias, e excedentes além de 50 por pessoa e organização) e pela eliminação da identidade.
+
 ## Ajuda da pessoa
 
 A Ajuda mostra a cada pessoa os artigos das apps das organizações dela, em qualquer tela ([#1328](https://github.com/alaorneto/skeleton/issues/1328), [uma Ajuda por pessoa](extending.md#artigos-de-ajuda-e-central-de-ajuda)). Para isso, o núcleo guarda por membro e organização só o que decide quais artigos aparecem (`HelpScope`):
@@ -51,7 +59,7 @@ Em `/profile/privacy/`, a pessoa baixa um ZIP com `dados.json` ([#190](https://g
 
 - a identidade (email, nomes, criação, último login) e o perfil (nome de exibição, idioma, fuso, tema);
 - os metadados dos tokens de API: prefixo, nome, escopos, validade e revogação, nunca o digest;
-- em cada organização em que a pessoa tem vínculo ativo, o vínculo, as notificações recebidas (tipo, datas, alvo e snapshot), os metadados dos anexos que ela enviou e os formulários de fluxo que ela enviou (`flow_submissions`: fluxo, instância, etapa, data e valores, inclusive os sensíveis, que são dela; [#422](https://github.com/alaorneto/skeleton/issues/422)).
+- em cada organização em que a pessoa tem vínculo ativo, o vínculo, as notificações recebidas (tipo, datas, alvo e snapshot), os metadados dos anexos que ela enviou, os formulários de fluxo que ela enviou (`flow_submissions`: fluxo, instância, etapa, data e valores, inclusive os sensíveis, que são dela; [#422](https://github.com/alaorneto/skeleton/issues/422)) e os acessos recentes (`recent_accesses`: conceito, `sysid` e horário; [#1384](https://github.com/alaorneto/skeleton/issues/1384)).
 
 - os acessos externos ao [portal](portal.md) (#536): organização, app que admitiu a pessoa, situação, criação e último acesso; nada sobre terceiros (os dados que uma app guarda sobre a pessoa são responsabilidade da app).
 
@@ -74,7 +82,7 @@ Um administrador da plataforma decide em `/platform/privacy/`, por POST com CSRF
 
 A aprovação passa pela mesma guarda da desativação (`skeleton.assert_user_deactivation`): quem é o último administrador ativo de alguma organização não é anonimizado, e a mensagem pede que outro administrador seja designado antes. A guarda mantém as travas das organizações até o commit, então ninguém torna a pessoa a última administradora no meio da operação. Qualquer recusa desfaz a transação inteira e o pedido continua pendente.
 
-A mesma transação enfileira um job `accounts.forget_in_organization` por organização. Cada um roda no contexto da própria organização, porque as linhas de tenant só são alcançáveis ali, e apaga as linhas de caixa de entrada e as entregas de notificação da pessoa (`forget_person`, ao lado da retenção), deixa só o rótulo do tipo nas linhas de outras pessoas que a citam pelo nome, e desativa os webhooks que agem como ela. Nos fluxos de processo, ele remove dos formulários que a pessoa enviou os campos declarados `personal=True`, e também dos dados da instância enquanto eles guardam o valor que ela enviou ([#422](https://github.com/alaorneto/skeleton/issues/422)); os outros campos e os envios de outras pessoas ficam. O job é idempotente: rodar de novo não encontra mais nada.
+A mesma transação enfileira um job `accounts.forget_in_organization` por organização. Cada um roda no contexto da própria organização, porque as linhas de tenant só são alcançáveis ali, e apaga as linhas de caixa de entrada e as entregas de notificação da pessoa (`forget_person`, ao lado da retenção), deixa só o rótulo do tipo nas linhas de outras pessoas que a citam pelo nome, e desativa os webhooks que agem como ela. Nos fluxos de processo, ele remove dos formulários que a pessoa enviou os campos declarados `personal=True`, e também dos dados da instância enquanto eles guardam o valor que ela enviou ([#422](https://github.com/alaorneto/skeleton/issues/422)); os outros campos e os envios de outras pessoas ficam. Também remove todas as linhas de acessos recentes da pessoa na organização (`RecentAccess`, [#1384](https://github.com/alaorneto/skeleton/issues/1384)). O job é idempotente: rodar de novo não encontra mais nada.
 
 Os registros de negócio das organizações não mudam: continuam apontando para a mesma identidade, agora anônima (as relações são `PROTECT`), e os vínculos ficam como histórico. A auditoria antiga também fica; os `personal_fields` já saem `[REDACTED]` nos eventos novos e o comando `redact_audit_personal_data` (#189) redige os antigos. A eliminação não tem volta: a aprovação é a salvaguarda.
 

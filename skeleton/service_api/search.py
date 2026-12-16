@@ -1,4 +1,4 @@
-"""SearchService: the global search over marked tables (#583), providers (#1245) and signals (#1382)."""
+"""SearchService: global search (#583), providers (#1245), context signals (#1382) and recent accesses (#1384)."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from skeleton.system.search_providers import HitBadge
 
 from .base import ServiceAPI, service_method
 
-__all__ = ["HitBadge", "SearchGroup", "SearchHit", "SearchResults", "SearchService"]
+__all__ = ["HitBadge", "SearchGroup", "SearchHit", "SearchResults", "SearchService", "record_recent_access"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,3 +89,23 @@ class SearchService(ServiceAPI):
                 for group in groups
             ),
         )
+
+    @service_method(read_only=True, since="0.33.0")
+    def record_recent_access(self, *, actor: AbstractBaseUser, concept: str, ref: UUID) -> None:
+        """Record that ``actor`` opened ``(concept, ref)`` on a successful GET screen (#1384).
+
+        Autorização: o próprio ator membro no contexto de tenant da organização; pessoa externa e
+        ator divergente são recusados; requisições de API/token são ignoradas sem gravar.
+        Erros: InvalidInput para ``concept`` fora de ``<app>.<slug>`` ou ``ref`` que não é UUID;
+        Forbidden para ator divergente ou pessoa externa; ContextRequired sem organização no contexto.
+        Efeitos: agenda em ``on_commit`` o upsert em ``sk_system.RecentAccess`` num contexto próprio,
+        sem zerar o ``request_memo`` da requisição e sem guardar rótulo, detalhe ou URL.
+        """
+        from skeleton.system.recent_access import record_recent_access as _record
+
+        _record(actor=actor, concept=concept, ref=ref)
+
+
+def record_recent_access(*, actor: AbstractBaseUser, concept: str, ref: UUID) -> None:
+    """Convenience entry point delegating to ``SearchService().record_recent_access`` (#1384)."""
+    SearchService().record_recent_access(actor=actor, concept=concept, ref=ref)

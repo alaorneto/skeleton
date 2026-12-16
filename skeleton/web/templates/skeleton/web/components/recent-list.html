@@ -1,0 +1,13 @@
+{% load i18n %}{% comment %}
+Recent accesses on the search page (#1384), rendered by render_fragment (deferred region with JS,
+standalone page in the shell without JS). Every action is a standard POST form with CSRF.
+{% endcomment %}{% if recent_items %}
+<section class="card" aria-labelledby="recent-access-heading">
+  <div class="recent-header">
+    <h2 id="recent-access-heading">{% translate "Recentes" %}</h2>
+    <form method="post" action="{% url 'web:search-recent-clear' organization_id %}">{% csrf_token %}<input type="hidden" name="next" value="{{ next_url }}"><button type="submit" class="btn btn-ghost btn-sm">{% translate "Limpar recentes" %}</button></form>
+  </div>
+  <ul class="space-y-1.5">
+    {% for item in recent_items %}<li class="search-hit recent-item"><span class="search-hit-text"><a href="{{ item.url }}">{{ item.label }}</a><span class="block text-xs text-body-subtle">{{ item.concept_label }}{% if item.detail %} · {{ item.detail }}{% endif %}</span></span><span class="recent-item-end">{% if item.badges %}<span class="search-hit-badges">{% for badge in item.badges %}<span class="badge badge-{{ badge.tone }} badge-dot">{{ badge.text }}</span>{% endfor %}</span>{% endif %}<form method="post" action="{% url 'web:search-recent-remove' organization_id %}">{% csrf_token %}<input type="hidden" name="concept" value="{{ item.concept }}"><input type="hidden" name="ref" value="{{ item.ref }}"><input type="hidden" name="next" value="{{ next_url }}"><button type="submit" class="btn btn-ghost btn-sm">{% translate "Remover dos recentes" %}</button></form></span></li>{% endfor %}
+  </ul>
+</section>{% endif %}

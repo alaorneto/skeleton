@@ -52,6 +52,7 @@ __all__ = [
     "get_search_signal",
     "register_search_provider",
     "register_search_signal",
+    "resolvable_concepts",
     "search_provider_problems",
     "search_providers",
     "search_providers_declared",
@@ -139,6 +140,7 @@ class SearchProvider:
     action: str = "read"
     capability: str = ""
     concept: str = ""
+    resolve: Callable[..., Mapping[UUID, ProviderHit]] | None = None
 
 
 @dataclass(frozen=True)
@@ -212,6 +214,13 @@ def _shape_problems(provider: SearchProvider) -> list[str]:
             problems.append(f"{field} must be text")
     if isinstance(provider.concept, str) and provider.concept and _NAME.fullmatch(provider.concept) is None:
         problems.append("concept must be '<app>.<slug>' with slug [a-z0-9_]{1,40}")
+    if provider.resolve is not None:
+        if not callable(provider.resolve):
+            problems.append("resolve is not callable")
+        elif not _takes_signal_contract(provider.resolve):
+            problems.append("resolve must accept the keyword arguments actor and refs")
+        if not isinstance(provider.concept, str) or not provider.concept:
+            problems.append("resolve requires concept to be set")
     return problems
 
 
@@ -224,7 +233,8 @@ def _signal_shape_problems(signal: SearchSignal) -> list[str]:
         problems.append("name must be '<owner_app>.<slug>' with slug [a-z0-9_]{1,40}")
     elif match["owner"] != signal.owner_app:
         problems.append(f"name must start with its owner_app {signal.owner_app!r}")
-    if not isinstance(signal.concept, str) or _NAME.fullmatch(signal.concept) is None:
+    wildcard_ok = signal.owner_app == CORE_OWNER and signal.concept == "*"
+    if not wildcard_ok and (not isinstance(signal.concept, str) or _NAME.fullmatch(signal.concept) is None):
         problems.append("concept must be '<app>.<slug>' with slug [a-z0-9_]{1,40}")
     if not isinstance(signal.providers, tuple) or any(
         not isinstance(item, str) or _NAME.fullmatch(item) is None for item in signal.providers
@@ -329,6 +339,19 @@ def declared_concepts() -> frozenset[str]:
     from .registry import all_specs
 
     concepts = {provider.concept for provider in _registry.values() if provider.concept}
+    concepts.update(
+        spec.model._meta.label_lower for spec in all_specs() if getattr(spec, "global_search", None) is not None
+    )
+    return frozenset(concepts)
+
+
+def resolvable_concepts() -> frozenset[str]:
+    """Concepts that support recent accesses (#1384): providers with ``resolve`` and searchable tables."""
+    from .registry import all_specs
+
+    concepts = {
+        provider.concept for provider in _registry.values() if provider.concept and provider.resolve is not None
+    }
     concepts.update(
         spec.model._meta.label_lower for spec in all_specs() if getattr(spec, "global_search", None) is not None
     )
@@ -489,7 +512,12 @@ def search_signal_problems() -> list[str]:
                 name, owner_app=signal.owner_app, target=signal.annotate, installed=installed, is_library=is_library
             )
         )
-        if isinstance(signal.concept, str) and signal.concept and signal.concept not in concepts:
+        if (
+            isinstance(signal.concept, str)
+            and signal.concept
+            and not (signal.owner_app == CORE_OWNER and signal.concept == "*")
+            and signal.concept not in concepts
+        ):
             problems.append(
                 f"{name}: concept {signal.concept!r} is not declared by any search provider or searchable table"
             )

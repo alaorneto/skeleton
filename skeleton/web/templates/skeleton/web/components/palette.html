@@ -4,7 +4,7 @@ header has the search box (global_search_url). site.js opens it with the shortcu
 with CSRF to web:search-palette; the answer (palette-results.html) fills the list. Without JavaScript the
 dialog never opens and the header box keeps posting to the search page. Enter with no option chosen
 submits this same form to the search page, also by POST.
-{% endcomment %}<dialog class="palette" id="search-palette" aria-labelledby="search-palette-label" data-palette-url="{{ global_search_palette_url }}">
+{% endcomment %}<dialog class="palette" id="search-palette" aria-labelledby="search-palette-label" data-palette-url="{{ global_search_palette_url }}"{% if global_search_palette_recent_url %} data-palette-recent-url="{{ global_search_palette_recent_url }}"{% endif %}>
   <form method="post" action="{{ global_search_url }}" role="search" class="palette-form">{% csrf_token %}
     <label class="sr-only" id="search-palette-label" for="search-palette-q">{% if global_search_scope == "platform" %}{% translate "Buscar na plataforma" %}{% else %}{% translate "Buscar na organização" %}{% endif %}</label>
     {% include "skeleton/web/components/icon.html" with name="search" class="size-5 shrink-0 text-body-subtle" %}

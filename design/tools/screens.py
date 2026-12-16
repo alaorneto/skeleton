@@ -482,6 +482,16 @@ def screen_org_palette(s: Script, lib: dict, icons, x: float, y: float, mode: st
     return screen
 
 
+def screen_org_palette_recent(s: Script, lib: dict, icons, x: float, y: float, mode: str) -> Ref:
+    screen = screen_org_home(s, lib, icons, x, y, mode)
+    s.set(screen, name="Organização · Busca global (Recentes)")
+    veil = s.node("rectangle", screen, "Véu", width=SCREEN_W, height=SCREEN_H, fill=var("base/véu"))
+    s.set(veil, absolute=True, x=0, y=0)
+    pal = s.instance(lib["Paleta · Recentes"], screen)
+    s.set(pal, absolute=True, x=(SCREEN_W - 640) // 2, y=140)
+    return screen
+
+
 def screen_org_settings_hub(s: Script, lib: dict, icons, x: float, y: float, mode: str) -> Ref:
     screen, content = _desktop(s, "Organização · Configurações (Hub)", x, y, lib, "Organização", mode)
     s.instance(
@@ -1164,6 +1174,7 @@ ENTRY_SCREENS = (
 ORG_SCREENS = (
     ("Organização · Início", screen_org_home),
     ("Organização · Busca global (Ctrl K)", screen_org_palette),
+    ("Organização · Busca global (Recentes)", screen_org_palette_recent),
     ("Organização · Configurações (Hub)", screen_org_settings_hub),
     ("Organização · Membros e Acesso", screen_org_members),
     ("Organização · Cobrança e Limites", screen_org_billing),

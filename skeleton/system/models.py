@@ -2,6 +2,7 @@ import uuid
 
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 from django.utils.translation import gettext, gettext_lazy
 
 from skeleton.common.crypto import EncryptedTextField
@@ -483,6 +484,41 @@ class HelpScope(OperationalRecord):
 
     def __str__(self):
         return f"{self.user_id} {self.organization_id}"
+
+
+class RecentAccess(OperationalRecord):
+    """Records a person recently opened inside one organization (#1384): identifiers and timestamps only.
+
+    Holds no title, detail or URL: when listed, the owning app's ``SearchProvider.resolve`` (or the
+    core for marked tables) redraws each item under the person's current authorization. Clearing an
+    item or the list marks ``cleared_at`` instead of deleting by HTTP; physical deletion happens
+    only through the declared retention job ``system.recent_access_retention`` (former members, rows
+    older than ``SKELETON_RECENT_ACCESS_RETENTION_DAYS`` and excess beyond 50 per person) or during
+    identity erasure.
+    """
+
+    organization = models.ForeignKey(
+        "sk_tenancy.Organization", on_delete=models.PROTECT, related_name="sk_system_recent_accesses"
+    )
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    concept = models.CharField(max_length=128)
+    ref = models.UUIDField()
+    accessed_at = models.DateTimeField(default=timezone.now)
+    cleared_at = models.DateTimeField(null=True, blank=True)
+    immutable_fields = ("user_id", "concept", "ref")
+
+    class Meta(OperationalRecord.Meta):
+        constraints = [
+            models.UniqueConstraint(
+                fields=("organization", "user", "concept", "ref"), name="sk_system_recent_access_once"
+            ),
+        ]
+        indexes = [
+            models.Index(fields=("organization", "user", "-accessed_at"), name="sk_system_recent_user_time"),
+        ]
+
+    def __str__(self):
+        return f"{self.concept}:{self.ref}"
 
 
 # Native client distribution (#606): defined next to their services, registered in this app.

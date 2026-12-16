@@ -372,9 +372,17 @@ def _annotate_groups(candidate_groups: list[_CandidateGroup], *, user: Any) -> t
         return tuple(group.to_group() for group in candidate_groups)
 
     annotations: dict[tuple[str, int], list[tuple[int, int, str, HitBadge | None]]] = {}
+    resolvable: frozenset[str] | None = None
     for signal in signals:
         matching_groups = [g for g in candidate_groups if not signal.providers or g.key in signal.providers]
-        refs = _collect_refs(matching_groups, signal.concept)
+        if signal.concept == "*":
+            if resolvable is None:
+                from skeleton.system.search_providers import resolvable_concepts
+
+                resolvable = resolvable_concepts()
+            refs = _collect_refs_in_concepts(matching_groups, resolvable)
+        else:
+            refs = _collect_refs(matching_groups, signal.concept)
         if not refs:
             continue
         annotated = _run_signal(signal, user=user, refs=refs)
@@ -382,7 +390,12 @@ def _annotate_groups(candidate_groups: list[_CandidateGroup], *, user: Any) -> t
             continue
         for group in matching_groups:
             for candidate in group.candidates:
-                if candidate.concept != signal.concept or candidate.ref is None:
+                if candidate.ref is None:
+                    continue
+                if signal.concept == "*":
+                    if resolvable is None or candidate.concept not in resolvable:
+                        continue
+                elif candidate.concept != signal.concept:
                     continue
                 result = annotated.get(candidate.ref)
                 if result is None:
@@ -403,6 +416,68 @@ def _collect_refs(groups: list[_CandidateGroup], concept: str) -> tuple[UUID, ..
                 seen.add(candidate.ref)
                 ordered.append(candidate.ref)
     return tuple(ordered)
+
+
+def _collect_refs_in_concepts(groups: list[_CandidateGroup], concepts: frozenset[str]) -> tuple[UUID, ...]:
+    seen: set[UUID] = set()
+    ordered: list[UUID] = []
+    for group in groups:
+        for candidate in group.candidates:
+            if candidate.concept in concepts and candidate.ref is not None and candidate.ref not in seen:
+                seen.add(candidate.ref)
+                ordered.append(candidate.ref)
+    return tuple(ordered)
+
+
+def annotate_recent_items(items: list[tuple[str, Any]], *, user: Any) -> tuple[Any, ...]:
+    """Attach context signal badges (#1382) to resolved recent items without changing recency order.
+
+    Skips ``skeleton.recent`` itself so the recent list does not stamp "Aberto por você hoje" on
+    every item while still showing app context signals (e.g. "Aguardando").
+    """
+    from dataclasses import replace
+
+    from skeleton.system.recent_access import SIGNAL_NAME as RECENT_SIGNAL_NAME
+    from skeleton.system.search_providers import visible_signals
+
+    signals = tuple(signal for signal in visible_signals(user) if signal.name != RECENT_SIGNAL_NAME)
+    if not signals:
+        return tuple(item for _, item in items)
+
+    annotations: dict[int, list[tuple[int, int, str, HitBadge | None]]] = {}
+    for signal in signals:
+        seen: set[UUID] = set()
+        refs: list[UUID] = []
+        matching_indices: list[int] = []
+        for idx, (group_key, item) in enumerate(items):
+            if signal.providers and group_key not in signal.providers:
+                continue
+            if signal.concept != "*" and item.concept != signal.concept:
+                continue
+            matching_indices.append(idx)
+            if item.ref not in seen:
+                seen.add(item.ref)
+                refs.append(item.ref)
+        if not refs:
+            continue
+        annotated = _run_signal(signal, user=user, refs=tuple(refs))
+        if not annotated:
+            continue
+        for idx in matching_indices:
+            result = annotated.get(items[idx][1].ref)
+            if result is not None:
+                annotations.setdefault(idx, []).append((result.weight, signal.order, signal.name, result.badge))
+
+    out = []
+    for idx, (_group_key, item) in enumerate(items):
+        entries = annotations.get(idx)
+        if entries:
+            ordered_badges = sorted(entries, key=lambda entry: (-entry[0], entry[1], entry[2]))
+            badges = tuple(entry[3] for entry in ordered_badges if entry[3] is not None)[:MAX_BADGES]
+            out.append(replace(item, badges=badges))
+        else:
+            out.append(item)
+    return tuple(out)
 
 
 def _run_signal(signal: Any, *, user: Any, refs: tuple[UUID, ...]) -> dict[UUID, Signal]:

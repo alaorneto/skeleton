@@ -2182,4 +2182,112 @@ def menus(s: Script, icons, parent, atoms) -> dict:
         ),
     )
     shadow(s, out["Paleta de comandos"])
+
+    def palette_recent(main):
+        top = box(
+            s,
+            main,
+            "Campo",
+            gap=10,
+            pad=[0, 16, 0, 16],
+            sizing=("fill", "fixed"),
+            height=52,
+            stroke="base/line",
+            strokeBottomWeight=1,
+            strokeTopWeight=0,
+            strokeLeftWeight=0,
+            strokeRightWeight=0,
+        )
+        icon(s, icons, top, "search", 20, "Secundário")
+        s.text(
+            top,
+            "Buscar registros e telas",
+            "Texto/Descrição",
+            "base/secondary",
+            name="Placeholder",
+            sizingH="fill",
+            textAutoResize="height",
+        )
+        s.text(top, "Esc", "Texto/Legenda", "base/secondary", name="Fechar")
+        body = box(s, main, "Recentes", layout="vertical", gap=4, pad=8, align="min", sizing=("fill", "hug"))
+        header = box(
+            s,
+            body,
+            "Cabeçalho",
+            gap=8,
+            pad=[4, 8, 4, 8],
+            sizing=("fill", "hug"),
+            main="space-between",
+        )
+        s.text(header, "Recentes", "Texto/Cabeçalho de tabela", "base/secondary", name="Título")
+        s.text(header, "Limpar recentes", "Texto/Legenda média", "tema/marca-tinta", name="Limpar")
+        for title, concept_detail, ic, selected, with_pill in (
+            ("Maria Silva", "Pacientes · Consulta hoje", "users", True, True),
+            ("Contrato de locação", "Anotações · S-1", "document", False, False),
+        ):
+            row = box(
+                s,
+                body,
+                title,
+                gap=10,
+                pad=[6, 10, 6, 10],
+                radius=6,
+                sizing=("fill", "hug"),
+                fill="tema/marca-névoa" if selected else "",
+            )
+            icon(s, icons, row, ic, 16, "Marca tinta" if selected else "Secundário")
+            texts = box(s, row, "Textos", layout="vertical", gap=0, align="min", sizing=("fill", "hug"))
+            s.text(
+                texts,
+                title,
+                "Texto/Corpo médio",
+                "tema/marca-tinta" if selected else "base/heading",
+                name="Título",
+            )
+            s.text(texts, concept_detail, "Texto/Legenda", "base/secondary", name="Conceito e detalhe")
+            if with_pill:
+                s.instance(
+                    atoms["Pílula de estado"],
+                    row,
+                    props={"Tom": "Atenção", "Rótulo": "Aguardando"},
+                )
+            icon(s, icons, row, "close", 16, "Secundário")
+        undo_bar = box(
+            s,
+            body,
+            "Desfazer",
+            gap=10,
+            pad=[8, 12, 8, 12],
+            radius=8,
+            sizing=("fill", "hug"),
+            fill="base/wash",
+            stroke="base/line",
+            main="space-between",
+        )
+        s.text(undo_bar, "Removido dos recentes.", "Texto/Legenda", "base/body", name="Mensagem")
+        undo_actions = box(s, undo_bar, "Ação", gap=8, sizing=("hug", "hug"))
+        s.text(undo_actions, "Desfazer", "Texto/Legenda média", "tema/marca-tinta", name="Botão Desfazer")
+        s.text(undo_actions, "Ctrl Z", "Texto/Legenda", "base/secondary", name="Atalho")
+        foot = box(s, main, "Rodapé", gap=16, pad=[10, 16, 10, 16], sizing=("fill", "hug"), fill="base/wash")
+        s.text(foot, "↑ ↓ andar · Enter abrir · Esc fechar", "Texto/Legenda", "base/secondary", name="Dicas")
+        return {}
+
+    out["Paleta · Recentes"] = s.single(
+        parent,
+        "Busca/Paleta · Recentes",
+        palette_recent,
+        description="components/palette-recent.html (#1384): acessos recentes sem termo, com remoção por item, "
+        "limpar lista e Desfazer por 8 s (Ctrl Z).",
+        **comp_props(
+            fill="base/card",
+            stroke="base/line",
+            radius=12,
+            layout="vertical",
+            align="min",
+            clip=True,
+            sizing=("fixed", "hug"),
+            width=640,
+        ),
+    )
+    shadow(s, out["Paleta · Recentes"])
     return out
