@@ -250,3 +250,229 @@ def test_quota_and_antivirus_apply_like_attachments(scenario, settings, monkeypa
     pending = send(client, scenario.a, _png(), record=str(note.pk))
     assert pending.status_code == 201 and pending.json()["state"] == "pending"
     assert show(client, scenario.a, image_id(pending)).status_code == 404
+
+
+# --------------------------------------------------------------------------- binding on save (#1373)
+
+
+def _image_ui(monkeypatch):
+    from skeleton.common.markdown import FEATURES
+    from skeleton.system.presentation import FieldUISpec, FormLayoutSpec, FormSectionSpec, ModelUISpec
+
+    fields = (
+        FieldUISpec("code"),
+        FieldUISpec("title"),
+        FieldUISpec("body", widget="markdown", markdown_features=(*FEATURES, "image")),
+    )
+    ui = ModelUISpec(KEY, form=FormLayoutSpec(sections=(FormSectionSpec("main", "Main", fields),)))
+    monkeypatch.setattr("skeleton.system.presentation.get_model_ui", lambda key: ui)
+    monkeypatch.setattr("skeleton.web.presentation.get_model_ui", lambda key: ui)
+
+
+def _md(url):
+    return f"Antes\n\n![Gráfico]({url})\n"
+
+
+def test_creating_with_a_pasted_image_adopts_it(scenario):
+    from skeleton.records.services import create_record
+
+    client = login(scenario.member)
+    draft = draft_for(scenario, scenario.member)
+    response = send(client, scenario.a, _png(), draft=draft)
+    url, identifier = response.json()["url"], image_id(response)
+    spec = registry.get_spec(KEY)
+    with scenario.acting(scenario.member, scenario.a):
+        note = create_record(
+            spec, user=scenario.member, data={"code": "B-1", "title": "T", "body": _md(url)}, image_draft=draft
+        )
+    stored = row(scenario.a, identifier)
+    assert str(stored.target_sysid) == str(note.pk) and stored.provisional_until is None
+    from examples.notes.models import Note
+
+    with system_context(reason="test:inline-image-share", organization_id=scenario.a.pk):
+        Note.objects.filter(pk=note.pk).update(visibility="organization")
+    assert show(login(scenario.admin_a), scenario.a, identifier).status_code == 200
+
+
+def test_citing_an_image_of_another_record_person_or_organization_is_refused(scenario):
+    from django.core.exceptions import ValidationError
+
+    from skeleton.records.services import create_record, update_record
+
+    spec = registry.get_spec(KEY)
+    first = scenario.create(scenario.a, owner=scenario.member, code="B-2", title="T")
+    second = scenario.create(scenario.a, owner=scenario.member, code="B-3", title="T")
+    client = login(scenario.member)
+    foreign_url = send(client, scenario.a, _png(), record=str(first.pk)).json()["url"]
+    others = send(login(scenario.admin_a), scenario.a, _png((5, 5)), draft=draft_for(scenario, scenario.admin_a))
+    other_url = others.json()["url"]
+    from uuid import uuid4
+
+    elsewhere = f"/o/{scenario.b.pk}/images/{uuid4()}/"
+    missing = f"/o/{scenario.a.pk}/images/{uuid4()}/"
+    for url in (foreign_url, other_url, elsewhere, missing):
+        with scenario.acting(scenario.member, scenario.a), pytest.raises(ValidationError) as refused:
+            from examples.notes.models import Note
+
+            update_record(Note.objects.get(pk=second.pk), spec, user=scenario.member, data={"body": _md(url)})
+        assert "body" in refused.value.message_dict, url
+        assert "não pertence a este registro" in refused.value.message_dict["body"][0]
+    with scenario.acting(scenario.member, scenario.a), pytest.raises(ValidationError):
+        create_record(spec, user=scenario.member, data={"code": "B-4", "title": "T", "body": _md(foreign_url)})
+    # The record's own image is accepted, and an image no longer cited stays attached.
+    own = send(client, scenario.a, _png((3, 3)), record=str(second.pk))
+    with scenario.acting(scenario.member, scenario.a):
+        from examples.notes.models import Note
+
+        note = Note.objects.get(pk=second.pk)
+        update_record(note, spec, user=scenario.member, data={"body": _md(own.json()["url"])})
+        update_record(Note.objects.get(pk=second.pk), spec, user=scenario.member, data={"body": "sem imagem"})
+    assert row(scenario.a, image_id(own)).deleted_at is None
+
+
+def test_rest_patch_refuses_a_foreign_citation_with_400(scenario):
+    first = scenario.create(scenario.a, owner=scenario.member, code="B-5", title="T")
+    second = scenario.create(scenario.a, owner=scenario.member, code="B-6", title="T")
+    client = login(scenario.member)
+    url = send(client, scenario.a, _png(), record=str(first.pk)).json()["url"]
+    detail = reverse("api:record", kwargs={"organization_id": scenario.a.pk, "table_key": KEY, "sysid": second.pk})
+    response = client.patch(
+        detail,
+        {"body": _md(url)},
+        content_type="application/json",
+        HTTP_IF_MATCH=f'"{second.revision}"',
+        HTTP_X_CSRFTOKEN=client.cookies["csrftoken"].value,
+    )
+    assert response.status_code == 400, response.content
+    assert "body" in response.json()["fields"]
+
+
+def test_web_form_sends_the_upload_context_and_creates_with_the_draft(scenario, monkeypatch):
+    import re
+
+    _image_ui(monkeypatch)
+    client = login(scenario.member)
+    new = reverse("web:record-create", kwargs={"organization_id": scenario.a.pk, "table_key": KEY})
+    page = client.get(new).content.decode()
+    assert 'data-markdown-image-upload="/o/' in page
+    assert f'data-markdown-image-organization="{scenario.a.pk}"' in page
+    draft = re.search(r'name="__image_draft" value="([^"]+)"', page).group(1)
+    assert f'data-markdown-image-draft="{draft}"' in page
+    response = send(client, scenario.a, _png(), draft=draft)
+    url = response.json()["url"]
+    created = client.post(
+        new,
+        {
+            "code": "W-1",
+            "title": "T",
+            "body": _md(url),
+            "__image_draft": draft,
+            "csrfmiddlewaretoken": client.cookies["csrftoken"].value,
+        },
+    )
+    assert created.status_code == 302, created.content.decode()[:2000]
+    stored = row(scenario.a, image_id(response))
+    assert created["Location"].rstrip("/").endswith(str(stored.target_sysid))
+    assert stored.provisional_until is None
+    detail = client.get(created["Location"]).content.decode()
+    assert f'<img src="{url}" alt="Gráfico"' in detail
+    edit = client.get(created["Location"] + "edit/").content.decode()
+    assert f'data-markdown-image-record="{stored.target_sysid}"' in edit and "__image_draft" not in edit
+
+
+def test_delete_and_restore_keep_the_images(scenario):
+    from examples.notes.models import Note
+    from skeleton.records.services import delete_record, restore_record
+
+    note = scenario.create(scenario.a, owner=scenario.member, code="B-7", title="T")
+    client = login(scenario.member)
+    identifier = image_id(send(client, scenario.a, _png(), record=str(note.pk)))
+    with scenario.acting(scenario.member, scenario.a):
+        delete_record(Note.objects.get(pk=note.pk), user=scenario.member)
+    assert show(client, scenario.a, identifier).status_code == 404
+    with scenario.acting(scenario.member, scenario.a):
+        restore_record(Note.all_objects.get(pk=note.pk), user=scenario.member)
+    assert show(client, scenario.a, identifier).status_code == 200
+
+
+def test_file_service_sends_and_binds_like_the_gateway(scenario):
+    from examples.notes.models import Note
+    from skeleton.service_api.errors import Conflict, Forbidden, InvalidInput, NotFound
+    from skeleton.service_api.files import FileService
+    from skeleton.testing.service_api import acting_as, assert_rejects_other_actor
+
+    service = FileService()
+    with acting_as(scenario.member, scenario.a) as actor:
+        upload = service.inline_image_upload(actor=actor, table_key=KEY, field="body")
+        assert upload.record_id is None and upload.draft and upload.draft_record_id is not None
+        again = service.inline_image_upload(actor=actor, table_key=KEY, field="body", draft=upload.draft)
+        assert again.draft_record_id == upload.draft_record_id
+        first = service.upload_inline_image(
+            actor=actor, table_key=KEY, field="body", filename="a.png", stream=io.BytesIO(_png()), draft=upload.draft
+        )
+        repeated = service.upload_inline_image(
+            actor=actor, table_key=KEY, field="body", filename="b.png", stream=io.BytesIO(_png()), draft=upload.draft
+        )
+        assert first.provisional and repeated.sysid == first.sysid  # Idempotent by content.
+        note = Note(
+            sysid=upload.draft_record_id,
+            organization_id=scenario.a.pk,
+            owner=actor,
+            visibility="private",
+            code="F-1",
+            title="T",
+            body=_md(first.url),
+        )
+        note.save()
+        with pytest.raises(Conflict):
+            service.bind_inline_images(
+                actor=actor, table_key=KEY, record_id=note.pk, texts={"body": note.body}, expected_revision=99
+            )
+        with pytest.raises(InvalidInput):
+            service.bind_inline_images(
+                actor=actor, table_key=KEY, record_id=note.pk, texts={"title": "x"}, expected_revision=note.revision
+            )
+        service.bind_inline_images(
+            actor=actor, table_key=KEY, record_id=note.pk, texts={"body": note.body}, expected_revision=note.revision
+        )
+        with pytest.raises(NotFound):
+            service.inline_image_upload(actor=actor, table_key=KEY, field="title")
+    assert row(scenario.a, first.sysid).provisional_until is None
+    other = scenario.create(scenario.a, owner=scenario.admin_a, code="F-2", title="T", visibility="organization")
+    with acting_as(scenario.member, scenario.a) as actor, pytest.raises(Forbidden):
+        service.inline_image_upload(actor=actor, table_key=KEY, field="body", record_id=other.pk)
+    assert_rejects_other_actor(
+        scenario.caller(lambda actor: service.inline_image_upload(actor=scenario.admin_a, table_key=KEY, field="body"))
+    )
+    with acting_as(scenario.member, scenario.b) as actor, pytest.raises(NotFound):
+        service.bind_inline_images(
+            actor=actor, table_key=KEY, record_id=note.pk, texts={"body": "x"}, expected_revision=note.revision
+        )
+
+
+def test_file_service_contract():
+    from skeleton.service_api.files import FileService
+    from skeleton.testing.service_api import assert_service_contract
+
+    assert_service_contract(FileService)
+
+
+def test_two_saves_with_the_same_revision_bind_once(scenario):
+    from django.db import transaction
+
+    from examples.notes.models import Note
+    from skeleton.common.exceptions import ConcurrentUpdate
+    from skeleton.records.services import update_record
+
+    spec = registry.get_spec(KEY)
+    note = scenario.create(scenario.a, owner=scenario.member, code="B-8", title="T")
+    client = login(scenario.member)
+    url = send(client, scenario.a, _png(), record=str(note.pk)).json()["url"]
+    with scenario.acting(scenario.member, scenario.a):
+        first, second = Note.objects.get(pk=note.pk), Note.objects.get(pk=note.pk)
+        update_record(first, spec, user=scenario.member, data={"body": _md(url)})
+        with pytest.raises(ConcurrentUpdate), transaction.atomic():
+            update_record(second, spec, user=scenario.member, data={"body": _md(url) + "outro"})
+        assert Note.objects.get(pk=note.pk).body == _md(url)
+    with system_context(reason="test:inline-image-cas", organization_id=scenario.a.pk):
+        assert Attachment.objects.filter(target_sysid=note.pk, purpose="inline_image").count() == 1

@@ -5,6 +5,10 @@ plus, in a ``<template>``, the editor's toolbar, mode tabs and link dialog with 
 translated, and the module script ``skeleton/web/markdown_editor.js`` (built by ``frontend/``).
 Only the buttons of the field's features are rendered; the server renders the stored value with
 the same list (``skeleton.common.markdown.render_html``).
+
+A field with the ``image`` feature (#1371) shows the images of its organization; with ``images``
+(the upload context of ``FileService.inline_image_upload`` or of the record form, #1373) the
+editor also sends new ones, to the route and for the record (or the draft) it names.
 """
 
 from __future__ import annotations
@@ -54,19 +58,40 @@ class MarkdownTextarea(forms.Textarea):
 
     template_name = "skeleton/web/widgets/markdown_textarea.html"
 
-    def __init__(self, attrs=None, *, features=None):
+    def __init__(self, attrs=None, *, features=None, images=None):
         self.features = validate_features(features)
+        if images is not None and "image" not in self.features:
+            raise ValueError("An image upload context needs the image feature.")
+        self.images = images
         super().__init__(attrs)
 
     def __deepcopy__(self, memo):
         copy = super().__deepcopy__(memo)
         copy.features = self.features
+        copy.images = self.images
         return copy
 
     def get_context(self, name, value, attrs):
         context = super().get_context(name, value, attrs)
         context["widget"]["attrs"]["data-markdown-editor"] = ""
         context["widget"]["attrs"]["data-markdown-features"] = " ".join(self.features)
+        if self.images is not None:
+            attrs = context["widget"]["attrs"]
+            attrs["data-markdown-image-organization"] = str(self.images.organization_id)
+            attrs["data-markdown-image-upload"] = self.images.url
+            attrs["data-markdown-image-table"] = self.images.table_key
+            attrs["data-markdown-image-field"] = self.images.field
+            if self.images.record_id is not None:
+                attrs["data-markdown-image-record"] = str(self.images.record_id)
+            elif self.images.draft:
+                attrs["data-markdown-image-draft"] = self.images.draft
+        elif "image" in self.features:
+            from skeleton.common.context import current_context
+
+            # Without an upload context the editor still shows the images of the organization.
+            organization_id = current_context().organization_id
+            if organization_id is not None:
+                context["widget"]["attrs"]["data-markdown-image-organization"] = str(organization_id)
         enabled = set(self.features)
         context["widget"]["markdown_tools"] = [
             group for group in ([tool for tool in tools if tool.feature in enabled] for tools in TOOL_GROUPS) if group

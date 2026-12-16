@@ -1151,6 +1151,38 @@ def test_items_follow_the_workspace(isolated_db):
 - Eventos de domínio, notificações, anexos, comentários, selo, `AccessService.can`/`require`, histórico de auditoria e origem de lançamento no livro contábil suportam filhos derivando a autorização da âncora.
 - Permanecem fechados para tabelas derivadas: gateway genérico de registros, API REST genérica e OpenAPI, seletor de referências, `RecordOperations`, concessão direta de `TablePermission`/`RecordGrant`, CSV, interface declarativa e sujeito de fluxo. A app apresenta e edita os filhos em suas próprias páginas.
 
+## Imagens no texto formatado
+
+Um campo de texto formatado aceita imagens quando a tabela e o campo declaram as duas pontas ([#1373](https://github.com/alaorneto/skeleton/issues/1373)): a tabela lista o campo em `AttachmentPolicy.image_fields` ([imagens do texto formatado](files.md#imagens-do-texto-formatado)), e o layout dá ao campo `"widget": "markdown"` com `"image"` em `markdown_features` (piso `MARKDOWN_IMAGES_CORE_MINIMUM`, 0.33.0; `skeleton.E076` reprova uma ponta sem a outra):
+
+```json
+{"name": "body", "widget": "markdown", "markdown_features": ["paragraph", "emphasis", "lists", "link", "image"]}
+```
+
+Na interface declarativa o núcleo faz o resto: o editor recebe a rota de envio e o registro (ou, num registro novo, um rascunho assinado no campo oculto `__image_draft`), e o gateway de registros, em toda criação e edição pela web, pela API ou pela importação CSV, **liga ao registro as imagens que o texto cita** na mesma transação e recusa citar a imagem de outro registro, de outra pessoa ou de outra organização com a mensagem do campo ("Esta imagem não pertence a este registro. Envie a imagem de novo."; 400 na API). A imagem que deixou de ser citada continua anexada ao registro, para que uma versão antiga do texto restaurada continue mostrando-a.
+
+Num formulário próprio da app, que grava o registro pelo serviço dela, o mesmo caminho passa pelo [`FileService`](service-api.md#fileservice):
+
+```python
+from skeleton.common.markdown import FEATURES
+from skeleton.service_api.files import FileService
+from skeleton.web.markdown_widget import MarkdownTextarea
+
+files = FileService()
+upload = files.inline_image_upload(actor=request.user, table_key="minha_app.relato", field="texto",
+                                   draft=request.POST.get("rascunho"))  # None no primeiro GET
+form.fields["texto"].widget = MarkdownTextarea(features=(*FEATURES, "image"), images=upload)
+form.fields["rascunho"].initial = upload.draft  # campo oculto, devolvido no envio
+
+# no envio, na transação da app:
+relato = Relato(sysid=upload.draft_record_id, ...)   # o registro novo fica com o sysid do rascunho
+relato.save()
+files.bind_inline_images(actor=request.user, table_key="minha_app.relato", record_id=relato.pk,
+                         texts={"texto": relato.texto}, expected_revision=relato.revision)
+```
+
+Na edição, `inline_image_upload(..., record_id=relato.pk)` dispensa o rascunho, e `bind_inline_images` também confere as citações. Sem `bind_inline_images`, as imagens de um registro novo continuam provisórias e o job `files.orphans` as exclui no prazo.
+
 ## Documentos para impressão
 
 Uma tabela emite documentos em PDF a partir dos seus registros ao declarar `DocumentPolicy` no `TableSpec` ([emissão de documentos](documents.md#emissão)). A política diz quais marcadores o corpo pode usar e como preenchê-los a partir do registro; o template (timbre, página e corpo-padrão) é escolhido na emissão entre os da organização.

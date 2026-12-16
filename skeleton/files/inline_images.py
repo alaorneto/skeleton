@@ -24,8 +24,10 @@ location and quota, the antivirus and the purge, and it never shows in the attac
 
 from __future__ import annotations
 
+import hashlib
 import io
 import uuid
+from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 
@@ -155,6 +157,23 @@ def upload_image(spec, field: str, *, user, stream, filename: str, size: int | N
         raise services.UnsupportedFileType()
     if info.pixels > int(getattr(settings, "SKELETON_INLINE_IMAGE_MAX_PIXELS", 40_000_000)):
         raise ImageTooLarge()
+    digest = hashlib.sha256(stripped).hexdigest()
+    # Idempotent by content: the same image sent again by the same person for the same record (a
+    # retried paste, a second drop) is the image already stored, never a second copy or quota.
+    same = (
+        Attachment.objects.filter(
+            target_table=services._table(spec),
+            target_sysid=target_sysid,
+            purpose=Attachment.Purpose.INLINE_IMAGE,
+            sha256=digest,
+            created_by=user.pk,
+            state__in=(Attachment.State.AVAILABLE, Attachment.State.PENDING),
+        )
+        .order_by("created_at", "sysid")
+        .first()
+    )
+    if same is not None:
+        return same
     return services.store(
         spec,
         organization_id=organization_id,
@@ -169,6 +188,61 @@ def upload_image(spec, field: str, *, user, stream, filename: str, size: int | N
         height=info.height,
         provisional_until=timezone.now() + timedelta(hours=draft_hours()) if provisional else None,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class UploadContext:
+    """What the editor needs to send images for one field: the route and the record (or the draft)."""
+
+    url: str
+    organization_id: uuid.UUID
+    table_key: str
+    field: str
+    record_id: uuid.UUID | None = None
+    draft: str | None = None
+
+
+def upload_context(spec, field: str, *, user, record=None, draft: str | None = None) -> UploadContext | None:
+    """The upload context of ``field`` for ``user``, or ``None`` when the field takes no images.
+
+    For an existing record it needs ``update`` (else ``None``: the editor only shows the images);
+    for a new one, ``create`` on the table, and it signs a draft unless the form already has one.
+    """
+    from django.urls import reverse
+
+    from skeleton.access.policies import authorized_queryset, require_record_action
+    from skeleton.tenancy.context import current_context
+
+    if not accepts_images(spec, field):
+        return None
+    organization_id = record.organization_id if record is not None else current_context().organization_id
+    if organization_id is None:
+        return None
+    try:
+        if record is not None:
+            require_record_action(record, user=user, action="update")
+        else:
+            authorized_queryset(spec.model, user=user, action="create")
+    except PermissionDenied:
+        return None
+    if record is None and not draft:
+        draft = draft_token(spec, user=user)
+    return UploadContext(
+        url=reverse("files:image-upload", kwargs={"organization_id": organization_id}),
+        organization_id=organization_id,
+        table_key=spec.model._meta.label_lower,
+        field=field,
+        record_id=record.pk if record is not None else None,
+        draft=None if record is not None else draft,
+    )
+
+
+def new_record_sysid(spec, draft: str | None, *, user) -> uuid.UUID | None:
+    """The ``sysid`` a new record takes from its form's draft (``None`` without images or draft)."""
+    policy = getattr(spec, "attachments", None)
+    if not draft or policy is None or not policy.image_fields:
+        return None
+    return draft_sysid(draft, spec, user=user)
 
 
 def image_url(image) -> str:
