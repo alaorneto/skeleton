@@ -1,4 +1,7 @@
-"""External integrations in the manifest (#1201-#1204): exact hosts, secrets, inbound webhooks, public links."""
+"""External integrations in the manifest (#1201-#1204): exact hosts, secrets, inbound webhooks, public links.
+
+And the permanent public links that read their query (#1404).
+"""
 
 import json
 
@@ -6,7 +9,7 @@ import pytest
 
 from skeleton.system.packages import PackageError, canonical_json, manifest_template, validate_manifest
 from skeleton.system.packaging.limits import APP_INTEGRATIONS_CORE_MINIMUM, INSTANCE_SECRETS_CORE_MINIMUM
-from skeleton.system.packaging.manifest import outbound_host_port
+from skeleton.system.packaging.manifest import PERMANENT_PUBLIC_LINKS_CORE_MINIMUM, outbound_host_port
 from skeleton.versioning import version_satisfies
 
 
@@ -127,11 +130,29 @@ def test_a_secret_cannot_share_the_name_of_a_configuration_field():
         ("public_links", [{"scope": "confirm.read"}]),
         ("public_links", [{"scope": "confirm"}, {"scope": "confirm"}]),
         ("public_links", [{"scope": "confirm", "handler": "x"}]),
+        ("public_links", [{"scope": "verify", "permanent": "yes"}]),
+        ("public_links", [{"scope": "verify", "query": "code"}]),
+        ("public_links", [{"scope": "verify", "query": []}]),
+        ("public_links", [{"scope": "verify", "query": ["a", "b", "c", "d", "e", "f"]}]),
+        ("public_links", [{"scope": "verify", "query": ["code", "code"]}]),
+        ("public_links", [{"scope": "verify", "query": ["secret-code"]}]),
+        ("public_links", [{"scope": "verify", "query": ["1code"]}]),
+        ("public_links", [{"scope": "verify", "query": [7]}]),
     ],
 )
 def test_invalid_webhook_codes_and_link_scopes_are_refused(key, entries):
     with pytest.raises(PackageError):
         validate_manifest(manifest(**{key: entries}))
+
+
+def test_a_permanent_scope_that_reads_its_query_is_accepted():
+    links = [
+        {"scope": "confirm"},
+        {"scope": "verify", "label": "Conferir", "permanent": True, "query": ["_format", "_secretCode"]},
+    ]
+    accepted = validate_manifest(manifest(public_links=links))
+    assert accepted["runtime"]["public_links"] == links
+    assert PERMANENT_PUBLIC_LINKS_CORE_MINIMUM == "0.33.0"
 
 
 @pytest.mark.posix
@@ -177,3 +198,10 @@ def test_the_build_raises_the_floor_of_an_app_with_integrations(tmp_path):
     published = validate_package(package, {"test-publisher": public}).manifest
     assert version_satisfies(INSTANCE_SECRETS_CORE_MINIMUM, published["compatibility"]["skeleton"])
     assert not version_satisfies("0.22.0", published["compatibility"]["skeleton"])
+    # A permanent public link that reads its query (#1404) raises it to the core that serves one.
+    value["runtime"]["public_links"] = [{"scope": "verify", "permanent": True, "query": ["code"]}]
+    path.write_bytes(canonical_json(value))
+    package = build_package(root, path, tmp_path / "provider-permanent.skapp", private)
+    published = validate_package(package, {"test-publisher": public}).manifest
+    assert version_satisfies(PERMANENT_PUBLIC_LINKS_CORE_MINIMUM, published["compatibility"]["skeleton"])
+    assert not version_satisfies("0.32.0", published["compatibility"]["skeleton"])

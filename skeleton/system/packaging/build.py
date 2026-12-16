@@ -26,7 +26,7 @@ from .limits import (
     PORTAL_CORE_MINIMUM,
     SERVICE_API_CORE_MINIMUM,
 )
-from .manifest import load_manifest, validate_manifest
+from .manifest import PERMANENT_PUBLIC_LINKS_CORE_MINIMUM, load_manifest, validate_manifest
 from .primitives import _path, _specifier, _stable_id, canonical_json
 from .signing import _private_key
 from .zipio import read_member
@@ -67,6 +67,9 @@ def build_artifact(manifest, payloads, output_path, private_key_path):
         # A secret of the instance (#1208): only a core that stores and shows it.
         if any(entry.get("scope") == "instance" for entry in m["runtime"].get("secret_fields", ())):
             minimum = max(minimum, INSTANCE_SECRETS_CORE_MINIMUM, key=Version)
+        # A permanent public link or one that reads its query (#1404): only a core that serves them.
+        if any("permanent" in entry or "query" in entry for entry in m["runtime"].get("public_links", ())):
+            minimum = max(minimum, PERMANENT_PUBLIC_LINKS_CORE_MINIMUM, key=Version)
         m["compatibility"]["skeleton"] = _specifier(m["compatibility"]["skeleton"] + ",>=" + minimum)
     m["files"] = []
     contents = {}

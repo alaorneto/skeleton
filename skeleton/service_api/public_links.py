@@ -11,6 +11,11 @@ neutral page. The handler gets a ``PublicLinkVisit`` (organization, scope, recor
 data), never the request, a session or a member, and runs in ``system_context`` of the
 organization; it returns an ``HttpResponse`` or a ``PublicLinkPage``. A GET never spends a use; a
 POST whose answer is not an error spends one, under a row lock.
+
+A scope declared ``"permanent": true`` (#1404) issues links with ``expires_at=None``, which live
+until revoked and answer only GET. A scope that declares ``"query"`` gets those parameters of a GET
+in ``PublicLinkVisit.query``. ``attach_document`` attaches to a link one document of the core that
+the person reads; the handler answers ``PublicLinkDocument()`` and the core hands over that PDF.
 """
 
 from __future__ import annotations
@@ -26,7 +31,7 @@ from django.utils import timezone
 from django.utils.translation import gettext
 
 from .base import ServiceAPI, service_method
-from .errors import ContextRequired, Forbidden, InvalidInput, NotFound
+from .errors import Conflict, ContextRequired, Forbidden, InvalidInput, NotFound
 
 
 @dataclass(frozen=True)
@@ -42,6 +47,21 @@ class PublicLinkVisit:
     form: dict[str, str] = field(default_factory=dict)
     uses_left: int = 0
     expires_at: datetime | None = None
+    # Of a GET, the query parameters the scope declares, the first value of each (#1404).
+    query: dict[str, str] = field(default_factory=dict)
+    permanent: bool = False
+    has_document: bool = False
+    # The link's own address, as ``issue`` returned it, for a page that points back at itself (#1404).
+    url: str = field(default="", repr=False)
+
+
+@dataclass(frozen=True)
+class PublicLinkDocument:
+    """The handler's answer that hands over the document attached to the link (#1404).
+
+    The core answers with the PDF as sealed, inline, named ``documento.pdf`` and never cached; a link
+    without a document, or one whose file no longer matches the seal, gets the neutral refusal.
+    """
 
 
 @dataclass(frozen=True)
@@ -72,9 +92,10 @@ class IssuedLink:
     scope: str
     path: str
     url: str
-    expires_at: datetime
+    expires_at: datetime | None
     max_uses: int
     token: str = field(repr=False)
+    permanent: bool = False
 
 
 def _caller_with_scope(scope: Any) -> str:
@@ -108,21 +129,25 @@ class PublicLinkService(ServiceAPI):
         scope: str,
         table_key: str,
         record_id: UUID,
-        expires_at: datetime,
+        expires_at: datetime | None,
         max_uses: int = 1,
     ) -> IssuedLink:
         """Issue a link to one record of the calling app for ``scope``; the token is returned only here.
 
+        Num escopo ``"permanent": true`` (desde a 0.33.0), ``expires_at`` é ``None``: o link não vence,
+        responde só a GET e vale até ser revogado.
         Autorização: a app chamadora, ativa, que declarou o escopo e registrou o handler, numa
         tabela dela; com ``actor``, a pessoa precisa ler o registro (``AccessService.can``); em
         ``system_context``, ``actor=None`` e o registro precisa existir na organização.
         Erros: ContextRequired sem organização; Forbidden ``caller_not_app`` fora de uma app ou
         ``foreign_table`` para tabela de outra app; InvalidInput para escopo, validade (futura, até
-        90 dias) ou ``max_uses`` (1 a 100) inválidos; NotFound para registro inexistente, ilegível
-        ou de outra organização; Unavailable com a app desativada.
+        90 dias; ``None`` só num escopo permanente, e só ela nele) ou ``max_uses`` (1 a 100)
+        inválidos; NotFound para registro inexistente, ilegível ou de outra organização; Unavailable
+        com a app desativada.
         Efeitos: grava o link (só o digest do token, auditado) na transação do chamador.
         """
         from skeleton.integrations.public_links import services
+        from skeleton.system.app_registry import get_app
         from skeleton.system.registry import get_spec
         from skeleton.tenancy.context import current_context
         from skeleton.tenancy.site import shareable_url
@@ -142,7 +167,11 @@ class PublicLinkService(ServiceAPI):
         if spec.model._meta.app_label != caller:
             raise Forbidden(gettext("Links públicos abrem só registros da própria app."), code="foreign_table")
         now = timezone.now()
-        if (
+        permanent = scope in get_app(caller).permanent_public_links
+        if permanent:
+            if expires_at is not None:
+                raise InvalidInput({"expires_at": [gettext("Um link permanente não tem validade.")]})
+        elif (
             not isinstance(expires_at, datetime)
             or timezone.is_naive(expires_at)
             or not now < expires_at <= now + timedelta(days=services.MAX_DAYS)
@@ -162,6 +191,7 @@ class PublicLinkService(ServiceAPI):
             record_id=identifier,
             expires_at=expires_at,
             max_uses=max_uses,
+            permanent=permanent,
         )
         path = f"/l/{link.organization_id}/{token}/"
         return IssuedLink(
@@ -172,7 +202,47 @@ class PublicLinkService(ServiceAPI):
             expires_at=link.expires_at,
             max_uses=link.max_uses,
             token=token,
+            permanent=link.permanent,
         )
+
+    @service_method(read_only=False, since="0.33.0")
+    def attach_document(self, *, actor: AbstractBaseUser, link_id: UUID, document_id: UUID) -> bool:
+        """Attach to a link of the calling app one document of the core, which its handler hands over.
+
+        Um link guarda um documento só: o mesmo documento de novo devolve False, sem mudança; outro é
+        recusado. O handler responde ``PublicLinkDocument()`` e o núcleo entrega esse PDF, conferido
+        com o selo, a quem abre o link.
+        Autorização: só a app que emitiu o link, na organização dele; ``actor`` precisa ler o
+        documento, que precisa estar ``available``.
+        Erros: Forbidden ``caller_not_app`` fora de uma app; InvalidInput para identificador
+        inválido; NotFound para link inexistente, revogado, de outra organização ou de outra app, e
+        para documento ilegível, de outra organização ou ainda não disponível;
+        Conflict("document_attached") quando o link já guarda outro documento.
+        Efeitos: grava o documento no link (auditado) na transação do chamador.
+        """
+        from skeleton.documents.models import Document
+        from skeleton.integrations.public_links import services
+        from skeleton.integrations.public_links.models import PublicLink
+
+        from .applications import calling_app_label
+        from .documents import _document
+        from .dto import as_uuid
+
+        caller = calling_app_label()
+        if caller is None:
+            raise Forbidden(gettext("Só uma app registrada anexa documentos a links públicos."), code="caller_not_app")
+        identifier = as_uuid(link_id, field="link_id")
+        if not PublicLink.objects.filter(pk=identifier, app_label=caller).exists():
+            raise NotFound()
+        document = _document(actor, document_id)
+        if document.state != Document.State.AVAILABLE or not document.storage_key:
+            raise NotFound()
+        try:
+            return services.attach(app_label=caller, link_id=identifier, document_id=document.pk)
+        except services.InvalidPublicLink:
+            raise NotFound() from None
+        except services.AlreadyAttached:
+            raise Conflict("document_attached") from None
 
     @service_method(read_only=False, since="0.22.0", allow_system=True)
     def revoke(self, *, actor: AbstractBaseUser | None, link_id: UUID) -> bool:
@@ -199,4 +269,11 @@ class PublicLinkService(ServiceAPI):
         return services.revoke(app_label=caller, link_id=identifier)
 
 
-__all__ = ["IssuedLink", "PublicLinkPage", "PublicLinkService", "PublicLinkVisit", "register_public_link"]
+__all__ = [
+    "IssuedLink",
+    "PublicLinkDocument",
+    "PublicLinkPage",
+    "PublicLinkService",
+    "PublicLinkVisit",
+    "register_public_link",
+]

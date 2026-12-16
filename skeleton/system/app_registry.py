@@ -173,6 +173,9 @@ class AppManifest:
     secret_fields: tuple[SecretField, ...] = ()
     inbound_webhooks: tuple[InboundWebhookDeclaration, ...] = ()
     public_links: tuple[str, ...] = ()
+    # Of those, the permanent scopes and the query parameters each scope reads (#1404).
+    permanent_public_links: frozenset[str] = frozenset()
+    public_link_query: tuple[tuple[str, tuple[str, ...]], ...] = ()
     # Absolute and resolved package directory of the app; never shown, logged or put in a URL.
     root: str | None = None
 
@@ -312,6 +315,14 @@ class AppManifest:
                 for entry in runtime.get("inbound_webhooks", ())
             ),
             public_links=tuple(entry["scope"] for entry in runtime.get("public_links", ())),
+            permanent_public_links=frozenset(
+                entry["scope"] for entry in runtime.get("public_links", ()) if entry.get("permanent") is True
+            ),
+            public_link_query=tuple(
+                (entry["scope"], tuple(entry["query"]))
+                for entry in runtime.get("public_links", ())
+                if entry.get("query")
+            ),
             root=str(root),
         )
 
