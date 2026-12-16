@@ -83,8 +83,19 @@ test("o destino do envio vem dos atributos do campo, e sem rota o campo não env
     markdownImageField: "body",
     markdownImageDraft: "rascunho",
     markdownImageTypes: "image/png image/jpeg",
+    markdownImageMaxSide: "2048",
+    markdownImageTargetBytes: "1500000",
   });
-  assert.deepEqual(target, { url: `/o/${ORG}/images/`, table: "notes.note", field: "body", record: "", draft: "rascunho", types: ["image/png", "image/jpeg"] });
+  const types = ["image/png", "image/jpeg"];
+  assert.deepEqual(target, {
+    url: `/o/${ORG}/images/`,
+    table: "notes.note",
+    field: "body",
+    record: "",
+    draft: "rascunho",
+    types,
+    limits: { maxSide: 2048, targetBytes: 1500000, types },
+  });
 });
 
 // ------------------------------------------------------------------ envio

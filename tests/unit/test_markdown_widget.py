@@ -93,6 +93,17 @@ def test_widget_with_an_upload_context_shows_the_image_button_and_its_dialog():
     assert "<script>" not in html and " style=" not in html
 
 
+def test_widget_carries_the_reduction_limits_from_the_settings(settings):
+    settings.SKELETON_MARKDOWN_IMAGE_MAX_SIDE = 1600
+    settings.SKELETON_MARKDOWN_IMAGE_TARGET_BYTES = 900_000
+    html = _image_widget().render("body", "", attrs={"id": "id_body"})
+    assert 'data-markdown-image-max-side="1600"' in html
+    assert 'data-markdown-image-target-bytes="900000"' in html
+    assert 'data-text-reducing="Reduzindo imagem…"' in html
+    settings.SKELETON_MARKDOWN_IMAGE_MAX_SIDE = -5  # Never negative: 0 turns the reduction off.
+    assert 'data-markdown-image-max-side="0"' in _image_widget().render("body", "", attrs={"id": "id_body"})
+
+
 def test_widget_for_a_record_sends_for_the_record_not_a_draft():
     record = uuid.UUID("cccccccc-2222-4222-8222-dddddddddddd")
     html = _image_widget(record_id=record).render("body", "", attrs={"id": "id_body"})

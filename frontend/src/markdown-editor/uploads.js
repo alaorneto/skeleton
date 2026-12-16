@@ -55,6 +55,12 @@ export function uploadTarget(dataset) {
     record: dataset.markdownImageRecord || "",
     draft: dataset.markdownImageDraft || "",
     types,
+    // A redução no navegador (#1375); sem os dois números, a imagem vai como está.
+    limits: {
+      maxSide: Number(dataset.markdownImageMaxSide) || 0,
+      targetBytes: Number(dataset.markdownImageTargetBytes) || 0,
+      types,
+    },
   };
 }
 

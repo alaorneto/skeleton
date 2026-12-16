@@ -9,6 +9,7 @@
 //   skeleton/web/static/skeleton/web/vendor/flowbite-<versão>/flowbite.min.js
 //   skeleton/web/static/skeleton/web/vendor/ibm-plex-sans-<versão>/*.woff2
 //   skeleton/web/static/skeleton/web/markdown_editor.js        (editor de texto formatado, #825)
+//   skeleton/web/static/skeleton/web/markdown_editor-image-worker.js (preparo das imagens, #1375)
 //   skeleton/web/static/skeleton/web/markdown_editor.LICENSES.txt
 //   skeleton/web/static/skeleton/web/vendor/VENDOR.json
 import { spawnSync } from "node:child_process";
@@ -149,6 +150,25 @@ async function buildInto(outRoot) {
     logLevel: "warning",
   });
   for (const output of editor.outputFiles) {
+    files.set(basename(output.path), Buffer.from(`${lf(output.text).trimEnd()}\n`));
+  }
+  // O worker do preparo das imagens (#1375): um script clássico autocontido, da mesma origem
+  // (sem blob: nem CDN), carregado pelo editor ao lado dele.
+  const imageWorker = await build({
+    entryPoints: [join(frontend, "src", "markdown-editor", "image-worker.js")],
+    absWorkingDir: frontend,
+    outfile: join(frontend, "dist", "markdown_editor-image-worker.js"),
+    bundle: true,
+    format: "iife",
+    target: ["es2022"],
+    minify: true,
+    legalComments: "none",
+    charset: "utf8",
+    banner: { js: "/*! Preparo das imagens do editor de texto formatado do Skeleton */" },
+    write: false,
+    logLevel: "warning",
+  });
+  for (const output of imageWorker.outputFiles) {
     files.set(basename(output.path), Buffer.from(`${lf(output.text).trimEnd()}\n`));
   }
   const editorPackages = bundledPackages(editor.metafile);

@@ -16,6 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from django import forms
+from django.conf import settings
 from django.utils.functional import Promise
 from django.utils.translation import gettext_lazy as _
 
@@ -92,6 +93,13 @@ class MarkdownTextarea(forms.Textarea):
             elif self.images.draft:
                 attrs["data-markdown-image-draft"] = self.images.draft
             attrs["data-markdown-image-types"] = " ".join(getattr(self.images, "types", ()) or DEFAULT_IMAGE_TYPES)
+            # The reduction in the browser (#1375); 0 sends the images as they are.
+            attrs["data-markdown-image-max-side"] = max(
+                0, int(getattr(settings, "SKELETON_MARKDOWN_IMAGE_MAX_SIDE", 2048))
+            )
+            attrs["data-markdown-image-target-bytes"] = max(
+                0, int(getattr(settings, "SKELETON_MARKDOWN_IMAGE_TARGET_BYTES", 1_500_000))
+            )
         elif "image" in self.features:
             from skeleton.common.context import current_context
 

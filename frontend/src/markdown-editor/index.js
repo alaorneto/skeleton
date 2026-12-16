@@ -6,9 +6,23 @@
 // Markdown a cada edição. Alternar de modo sem editar não altera o valor.
 import { COMMANDS, activeVisual, commandsFor, linkAtVisual, setLinkVisual } from "./commands.js";
 import { isAllowedLink, validateFeatures } from "./dialect.js";
-import { UploadQueue, altFromFilename, csrfToken, imageFiles, imageInLine, imageMarkdown, sendImage, uploadTarget } from "./uploads.js";
+import { PrepareError, prepareImage } from "./prepare.js";
+import {
+  UploadError,
+  UploadQueue,
+  altFromFilename,
+  csrfToken,
+  imageFiles,
+  imageInLine,
+  imageMarkdown,
+  sendImage,
+  uploadTarget,
+} from "./uploads.js";
 import { VisualMode } from "./visual-mode.js";
-import { addPlaceholder, imageAtVisual, resolvePlaceholder } from "./visual-uploads.js";
+import { addPlaceholder, imageAtVisual, relabelPlaceholder, resolvePlaceholder } from "./visual-uploads.js";
+
+// O worker do preparo das imagens (#1375), gerado ao lado deste módulo.
+const IMAGE_WORKER = new URL("./markdown_editor-image-worker.js", import.meta.url);
 
 // O modo Markdown (CodeMirror) é carregado só quando alguém o abre: o modo visual é o padrão.
 let sourceModule = null;
@@ -413,12 +427,41 @@ class MarkdownEditor {
       else this.view.dispatch(addPlaceholder(this.view.state, id, pos, label, side));
       const alt = altFromFilename(file.name, this.texts.textDefaultAlt);
       this.uploads.add(
-        () => sendImage(file, this.upload, { csrf, fallback: this.texts.textFailed }),
+        async () => {
+          const ready = await this.prepare(file, id);
+          return sendImage(ready, this.upload, { csrf, fallback: this.texts.textFailed });
+        },
         (result, error) => this.settleUpload(id, alt, result, error),
       );
     });
     this.announce(this.texts.textUploading);
     return true;
+  }
+
+  /** Reduz a imagem antes do envio (#1375), mostrando "Reduzindo imagem…" no marcador. */
+  async prepare(file, id) {
+    let reducing = false;
+    try {
+      const ready = await prepareImage(file, this.upload.limits, {
+        workerUrl: IMAGE_WORKER,
+        onReducing: () => {
+          reducing = true;
+          this.relabel(id, this.texts.textReducing);
+        },
+      });
+      return ready;
+    } catch (error) {
+      const messages = { too_heavy: this.texts.textTooHeavy, animated_too_large: this.texts.textAnimated };
+      throw new UploadError((error instanceof PrepareError && messages[error.code]) || this.texts.textUnreadable || this.texts.textFailed);
+    } finally {
+      if (reducing) this.relabel(id, this.texts.textUploading);
+    }
+  }
+
+  relabel(id, label) {
+    if (!this.view || !label) return;
+    if (this.mode === "source") this.source.relabelSourceUpload(this.view, id, label);
+    else this.view.dispatch(relabelPlaceholder(this.view.state, id, label));
   }
 
   settleUpload(id, alt, result, error) {

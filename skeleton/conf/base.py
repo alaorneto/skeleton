@@ -280,6 +280,10 @@ SKELETON_FILES_DELETED_RETENTION_DAYS = env.int("SKELETON_FILES_DELETED_RETENTIO
 # waits this long for the record to be saved before the orphans job removes it.
 SKELETON_INLINE_IMAGE_MAX_PIXELS = env.int("SKELETON_INLINE_IMAGE_MAX_PIXELS", default=40_000_000)
 SKELETON_INLINE_IMAGE_DRAFT_HOURS = env.int("SKELETON_INLINE_IMAGE_DRAFT_HOURS", default=24)
+# The editor reduces images in the browser before sending them (#1375): the longest side up to this
+# many pixels and the file up to this many bytes. The server still decides its own limits.
+SKELETON_MARKDOWN_IMAGE_MAX_SIDE = env.int("SKELETON_MARKDOWN_IMAGE_MAX_SIDE", default=2048)
+SKELETON_MARKDOWN_IMAGE_TARGET_BYTES = env.int("SKELETON_MARKDOWN_IMAGE_TARGET_BYTES", default=1_500_000)
 # Form data of closed flow instances is emptied after this many days; 0 keeps it (#422).
 SKELETON_FLOWS_FORM_RETENTION_DAYS = env.int("SKELETON_FLOWS_FORM_RETENTION_DAYS", default=0)
 # Antivirus (#62): "none" (files are available at once) or "clamav" (clamd INSTREAM).
