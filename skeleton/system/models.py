@@ -506,6 +506,8 @@ class RecentAccess(OperationalRecord):
     accessed_at = models.DateTimeField(default=timezone.now)
     cleared_at = models.DateTimeField(null=True, blank=True)
     immutable_fields = ("user_id", "concept", "ref")
+    # Recorded on GET in on_commit (#1384): side-effect telemetry never invalidates business request_memo.
+    invalidates_request_memo = False
 
     class Meta(OperationalRecord.Meta):
         constraints = [
