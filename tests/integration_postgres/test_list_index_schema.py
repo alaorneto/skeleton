@@ -56,17 +56,20 @@ def test_the_generic_list_walks_the_index_instead_of_sorting(pristine):
     from examples.notes.models import Note
     from skeleton.tenancy.context import system_context
 
-    # Without rows the planner may prefer reading the empty table: the sequential scan is turned
-    # off, so the plan says only that the index serves this order without a sort. The volume
-    # measurement is in docs/testing-evidence.md.
+    # Without rows the planner may prefer reading the empty table, or another index of the same
+    # cost followed by a sort: the sequential scan and the sort are turned off, so the plan says
+    # only that the index serves this order (a plan that still needs a sort keeps its Sort node).
+    # The volume measurement is in docs/testing-evidence.md.
     with connection.cursor() as cursor:
         cursor.execute("SET enable_seqscan = off")
+        cursor.execute("SET enable_sort = off")
     try:
         with system_context(reason="test:list-index", organization_id=uuid4()):
             plan = Note.objects.order_by("created_at", "sysid")[:25].explain()
     finally:
         with connection.cursor() as cursor:
             cursor.execute("RESET enable_seqscan")
+            cursor.execute("RESET enable_sort")
     assert f"{TABLE}_sk_list" in plan
     assert "Sort" not in plan
 
