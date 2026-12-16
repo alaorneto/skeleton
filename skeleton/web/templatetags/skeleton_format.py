@@ -346,12 +346,18 @@ CODE_LABELS = {
 
 @register.filter(is_safe=True)
 def status_badge(code, label=None):
-    """A translated, coloured badge for a state code; unknown codes render neutral.
+    """A translated, coloured badge for a state code or ``HitBadge`` (#1382); unknown codes render neutral.
 
     The argument is a domain of the map (``"flows"``, ``"invoice"``...), a domain an app registered
     (``"med_scheduling.appointment"``, #833) or a label that replaces the one of the map
     (``{{ job.state|status_badge:job.get_state_display }}``). Never raises.
     """
+    from skeleton.system.search_providers import HitBadge
+    from skeleton.web.vocabulary import TONES
+
+    if isinstance(code, HitBadge):
+        tone = code.tone if code.tone in TONES else "neutral"
+        return format_html('<span class="badge badge-{} badge-dot">{}</span>', tone, code.text)
     if code is None or code == "":
         return EMPTY
     key = str(code)
