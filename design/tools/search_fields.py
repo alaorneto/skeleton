@@ -363,6 +363,11 @@ TOOL_GROUPS = (
     ("format-link",),
 )
 BASIC_GROUPS = (("format-bold", "format-italic"), ("format-list-bullet", "format-list-number"), ("format-link",))
+# A field with the image feature (#1374): "Imagem" sits next to "Link".
+IMAGE_GROUPS = (*TOOL_GROUPS[:-1], ("format-link", "format-image"))
+# The image states of the editor (#1374, #1375): the marker in the text while an image is
+# reduced or sent, the image once inserted, and the server's refusal under the field.
+IMAGE_STATES = ("Reduzindo", "Enviando", "Com imagem", "Erro de envio")
 
 
 def markdown_editor(s: Script, icons, parent, atoms) -> dict:
@@ -400,7 +405,7 @@ def markdown_editor(s: Script, icons, parent, atoms) -> dict:
                 strokeLeftWeight=0,
                 strokeRightWeight=0,
             )
-            groups = TOOL_GROUPS if features == "Todos" else BASIC_GROUPS
+            groups = {"Todos": TOOL_GROUPS, "Básicos": BASIC_GROUPS, "Com imagens": IMAGE_GROUPS}[features]
             for index, group in enumerate(groups):
                 if index:
                     s.node("rectangle", bar, "Divisória", width=1, height=18, fill=var("base/line"))
@@ -471,6 +476,54 @@ def markdown_editor(s: Script, icons, parent, atoms) -> dict:
                 textAutoResize="height",
             )
             shown = {"Texto": para, "Item 1": first, "Item 2": second, "Mostrar lista": items}
+            if state in ("Reduzindo", "Enviando"):
+                # The marker sits at the cursor; typing elsewhere never moves it (#1374).
+                marker = box(
+                    s,
+                    area,
+                    "Marcador da imagem",
+                    gap=6,
+                    pad=[4, 8, 4, 8],
+                    radius=6,
+                    fill="base/wash",
+                    stroke="base/line",
+                )
+                icon(s, icons, marker, "arrow-up-tray" if state == "Enviando" else "format-image", 16, "Secundário")
+                shown["Andamento"] = s.text(
+                    marker,
+                    "Enviando imagem…" if state == "Enviando" else "Reduzindo imagem…",
+                    "Texto/Legenda",
+                    "base/secondary",
+                    name="Andamento",
+                )
+            elif state == "Com imagem":
+                picture = box(
+                    s,
+                    area,
+                    "Imagem",
+                    radius=4,
+                    main="center",
+                    sizing=("fixed", "fixed"),
+                    width=320,
+                    height=160,
+                    fill="tema/marca-névoa",
+                    stroke="tema/marca",
+                    stroke_weight=2,
+                )
+                icon(s, icons, picture, "format-image", 24, "Secundário")
+            if state == "Erro de envio":
+                row = box(s, main, "Erro", gap=6, sizing=("fill", "hug"))
+                icon(s, icons, row, "error", 16, "Falha")
+                helper = s.text(
+                    row,
+                    "A imagem excede o limite de 10 MB.",
+                    "Texto/Legenda",
+                    "estado/falha/texto",
+                    name="Ajuda",
+                    sizingH="fill",
+                    textAutoResize="height",
+                )
+                return {"Rótulo": label, "Ajuda": helper, **shown}
             if state == "Erro":
                 row = box(s, main, "Erro", gap=6, sizing=("fill", "hug"))
                 icon(s, icons, row, "error", 16, "Falha")
@@ -500,13 +553,58 @@ def markdown_editor(s: Script, icons, parent, atoms) -> dict:
     out["Editor de texto"], _ = s.variant_set(
         parent,
         "Editor de texto formatado",
-        [editor("Todos", st) for st in ("Padrão", "Foco", "Erro")] + [editor("Básicos", "Padrão")],
-        columns=4,
+        [editor("Todos", st) for st in ("Padrão", "Foco", "Erro")]
+        + [editor("Básicos", "Padrão")]
+        + [editor("Com imagens", st) for st in IMAGE_STATES],
+        columns=2,  # 560 px each: four would pass the 1760 px of the section
         text_props=["Rótulo", "Ajuda", "Texto", "Item 1", "Item 2"],
         bool_props={"Mostrar lista": True},
         description="skeleton.web.markdown_widget.MarkdownTextarea (markdown_editor.js): barra só com os recursos "
         "do campo, abas de modo só com ícone (Visual, Markdown). Grava só Markdown; o HTML vem de render_html "
-        "no servidor. Sem script, o textarea.",
+        "no servidor. Sem script, o textarea. Com imagens (#1374): botão Imagem, colar e soltar no cursor, "
+        "marcador Reduzindo/Enviando imagem… anunciado por aria-live, recusa do servidor sob o campo.",
         **comp_props(layout="vertical", gap=6, align="min", sizing=("fixed", "hug"), width=560),
     )
+
+    def alt_dialog(main):
+        title = s.text(
+            main, "Imagem", "Título/Bloco", "base/heading", name="Título", sizingH="fill", textAutoResize="height"
+        )
+        s.instance(
+            atoms["Campo de texto"],
+            main,
+            sizingH="fill",
+            props={
+                "Rótulo": "Texto alternativo",
+                "Valor": "Gráfico de atendimentos",
+                "Estado": "Preenchido",
+                "Ajuda": "Descreva a imagem para quem não a vê.",
+            },
+        )
+        row = box(s, main, "Ações", gap=12, sizing=("fill", "hug"))
+        s.instance(atoms["Botão"], row, props={"Tipo": "Primário", "Rótulo": "Aplicar"})
+        s.instance(atoms["Botão"], row, props={"Tipo": "Perigo contorno", "Rótulo": "Remover imagem"})
+        s.instance(atoms["Botão"], row, props={"Tipo": "Secundário", "Rótulo": "Cancelar"})
+        return {"Título": title}
+
+    out["Diálogo da imagem"] = s.single(
+        parent,
+        "Editor de texto formatado/Diálogo da imagem",
+        alt_dialog,
+        text_props=["Título"],
+        description="O texto alternativo de uma imagem do texto (#1374): abre com a imagem selecionada e o botão "
+        "Imagem; prende o foco como o diálogo do link. Padrão: o nome do arquivo sem a extensão.",
+        **comp_props(
+            fill="base/card",
+            stroke="base/line",
+            radius=12,
+            layout="vertical",
+            gap=16,
+            pad=24,
+            align="min",
+            sizing=("fixed", "hug"),
+            width=480,
+        ),
+    )
+    shadow(s, out["Diálogo da imagem"])
     return out

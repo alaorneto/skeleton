@@ -10,6 +10,7 @@ import { EditorView } from "prosemirror-view";
 import { createParser, createSerializer, textToSlice } from "./conversion.js";
 import { normalizePastedHTML } from "./paste.js";
 import { buildSchema } from "./schema.js";
+import { uploadPlaceholders } from "./visual-uploads.js";
 
 function blockRules(schema) {
   const rules = [];
@@ -53,7 +54,7 @@ export class VisualMode {
     return this.serializer.serialize(doc);
   }
 
-  mount({ parent, markdown, keys, attributes, onChange, onUpdate }) {
+  mount({ parent, markdown, keys, attributes, onChange, onUpdate, onFiles = null }) {
     const schema = this.schema;
     const listKeys = {};
     if (schema.nodes.list_item) {
@@ -69,6 +70,7 @@ export class VisualMode {
         keymap(keys),
         keymap({ "Mod-z": undo, "Mod-y": redo, "Mod-Shift-z": redo, "Shift-Enter": hardBreak(schema), ...listKeys }),
         keymap(baseKeymap),
+        ...(schema.nodes.image ? [uploadPlaceholders()] : []),
       ],
     });
     const view = new EditorView(parent, {
@@ -82,6 +84,20 @@ export class VisualMode {
         onUpdate();
       },
       handleDOMEvents: { focus: () => (onUpdate(), false), blur: () => (onUpdate(), false) },
+      // Arquivos colados ou soltos (#1374): `onFiles(files, pos)` decide se os envia.
+      handlePaste: (view, event) => {
+        const data = event.clipboardData;
+        if (!onFiles || !data || !data.files.length || (data.getData("text/plain") || "").trim()) return false;
+        return onFiles(data.files, view.state.selection.from);
+      },
+      handleDrop: (view, event, _slice, moved) => {
+        const files = event.dataTransfer && event.dataTransfer.files;
+        if (!onFiles || moved || !files || !files.length) return false;
+        const at = view.posAtCoords({ left: event.clientX, top: event.clientY });
+        if (!onFiles(files, at ? at.pos : view.state.selection.from)) return false;
+        event.preventDefault();
+        return true;
+      },
     });
     return view;
   }

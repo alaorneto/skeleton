@@ -200,6 +200,8 @@ class UploadContext:
     field: str
     record_id: uuid.UUID | None = None
     draft: str | None = None
+    # The image types the field accepts (``AttachmentPolicy.image_types``): the file choice's ``accept``.
+    types: tuple[str, ...] = ()
 
 
 def upload_context(spec, field: str, *, user, record=None, draft: str | None = None) -> UploadContext | None:
@@ -234,6 +236,7 @@ def upload_context(spec, field: str, *, user, record=None, draft: str | None = N
         field=field,
         record_id=record.pk if record is not None else None,
         draft=None if record is not None else draft,
+        types=tuple(spec.attachments.image_types),
     )
 
 

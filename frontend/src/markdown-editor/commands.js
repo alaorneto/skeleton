@@ -167,6 +167,8 @@ export const COMMANDS = {
     visual: schema => toggleQuote(schema),
   },
   link: { feature: "link", keys: ["Mod-k"], dialog: true },
+  // A imagem (#1374): a escolha de arquivos, ou o texto alternativo da imagem selecionada.
+  image: { feature: "image", keys: ["Mod-Alt-i"], dialog: "image" },
 };
 
 /** Os comandos que o campo aceita, na ordem do registro. */

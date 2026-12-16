@@ -48,6 +48,7 @@ class InlineImageUpload:
     record_id: UUID | None
     draft: str | None
     draft_record_id: UUID | None
+    types: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -284,6 +285,7 @@ class FileService(ServiceAPI):
             record_id=context.record_id,
             draft=context.draft,
             draft_record_id=draft_record,
+            types=context.types,
         )
 
     @service_method(read_only=False, since="0.33.0")

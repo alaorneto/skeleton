@@ -358,6 +358,10 @@ def test_web_form_sends_the_upload_context_and_creates_with_the_draft(scenario, 
     assert f'data-markdown-image-organization="{scenario.a.pk}"' in page
     draft = re.search(r'name="__image_draft" value="([^"]+)"', page).group(1)
     assert f'data-markdown-image-draft="{draft}"' in page
+    # The editor's image button (#1374) and the file choice of the policy's types.
+    assert 'data-command="image"' in page
+    assert 'accept="image/png,image/jpeg,image/webp"' in page
+    assert "data-markdown-image-dialog" in page
     response = send(client, scenario.a, _png(), draft=draft)
     url = response.json()["url"]
     created = client.post(

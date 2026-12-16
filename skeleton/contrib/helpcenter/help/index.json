@@ -24,6 +24,17 @@
       "audience": "organization_admin",
       "routes": [],
       "order": 20
+    },
+    {
+      "slug": "inserir-imagens",
+      "title": "Inserir imagens no texto",
+      "category": "primeiros-passos",
+      "file": "inserir-imagens.md",
+      "summary": "Envie imagens para um campo de texto formatado pelo botão Imagem, colando ou arrastando.",
+      "keywords": ["imagem", "foto", "colar", "arrastar", "texto formatado", "texto alternativo"],
+      "audience": "member",
+      "routes": [],
+      "order": 30
     }
   ]
 }

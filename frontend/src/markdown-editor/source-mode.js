@@ -5,8 +5,8 @@
 // (esmaecidos). O analisador do realce só reconhece os recursos do campo, como o do servidor.
 import { history, historyKeymap, defaultKeymap } from "@codemirror/commands";
 import { Language, defineLanguageFacet, syntaxHighlighting } from "@codemirror/language";
-import { EditorSelection, EditorState } from "@codemirror/state";
-import { EditorView, keymap } from "@codemirror/view";
+import { Compartment, EditorSelection, EditorState, StateEffect, StateField } from "@codemirror/state";
+import { Decoration, EditorView, WidgetType, keymap } from "@codemirror/view";
 import { Tag, tagHighlighter, tags } from "@lezer/highlight";
 import { Strikethrough, parser as commonmark } from "@lezer/markdown";
 
@@ -128,7 +128,125 @@ const theme = EditorView.theme({
   },
 });
 
-export function createSourceEditor({ parent, doc, features, keys, contentAttributes, onChange, onUpdate }) {
+// ---------------------------------------------------------------- envio de imagens (#1374)
+//
+// O marcador "Enviando imagem…" é uma decoração no ponto do cursor, não texto do documento: o
+// Markdown nunca o guarda. A posição acompanha as edições feitas durante o envio.
+
+class UploadMarker extends WidgetType {
+  constructor(id, label) {
+    super();
+    this.id = id;
+    this.label = label;
+  }
+
+  eq(other) {
+    return other.id === this.id && other.label === this.label;
+  }
+
+  toDOM() {
+    const element = document.createElement("span");
+    element.className = "markdown-upload";
+    element.textContent = this.label;
+    return element;
+  }
+
+  ignoreEvent() {
+    return false;
+  }
+}
+
+const addUpload = StateEffect.define({ map: (value, mapping) => ({ ...value, pos: mapping.mapPos(value.pos, 1) }) });
+const removeUpload = StateEffect.define();
+const relabelUpload = StateEffect.define();
+
+function uploadsOf(set) {
+  const found = [];
+  set.between(0, Number.MAX_SAFE_INTEGER, (from, _to, value) => {
+    found.push({ from, value });
+  });
+  return found;
+}
+
+export const uploadField = StateField.define({
+  create: () => Decoration.none,
+  update(set, tr) {
+    let next = set.map(tr.changes);
+    for (const effect of tr.effects) {
+      if (effect.is(addUpload)) {
+        const { id, pos, label, side } = effect.value;
+        next = next.update({ add: [Decoration.widget({ widget: new UploadMarker(id, label), side, id }).range(pos)] });
+      } else if (effect.is(removeUpload) || effect.is(relabelUpload)) {
+        const id = effect.is(removeUpload) ? effect.value : effect.value.id;
+        const own = uploadsOf(next).find(item => item.value.spec.id === id);
+        if (!own) continue;
+        next = next.update({ filter: (_from, _to, value) => value.spec.id !== id });
+        if (effect.is(relabelUpload)) {
+          const { side } = own.value.spec;
+          const widget = Decoration.widget({ widget: new UploadMarker(id, effect.value.label), side, id });
+          next = next.update({ add: [widget.range(own.from)] });
+        }
+      }
+    }
+    return next;
+  },
+  provide: field => EditorView.decorations.from(field),
+});
+
+export function addSourceUpload(view, id, pos, label, side) {
+  view.dispatch({ effects: addUpload.of({ id, pos, label, side }) });
+}
+
+export function relabelSourceUpload(view, id, label) {
+  view.dispatch({ effects: relabelUpload.of({ id, label }) });
+}
+
+export function sourceUploadPos(state, id) {
+  const own = uploadsOf(state.field(uploadField)).find(item => item.value.spec.id === id);
+  return own ? own.from : null;
+}
+
+/** Troca o marcador pelo Markdown da imagem (ou só o tira, sem `text`). */
+export function resolveSourceUpload(view, id, text) {
+  const pos = sourceUploadPos(view.state, id);
+  const changes = pos !== null && text ? { from: pos, insert: text } : undefined;
+  view.dispatch({ changes, effects: removeUpload.of(id), userEvent: "input.paste" });
+}
+
+/** Os arquivos de um evento (colar ou soltar): `onFiles(files, pos)` decide; devolve se tratou. */
+function fileHandlers(onFiles) {
+  if (!onFiles) return [];
+  return [
+    EditorView.domEventHandlers({
+      paste(event, view) {
+        const data = event.clipboardData;
+        const files = data && data.files;
+        // Texto junto (Word, planilhas copiam também uma figura): vale o texto.
+        if (!files || !files.length || (data.getData("text/plain") || "").trim()) return false;
+        if (!onFiles(files, view.state.selection.main.head)) return false;
+        event.preventDefault();
+        return true;
+      },
+      drop(event, view) {
+        const files = event.dataTransfer && event.dataTransfer.files;
+        if (!files || !files.length) return false;
+        const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+        if (!onFiles(files, pos === null ? view.state.selection.main.head : pos)) return false;
+        event.preventDefault();
+        return true;
+      },
+    }),
+  ];
+}
+
+// Os atributos de acessibilidade mudam (erro, inválido) sem remontar o editor, que pode ter envios em andamento.
+const attributesSlot = new Compartment();
+
+export function setSourceAttributes(view, attributes) {
+  view.dispatch({ effects: attributesSlot.reconfigure(EditorView.contentAttributes.of(attributes)) });
+}
+
+export function createSourceEditor({ parent, doc, features, keys, contentAttributes, onChange, onUpdate, onFiles }) {
   const state = EditorState.create({
     doc,
     extensions: [
@@ -143,7 +261,9 @@ export function createSourceEditor({ parent, doc, features, keys, contentAttribu
         ...defaultKeymap,
         ...historyKeymap,
       ]),
-      EditorView.contentAttributes.of(contentAttributes),
+      attributesSlot.of(EditorView.contentAttributes.of(contentAttributes)),
+      uploadField,
+      ...fileHandlers(onFiles),
       EditorView.updateListener.of(update => {
         if (update.docChanged) onChange(update.state.doc.toString());
         if (update.docChanged || update.selectionSet || update.focusChanged) onUpdate();

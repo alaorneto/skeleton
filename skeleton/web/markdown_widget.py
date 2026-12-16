@@ -49,8 +49,14 @@ TOOL_GROUPS: tuple[tuple[Tool, ...], ...] = (
         Tool("ordered_list", "lists", _("Lista numerada"), "Ctrl+Shift+7", "format-list-number"),
         Tool("quote", "quote", _("Citação"), "Ctrl+Shift+9", "format-quote"),
     ),
-    (Tool("link", "link", _("Link"), "Ctrl+K", "format-link"),),
+    (
+        Tool("link", "link", _("Link"), "Ctrl+K", "format-link"),
+        # Only with an upload context (#1374): without one the field shows images, never sends them.
+        Tool("image", "image", _("Imagem"), "Ctrl+Alt+I", "format-image"),
+    ),
 )
+
+DEFAULT_IMAGE_TYPES = ("image/png", "image/jpeg", "image/webp")
 
 
 class MarkdownTextarea(forms.Textarea):
@@ -85,6 +91,7 @@ class MarkdownTextarea(forms.Textarea):
                 attrs["data-markdown-image-record"] = str(self.images.record_id)
             elif self.images.draft:
                 attrs["data-markdown-image-draft"] = self.images.draft
+            attrs["data-markdown-image-types"] = " ".join(getattr(self.images, "types", ()) or DEFAULT_IMAGE_TYPES)
         elif "image" in self.features:
             from skeleton.common.context import current_context
 
@@ -93,8 +100,15 @@ class MarkdownTextarea(forms.Textarea):
             if organization_id is not None:
                 context["widget"]["attrs"]["data-markdown-image-organization"] = str(organization_id)
         enabled = set(self.features)
+        if self.images is None:
+            enabled.discard("image")
         context["widget"]["markdown_tools"] = [
             group for group in ([tool for tool in tools if tool.feature in enabled] for tools in TOOL_GROUPS) if group
         ]
         context["widget"]["markdown_link"] = "link" in enabled
+        context["widget"]["markdown_images"] = "image" in enabled
+        if "image" in enabled:
+            context["widget"]["markdown_image_accept"] = context["widget"]["attrs"][
+                "data-markdown-image-types"
+            ].replace(" ", ",")
         return context
