@@ -245,14 +245,17 @@ def _switch_label(app_label: str) -> str:
 
 @contextmanager
 def _app_disabled(scenario: Any, app_label: str) -> Iterator[None]:
-    """Disable ``app_label`` (and its dependents) in A as A's administrator; enable again what was enabled."""
-    from skeleton.system.app_registry import dependent_app_labels
+    """Disable ``app_label`` (and its dependents) in A as A's administrator; enable again what was enabled.
+
+    A required member of a suite goes off with its suite, after the apps outside the suite that
+    depend on a member (#1402); they all come back on afterwards.
+    """
     from skeleton.system.applications import application_state
 
-    from .service_api import _set_enabled, acting_as
+    from .service_api import _set_enabled, _switched_off_with, acting_as
 
     label = _switch_label(app_label)
-    labels = (label, *dependent_app_labels(label))
+    labels = _switched_off_with(label)
     with acting_as(scenario.admin_a, scenario.a):
         enabled = [item for item in labels if application_state(item)["enabled"]]
     with acting_as(scenario.admin_a, scenario.a):

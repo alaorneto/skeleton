@@ -6,6 +6,7 @@ The runtime DSN is ``TEST_DATABASE_URL`` (skeleton_runtime) and the transient ow
 
 import logging
 import os
+import re
 
 import pytest
 from django.core import mail, signing
@@ -195,7 +196,7 @@ def test_full_setup_never_keeps_the_owner_credential(setup_mode, caplog, tmp_pat
         # The review before finishing (#956): one section per step with "Editar", never a secret.
         review = client.get("/setup/finish/").content.decode()
         for name in ("instance", "database", "schema", "email", "storage", "admin"):
-            assert f'href="/setup/{name}/">Editar' in review, name
+            assert re.search(rf'href="/setup/{name}/"><svg[^>]*>.*?</svg>\s*Editar', review, re.S), name
         assert "app.example.test,testserver" in review and "noreply@example.test" in review
         runtime_password = os.environ["TEST_DATABASE_URL"].split(":")[2].split("@")[0]
         assert owner_password not in review and runtime_password not in review and PASSWORD not in review
@@ -377,7 +378,9 @@ def test_steps_show_their_position_intro_and_a_way_back(setup_mode, subtests):
             assert response.status_code == 200
             assert f"Etapa {number} de 6" in html
             assert 'class="page-description"' in html
-            assert f'<a class="btn btn-secondary" href="{back}">Voltar</a>' in html
+            assert re.search(
+                rf'<a class="btn btn-secondary" href="{re.escape(back)}"><svg[^>]*>.*?</svg>\s*Voltar</a>', html, re.S
+            )
             assert 'aria-current="step"' in html
 
 
@@ -485,15 +488,22 @@ def test_overview_lists_what_to_have_and_leads_to_the_next_pending_step(setup_mo
     client = enter(setup_mode)
     html = client.get("/setup/").content.decode()
     assert "Antes de começar, tenha em mãos" in html and "skeleton_runtime" in html
-    assert '<a class="btn btn-primary" href="/setup/instance/">Começar</a>' in html
+    assert re.search(
+        r'<a class="btn btn-primary" href="/setup/instance/"><svg[^>]*>.*?</svg>\s*Começar</a>', html, re.S
+    )
     setup_mode.put_setup_state("step:instance", "done")
     html = client.get("/setup/").content.decode()
-    assert '<a class="btn btn-primary" href="/setup/database/">Continuar: Banco de dados</a>' in html
+    assert re.search(
+        r'<a class="btn btn-primary" href="/setup/database/"><svg[^>]*>.*?</svg>\s*Continuar: Banco de dados</a>',
+        html,
+        re.S,
+    )
     for name in ("database", "schema", "email", "storage", "admin"):
         setup_mode.put_setup_state(f"step:{name}", "done")
-    assert (
-        '<a class="btn btn-primary" href="/setup/finish/">Revisar e concluir</a>'
-        in client.get("/setup/").content.decode()
+    assert re.search(
+        r'<a class="btn btn-primary" href="/setup/finish/"><svg[^>]*>.*?</svg>\s*Revisar e concluir</a>',
+        client.get("/setup/").content.decode(),
+        re.S,
     )
 
 

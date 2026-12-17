@@ -13,13 +13,13 @@
   <input id="instance-id" class="mt-1 w-full font-mono" type="text" value="{{ identity.instance_id }}" readonly>
   <form method="post" action="{% url 'platform:instance-identity' %}" class="mt-4">{% csrf_token %}
     {% with form=identity_form %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}{% endwith %}
-    <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar identidade" %}</button></div>
+    <div class="form-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Salvar identidade" %}</button></div>
   </form>
 </section>
 <form method="get" action="{% url 'platform:instance' %}" class="filter-bar mb-5" aria-label="{% translate "Filtros" %}">
   <div class="field"><label for="setting-q">{% translate "Buscar chave" %}</label><input id="setting-q" type="search" name="q" value="{{ query }}" placeholder="{% translate "nome, variável ou descrição" %}"></div>
   <div class="field"><label for="setting-origin">{% translate "Origem" %}</label><select id="setting-origin" name="origem"><option value="">{% translate "Todas" %}</option>{% for item in origins %}<option value="{{ item }}"{% if item == origin %} selected{% endif %}>{{ item|code_label:"setting_origin" }}</option>{% endfor %}</select></div>
-  <div class="filter-actions"><button type="submit" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="filter" %}{% translate "Filtrar" %}</button>{% if filtered %}<a class="btn btn-ghost" href="{% url 'platform:instance' %}">{% translate "Limpar" %}</a>{% endif %}</div>
+  <div class="filter-actions"><button type="submit" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="filter" %}{% translate "Filtrar" %}</button>{% if filtered %}<a class="btn btn-ghost" href="{% url 'platform:instance' %}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Limpar" %}</a>{% endif %}</div>
 </form>
 {% if sections %}<nav class="setting-index mb-5" aria-label="{% translate "Seções" %}"><ul>{% for section in sections %}<li><a href="#grupo-{{ section.id }}">{{ section.label }}</a></li>{% endfor %}</ul></nav>{% endif %}
 {% for section in sections %}<section class="card setting-section" id="grupo-{{ section.id }}" aria-labelledby="grupo-{{ section.id }}-title">
@@ -37,7 +37,7 @@
       {% elif row.control == "email" %}<input id="value-{{ row.key }}" name="value" type="text" inputmode="email" autocomplete="off" spellcheck="false" placeholder="nome@empresa.com.br" value="{{ row.value }}" aria-describedby="help-{{ row.key }}{% if row.error %} error-{{ row.key }}{% endif %}"{% if row.error %} aria-invalid="true"{% endif %}><p class="helptext" id="help-{{ row.key }}">{% translate "Um email, como nome@empresa.com.br; pode vir com um nome antes, como no remetente de um email." %}</p>
       {% else %}<input id="value-{{ row.key }}" name="value" type="text" value="{{ row.value }}"{% if row.control == "list" %} aria-describedby="help-{{ row.key }}{% if row.error %} error-{{ row.key }}{% endif %}"{% elif row.error %} aria-describedby="error-{{ row.key }}"{% endif %}{% if row.error %} aria-invalid="true"{% endif %}>{% if row.control == "list" %}<p class="helptext" id="help-{{ row.key }}">{% translate "Separe os itens por vírgula." %}</p>{% endif %}{% endif %}{% endif %}
       {% if row.error %}<p class="errorlist" id="error-{{ row.key }}">{{ row.error }}</p>{% endif %}
-      <div class="setting-actions"><button type="submit" name="action" value="set" class="btn btn-soft btn-sm">{% translate "Gravar valor" %}</button>{% if row.clearable %}<button type="submit" name="action" value="clear" class="btn btn-secondary btn-sm">{% translate "Voltar ao padrão" %}</button>{% endif %}</div>
+      <div class="setting-actions"><button type="submit" name="action" value="set" class="btn btn-soft btn-sm">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Gravar valor" %}</button>{% if row.clearable %}<button type="submit" name="action" value="clear" class="btn btn-secondary btn-sm">{% include "skeleton/web/components/icon.html" with name="arrow-left" class="size-4" only %}{% translate "Voltar ao padrão" %}</button>{% endif %}</div>
     </form>
   </details>{% else %}<div class="setting-row" id="setting-{{ row.key }}"><div class="setting-line">{% include "skeleton/web/platform/instance-setting-line.html" %}<span class="setting-toggle">{{ "read_only"|marker }}</span></div></div>{% endif %}
   {% endfor %}</div>

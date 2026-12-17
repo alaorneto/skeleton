@@ -20,7 +20,7 @@
     <h2 id="preview-continue" class="mb-3">{% translate "Plano pronto" %}</h2>
     <p class="mb-4 text-sm/6 text-body">{% translate "Continue para a aprovação. O plano fica guardado aguardando você; se preparar outro para os mesmos componentes, este é substituído." %}</p>
     <form method="post">{% csrf_token %}<button type="submit" class="btn btn-primary w-full" data-busy-label="{% translate "Guardando o plano…" %}">{% translate "Continuar para a aprovação" %}{% include "skeleton/web/components/icon.html" with name="arrow-right" %}</button></form>
-    <p class="mt-3"><a class="btn btn-ghost w-full" href="{{ area_meta.url }}">{% translate "Voltar sem guardar" %}</a></p>
+    <p class="mt-3"><a class="btn btn-ghost w-full" href="{{ area_meta.url }}">{% include "skeleton/web/components/icon.html" with name="arrow-left" class="size-4" only %}{% translate "Voltar sem guardar" %}</a></p>
   </section>
   <details class="card">
     <summary class="font-medium text-heading">{% translate "Detalhes técnicos" %}</summary>

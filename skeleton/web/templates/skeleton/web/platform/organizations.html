@@ -3,7 +3,7 @@
 {% block content %}
 <div class="page-header">
   <div class="min-w-0">{% include "skeleton/web/platform/area-eyebrow.html" %}<h1>{% translate "Organizações" %}</h1><p class="page-description">{% translate "Crie organizações e acompanhe a situação de cada uma. Pessoas e dados são administrados dentro de cada organização." %}</p></div>
-  <nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-secondary" href="{% url 'platform:organization-policy' %}">{% translate "Política das novas" %}</a><a class="btn btn-primary" href="{% url 'platform:organization-create' %}">{% include "skeleton/web/components/icon.html" with name="plus" %}{% translate "Nova organização" %}</a></nav>
+  <nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-secondary" href="{% url 'platform:organization-policy' %}">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{% translate "Política das novas" %}</a><a class="btn btn-primary" href="{% url 'platform:organization-create' %}">{% include "skeleton/web/components/icon.html" with name="plus" %}{% translate "Nova organização" %}</a></nav>
 </div>
 {% include "skeleton/web/platform/area-tabs.html" %}
 {% if signup_blocked %}<p class="message warning mb-4" role="status">{% translate "O cadastro de organizações está ligado, mas uma regra da política das organizações novas exige um valor que só a plataforma informa: as pessoas não conseguem criar organizações." %} <a href="{% url 'platform:organization-policy' %}">{% translate "Ver a política" %}</a></p>{% endif %}

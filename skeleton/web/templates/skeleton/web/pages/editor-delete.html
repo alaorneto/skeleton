@@ -6,7 +6,7 @@
 <form method="post" action="{{ delete_action }}" class="card">
   {% csrf_token %}<input type="hidden" name="revision" value="{{ revision }}">
   <p class="confirmation">{% if state.published %}{% translate "O bloco sai da página publicada assim que for excluído." %}{% else %}{% translate "O bloco sai da página." %}{% endif %}</p>
-  <div class="form-actions"><button type="submit" class="btn btn-danger">{% translate "Excluir bloco" %}</button><a class="btn btn-secondary" href="{{ index_url }}">{% translate "Cancelar" %}</a></div>
+  <div class="form-actions"><a class="btn btn-secondary" href="{{ index_url }}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-danger">{% include "skeleton/web/components/icon.html" with name="trash" class="size-4" only %}{% translate "Excluir bloco" %}</button></div>
 </form>
 </div>
 {% endblock %}

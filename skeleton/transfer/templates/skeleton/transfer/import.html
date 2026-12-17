@@ -10,7 +10,7 @@
   <p class="mt-2 text-sm/6 text-body">{% translate "Colunas aceitas:" %} {% for column in columns %}<code>{{ column }}</code>{% if not forloop.last %}, {% endif %}{% endfor %}</p>
   <form class="mt-5" method="post" enctype="multipart/form-data">{% csrf_token %}
     <label class="mb-2 block text-sm font-medium text-heading" for="import-file">{% translate "Arquivo CSV" %}</label>
-    <div class="toolbar"><input id="import-file" type="file" name="file" accept=".csv,text/csv" required><button class="btn btn-primary" type="submit">{% translate "Enviar para prévia" %}</button></div>
+    <div class="toolbar"><input id="import-file" type="file" name="file" accept=".csv,text/csv" required><button class="btn btn-primary" type="submit">{% include "skeleton/web/components/icon.html" with name="arrow-up-tray" class="size-4" only %}{% translate "Enviar para prévia" %}</button></div>
   </form>
 </section>
 </div>

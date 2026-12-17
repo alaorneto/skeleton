@@ -23,29 +23,29 @@
   {% if not stale %}<section class="card" aria-labelledby="operation-approve">
     <h2 id="operation-approve" class="mb-3">{% translate "Aprovar e iniciar" %}</h2>
     <ol class="mb-4 list-decimal space-y-2 ps-5 text-sm/6 text-body">
-      <li><form method="post" action="{% url 'platform:updates-status-link' operation.sysid %}" target="_blank" class="inline">{% csrf_token %}<button type="submit" class="font-medium text-fg-brand underline">{% translate "Abra o acompanhamento" %}</button></form> {% translate "numa aba nova: a manutenção fecha esta interface, e o acompanhamento continua no ar. O link é privado e vale por cinco minutos." %}</li>
+      <li><form method="post" action="{% url 'platform:updates-status-link' operation.sysid %}" target="_blank" class="inline">{% csrf_token %}<button type="submit" class="font-medium text-fg-brand underline">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Abra o acompanhamento" %}</button></form> {% translate "numa aba nova: a manutenção fecha esta interface, e o acompanhamento continua no ar. O link é privado e vale por cinco minutos." %}</li>
       <li>{% translate "Aprove. O agente faz o backup, aplica a mudança, confere a saúde e só então libera o tráfego." %}</li>
     </ol>
-    <form method="post">{% csrf_token %}{% include "skeleton/web/components/form-fields.html" with form=confirmation_form %}<button type="submit" class="btn btn-primary w-full" data-busy-label="{% translate "Enviando ao agente…" %}">{% translate "Aprovar e iniciar" %}</button></form>
+    <form method="post">{% csrf_token %}{% include "skeleton/web/components/form-fields.html" with form=confirmation_form %}<button type="submit" class="btn btn-primary w-full" data-busy-label="{% translate "Enviando ao agente…" %}">{% include "skeleton/web/components/icon.html" with name="check-circle" class="size-4" only %}{% translate "Aprovar e iniciar" %}</button></form>
   </section>{% endif %}
   <section class="card" aria-labelledby="operation-discard">
     <h2 id="operation-discard" class="mb-2 text-base">{% if stale %}{% translate "O que fazer" %}{% else %}{% translate "Não vai aplicar?" %}{% endif %}</h2>
     <p class="mb-4 text-sm/6 text-body">{% translate "Descartar não muda nada na instalação; o plano pode ser preparado de novo a qualquer momento." %}</p>
-    <div class="flex flex-wrap gap-2">{% if stale %}<a class="btn btn-primary" href="{{ area_meta.url }}">{% translate "Preparar de novo" %}</a>{% endif %}
-    <form method="post" action="{% url 'platform:updates-discard' operation.sysid %}" data-reversible>{% csrf_token %}<input type="hidden" name="revision" value="{{ operation.revision }}"><button type="submit" class="btn btn-danger-outline">{% translate "Descartar plano" %}</button></form></div>
+    <div class="flex flex-wrap gap-2">{% if stale %}<a class="btn btn-primary" href="{{ area_meta.url }}">{% include "skeleton/web/components/icon.html" with name="tasks"|concept_icon class="size-4" only %}{% translate "Preparar de novo" %}</a>{% endif %}
+    <form method="post" action="{% url 'platform:updates-discard' operation.sysid %}" data-reversible>{% csrf_token %}<input type="hidden" name="revision" value="{{ operation.revision }}"><button type="submit" class="btn btn-danger-outline">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Descartar plano" %}</button></form></div>
   </section>
   {% elif can_retry %}
   <section class="card" aria-labelledby="operation-retry">
     <h2 id="operation-retry" class="mb-3">{% translate "Reenviar solicitação" %}</h2>
     <p class="mb-4 text-sm/6 text-body">{% translate "O agente não confirmou o recebimento da aprovação. Reenviar entrega a mesma aprovação de novo; o agente não executa a operação duas vezes." %}</p>
-    <form method="post">{% csrf_token %}{% include "skeleton/web/components/form-fields.html" with form=confirmation_form %}<input type="hidden" name="intent" value="retry"><button type="submit" class="btn btn-primary w-full" data-busy-label="{% translate "Enviando ao agente…" %}">{% translate "Reenviar solicitação ao agente" %}</button></form>
+    <form method="post">{% csrf_token %}{% include "skeleton/web/components/form-fields.html" with form=confirmation_form %}<input type="hidden" name="intent" value="retry"><button type="submit" class="btn btn-primary w-full" data-busy-label="{% translate "Enviando ao agente…" %}">{% include "skeleton/web/components/icon.html" with name="email"|concept_icon class="size-4" only %}{% translate "Reenviar solicitação ao agente" %}</button></form>
   </section>
   {% endif %}
   {% if recovery_form %}
   <section class="card" aria-labelledby="operation-recover">
     <h2 id="operation-recover" class="mb-3">{% translate "Recuperar" %}</h2>
     <p class="mb-4 text-sm/6 text-body">{% translate "A atualização não voltou sozinha. O agente que já está rodando faz a recuperação: escolha o caminho, e esta página acompanha o resultado. O guia de atualizações explica quando usar cada um." %}</p>
-    <form method="post" action="{% url 'platform:updates-recover' operation.sysid %}">{% csrf_token %}{% include "skeleton/web/components/form-fields.html" with form=recovery_form %}<button type="submit" class="btn btn-danger w-full" data-busy-label="{% translate "Pedindo ao agente…" %}">{% translate "Pedir a recuperação ao agente" %}</button></form>
+    <form method="post" action="{% url 'platform:updates-recover' operation.sysid %}">{% csrf_token %}{% include "skeleton/web/components/form-fields.html" with form=recovery_form %}<button type="submit" class="btn btn-danger w-full" data-busy-label="{% translate "Pedindo ao agente…" %}">{% include "skeleton/web/components/icon.html" with name="email"|concept_icon class="size-4" only %}{% translate "Pedir a recuperação ao agente" %}</button></form>
   </section>
   {% endif %}
   {% if status_url %}<section class="card"><p class="text-sm/6"><a href="{{ status_url }}" target="_blank" rel="noopener noreferrer">{% translate "Abrir canal independente de acompanhamento" %}</a></p></section>{% endif %}

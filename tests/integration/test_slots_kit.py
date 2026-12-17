@@ -6,6 +6,7 @@ for a customer) through ``NoteService``. Correct contributions pass every step; 
 defect fails at its own step. PostgreSQL with the runtime role.
 """
 
+import dataclasses
 from uuid import UUID, uuid4
 
 import pytest
@@ -29,6 +30,7 @@ pytestmark = [pytest.mark.usefixtures("skeleton_db"), pytest.mark.needs_example_
 ORDERS, CRM = "slots_orders", "slots_crm"
 HIGHLIGHTS, NOTICES, PANELS = f"{ORDERS}.customer_highlights", f"{ORDERS}.customer_notices", f"{ORDERS}.customer_panels"
 ACTIONS, TABS, PORTAL = f"{ORDERS}.customer_actions", f"{ORDERS}.customer_tabs", f"{ORDERS}.portal_notices"
+SUITE, BASE, SIDE = "com.example.slots-suite", "slots_base", "slots_side"
 RECENT_TEMPLATE = "example_notes/widgets/recent.html"
 LEAKY_TEMPLATE = "slots_kit/leaky.html"
 NOTE_TABLE = "example_notes.note"
@@ -171,6 +173,43 @@ def scenario(registry):
     return found
 
 
+@pytest.fixture
+def suite_scenario(registry, monkeypatch):
+    """The slot owner is a required member of a suite and the contributing app is outside it (#1402).
+
+    ``slots_orders`` and ``slots_base`` are the suite's required members; ``slots_crm`` depends on
+    ``slots_orders`` and ``slots_side`` only on ``slots_base``, both outside the suite. Switching
+    ``slots_orders`` off switches the whole suite off, which the core refuses while either is on.
+    """
+    from examples.notes.models import Note
+    from skeleton.system import app_registry
+
+    monkeypatch.setattr(app_registry, "_suites", {})
+    app_registry.unregister_app(CRM)
+    for label, dependencies in ((CRM, (ORDERS,)), (BASE, ()), (SIDE, (BASE,))):
+        app_registry.register_app(dataclasses.replace(manifest(label), dependencies=dependencies))
+    app_registry.register_suite(
+        app_registry.SuiteManifest(
+            suite_id=SUITE,
+            name="Pedidos",
+            description="Fixture of the slot kit tests",
+            version="0.1.0",
+            publisher="example",
+            required=(ORDERS, BASE),
+        )
+    )
+    found = build_service_scenario(Note, slug="slots-kit-suite")
+    for label in (ORDERS, BASE, CRM, SIDE):
+        open_app(label)
+        for organization in (found.a, found.b):
+            activate_app(label, organization.pk)
+    try:
+        yield found
+    finally:
+        for label in (BASE, SIDE):
+            app_registry.unregister_app(label)
+
+
 def customers(scenario):
     def make(organization):
         return {"customer_id": scenario.create(organization, title="Cliente", code=f"C-{uuid4().hex[:6]}").pk}
@@ -239,6 +278,22 @@ def test_the_kit_leaves_the_apps_and_the_registry_as_it_found_them(scenario):
     assert slots._contributions == before and slots._contributions[f"{CRM}.loyalty"].context is loyalty
     with acting_as(scenario.admin_a, scenario.a):
         assert application_state(ORDERS)["enabled"] and application_state(CRM)["enabled"]
+
+
+def test_a_contribution_from_outside_the_suite_of_the_slot_owner_passes(suite_scenario, subtests):
+    from skeleton.system.applications import application_state
+    from skeleton.testing.service_api import acting_as
+
+    for name in (f"{CRM}.loyalty", f"{CRM}.history"):
+        with subtests.test(name):
+            assert contract(name, suite_scenario) == tuple(SLOT_CONTRACT_STEPS)
+    with subtests.test("every app is on again, the one that depends on another member too"):
+        with acting_as(suite_scenario.admin_a, suite_scenario.a):
+            assert all(application_state(label)["enabled"] for label in (ORDERS, BASE, CRM, SIDE))
+    with subtests.test("a defect still fails at its step"):
+        with pytest.raises(SlotContractError) as caught:
+            contract(f"{CRM}.unchecked", suite_scenario)
+        assert caught.value.step == 2
 
 
 def test_resolve_and_render_for_a_person(scenario):

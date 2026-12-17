@@ -21,7 +21,7 @@
       {% csrf_token %}
       {% with form=mode_form %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}{% endwith %}
       <p class="mt-2 text-sm/6 text-body-subtle">{% translate "A mudança vale para todos os membros, é auditada em cada um e exige autenticação recente." %}</p>
-      <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar disponibilidade" %}</button></div>
+      <div class="form-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Salvar disponibilidade" %}</button></div>
     </form>
   </section>
   <section class="card" aria-labelledby="suite-members">
@@ -43,11 +43,11 @@
       <td data-label="{% translate "Ações" %}" class="col-actions">{% if grant.blocked_by %}<span class="text-sm text-body-subtle">{% translate "Bloqueada por" %} {{ grant.blocked_by|join:", " }}</span>{% else %}
         <form method="post" action="{% url 'platform:suite-revoke' suite.suite_id %}" class="row-actions" data-reversible>
           {% csrf_token %}<input type="hidden" name="organization" value="{{ grant.organization_id }}"><input type="hidden" name="expected_revision" value="{{ grant.revision }}">
-          <button type="submit" class="btn btn-danger-outline btn-sm">{% translate "Revogar" %}<span class="sr-only"> {{ grant.name }}</span></button>
+          <button type="submit" class="btn btn-danger-outline btn-sm">{% include "skeleton/web/components/icon.html" with name="no_access"|concept_icon class="size-4" only %}{% translate "Revogar" %}<span class="sr-only"> {{ grant.name }}</span></button>
         </form>{% endif %}</td>
     </tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhuma organização concedida.") hint=_("Conceda a suíte às organizações que podem usá-la.") icon="organization"|concept_icon %}{% endfor %}
     </tbody></table></div>
-    <p class="mt-4"><a class="btn btn-secondary" href="{% url 'platform:suite-grant' suite.suite_id %}">{% translate "Conceder acesso" %}</a></p>
+    <p class="mt-4"><a class="btn btn-secondary" href="{% url 'platform:suite-grant' suite.suite_id %}">{% include "skeleton/web/components/icon.html" with name="security"|concept_icon class="size-4" only %}{% translate "Conceder acesso" %}</a></p>
   </section>
 </div>
 </div>

@@ -17,7 +17,7 @@
 <p class="mb-3 text-body">{% blocktranslate trimmed with date=subscription.current_period_end|moment:"date" day=subscription.billing_anchor_day %}Próxima fatura em {{ date }}; depois, todo dia {{ day }}{% endblocktranslate %}{% if subscription.billing_anchor_day > 28 %} {% translate "ou no último dia do mês" %}{% endif %}.{% if subscription.billing_anchor_reason %} <span class="text-body-subtle">{% translate "Último motivo" %}: {{ subscription.billing_anchor_reason }}</span>{% endif %}</p>
 <form method="post" class="record-form" action="{% url 'platform:organization-billing-action' organization.pk 'day' %}">{% csrf_token %}
 {% include "skeleton/web/components/form-errors.html" with form=day_form %}{% include "skeleton/web/components/form-fields.html" with form=day_form %}
-<div class="form-actions"><button type="submit" class="btn btn-secondary">{% translate "Salvar dia da fatura" %}</button></div></form></section>{% endif %}
+<div class="form-actions"><button type="submit" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Salvar dia da fatura" %}</button></div></form></section>{% endif %}
 
 {% if meters %}<section class="mb-8" aria-labelledby="usage-heading"><h2 id="usage-heading" class="section-heading">{% translate "Uso neste período" %}</h2>
 <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Medidor" %}</th><th scope="col" class="col-num">{% translate "Usado" %}</th><th scope="col" class="col-num">{% translate "Incluído" %}</th><th scope="col" class="col-num">{% translate "Limite" %}</th><th scope="col">{% translate "Acima da franquia" %}</th></tr></thead><tbody>
@@ -27,7 +27,7 @@
 <section class="mb-8" aria-labelledby="invoices-heading"><h2 id="invoices-heading" class="section-heading">{% translate "Faturas" %}</h2>
 <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Número" %}</th><th scope="col" class="col-num">{% translate "Valor" %}</th><th scope="col" class="col-date">{% translate "Vencimento" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead><tbody>
 {% for invoice in invoices %}<tr><td data-label="{% translate "Número" %}"><code class="cell-primary">{{ invoice.number }}</code></td><td data-label="{% translate "Valor" %}" class="col-num">{{ invoice.total|money:invoice.currency }}</td><td data-label="{% translate "Vencimento" %}" class="col-date">{{ invoice.due_at|moment:"date" }}</td><td data-label="{% translate "Situação" %}">{{ invoice.status|status_badge:"invoice" }}{% if invoice.status_note %}<span class="cell-secondary">{{ invoice.status_note }}</span>{% endif %}</td>
-<td data-label="" class="col-actions"><div class="row-actions">{% if invoice.status == "open" or invoice.status == "uncollectible" %}<a class="btn btn-secondary btn-sm" href="{% url 'platform:organization-billing-action' organization.pk 'paid' %}?invoice={{ invoice.pk }}">{% translate "Baixa manual" %}</a>{% endif %}{% if invoice.status == "open" %}<a class="btn btn-danger-outline btn-sm" href="{% url 'platform:organization-billing-action' organization.pk 'void' %}?invoice={{ invoice.pk }}">{% translate "Anular" %}</a>{% endif %}</div></td></tr>
+<td data-label="" class="col-actions"><div class="row-actions">{% if invoice.status == "open" or invoice.status == "uncollectible" %}<a class="btn btn-secondary btn-sm" href="{% url 'platform:organization-billing-action' organization.pk 'paid' %}?invoice={{ invoice.pk }}">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{% translate "Baixa manual" %}</a>{% endif %}{% if invoice.status == "open" %}<a class="btn btn-danger-outline btn-sm" href="{% url 'platform:organization-billing-action' organization.pk 'void' %}?invoice={{ invoice.pk }}">{% include "skeleton/web/components/icon.html" with name="no_access"|concept_icon class="size-4" only %}{% translate "Anular" %}</a>{% endif %}</div></td></tr>
 {% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhuma fatura.") hint=_("As faturas aparecem aqui a partir do primeiro ciclo de cobrança.") icon="billing"|concept_icon %}{% endfor %}
 </tbody></table></div></section>
 
@@ -40,10 +40,10 @@
 <section class="mb-8" aria-labelledby="extend-heading"><h2 id="extend-heading" class="section-heading">{% translate "Prorrogação de acesso" %}</h2>
 <form method="post" class="record-form" action="{% url 'platform:organization-billing-action' organization.pk 'extend' %}">{% csrf_token %}
 {% include "skeleton/web/components/form-errors.html" with form=extend_form %}{% include "skeleton/web/components/form-fields.html" with form=extend_form %}
-<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar prorrogação" %}</button></div></form></section>
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Salvar prorrogação" %}</button></div></form></section>
 
 <section class="mb-8" aria-labelledby="courtesy-heading"><h2 id="courtesy-heading" class="section-heading">{% translate "Cortesia" %}</h2>
 <form method="post" class="record-form" action="{% url 'platform:organization-billing-action' organization.pk 'courtesy' %}">{% csrf_token %}
 {% include "skeleton/web/components/form-errors.html" with form=courtesy_form %}{% include "skeleton/web/components/form-fields.html" with form=courtesy_form %}
-<div class="form-actions"><button type="submit" class="btn btn-secondary">{% translate "Conceder cortesia" %}</button></div></form></section>
+<div class="form-actions"><button type="submit" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="security"|concept_icon class="size-4" only %}{% translate "Conceder cortesia" %}</button></div></form></section>
 {% endblock %}

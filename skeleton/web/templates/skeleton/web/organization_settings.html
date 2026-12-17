@@ -24,7 +24,7 @@
   {% if custom_domains %}<p class="mt-2"><a href="{% url 'web:site-domains' organization_id %}">{% translate "Domínios próprios" %}</a></p>{% endif %}
 </section>
 {% endif %}
-<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar configurações" %}</button><a class="btn btn-secondary" href="{{ cancel_url }}">{% translate "Cancelar" %}</a></div>
+<div class="form-actions"><a class="btn btn-secondary" href="{{ cancel_url }}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Salvar configurações" %}</button></div>
 </form>
 {# Marca e identificador (#1323): cada um muda na sua própria tela, fora do formulário acima; lado a lado, com o estado atual e a ação. #}
 <section aria-labelledby="assets-heading" class="mt-10">

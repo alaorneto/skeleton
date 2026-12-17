@@ -10,7 +10,7 @@
 <section class="card mb-5" aria-labelledby="plan-agent">
   <h2 id="plan-agent">{% translate "Agente de deployment" %} {{ artifact.agent.version }}</h2>
   {% if agent_offer.self_update %}<p class="mt-1 mb-4 text-sm/6 text-body">{% if artifact.agent.protocol and artifact.agent.protocol.supported and not agent_offer.before_core %}{% translate "Este pacote traz um agente mais novo, opcional: o agente atual instala esta release. Se quiser atualizá-lo, ele monta um ambiente novo, testa e reinicia; o site continua no ar, e depois a página segue sozinha para o plano do núcleo." %}{% else %}{% translate "Este pacote traz um agente mais novo. Atualize o agente antes do núcleo: ele monta um ambiente novo, testa e reinicia. Só o agente reinicia; o site continua no ar, e depois a página segue sozinha para o plano do núcleo." %}{% endif %}</p>
-  <form method="post" action="{% url 'platform:updates-agent' %}">{% csrf_token %}<input type="hidden" name="release" value="{{ artifact.digest }}">{% if artifact.core.digest %}<input type="hidden" name="artifacts" value="{{ artifact.core.digest }}">{% endif %}<button type="submit" class="btn btn-secondary" data-busy-label="{% translate "Pedindo ao agente…" %}">{% translate "Atualizar agente" %}</button></form>
+  <form method="post" action="{% url 'platform:updates-agent' %}">{% csrf_token %}<input type="hidden" name="release" value="{{ artifact.digest }}">{% if artifact.core.digest %}<input type="hidden" name="artifacts" value="{{ artifact.core.digest }}">{% endif %}<button type="submit" class="btn btn-secondary" data-busy-label="{% translate "Pedindo ao agente…" %}">{% include "skeleton/web/components/icon.html" with name="refresh" class="size-4" only %}{% translate "Atualizar agente" %}</button></form>
   {% else %}<p class="mt-1 text-sm/6 text-body">{% translate "Este pacote traz um agente mais novo, e este agente não se atualiza sozinho." %}</p>{% include "skeleton/web/platform/updates/agent-manual.html" with manual=agent_offer.manual %}{% endif %}
 </section>
 {% endif %}
@@ -26,7 +26,7 @@
   <ul class="mt-4 space-y-3">{% for problem in problems %}<li class="rounded-base border border-default bg-neutral-secondary-soft p-3 text-sm/6">{{ problem.text }}
   {% if problem.suggestions %}<fieldset class="mt-2"><legend class="sr-only">{% translate "Sugestões para este item" %}</legend><ul class="space-y-2">{% for suggestion in problem.suggestions %}<li><label class="flex items-center gap-2"><input type="checkbox" name="suggestion" value="{{ suggestion.value }}"{% if suggestion.checked %} checked{% endif %}><span>{% if problem.upgrade %}{% translate "Atualizar" %}{% else %}{% translate "Adicionar" %}{% endif %} {{ suggestion.component_id }} {{ suggestion.version }} <span class="text-body-subtle">({% translate "fonte" %} {{ suggestion.source_id }})</span></span></label></li>{% endfor %}</ul></fieldset>{% endif %}
   </li>{% endfor %}</ul>
-  {% if problem_suggestions %}<div class="form-actions"><button type="submit" class="btn btn-secondary" data-busy-label="{% translate "Buscando os pacotes…" %}">{% translate "Incluir selecionados no plano" %}</button></div>{% endif %}
+  {% if problem_suggestions %}<div class="form-actions"><button type="submit" class="btn btn-secondary" data-busy-label="{% translate "Buscando os pacotes…" %}">{% include "skeleton/web/components/icon.html" with name="plus" class="size-4" only %}{% translate "Incluir selecionados no plano" %}</button></div>{% endif %}
   </form>
 </section>
 {% endif %}
@@ -35,7 +35,7 @@
   <h2 id="plan-next">{% translate "Próxima etapa: conferir o impacto" %}</h2>
   <p class="mt-1 text-sm/6 text-body">{% translate "O agente prepara uma cópia da instalação com a mudança, instala os pacotes e roda os checks, sem tocar no site. Leva alguns instantes; a página seguinte se atualiza sozinha." %}</p>
   {% if plan_values.action == "uninstall" %}<p class="mt-3 text-sm/6 text-body">{% translate "Retirar o código preserva os dados e as migrations históricas. Não existe exclusão de dados pela interface." %}</p>{% endif %}
-  <div class="form-actions"><button type="submit" class="btn btn-primary" data-busy-label="{% translate "Gerando o plano…" %}">{% translate "Conferir o impacto" %}{% include "skeleton/web/components/icon.html" with name="arrow-right" %}</button><a class="btn btn-ghost" href="{{ area_meta.url }}">{% translate "Voltar" %}</a></div>
+  <div class="form-actions"><button type="submit" class="btn btn-primary" data-busy-label="{% translate "Gerando o plano…" %}">{% translate "Conferir o impacto" %}{% include "skeleton/web/components/icon.html" with name="arrow-right" %}</button><a class="btn btn-ghost" href="{{ area_meta.url }}">{% include "skeleton/web/components/icon.html" with name="arrow-left" class="size-4" only %}{% translate "Voltar" %}</a></div>
 </form>
 <p class="mt-6 text-sm/6 text-body"><a href="{% url 'platform:updates-plan' %}?manual=1&amp;action={{ plan_values.action|urlencode }}&amp;artifacts={{ plan_values.artifacts|urlencode }}&amp;app_ids={{ plan_values.app_ids|urlencode }}">{% translate "Plano manual (avançado)" %}</a>: {% translate "para combinar pacotes num só plano ou repetir um plano pelo digest." %}</p>
 {% endblock %}

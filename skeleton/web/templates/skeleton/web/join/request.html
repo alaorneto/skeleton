@@ -10,7 +10,7 @@
 {% csrf_token %}
 {% include "skeleton/web/components/form-errors.html" %}
 {% include "skeleton/web/components/form-fields.html" %}
-<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Enviar pedido" %}</button><a class="btn btn-secondary" href="{% url 'web:join' %}">{% translate "Cancelar" %}</a></div>
+<div class="form-actions"><a class="btn btn-secondary" href="{% url 'web:join' %}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="arrow-up-tray" class="size-4" only %}{% translate "Enviar pedido" %}</button></div>
 </form>
 </div>
 {% endblock %}

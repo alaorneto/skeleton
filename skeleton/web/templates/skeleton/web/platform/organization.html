@@ -18,7 +18,7 @@
       {% csrf_token %}
       {% include "skeleton/web/components/form-errors.html" %}
       {% include "skeleton/web/components/form-fields.html" %}
-      <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar organização" %}</button><a class="btn btn-secondary" href="{% url 'platform:organizations' %}">{% translate "Cancelar" %}</a></div>
+      <div class="form-actions"><a class="btn btn-secondary" href="{% url 'platform:organizations' %}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Salvar organização" %}</button></div>
     </form>
   </section>
   <section class="card" aria-labelledby="organization-meta">
@@ -47,7 +47,7 @@
       {% csrf_token %}
       {% with form=admin_form %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}{% endwith %}
       <p class="mt-2 text-sm/6 text-body-subtle">{% translate "A designação é auditada em nome de quem a fez e exige autenticação recente. Ela não dá à administração da plataforma acesso à organização." %}</p>
-      <div class="form-actions"><button type="submit" class="btn btn-secondary">{% translate "Designar administrador" %}</button></div>
+      <div class="form-actions"><button type="submit" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="external_people"|concept_icon class="size-4" only %}{% translate "Designar administrador" %}</button></div>
     </form>
     {% else %}
     <p class="mt-4 text-sm/6 text-body-subtle">{% translate "Reative a organização para designar administradores." %}</p>
@@ -56,12 +56,12 @@
   {% if bundle.choices or bundle.addon_choices or bundle.addons %}<section class="card lg:col-span-2" aria-labelledby="organization-bundle">
     <h2 id="organization-bundle">{% translate "Pacotes" %}</h2>
     <p class="mt-1 text-sm/6 text-body-subtle">{% translate "Pacote base:" %} <strong>{% if bundle.current %}{{ bundle.current.label }}{% else %}{% translate "nenhum" %}{% endif %}</strong>{% if bundle.scheduled %} · {% blocktranslate with bundle=bundle.scheduled.label when=bundle.scheduled_for|moment %}troca para {{ bundle }} em {{ when }}{% endblocktranslate %}{% endif %}. {% translate "Trocar ativa as apps do pacote novo e desativa só as que nenhum pacote vigente traz; a pré-visualização mostra o efeito nos limites de membros e de armazenamento." %}</p>
-    {% if bundle.choices %}<form method="get" action="{% url 'platform:organization-bundle' subject.pk %}" class="mt-4 toolbar"><label class="sr-only" for="bundle-choice">{% translate "Pacote base" %}</label><select id="bundle-choice" name="bundle">{% for choice in bundle.choices %}<option value="{{ choice.code }}"{% if bundle.current.pk == choice.pk %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}</select><button type="submit" class="btn btn-secondary btn-sm">{% translate "Pré-visualizar" %}</button></form>{% endif %}
+    {% if bundle.choices %}<form method="get" action="{% url 'platform:organization-bundle' subject.pk %}" class="mt-4 toolbar"><label class="sr-only" for="bundle-choice">{% translate "Pacote base" %}</label><select id="bundle-choice" name="bundle">{% for choice in bundle.choices %}<option value="{{ choice.code }}"{% if bundle.current.pk == choice.pk %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}</select><button type="submit" class="btn btn-secondary btn-sm">{% include "skeleton/web/components/icon.html" with name="eye" class="size-4" only %}{% translate "Pré-visualizar" %}</button></form>{% endif %}
     <h3 class="mt-5 text-base">{% translate "Add-ons" %}</h3>
     <ul class="mt-2 space-y-2" aria-label="{% translate "Add-ons da organização" %}">
-      {% for row in bundle.addons %}<li class="flex flex-wrap items-center gap-2"><span>{{ row.bundle.label }}</span>{% if row.ends_at %}<span class="text-sm text-body-subtle">{% blocktranslate with when=row.ends_at|moment %}sai em {{ when }}{% endblocktranslate %}</span>{% elif subject.is_active %}<form method="post" action="{% url 'platform:organization-addons' subject.pk %}" data-reversible>{% csrf_token %}<input type="hidden" name="action" value="remove"><input type="hidden" name="bundle" value="{{ row.bundle.code }}"><button type="submit" class="btn btn-danger-outline btn-sm">{% translate "Remover" %}<span class="sr-only"> {{ row.bundle.label }}</span></button></form>{% endif %}</li>{% empty %}<li class="text-body-subtle">{% translate "Nenhum add-on." %}</li>{% endfor %}
+      {% for row in bundle.addons %}<li class="flex flex-wrap items-center gap-2"><span>{{ row.bundle.label }}</span>{% if row.ends_at %}<span class="text-sm text-body-subtle">{% blocktranslate with when=row.ends_at|moment %}sai em {{ when }}{% endblocktranslate %}</span>{% elif subject.is_active %}<form method="post" action="{% url 'platform:organization-addons' subject.pk %}" data-reversible>{% csrf_token %}<input type="hidden" name="action" value="remove"><input type="hidden" name="bundle" value="{{ row.bundle.code }}"><button type="submit" class="btn btn-danger-outline btn-sm">{% include "skeleton/web/components/icon.html" with name="trash" class="size-4" only %}{% translate "Remover" %}<span class="sr-only"> {{ row.bundle.label }}</span></button></form>{% endif %}</li>{% empty %}<li class="text-body-subtle">{% translate "Nenhum add-on." %}</li>{% endfor %}
     </ul>
-    {% if bundle.addon_choices and subject.is_active %}<form method="post" action="{% url 'platform:organization-addons' subject.pk %}" class="mt-4 toolbar">{% csrf_token %}<input type="hidden" name="action" value="add"><label class="sr-only" for="addon-choice">{% translate "Add-on" %}</label><select id="addon-choice" name="bundle">{% for choice in bundle.addon_choices %}<option value="{{ choice.code }}">{{ choice.label }}</option>{% endfor %}</select><button type="submit" class="btn btn-secondary btn-sm">{% translate "Adicionar" %}</button></form>{% endif %}
+    {% if bundle.addon_choices and subject.is_active %}<form method="post" action="{% url 'platform:organization-addons' subject.pk %}" class="mt-4 toolbar">{% csrf_token %}<input type="hidden" name="action" value="add"><label class="sr-only" for="addon-choice">{% translate "Add-on" %}</label><select id="addon-choice" name="bundle">{% for choice in bundle.addon_choices %}<option value="{{ choice.code }}">{{ choice.label }}</option>{% endfor %}</select><button type="submit" class="btn btn-secondary btn-sm">{% include "skeleton/web/components/icon.html" with name="plus" class="size-4" only %}{% translate "Adicionar" %}</button></form>{% endif %}
   </section>{% endif %}
   <section class="lg:col-span-2" aria-labelledby="organization-applications">
     <h2 id="organization-applications" class="section-heading">Aplicativos</h2>
@@ -75,10 +75,10 @@
       <td data-label="{% translate "Em uso" %}">{% if app.effective %}{{ "active"|status_badge:"Sim" }}{% elif app.enabled %}{{ "past_due"|status_badge:"Bloqueada" }}{% else %}{{ "inactive"|status_badge:"Não" }}{% endif %}</td>
       <td data-label="{% translate "Membros" %}" class="col-num">{% if row.members %}+{{ row.members }}{% else %}—{% endif %}</td>
       <td data-label="{% translate "Ações" %}" class="col-actions">{% if subject.is_active and row.offered %}<div class="row-actions">{% if app.effective %}
-        <form method="post" action="{% url 'platform:organization-app-unassign' subject.pk app.app_label %}" data-reversible>{% csrf_token %}<button type="submit" class="btn btn-danger-outline btn-sm">{% translate "Retirar" %}<span class="sr-only"> {{ app.label }}</span></button></form>
+        <form method="post" action="{% url 'platform:organization-app-unassign' subject.pk app.app_label %}" data-reversible>{% csrf_token %}<button type="submit" class="btn btn-danger-outline btn-sm">{% include "skeleton/web/components/icon.html" with name="no_access"|concept_icon class="size-4" only %}{% translate "Retirar" %}<span class="sr-only"> {{ app.label }}</span></button></form>
       {% else %}
-        <form method="post" action="{% url 'platform:organization-app-assign' subject.pk app.app_label %}">{% csrf_token %}<button type="submit" class="btn btn-secondary btn-sm">{% translate "Atribuir" %}<span class="sr-only"> {{ app.label }}</span></button></form>
-      {% endif %}</div>{% elif not row.offered and subject.is_active %}<a class="btn btn-secondary btn-sm" href="{% url 'platform:app-availability' app.app_label %}">{% translate "Liberar" %}<span class="sr-only"> {{ app.label }}</span></a>{% endif %}</td>
+        <form method="post" action="{% url 'platform:organization-app-assign' subject.pk app.app_label %}">{% csrf_token %}<button type="submit" class="btn btn-secondary btn-sm">{% include "skeleton/web/components/icon.html" with name="external_people"|concept_icon class="size-4" only %}{% translate "Atribuir" %}<span class="sr-only"> {{ app.label }}</span></button></form>
+      {% endif %}</div>{% elif not row.offered and subject.is_active %}<a class="btn btn-secondary btn-sm" href="{% url 'platform:app-availability' app.app_label %}">{% include "skeleton/web/components/icon.html" with name="security"|concept_icon class="size-4" only %}{% translate "Liberar" %}<span class="sr-only"> {{ app.label }}</span></a>{% endif %}</td>
     </tr>{% endwith %}{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=6 message="Nenhum aplicativo instalado." hint=_("Instale aplicativos em Atualizações de aplicativos para liberá-los aqui.") icon="apps"|concept_icon %}{% endfor %}
     </tbody></table></div>
   </section>
@@ -86,29 +86,29 @@
     <h2 id="organization-identity">Provedores de identidade</h2>
     <p class="mt-1 text-sm/6 text-body-subtle">Login corporativo ligado a esta organização. Quem entra por ele (JIT, papel, domínios) é decidido pela própria organização.</p>
     <ul class="mt-4 space-y-1">{% for row in identity_providers %}<li><a href="{% url 'platform:identity-provider' row.pk %}">{{ row.name }}</a> <span class="text-sm text-body-subtle">{{ row.get_protocol_display }} · {% if row.enabled %}ativo{% else %}desligado{% endif %}</span></li>{% empty %}<li class="text-body-subtle">Nenhum provedor cadastrado no banco.</li>{% endfor %}</ul>
-    <p class="mt-4"><a class="btn btn-secondary" href="{% url 'platform:identity-provider-create' %}?protocol=oidc">Cadastrar provedor</a></p>
+    <p class="mt-4"><a class="btn btn-secondary" href="{% url 'platform:identity-provider-create' %}?protocol=oidc">{% include "skeleton/web/components/icon.html" with name="plus" class="size-4" only %}Cadastrar provedor</a></p>
   </section>
   <section class="card" aria-labelledby="organization-billing">
     <h2 id="organization-billing">{% translate "Cobrança" %}</h2>
     <p class="mt-1 text-sm/6 text-body-subtle">{% translate "Assinatura, faturas, pagamentos, baixa manual, prorrogação e cortesia." %}</p>
-    <p class="mt-4"><a class="btn btn-secondary" href="{% url 'platform:organization-billing' subject.pk %}">{% translate "Abrir a cobrança" %}</a></p>
+    <p class="mt-4"><a class="btn btn-secondary" href="{% url 'platform:organization-billing' subject.pk %}">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{% translate "Abrir a cobrança" %}</a></p>
   </section>
   <section class="card" aria-labelledby="organization-limits">
     <h2 id="organization-limits">{% translate "Limites" %}</h2>
     <p class="mt-1 text-sm/6 text-body-subtle">{% translate "De onde vem cada limite (padrão da instância, apps, cobrança) e o ajuste da plataforma para esta organização." %}</p>
-    <p class="mt-4"><a class="btn btn-secondary" href="{% url 'platform:organization-limits' subject.pk %}">{% translate "Abrir os limites" %}</a></p>
+    <p class="mt-4"><a class="btn btn-secondary" href="{% url 'platform:organization-limits' subject.pk %}">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{% translate "Abrir os limites" %}</a></p>
   </section>
   <section class="card" aria-labelledby="organization-locks">
     <h2 id="organization-locks">{% translate "Configurações travadas" %}</h2>
     <p class="mt-1 text-sm/6 text-body-subtle">{% translate "Valores que a plataforma fixa nesta organização: ela vê o campo desabilitado e não consegue mudá-lo." %}</p>
-    <p class="mt-4"><a class="btn btn-secondary" href="{% url 'platform:organization-settings' subject.pk %}">{% translate "Abrir as travas" %}</a></p>
+    <p class="mt-4"><a class="btn btn-secondary" href="{% url 'platform:organization-settings' subject.pk %}">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{% translate "Abrir as travas" %}</a></p>
   </section>
   <section class="card lg:col-span-2" aria-labelledby="organization-storage">
     <h2 id="organization-storage">{% translate "Armazenamento" %}</h2>
     <p class="mt-1 text-sm/6 text-body-subtle">{% translate "Soma dos anexos vivos da organização. Um upload ou restauração acima da cota é recusado; a recontagem diária corrige o contador." %}</p>
     <dl class="meta-list mt-4">
       <div><dt>{% translate "Local de armazenamento" %}</dt><dd>{% if storage_location.current %}{{ storage_location.current.label }}{% else %}{% translate "Armazenamento da instância" %}{% endif %}{% if storage_location.choices %}
-        <form method="post" action="{% url 'platform:organization-storage-location' subject.pk %}" class="mt-2 toolbar">{% csrf_token %}<label class="sr-only" for="storage-location">{% translate "Local" %}</label><select id="storage-location" name="location"><option value="">{% translate "Armazenamento da instância" %}</option>{% for choice in storage_location.choices %}<option value="{{ choice.pk }}"{% if storage_location.current.pk == choice.pk %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}</select><button type="submit" class="btn btn-secondary btn-sm">{% translate "Trocar" %}</button></form>{% endif %}</dd></div>
+        <form method="post" action="{% url 'platform:organization-storage-location' subject.pk %}" class="mt-2 toolbar">{% csrf_token %}<label class="sr-only" for="storage-location">{% translate "Local" %}</label><select id="storage-location" name="location"><option value="">{% translate "Armazenamento da instância" %}</option>{% for choice in storage_location.choices %}<option value="{{ choice.pk }}"{% if storage_location.current.pk == choice.pk %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}</select><button type="submit" class="btn btn-secondary btn-sm">{% include "skeleton/web/components/icon.html" with name="refresh" class="size-4" only %}{% translate "Trocar" %}</button></form>{% endif %}</dd></div>
       <div><dt>{% translate "Em uso" %}</dt><dd>{{ storage.bytes_used|filesizeformat }}</dd></div>
       <div><dt>{% translate "Cota" %}</dt><dd>{% if storage.quota_bytes is None %}{% translate "Ilimitada" %}{% else %}{{ storage.quota_bytes|filesizeformat }}{% endif %}{% if not storage.overridden %} {{ "default"|marker:_("Padrão da instância") }}{% endif %}</dd></div>
       <div><dt>{% translate "Última recontagem" %}</dt><dd>{% if storage.recounted_at %}{{ storage.recounted_at|moment }}{% else %}{% translate "Ainda não recontado" %}{% endif %}</dd></div>
@@ -117,7 +117,7 @@
       {% csrf_token %}
       {% with form=quota_form %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}{% endwith %}
       <p class="mt-2 text-sm/6 text-body-subtle">{% translate "A alteração é auditada e exige autenticação recente." %}</p>
-      <div class="form-actions"><button type="submit" class="btn btn-secondary">{% translate "Salvar cota" %}</button></div>
+      <div class="form-actions"><button type="submit" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Salvar cota" %}</button></div>
     </form>
   </section>
 </div>

@@ -1,4 +1,4 @@
-{% extends "skeleton/web/platform/base.html" %}
+{% extends "skeleton/web/platform/base.html" %}{% load skeleton_format %}
 {% load i18n %}{% block page_title %}{% translate "Exportar tema" %}{% endblock %}
 {% block content %}
 <div>
@@ -10,7 +10,7 @@
   {% include "skeleton/web/components/error-summary.html" with message=error title=_("Não foi possível exportar") extra_class="mb-4" %}
   <p class="confirmation">{% translate "Baixa um pacote de tema (.zip) no formato que a instalação aceita, para levar a outra instância ou guardar no repositório do projeto. Um tema que não veio de pacote recebe um id local (local.theme.…): troque-o antes de publicar." %}</p>
   <p><label><input type="checkbox" name="include_brand"> {% translate "Incluir a marca da instância (nome, rodapé, logo e ícone enviados)" %}</label></p>
-  <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Baixar pacote" %}</button><a class="btn btn-secondary" href="{{ cancel_url }}">{% translate "Cancelar" %}</a></div>
+  <div class="form-actions"><a class="btn btn-secondary" href="{{ cancel_url }}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="transfers"|concept_icon class="size-4" only %}{% translate "Baixar pacote" %}</button></div>
 </form>
 </div>
 {% endblock %}

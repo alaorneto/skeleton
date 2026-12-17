@@ -9,8 +9,8 @@
 </div></div>
 {% if data_rows %}<section class="card" aria-labelledby="flow-data"><h2 id="flow-data" class="mb-4">{% translate "Dados do processo" %}</h2><dl class="meta-list">{% for item in data_rows %}<div><dt>{{ item.label }}</dt><dd>{% if item.person %}{{ item.value|person:people }}{% else %}{{ item.value|default_if_none:"—" }}{% endif %}</dd></div>{% endfor %}</dl></section>{% endif %}
 {% if detail.can_claim or detail.can_release %}<section class="card mt-5"><div class="form-actions">
-  {% if detail.can_claim %}<form method="post">{% csrf_token %}<input type="hidden" name="revision" value="{{ task.revision }}"><button type="submit" name="operation" value="claim" class="btn btn-secondary">{% translate "Assumir a tarefa" %}</button></form>{% endif %}
-  {% if detail.can_release %}<form method="post">{% csrf_token %}<input type="hidden" name="revision" value="{{ task.revision }}"><button type="submit" name="operation" value="release" class="btn btn-secondary">{% translate "Devolver à fila" %}</button></form>{% endif %}
+  {% if detail.can_claim %}<form method="post">{% csrf_token %}<input type="hidden" name="revision" value="{{ task.revision }}"><button type="submit" name="operation" value="claim" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Assumir a tarefa" %}</button></form>{% endif %}
+  {% if detail.can_release %}<form method="post">{% csrf_token %}<input type="hidden" name="revision" value="{{ task.revision }}"><button type="submit" name="operation" value="release" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Devolver à fila" %}</button></form>{% endif %}
 </div></section>{% endif %}
 {% if detail.can_act %}
 <form method="post" class="card mt-5"{% if task.kind == "approval" %} data-decision{% elif has_danger %} data-confirms{% endif %}>
@@ -18,9 +18,9 @@
   {% include "skeleton/web/components/form-errors.html" %}
   {% include "skeleton/web/components/form-fields.html" %}
   <div class="form-actions">
-  {% if task.kind == "approval" %}<button type="submit" name="operation" value="approved" class="btn btn-primary">{% translate "Aprovar" %}</button><button type="submit" name="operation" value="rejected" class="btn btn-danger-outline">{% translate "Rejeitar" %}</button>
-  {% else %}{% for action in detail.actions %}<button type="submit" name="operation" value="{{ action.key }}" class="btn {% if action.danger %}btn-danger-outline{% elif action.key == primary_action %}btn-primary{% else %}btn-secondary{% endif %}">{{ action.label }}</button>{% endfor %}{% endif %}
-  <a class="btn btn-secondary" href="{% url 'flows:tasks' organization_id %}">{% translate "Voltar" %}</a></div>
+  {% if task.kind == "approval" %}<button type="submit" name="operation" value="approved" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check-circle" class="size-4" only %}{% translate "Aprovar" %}</button><button type="submit" name="operation" value="rejected" class="btn btn-danger-outline">{% include "skeleton/web/components/icon.html" with name="warning" class="size-4" only %}{% translate "Rejeitar" %}</button>
+  {% else %}{% for action in detail.actions %}<button type="submit" name="operation" value="{{ action.key }}" class="btn {% if action.danger %}btn-danger-outline{% elif action.key == primary_action %}btn-primary{% else %}btn-secondary{% endif %}">{% if action.danger %}{% include "skeleton/web/components/icon.html" with name="warning" class="size-4" only %}{% else %}{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% endif %}{{ action.label }}</button>{% endfor %}{% endif %}
+  <a class="btn btn-secondary" href="{% url 'flows:tasks' organization_id %}">{% include "skeleton/web/components/icon.html" with name="arrow-left" class="size-4" only %}{% translate "Voltar" %}</a></div>
 </form>
 {% elif form.non_field_errors %}<div class="card mt-5">{% include "skeleton/web/components/form-errors.html" %}</div>{% endif %}
 {% if reassign_form %}
@@ -28,7 +28,7 @@
 <form method="post">{% csrf_token %}<input type="hidden" name="revision" value="{{ task.revision }}">
   {% include "skeleton/web/components/form-errors.html" with form=reassign_form %}
   {% include "skeleton/web/components/form-fields.html" with form=reassign_form %}
-  <div class="form-actions"><button type="submit" name="operation" value="reassign" class="btn btn-secondary">{% translate "Reatribuir a tarefa" %}</button></div>
+  <div class="form-actions"><button type="submit" name="operation" value="reassign" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Reatribuir a tarefa" %}</button></div>
 </form></section>
 {% endif %}
 </div>

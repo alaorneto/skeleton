@@ -140,6 +140,34 @@ GROUPS: tuple[Group, ...] = (
 )
 
 
+_TAB_ICONS = {
+    "overview": "home",
+    "notifications": "bell",
+    "organizations": "building",
+    "organization-policy": "settings",
+    "domains": "globe",
+    "users": "users",
+    "identity-providers": "key",
+    "privacy": "shield",
+    "apps": "puzzle-piece",
+    "packages": "cube",
+    "updates-apps": "refresh",
+    "native-clients": "device-phone",
+    "billing": "credit-card",
+    "instance": "settings",
+    "updates": "arrow-up-circle",
+    "nodes": "rectangle-group",
+    "jobs": "queue-list",
+    "appearance": "paint-brush",
+    "catalog": "table",
+    "storage": "database",
+    "audit": "document-search",
+    "api-clients": "command-line",
+    "remote-instances": "server",
+    "insights": "chart-bar",
+}
+
+
 def _allowed(tab: Tab, *, admin: bool, capabilities: Any) -> bool:
     if not tab.guard:
         return True
@@ -180,6 +208,7 @@ def navigation(
                 {
                     "label": tab.label,
                     "url": reverse(f"platform:{tab.url_name}"),
+                    "icon": _TAB_ICONS[tab.url_name],
                     "current": tab is current_tab,
                     "attention": _attention(tab, facts),
                 }

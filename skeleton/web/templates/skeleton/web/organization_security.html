@@ -21,7 +21,7 @@
 {% csrf_token %}
 {% include 'skeleton/web/components/form-errors.html' %}
 {% include 'skeleton/web/components/form-fields.html' with form=form %}
-<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar política de MFA" %}</button><a class="btn btn-secondary" href="{{ cancel_url }}">{% translate "Cancelar" %}</a></div>
+<div class="form-actions"><a class="btn btn-secondary" href="{{ cancel_url }}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Salvar política de MFA" %}</button></div>
 </form>
 </div>
 {% endblock %}

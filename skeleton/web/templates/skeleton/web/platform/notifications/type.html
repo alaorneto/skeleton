@@ -20,9 +20,9 @@
   <h2 id="sending-heading" class="section-heading">{% translate "Envio" %}</h2>
   {% if kind.mandatory %}<p class="text-sm/6 text-body">{% translate "Aviso obrigatório: sempre chega à caixa de quem deve recebê-lo. Os canais abaixo valem para quem não escolheu outra coisa nas preferências." %}</p>
   {% elif enabled %}<p class="text-sm/6 text-body">{% translate "Ligado: as organizações enviam este aviso." %}</p>
-  <div class="form-actions"><a class="btn btn-danger-outline" href="{% url 'platform:notification-type-switch' kind.code 'disable' %}">{% translate "Desligar aviso" %}</a></div>
+  <div class="form-actions"><a class="btn btn-danger-outline" href="{% url 'platform:notification-type-switch' kind.code 'disable' %}">{% include "skeleton/web/components/icon.html" with name="no_access"|concept_icon class="size-4" only %}{% translate "Desligar aviso" %}</a></div>
   {% else %}<p class="text-sm/6 text-body">{% translate "Desligado: nenhuma organização envia este aviso." %}</p>
-  <form method="post" action="{% url 'platform:notification-type-switch' kind.code 'enable' %}" class="form-actions">{% csrf_token %}<input type="hidden" name="revision" value="{{ state.revision|default_if_none:'' }}"><button type="submit" class="btn btn-secondary">{% translate "Ligar aviso" %}</button></form>
+  <form method="post" action="{% url 'platform:notification-type-switch' kind.code 'enable' %}" class="form-actions">{% csrf_token %}<input type="hidden" name="revision" value="{{ state.revision|default_if_none:'' }}"><button type="submit" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Ligar aviso" %}</button></form>
   {% endif %}
   <form method="post" action="{% url 'platform:notification-type-channels' kind.code %}" class="mt-6">
     {% csrf_token %}<input type="hidden" name="revision" value="{{ state.revision|default_if_none:'' }}">
@@ -30,7 +30,7 @@
       <p class="helptext">{% if channels_from_instance %}{% translate "Escolhidos pela plataforma." %}{% else %}{% translate "Os do próprio aviso." %}{% endif %} {% translate "Valem para quem não escolheu outra coisa nas preferências." %}</p>
       <div class="mt-2 flex flex-wrap gap-4">{% for channel in channel_choices %}<label class="flex items-center gap-2"><input type="checkbox" name="channels" value="{{ channel.value }}"{% if channel.checked %} checked{% endif %}>{{ channel.label }}</label>{% endfor %}</div>
     </fieldset>
-    <div class="form-actions"><button type="submit" class="btn btn-secondary">{% translate "Salvar canais" %}</button></div>
+    <div class="form-actions"><button type="submit" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Salvar canais" %}</button></div>
   </form>
 </section>
 
@@ -51,7 +51,7 @@
       <div class="form-field"><label for="body-{{ text.language }}">{% translate "Texto" %} <span class="optional">{% translate "(opcional)" %}</span></label><textarea id="body-{{ text.language }}" name="body" rows="4" maxlength="2000"{% if text.errors.body %} aria-invalid="true" aria-describedby="body-{{ text.language }}-error"{% endif %}>{{ text.body }}</textarea>{% if text.errors.body %}<ul class="errorlist" id="body-{{ text.language }}-error">{% for error in text.errors.body %}<li>{{ error }}</li>{% endfor %}</ul>{% endif %}</div>
     </div>
     <div class="mt-4 rounded-base border border-default p-4" aria-label="{% translate "Prévia" %}"><p class="text-xs font-medium text-body-subtle label-case">{% translate "Prévia" %}</p><p class="mt-1 font-semibold text-heading">{{ text.preview_title }}</p>{% if text.preview_body %}<p class="mt-1 text-sm/6 text-body">{{ text.preview_body|linebreaksbr }}</p>{% endif %}</div>
-    <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar texto" %}</button>{% if text.row %}<a class="btn btn-secondary" href="{% url 'platform:notification-type-text-restore' kind.code text.language %}">{% translate "Restaurar texto de fábrica" %}</a>{% endif %}</div>
+    <div class="form-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Salvar texto" %}</button>{% if text.row %}<a class="btn btn-secondary" href="{% url 'platform:notification-type-text-restore' kind.code text.language %}">{% include "skeleton/web/components/icon.html" with name="restore" class="size-4" only %}{% translate "Restaurar texto de fábrica" %}</a>{% endif %}</div>
   </form>
   {% endfor %}
   {% endif %}

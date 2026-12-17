@@ -1,4 +1,4 @@
-{% extends "skeleton/web/platform/base.html" %}
+{% extends "skeleton/web/platform/base.html" %}{% load skeleton_format %}
 {% load i18n %}{% block page_title %}{% if record %}{% translate "Editar comunicado" %}{% else %}{% translate "Novo comunicado" %}{% endif %}{% endblock %}
 {% block content %}
 <div>
@@ -12,7 +12,7 @@
 <form method="post" class="card"{% if record %} data-warn-unsaved{% endif %}>
   {% csrf_token %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}
   <div class="mt-4 rounded-base border border-default p-4" aria-label="{% translate "Prévia" %}"><p class="text-xs font-medium text-body-subtle">{% translate "Prévia" %}</p><p class="mt-1 font-semibold text-heading">{{ preview_title|default:_("Título do comunicado") }}</p>{% if preview_body %}<p class="mt-1 text-sm/6 text-body">{{ preview_body }}</p>{% endif %}</div>
-  <div class="form-actions"><button type="submit" name="action" value="review" class="btn btn-primary">{% translate "Revisar e enviar" %}</button><button type="submit" name="action" value="save" class="btn btn-secondary">{% translate "Salvar rascunho" %}</button></div>
+  <div class="form-actions"><button type="submit" name="action" value="review" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="tasks"|concept_icon class="size-4" only %}{% translate "Revisar e enviar" %}</button><button type="submit" name="action" value="save" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Salvar rascunho" %}</button></div>
 </form>
 {% if record %}<div class="mt-6">{% url 'platform:announcement-delete' record.pk as delete_url %}{% include "skeleton/web/components/danger-zone.html" with heading_id="announcement-delete" title=_("Excluir rascunho") text=_("O rascunho some da lista e não é enviado a ninguém.") url=delete_url label=_("Excluir rascunho") %}</div>{% endif %}
 </div>

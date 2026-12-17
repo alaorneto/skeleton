@@ -207,7 +207,10 @@ def test_restart_is_confirmed_first(store, platform, monkeypatch):
     confirmation = client.get(reverse("platform:instance-restart"))
     html = confirmation.content.decode()
     assert confirmation.status_code == 200 and calls == []
-    assert '<button type="submit" class="btn btn-danger">Reiniciar agora</button>' in html
+    assert (
+        '<button type="submit" class="btn btn-danger"><svg ' in html
+        and "</svg>Reiniciar agora</button>" in html.replace("\n", "")
+    )
     response = client.post(
         reverse("platform:instance-restart"), {"csrfmiddlewaretoken": client.cookies["csrftoken"].value}
     )

@@ -10,7 +10,7 @@
 <section class="card"><form method="post">{% csrf_token %}{% if form.errors %}<div class="mb-5">{% include "skeleton/web/components/form-errors.html" %}</div>{% endif %}
 {% for group in form|form_layout %}{% if group.fields.0.bound.name == "accept_terms" %}{% include "skeleton/web/signup_summary.html" %}{% endif %}<fieldset class="form-section"><legend>{{ group.title }}</legend><div class="form-stack form-grid">{% for item in group.fields %}{% include "skeleton/web/components/form-field.html" with field=item.bound span=item.span %}{% endfor %}</div></fieldset>{% endfor %}
 {% if not billing %}{% include "skeleton/web/signup_summary.html" %}{% endif %}
-<div class="form-actions"><button type="submit" name="action" value="create" class="btn btn-primary">{% translate "Criar organização" %}</button><a class="btn btn-secondary" href="{% url 'web:home' %}">{% translate "Cancelar" %}</a></div></form></section>
+<div class="form-actions"><a class="btn btn-secondary" href="{% url 'web:home' %}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" name="action" value="create" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="plus" class="size-4" only %}{% translate "Criar organização" %}</button></div></form></section>
 {% endif %}
 </div>
 {% endblock %}

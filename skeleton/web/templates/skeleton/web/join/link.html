@@ -9,11 +9,11 @@
 {% if user.is_authenticated %}
 <form method="post">{% csrf_token %}
 <p>Você está conectado como <strong>{{ user.email }}</strong>.</p>
-<div class="form-actions"><button type="submit" class="btn btn-primary">{% if proof.mode == "direct" %}Entrar na organização{% else %}Enviar pedido{% endif %}</button><a class="btn btn-secondary" href="{% url 'web:home' %}">Cancelar</a></div>
+<div class="form-actions"><a class="btn btn-secondary" href="{% url 'web:home' %}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}Cancelar</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="login" class="size-4" only %}{% if proof.mode == "direct" %}Entrar na organização{% else %}Enviar pedido{% endif %}</button></div>
 </form>
 {% else %}
 <p>Entre com sua conta para continuar.{% if proof.signup_allowed %} Se ainda não tem uma, crie agora: a entrada vale depois que você confirmar o email.{% endif %}</p>
-<div class="form-actions"><a class="btn btn-primary" href="{% url 'account_login' %}?next={{ request.path|urlencode }}">Entrar</a>{% if proof.signup_allowed %}<a class="btn btn-secondary" href="{% url 'account_signup' %}">Criar conta</a>{% endif %}</div>
+<div class="form-actions"><a class="btn btn-primary" href="{% url 'account_login' %}?next={{ request.path|urlencode }}">{% include "skeleton/web/components/icon.html" with name="login" class="size-4" only %}Entrar</a>{% if proof.signup_allowed %}<a class="btn btn-secondary" href="{% url 'account_signup' %}">{% include "skeleton/web/components/icon.html" with name="plus" class="size-4" only %}Criar conta</a>{% endif %}</div>
 {% endif %}
 </div>
 </div>
