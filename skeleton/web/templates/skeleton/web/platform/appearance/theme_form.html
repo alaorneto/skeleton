@@ -4,13 +4,13 @@
 <div>
 <div class="page-header">
   <div class="min-w-0"><p class="page-eyebrow">{% translate "Aparência" %}</p><h1>{{ title }}</h1><p class="page-description">{% translate "Cor, cantos e fonte geram os tokens do tema; o CSS personalizado vem depois deles." %}</p></div>
-  {% if theme %}<nav class="toolbar" aria-label="{% translate "Ações do tema" %}"><a class="btn btn-secondary" href="{% url 'platform:appearance-theme-preview' theme.pk %}">{% translate "Pré-visualizar" %}</a></nav>{% endif %}
+  {% if theme %}<nav class="toolbar" aria-label="{% translate "Ações do tema" %}"><a class="btn btn-secondary" href="{% url 'platform:appearance-theme-preview' theme.pk %}">{% include "skeleton/web/components/icon.html" with name="eye" class="size-4" only %}{% translate "Pré-visualizar" %}</a></nav>{% endif %}
 </div>
 <form method="post" class="card"{% if theme %} data-warn-unsaved{% endif %}>
   {% csrf_token %}
   {% include "skeleton/web/components/form-errors.html" %}
   {% include "skeleton/web/components/form-fields.html" %}
-  <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Salvar tema" %}</button><a class="btn btn-secondary" href="{{ cancel_url }}">{% translate "Cancelar" %}</a></div>
+  <div class="form-actions"><a class="btn btn-secondary" href="{{ cancel_url }}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Salvar tema" %}</button></div>
 </form>
 </div>
 {% endblock %}

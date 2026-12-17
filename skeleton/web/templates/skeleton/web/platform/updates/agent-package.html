@@ -13,7 +13,7 @@
   </dl>
   {% if package.security %}<p class="mt-3 text-sm/6 text-body">{% translate "Esta versão corrige um problema de segurança." %}</p>{% endif %}
   {% if not package.newer %}<p class="mt-4 text-sm/6 text-body">{% translate "O agente instalado já é desta versão ou mais novo: nada a fazer." %}</p>
-  {% elif agent.self_update and package.digest %}<form class="mt-4" method="post" action="{% url 'platform:updates-agent' %}">{% csrf_token %}<input type="hidden" name="release" value="{{ package.digest }}"><input type="hidden" name="only" value="agent"><input type="hidden" name="version" value="{{ package.version }}"><button type="submit" class="btn btn-primary" data-busy-label="{% translate "Pedindo ao agente…" %}">{% blocktranslate with version=package.version %}Atualizar agente para {{ version }}{% endblocktranslate %}</button></form>
+  {% elif agent.self_update and package.digest %}<form class="mt-4" method="post" action="{% url 'platform:updates-agent' %}">{% csrf_token %}<input type="hidden" name="release" value="{{ package.digest }}"><input type="hidden" name="only" value="agent"><input type="hidden" name="version" value="{{ package.version }}"><button type="submit" class="btn btn-primary" data-busy-label="{% translate "Pedindo ao agente…" %}">{% include "skeleton/web/components/icon.html" with name="refresh" class="size-4" only %}{% blocktranslate with version=package.version %}Atualizar agente para {{ version }}{% endblocktranslate %}</button></form>
   <p class="mt-4 text-sm/6 text-body-subtle">{% translate "Só o agente reinicia; o site continua no ar." %}</p>
   {% else %}{% include "skeleton/web/platform/updates/agent-manual.html" %}{% endif %}
 </section>

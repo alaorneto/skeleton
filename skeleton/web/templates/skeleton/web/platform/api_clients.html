@@ -14,7 +14,7 @@
 </tbody></table></div>
 <section class="card"><h2>{% translate "Novo cliente" %}</h2>
   <form method="post" class="mt-4">{% csrf_token %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}
-    <div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Criar cliente" %}</button></div></form>
+    <div class="form-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="plus" class="size-4" only %}{% translate "Criar cliente" %}</button></div></form>
 </section>
 </div>
 {% endblock %}

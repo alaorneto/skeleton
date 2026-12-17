@@ -20,9 +20,9 @@
 </li>{% endfor %}
 </ol>
 <div class="form-actions">
-{% if not next_step %}<a class="btn btn-primary" href="{% url 'setup:finish' %}">{% translate "Revisar e concluir" %}</a>
-{% elif not started %}<a class="btn btn-primary" href="{% url 'setup:'|add:next_step.name %}">{% translate "Começar" %}</a>
-{% else %}<a class="btn btn-primary" href="{% url 'setup:'|add:next_step.name %}">{% blocktranslate trimmed with label=next_step.label %}Continuar: {{ label }}{% endblocktranslate %}</a>{% endif %}
+{% if not next_step %}<a class="btn btn-primary" href="{% url 'setup:finish' %}">{% include "skeleton/web/components/icon.html" with name="tasks"|concept_icon class="size-4" only %}{% translate "Revisar e concluir" %}</a>
+{% elif not started %}<a class="btn btn-primary" href="{% url 'setup:'|add:next_step.name %}">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{% translate "Começar" %}</a>
+{% else %}<a class="btn btn-primary" href="{% url 'setup:'|add:next_step.name %}">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{% blocktranslate trimmed with label=next_step.label %}Continuar: {{ label }}{% endblocktranslate %}</a>{% endif %}
 </div>
 <p class="mt-4 text-sm/6 text-body-subtle">{% translate "Variáveis de ambiente definidas no servidor continuam valendo mais do que o que for gravado aqui." %}</p>
 {% endblock %}

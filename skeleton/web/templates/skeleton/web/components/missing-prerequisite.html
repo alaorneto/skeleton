@@ -3,7 +3,7 @@
   <div class="min-w-0">
     <p class="font-medium">{{ missing }}</p>
     {% if action_url %}
-    <p class="mt-2"><a class="btn btn-secondary btn-sm" href="{{ action_url }}">{{ action_label|default:_("Configurar agora") }}</a></p>
+    <p class="mt-2"><a class="btn btn-secondary btn-sm" href="{{ action_url }}">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{{ action_label|default:_("Configurar agora") }}</a></p>
     {% elif ask %}
     <p class="mt-1">{{ ask }}</p>
     {% else %}

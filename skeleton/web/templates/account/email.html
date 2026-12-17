@@ -12,8 +12,8 @@ e-mail principal não tem "Remover". A única ação primária é "Adicionar e-m
   <td data-label="{% translate "E-mail" %}"><span class="cell-primary break-all">{{ address.email }}</span></td>
   <td data-label="{% translate "Situação" %}">{% if address.verified %}{{ "verified"|status_badge }}{% else %}{{ "pending"|status_badge:_("Não confirmado") }}{% endif %}{% if address.primary %} {{ "primary"|marker:_("Principal") }}{% endif %}</td>
   <td data-label="" class="col-actions"><div class="row-actions">
-    {% if not address.verified %}<form method="post" action="{{ email_url }}">{% csrf_token %}<input type="hidden" name="email" value="{{ address.email }}"><button type="submit" name="action_send" class="btn btn-secondary btn-sm">{% translate "Reenviar confirmação" %}<span class="sr-only"> {% blocktranslate with email=address.email %}para {{ email }}{% endblocktranslate %}</span></button></form>{% endif %}
-    {% if address.verified and not address.primary %}<form method="post" action="{{ email_url }}">{% csrf_token %}<input type="hidden" name="email" value="{{ address.email }}"><button type="submit" name="action_primary" class="btn btn-secondary btn-sm">{% translate "Tornar principal" %}<span class="sr-only"> {{ address.email }}</span></button></form>{% endif %}
+    {% if not address.verified %}<form method="post" action="{{ email_url }}">{% csrf_token %}<input type="hidden" name="email" value="{{ address.email }}"><button type="submit" name="action_send" class="btn btn-secondary btn-sm">{% include "skeleton/web/components/icon.html" with name="email"|concept_icon class="size-4" only %}{% translate "Reenviar confirmação" %}<span class="sr-only"> {% blocktranslate with email=address.email %}para {{ email }}{% endblocktranslate %}</span></button></form>{% endif %}
+    {% if address.verified and not address.primary %}<form method="post" action="{{ email_url }}">{% csrf_token %}<input type="hidden" name="email" value="{{ address.email }}"><button type="submit" name="action_primary" class="btn btn-secondary btn-sm">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Tornar principal" %}<span class="sr-only"> {{ address.email }}</span></button></form>{% endif %}
     {% if not address.primary %}<a class="btn btn-danger-outline btn-sm" href="{% url 'account_email_remove' address.pk %}">{% include "skeleton/web/components/icon.html" with name="trash" %}{% translate "Remover" %}<span class="sr-only"> {{ address.email }}</span></a>{% endif %}
   </div></td>
 </tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhum e-mail na conta.") hint=_("Acrescente um e-mail abaixo para receber avisos e recuperar o acesso.") icon="email"|concept_icon %}{% endfor %}
@@ -25,7 +25,7 @@ e-mail principal não tem "Remover". A única ação primária é "Adicionar e-m
 <form method="post" action="{{ email_url }}" class="mt-4">{% csrf_token %}
 {% include "skeleton/web/components/form-errors.html" with form=add_email_form %}
 {% include "skeleton/web/components/form-fields.html" with form=add_email_form hide_marks=True %}
-<div class="form-actions"><button type="submit" name="action_add" class="btn btn-primary">{% translate "Adicionar e-mail" %}</button></div>
+<div class="form-actions"><button type="submit" name="action_add" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="plus" class="size-4" only %}{% translate "Adicionar e-mail" %}</button></div>
 </form>
 </section>
 {% endif %}

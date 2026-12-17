@@ -28,7 +28,7 @@ def test_region_options_label_title_timeout_and_refresh():
     html = render('{% deferred_region "web:profile" label=label title="Ver" timeout=30 refresh=60 %}', label="<b>x</b>")
     assert "&lt;b&gt;x&lt;/b&gt;" in html and "<b>x</b>" not in html
     assert 'data-deferred-timeout="30000"' in html and 'data-deferred-refresh="60000"' in html
-    assert ">Ver</a>" in html
+    assert "<svg " in html and "</svg>Ver</a>" in html.replace("\n", "")
 
 
 @pytest.mark.parametrize(

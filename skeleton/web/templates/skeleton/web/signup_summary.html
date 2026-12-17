@@ -12,5 +12,5 @@
 {% if summary.included_storage_bytes != None %}<li>{% if summary.extra_storage_mb_micros != None %}{% blocktranslate with amount=summary.extra_storage_mb_text currency=summary.currency %}Cada MB acima da franquia: {{ amount }} {{ currency }}, pelo pico do mês, na fatura seguinte.{% endblocktranslate %}{% else %}{% translate "O armazenamento para na franquia." %}{% endif %}</li>{% endif %}
 </ul>
 {% else %}<p class="text-sm">{{ summary.names|join:" + " }}</p><ul class="mt-4 space-y-2 text-sm"><li>{{ allowance }}</li></ul>{% endif %}
-<div class="mt-4"><button type="submit" name="action" value="preview" class="btn btn-secondary btn-sm" formnovalidate>{% translate "Atualizar resumo" %}</button></div>
+<div class="mt-4"><button type="submit" name="action" value="preview" class="btn btn-secondary btn-sm" formnovalidate>{% include "skeleton/web/components/icon.html" with name="refresh" class="size-4" only %}{% translate "Atualizar resumo" %}</button></div>
 </section>

@@ -2,7 +2,7 @@
 {% block content %}
 <div class="page-header">
   <div class="min-w-0"><p class="page-eyebrow">{% translate "Suporte" %}</p><h1>{% translate "Chamados" %}</h1><p class="page-description">{% translate "Pedidos de ajuda à plataforma e às filas de atendimento da organização, com a conversa e o andamento de cada um." %}</p></div>
-  {% if can_open %}<div class="toolbar"><a class="btn btn-primary" href="{% url 'skeleton_support:new' organization_id %}">{% translate "Abrir chamado" %}</a></div>{% endif %}
+  {% if can_open %}<div class="toolbar"><a class="btn btn-primary" href="{% url 'skeleton_support:new' organization_id %}">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{% translate "Abrir chamado" %}</a></div>{% endif %}
 </div>
 {% include "skeleton/web/components/link-tabs.html" with tabs=tabs label=_("Filtrar chamados") %}
 <p class="mb-4 text-sm"><a href="{{ mine_url }}">{% if mine %}{% translate "Mostrar todos os chamados que posso ver" %}{% else %}{% translate "Mostrar só os abertos por mim" %}{% endif %}</a></p>

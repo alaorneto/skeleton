@@ -12,7 +12,7 @@
 {% include "skeleton/web/platform/notifications/_tabs.html" %}
 <form method="get" class="filter-bar" aria-label="{% translate "Filtros" %}">
   <div class="field"><label for="q">{% translate "Buscar aviso" %}</label><input id="q" type="search" name="q" value="{{ query }}" maxlength="100"></div>
-  <div class="filter-actions"><button type="submit" class="btn btn-secondary">{% translate "Filtrar" %}</button>{% if query %}<a class="btn btn-ghost" href="?">{% translate "Limpar" %}</a>{% endif %}</div>
+  <div class="filter-actions"><button type="submit" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="filter" class="size-4" only %}{% translate "Filtrar" %}</button>{% if query %}<a class="btn btn-ghost" href="?">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Limpar" %}</a>{% endif %}</div>
 </form>
 {% for group in groups %}
 <section class="mt-8" aria-labelledby="notification-group-{{ forloop.counter }}">

@@ -12,7 +12,7 @@
 <section class="card" aria-labelledby="preview-state">
   <h2 id="preview-state" class="section-heading">{% translate "Estado" %} {{ preview.state|status_badge }}</h2>
   {% if preview.state == "pending" %}{% translate "Gerando a prévia…" as generating %}<div class="mt-3">{% operation_status "documents:preview-status" organization_id preview.pk message=generating %}</div>
-  {% elif preview.state == "available" %}<p class="mt-2 text-sm/6 text-body">{% blocktranslate count pages=preview.page_count %}{{ pages }} página.{% plural %}{{ pages }} páginas.{% endblocktranslate %}</p><div class="form-actions"><a class="btn btn-primary" href="{% url 'documents:preview-download' organization_id preview.pk %}">{% translate "Baixar PDF" %}</a></div>
+  {% elif preview.state == "available" %}<p class="mt-2 text-sm/6 text-body">{% blocktranslate count pages=preview.page_count %}{{ pages }} página.{% plural %}{{ pages }} páginas.{% endblocktranslate %}</p><div class="form-actions"><a class="btn btn-primary" href="{% url 'documents:preview-download' organization_id preview.pk %}">{% include "skeleton/web/components/icon.html" with name="transfers"|concept_icon class="size-4" only %}{% translate "Baixar PDF" %}</a></div>
   {% else %}<div class="message danger mt-3" role="alert">{% include "skeleton/web/components/icon.html" with name="error" %}<div class="min-w-0">{{ failure }}</div></div>{% endif %}
 </section>
 <p class="mt-4"><a href="{% url 'documents:template' organization_id preview.template_id %}">{% translate "Voltar ao template" %}</a></p>

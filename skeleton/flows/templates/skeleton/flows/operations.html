@@ -8,7 +8,7 @@
     <div class="field"><label for="ops-flow">{% translate "Fluxo" %}</label><select id="ops-flow" name="flow_key"><option value="">{% translate "Todos" %}</option>{% for key in panel.flow_keys %}<option value="{{ key }}"{% if key == flow_key %} selected{% endif %}>{{ key }}</option>{% endfor %}</select></div>
     <div class="field"><label for="ops-version">{% translate "Versão" %}</label><input id="ops-version" name="version" type="number" min="1" value="{{ flow_version }}"></div>
     <div class="filter-actions"><button type="submit" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="filter" %}{% translate "Filtrar" %}</button>
-    {% if flow_key or flow_version %}<a class="btn btn-ghost" href="?">{% translate "Limpar" %}</a>{% endif %}</div>
+    {% if flow_key or flow_version %}<a class="btn btn-ghost" href="?">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Limpar" %}</a>{% endif %}</div>
   </form>
   <dl class="stat-grid">
     {% include "skeleton/web/components/stat.html" with label=_("Instâncias com falha") value=panel.counts.failed key="failed" %}

@@ -124,16 +124,18 @@ def test_templates_escape_the_app_text_and_show_the_tone_in_text(subtests):
             SlotItem(contribution("action", label=HOSTILE, url_name="crm:c"), False, ("/c/",)),
         ]
         html = render("action", items=items, csrf_token="token-value")
-        assert '<a class="btn btn-secondary" href="/a/">Abrir</a>' in html
+        assert '<a class="btn btn-secondary" href="/a/"><svg ' in html and "</svg>Abrir</a>" in html.replace("\n", "")
         assert '<form method="post" action="/b/">' in html and 'value="token-value"' in html
-        assert "disabled>&lt;script&gt;" in html and 'href="/c/"' not in html
+        assert (
+            "disabled><svg " in html and "</svg>&lt;script&gt;" in html.replace("\n", "") and 'href="/c/"' not in html
+        )
     with subtests.test("tab"):
         items = [
             SlotItem(contribution("tab", label="Histórico", url_name="crm:h"), None, ("/h/",)),
             SlotItem(contribution("tab", label=HOSTILE, url_name="crm:x"), False, ("/x/",)),
         ]
         html = render("tab", items=items, current_path="/h/")
-        assert '<a href="/h/" aria-current="page">Histórico</a>' in html
+        assert '<a href="/h/" aria-current="page"><svg ' in html and "</svg>Histórico</a>" in html.replace("\n", "")
         assert 'class="link-tab-disabled"' in html and 'href="/x/"' not in html and "<script>" not in html
     with subtests.test("no inline style, handler or script in any slot template"):
         import re

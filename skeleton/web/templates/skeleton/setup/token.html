@@ -5,7 +5,7 @@
 <form method="post" class="mt-6 record-form">
 {% csrf_token %}
 {% include "skeleton/web/components/form-fields.html" with hide_marks=True %}
-<div class="form-actions"><button type="submit" class="btn btn-primary">{% translate "Entrar no setup" %}</button></div>
+<div class="form-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="login" class="size-4" only %}{% translate "Entrar no setup" %}</button></div>
 </form>
 <section class="mt-8" aria-labelledby="token-where">
 <h2 id="token-where" class="text-base/6">{% translate "Onde encontrar o token" %}</h2>

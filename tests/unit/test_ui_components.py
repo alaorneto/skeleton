@@ -132,9 +132,9 @@ def test_link_tabs_chips_and_segmented(subtests):
         with subtests.test("tabs with Mais, without script"):
             html = render_to_string(C + "link-tabs.html", {"tabs": _tabs(8, current=1), "label": "Agenda"})
             assert '<nav class="link-tabs" aria-label="Agenda">' in html
-            assert '<a href="/t1/" aria-current="page">T1</a>' in html
+            assert '<a href="/t1/" aria-current="page"><svg ' in html and "</svg>T1</a>" in html.replace("\n", "")
             assert '<details class="link-tabs-more"><summary>Mais' in html
-            assert '<a class="nav-link" href="/t7/">T7</a>' in html
+            assert '<a class="nav-link" href="/t7/"><svg ' in html and "</svg>T7</a>" in html.replace("\n", "")
         with subtests.test("few tabs have no Mais"):
             assert "Mais" not in render_to_string(C + "link-tabs.html", {"tabs": _tabs(3), "label": "x"})
         with subtests.test("chips: the one on has aria-current, check and count"):

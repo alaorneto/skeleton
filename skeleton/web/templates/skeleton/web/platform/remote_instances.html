@@ -15,11 +15,11 @@
 </tbody></table></div>{% else %}
 <dl class="meta-list mb-5"><div><dt>{% translate "Identidade remota" %}</dt><dd>{% if connection.expected_instance_id %}<code class="uuid">{{ connection.expected_instance_id }}</code>{% else %}{% translate "ainda não fixada" %}{% endif %}</dd></div>
 <div><dt>{% translate "Último teste" %}</dt><dd>{% if connection.last_checked_at %}{{ connection.last_checked_at|moment }}{% if connection.last_error_code %} · <code>{{ connection.last_error_code }}</code>{% endif %}{% else %}—{% endif %}</dd></div></dl>
-<div class="toolbar mb-5"><form method="post" action="{% url 'platform:remote-instance-test' connection.pk %}">{% csrf_token %}<button type="submit" class="btn btn-secondary">{% translate "Testar conexão" %}</button></form>
-{% if connection.is_active %}<a class="btn btn-danger-outline" href="?action=deactivate">{% translate "Desativar" %}</a>{% endif %}</div>{% endif %}
+<div class="toolbar mb-5"><form method="post" action="{% url 'platform:remote-instance-test' connection.pk %}">{% csrf_token %}<button type="submit" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="check-circle" class="size-4" only %}{% translate "Testar conexão" %}</button></form>
+{% if connection.is_active %}<a class="btn btn-danger-outline" href="?action=deactivate">{% include "skeleton/web/components/icon.html" with name="no_access"|concept_icon class="size-4" only %}{% translate "Desativar" %}</a>{% endif %}</div>{% endif %}
 <section class="card"><h2>{% if connection %}{% translate "Editar conexão" %}{% else %}{% translate "Nova conexão" %}{% endif %}</h2>
   <form method="post" class="mt-4" autocomplete="off"{% if connection %} data-warn-unsaved{% endif %}>{% csrf_token %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}
-    <div class="form-actions"><button type="submit" class="btn btn-primary">{% if connection %}{% translate "Salvar conexão" %}{% else %}{% translate "Criar conexão" %}{% endif %}</button></div></form>
+    <div class="form-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% if connection %}{% translate "Salvar conexão" %}{% else %}{% translate "Criar conexão" %}{% endif %}</button></div></form>
 </section>
 </div>
 {% endblock %}

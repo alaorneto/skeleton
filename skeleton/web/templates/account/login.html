@@ -8,7 +8,7 @@
 </div>
 <form method="post" action="{% url 'account_login' %}">
   {% csrf_token %}{% include "skeleton/web/components/form-fields.html" with hide_marks=True %}{{ redirect_field }}
-  <button type="submit" class="btn btn-primary mt-6 w-full">{% translate "Entrar" %}</button>
+  <button type="submit" class="btn btn-primary mt-6 w-full">{% include "skeleton/web/components/icon.html" with name="login" class="size-4" only %}{% translate "Entrar" %}</button>
 </form>
 {% get_providers as socialaccount_providers %}
 {% site_providers socialaccount_providers as login_providers %}
@@ -17,14 +17,14 @@
 <div class="space-y-3" data-login-providers>
 {% for provider in login_providers %}
 {% if forloop.first %}<div class="divider">{% translate "ou" %}</div>{% endif %}
-{% if provider.id == "ldap" %}<a class="btn btn-secondary w-full" href="{% provider_login_url provider %}">{% translate "Entrar com" %} {{ provider.name }}</a>{% elif site_mode %}{% if sso.enabled %}{% provider_site_login_url provider sso as remote_url %}
-  {% if provider.is_govbr %}<a class="br-sign-in govbr-sign-in" href="{{ remote_url }}" aria-label="{% translate "Entrar com GOV.BR" %}">{% translate "Entrar com" %} <strong>{% translate "GOV.BR" %}</strong></a>{% else %}<a class="btn btn-secondary w-full" href="{{ remote_url }}">{% translate "Entrar com" %} {{ provider.name }}</a>{% endif %}{% endif %}{% else %}
+{% if provider.id == "ldap" %}<a class="btn btn-secondary w-full" href="{% provider_login_url provider %}">{% include "skeleton/web/components/icon.html" with name="login" class="size-4" only %}{% translate "Entrar com" %} {{ provider.name }}</a>{% elif site_mode %}{% if sso.enabled %}{% provider_site_login_url provider sso as remote_url %}
+  {% if provider.is_govbr %}<a class="br-sign-in govbr-sign-in" href="{{ remote_url }}" aria-label="{% translate "Entrar com GOV.BR" %}">{% translate "Entrar com" %} <strong>{% translate "GOV.BR" %}</strong></a>{% else %}<a class="btn btn-secondary w-full" href="{{ remote_url }}">{% include "skeleton/web/components/icon.html" with name="login" class="size-4" only %}{% translate "Entrar com" %} {{ provider.name }}</a>{% endif %}{% endif %}{% else %}
 <form method="post" action="{% provider_login_url provider process='login' %}">
   {% csrf_token %}
   {% if provider.is_govbr %}
-  <button type="submit" class="br-sign-in govbr-sign-in" aria-label="{% translate "Entrar com GOV.BR" %}">{% translate "Entrar com" %} <strong>{% translate "GOV.BR" %}</strong></button>
+  <button type="submit" class="br-sign-in govbr-sign-in" aria-label="{% translate "Entrar com GOV.BR" %}">{% include "skeleton/web/components/icon.html" with name="login" class="size-4" only %}{% translate "Entrar com" %} <strong>{% translate "GOV.BR" %}</strong></button>
   {% else %}
-  <button type="submit" class="btn btn-secondary w-full">{% translate "Entrar com" %} {{ provider.name }}</button>
+  <button type="submit" class="btn btn-secondary w-full">{% include "skeleton/web/components/icon.html" with name="login" class="size-4" only %}{% translate "Entrar com" %} {{ provider.name }}</button>
   {% endif %}
 </form>{% endif %}
 {% endfor %}

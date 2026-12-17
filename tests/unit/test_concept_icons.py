@@ -66,3 +66,18 @@ def test_an_unknown_concept_does_not_break_the_page():
         '{% load skeleton_format %}{% include "skeleton/web/components/icon.html" with name="nope"|concept_icon %}'
     ).render(Context({}))
     assert '<circle cx="12" cy="12" r="3"/>' in rendered
+
+
+def test_buttons_and_menu_actions_keep_their_glyph():
+    """The account trigger uses the account avatar. Other controls use a decorative SVG."""
+    controls = re.compile(r"<(button|a|summary)\b([^>]*)>(.*?)</\1>", re.S)
+    missing = []
+    for path in sorted((ROOT / "skeleton").rglob("templates/**/*.html")):
+        source = path.read_text(encoding="utf-8")
+        for match in controls.finditer(source):
+            tag, attrs, body = match.groups()
+            if tag != "button" and not re.search(r"\b(?:btn|nav-link|button)\b", attrs):
+                continue
+            if not re.search(r"icon\.html|avatar\.html|<svg", body):
+                missing.append((path.relative_to(ROOT), source.count("\n", 0, match.start()) + 1))
+    assert not missing

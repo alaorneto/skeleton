@@ -272,7 +272,7 @@ svg[data-icon] {
     }
   }
   .more-menu-panel {
-    @apply absolute end-0 top-full z-40 mt-1.5 flex min-w-56 flex-col gap-0.5 rounded-card border border-default bg-neutral-primary-soft p-1.5 shadow-pop;
+    @apply absolute end-0 top-full z-40 mt-1.5 flex min-w-56 flex-col gap-1 rounded-card border border-default bg-neutral-primary-soft p-2 shadow-pop;
     & form {
       @apply contents;
     }
@@ -466,7 +466,7 @@ svg[data-icon] {
     @apply flex items-center justify-between gap-2 pe-2;
   }
   .palette-clear-btn {
-    @apply cursor-pointer rounded-base px-2 py-1 text-xs font-medium text-fg-brand hover:bg-neutral-secondary-soft;
+    @apply inline-flex cursor-pointer items-center gap-1 rounded-base px-2 py-1 text-xs font-medium text-fg-brand hover:bg-neutral-secondary-soft;
   }
   .palette-recent-row {
     @apply flex items-center gap-1;
@@ -484,7 +484,7 @@ svg[data-icon] {
     }
   }
   .palette-undo-btn {
-    @apply cursor-pointer text-xs font-semibold text-fg-brand hover:underline;
+    @apply inline-flex cursor-pointer items-center gap-1 text-xs font-semibold text-fg-brand hover:underline;
   }
   .recent-header {
     @apply mb-3 flex items-center justify-between gap-3;
@@ -582,13 +582,25 @@ svg[data-icon] {
     @apply bg-neutral-quaternary font-medium text-body-subtle;
   }
   .dropdown-panel {
-    @apply z-40 max-md:static! max-md:block! max-md:transform-none! md:rounded-card md:border md:border-default md:bg-neutral-primary-soft md:p-1.5 md:shadow-pop;
+    @apply z-40 max-md:static! max-md:block! max-md:transform-none! md:rounded-card md:border md:border-default md:bg-neutral-primary-soft md:p-2 md:shadow-pop;
   }
   .dropdown-heading {
     @apply px-3 pt-2 pb-1.5 text-xs/5 font-semibold text-body-subtle label-case;
   }
   .dropdown-list {
-    @apply flex flex-col gap-0.5;
+    @apply flex flex-col gap-1;
+  }
+  :is(.dropdown-list, .more-menu-panel) .nav-link {
+    @apply min-h-9 gap-2;
+    & svg {
+      @apply size-4 shrink-0;
+    }
+  }
+  .btn > svg {
+    @apply shrink-0;
+  }
+  .btn:not(.btn-icon) > svg {
+    @apply size-4;
   }
   .dropdown-footer {
     @apply mt-1 border-t border-default pt-1;
@@ -696,7 +708,7 @@ svg[data-icon] {
    * (#1258). O respiro de 4px (compensado pela margem negativa) evita que a rolagem horizontal
    * corte o contorno de foco. */
   .link-tabs {
-    @apply -mx-1 -mt-1 mb-6 flex items-end gap-1 overflow-x-auto overflow-y-hidden px-1 pt-1 [scrollbar-width:thin];
+    @apply -mx-1 -mt-1 mb-6 flex items-end gap-2 overflow-x-auto overflow-y-hidden px-1 pt-1 [scrollbar-width:thin];
     box-shadow: inset 0 calc(-1 * var(--tab-rule)) 0 var(--color-default);
   }
   /* No celular, a borda final esmaece para mostrar que há mais abas ao rolar. */
@@ -705,19 +717,21 @@ svg[data-icon] {
       mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
     }
   }
+  .record-tabs button,
   .link-tabs > a,
   .link-tabs .link-tab-disabled,
   .link-tabs-more > summary {
-    @apply inline-flex min-h-10 shrink-0 items-center gap-2 px-3 py-2 text-sm/5 font-medium whitespace-nowrap text-body-subtle no-underline transition-colors;
+    @apply inline-flex min-h-11 shrink-0 items-center gap-2 px-3 py-2 text-[0.9375rem]/5 font-medium whitespace-nowrap text-body-subtle no-underline transition-colors;
     border-radius: var(--tab-radius);
     & svg {
-      @apply size-4 shrink-0;
+      @apply size-5 shrink-0;
     }
   }
   .link-tabs > a,
   .link-tabs-more > summary {
     @apply hover:bg-neutral-secondary-soft hover:text-heading;
   }
+  .record-tabs button[aria-selected="true"],
   .link-tabs > a[aria-current] {
     @apply text-fg-brand;
     background-color: var(--tab-active-bg);
@@ -740,7 +754,13 @@ svg[data-icon] {
 
   /* Indicadores (#476): <dl class="stat-grid"> com components/stat.html. */
   .stat-grid {
-    @apply mb-6 grid grid-cols-2 gap-4 sm:grid-cols-4;
+    @apply mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4;
+  }
+  .stat-grid:has(> :nth-child(3):last-child) {
+    @apply sm:grid-cols-3;
+  }
+  .stat-grid:has(> :nth-child(2):last-child) {
+    @apply grid-cols-2;
   }
   .stat {
     @apply min-w-0 rounded-card border border-default bg-neutral-primary-soft p-4 shadow-card;
@@ -1146,7 +1166,7 @@ svg[data-icon] {
     }
   }
   .confirm-dialog-actions {
-    @apply mt-5 flex justify-end gap-2;
+    @apply mt-5 flex flex-wrap justify-end gap-2;
   }
   /* Filtro em linha (#476): form method=get, um .field por campo e .filter-actions no fim. Na
      biblioteca a barra fica solta sobre a tela, sem cartão (#1279). */
@@ -1231,7 +1251,7 @@ svg[data-icon] {
     @apply min-w-0 md:flex-1;
   }
   .page-header > .toolbar {
-    @apply shrink-0;
+    @apply min-w-0 max-w-full md:max-w-[58%];
   }
   .page-header .breadcrumbs ol {
     @apply mb-2;
@@ -1529,7 +1549,7 @@ svg[data-icon] {
   }
   /* Grade de 12 colunas (#951): sem largura declarada, o campo ocupa a linha inteira. */
   .form-grid {
-    @apply grid grid-cols-12 gap-x-6 gap-y-5;
+    @apply grid grid-cols-12 gap-x-5 gap-y-4;
   }
   :where(.form-grid) > * {
     grid-column: 1 / -1;
@@ -1593,7 +1613,7 @@ svg[data-icon] {
     @apply relative block;
   }
   .secret-field > input {
-    @apply pe-24;
+    @apply pe-32;
   }
   .reveal-toggle {
     @apply absolute end-1.5 top-1/2 -translate-y-1/2 btn btn-ghost btn-sm;
@@ -1765,10 +1785,10 @@ svg[data-icon] {
     @apply hidden;
   }
   .form-actions {
-    @apply mt-6 flex flex-wrap items-center gap-3 border-t border-default pt-5;
+    @apply mt-6 flex flex-wrap items-center justify-end gap-3 border-t border-default pt-5;
   }
   /* Barra de ações do formulário da página (#1279): fixa no pé da tela enquanto o formulário
-     rola, com a ação primária à esquerda, sobre o fundo da tela. */
+     rola, com a ação primária à direita, sobre o fundo da tela. */
   .record-form > .form-actions {
     @apply sticky bottom-0 z-20 -mx-1 mb-0 border-t border-default bg-canvas/95 px-1 py-3 backdrop-blur;
   }
@@ -1785,9 +1805,15 @@ svg[data-icon] {
   .record-form.account-form > .form-actions {
     @apply border-t pt-5;
   }
-  /* A ação destrutiva do formulário vai para a outra ponta da barra (#1279). */
   .form-actions > .form-actions-end {
-    @apply ms-auto;
+    @apply order-first;
+  }
+  .page-header > .toolbar, .form-actions, dialog .toolbar {
+    @apply justify-end;
+  }
+  :is(.form-actions, .toolbar, .row-actions) > :is(.btn-primary, form:has(> .btn-primary)),
+  .form-actions > .btn-danger {
+    @apply order-last;
   }
   .form-actions > a:not([class]) {
     @apply btn btn-secondary;
@@ -1801,10 +1827,10 @@ svg[data-icon] {
     @apply my-5 min-w-0 rounded-card border border-default bg-neutral-primary-soft shadow-card;
   }
   .record-section > h2 {
-    @apply border-b border-default px-5 py-3.5 text-base/6 font-semibold sm:px-6;
+    @apply rounded-t-card border-b border-default bg-neutral-secondary-soft px-5 py-3 text-base/6 font-semibold text-heading sm:px-6;
   }
   .section-fields {
-    @apply grid grid-cols-12 gap-x-6 gap-y-5 p-5 sm:p-6;
+    @apply grid grid-cols-12 gap-x-5 gap-y-4 p-4 sm:px-6 sm:py-5;
   }
   .section-fields > .field {
     @apply min-w-0;
@@ -2024,18 +2050,12 @@ svg[data-icon] {
     }
   }
 
-  /* Abas de seções do registro (role=tab), no mesmo visual em pílulas de .link-tabs (#1096). */
   .record-tabs {
-    @apply my-6 flex flex-wrap gap-1;
+    @apply my-6 flex gap-2 overflow-x-auto;
+    box-shadow: inset 0 calc(-1 * var(--tab-rule)) 0 var(--color-default);
   }
   .record-tabs button {
-    @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-full border-0 bg-transparent px-3 py-1.5 text-sm/5 font-medium text-body shadow-none transition-colors hover:bg-neutral-tertiary hover:text-heading;
-    & svg {
-      @apply size-4 shrink-0;
-    }
-  }
-  .record-tabs button[aria-selected="true"] {
-    @apply bg-brand-softer text-fg-brand;
+    @apply cursor-pointer border-0 bg-transparent hover:bg-neutral-secondary-soft hover:text-heading;
   }
   [role="tabpanel"]:focus-visible {
     outline-offset: 4px;

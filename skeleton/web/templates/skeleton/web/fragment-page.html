@@ -4,5 +4,5 @@
 {% block content %}
 <div class="page-header"><div class="min-w-0"><h1>{{ fragment_title }}</h1></div></div>
 {% include fragment_template %}
-{% if fragment_back %}<div class="form-actions"><a class="btn btn-secondary" href="{{ fragment_back }}">{% translate "Voltar" %}</a></div>{% endif %}
+{% if fragment_back %}<div class="form-actions"><a class="btn btn-secondary" href="{{ fragment_back }}">{% include "skeleton/web/components/icon.html" with name="arrow-left" class="size-4" only %}{% translate "Voltar" %}</a></div>{% endif %}
 {% endblock %}

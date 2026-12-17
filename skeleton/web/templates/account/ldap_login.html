@@ -11,7 +11,7 @@
   {% csrf_token %}
   {% include "skeleton/web/components/form-errors.html" %}
   {% include "skeleton/web/components/form-fields.html" with hide_marks=True %}
-  <button type="submit" class="btn btn-primary mt-6 w-full">{% translate "Entrar" %}</button>
+  <button type="submit" class="btn btn-primary mt-6 w-full">{% include "skeleton/web/components/icon.html" with name="login" class="size-4" only %}{% translate "Entrar" %}</button>
 </form>
 <p class="mt-6 text-sm/6"><a href="{% url 'account_login' %}">{% translate "Voltar para as outras formas de entrar" %}</a></p>
 {% endblock %}

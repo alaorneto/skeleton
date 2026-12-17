@@ -1,5 +1,7 @@
 """Navigation shell: organization switcher, organization sidebar and account area."""
 
+import re
+
 import pytest
 from django.test import Client
 from django.urls import reverse
@@ -201,9 +203,10 @@ def test_page_titles_end_with_the_product_name(subtests):
 def test_jobs_filter_bar_offers_clear_only_with_a_filter():
     client, _, _ = logged_client("nav-jobs")
     plain = client.get("/platform/jobs/").content.decode()
-    assert 'class="filter-bar"' in plain and 'class="stat-grid"' in plain and ">Limpar<" not in plain
+    clear = re.compile(r"</svg>\s*Limpar</a>")
+    assert 'class="filter-bar"' in plain and 'class="stat-grid"' in plain and not clear.search(plain)
     filtered = client.get("/platform/jobs/?state=dead").content.decode()
-    assert ">Limpar<" in filtered
+    assert clear.search(filtered)
 
 
 def test_the_rail_groups_apps_by_subject_never_by_suite(monkeypatch):
