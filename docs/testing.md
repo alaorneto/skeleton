@@ -421,7 +421,7 @@ Disponível a partir da 0.15.0. `skeleton.testing.slots.assert_slot_contract(con
 1. `allowed_actor` vê a contribuição na organização A, com dados do tipo do encaixe e sem falha registrada;
 2. `denied_actor` (sem passar o portão ou recusado pelo serviço da app) não a vê;
 3. com a app que contribui desativada em A, a contribuição some; reativada, volta;
-4. com a app dona desativada em A, o encaixe fica vazio;
+4. com a app dona desativada em A, o encaixe fica vazio (um membro obrigatório de uma suíte sai com a suíte, depois das apps de fora dela que dependem de algum membro, como a que contribui, e todas voltam depois; [#1402](https://github.com/alaorneto/skeleton/issues/1402));
 5. a mesma pessoa na organização B vê a contribuição com um sujeito de B (controle) e não vê nada com um sujeito de A;
 6. com o `context` forçado a lançar, uma página de teste com `{% render_slot %}` responde 200, a contribuição some (um `panel` mostra a caixa neutra) e a falha é registrada como `slots.contribution_failed`;
 7. os links gerados levam só a organização e os `sysid` do sujeito, e nenhum link desenhado (inclusive no template de um `panel`) leva query string ou aponta para outra organização;

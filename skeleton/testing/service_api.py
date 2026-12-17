@@ -279,7 +279,6 @@ class ServiceScenario:
 
 def _set_enabled(app_label: str, admin: Any, *, enabled: bool) -> None:
     from skeleton.system.app_registry import dependent_app_labels, is_library, required_app_labels
-    from skeleton.system.applications import application_state, configure_application
 
     if is_library(app_label):
         # A library follows its dependents (#792): the test consumer of library_consumer() plays one.
@@ -288,13 +287,71 @@ def _set_enabled(app_label: str, admin: Any, *, enabled: bool) -> None:
         app_label = consumer_of(app_label)
     if _set_suite_enabled(app_label, admin, enabled=enabled):
         return
-    order = [*required_app_labels(app_label), app_label] if enabled else [*dependent_app_labels(app_label), app_label]
+    if enabled:
+        order = [*required_app_labels(app_label), app_label]
+    else:
+        order = [*_dependents_first(dependent_app_labels(app_label)), app_label]
     for label in order:
-        state = application_state(label)
-        if state["enabled"] != enabled:
-            configure_application(
-                label, user=admin, enabled=enabled, configuration=state["configuration"], revision=state["revision"]
-            )
+        _switch_app(label, admin, enabled=enabled)
+
+
+def _switch_app(app_label: str, admin: Any, *, enabled: bool) -> None:
+    from skeleton.system.applications import application_state, configure_application
+
+    state = application_state(app_label)
+    if state["enabled"] != enabled:
+        configure_application(
+            app_label, user=admin, enabled=enabled, configuration=state["configuration"], revision=state["revision"]
+        )
+
+
+def _dependents_first(labels: Iterable[str]) -> list[str]:
+    """``labels`` in an order that switches them off: an app before every app of ``labels`` it requires."""
+    from skeleton.system.app_registry import dependent_app_labels
+
+    remaining, order = set(labels), []
+    while remaining:
+        ready = sorted(label for label in remaining if not set(dependent_app_labels(label)) & remaining)
+        order.extend(ready or sorted(remaining))  # A cycle is refused by validate_dependencies; never loop.
+        remaining -= set(ready or remaining)
+    return order
+
+
+def _outside_dependents(app_label: str) -> list[str]:
+    """For a required member of a suite, the apps outside the suite that depend on any member (#1402).
+
+    Switching the member off switches the whole suite off, and the core refuses that while one of
+    these is on: they go off first, the dependents of a dependent before it. Empty otherwise.
+    """
+    from skeleton.system.app_registry import dependent_app_labels, suite_member_labels, suite_of
+    from skeleton.system.suites import is_required_member
+
+    suite = suite_of(app_label)
+    if suite is None or not is_required_member(app_label):
+        return []
+    members = set(suite_member_labels(suite).values())
+    found = {dependent for member in members for dependent in dependent_app_labels(member)} - members
+    return _dependents_first(found)
+
+
+def _switched_off_with(app_label: str) -> list[str]:
+    """``app_label`` and every app that switching it off switches off too, each after what it requires.
+
+    Its dependents; for a required member of a suite, also the other members and the apps outside
+    the suite that depend on one (#1402). The slot kit switches back on the ones that were on.
+    """
+    from skeleton.system.app_registry import dependent_app_labels, suite_member_labels, suite_of
+    from skeleton.system.suites import is_required_member
+
+    labels = [app_label]
+    suite = suite_of(app_label)
+    outside: list[str] = []
+    if suite is not None and is_required_member(app_label):
+        labels.extend(suite_member_labels(suite).values())  # They come back on with app_label.
+        outside = _outside_dependents(app_label)
+    labels.extend(dependent_app_labels(app_label))
+    labels.extend(reversed(outside))
+    return list(dict.fromkeys(labels))
 
 
 def _set_suite_enabled(app_label: str, admin: Any, *, enabled: bool) -> bool:
@@ -308,6 +365,10 @@ def _set_suite_enabled(app_label: str, admin: Any, *, enabled: bool) -> bool:
     state = suite_state(suite.suite_id)
     if is_required_member(app_label):
         if state["enabled"] != enabled:
+            if not enabled:
+                # The core refuses a suite off while an app outside it depends on a member (#1402).
+                for label in _outside_dependents(app_label):
+                    _switch_app(label, admin, enabled=False)
             configure_suite(suite.suite_id, user=admin, enabled=enabled, revision=state["revision"])
         return True
     if enabled and not state["enabled"]:
