@@ -139,6 +139,8 @@ PUBLIC_CORE_NAMES: dict[str, frozenset[str] | None] = {
     "skeleton.web.undo": frozenset({"undo_message"}),
     # The day timeline of the design library (#1279), built by the app's view for components/day-timeline.html (#1314).
     "skeleton.web.day_timeline": frozenset({"Block", "Resource", "day_timeline"}),
+    # The QR code of a link as inline SVG (#1410); templates use {% qr_code %} of skeleton_qr.
+    "skeleton.web.qr": frozenset({"qr_svg"}),
     # Interface slots drawn on the app's own screens (#1052), for a view that needs them in Python.
     "skeleton.web.slots": frozenset({"render_slot_html", "resolve_slot"}),
     # Deferred regions (#1162): the answer of a region's route, alone or inside the shell.

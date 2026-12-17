@@ -546,6 +546,16 @@ Todo conceito novo precisa de um ícone exclusivo desenhado em `components/icon.
 
 Elementos HTML sem classe (`h1`–`h3`, links, listas, `code`, `pre`, inputs, selects e `button`) recebem estilização de base consistente, mantendo legíveis telas de apps que ainda usam marcação simples.
 
+### QR code de um link
+
+Quando a pessoa precisa abrir no celular um link que a tela mostra (o link público que a recepção passa ao paciente, a página de verificação de um documento), a app desenha o QR code dele com `skeleton.web.qr.qr_svg(url, label=...)` ou, no template, `{% load skeleton_qr %}{% qr_code url label="Abrir no celular" %}` ([#1410](https://github.com/alaorneto/skeleton/issues/1410)):
+
+- **SVG embutido:** um só caminho, sem script, `style`, `id` nem recurso externo, e o valor não aparece em texto; cabe em qualquer página sob a CSP do núcleo e na impressão.
+- **Legível em todo tema:** módulos escuros num quadrado claro, com a zona de silêncio de 4 módulos; a classe `.qr-code` dá 12rem de largura (no máximo a do contêiner) e uma borda fina que o separa do fundo no modo escuro. Para outro tamanho, a app põe o SVG num contêiner com a largura que quiser.
+- **Acessível:** `role="img"` e o `label` como nome acessível. O QR code nunca é o único caminho: o link aparece junto, copiável.
+- **O que nunca vai num QR code:** o mesmo que nunca vai num link (dado pessoal ou de saúde, segredo, token de longa duração). O QR code carrega só o que a tela já mostra, e quem o vê de longe ou numa folha impressa lê o mesmo que o link.
+- **Recusa:** valor vazio, `label` vazio ou com mais de 200 caracteres e valor que não cabe num QR code levantam `ValueError`, sem repetir o valor na mensagem.
+
 ### Linha do tempo do registro
 
 A página de detalhe exibe uma **linha do tempo** unificada com eventos de auditoria e anexos do registro, do mais recente ao mais antigo, limitada a 50 itens ([#185](https://github.com/alaorneto/skeleton/issues/185)):
