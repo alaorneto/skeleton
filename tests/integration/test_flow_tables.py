@@ -1,4 +1,4 @@
-"""Record contract of the six flow tables (#202), on PostgreSQL with the runtime role.
+"""Record contract of the flow tables (#202), on PostgreSQL with the runtime role.
 
 The rows are written directly, as the engine will write them, to prove what the database and
 the record bases guarantee before any service exists: catalog, tenant isolation, same-tenant
@@ -18,6 +18,7 @@ from skeleton.flows.models import (
     FlowActivity,
     FlowDefinition,
     FlowInstance,
+    FlowStepAssignment,
     FlowStepRun,
     FlowSubmission,
     FlowTask,
@@ -27,7 +28,7 @@ from tools.security_fixtures import actor_tenant, build_security_fixture
 
 pytestmark = pytest.mark.needs_example_app
 
-MODELS = (FlowDefinition, FlowInstance, FlowStepRun, FlowTask, FlowSubmission, FlowActivity)
+MODELS = (FlowDefinition, FlowInstance, FlowStepRun, FlowTask, FlowSubmission, FlowStepAssignment, FlowActivity)
 SECRET = "segredo-do-formulario"
 
 
@@ -87,7 +88,10 @@ def build_rows(organization, subject, owner):
         organization=organization, instance=instance, sequence=1, kind="task_completed", task=task, comment=SECRET
     )
     activity.save()
-    return definition, instance, run, task, submission, activity
+    assignment = FlowStepAssignment.objects.create(
+        organization=organization, flow_key=definition.key, step_key="prepare", people=[str(owner.pk)]
+    )
+    return definition, instance, run, task, submission, assignment, activity
 
 
 @pytest.fixture
@@ -173,9 +177,9 @@ def events_of(record):
 
 
 def test_every_change_is_audited_once_with_secrets_redacted(tenants, rows):
-    (definition, instance, run, task, submission, activity), _ = rows
+    (definition, instance, run, task, submission, assignment, activity), _ = rows
     with actor_tenant(tenants.admin, tenants.a):
-        for record in (definition, instance, run, task, submission, activity):
+        for record in (definition, instance, run, task, submission, assignment, activity):
             [created] = events_of(record)
             assert (created.operation, created.record_revision) == ("create", 1)
             assert created.organization_id == tenants.a.pk
@@ -239,7 +243,7 @@ def test_two_writes_at_the_same_revision_have_one_winner(tenants, rows):
 
 
 def test_immutable_fields_are_guarded_in_python_and_in_the_database(tenants, rows):
-    (definition, instance, run, task, submission, activity), _ = rows
+    (definition, instance, run, task, submission, assignment, activity), _ = rows
     changes = (
         (definition, "specification", {"key": "tampered"}),
         (definition, "digest", "f" * 64),
@@ -248,6 +252,7 @@ def test_immutable_fields_are_guarded_in_python_and_in_the_database(tenants, row
         (run, "step_key", "other"),
         (task, "slot", 7),
         (submission, "step_key", "other"),  # The values change only by retention or erasure (#422).
+        (assignment, "step_key", "other"),
         (activity, "kind", "rewritten"),
     )
     with actor_tenant(tenants.admin, tenants.a):

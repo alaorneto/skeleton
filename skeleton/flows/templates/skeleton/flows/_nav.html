@@ -1,6 +1,7 @@
 {% load i18n skeleton_format %}<nav class="link-tabs" aria-label="{% translate "Fluxos de processo" %}">
 <a href="{% url 'flows:tasks' organization_id %}"{% if flow_section == "tasks" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="tasks"|concept_icon only %}{% translate "Tarefas" %}</a>
 <a href="{% url 'flows:instances' organization_id %}"{% if flow_section == "instances" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="flows"|concept_icon only %}{% translate "Processos" %}</a>
-{% if can_operate %}<a href="{% url 'flows:operations' organization_id %}"{% if flow_section == "operations" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="configuration"|concept_icon only %}{% translate "Operação" %}</a>
+{% if can_operate %}<a href="{% url 'flows:catalog' organization_id %}"{% if flow_section == "catalog" %} aria-current="page"{% endif %}>{% translate "Catálogo" %}</a>
+<a href="{% url 'flows:absences' organization_id %}"{% if flow_section == "absences" %} aria-current="page"{% endif %}>{% translate "Ausências" %}</a><a href="{% url 'flows:operations' organization_id %}"{% if flow_section == "operations" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="configuration"|concept_icon only %}{% translate "Operação" %}</a>
 <a href="{% url 'flows:drafts' organization_id %}"{% if flow_section == "drafts" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="tables"|concept_icon only %}{% translate "Fluxos em dados" %}</a>{% endif %}
 </nav>

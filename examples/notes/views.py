@@ -45,6 +45,8 @@ def summary(request, organization_id):
 @tenant_page()
 def note(request, organization_id, note_id):
     """The page of one note, with the slot example_notes.note_highlights (#1056)."""
+    from skeleton.service_api.flows import FlowService
+
     found = NoteService().get_note(actor=request.user, note_id=note_id)  # NotFound answers 404.
     heading = ApplicationService().my_configuration(actor=request.user, app_label="example_notes").get("heading")
     breadcrumbs = [
@@ -54,6 +56,9 @@ def note(request, organization_id, note_id):
     context = {
         "organization_id": organization_id,
         "note": found,
+        "processes": FlowService().subject_processes(actor=request.user, table_key="example_notes.note", sysid=note_id)
+        if hasattr(FlowService, "subject_processes")
+        else (),
         "breadcrumbs": breadcrumbs,
         "slots_available": slots_available(),  # Without slots the page opens without highlights (#1063).
     }

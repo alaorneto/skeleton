@@ -181,7 +181,15 @@ Na página da tarefa, os campos da etapa e os que todas as ações recebem apare
 
 Etapas, tarefas, decisões, datas, resultado e histórico permanecem intactos. Instâncias em andamento, suspensas ou com falha nunca são tocadas, e reexecutar o job é idempotente. O prazo aplicado é sempre o da versão congelada da instância, e esses campos ficam fora da forma canônica enquanto estão no padrão, preservando o digest de versões já publicadas.
 
-### Atribuição
+### Catálogo e responsáveis
+
+Em **Configuração → Fluxos**, administradores e gestores de processos consultam o catálogo, os rascunhos, a operação e as ausências. O catálogo mostra definições das apps efetivas e versões publicadas pela organização. Abra um fluxo para ver o diagrama, as condições, os campos, as regras e os responsáveis. Um alerta identifica filas vazias ou ausentes. Na plataforma, `/platform/flows/` mostra apenas o que as apps instaladas declaram, a disponibilidade, os problemas e as migrações. Não há execução de processos na plataforma.
+
+Para permitir ajustes em uma tarefa ou aprovação, a app declara `assignees_configurable=True`. Etapas humanas de fluxos em dados são configuráveis após a publicação. Em **Configurar responsáveis**, escolha grupos e pessoas e consulte a prévia. No modo **Fila**, cada grupo com candidatos recebe uma vaga disputada pelos membros atuais. Pessoas escolhidas diretamente recebem vagas individuais. **Uma vaga por pessoa** expande os grupos no momento da ativação e elimina repetições. A política de aprovação continua na definição.
+
+A configuração substitui o padrão nas próximas ativações da mesma chave de fluxo e etapa. **Voltar ao padrão** remove a substituição. A gravação confere revisão, vínculo humano ativo, grupos da organização e a trava `flows.assignments`. Se ninguém resolver, o motor registra `assignment_unresolved`. Para tarefas já abertas, use a reatribuição. O painel do registro mostra os processos visíveis e indica quem está com cada etapa, sem enumerar membros de filas.
+
+## Atribuição
 
 Como a definição de um fluxo vale para todas as organizações, ela não referencia UUIDs fixos de pessoas ou papéis. `Assignment` descreve **quem** deve agir de forma resolvida dinamicamente em cada organização:
 
@@ -190,6 +198,7 @@ Como a definição de um fluxo vale para todas as organizações, ela não refer
 | `Assignment.starter()` | Quem iniciou a instância |
 | `Assignment.subject_owner()` | O dono (`owner`) do registro de negócio |
 | `Assignment.field("approver")` | A pessoa selecionada em um campo `user` de um formulário anterior |
+| `Assignment.profile("example_notes.reviewers")` | Fila do papel criado pelo perfil da app. Usa o identificador estável mesmo quando o código recebeu um sufixo. |
 | `Assignment.role("finance")` | Uma fila com quem possui o papel de código `finance` na organização (diretamente ou via grupo) |
 | `Assignment.group("board")` | Uma fila com os membros do grupo de código `board` |
 | `Assignment.role(..., expand=True)`, `Assignment.group(..., expand=True)` | Uma vaga individual para **cada** pessoa do papel ou grupo no momento da ativação |
@@ -281,7 +290,8 @@ Além dos fluxos declarados em código, a organização pode criar e publicar fl
 - **Publicar** trava o rascunho, confere a revisão (CAS), executa a validação e grava uma `FlowDefinition` imutável com a próxima versão da chave. Novas instâncias passam a usar essa definição, enquanto as antigas seguem na versão anterior. Rascunhos inválidos não publicam (400 com a lista de problemas).
 - Iniciar instâncias continua sob controle da app dona: `FlowService().start(flow_key=...)` aceita chaves de fluxos publicados em dados sob as mesmas regras de autorização.
 - **Superfícies:** REST em `GET` e `POST /api/v1/o/<org>/flows/drafts/`, `GET` e `PATCH .../drafts/<id>/` (`If-Match`) e `POST .../drafts/<id>/publish/` (`If-Match`); interface web em `/o/<org>/flows/drafts/`, listando rascunhos, permitindo criar a partir do JSON e editar com visualização de etapas, transições, problemas de validação e nomes registrados pelas apps. Na tela, "Publicar versão nova" salva antes o texto editado e então publica; o botão nunca fica desabilitado: com problemas de validação, o texto fica salvo e a página diz o que impede a publicação ([#959](https://github.com/alaorneto/skeleton/issues/959)).
-- O editor manipula diretamente o JSON acompanhado das tabelas de etapas, transições e validação — o mesmo formato da API REST, evitando duas fontes de verdade.
+- Em **Configuração → Fluxos → Rascunhos**, escolha **Novo fluxo por formulário**, informe a chave, o nome e a tabela, e salve. O editor cria a etapa inicial. Adicione etapas, ligue-as por transições e escolha os campos de cada formulário. Para bifurcar, use uma condição registrada pela app ou compare um campo com um valor. Use **E**, **Ou** e a opção de negar para compor a árvore. A saída padrão não tem condição.
+- Cada gravação valida a revisão do mesmo rascunho que aparece em **JSON avançado**. É possível salvar etapas incompletas. O diagrama acompanha a edição e a publicação exige que todos os problemas estejam resolvidos. A app pode oferecer **Duplicar como fluxo da organização** com `FlowSpec(allow_copy=True)`. A cópia recebe outra chave e mantém a tabela e a app de origem.
 
 ## Modelo de dados
 
@@ -291,6 +301,7 @@ O subsistema possui oito tabelas, todas `OrganizationRecord` (UUID, organizaçã
 |---|---|---|
 | `FlowDefinition` | `key`, `version`, `app_label`, `label`, `digest`, `specification` (JSON) | Todos |
 | `FlowAbsence` | `user`, `substitute`, `starts_at`, `ends_at` | `user` |
+| `FlowStepAssignment` | `flow_key`, `step_key`, `groups`, `people`, `mode` (configuração auditada, fora do gateway) | `flow_key`, `step_key` |
 | `FlowDraft` | `key`, `label`, `app_label`, `specification` (JSON, sem a versão), `published_version`, `published_at` | `key` |
 | `FlowInstance` | `definition`, `flow_key`, `flow_version`, `number`, `subject_table`, `subject_sysid`, `status`, `outcome`, `starter`, `data`, `sensitive_data`, `idempotency_key`, `run_count`, `activity_count`, `finished_at`, `parent`, `parent_run` | Chave, número, registro de negócio, quem iniciou, chave de idempotência, pai e etapa do pai (`definition` e `flow_version` mudam apenas pela migração) |
 | `FlowStepRun` | `instance`, `step_key`, `kind`, `status`, `sequence`, `scope`, `branch`, `via`, `outcome`, `state` (JSON), `due_at`, `finished_at` | Instância, etapa, tipo, ordem, escopo, ramo e origem |
@@ -376,7 +387,9 @@ O autor vem sempre do contexto (`created_by`), nunca de dados enviados; `detail`
 - **Páginas web** em `/o/<org>/flows/`: caixa de tarefas, detalhe de tarefa, listagem de instâncias e página da instância com histórico, funcionando sem JavaScript.
 - **Comentários do registro** nas telas de tarefa e de instância ([#421](https://github.com/alaorneto/skeleton/issues/421)): exibe o painel de [comentários](comments.md) do registro de negócio (com menções) para quem lê o registro, quando a tabela habilita comentários. Não existem comentários separados para a instância; observações de cada passo permanecem no histórico.
 - **Diagrama** na página da instância ([#419](https://github.com/alaorneto/skeleton/issues/419)): renderiza no servidor, em SVG, o fluxo da versão da instância, dispondo etapas em colunas pela distância a partir do início, destacando a etapa atual, marcando etapas concluídas e tracejando devoluções. Rótulos são escapados, sem scripts nem bibliotecas externas (preservando a CSP), acompanhados de lista textual acessível para leitores de tela e sem exibir dados de formulário.
-- **Minhas tarefas** em `/flows/tasks/` e contador **Tarefas** no cabeçalho ([#409](https://github.com/alaorneto/skeleton/issues/409)): reúne tarefas abertas atribuídas à pessoa em todas as organizações com vínculo ativo via autodescoberta em `FlowTask.assignee`. Tarefas de fila ficam na caixa de cada organização, pois dependem dos grupos e papéis do tenant. Clicar em um item abre a tarefa na organização, onde a autorização é revalidada.
+- **Minhas tarefas** em `/flows/tasks/` lista as tarefas atribuídas e as filas da pessoa. A página consulta uma organização por transação com `for_each_organization`. Acima de quatro vínculos, uma região adiada carrega a lista e oferece um link sem JavaScript. O contador do cabeçalho inclui apenas as atribuídas. A candidatura depende dos grupos e papéis atuais.
+- Nas duas caixas de tarefas, **Só aprovações** filtra antes da paginação. **Assumir**, **Aprovar** e **Rejeitar** usam a revisão da tarefa e a autorização na organização. Rejeitar abre a confirmação com comentário opcional. Quando há campo obrigatório, abra **Revisar e decidir**. O resumo considera `Field(summary=True)` ou os dois primeiros valores declarados e preenchidos, sempre excluindo campos sensíveis.
+- A seção **Etapas do processo** da tarefa e da instância mostra as ativações em ordem, inclusive repetições, decisões, prazos, caminhos e envios. O diagrama da instância leva à passagem mais recente de cada etapa. Quem tem uma tarefa acionável na instância pode consultar campos sensíveis. Para os demais, aparece **Informação restrita**. A retenção substitui os valores pela indicação da data de remoção.
 - **Painel de operação** em `/o/<org>/flows/operations/` (e `GET /api/v1/o/<org>/flows/operations/`), restrito a quem administra fluxos ([#408](https://github.com/alaorneto/skeleton/issues/408)): contabiliza e lista instâncias com falha e tarefas abertas sem responsável, atrasadas ou a vencer em 24 horas, com filtro por fluxo e versão e atalhos para reatribuir, retomar ou cancelar. Exibe apenas identificadores, situações e datas — nunca dados de formulário — com número constante de consultas e limite de 50 itens por lista.
 
 Não existe rota genérica no núcleo para iniciar instâncias: iniciar um fluxo é sempre uma operação de negócio da app dona, que chama `FlowService().start(...)` em sua própria view ou serviço.

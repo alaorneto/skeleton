@@ -44,6 +44,28 @@ class FlowDefinition(OrganizationRecord):
         return f"{self.key} v{self.version}"
 
 
+class FlowStepAssignment(OrganizationRecord):
+    flow_key = models.CharField(max_length=100)
+    step_key = models.CharField(max_length=100)
+    groups = models.JSONField(default=list, blank=True)
+    people = models.JSONField(default=list, blank=True)
+    mode = models.CharField(max_length=10, default="queue")
+    immutable_fields = ("flow_key", "step_key")
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "flow_key", "step_key"),
+                condition=Q(deleted_at__isnull=True),
+                name="sk_flows_assignment_step",
+                violation_error_code="unique",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.flow_key} · {self.step_key}"
+
+
 class FlowDraft(OrganizationRecord):
     """A flow authored as data in one organization (#414): a draft, then published versions.
 

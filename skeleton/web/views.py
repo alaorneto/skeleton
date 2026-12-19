@@ -1323,6 +1323,7 @@ def record_detail(request, organization_id, table_key, sysid):
     from skeleton.comments.views import panel_context as comments_panel
     from skeleton.files.views import panel_context
     from skeleton.records.timeline import timeline_for
+    from skeleton.service_api.flows import FlowService
 
     timeline = timeline_for(request.user, spec, item)
     if request.method == "GET" and spec.global_search is not None:
@@ -1333,6 +1334,7 @@ def record_detail(request, organization_id, table_key, sysid):
         request,
         "skeleton/web/detail.html",
         {
+            "processes": FlowService().subject_processes(actor=request.user, table_key=table_key, sysid=sysid),
             "attachments": panel_context(spec, item, user=request.user),
             "comments": comments_panel(spec, item, user=request.user),
             # Printable documents (#1188): only the placeholder; the list arrives in a deferred region.

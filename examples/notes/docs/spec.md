@@ -39,9 +39,9 @@ Os critérios abaixo definem os comportamentos esperados (não substituem os reg
 
 ## Fluxo de publicação
 
-A app declara o fluxo `example_notes.publication` em `flows.py` (registrado no `ready()`), vinculado à própria anotação. A versão 2 (desde a app `0.8.0`, [#959](https://github.com/alaorneto/skeleton/issues/959)) só dá rótulos às opções de público (*Interno* e *Público externo*, mostradas em cartões na tarefa); as etapas são as mesmas, e as instâncias iniciadas na versão 1 seguem na versão congelada delas. As etapas são: preparação pelo autor (formulário com público, resumo e uma observação sensível), bifurcação exclusiva conforme o público, revisão única para público interno (`organization_admin`) ou duas revisões paralelas para público externo (`note_reviewer` e `organization_admin`, com junção), devolução ao autor em caso de rejeição, etapa de serviço que registra a publicação e os estados finais `published` e `withdrawn`.
+A app declara o fluxo `example_notes.publication` em `flows.py`. Na versão 3, o autor prepara o pedido. Uma anotação interna vai à administração. Uma anotação pública exige duas revisões paralelas, de conteúdo e conformidade. A rejeição devolve o pedido ao autor. As instâncias anteriores conservam as definições congeladas. A página da anotação mostra as etapas e os responsáveis dos processos visíveis.
 
 - Iniciar o fluxo exige permissão de leitura e edição na anotação (`NoteService.request_publication`), acionado pela página da app ou por `POST /api/v1/o/<org>/apps/example_notes/publication/`.
 - Tarefas e aprovações são operadas nas telas do núcleo (`/o/<org>/flows/tasks/`).
-- A observação reservada é um campo sensível e não aparece em auditoria, eventos, notificações ou DTOs.
-- Se o papel `note_reviewer` não existir na organização, a tarefa de conteúdo nasce sem responsável e pode ser reatribuída pelo administrador.
+- A observação reservada é sensível. Só quem pode agir na instância a vê nos envios. Ela fica fora do resumo, da auditoria, dos eventos e das notificações.
+- Adicione os revisores ao grupo do perfil **Revisores de anotações** (`example_notes.reviewers`), que concede leitura de anotações. No catálogo, ajuste os responsáveis das revisões conforme necessário. Se uma vaga ficar sem candidatos, o painel orienta a reatribuição.

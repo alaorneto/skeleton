@@ -1239,7 +1239,93 @@ def search_results(context, title, group, detail):
     return draw
 
 
+def flow_screens(context, scenes):
+    def scene(title, rows, actions, mode):
+        def draw(s, lib, icons, x, y, _mode):
+            frame, body = _desktop(s, f"{context} · {title} · {mode}", x, y, lib, context, mode)
+            if title == "Responsáveis":
+                s.instance(lib["Trilha curta"], body, props={"Origem": "Fluxos", "Atual": title})
+            s.instance(
+                lib["Cabeçalho de página"],
+                body,
+                sizingH="fill",
+                props={"Área": "Fluxos", "Título": title, "Descrição": rows[0], "Ações": "Sem ações"},
+            )
+            for label, hint in rows[1:]:
+                s.instance(lib["Apoio"], body, sizingH="fill", props={"Título": label, "Orientação": hint})
+            if title == "Responsáveis":
+                s.instance(lib["Busca ao vivo"], body, props={"Tipo": "Várias", "Estado": "Escolhendo"})
+            bar = box(s, body, "Ações", gap=12)
+            for action in actions:
+                s.instance(lib["Botão"], bar, props={"Tipo": "Primário", "Rótulo": action})
+            return frame
+
+        return title, draw
+
+    return tuple(scene(*data, mode) for data in scenes for mode in ("Claro", "Escuro"))
+
+
+CATALOG = (
+    (
+        "Catálogo de fluxos",
+        (
+            "Aplicativos e versões",
+            ("Publicação de anotação", "Anotações · Mantido pela app · v3"),
+            ("example_notes.publication", "Preparar → Revisar → Publicar"),
+        ),
+        ("Ver etapas",),
+    ),
+    (
+        "Publicação de anotação",
+        (
+            "Notes · Somente leitura",
+            ("Preparar o pedido", "Iniciador · Resumo obrigatório"),
+            ("Revisão de conteúdo", "Perfil Revisores de anotações · Uma aprovação"),
+            ("Destino", "Público → Revisar · Padrão → Publicar"),
+        ),
+        (),
+    ),
+)
+
+
 ORG_SCREENS = (
+    *flow_screens(
+        "Organização",
+        CATALOG
+        + (
+            (
+                "Responsáveis",
+                ("Revisão de conteúdo", ("Grupos e pessoas", "Fila · 3 pessoas")),
+                ("Prévia", "Salvar", "Voltar ao padrão"),
+            ),
+            (
+                "Editar rascunho",
+                (
+                    "Preparar → Revisar",
+                    ("Etapa", "Revisar · Aprovação"),
+                    ("Condição", "Público igual a Sim"),
+                    ("Validação", "Falta uma saída padrão"),
+                ),
+                ("Adicionar etapa", "Salvar", "JSON avançado"),
+            ),
+            (
+                "Processos do registro",
+                ("Publicação de anotação", ("Revisão de conteúdo", "Esta etapa está sem responsável.")),
+                ("Reatribuir",),
+            ),
+            (
+                "Etapas do processo",
+                (
+                    "Publicação de anotação",
+                    ("Preparar · Ana", "Resumo · Informação restrita"),
+                    ("Revisar · João", "Rejeitado · Corrija o título"),
+                    ("Preparar · Ana", "Em andamento"),
+                ),
+                ("Ver tarefa",),
+            ),
+            ("Nenhum fluxo disponível", ("Ative um aplicativo ou crie um rascunho.",), ("Novo rascunho",)),
+        ),
+    ),
     ("Busca global", search_results("Organização", "Busca global", "Anotações", "Contrato")),
     ("Organização · Início", screen_org_home),
     ("Organização · Busca global (Ctrl + K)", screen_org_palette),
@@ -1335,6 +1421,22 @@ def screen_account_help(s: Script, lib: dict, icons, x: float, y: float, mode: s
 
 
 ACCOUNT_PLATFORM_SCREENS = (
+    *flow_screens("Plataforma", CATALOG),
+    *flow_screens(
+        "Conta",
+        (
+            (
+                "Minhas tarefas",
+                (
+                    "Só aprovações",
+                    ("Aprovação · Revisão de conteúdo", "Notes · Prazo amanhã"),
+                    ("Rejeitar", "Comentário opcional"),
+                    ("Fila de revisão", "Disponível para assumir"),
+                ),
+                ("Aprovar", "Confirmar rejeição", "Assumir"),
+            ),
+        ),
+    ),
     ("Busca na plataforma", search_results("Plataforma", "Busca na plataforma", "Organizações", "Prefeitura")),
     ("Busca na Ajuda", search_results("Organização", "Busca na Ajuda", "Artigos", "Cadastrar a organização")),
     ("Conta · Perfil e Aparência", screen_account_profile),

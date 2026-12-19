@@ -254,6 +254,10 @@ def get_assignment(name: str) -> Registered:
     return _assignments[name]
 
 
+def declared_migrations(key):
+    return tuple(m for m in _migrations.values() if m.key == key)
+
+
 def registered_names() -> dict[str, tuple[tuple[str, str], ...]]:
     """(name, owner app) of every registered handler, condition and assignment rule, sorted.
 

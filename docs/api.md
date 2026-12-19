@@ -199,6 +199,9 @@ Tarefas e instâncias dos [fluxos de processo](flows.md) são expostas em `o/<or
 
 | URL relativa ao prefixo | Métodos | Contrato |
 |---|---|---|
+| `o/<org>/flows/catalog/` | GET | Catálogo de definições das apps efetivas e fluxos publicados, sem envios. Exige administração de fluxos e, para token, `flows:read`. |
+| `o/<org>/flows/catalog/<chave>/` | GET | Detalhe com diagrama e responsáveis. `version` opcional seleciona a versão. Mesma autorização do catálogo. |
+| `o/<org>/flows/instances/<id>/steps/` | GET | Ativações e envios em ordem, com `cursor` e `page_size`. Exige leitura da instância e, para token, `flows:read`. Valores restritos seguem a regra da tarefa. |
 | `o/<org>/flows/tasks/` | GET | Caixa de tarefas do ator; `scope=mine` (padrão), `available` (filas) ou `all`; `status` aceito apenas com `all` |
 | `o/<org>/flows/tasks/<id>/` | GET | Tarefa com campos do formulário, ações e dados do processo; ETag com a revisão da tarefa |
 | `o/<org>/flows/tasks/<id>/claim/`, `release/` | POST | Assumir ou devolver uma tarefa de fila; corpo vazio |

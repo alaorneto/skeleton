@@ -83,6 +83,9 @@ def test_a_closed_instance_past_retention_keeps_only_its_skeleton(retained):
     assert (after.data, after.sensitive_data, after.status) == ({}, {}, "cancelled")
     assert after.form_purged_at is not None and after.finished_at == before.finished_at
     assert all(item.values == {} and item.sensitive_values == {} for item in submissions)
+    page = call(retained, lambda actor: service.steps(actor=actor, instance_id=closed.sysid))
+    assert all(step.purged_at == after.form_purged_at for step in page.items)
+    assert not any(sent.fields for step in page.items for sent in step.submissions)
     assert (tasks_after, activities_after) == (tasks, activities)
     untouched, *_ = rows(retained.a, running.sysid)
     assert untouched.form_purged_at is None and untouched.status == "running"

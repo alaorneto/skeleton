@@ -99,6 +99,10 @@ def resolve(execution: Any, step_key: str, assignments: Iterable[Assignment]) ->
                 people([execution.instance.data.get(item.value)])
             except ValueError:
                 continue
+        elif item.kind == "profile":
+            role = Role.objects.filter(profile_id=item.value).first()
+            if role:
+                slots.append(Slot(role=role.pk))
         elif item.kind in ("role", "group"):
             model = Role if item.kind == "role" else AccessGroup
             target = model.objects.filter(code=item.value).values_list("pk", flat=True).first()

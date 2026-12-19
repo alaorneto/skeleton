@@ -106,7 +106,7 @@ def test_search_group_filter_and_pagination(scenario):
         with pytest.raises(InvalidInput):
             service.members(actor=actor, page_size=101)
         groups = service.groups(actor=actor)
-        assert [item.code for item in groups.items] == ["ops"]
+        assert [item.code for item in groups.items] == ["example-notes-reviewers", "ops"]
 
 
 @pytest.mark.needs_example_app

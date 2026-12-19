@@ -20,6 +20,7 @@ from django.views.decorators.http import require_http_methods, require_POST, req
 from skeleton.flows.forms import MAX_COMMENT
 from skeleton.service_api import errors
 from skeleton.service_api.flows import FlowService
+from skeleton.tenancy.aggregate import aggregate_route, user_context
 from skeleton.web.confirm import Confirmation, confirmation_page, confirmation_step
 from skeleton.web.form_widgets import ChoiceCards, SearchSelect
 from skeleton.web.views import tenant_page
@@ -303,18 +304,31 @@ def _revision(request):
         return 0
 
 
+@aggregate_route
 @login_required
 @never_cache
 @require_safe
-def global_tasks(request):
-    """Open tasks assigned to the person in every organization (#409).
+def global_tasks(request, fragment=False, approvals=False):
+    from skeleton.tenancy.context import memberships_for_user
+    from skeleton.web.fragments import render_fragment
 
-    Like the global notification inbox: the middleware's global context of the person is what
-    the self-discovery policy reads (an aggregate route would run without any actor).
-    """
-    from .inbox import open_tasks
+    from .inbox import across_organizations
 
-    return render(request, TEMPLATES + "global_tasks.html", {"rows": open_tasks(request.user)})
+    approvals = approvals or request.GET.get("approvals") == "1"
+    with user_context(request, source="flows:inbox"):
+        deferred = not fragment and len(memberships_for_user(request.user)) > 4
+    rows = [] if deferred else across_organizations(request, approvals)
+    context = dict(rows=rows, deferred=deferred, approvals=approvals)
+    with user_context(request, source="flows:inbox"):
+        if fragment:
+            return render_fragment(
+                request,
+                TEMPLATES + "global_rows.html",
+                context,
+                title=gettext("Minhas tarefas"),
+                back_url=reverse("flows:global-tasks"),
+            )
+        return render(request, TEMPLATES + "global_tasks.html", context)
 
 
 @tenant_page()
@@ -322,9 +336,19 @@ def task_list(request, organization_id):
     scope = request.GET.get("scope", "mine")
     if scope not in SCOPES:
         scope = "mine"
-    page = _cursor_page(request, lambda cursor: FlowService().tasks(actor=request.user, scope=scope, cursor=cursor))
+    from .inbox import task_rows
+
+    approvals = request.GET.get("approvals") == "1"
+    page = _cursor_page(
+        request,
+        lambda cursor: FlowService().tasks(actor=request.user, scope=scope, cursor=cursor, approvals_only=approvals),
+    )
+    rows = task_rows(request.user, items=page["items"])
     # One selector for the scope: links with a single current option (#472).
-    scope_options = [{"label": label, "url": "?scope=" + key, "current": key == scope} for key, label in SCOPES.items()]
+    scope_options = [
+        {"label": label, "url": "?scope=" + key + ("&approvals=1" if approvals else ""), "current": key == scope}
+        for key, label in SCOPES.items()
+    ]
     return render(
         request,
         TEMPLATES + "tasks.html",
@@ -333,6 +357,8 @@ def task_list(request, organization_id):
             "scope": scope,
             "scopes": SCOPES,
             "scope_options": scope_options,
+            "rows": rows,
+            "approvals": approvals,
             "page": page,
             **_section(request, "tasks"),
         },
@@ -522,9 +548,30 @@ def task_detail(request, organization_id, sysid):
             status = 400
         except errors.Conflict as conflict:
             message = STALE if conflict.code == "stale_revision" else conflict.detail
+            if request.POST.get("inbox") and conflict.code in ("stale_revision", "task_closed"):
+                message = gettext("Esta tarefa mudou. Atualize a lista antes de decidir.")
             (reassign_form if reassigning else form).add_error(None, message)
             status = 409
         else:
+            if operation in ("approved", "rejected", "claim") and request.POST.get("inbox") in ("global", "local"):
+                messages.success(
+                    request,
+                    {
+                        "approved": gettext("Aprovação registrada."),
+                        "rejected": gettext("Rejeição registrada."),
+                        "claim": gettext("Tarefa assumida."),
+                    }[operation],
+                )
+                from urllib.parse import urlencode
+
+                global_list = request.POST["inbox"] == "global"
+                url = reverse("flows:global-tasks") if global_list else reverse("flows:tasks", args=[organization_id])
+                params = {}
+                if not global_list and request.POST.get("scope") in SCOPES:
+                    params["scope"] = request.POST["scope"]
+                if request.POST.get("approvals") == "1":
+                    params["approvals"] = "1"
+                return redirect(url + ("?" + urlencode(params) if params else ""))
             messages.success(request, gettext("Tarefa atualizada."))
             if operation in ("claim", "release", "reassign"):
                 return redirect("flows:task", organization_id=organization_id, sysid=sysid)
@@ -534,6 +581,9 @@ def task_detail(request, organization_id, sysid):
         request,
         TEMPLATES + "task.html",
         {
+            "steps_page": service.steps(
+                actor=request.user, instance_id=detail.task.instance_id, cursor=request.GET.get("steps") or None
+            ),
             "organization_id": organization_id,
             "detail": detail,
             "task": detail.task,
@@ -773,6 +823,7 @@ def instance_detail(request, organization_id, sysid):
     service = FlowService()
     instance = service.instance(actor=request.user, instance_id=sysid)
     history = service.history(actor=request.user, instance_id=sysid, page_size=100)
+    steps_page = service.steps(actor=request.user, instance_id=sysid, cursor=request.GET.get("steps") or None)
     from .diagram import for_instance
     from .policies import is_flow_admin
 
@@ -780,6 +831,7 @@ def instance_detail(request, organization_id, sysid):
         request,
         TEMPLATES + "instance.html",
         {
+            "steps_page": steps_page,
             "organization_id": organization_id,
             "instance": instance,
             "history": history.items,
@@ -788,7 +840,7 @@ def instance_detail(request, organization_id, sysid):
             "is_admin": is_flow_admin(request.user),
             "is_starter": instance.starter_id == request.user.pk,
             # Read through FlowService above: the instance is visible to the person (#419).
-            "diagram": for_instance(instance.sysid),
+            "diagram": for_instance(instance.sysid, page_size=steps_page.page_size),
             "subject_comments": _subject_comments(request, instance.subject_table, instance.subject_id),
         },
     )

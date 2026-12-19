@@ -890,6 +890,12 @@ Templates de apps derivadas em `applications/` não são varridos porque o CSS i
 
 O job `assets` do CI executa `npm ci --ignore-scripts`, `npm run check` e `npm test`; veja [testes](testing.md#integração-contínua).
 
+## Fluxos de processo
+
+Em **Configuração → Fluxos**, o catálogo liga cada definição às etapas e à configuração de responsáveis por busca múltipla. A plataforma reutiliza lista e detalhe em leitura. O editor apresenta o diagrama, as partes do rascunho e um formulário por parte, com revisão e erros. O modo avançado mantém o JSON acessível.
+
+A caixa global e a da organização compartilham o selo de aprovação, o resumo e as ações. A rejeição abre um `details` de confirmação. A tarefa usa outro `details` para o histórico. O painel do registro usa o mesmo componente nas páginas genéricas e na anotação.
+
 ## Busca textual e realce
 
 Busca global, Ctrl K, Ajuda e busca da plataforma explicam aspas, `-` e `OU` junto ao campo. O componente `components/highlight.html` marca no servidor palavras correspondentes de rótulos e detalhes com `mark`, cores `heading` e `brand-subtle` e escape de cada segmento. O texto pode ter casado em campo que a lista não mostra. A plataforma pesquisa nomes e slugs, nomes de pessoas, sobrenomes, nomes de exibição, e-mails e catálogo, preservando a autorização de cada tela.

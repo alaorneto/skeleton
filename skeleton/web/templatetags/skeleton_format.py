@@ -15,6 +15,7 @@ from django.utils import formats, timezone
 from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
 
+from skeleton.flows.labels import LABELS as FLOW_LABELS
 from skeleton.web.vocabulary import app_markers, app_states
 
 register = template.Library()
@@ -253,6 +254,7 @@ DOMAINS = {key.split(":", 1)[0] for key in STATUS if ":" in key}
 # is a pill without the dot; a state (status_badge) keeps the dot. The argument replaces the label
 # when the text depends on data: {{ "managed"|marker:label }}.
 MARKERS = {
+    "approval": (_("Aprovação"), "brand"),
     "mandatory": (_("Obrigatório"), "brand"),
     "read_only": (_("Somente leitura"), "warning"),
     "secret": (_("Segredo"), "neutral"),
@@ -293,6 +295,7 @@ MARKERS = {
 
 # Code -> translated text of a value or category shown as plain text (#767): never a pill.
 CODE_LABELS = {
+    "flow": FLOW_LABELS,
     "table_origin": {
         "core": _("Núcleo"),
         "application": _("Aplicativo"),

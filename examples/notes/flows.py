@@ -12,6 +12,13 @@ APP_LABEL = "example_notes"
 PUBLICATION = "example_notes.publication"
 PUBLISH_HANDLER = "example_notes.publish"
 
+# O exemplo também roda com núcleos anteriores ao catálogo de fluxos.
+CONFIGURABLE = hasattr(flows.Assignment, "profile")
+REVIEW_OPTIONS = {"assignees_configurable": True} if CONFIGURABLE else {}
+REVIEWER = (
+    flows.Assignment.profile("example_notes.reviewers") if CONFIGURABLE else flows.Assignment.role("note_reviewer")
+)
+
 REQUEST = flows.Form(
     flows.Field(
         "audience",
@@ -21,17 +28,23 @@ REQUEST = flows.Form(
         choices=(("internal", "Interno"), ("public", "Público externo")),
         help_text="Público externo passa por duas revisões, de conteúdo e de conformidade.",
     ),
-    flows.Field("summary", "str", label="Resumo para os revisores", max_length=200),
+    flows.Field(
+        "summary",
+        "str",
+        label="Resumo para os revisores",
+        max_length=200,
+        **({"summary": True} if CONFIGURABLE else {}),
+    ),
     flows.Field("remark", "text", label="Observação reservada", sensitive=True, max_length=2000),
 )
 WITHDRAWAL = flows.Form(flows.Field("withdrawal_reason", "text", label="Motivo da desistência", max_length=500))
 PUBLISHED = flows.Form(flows.Field("published_reference", "str", label="Referência da publicação"))
 
-# Version 2 (#959) only labels the audience options; instances started on version 1 go on with the
-# version they were frozen with.
+# A v3 muda o destinatário. Nos núcleos antigos, preserve exatamente o digest da v2.
 PUBLICATION_FLOW = flows.FlowSpec(
     key=PUBLICATION,
-    version=2,
+    version=3 if CONFIGURABLE else 2,
+    **({"allow_copy": True} if CONFIGURABLE else {}),
     label="Publicação de anotação",
     owner_app=APP_LABEL,
     subject_table="example_notes.note",
@@ -39,12 +52,15 @@ PUBLICATION_FLOW = flows.FlowSpec(
         flows.start("start"),
         flows.task("prepare", label="Preparar o pedido", assignees=(flows.Assignment.starter(),), form=REQUEST),
         flows.exclusive("route", label="Público externo?"),
-        flows.approval("review", label="Revisão", assignees=(flows.Assignment.role("organization_admin"),)),
+        flows.approval(
+            "review", label="Revisão", **REVIEW_OPTIONS, assignees=(flows.Assignment.role("organization_admin"),)
+        ),
         flows.parallel("fork", label="Revisões em paralelo", join="joined"),
-        flows.approval("content", label="Revisão de conteúdo", assignees=(flows.Assignment.role("note_reviewer"),)),
+        flows.approval("content", label="Revisão de conteúdo", **REVIEW_OPTIONS, assignees=(REVIEWER,)),
         flows.approval(
             "compliance",
             label="Revisão de conformidade",
+            **REVIEW_OPTIONS,
             assignees=(flows.Assignment.role("organization_admin"),),
             sla=flows.Sla(due_seconds=3 * 86400, remind_before_seconds=(86400,)),
         ),

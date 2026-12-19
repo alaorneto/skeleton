@@ -72,6 +72,8 @@ def _form_problems(where: str, form: Any) -> list[str]:
         label = f"{where}.{item.name}"
         if not isinstance(item.name, str) or not NAME.fullmatch(item.name) or len(item.name) > 64:
             problems.append(f"{label}: invalid field name")
+        if type(item.summary) is not bool:
+            problems.append(f"{label}: summary is true or false")
         if item.type not in FIELD_TYPES:
             problems.append(f"{label}: unknown field type {item.type!r}")
             continue
@@ -133,6 +135,13 @@ def _assignment_problems(where: str, items: Any, spec: FlowSpec) -> list[str]:
             declared = fields.get(item.value)
             if declared is None or declared.type != "user":
                 problems.append(f"{where}: assignment field {item.value!r} must be a declared user field")
+        elif item.kind == "profile":
+            if (
+                not isinstance(item.value, str)
+                or not item.value.startswith(spec.owner_app + ".")
+                or not CODE.fullmatch(item.value)
+            ):
+                problems.append(f"{where}: invalid profile")
         elif item.kind in ("role", "group"):
             if not isinstance(item.value, str) or not CODE.fullmatch(item.value) or len(item.value) > 64:
                 problems.append(f"{where}: invalid {item.kind} code")
@@ -211,6 +220,8 @@ def _step_problems(step: Step, spec: FlowSpec) -> list[str]:
         problems.append(f"{where}: duplicate transition")
     plain = all(not item.on and item.condition is None and not item.default and item.form is None for item in out)
     kind = step.kind
+    if type(step.assignees_configurable) is not bool or (step.assignees_configurable and kind not in HUMAN_KINDS):
+        problems.append(f"{where}: assignees_configurable is a boolean for human steps")
     if kind not in ("exclusive", "inclusive") and any(item.default for item in out):
         problems.append(f"{where}: only exclusive and inclusive gateways have a default transition")
     if kind not in ("exclusive", "inclusive", "task") and any(item.condition is not None for item in out):
@@ -357,6 +368,8 @@ def structural_problems(spec: Any) -> list[str]:
     problems: list[str] = []
     if not isinstance(spec.key, str) or not FLOW_KEY.fullmatch(spec.key) or len(spec.key) > 100:
         problems.append("key must look like app_label.name (up to 100 characters)")
+    if type(spec.allow_copy) is not bool:
+        problems.append("allow_copy is true or false")
     if type(spec.version) is not int or spec.version < 1:
         problems.append("version must be a positive integer")
     if not isinstance(spec.label, str) or not spec.label.strip() or len(spec.label) > 200:
