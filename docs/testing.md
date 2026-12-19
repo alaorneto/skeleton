@@ -101,6 +101,10 @@ Fora de Linux e macOS, os testes marcados com `posix` (verificação de artefato
 
 ## PostgreSQL local de desenvolvimento (#145)
 
+É preciso ter `pg_trgm`. Se o wheel `pgserver` local não trouxer contrib (como no Windows), defina `SKELETON_TEST_POSTGRES_BIN` com o diretório `bin` de uma instalação completa de PostgreSQL 16 antes de `start`. Use a mesma major do diretório de dados. O utilitário mantém as bases descartáveis e as credenciais de teste.
+
+Toda busca textual do núcleo usa o motor comum. `tests/unit/test_search_engine_usage.py` inspeciona a árvore de sintaxe no CI e rejeita filtros parciais avulsos e comparações de inclusão do termo. Igualdade exata e contenção de JSON por identificador continuam válidas. Para apps, veja `skeleton.W077`.
+
 Toda a suíte roda em PostgreSQL, exatamente como no CI. O script `tools/dev_postgres.py` sobe um servidor local descartável sem depender de Docker:
 
 ```sh

@@ -93,3 +93,7 @@ A mesma transação enfileira um job `accounts.forget_in_organization` por organ
 Os registros de negócio das organizações não mudam: continuam apontando para a mesma identidade, agora anônima (as relações são `PROTECT`), e os vínculos ficam como histórico. A auditoria antiga também fica; os `personal_fields` já saem `[REDACTED]` nos eventos novos e o comando `redact_audit_personal_data` (#189) redige os antigos. A eliminação não tem volta: a aprovação é a salvaguarda.
 
 Diferenças em relação ao texto da issue: o pedido fica em `/profile/privacy/`, a página do titular que já existe, e não em `/me/privacy/`. O domínio é `erased.invalid`, porque o validador de email recusa um domínio sem ponto. A anonimização da identidade acontece na aprovação, e não num job global: a guarda do último administrador no banco só aceita o plano de controle da plataforma, e fazê-la na mesma transação elimina a janela entre a aprovação e a execução. Os jobs ficam com a limpeza por organização.
+
+## Índices de nomes e endereços
+
+Os GIN de nomes, e-mail e perfil são dados pessoais no mesmo banco e acompanham o ciclo de vida da coluna. A busca de pessoas da organização exige `members.view` para pesquisar endereços. As menções só oferecem leitores do registro. Busca global, paleta, Ajuda e página de busca da plataforma enviam o termo por POST com CSRF. As listas paginadas da plataforma mantêm o filtro GET `q`, que pode ficar no histórico. O servidor e os proxies devem omitir a query string nos logs.

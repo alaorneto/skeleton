@@ -4,8 +4,6 @@ import pytest
 from django.core.exceptions import ValidationError
 
 from skeleton.system import registry
-from skeleton.system.search import trigram_available
-from skeleton.tenancy.context import system_context
 from skeleton.testing.service_api import acting_as, build_service_scenario
 
 pytestmark = [pytest.mark.usefixtures("skeleton_db"), pytest.mark.needs_example_app]
@@ -36,18 +34,17 @@ def picker(user, organization, term):
 
 
 def test_picker_matches_prefixes_of_readable_records(scenario):
+    for term in ("locação contrato", "contr loca", '"contrato de locação"', "contrato -aluguel", "trato"):
+        assert picker(scenario.member, scenario.a, term) == ["S-1"]
+    assert picker(scenario.member, scenario.a, "contrato -locação") == []
     assert picker(scenario.member, scenario.a, "contr") == ["S-1"]
-    assert picker(scenario.member, scenario.a, "ação") == ["S-2"]
+    assert picker(scenario.member, scenario.a, "ação") == ["S-2", "S-1"]
     assert picker(scenario.admin_b, scenario.b, "contr") == ["B-1"]
     with pytest.raises(ValidationError):
         picker(scenario.member, scenario.a, "c")
 
 
 def test_picker_tolerates_typos_with_pg_trgm(scenario):
-    with system_context(reason="test:search-trigram"):
-        available = trigram_available()
-    if not available:
-        pytest.skip("pg_trgm is not installed in this PostgreSQL (the CI image has it).")
     assert picker(scenario.member, scenario.a, "cntrato") == ["S-1"]  # A typo in one word of the label.
     assert picker(scenario.member, scenario.a, "locaçao") == ["S-1"]  # Missing accent: unaccented anyway.
     assert picker(scenario.member, scenario.a, "trabalhsta") == ["S-2"]

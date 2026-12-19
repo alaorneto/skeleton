@@ -4,6 +4,34 @@ Registro do que rodou em cada rodada, com os comandos da época. As rodadas ante
 
 As rodadas anteriores à primeira release publicada (`v0.1.0`, #569) citam números de versão do desenvolvimento ("core/agente 0.3.0", "0.4.0", "0.5.0"), que nunca foram publicados e não correspondem às releases de mesmo número: são marcos internos daquela época, conservados como foram registrados. As versões publicadas e o que cada uma trouxe estão no [CHANGELOG](../CHANGELOG.md).
 
+## Busca textual comum (#1369, #1359 a #1368)
+
+Rodada local de 2026-12-18 e 2026-12-19 em Windows, Python 3.14 e PostgreSQL 16.16 com `pg_trgm` em `public`. Bases descartáveis de `tools/dev_postgres.py` com `SKELETON_TEST_POSTGRES_BIN` apontando para o PostgreSQL completo. Consultas de negócio com a role runtime, políticas RLS e `SKELETON_ENABLE_EXAMPLE_APP=true`.
+
+- `python -m pytest tests -k "unit or transfer_export or search or mention or record_targets or reference or organization_service or app_scaffold or startapp or record_infrastructure or check_reference or core_layering or import_boundary or extension_consistency or (platform and (catalog or users or organizations or instance or notifications)) or notes_service or filter_records or trgm or openapi or bootstrap" -n 4 -q --tb=short` concluiu com 3.618 testes e 3.026 subtestes aprovados, 317 testes pulados e 164 avisos. A seleção incluiu o isolamento na lista, no seletor, nas menções, na busca global e na exportação CSV.
+- Com `SKELETON_BUNDLED_APPS=calendar,ledger,helpcenter,support`, `python -m pytest tests/contrib/helpcenter tests/integration_postgres/test_search_schema.py tests/integration/test_comment_mentions.py::test_mention_search_names_and_private_email tests/integration/test_search.py::test_search_web_count_and_pagination_use_only_authorized_matches tests/integration/test_search.py::test_search_language_fragment_rank_and_isolation -q` teve 35 testes e 40 subtestes aprovados.
+- Em outra base descartável sem `pg_trgm`, `migrate sk_system 0025_require_pg_trgm` recusou a atualização com indicação do bootstrap e não registrou a migration. Executado o bloco `DO $trgm$` do operador, a mesma migration foi aplicada.
+- No Debian pelo WSL, `python -m pytest tests/unit/test_text_query.py tests/unit/test_packages.py tests/unit/test_package_doctor.py tests/unit/test_app_integrations_manifest.py -q` teve 131 testes aprovados, inclusive a geração e verificação do pacote assinado da app Anotações. O pacote exige o núcleo 0.34.0, preservando o manifesto de origem dos ensaios com versões anteriores.
+- `python manage.py check` passou no perfil de teste. `python -m mypy` passou nos 444 arquivos. `uvx ruff check` e `uvx ruff format --check` passaram nos 60 arquivos Python alterados. `npm --prefix frontend run check` confirmou os arquivos gerados.
+- `design.audit` não encontrou ocorrências de gravidade alta. O limite de quadros da inspeção geral deixou parte da verificação de recortes de fora. Os quatro quadros da busca (6459, 6820, 8003 e 8164) também foram inspecionados individualmente, sem ocorrências de gravidade alta.
+- Após integrar a biblioteca FigCraft da #1354, o gerador executou novamente. `python -m pytest tests/unit/test_design_library.py tests/unit/test_design_tokens.py -q --tb=short` aprovou 14 testes e 108 subtestes. Auditados individualmente os quadros de busca atualizados 8144, 8515, 9799 e 9966, todos sem ocorrências de gravidade alta, com verificação integral (`truncated: false`, `unchecked: []`).
+- Playwright com Chromium headless e JavaScript da página desativado. Renderização local do HTML devolvido pelos POSTs do cliente de teste com o CSS compilado. Conferidos o realce visível na busca global, na paleta, na plataforma e na Ajuda e o grupo de códigos da app Anotações. Contraste de 12,49 para 1 no modo claro e 11,14 para 1 no escuro, medido pelas cores computadas. O teste cobre HTML e CSS, sem navegação interativa ou atalhos do teclado.
+
+### Consultas e custo das páginas
+
+Base sintética com 50.001 anotações de uma organização, mais 1.000 de outra, 50 mil usuários adicionais e 10 mil organizações adicionais. A carga usou códigos sequenciais e títulos com hash, com uma anotação de contrato por organização. Depois de `ANALYZE`, medição local com `tools.page_cost.measure`, cache aquecido e quatro leituras por página. Os tempos incluem a renderização da lista pelo cliente de teste do Django. Todas as respostas foram HTTP 200.
+
+| Lista | Mediana | Maior tempo |
+| --- | ---: | ---: |
+| Anotações, erro de digitação, organização maior | 281 ms | 348 ms |
+| Anotações, mesma consulta, organização menor | 43 ms | 45 ms |
+| Organizações, erro de digitação | 38 ms | 39 ms |
+| Usuários, nome | 28 ms | 33 ms |
+
+A primeira página usa `count(*) OVER ()` na consulta autorizada. Em outra rodada na organização maior, a mediana foi 218 ms e o máximo 250 ms. O máximo da rodada da tabela ultrapassou o orçamento de 300 ms. Os tempos dependem da carga local e da distribuição das linhas.
+
+`EXPLAIN ANALYZE` na organização menor usou `Index Scan` por `organization_id` para a lista (1,79 ms), o fragmento numérico (0,58 ms) e o seletor (1,14 ms). Em usuários, `BitmapOr` com GIN e consulta pela chave primária, sem varredura sequencial de `sk_accounts_user`. Na organização maior, o plano da lista ainda fez `Parallel Seq Scan` (204 ms), assim como o fragmento e o seletor. Nessas consultas o PostgreSQL 16 aplicou os predicados textuais depois da política de linha. A instalação do GIN não garantiu seu uso. O critério da #1361 de não varrer a tabela nesse cenário continua pendente. Nenhuma política foi afrouxada para a medição.
+
 ## Acessos recentes na busca global (#1384)
 
 Rodada de 2026-12-16 na branch `feat/1384-mostrar-os-acessos-recentes-ao-abrir-a`, empilhada sobre `#1382`. Windows 11, Python 3.14 do `.venv`, PostgreSQL 16 local de `tools/dev_postgres.py` com a role runtime, `SKELETON_ENABLE_EXAMPLE_APP=true`.

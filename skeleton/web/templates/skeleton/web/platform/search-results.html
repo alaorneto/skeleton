@@ -1,5 +1,5 @@
 {% extends "skeleton/web/platform/base.html" %}
-{% load i18n %}{% block page_title %}{% translate "Busca" %}{% endblock %}
+{% load skeleton_format i18n %}{% block page_title %}{% translate "Busca" %}{% endblock %}
 {% block content %}
 <div class="page-header">
   <div class="min-w-0">
@@ -10,16 +10,17 @@
 </div>
 {# The term goes by POST (#1276, as #1245): it never reaches the address, the history, the server log or the Referer. #}
 <form method="post" action="{% url 'platform:search' %}" role="search" class="filter-bar" aria-label="{% translate "Busca na plataforma" %}">{% csrf_token %}
-  <div class="search-field"><label class="sr-only" for="platform-search-q">{% translate "Termo" %}</label><input id="platform-search-q" type="search" name="q" value="{{ term }}" minlength="2" maxlength="200" required autocomplete="off" placeholder="{% translate "Buscar organização, pessoa ou tela" %}"{% if error %} aria-invalid="true" aria-describedby="platform-search-q-error"{% endif %}><button type="submit" class="search-field-submit">{% include "skeleton/web/components/icon.html" with name="search" class="size-4" %}<span class="sr-only">{% translate "Buscar" %}</span></button></div>
+  <div class="search-field"><label class="sr-only" for="platform-search-q">{% translate "Termo" %}</label><input id="platform-search-q" type="search" name="q" value="{{ term }}" minlength="2" maxlength="200" required autocomplete="off" placeholder="{% translate "Buscar organização, pessoa ou tela" %}"{% if error %} aria-invalid="true" aria-describedby="search-hint-platform platform-search-q-error"{% else %} aria-describedby="search-hint-platform"{% endif %}><button type="submit" class="search-field-submit">{% include "skeleton/web/components/icon.html" with name="search" class="size-4" %}<span class="sr-only">{% translate "Buscar" %}</span></button></div>
   {% if error %}<p class="errorlist w-full" id="platform-search-q-error">{{ error }}</p>{% endif %}
 </form>
+{% include "skeleton/web/components/search-hint.html" with scope="platform" only %}
 {% if searched %}
 <div class="space-y-6">
   {% for group in groups %}
   <section aria-labelledby="platform-search-group-{{ forloop.counter }}">
     <h2 id="platform-search-group-{{ forloop.counter }}" class="mb-3">{{ group.label }}</h2>
     <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Resultado" %}</th></tr></thead><tbody>
-      {% for hit in group.hits %}<tr><td data-label=""><a class="cell-primary" href="{{ hit.url }}">{{ hit.label }}</a>{% if hit.detail %}<span class="cell-secondary">{{ hit.detail }}</span>{% endif %}</td></tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=1 icon="search" message=_("Nenhum resultado.") hint=_("Tente outro termo, com pelo menos dois caracteres.") %}{% endfor %}
+      {% for hit in group.hits %}<tr><td data-label=""><a class="cell-primary" href="{{ hit.url }}">{% highlight hit.label term group.key %}</a>{% if hit.detail %}<span class="cell-secondary">{% highlight hit.detail term group.key %}</span>{% endif %}</td></tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=1 icon="search" message=_("Nenhum resultado.") hint=_("Tente outro termo, com pelo menos dois caracteres.") %}{% endfor %}
     </tbody></table></div>
   </section>
   {% empty %}

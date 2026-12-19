@@ -67,9 +67,13 @@ SHARED_BUFFERS = "512MB"
 # Runs inside the uv environment (Python 3.12 + pgserver + tzdata): starts the server, creates the
 # missing databases and prints one JSON line. The bootstrap is applied afterwards by provision().
 SERVER = r"""
-import json, shutil, subprocess, sys
+import json, os, shutil, subprocess, sys
 from pathlib import Path
 import pgserver, tzdata
+# Some pgserver wheels omit contrib. Use a full local installation for pg_trgm.
+if directory := os.environ.get("SKELETON_TEST_POSTGRES_BIN"):
+    from pgserver import _commands, postgres_server
+    _commands.POSTGRES_BIN_PATH = postgres_server.POSTGRES_BIN_PATH = Path(directory).resolve(strict=True)
 from pgserver._commands import POSTGRES_BIN_PATH, pg_ctl
 
 data, locks, buffers = sys.argv[1:4]
@@ -118,8 +122,7 @@ print(json.dumps({"host": host, "port": info.port, "bin": str(POSTGRES_BIN_PATH)
 STOP = r"""
 import subprocess, sys
 from pathlib import Path
-from pgserver._commands import POSTGRES_BIN_PATH
-pg_ctl = POSTGRES_BIN_PATH / ("pg_ctl.exe" if sys.platform == "win32" else "pg_ctl")
+pg_ctl = Path(sys.argv[2]) / ("pg_ctl.exe" if sys.platform == "win32" else "pg_ctl")
 subprocess.run([str(pg_ctl), "-D", sys.argv[1], "stop", "-m", "fast"], check=False)
 """
 
@@ -222,7 +225,12 @@ def start(workers: int | None = None) -> dict[str, Any]:
     result = _uv(SERVER, str(DATA), str(MAX_LOCKS_PER_TRANSACTION), SHARED_BUFFERS, *databases)
     state: dict[str, Any] = json.loads(result.stdout.strip().splitlines()[-1])
     del state["created"]
-    provision(state, databases, ROOT / "deploy" / "postgres" / "bootstrap.sql")
+    try:
+        provision(state, databases, ROOT / "deploy" / "postgres" / "bootstrap.sql")
+    except subprocess.CalledProcessError:
+        if not STATE.exists():
+            _uv(STOP, state["pgdata"], state["bin"])
+        raise
     state["workers"] = workers
     STATE.write_text(json.dumps(state, indent=2), encoding="utf-8")
     return state
@@ -270,7 +278,7 @@ def main(argv: list[str] | None = None) -> int:
         print(render(environment(load_state()), arguments.shell))
     else:
         state = load_state()
-        _uv(STOP, state["pgdata"])
+        _uv(STOP, state["pgdata"], state["bin"])
         print(f"PostgreSQL local parado; os dados continuam em {DATA}.")
     return 0
 

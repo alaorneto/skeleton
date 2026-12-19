@@ -453,6 +453,9 @@ svg[data-icon] {
   .palette-option-detail {
     @apply truncate text-xs/5 text-body-subtle;
   }
+  .search-mark {
+    @apply rounded-sm bg-brand-subtle font-semibold text-heading;
+  }
   .search-hit {
     @apply flex flex-wrap items-center justify-between gap-x-3 gap-y-1;
   }

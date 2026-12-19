@@ -811,7 +811,7 @@ register(
 As allowlists aceitam apenas campos concretos, sem `eval` nem travessia arbitrária de relações. Na leitura, `owner` e `owning_group` retornam UUIDs (nunca perfis ou grupos privados); eles e `visibility` ficam fora de `write_fields`, pois alterar acesso requer o endpoint/serviço de `manage_access`. Campos sistêmicos são sempre somente leitura. `expose_api=True` habilita as rotas do gateway, mas não concede permissão (`TablePermission` continua obrigatória).
 
 - **Numeração automática:** códigos gerados por sequência entram em `sequence_fields=(("code", "<chave da sequência>"),)` e ficam fora de `write_fields`, sendo preenchidos na criação pelo formulário e pela API ([sequências](sequences.md#campos-preenchidos-pelo-gateway-156)).
-- **Busca textual:** declare `search_fields=("code", "title")` apenas com campos de texto de `read_fields` não sensíveis (`E031`) e instale `InstallSearchIndex("<app>", "<model>", fields=[...], label="<campo do rótulo do picker>")` na migration. A lista passa a aceitar `?q=` com busca por prefixo na última palavra ([#580](https://github.com/alaorneto/skeleton/issues/580)) e o picker aceita `q` ([#180](https://github.com/alaorneto/skeleton/issues/180), [#181](https://github.com/alaorneto/skeleton/issues/181)). Índices ausentes ou divergentes reprovam `check_skeleton_schema`.
+- **Busca textual:** declare `search_fields=("code", "title")` em campos textuais legíveis e não sensíveis (`E031`). No fluxo de `skeleton_startapp`, rode `makemigrations` e depois `record_infrastructure <app> --write`. Na primeira instalação o comando congela também os índices de busca. O pacote publicado com essa operação exige o núcleo 0.34.0 ou posterior, inclusive quando o manifesto fonte aceita versões antigas para os ensaios de atualização. Para uma tabela já publicada com `InstallSearchIndex`, adicione em nova migration `InstallSearchFragmentIndex("minha_app", "pedido", fields=["code", "title"])` com dependência de `("sk_system", "0025_require_pg_trgm")`. Mantenha os campos na ordem declarada e o índice de rótulo de `InstallSearchIndex(label="title")`. A ausência do índice novo gera aviso e mantém só a busca léxica na lista. Uma divergência reprova a verificação. Veja [a linguagem](api.md) e [a API pública](service-api.md#busca-textual).
 
 ### Busca global
 
@@ -831,7 +831,7 @@ A marcação só serve a uma tabela `SecuredRecord` exposta e abre sempre a pág
 
 ### Provedores de busca
 
-Uma app acrescenta grupos à busca global registrando um `SearchProvider` em `AppConfig.ready()` (desde 0.24.0, [#1245](https://github.com/alaorneto/skeleton/issues/1245)): um provedor para cada conceito que a pessoa procura pelo nome ou pelo código. `skeleton.system.search_providers` é [superfície pública](service-api.md#superfícies-públicas-do-núcleo-para-apps) expondo `SearchProvider`, `ProviderHit`, `ProviderResults` e `register_search_provider`. O grupo do provedor aparece ao lado dos grupos das tabelas marcadas nas três superfícies da busca: a página, o `SearchService` e a API REST. Exemplo completo do provedor `example_notes.codes` em `examples/notes`, que acha a anotação pelo código exato e abre a página da própria app:
+Uma app acrescenta grupos à busca global registrando um `SearchProvider` em `AppConfig.ready()` (desde 0.24.0, [#1245](https://github.com/alaorneto/skeleton/issues/1245)): um provedor para cada conceito que a pessoa procura pelo nome ou pelo código. `skeleton.system.search_providers` é [superfície pública](service-api.md#superfícies-públicas-do-núcleo-para-apps) expondo `SearchProvider`, `ProviderHit`, `ProviderResults` e `register_search_provider`. O grupo do provedor aparece ao lado dos grupos das tabelas marcadas nas três superfícies da busca: a página, o `SearchService` e a API REST. Exemplo completo do provedor `example_notes.codes` em `examples/notes`, que busca anotações por código com o motor comum e abre a página da própria app:
 
 ```python
 # examples/notes/search.py
@@ -846,7 +846,7 @@ from .service_api import NoteService
 
 def notes_by_code(*, actor, term, limit):
     # Autoriza pela API de serviços da própria app: só o que o ator lê, default deny.
-    page = NoteService().list_notes(actor=actor, code=term, page_size=limit)
+    page = NoteService().search_notes(actor=actor, term=term, codes_only=True, page_size=limit)
     organization_id = current_context().organization_id
     hits = tuple(
         ProviderHit(

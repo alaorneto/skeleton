@@ -128,3 +128,16 @@ def _status(status):
         "outcome": status.outcome,
         "revision": status.revision,
     }
+
+
+@tenant_page()
+@require_POST
+def search_options(request, organization_id):
+    """Opções da própria organização para um campo com busca no servidor."""
+    from skeleton.web.live_search import LiveOption, live_search_response
+
+    def options(term):
+        page = NoteService().search_notes(actor=request.user, term=term, page_size=21)
+        return (LiveOption(str(note.sysid), note.title, note.code) for note in page.items)
+
+    return live_search_response(request, options)

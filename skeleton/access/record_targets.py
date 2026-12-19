@@ -41,8 +41,7 @@ def find_grant_records(
 ) -> list[tuple[UUID, str]]:
     """Rows of ``table`` whose display name matches ``term``, as ``(sysid, label)``, at most ``limit``.
 
-    The match is the one of the reference pickers (prefix, and similarity with ``pg_trgm``),
-    then any part of the name when that finds nothing. A table without a display name cannot be
+    Uses the same text search as the reference picker. A table without a display name cannot be
     searched: the UUID stays the way to name its rows.
     """
     from skeleton.system.search import apply_label_search, clean_term
@@ -55,10 +54,6 @@ def find_grant_records(
     except ValidationError:
         raise ValidationError(gettext("Digite de 2 a 200 caracteres do nome do registro.")) from None
     rows = list(apply_label_search(queryset, title, term).values_list("pk", title)[:limit])
-    if not rows:
-        rows = list(
-            queryset.filter(**{f"{title}__icontains": term}).order_by(title, "pk").values_list("pk", title)[:limit]
-        )
     return [(pk, str(label) if label not in (None, "") else str(pk)) for pk, label in rows]
 
 

@@ -27,5 +27,6 @@ class ${config_class}(AppConfig):
                 # Liste aqui todo campo cujo valor não pode aparecer na auditoria.
                 sensitive_fields=(),
                 expose_api=True,
+                search_fields=("code", "title"),
             )
         )

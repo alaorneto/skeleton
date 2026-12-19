@@ -2108,18 +2108,45 @@ def menus(s: Script, icons, parent, atoms) -> dict:
         ),
     )
 
-    def result(state, with_signal):
+    out["Realce"] = s.single(
+        parent,
+        "Busca/Realce",
+        lambda main: {"Palavra": s.text(main, "Exemplo", "Texto/Corpo forte", "base/heading", name="Palavra")},
+        text_props=["Palavra"],
+        description="Palavra encontrada no título ou detalhe, renderizada em mark.",
+        **comp_props(fill="tema/marca-névoa-linha", radius=4),
+    )
+    out["Dica de busca"] = s.single(
+        parent,
+        "Busca/Dica",
+        lambda main: {
+            "Dica": s.text(
+                main,
+                'Use "frase exata", -palavra para excluir e OU para alternativas.',
+                "Texto/Legenda",
+                "base/secondary",
+                name="Dica",
+            )
+        },
+        text_props=["Dica"],
+        **comp_props(pad=[4, 12, 4, 12]),
+    )
+
+    def result(state, with_signal, highlight="Não"):
         def build(main):
             style_layer(s, main, fill="tema/marca-névoa" if state == "Escolhido" else "")
             ic = icon(s, icons, main, "building", 16, "Marca tinta" if state == "Escolhido" else "Secundário")
             texts = box(s, main, "Textos", layout="vertical", gap=0, align="min", sizing=("fill", "hug"))
+            title_row = box(s, texts, "Nome", gap=4) if highlight == "Sim" else texts
             title = s.text(
-                texts,
-                "Organização Exemplo",
+                title_row,
+                "Organização" if highlight == "Sim" else "Organização Exemplo",
                 "Texto/Corpo médio",
                 "tema/marca-tinta" if state == "Escolhido" else "base/heading",
                 name="Título",
             )
+            if highlight == "Sim":
+                s.instance(out["Realce"], title_row)
             detail = s.text(texts, "Organizações", "Texto/Legenda", "base/secondary", name="Detalhe")
             if with_signal == "Sim":
                 badges = box(s, main, "Pílulas", gap=6, sizing=("hug", "hug"))
@@ -2138,7 +2165,7 @@ def menus(s: Script, icons, parent, atoms) -> dict:
                 s.set(enter, visible=False)
             return {"Título": title, "Detalhe": detail, "Ícone": ic}
 
-        return ({"Estado": state, "Sinal": with_signal}, build)
+        return ({"Estado": state, "Sinal": with_signal, "Realce": highlight}, build)
 
     out["Resultado"], _ = s.variant_set(
         parent,
@@ -2148,6 +2175,10 @@ def menus(s: Script, icons, parent, atoms) -> dict:
             result("Escolhido", "Não"),
             result("Padrão", "Sim"),
             result("Escolhido", "Sim"),
+            result("Padrão", "Não", "Sim"),
+            result("Escolhido", "Não", "Sim"),
+            result("Padrão", "Sim", "Sim"),
+            result("Escolhido", "Sim", "Sim"),
         ],
         columns=2,
         text_props=["Título", "Detalhe"],
@@ -2197,6 +2228,7 @@ def menus(s: Script, icons, parent, atoms) -> dict:
     def palette(main):
         term = palette_field(main, "exemplo")
         body = box(s, main, "Resultados", layout="vertical", gap=6, pad=12, align="min", sizing=("fill", "hug"))
+        s.instance(out["Dica de busca"], body)
         for group, items in (
             (
                 "Registros",
@@ -2211,10 +2243,18 @@ def menus(s: Script, icons, parent, atoms) -> dict:
             group_head = box(s, body, group, pad=[4, 8, 0, 8])
             s.text(group_head, group, "Texto/Cabeçalho de tabela", "base/secondary", name=group)
             for title, detail, ic, state, sig in items:
+                highlighted = title.endswith(" Exemplo")
                 s.instance(
                     out["Resultado"],
                     body,
-                    props={"Estado": state, "Sinal": sig, "Título": title, "Detalhe": detail, "Ícone": icons[ic]},
+                    props={
+                        "Estado": state,
+                        "Sinal": sig,
+                        "Realce": "Sim" if highlighted else "Não",
+                        "Título": title.removesuffix(" Exemplo") if highlighted else title,
+                        "Detalhe": detail,
+                        "Ícone": icons[ic],
+                    },
                     sizingH="fill",
                 )
         palette_footer(main)

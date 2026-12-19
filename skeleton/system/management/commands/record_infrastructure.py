@@ -120,12 +120,27 @@ class Command(BaseCommand):
                     replaces=previous.specification if previous is not None else None,
                 )
             )
+            # skeleton_startapp gera o modelo antes de makemigrations. Só a primeira instalação
+            # congela os campos de busca. Alterações posteriores exigem migration explícita.
+            if previous is None and spec.search_fields:
+                from skeleton.common.migration_operations import InstallSearchFragmentIndex, InstallSearchIndex
+
+                fields = list(spec.search_fields)
+                label = next((key for key in ("title", "name", "code") if key in fields), None)
+                operations.extend(
+                    [
+                        InstallSearchIndex(app_label, model._meta.model_name, fields, label=label),
+                        InstallSearchFragmentIndex(app_label, model._meta.model_name, fields),
+                    ]
+                )
         number = (MigrationAutodetector.parse_number(leaf[1]) or 0) + 1
         name = f"{number:04d}_record_infrastructure"
         if (app_label, name) in loader.disk_migrations:
             raise CommandError(f"Migration {app_label}.{name} already exists.")
         migration = migrations.Migration(name, app_label)
         migration.dependencies = sorted({leaf, AUDIT_DEPENDENCY} - {(app_label, name)})
+        if any(spec.search_fields and spec.model._meta.label_lower not in frozen for spec, _, _ in pending):
+            migration.dependencies.append(("sk_system", "0025_require_pg_trgm"))
         migration.operations = operations
         writer = MigrationWriter(migration)
         # Exclusive creation: never overwrite an existing migration file.

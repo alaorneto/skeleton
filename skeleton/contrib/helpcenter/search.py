@@ -1,58 +1,25 @@
-"""The search of the help center (#1284): an inverted index in memory, built once per catalog.
-
-Why in memory: the articles ship with the apps and never change while the process runs, so the
-index is built from the catalog (``skeleton.system.help.help_catalog``) the first time it is
-needed and reused. Each request only filters the hits by the articles the person may see.
-
-How a query is answered:
-
-1. The text is **folded**: accents removed (NFKD), lower case, split on anything that is not a
-   letter or digit. "Fatura", "faturas" and "FATURA" become ``fatura``/``faturas``.
-2. Every term of the query must match (AND); a term matches an indexed word equal to it or that
-   starts with it, so a half-typed word still finds the article.
-3. Each match adds the weight of the field where the word was found: title > keywords > summary >
-   headings > body. An exact word counts more than a prefix. The best score comes first; ties keep
-   the catalog order (category, then article order).
-
-The query is never logged nor put in a URL: the views receive it by POST.
-"""
+"""Índice invertido por catálogo. A avaliação completa só lê candidatos visíveis."""
 
 from __future__ import annotations
 
 import re
-import unicodedata
-from bisect import bisect_left
 from collections import defaultdict
 from dataclasses import dataclass
 from threading import Lock
 from typing import Any
 
+from django.core.exceptions import ValidationError
+
+from skeleton.service_api.text_search import fold, match_text, parse_query, stem, trigrams
+
 WEIGHTS = {"title": 12, "keywords": 8, "summary": 4, "headings": 3, "body": 1}
-EXACT_BONUS = 2
-MAX_TERMS = 8
 MAX_QUERY = 200
-MIN_PREFIX = 2
-_WORD = re.compile(r"[a-z0-9]+")
+_WORD = re.compile(r"[^\W_]+")
 _MARKUP = re.compile(r"[`*_#>\[\]()!|~-]+")
-
-
-def fold(text: str) -> str:
-    """Lower case without accents: the form both the index and the query use."""
-    decomposed = unicodedata.normalize("NFKD", text)
-    return "".join(char for char in decomposed if not unicodedata.combining(char)).lower()
 
 
 def words(text: str) -> list[str]:
     return _WORD.findall(fold(_MARKUP.sub(" ", text)))
-
-
-def query_terms(query: str) -> tuple[str, ...]:
-    """The distinct terms of a query, in order, at most ``MAX_TERMS``; ``()`` for nothing searchable."""
-    seen: list[str] = []
-    for term in words(query[:MAX_QUERY]):
-        if term not in seen:
-            seen.append(term)
-    return tuple(seen[:MAX_TERMS])
 
 
 @dataclass(frozen=True)
@@ -62,13 +29,14 @@ class Hit:
 
 
 class SearchIndex:
-    """``word -> {article key: weight}`` with the sorted vocabulary for prefix lookups."""
+    """Radicais, dois primeiros caracteres e trigramas apontam para chaves de artigo."""
 
     def __init__(self, articles: Any) -> None:
         from skeleton.common.markdown import headings
 
-        postings: dict[str, dict[str, int]] = defaultdict(dict)
+        self.documents: dict[str, dict[str, int]] = {}
         self.order: dict[str, int] = {}
+        self.postings: dict[str, set[str]] = defaultdict(set)
         for position, article in enumerate(articles):
             self.order[article.key] = position
             fields = {
@@ -78,43 +46,41 @@ class SearchIndex:
                 "headings": " ".join(item.text for item in headings(article.body)),
                 "body": article.body,
             }
+            document: dict[str, int] = {}
             for field, text in fields.items():
-                for word in set(words(text)):
-                    weights = postings[word]
-                    weights[article.key] = max(weights.get(article.key, 0), WEIGHTS[field])
-        self.postings = dict(postings)
-        self.vocabulary = sorted(self.postings)
+                document.setdefault(text, WEIGHTS[field])
+            self.documents[article.key] = document
+            for word in set(words(" ".join(document))):
+                for key in (":" + stem(word), word[:1], word[:2], *trigrams(word)):
+                    self.postings[key].add(article.key)
 
-    def _term(self, term: str) -> dict[str, int]:
-        """Each article's score for one term: the exact word, plus words starting with it."""
-        scores: dict[str, int] = {}
-        exact = self.postings.get(term)
-        if exact:
-            for key, weight in exact.items():
-                scores[key] = weight * EXACT_BONUS
-        if len(term) >= MIN_PREFIX:
-            start = bisect_left(self.vocabulary, term)
-            for word in self.vocabulary[start:]:
-                if not word.startswith(term):
-                    break
-                if word == term:
-                    continue
-                for key, weight in self.postings[word].items():
-                    scores[key] = max(scores.get(key, 0), weight)
-        return scores
+    def _candidates(self, value: str) -> set[str]:
+        tokens = words(value)
+        if not tokens:
+            return set(self.documents)
+        word = tokens[0]
+        keys = [":" + stem(word), word[:2]]
+        # Todo fragmento de três letras e toda aproximação compartilham trigramas.
+        if len(word) >= 3:
+            keys.extend(trigrams(word))
+        return set().union(*(self.postings.get(k, ()) for k in keys))
 
     def search(self, query: str, *, allowed: frozenset[str] | None = None, limit: int = 50) -> list[Hit]:
-        terms = query_terms(query)
-        if not terms:
+        try:
+            parsed = parse_query(query)
+        except ValidationError:
             return []
-        # Every term must match (AND): the first term's scores, narrowed and summed by the others.
-        total = self._term(terms[0])
-        for term in terms[1:]:
-            if not total:
-                break
-            scores = self._term(term)
-            total = {key: total[key] + score for key, score in scores.items() if key in total}
-        hits = [Hit(key, score) for key, score in total.items() if allowed is None or key in allowed]
+        candidates: set[str] = set()
+        for group in parsed.groups:
+            sets = [self._candidates(t.text) for t in group if not t.excluded]
+            candidates.update(set.intersection(*sets))
+        if allowed is not None:
+            candidates.intersection_update(allowed)
+        hits = []
+        for key in candidates:
+            score = match_text(parsed, self.documents[key]).score
+            if score:
+                hits.append(Hit(key, score))
         hits.sort(key=lambda hit: (-hit.score, self.order[hit.key]))
         return hits[:limit]
 

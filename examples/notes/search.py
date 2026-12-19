@@ -2,8 +2,7 @@
 
 The table ``example_notes.note`` is marked with ``GlobalSearchPolicy``, so the global search
 already finds a note by the words of its title and opens the generic record page. The provider
-``example_notes.codes`` adds a group of its own, "Anotações por código": the note whose code is
-exactly the term, with the code as the detail, opening the app's own page of the note
+``example_notes.codes`` adds a group of its own, "Anotações por código": notes matched by code, with the code as the detail, opening the app's own page of the note
 (``example_notes:note``). It searches through ``NoteService`` (the app's own service API) in the
 request's tenant context, so it only finds what the person may read in this organization; the
 core calls it only with the app effective and the read permission on the table (the gate).
@@ -31,8 +30,8 @@ else:  # pragma: no cover - exercised against a core before 0.24.0 (upgrade rehe
 
 
 def notes_by_code(*, actor, term, limit):
-    """The readable note whose code is ``term``; the code is unique among the live notes."""
-    page = NoteService().list_notes(actor=actor, code=term, page_size=limit)
+    """As anotações legíveis que correspondem ao código, em ordem de relevância."""
+    page = NoteService().search_notes(actor=actor, term=term, codes_only=True, page_size=limit)
     organization_id = current_context().organization_id
     hits = tuple(
         ProviderHit(

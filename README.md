@@ -65,7 +65,7 @@ Este roteiro vale para um checkout novo. Se você já tem um `.env` configurado,
 ```sh
 python3.14 -m venv .venv
 .venv/bin/python -m pip install --require-hashes -r requirements-dev.txt
-.venv/bin/python tools/dev_postgres.py start   # PostgreSQL local descartável, sem Docker (usa uv)
+.venv/bin/python tools/dev_postgres.py start   # PostgreSQL com pg_trgm (veja docs/testing.md)
 .venv/bin/python manage.py runserver 127.0.0.1:8000
 ```
 

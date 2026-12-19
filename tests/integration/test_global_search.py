@@ -647,3 +647,23 @@ def test_context_signals_annotate_prioritize_and_isolate(scenario, caplog, subte
             with pytest.raises(PermissionDenied):
                 global_search(user=external_person, term="contrato")
         assert ran == []
+
+
+def test_people_search_name_and_email_scope(scenario):
+    from skeleton.service_api.organizations import OrganizationService
+    from skeleton.testing.people import add_member, make_person
+
+    person = make_person(email="joao@empresa.example.test", first_name="João", last_name="da Silva")
+    add_member(organization=scenario.a, user=person)
+    service = OrganizationService()
+    with acting_as(scenario.admin_a, scenario.a):
+        for term in ("joao silv", "silva joão", "jaão silva", "@empresa"):
+            (group,) = global_search(user=scenario.admin_a, term=term, only=PEOPLE)
+            assert [hit.label for hit in group.hits] == ["João da Silva"]
+            assert [p.sysid for p in service.members(actor=scenario.admin_a, query=term).items] == [person.pk]
+    with acting_as(scenario.member, scenario.a):
+        assert not service.members(actor=scenario.member, query="@empresa").items
+        (hit,) = service.members(actor=scenario.member, query="jaão silva").items
+        assert hit.email is None
+    with acting_as(scenario.admin_b, scenario.b):
+        assert not service.members(actor=scenario.admin_b, query="@empresa").items

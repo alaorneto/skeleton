@@ -115,7 +115,7 @@ def _filters(spec: Any) -> tuple[tuple[str, Schema, str], ...]:
             (
                 "q",
                 string(),
-                f"Busca textual em {', '.join(spec.search_fields)} (2 a 200 caracteres); a última palavra casa por prefixo.",
+                f"Busca textual em {', '.join(spec.search_fields)} (2 a 200 caracteres, até 8 termos). Radical, prefixos, fragmentos, aproximação, aspas, exclusão com - e OU/OR.",
             )
         )
     return tuple(result)
@@ -208,7 +208,11 @@ class TableRoutes:
             query = (
                 ("record", UUID, "Registro de origem; obrigatório com access=1."),
                 ("access", string(enum=["0", "1"]), "1 para escolher dono ou grupo de um registro."),
-                ("q", string(), "Prefixo do rótulo e, com pg_trgm, similaridade (2 a 200 caracteres)."),
+                (
+                    "q",
+                    string(),
+                    "Rótulo por prefixos, fragmento ou aproximação. Aceita aspas, - e OU/OR (2 a 200 caracteres, até 8 termos).",
+                ),
             )
             yield (
                 path.replace("{field_name}", name),

@@ -89,6 +89,8 @@ def scaffold_manifest(scaffold, *, version="0.1.0", suite=None):
     ``version`` is the suite version when the app joins a suite (#1132); ``suite`` is then the
     suite manifest (#1147), whose id and core range the member declares.
     """
+    from skeleton.common.search_sql import TEXT_SEARCH_CORE_MINIMUM
+
     manifest = manifest_template(
         version=version,
         app_id=scaffold.app_id,
@@ -98,6 +100,8 @@ def scaffold_manifest(scaffold, *, version="0.1.0", suite=None):
         app_config_class=scaffold.config_class,
         service_classes=[scaffold.service_class],
     )
+    # A primeira migration de infraestrutura inclui InstallSearchFragmentIndex.
+    manifest["compatibility"]["skeleton"] = f">={TEXT_SEARCH_CORE_MINIMUM},<1.0.0"
     prefix = f"applications.{scaffold.package_name}"
     manifest["name"] = scaffold.verbose_name
     manifest["description"] = gettext("%(verbose_name)s: app gerada por skeleton_startapp") % {
@@ -268,6 +272,7 @@ def standalone_next_steps(scaffold):
         % {"package": package},
         f"python manage.py makemigrations {label}",
         f"python manage.py record_infrastructure {label} --write",
+        gettext("Confira os índices de busca de search_fields na migration gerada."),
         "python manage.py migrate",
         "python manage.py check_skeleton_schema",
         gettext(
@@ -296,6 +301,7 @@ def next_steps(scaffold, *, standalone=False):
         % {"app_config": scaffold.app_config},
         f"python manage.py makemigrations {label}",
         f"python manage.py record_infrastructure {label} --write",
+        gettext("Confira os índices de busca de search_fields na migration gerada."),
         "python manage.py migrate",
         "python manage.py sync_table_catalog",
         "python manage.py check_skeleton_schema",
