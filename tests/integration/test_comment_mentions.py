@@ -129,8 +129,9 @@ def test_revocation_before_the_fan_out_stops_the_delivery(scenario):
 
     _add(scenario, scenario.admin_a, f"oi {token('Membro', scenario.member.pk)}")
     with acting_as(scenario.admin_a, scenario.a) as admin:
-        for grant in TablePermission.objects.filter(table__model_label=TABLE, action="read"):
-            access_services.revoke_link(grant, user=admin)
+        # Revoke the mentioned member's grant, leaving app-managed profiles intact.
+        grant = TablePermission.objects.get(table__model_label=TABLE, action="read", role__code="service-contract")
+        access_services.revoke_link(grant, user=admin)
     run_pending_jobs()
     assert _received(scenario, scenario.member) == []
 
