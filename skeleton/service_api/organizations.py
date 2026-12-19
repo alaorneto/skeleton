@@ -186,30 +186,29 @@ class OrganizationService(ServiceAPI):
         cursor ou tamanho de página inválidos.
         Efeitos: nenhum.
         """
-        from django.db.models import Q
+        from django.core.exceptions import ValidationError
 
         from skeleton.access.capabilities import MEMBERS_VIEW, has_capability
         from skeleton.access.models import AccessGroup, GroupMember
         from skeleton.access.policies import active_membership
+        from skeleton.system.search import search_people_rows
 
         active_membership(_user(actor))
         rows = _active_members().select_related("user", "user__profile")
+        show_email = has_capability(_user(actor), MEMBERS_VIEW)
         if query is not None:
             if not isinstance(query, str) or len(query.strip()) > 100:
                 raise InvalidInput({"query": [gettext("Use até 100 caracteres.")]})
-            term = query.strip()
-            if term:
-                rows = rows.filter(
-                    Q(user__profile__display_name__icontains=term)
-                    | Q(user__first_name__icontains=term)
-                    | Q(user__last_name__icontains=term)
-                )
+            if query.strip():
+                try:
+                    rows = search_people_rows(rows, query, membership=True, email=show_email, minimum=1)
+                except ValidationError as exc:
+                    raise InvalidInput({"query": exc.messages}) from None
         if group_id is not None:
             group = AccessGroup.objects.filter(pk=as_uuid(group_id, field="group_id")).first()
             if group is None:
                 raise NotFound()
             rows = rows.filter(pk__in=GroupMember.objects.filter(group=group).values("membership_id"))
-        show_email = has_capability(_user(actor), MEMBERS_VIEW)
 
         def convert(membership: Any) -> PersonSummary:
             person = membership.user
@@ -220,7 +219,13 @@ class OrganizationService(ServiceAPI):
                 kind=_kind(person),
             )
 
-        return paginate(rows, convert=convert, page_size=page_size, cursor=cursor, key=("user__sysid",))
+        return paginate(
+            rows,
+            convert=convert,
+            page_size=page_size,
+            cursor=cursor,
+            key=None if query and query.strip() else ("user__sysid",),
+        )
 
     @service_method(read_only=True, since="0.6.0")
     def limits(self, *, actor: AbstractBaseUser) -> tuple[LimitInfo, ...]:

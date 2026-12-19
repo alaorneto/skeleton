@@ -2,7 +2,6 @@
 
 from django.contrib import messages
 from django.db import transaction
-from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils.translation import gettext
@@ -34,9 +33,9 @@ def catalog(request):
     query, filters = _search(request)
     queryset = _model("sk_system.TableDefinition").objects.order_by("db_table")
     if query:
-        queryset = queryset.filter(
-            Q(db_table__icontains=query) | Q(label__icontains=query) | Q(model_label__icontains=query)
-        )
+        from .helpers import list_search
+
+        queryset = list_search(queryset, query, ("db_table", "label", "model_label"))
     return render(
         request,
         "skeleton/web/platform/catalog.html",

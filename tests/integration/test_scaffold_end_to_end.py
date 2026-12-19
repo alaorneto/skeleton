@@ -70,6 +70,8 @@ def test_scaffolded_app_migrates_passes_checks_and_doctor(project):
     pending = run("record_infrastructure", LABEL)
     assert "project_tasks.task: missing" in pending.stdout
     run("record_infrastructure", LABEL, "--write")
+    migration_path = target / "applications" / "tasks" / "migrations" / "0002_record_infrastructure.py"
+    assert "InstallSearchFragmentIndex" in migration_path.read_text(encoding="utf-8")
     assert "No pending record infrastructure" in run("record_infrastructure", LABEL).stdout
 
     # The manifest still declares no leaves: the check warns without blocking, and doctor refuses.

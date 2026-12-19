@@ -1,6 +1,6 @@
 """The help center's search index (#1284): folding, AND of terms, prefixes and weights."""
 
-from skeleton.contrib.helpcenter.search import SearchIndex, fold, query_terms
+from skeleton.contrib.helpcenter.search import SearchIndex, fold
 from skeleton.system.help import HelpArticle
 
 
@@ -33,9 +33,16 @@ ARTICLES = (
 
 def test_folding_and_terms():
     assert fold("Cobrança ÁGIL") == "cobranca agil"
-    assert query_terms("  Fatura, fatura e **PAPÉIS** ") == ("fatura", "e", "papeis")
-    assert query_terms("!!!") == ()
-    assert len(query_terms(" ".join(f"t{n}" for n in range(20)))) == 8
+    index = SearchIndex(ARTICLES)
+    assert index.search("!!!") == []
+    assert index.search(" ".join(f"t{n}" for n in range(20))) == []
+
+
+def test_common_operators_and_approximation():
+    index = SearchIndex((article("billing/faturas", "Faturas e boletos", body="Segunda via"),))
+    for query in ("faturamento", "fatur", "fatrua", '"segunda via"', "outra OU fatura", "atur"):
+        assert [hit.key for hit in index.search(query)] == ["billing/faturas"]
+    assert index.search("fatura -boleto") == []
 
 
 def test_weights_prefixes_and_the_allowed_filter(subtests):

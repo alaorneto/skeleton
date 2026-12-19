@@ -201,3 +201,23 @@ def test_picker_never_offers_service_accounts_and_filters_by_prefix(scenario):
     assert narrowed == []
     with pytest.raises(InvalidInput):
         _add(scenario, scenario.member, f"oi {token('Robô', robot.pk)}")  # Not mentionable either.
+
+
+def test_mention_search_names_and_private_email(scenario):
+    from skeleton.comments.mentions import mentionable
+    from skeleton.testing.people import add_member, make_person
+
+    reader = make_person(email="joao@empresa.example.test", first_name="João", last_name="da Silva")
+    add_member(organization=scenario.a, user=reader, role_code="service-contract")
+
+    def ids(query):
+        people = mentionable(registry.get_spec(TABLE), scenario.note, prefix=query)
+        assert all("@" not in person["name"] for person in people)
+        return [person["sysid"] for person in people]
+
+    with acting_as(scenario.member, scenario.a):
+        for term in ("joao silv", "silva joão", "jaão silva"):
+            assert ids(term) == [reader.pk]
+        assert not ids("@empresa")
+    with acting_as(scenario.admin_a, scenario.a):
+        assert ids("@empresa") == [reader.pk]

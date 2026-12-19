@@ -98,6 +98,8 @@ def scaffold_manifest(scaffold, *, version="0.1.0", suite=None):
         app_config_class=scaffold.config_class,
         service_classes=[scaffold.service_class],
     )
+    # O scaffold ainda não tem migrations. Ao publicar, package build eleva
+    # o piso se a infraestrutura gerada usar InstallSearchFragmentIndex.
     prefix = f"applications.{scaffold.package_name}"
     manifest["name"] = scaffold.verbose_name
     manifest["description"] = gettext("%(verbose_name)s: app gerada por skeleton_startapp") % {
@@ -268,6 +270,7 @@ def standalone_next_steps(scaffold):
         % {"package": package},
         f"python manage.py makemigrations {label}",
         f"python manage.py record_infrastructure {label} --write",
+        gettext("Confira os índices de busca de search_fields na migration gerada."),
         "python manage.py migrate",
         "python manage.py check_skeleton_schema",
         gettext(
@@ -296,6 +299,7 @@ def next_steps(scaffold, *, standalone=False):
         % {"app_config": scaffold.app_config},
         f"python manage.py makemigrations {label}",
         f"python manage.py record_infrastructure {label} --write",
+        gettext("Confira os índices de busca de search_fields na migration gerada."),
         "python manage.py migrate",
         "python manage.py sync_table_catalog",
         "python manage.py check_skeleton_schema",

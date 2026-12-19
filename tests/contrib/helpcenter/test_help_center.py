@@ -9,6 +9,7 @@ from dataclasses import replace
 
 import pytest
 from django.urls import reverse
+from django.utils.html import strip_tags
 
 from skeleton.contrib.helpcenter import content
 from skeleton.contrib.helpcenter.registration import HELP_ACTIONS
@@ -18,6 +19,7 @@ from skeleton.system.slots import SlotContribution, contribute, uncontribute
 from skeleton.testing.service_api import acting_as
 
 MEMBER_ARTICLE = "skeleton_helpcenter/usar-a-ajuda"
+SEARCH_ARTICLE = "skeleton_helpcenter/como-buscar"
 ADMIN_ARTICLE = "skeleton_helpcenter/publicar-artigos"
 # The member article on inline images (#1374), last of the category.
 IMAGES_ARTICLE = "skeleton_helpcenter/inserir-imagens"
@@ -75,16 +77,16 @@ def test_help_service_contract(helpdesk):
         # Other first-party apps installed with the center may add their own categories and articles.
         assert "primeiros-passos" in [item.id for item in service.categories(actor=actor)]
         keys = [item.key for item in service.articles(actor=actor, app_label="skeleton_helpcenter")]
-        assert keys == [MEMBER_ARTICLE, IMAGES_ARTICLE]
+        assert keys == [MEMBER_ARTICLE, SEARCH_ARTICLE, IMAGES_ARTICLE]
         data = service.article(actor=actor, key=MEMBER_ARTICLE)
         # The admin article between them is skipped for a member.
-        assert data.toc[0].anchor == "secao-navegar-pelas-categorias" and data.next == IMAGES_ARTICLE
+        assert data.toc[0].anchor == "secao-navegar-pelas-categorias" and data.next == SEARCH_ARTICLE
         assert f'id="{data.toc[0].anchor}"' in data.html
         with pytest.raises(NotFound):
             service.article(actor=actor, key=ADMIN_ARTICLE)  # Same answer as a missing article.
         with pytest.raises(NotFound):
             service.article(actor=actor, key="skeleton_helpcenter/nada")
-        assert [item.key for item in service.search(actor=actor, query="busc")] == [MEMBER_ARTICLE]
+        assert {item.key for item in service.search(actor=actor, query="busc")} >= {MEMBER_ARTICLE, SEARCH_ARTICLE}
         with pytest.raises(InvalidInput):
             service.search(actor=actor, query="busca", limit=0)
         assert service.contextual(actor=actor, route_key="nada:aqui") == ()
@@ -92,6 +94,7 @@ def test_help_service_contract(helpdesk):
         assert {item.key for item in service.articles(actor=actor, app_label="skeleton_helpcenter")} == {
             MEMBER_ARTICLE,
             ADMIN_ARTICLE,
+            SEARCH_ARTICLE,
             IMAGES_ARTICLE,
         }
     with acting_as(helpdesk.bob, helpdesk.b) as actor, pytest.raises(Unavailable):
@@ -147,8 +150,8 @@ def test_previous_and_next_follow_the_category(helpdesk):
     with acting_as(helpdesk.admin, helpdesk.a) as actor:
         first = service.article(actor=actor, key=MEMBER_ARTICLE)
         second = service.article(actor=actor, key=ADMIN_ARTICLE)
-    assert (first.previous, first.next) == (None, ADMIN_ARTICLE)
-    assert (second.previous, second.next) == (MEMBER_ARTICLE, IMAGES_ARTICLE)
+    assert (first.previous, first.next) == (None, SEARCH_ARTICLE)
+    assert (second.previous, second.next) == (SEARCH_ARTICLE, IMAGES_ARTICLE)
 
 
 def test_a_known_origin_shows_the_articles_of_that_page(helpdesk, login):
@@ -166,7 +169,9 @@ def test_a_known_origin_shows_the_articles_of_that_page(helpdesk, login):
             assert [item.key for item in HelpService().contextual(actor=actor, route_key="help:category")] == [
                 MEMBER_ARTICLE
             ]
-        unknown = member.get(home(helpdesk.a) + "?from=help%3Asearch")
+        search = member.get(home(helpdesk.a) + "?from=help%3Asearch")
+        assert "Sobre a página em que você estava" in search.text and "Como buscar" in search.text
+        unknown = member.get(home(helpdesk.a) + "?from=help%3Aunknown")
         assert "Sobre a página em que você estava" not in unknown.text
     finally:
         help_module.forget()
@@ -208,6 +213,6 @@ def test_the_term_reaches_no_log_and_leaves_the_global_search_with_the_app(helpd
         return client.post(url, {"q": term, "csrfmiddlewaretoken": client.cookies["csrftoken"].value})
 
     active = global_search(member, helpdesk.a)
-    assert active.status_code == 200 and "Como usar a Ajuda" in active.text
+    assert active.status_code == 200 and "Como usar a Ajuda" in strip_tags(active.text)
     off = global_search(login(helpdesk.bob), helpdesk.b)  # The center is off in B.
-    assert off.status_code == 200 and "Como usar a Ajuda" not in off.text
+    assert off.status_code == 200 and "Como usar a Ajuda" not in strip_tags(off.text)

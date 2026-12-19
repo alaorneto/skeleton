@@ -125,7 +125,7 @@ def reference_options(spec, field_name, *, user, record=None, access=False, page
     queryset = reference_queryset(spec, field_name, user=user, record=record, access=access)
     name = label_field(queryset.model)
     if term is not None and term != "":
-        # Prefix and, with pg_trgm, similarity on the label (#181); still only readable targets.
+        # Common text search on the label (#181); still only readable targets.
         from skeleton.system.search import apply_label_search
 
         queryset = apply_label_search(queryset, name, term)

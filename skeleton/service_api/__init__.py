@@ -4,8 +4,13 @@ from .base import Deprecation, ServiceAPI, ServiceMethodSpec, deprecated, servic
 from .dto import MAX_OFFSET, MAX_PAGE_SIZE, Page, as_utc, as_uuid, paginate
 from .errors import Conflict, ContextRequired, Forbidden, InvalidInput, NotFound, ServiceError, Unavailable
 from .memo import REQUEST_MEMO_CORE_MINIMUM, request_memo
+from .text_search import TEXT_SEARCH_CORE_MINIMUM, match_text, parse_query, search_queryset
 
 __all__ = [
+    "TEXT_SEARCH_CORE_MINIMUM",
+    "match_text",
+    "parse_query",
+    "search_queryset",
     "MAX_OFFSET",
     "MAX_PAGE_SIZE",
     "REQUEST_MEMO_CORE_MINIMUM",

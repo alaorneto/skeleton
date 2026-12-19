@@ -213,7 +213,8 @@ Uma app só pode importar do núcleo os nomes listados abaixo. A coluna "Uso" re
 | `skeleton.common.timezones` | Os fusos horários IANA lidos uma vez por processo ([listas de escolha](ui-design.md#listas-de-escolha), desde 0.21.0): `time_zones` (tupla ordenada), `time_zone_choices` (pares para um `ChoiceField`) e `is_time_zone` (validação de um valor gravado) |
 | `skeleton.common.sealing` | `canonical_bytes` e `digest`: o resumo SHA-256 das partes da app que entram no selo (`extra_digest`) |
 | `skeleton.records.sealing` | `seal_record`, `seal_payload` e `verify_seal`: selar e verificar os modelos da própria app em processo ([modelo de dados](data-model.md#registros-selados-526)) |
-| `skeleton.common.migration_operations` | `InstallRecordInfrastructure`, `InstallSearchIndex` e `UpgradeRecordGuards`, só em migrations |
+| `skeleton.service_api.text_search` | `TEXT_SEARCH_CORE_MINIMUM`, `Match`, `TextQuery`, `fold`, `match_text`, `parse_query`, `search_queryset`, `stem` e `trigrams` para [busca textual](#busca-textual) |
+| `skeleton.common.migration_operations` | `InstallRecordInfrastructure`, `InstallSearchIndex`, `InstallSearchFragmentIndex` e `UpgradeRecordGuards`, só em migrations |
 | `skeleton.system.app_registry` | `AppManifest`, `register_app` em `ready()` |
 | `skeleton.system.registry` | `TableSpec`, `register` em `ready()`, e as políticas `AttachmentPolicy`, `CommentPolicy`, `DocumentPolicy`, `GlobalSearchPolicy` e `SealPolicy` |
 | `skeleton.system.record_operations` | `RecordOperations`, `register_record_operations` |
@@ -806,3 +807,20 @@ O modelo pronto está no skill `service-api` (`references/templates.md`).
 - Não é atalho de privilégio: ser código Python não concede autorização, e `system_context` não é oferecido a consumidores.
 - Não substitui eventos de domínio para reações assíncronas.
 - Não compartilha transações entre organizações: toda chamada pertence exclusivamente à organização do contexto atual.
+
+## Busca textual
+
+Desde `TEXT_SEARCH_CORE_MINIMUM = "0.34.0"`, `skeleton.service_api` exporta estas funções. Declare `compatibility.skeleton` com esse piso para consumi-las. A app autoriza antes de pesquisar. O serviço devolve DTOs depois da paginação.
+
+```python
+from skeleton.access.policies import authorized_queryset
+from skeleton.service_api import search_queryset, parse_query, match_text
+
+rows = authorized_queryset(Note, user=actor, action="read")
+found = search_queryset(rows, fields=("code", "title"), term=term)
+result = match_text(parse_query(term), [title, summary])
+```
+
+`search_queryset` filtra e ordena sem conceder acesso. Use apenas campos textuais diretos de `read_fields` fora de `sensitive_fields`. A função rejeita outros campos e consultas inválidas com `ValidationError`. Prefira a tupla de `search_fields` para usar os índices da tabela. Para nomes e endereços, use `config="simple"`, sem radical, também em `parse_query`. `match_text` aceita uma sequência de textos em ordem de prioridade ou um mapa de texto para peso. Devolve `score` (zero sem correspondência) e `positions` com índice do campo, início e fim exclusivo. A avaliação não concede acesso a documentos em memória.
+
+`OrganizationService.members` mantém o limite de 100 caracteres, o filtro de grupo e a exigência de vínculo ativo. A busca por nome e sobrenome ignora acentos e aceita palavras em qualquer ordem. Só quem tem `members.view` pesquisa por e-mail e recebe o endereço. A consulta usa paginação por relevância, sem consulta mantém o cursor por identificador.

@@ -1,0 +1,1 @@
+{% for part, matched in segments %}{% if matched %}<mark class="search-mark">{{ part|force_escape }}</mark>{% else %}{{ part|force_escape }}{% endif %}{% endfor %}

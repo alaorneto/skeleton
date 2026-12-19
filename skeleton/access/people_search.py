@@ -19,9 +19,6 @@ from skeleton.system.slots import CORE_OWNER
 
 from .capabilities import MEMBERS_VIEW, has_capability
 
-MAX_WORDS = 5  # Words of the term that narrow the match; the rest is ignored.
-_FIELDS = ("user__profile__display_name", "user__first_name", "user__last_name", "user__email")
-
 
 def _name(user: Any) -> str:
     try:
@@ -33,9 +30,9 @@ def _name(user: Any) -> str:
 
 def search_people(*, actor: Any, term: str, limit: int) -> ProviderResults:
     """Members whose name or e-mail has every word of ``term``, for whom reads the member list."""
-    from django.db.models import Q
     from django.urls import reverse
 
+    from skeleton.system.search import search_people_rows
     from skeleton.tenancy.context import current_context
     from skeleton.tenancy.models import Membership
 
@@ -44,14 +41,7 @@ def search_people(*, actor: Any, term: str, limit: int) -> ProviderResults:
     organization_id = current_context().organization_id
     # People only, as in the directory: a service account (#44) is not who one looks up by name.
     rows = Membership.objects.filter(user__account_type="human", user__deleted_at__isnull=True)
-    for word in term.split()[:MAX_WORDS]:
-        match = Q()
-        for field in _FIELDS:
-            match |= Q(**{f"{field}__icontains": word})
-        rows = rows.filter(match)
-    rows = rows.select_related("user", "user__profile").order_by(
-        "user__first_name", "user__last_name", "user__email", "sysid"
-    )
+    rows = search_people_rows(rows, term, membership=True).select_related("user", "user__profile")
     found = list(rows[: limit + 1])
     hits = []
     for membership in found[:limit]:

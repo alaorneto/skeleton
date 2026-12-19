@@ -8,9 +8,10 @@ submits this same form to the search page, also by POST.
   <form method="post" action="{{ global_search_url }}" role="search" class="palette-form">{% csrf_token %}
     <label class="sr-only" id="search-palette-label" for="search-palette-q">{% if global_search_scope == "platform" %}{% translate "Buscar na plataforma" %}{% else %}{% translate "Buscar na organização" %}{% endif %}</label>
     {% include "skeleton/web/components/icon.html" with name="search" class="size-5 shrink-0 text-body-subtle" %}
-    <input id="search-palette-q" type="search" name="q" minlength="2" maxlength="200" required autocomplete="off" role="combobox" aria-expanded="false" aria-controls="search-palette-results" aria-autocomplete="list" placeholder="{% if global_search_scope == "platform" %}{% translate "Buscar organização, pessoa ou tela" %}{% else %}{% translate "Buscar registros e telas" %}{% endif %}">
+    <input id="search-palette-q" type="search" aria-describedby="search-hint-palette" name="q" minlength="2" maxlength="200" required autocomplete="off" role="combobox" aria-expanded="false" aria-controls="search-palette-results" aria-autocomplete="list" placeholder="{% if global_search_scope == "platform" %}{% translate "Buscar organização, pessoa ou tela" %}{% else %}{% translate "Buscar registros e telas" %}{% endif %}">
     <kbd>{% translate "Esc" %}</kbd>
   </form>
+{% include "skeleton/web/components/search-hint.html" with scope="palette" only %}
   <div class="palette-results" id="search-palette-results" role="listbox" aria-label="{% translate "Resultados" %}" aria-live="polite"></div>
   <p class="palette-footer"><span><kbd>↑</kbd><kbd>↓</kbd> {% translate "andar" %}</span><span><kbd>{% translate "Enter" %}</kbd> {% translate "abrir" %}</span><span><kbd>{% translate "Esc" %}</kbd> {% translate "fechar" %}</span></p>
 </dialog>

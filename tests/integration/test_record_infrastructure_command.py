@@ -90,8 +90,12 @@ def test_write_creates_new_valid_migration_for_model_without_infrastructure(
         assert sorted(migration.dependencies) == [
             ("example_notes", "0001_initial"),
             ("sk_audit", "0002_record_infrastructure"),
+            ("sk_system", "0025_require_pg_trgm"),
         ]
-        note_op, category_op = migration.operations
+        note_op, vector, fragment, category_op = migration.operations
+        assert type(vector).__name__ == "InstallSearchIndex"
+        assert type(fragment).__name__ == "InstallSearchFragmentIndex"
+        assert vector.fields == fragment.fields == ("code", "title")
         assert isinstance(note_op, InstallRecordInfrastructure)
         assert isinstance(category_op, InstallRecordInfrastructure)
         assert (note_op.app_label, note_op.model_name) == ("example_notes", "note")

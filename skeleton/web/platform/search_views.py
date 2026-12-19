@@ -11,19 +11,20 @@ checks its guard again.
 
 from __future__ import annotations
 
-import unicodedata
 from typing import Any
 
-from django.db.models import Q
+from django.core.exceptions import ValidationError
 from django.shortcuts import render
 from django.urls import reverse
 from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 from django.views.decorators.http import require_http_methods
 
+from skeleton.common.text_query import parse_query
+
 from .areas import ADMIN, GROUPS, NOTICES, OVERVIEW, _allowed
 from .guards import platform_page
-from .helpers import _model
+from .helpers import _model, list_search, memory_filter
 
 MIN_TERM = 2
 MAX_TERM = 200
@@ -38,21 +39,8 @@ ACTIONS = (
 )
 
 
-class TermError(ValueError):
-    pass
-
-
-def _fold(text: Any) -> str:
-    """Lower case without accents, so "configuracao" finds "Configuração"."""
-    normalized = unicodedata.normalize("NFKD", str(text))
-    return "".join(char for char in normalized if not unicodedata.combining(char)).casefold()
-
-
 def clean_term(data: Any) -> str:
-    term = " ".join(str(data.get("q", "")).split())
-    if not MIN_TERM <= len(term) <= MAX_TERM:
-        raise TermError(term)
-    return term
+    return parse_query(data.get("q", ""), config="simple").text
 
 
 def search(*, user: Any, term: str, limit: int) -> list[dict[str, Any]]:
@@ -64,9 +52,7 @@ def search(*, user: Any, term: str, limit: int) -> list[dict[str, Any]]:
     groups: list[dict[str, Any]] = []
     if admin:
         Organization = _model("sk_tenancy.Organization")
-        organizations = Organization.objects.filter(Q(name__icontains=term) | Q(slug__icontains=term)).order_by("name")[
-            :limit
-        ]
+        organizations = list_search(Organization.objects.all(), term, ("name", "slug"))[:limit]
         hits = [
             {
                 "label": organization.name,
@@ -78,11 +64,7 @@ def search(*, user: Any, term: str, limit: int) -> list[dict[str, Any]]:
         if hits:
             groups.append({"key": "organizations", "label": gettext("Organizações"), "hits": hits})
         User = _model("sk_accounts.User")
-        people = (
-            User.objects.filter(account_type="human")
-            .filter(Q(email__icontains=term) | Q(first_name__icontains=term) | Q(last_name__icontains=term))
-            .order_by("email")[:limit]
-        )
+        people = list_search(User.objects.filter(account_type="human"), term)[:limit]
         hits = [
             {
                 "label": person.get_full_name() or person.email,
@@ -93,11 +75,11 @@ def search(*, user: Any, term: str, limit: int) -> list[dict[str, Any]]:
         ]
         if hits:
             groups.append({"key": "people", "label": gettext("Pessoas"), "hits": hits})
-    folded = _fold(term)
+    matches = memory_filter(term)
     hits = [
         {"label": str(label), "detail": "", "url": reverse(f"platform:{url_name}")}
         for label, url_name, guard in ACTIONS
-        if (admin if guard == ADMIN else guard in capabilities) and folded in _fold(label)
+        if (admin if guard == ADMIN else guard in capabilities) and matches(label)
     ]
     if hits:
         groups.append({"key": "actions", "label": gettext("Ações"), "hits": hits[:limit]})
@@ -107,7 +89,7 @@ def search(*, user: Any, term: str, limit: int) -> list[dict[str, Any]]:
             if not _allowed(tab, admin=admin, capabilities=capabilities):
                 continue
             label = str(area.label) if str(tab.label) == str(area.label) else f"{area.label} › {tab.label}"
-            if folded in _fold(label):
+            if matches(label):
                 hits.append({"label": label, "detail": "", "url": reverse(f"platform:{tab.url_name}")})
     if hits:
         groups.append({"key": "go", "label": gettext("Ir para"), "hits": hits[:limit]})
@@ -122,8 +104,8 @@ def platform_search(request):
         return render(request, "skeleton/web/platform/search-results.html", context)
     try:
         term = clean_term(request.POST)
-    except TermError:
-        context.update(term=request.POST.get("q", "")[:MAX_TERM], error=gettext("Use de 2 a 200 caracteres."))
+    except ValidationError as exc:
+        context.update(term=request.POST.get("q", "")[:MAX_TERM], error=exc.messages[0])
         return render(request, "skeleton/web/platform/search-results.html", context, status=400)
     context.update(term=term, searched=True, groups=search(user=request.user, term=term, limit=PAGE_LIMIT))
     return render(request, "skeleton/web/platform/search-results.html", context)
@@ -134,7 +116,8 @@ def platform_search(request):
 def platform_search_palette(request):
     context: dict[str, Any] = {"groups": [], "error": ""}
     try:
-        context["groups"] = search(user=request.user, term=clean_term(request.POST), limit=PALETTE_LIMIT)
-    except TermError:
-        context["error"] = gettext("Use de 2 a 200 caracteres.")
+        context["term"] = clean_term(request.POST)
+        context["groups"] = search(user=request.user, term=context["term"], limit=PALETTE_LIMIT)
+    except ValidationError as exc:
+        context["error"] = exc.messages[0]
     return render(request, "skeleton/web/components/palette-results.html", context)
