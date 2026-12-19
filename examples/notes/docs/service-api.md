@@ -111,3 +111,7 @@ A própria app contribui com `example_notes.freshness` ("Atualizada há N dias",
 | 0.4.0 | `request_publication`, `publication_status` e `PublicationStatus`, sobre o fluxo de processo `example_notes.publication` (núcleo com `skeleton.flows`) |
 | 0.6.0 | `recent_notes`, para alimentar o quadro `example_notes.recent` do painel |
 | 0.9.0 | Encaixe de interface `example_notes.note_highlights` na página da nota, sem mudança nos métodos |
+
+## Pesquisa de anotações
+
+`NoteService.search_notes(actor=..., term=..., codes_only=False, page_size=20)` (desde 0.34.0) retorna `Page[NoteSummary]` por relevância. Exige leitura da tabela e do registro. O provedor pesquisa apenas códigos e a rota `search-options` usa código e título. Sem efeitos de escrita. Consulta ou limite inválido gera `InvalidInput`.

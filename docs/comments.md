@@ -60,3 +60,7 @@ Um comentário pode mencionar pessoas usando o marcador `@[nome](sysid)` ([#188]
 - O fan-out reautoriza cada destinatário via `NotificationType.authorize`: se a pessoa perdeu leitura do registro ou o comentário foi excluído antes do envio, ela não recebe nada. Abrir a notificação — ou clicar no `{link}` do texto ([#806](https://github.com/alaorneto/skeleton/issues/806)) — leva diretamente ao comentário (`#comment-<id>` na página do registro) apenas enquanto o acesso continuar válido.
 
 Reações, respostas encadeadas (*threads*) e menções a grupos ficam fora do escopo.
+
+## Busca de pessoas nas menções
+
+A busca aplica a linguagem comum a nome, sobrenome e nome de exibição, sem radical. O prefixo precede fragmentos e aproximações. Só quem tem `members.view` pesquisa também por e-mail. A lista continua restrita a pessoas ativas que podem ler o registro e o texto da menção não inclui o endereço.

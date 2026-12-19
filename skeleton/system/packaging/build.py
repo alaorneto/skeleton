@@ -11,6 +11,7 @@ from pathlib import Path
 
 from packaging.version import Version
 
+from skeleton.common.search_sql import TEXT_SEARCH_CORE_MINIMUM
 from skeleton.system.presentation import (
     required_presentation_core,
     validate_runtime_presentation,
@@ -44,6 +45,23 @@ def _role(path):
     if "/docs/" in path:
         return "documentation"
     return "code" if path.endswith(".py") else "data"
+
+
+def _uses_fragment_index(data):
+    """Reconhece a operação em migrations escritas à mão ou pelo Django, sem importar a app."""
+    if b"InstallSearchFragmentIndex" not in data:
+        return False
+    try:
+        nodes = ast.walk(ast.parse(data))
+    except (SyntaxError, ValueError):
+        return False
+    return any(
+        isinstance(node, ast.alias)
+        and node.name == "InstallSearchFragmentIndex"
+        or isinstance(node, ast.Attribute)
+        and node.attr == "InstallSearchFragmentIndex"
+        for node in nodes
+    )
 
 
 def build_artifact(manifest, payloads, output_path, private_key_path):
@@ -82,6 +100,17 @@ def build_artifact(manifest, payloads, output_path, private_key_path):
             _fail("Payload file too large.")
         data = source.read_bytes()
         contents[name] = data
+        # O manifesto fonte do exemplo também serve a ensaios com versões antigas.
+        # Um pacote novo deve exigir a versão que sabe aplicar a operação (#1361).
+        if (
+            m["kind"] == "app"
+            and name.startswith("app/migrations/")
+            and name.endswith(".py")
+            and _uses_fragment_index(data)
+        ):
+            m["compatibility"]["skeleton"] = _specifier(
+                m["compatibility"]["skeleton"] + ",>=" + TEXT_SEARCH_CORE_MINIMUM
+            )
         m["files"].append(
             {"path": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "role": _role(name)}
         )

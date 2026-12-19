@@ -4,6 +4,17 @@
   ],
   "articles": [
     {
+      "slug": "como-buscar",
+      "title": "Como buscar",
+      "category": "primeiros-passos",
+      "file": "como-buscar.md",
+      "summary": "Combine palavras, procure uma frase e exclua resultados.",
+      "keywords": ["busca", "pesquisa", "aspas", "filtros"],
+      "audience": "member",
+      "routes": ["web:search", "platform:search", "help:search", "account_help:search"],
+      "order": 15
+    },
+    {
       "slug": "usar-a-ajuda",
       "title": "Como usar a Ajuda",
       "category": "primeiros-passos",

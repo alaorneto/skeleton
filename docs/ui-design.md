@@ -889,3 +889,9 @@ Templates de apps derivadas em `applications/` não são varridos porque o CSS i
 - As bibliotecas do editor (CodeMirror, ProseMirror, markdown-it e dependências — todas MIT, exceto `entities`, BSD-2-Clause) são empacotadas em `markdown_editor*.js`; `VENDOR.json` registra cada uma com `bundled_in` e `markdown_editor.LICENSES.txt` reúne as licenças. O bundle principal (modo visual, ~120 KB comprimido) só carrega em páginas com campo formatado; o modo Markdown (CodeMirror, ~100 KB comprimido) fica em chunk separado com hash no nome, importado apenas quando aberto. Todos os arquivos ficam abaixo do teto de 500 KB do hook `check-added-large-files`.
 
 O job `assets` do CI executa `npm ci --ignore-scripts`, `npm run check` e `npm test`; veja [testes](testing.md#integração-contínua).
+
+## Busca textual e realce
+
+Busca global, Ctrl K, Ajuda e busca da plataforma explicam aspas, `-` e `OU` junto ao campo. O componente `components/highlight.html` marca no servidor palavras correspondentes de rótulos e detalhes com `mark`, cores `heading` e `brand-subtle` e escape de cada segmento. O texto pode ter casado em campo que a lista não mostra. A plataforma pesquisa nomes e slugs, nomes de pessoas, sobrenomes, nomes de exibição, e-mails e catálogo, preservando a autorização de cada tela.
+
+Nos filtros de lista e em `live_search_response`, chame o serviço da app. Ele aplica `search_queryset(rows, fields=("code", "title"), term=term)` depois de autorizar. Veja `examples/notes/views.py`, rota `search-options`. O filtro da lista inteira já carregada no navegador continua local.

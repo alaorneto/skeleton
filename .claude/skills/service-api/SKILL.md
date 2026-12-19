@@ -90,3 +90,7 @@ Registre na issue e em `docs/testing.md` apenas o que foi realmente executado; s
 - [ ] Consumidores importam apenas `service_api` e declaram a dependência no manifesto.
 - [ ] Testes de isolamento A/B, default deny, app desativada, ator divergente, CAS e idempotência executados em PostgreSQL com a role runtime.
 - [ ] `docs/service-api.md` da app atualizado com o histórico de versões.
+
+### Busca textual
+
+Use `search_queryset` de `skeleton.service_api` sobre o queryset autorizado da app e `parse_query` com `match_text` nos dados em memória. Veja [busca textual](../../../docs/service-api.md#busca-textual) para os campos aceitos e a versão mínima.

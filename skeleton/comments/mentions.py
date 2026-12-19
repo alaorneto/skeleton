@@ -160,21 +160,26 @@ def mentionable(spec: Any, record: Any, *, limit: int = 50, prefix: str = "") ->
 
     A fixed number of queries whatever the size of the organization (#907): the candidates,
     their profiles and one ``users_who_can_read`` batch. Service accounts are never offered.
-    ``prefix`` narrows by the start of the display name, first or last name.
+    ``prefix`` narrows by the name and, with members.view, email.
     """
-    from django.db.models import Q
+    from django.core.exceptions import ValidationError
 
-    from skeleton.accounts.models import UserProfile
+    from skeleton.access.capabilities import MEMBERS_VIEW, has_capability
+    from skeleton.accounts.models import User, UserProfile
+    from skeleton.system.search import search_people_rows
+    from skeleton.tenancy.context import current_context
 
-    candidates = _members()
+    candidates = _members().order_by("sysid")
     prefix = (prefix or "").strip()[:100]
     if prefix:
-        candidates = candidates.filter(
-            Q(profile__display_name__istartswith=prefix)
-            | Q(first_name__istartswith=prefix)
-            | Q(last_name__istartswith=prefix)
-        )
-    users = list(candidates.order_by("sysid")[:SCAN_LIMIT])
+        try:
+            actor = User.objects.filter(pk=current_context().actor).first()
+            candidates = search_people_rows(
+                candidates, prefix, minimum=1, email=actor is not None and has_capability(actor, MEMBERS_VIEW)
+            )
+        except ValidationError:
+            return []
+    users = list(candidates[:SCAN_LIMIT])
     readers = _readers(record, [user.pk for user in users])
     users = [user for user in users if user.pk in readers]
     profiles = {profile.user_id: profile for profile in UserProfile.objects.filter(user__in=users)}

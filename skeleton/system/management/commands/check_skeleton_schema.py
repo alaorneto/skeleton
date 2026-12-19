@@ -10,7 +10,10 @@ class Command(BaseCommand):
         parser.add_argument("--database", default="default")
 
     def handle(self, *args, **options):
-        errors = check_deployed_schema(using=options["database"])
+        warnings = []
+        errors = check_deployed_schema(using=options["database"], warnings=warnings)
+        for message in warnings:
+            self.stderr.write(self.style.WARNING(message))
         if errors:
             raise CommandError("Skeleton schema is not protected:\n" + "\n".join(errors))
         from skeleton.system.activation_upgrade import apps_without_availability

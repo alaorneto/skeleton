@@ -37,7 +37,7 @@ def search(user, organization, term):
 
 def test_full_text_finds_variations_and_ignores_accents(scenario):
     assert search(scenario.member, scenario.a, "contratos") == ["S-1"]  # Stem: contrato.
-    assert search(scenario.member, scenario.a, "acao") == ["S-2"]  # Without the accent.
+    assert search(scenario.member, scenario.a, "acao") == ["S-2", "S-1"]  # Without the accent.
     assert search(scenario.member, scenario.a, "LOCAÇÃO") == ["S-1"]
 
 
@@ -55,10 +55,10 @@ def test_search_never_crosses_the_authorization_or_the_organization(scenario):
     assert "S-1" in content and "S-2" not in content and "B-1" not in content
 
 
-def test_last_word_matches_as_a_prefix(scenario):
+def test_every_word_matches_as_a_prefix(scenario):
     assert search(scenario.member, scenario.a, "contr") == ["S-1"]
     assert search(scenario.member, scenario.a, "contrato loc") == ["S-1"]
-    assert search(scenario.member, scenario.a, "loc contrato") == []
+    assert search(scenario.member, scenario.a, "loc contrato") == ["S-1"]
     assert search(scenario.member, scenario.a, "trabalh") == ["S-2"]
     assert set(search(scenario.admin_a, scenario.a, "contr")) == {"S-1", "S-3"}
     assert search(scenario.admin_b, scenario.b, "contr") == ["B-1"]
@@ -86,11 +86,8 @@ def test_search_fields_must_be_readable_non_sensitive_text(monkeypatch):
         assert any(error.id == "skeleton.E031" for error in record_contract_checks(None))
 
 
-def test_label_search_escapes_like_wildcards_and_caches_trigram_probe(scenario, subtests):
-    """Picker LIKE matches ``%``, ``_`` and ``\\`` literally and caches the pg_trgm check (#912)."""
-    from django.db import connection
-    from django.test.utils import CaptureQueriesContext
-
+def test_label_search_escapes_like_wildcards(scenario, subtests):
+    """Picker LIKE matches ``%``, ``_`` and ``\\`` literally (#912)."""
     from skeleton.records.services import record_queryset
     from skeleton.system import search as search_mod
 
@@ -101,15 +98,83 @@ def test_label_search_escapes_like_wildcards_and_caches_trigram_probe(scenario, 
     spec = registry.get_spec(KEY)
 
     with acting_as(scenario.member, scenario.a):
-        search_mod.clear_trigram_cache()
         with subtests.test("percent literal"):
             rows = search_mod.apply_label_search(record_queryset(spec, user=scenario.member), "title", "50%")
             assert [row.code for row in rows] == ["P-1"]
         with subtests.test("underscore literal"):
             rows = search_mod.apply_label_search(record_queryset(spec, user=scenario.member), "title", "a_b")
             assert [row.code for row in rows] == ["P-3"]
-        with subtests.test("pg_trgm lookup is cached across calls"):
-            search_mod.trigram_available()
-            with CaptureQueriesContext(connection) as captured:
-                search_mod.trigram_available()
-            assert len(captured) == 0
+
+
+def test_search_language_fragment_rank_and_isolation(scenario):
+    scenario.create(scenario.a, owner=scenario.member, code="NF-2026-001234", title="Locação do contrato")
+    scenario.create(scenario.a, owner=scenario.member, code="Contrato", title="Acordo")
+
+    def find(term):
+        return search(scenario.member, scenario.a, term)
+
+    assert find("contrato")[0] == "Contrato"
+    assert find('"contrato de locação"') == ["S-1"]
+    assert find('"contrato de locação" -acordo OU "ação judicial" -trabalhista') == ["S-1"]
+    assert set(find("locacao contratos")) == {"S-1", "NF-2026-001234"}
+    assert find("1234") == ["NF-2026-001234"]
+    assert "S-1" in find("cntrato")
+    assert find("contrato -locação") == ["Contrato"]
+    assert set(find("1234 OU acordo OU confidencial OU outra")) == {"NF-2026-001234", "Contrato"}
+    assert find("de um") == []
+    with pytest.raises(ValidationError, match="ao menos"):
+        find("-locação")
+
+
+def test_search_app_contract_and_live_route(scenario):
+    from skeleton.records.services import record_queryset
+    from skeleton.service_api import search_queryset
+
+    spec = registry.get_spec(KEY)
+    with acting_as(scenario.member, scenario.a):
+        rows = record_queryset(spec, user=scenario.member)
+        for name in ("owner", "owner__email", "body", "revision", "missing"):
+            with pytest.raises(ValidationError):
+                search_queryset(rows, fields=(name,), term="contrato")
+        hits = search_queryset(rows.filter(code="S-1"), fields=("title",), term="contr OU acao")
+        assert [row.code for row in hits] == ["S-1"]
+    client = Client()
+    client.post(reverse("account_login"), {"login": scenario.member.email, "password": FIXTURE_PASSWORD})
+    endpoint = reverse("example_notes:search-options", kwargs={"organization_id": scenario.a.pk})
+    response = client.post(endpoint, {"q": "contr"})
+    assert [row["detail"] for row in response.json()["results"]] == ["S-1"]
+
+
+def test_search_fuzz_and_stems(scenario):
+    import random
+
+    from django.db import connection
+
+    from skeleton.common.text_match import stem
+
+    rng = random.Random(1369)
+    for _ in range(30):
+        value = "abc" + "".join(rng.choices("áçxyz \\&|!:*()<>\"'%_-", k=20))
+        try:
+            search(scenario.member, scenario.a, value)
+        except ValidationError:
+            pass
+    with acting_as(scenario.member, scenario.a), connection.cursor() as cursor:
+        for word in ("faturas", "contratos", "faturamento", "locacao"):
+            cursor.execute("SELECT tsvector_to_array(to_tsvector('portuguese',%s))", [word])
+            assert cursor.fetchone()[0] == [stem(word)]
+
+
+def test_search_web_count_and_pagination_use_only_authorized_matches(scenario):
+    for n in range(25):
+        scenario.create(scenario.a, owner=scenario.member, code=f"P-{n:02}", title="Contrato de aluguel")
+    client = Client()
+    client.force_login(scenario.member)
+    page = reverse("web:records", kwargs={"organization_id": scenario.a.pk, "table_key": KEY})
+    seen = set()
+    for number, size in ((1, 25), (2, 1)):
+        response = client.get(page, {"q": "contrato OU confidencial", "page": number})
+        rows = response.context["rows"]
+        assert rows.paginator.count == 26 and len(rows) == size
+        seen.update(row.code for row in rows)
+    assert seen == {"S-1", *(f"P-{n:02}" for n in range(25))}

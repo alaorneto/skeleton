@@ -255,7 +255,9 @@ def test_the_search_outside_an_organization_is_a_post(people, login):
     url = reverse("account_help:search")
     assert alice.get(url + "?q=chamado").status_code == 405
     found = alice.post(url, {"q": "chamado", "csrfmiddlewaretoken": alice.cookies["csrftoken"].value})
-    assert found.status_code == 200 and X_MEMBER_TITLE in found.text
+    from django.utils.html import strip_tags
+
+    assert found.status_code == 200 and X_MEMBER_TITLE in strip_tags(found.text)
     assert "q=" not in found.request.get("QUERY_STRING", "")
 
 

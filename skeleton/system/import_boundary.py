@@ -47,7 +47,7 @@ PUBLIC_CORE_NAMES: dict[str, frozenset[str] | None] = {
     ),
     "skeleton.records.sealing": frozenset({"seal_record", "seal_payload", "verify_seal"}),
     "skeleton.common.migration_operations": frozenset(
-        {"InstallRecordInfrastructure", "InstallSearchIndex", "UpgradeRecordGuards"}
+        {"InstallRecordInfrastructure", "InstallSearchIndex", "InstallSearchFragmentIndex", "UpgradeRecordGuards"}
     ),
     "skeleton.system.app_registry": frozenset({"AppManifest", "register_app"}),
     # Help (#1278): the articles apps declare (runtime.help) and the one help center of the instance.
@@ -177,6 +177,19 @@ PUBLIC_CORE_NAMES: dict[str, frozenset[str] | None] = {
     ),
     "skeleton.service_api.mail": frozenset({"MailReceipt", "MailService"}),
     # A read kept for the time of one request (#1222).
+    "skeleton.service_api.text_search": frozenset(
+        {
+            "TEXT_SEARCH_CORE_MINIMUM",
+            "Match",
+            "TextQuery",
+            "fold",
+            "match_text",
+            "parse_query",
+            "search_queryset",
+            "stem",
+            "trigrams",
+        }
+    ),
     "skeleton.service_api.memo": frozenset({"REQUEST_MEMO_CORE_MINIMUM", "request_memo"}),
     "skeleton.api.views": frozenset({"TenantAPI", "request_fields"}),
     # Operation and schema builders for the ``openapi`` attribute of an app's API views (#178).

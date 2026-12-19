@@ -72,7 +72,7 @@ def test_search_page(scenario, subtests):
     with subtests.test("GET with a term does not search"):
         response = member.get(url, {"q": "contr"})
         content = response.content.decode()
-        assert response.status_code == 200 and "Contrato de locação" not in content
+        assert response.status_code == 200 and "Contrato de locação" not in unmark(content)
         assert "Nenhum resultado." not in content and 'value="contr"' not in content
         # The form names the page without a query string: sending it drops the "?q=" of an old link
         # (a form without an action would post to the address it was opened with).
@@ -81,7 +81,8 @@ def test_search_page(scenario, subtests):
         response = member.post(url, {"q": "contr"})
         content = response.content.decode()
         assert response.status_code == 200
-        assert "Anotações" in content and f'href="{record_url}"' in content and "Contrato de locação" in content
+        assert "Anotações" in content and f'href="{record_url}"' in content and "Contrato de locação" in unmark(content)
+        assert '<mark class="search-mark">Contrato</mark> de locação' in content
         assert member.get(record_url).status_code == 200
         assert_term_in_no_address(response, "contr")
     with subtests.test("more results than the limit: the same page again, by POST, for that group only"):
@@ -96,7 +97,11 @@ def test_search_page(scenario, subtests):
         assert_term_in_no_address(response, "contrato")
         more = admin.post(url, {"q": "contrato", "limit": "20", "group": KEY})
         content = more.content.decode()
-        assert more.status_code == 200 and "Contrato de locação" in content and "Contrato confidencial" in content
+        assert (
+            more.status_code == 200
+            and "Contrato de locação" in unmark(content)
+            and "Contrato confidencial" in unmark(content)
+        )
         assert "Ver mais resultados" not in content and "Pessoas" not in content
         assert_term_in_no_address(more, "contrato")
     with subtests.test("no result"):
@@ -108,17 +113,19 @@ def test_search_page(scenario, subtests):
             response = member.post(url, params)
             content = response.content.decode()
             assert response.status_code == 400
-            assert "Use de 2 a 200 caracteres." in content and 'aria-invalid="true"' in content
+            assert (
+                "Use de 2 a 200 caracteres." in content if len(params["q"]) < 2 else "errorlist" in content
+            ) and 'aria-invalid="true"' in content
             assert f'value="{params["q"]}"' in content
     with subtests.test("other organization and private of another person"):
         content = member.post(url, {"q": "contrato"}).content.decode()
-        assert "Contrato da outra organização" not in content and "Contrato confidencial" not in content
+        assert "Contrato da outra organização" not in unmark(content) and "Contrato confidencial" not in unmark(content)
     with subtests.test("titles are escaped"):
         content = member.post(url, {"q": "contrato"}).content.decode()
-        assert "&lt;script&gt;alert(1)&lt;/script&gt; contrato" in content and "<script>alert(1)" not in content
+        assert "&lt;script&gt;alert(1)&lt;/script&gt; contrato" in unmark(content) and "<script>alert(1)" not in content
     with subtests.test("default deny"):
         content = login(scenario.denied).post(url, {"q": "contrato"}).content.decode()
-        assert "Nenhum resultado." in content and "Contrato de locação" not in content
+        assert "Nenhum resultado." in content and "Contrato de locação" not in unmark(content)
     with subtests.test("anonymous goes to the login"):
         for response in (Client().get(url), Client().post(url, {"q": "contrato"})):
             assert response.status_code == 302 and reverse("account_login") in response["Location"]
@@ -137,7 +144,7 @@ def test_the_search_post_requires_the_csrf_token(scenario):
     content = member.get(url).content.decode()
     token = re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', content).group(1)
     response = member.post(url, {"q": "contr", "csrfmiddlewaretoken": token})
-    assert response.status_code == 200 and "Contrato de locação" in response.content.decode()
+    assert response.status_code == 200 and "Contrato de locação" in unmark(response.content.decode())
 
 
 def test_provider_results_on_the_page(scenario, subtests):
@@ -151,7 +158,7 @@ def test_provider_results_on_the_page(scenario, subtests):
         assert response.status_code == 200 and "Anotações por código" in content
         assert (
             f'<a href="{note}">Contrato de locação</a><span class="block text-xs text-body-subtle">S-1</span>'
-            in content
+            in unmark(content)
         )
         assert member.get(note).status_code == 200
         assert_term_in_no_address(response, "S-1")
@@ -209,7 +216,7 @@ def test_a_failing_provider_and_a_bad_address_do_not_reach_the_page(scenario, su
         )
         response = member.post(url, {"q": "contrato"})
         content = response.content.decode()
-        assert response.status_code == 200 and "Contrato de locação" in content
+        assert response.status_code == 200 and "Contrato de locação" in unmark(content)
         assert "Quebrado" not in content and "secret detail" not in content
     with subtests.test("addresses outside the origin are discarded, text is escaped"), isolated_search_providers():
         register_search_provider(
@@ -272,7 +279,7 @@ def test_header_search_box(scenario, subtests):
         box = re.search(r'<form class="header-search".*?</form>', content, re.DOTALL).group(0)
         token = re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', box).group(1)
         response = csrf.post(page(scenario.a), {"q": "contr", "csrfmiddlewaretoken": token}, HTTP_REFERER=dashboard)
-        assert response.status_code == 200 and "Contrato de locação" in response.content.decode()
+        assert response.status_code == 200 and "Contrato de locação" in unmark(response.content.decode())
         assert_term_in_no_address(response, "contr")
     with subtests.test("home page does not"):
         assert BOX not in member.get(reverse("web:home")).content.decode()
@@ -330,7 +337,7 @@ def test_a_restricted_organization_still_searches(scenario):
     member = login(scenario.member)
     with override_policy(Restricted()):
         response = member.post(page(scenario.a), {"q": "contr"})
-        assert response.status_code == 200 and "Contrato de locação" in response.content.decode()
+        assert response.status_code == 200 and "Contrato de locação" in unmark(response.content.decode())
         create = reverse("example_notes:home", kwargs={"organization_id": scenario.a.pk})
         assert member.post(create, {"code": "R-1", "title": "Recusada"}).status_code == 403
         api = reverse("api:search", kwargs={"organization_id": scenario.a.pk})
@@ -367,8 +374,8 @@ def test_command_palette(scenario, subtests):
         content = response.content.decode()
         assert response.status_code == 200 and "no-store" in response["Cache-Control"]
         assert "<html" not in content and "app-header" not in content
-        assert 'role="option"' in content and "Contrato de locação" in content
-        assert "Contrato confidencial" not in content and "outra organização" not in content
+        assert 'role="option"' in content and "Contrato de locação" in unmark(content)
+        assert "Contrato confidencial" not in unmark(content) and "outra organização" not in content
         assert "<script>alert(1)</script>" not in content and "&lt;script&gt;" in content
         assert_term_in_no_address(response, "contr")
     with subtests.test("without the token the POST is refused"):
@@ -414,7 +421,7 @@ def test_context_signals_render_on_search_page_and_palette(scenario, subtests):
             assert "badge badge-warning badge-dot" in content
             assert "Aguardando &lt;script&gt;x&lt;/script&gt;" in content
             assert "<script>x</script>" not in content
-            assert content.index("Contrato prioritário") < content.index("Contrato de locação")
+            assert unmark(content).index("Contrato prioritário") < unmark(content).index("Contrato de locação")
         with subtests.test("palette renders the weighted hit as the first option with its badge"):
             response = member.post(palette_url(scenario.a), {"q": "contrato"})
             content = response.content.decode()
@@ -424,5 +431,10 @@ def test_context_signals_render_on_search_page_and_palette(scenario, subtests):
             first_option = re.search(r'<a class="palette-option" role="option"[^>]*>.*?</a>', content, re.DOTALL).group(
                 0
             )
-            assert "Contrato prioritário" in first_option
+            assert "Contrato prioritário" in unmark(first_option)
             assert "badge-warning" in first_option
+
+
+def unmark(html):
+    """Mantém o teste do HTML e de escapes mesmo com destaques entre palavras."""
+    return html.replace('<mark class="search-mark">', "").replace("</mark>", "")

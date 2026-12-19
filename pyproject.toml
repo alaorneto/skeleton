@@ -31,6 +31,7 @@ dependencies = [
     # LDAP login and directory sync (skeleton/accounts/ldap, #32, #33).
     "ldap3>=2.9.1,<3",
     # Formatted text: the closed Markdown dialect rendered by the server (skeleton/common/markdown.py, #824).
+    "snowballstemmer>=3,<4",
     "markdown-it-py>=4.0,<5",
     # QR code of a link as inline SVG for the apps (skeleton/web/qr.py, #1410); allauth[mfa] needs it too.
     "qrcode>=8.2,<9",
