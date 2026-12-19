@@ -10,10 +10,9 @@ import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
 
-from skeleton.service_api import TEXT_SEARCH_CORE_MINIMUM
 from skeleton.system.app_registry import validate_documentation
 from skeleton.system.app_scaffold import TEMPLATE_ROOT
-from skeleton.system.packages import load_manifest, validate_manifest
+from skeleton.system.packages import SERVICE_API_CORE_MINIMUM, load_manifest, validate_manifest
 
 EXPECTED_FILES = {
     "__init__.py",
@@ -63,7 +62,7 @@ def test_generates_complete_application(tmp_path):
         "module": "applications.project_tasks.service_api",
         "classes": ["TaskItemService"],
     }
-    assert f">={TEXT_SEARCH_CORE_MINIMUM}" in manifest["compatibility"]["skeleton"].split(",")
+    assert f">={SERVICE_API_CORE_MINIMUM}" in manifest["compatibility"]["skeleton"].split(",")
 
     validate_documentation(SimpleNamespace(documentation_root=str(root / "docs"), service_api=object()))
 
@@ -293,24 +292,24 @@ def test_core_docs_url_points_at_the_version_tag():
 
 
 def test_with_theme_creates_a_valid_theme_and_declares_it(tmp_path, monkeypatch):
-    from skeleton.system.packages import doctor
+    from skeleton.system.packages import INSTANCE_THEMES_CORE_MINIMUM, doctor
 
     output = startapp(tmp_path, display_name="Tarefas", theme_slug="aurora")
     root = tmp_path / "project_tasks"
     assert "Tema criado em themes/aurora" in output
     manifest = load_manifest(root / "manifest.json")
     assert manifest["runtime"]["instance_themes"] == [{"slug": "aurora", "path": "themes/aurora"}]
-    assert f">={TEXT_SEARCH_CORE_MINIMUM}" in manifest["compatibility"]["skeleton"].split(",")
+    assert f">={INSTANCE_THEMES_CORE_MINIMUM}" in manifest["compatibility"]["skeleton"].split(",")
     css = (root / "themes/aurora/theme.css").read_text(encoding="utf-8")
     assert "<" not in css and "url(" not in css.replace("url()", "")
     result = doctor(root)
     assert not [problem for problem in result["problems"] if problem["code"] == "instance_theme_invalid"]
-    # The generated range starts at the release that publishes fragment indexes; the check of this checkout
+    # The generated range starts at the release that publishes app themes; the check of this checkout
     # (an older development version) is pointed at it on purpose.
     import skeleton.versioning
 
     monkeypatch.setattr(
-        skeleton.versioning, "core_version", lambda: {"version": TEXT_SEARCH_CORE_MINIMUM, "origin": "source"}
+        skeleton.versioning, "core_version", lambda: {"version": INSTANCE_THEMES_CORE_MINIMUM, "origin": "source"}
     )
     out = io.StringIO()
     call_command("appearance", "check-package", str(root / "themes/aurora"), stdout=out)
