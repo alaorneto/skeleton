@@ -216,7 +216,18 @@ def _page_number(request):
 def pagination(request, queryset, *, validated_filters=None):
     from django.core.paginator import Paginator
 
-    rows = Paginator(queryset, PAGE_SIZE).get_page(_page_number(request))
+    number = _page_number(request)
+    if number == 1 and validated_filters and validated_filters.get("q"):
+        # A consulta já autorizada traz a página e o total em uma única passagem.
+        # As páginas seguintes conservam o ajuste de página fora da faixa do Paginator.
+        from django.db.models import Count, Window
+
+        first = list(queryset.annotate(_sk_total=Window(Count("*")))[:PAGE_SIZE])
+        paginator = Paginator(first, PAGE_SIZE)
+        paginator.count = first[0]._sk_total if first else 0
+        rows = paginator.page(1)
+    else:
+        rows = Paginator(queryset, PAGE_SIZE).get_page(number)
     return _page_links(rows, validated_filters)
 
 
@@ -990,8 +1001,8 @@ def global_search(request, organization_id):
     try:
         term, limit, only = parse_page_request(request.POST)
         found = run_search(user=request.user, term=term, limit=limit, only=only)
-    except ValidationError:
-        context.update(term=request.POST.get("q", ""), error=gettext("Use de 2 a 200 caracteres."))
+    except ValidationError as exc:
+        context.update(term=request.POST.get("q", ""), error=exc.messages[0])
         return render(request, "skeleton/web/search.html", context, status=400)
     groups = []
     for group in found:
@@ -1029,9 +1040,10 @@ def global_search_palette(request, organization_id):
     context = {"organization_id": organization_id, "groups": [], "error": ""}
     try:
         term, _limit, _only = parse_page_request(request.POST)
+        context["term"] = term
         context["groups"] = run_search(user=request.user, term=term, limit=PALETTE_LIMIT)
-    except ValidationError:
-        context["error"] = gettext("Use de 2 a 200 caracteres.")
+    except ValidationError as exc:
+        context["error"] = exc.messages[0]
     return render(request, "skeleton/web/components/palette-results.html", context)
 
 

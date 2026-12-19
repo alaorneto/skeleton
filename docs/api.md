@@ -80,11 +80,13 @@ Chaves estrangeiras de negócio recebem apenas o UUID, resolvido contra um query
 Em tabelas que declaram `search_fields`, a listagem aceita ainda o parâmetro `q` (busca textual de 2 a 200 caracteres):
 
 - utiliza o dicionário `portuguese`, ignorando acentos e reconhecendo flexões ("contratos" encontra "contrato");
-- a última palavra casa por prefixo (`contr` encontra `contrato`; `contrato loc` encontra "Contrato de locação"), enquanto as anteriores casam como palavra inteira;
+- cada palavra aceita prefixos em qualquer ordem (`loc contr` encontra “Contrato de locação”). Com o índice de fragmentos, a partir de três caracteres também encontra partes de palavras e erros leves de digitação,
+- use até oito termos. Aspas delimitam uma frase em sequência, `-` exclui uma palavra ou frase e `OU` ou `OR` separa alternativas. Por exemplo, `"segunda via" -boleto OU recibo`. Frases e exclusões usam a busca léxica. Uma consulta só negativa é inválida e palavras vazias do dicionário sozinhas não encontram nada,
+- os demais sinais não ativam operadores do PostgreSQL. `%`, `_` e `\` são literais,
 - aplica o filtro após a autorização e antes da paginação, de modo que `count` reflete apenas o que o ator pode ler;
 - ordena os resultados por relevância.
 
-No seletor de referências (`references/<field>/`), `q` busca por prefixo no rótulo (com `%`, `_` e `\` escapados como texto literal via `ESCAPE '\'`, e disponibilidade de `pg_trgm` em cache por processo). Quando `pg_trgm` está disponível, combina a busca com similaridade por palavra inteira (`strict_word_similarity`, limiar padrão 0,5), tolerando erros de digitação em palavras do rótulo sem casar trechos de palavras diferentes.
+No seletor de referências (`references/<field>/`), `q` aplica a mesma linguagem ao rótulo sem reduzir nomes ao radical. O seletor e os alvos de concessão procuram só nos registros legíveis. A relevância prioriza palavra exata, radical (em texto livre), prefixo, fragmento e aproximação. Campos anteriores em `search_fields` têm maior peso e os empates seguem criação e identificador.
 
 Sem busca textual, a listagem ordena por `created_at` e `sysid` e retorna `{count, page, page_size, results}` com padrão de 25 e máximo de 100 itens por página. O deslocamento máximo permitido é de 1 000 000 de linhas; qualquer página além disso responde 400 `invalid_pagination`. Contagem, listagem e auditoria são sempre autorizadas antes da paginação.
 
@@ -98,7 +100,7 @@ A API aceita e produz somente JSON. `SKELETON_JSON_MAX_BYTES` limita os bytes ef
 
 `GET /api/v1/o/<org>/search/?q=<termo>&limit=<n>` pesquisa um termo em todas as tabelas marcadas com `TableSpec.global_search` ([extensão](extending.md#busca-global), [#582](https://github.com/alaorneto/skeleton/issues/582)) que o ator tem permissão para ler na organização e, desde 0.24.0, nos [provedores de busca](extending.md#provedores-de-busca) das apps que ele pode usar ([#1245](https://github.com/alaorneto/skeleton/issues/1245)). Aceita sessão ou token (somente `GET`).
 
-- **Parâmetros:** apenas `q` (2 a 200 caracteres, com a mesma busca textual de `?q=` na lista da tabela e última palavra por prefixo) e `limit` (resultados por tabela, de 1 a 20, padrão 5), cada um enviado no máximo uma vez. Ausência de `q`, tamanho fora do intervalo, `limit` inválido, parâmetro desconhecido ou repetido retornam 400 `invalid_filter`.
+- **Parâmetros:** apenas `q` (2 a 200 caracteres, com a mesma busca textual de `?q=` na lista da tabela e prefixo em cada palavra) e `limit` (resultados por tabela, de 1 a 20, padrão 5), cada um enviado no máximo uma vez. Ausência de `q`, tamanho fora do intervalo, `limit` inválido, parâmetro desconhecido ou repetido retornam 400 `invalid_filter`.
 - **Resposta:** `{"results": [...]}` com um grupo por tabela e por provedor que tenha resultados, na ordem declarada (`GlobalSearchPolicy.order` e `SearchProvider.order`, na mesma escala) e, em empate, pelo rótulo do grupo. Cada grupo traz `key`, `label`, `items` e `has_more` (indica que há mais resultados além de `limit`). Não há contagem total nem paginação dentro do grupo: para listar todos os registros de uma tabela, use `tables/<table_key>/records/?q=...`.
   - **Grupo de tabela:** `key` e `table_key` são a chave da tabela e `label` o rótulo dela. Cada item traz `sysid`, `label` (o campo de título do registro, nunca `__str__`), `url` (o caminho da página do registro na mesma origem) e `detail` vazio.
   - **Grupo de provedor** (desde 0.24.0): `key` é o nome do provedor (`<app>.<slug>`) e `label` o título do grupo; **não** há `table_key`. Cada item traz `label` (o título), `detail` (a segunda linha: um código, um estado) e `url` (o caminho da tela da própria app na mesma origem); **não** há `sysid`.

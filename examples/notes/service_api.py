@@ -107,6 +107,27 @@ class NoteService(ServiceAPI):
             rows = rows.filter(code=_text({"code": code})["code"])
         return paginate(rows, convert=_summary, cursor=cursor, page_size=page_size)
 
+    @service_method(read_only=True, since="0.34.0")
+    def search_notes(
+        self, *, actor: "User", term: str, codes_only: bool = False, page_size: int = 20
+    ) -> Page[NoteSummary]:
+        """Pesquisa por relevância para o provedor e a lista de escolha.
+
+        Autorização: leitura da tabela e de cada registro da organização.
+        Erros: InvalidInput para termo ou limite inválido, Forbidden sem leitura.
+        Efeitos: nenhum.
+        """
+        from skeleton.service_api import search_queryset
+
+        rows = authorized_queryset(Note, user=actor, action="read")
+        found = search_queryset(
+            rows,
+            fields=("code",) if codes_only else ("code", "title"),
+            term=term,
+            config="simple" if codes_only else "portuguese",
+        )
+        return paginate(found, convert=_summary, page_size=page_size)
+
     @service_method(read_only=True, since="0.6.0")
     def recent_notes(self, *, actor: "User", limit: int = 5) -> tuple[NoteSummary, ...]:
         """Returns the most recently changed notes the actor can read, newest first.

@@ -30,7 +30,7 @@ Uma Ajuda por pessoa ([#1328](https://github.com/alaorneto/skeleton/issues/1328)
 
 ### Busca
 
-Índice invertido em memória, montado uma vez por catálogo (`search.py`). Texto sem acentos e em minúsculas; todos os termos precisam casar (palavra igual ou que começa com o termo); pesos título > palavras-chave > resumo > títulos internos > texto, com bônus para palavra exata. Até 8 termos e 200 caracteres. A busca global da organização recebe os artigos pelo provedor `skeleton_helpcenter.articles`.
+Índice invertido em memória, montado uma vez por catálogo. Radicais, prefixos e trigramas selecionam candidatos. A linguagem comum avalia somente os permitidos, com pesos para título, palavras-chave, resumo, títulos internos e corpo, nessa ordem. Empates seguem a ordem do catálogo. A busca global usa o provedor `skeleton_helpcenter.articles`.
 
 ### Extensão
 

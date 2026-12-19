@@ -1,5 +1,6 @@
 """Where ``tools/dev_postgres.py`` keeps the disposable server of a checkout (#756), without a server."""
 
+import os
 from pathlib import Path
 
 from tools import dev_postgres
@@ -36,7 +37,7 @@ def test_start_applies_the_bootstrap_to_every_database_not_only_the_new_ones(tmp
     commands = dev_postgres.bootstrap_commands(STATE, databases, script)
     assert len(commands) == len(databases)
     for database, command in zip(databases, commands, strict=True):
-        assert command[0] == str(Path("/opt/pg/bin") / "psql")
+        assert command[0] == str(Path("/opt/pg/bin") / ("psql.exe" if os.name == "nt" else "psql"))
         assert command[command.index("-d") + 1] == database
         assert command[command.index("-f") + 1] == str(script)
         assert command[command.index("-c") + 1] == f"GRANT CREATE ON DATABASE {database} TO skeleton_owner"

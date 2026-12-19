@@ -484,7 +484,7 @@ class GlobalSearchView(TenantAPI):
                 (
                     "q",
                     string(minLength=2, maxLength=200),
-                    "Texto de 2 a 200 caracteres; a última palavra casa por prefixo.",
+                    "Texto de 2 a 200 caracteres e até oito termos. Aceita prefixos, fragmentos, aproximação, aspas, exclusão com - e OU/OR.",
                 ),
                 ("limit", INTEGER, "Resultados por grupo, de 1 a 20 (padrão 5)."),
             ),

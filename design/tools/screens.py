@@ -1200,6 +1200,45 @@ ENTRY_SCREENS = (
 )
 
 
+def search_results(context, title, group, detail):
+    def draw(s, lib, icons, x, y, mode):
+        screen, content = _desktop(s, title, x, y, lib, context, mode)
+        s.instance(
+            lib["Cabeçalho de página"],
+            content,
+            sizingH="fill",
+            props={"Ações": "Sem ações", "Área": context, "Título": title, "Descrição": group},
+        )
+        s.instance(
+            lib["Campo de texto"],
+            content,
+            sizingH="fill",
+            props={"Rótulo": "Buscar", "Valor": "exemplo", "Estado": "Padrão", "Mostrar ajuda": False},
+        )
+        s.instance(lib["Dica de busca"], content)
+        panel = box(
+            s,
+            content,
+            group,
+            layout="vertical",
+            gap=8,
+            align="min",
+            pad=20,
+            sizing=("fill", "hug"),
+            fill="base/card",
+            stroke="base/line",
+            radius=12,
+        )
+        s.text(panel, group, "Texto/Cabeçalho de tabela", "base/secondary", name="Grupo")
+        row = box(s, panel, "Resultado", gap=4)
+        s.text(row, detail, "Texto/Corpo forte", "base/heading", name="Título")
+        s.instance(lib["Realce"], row)
+        s.text(panel, "Documentos da organização", "Texto/Legenda", "base/secondary", name="Detalhe")
+        return screen
+
+    return draw
+
+
 def flow_screens(context, scenes):
     def scene(title, rows, actions, mode):
         def draw(s, lib, icons, x, y, _mode):
@@ -1287,6 +1326,7 @@ ORG_SCREENS = (
             ("Nenhum fluxo disponível", ("Ative um aplicativo ou crie um rascunho.",), ("Novo rascunho",)),
         ),
     ),
+    ("Busca global", search_results("Organização", "Busca global", "Anotações", "Contrato")),
     ("Organização · Início", screen_org_home),
     ("Organização · Busca global (Ctrl + K)", screen_org_palette),
     ("Organização · Busca global (Recentes)", screen_org_palette_recent),
@@ -1397,6 +1437,8 @@ ACCOUNT_PLATFORM_SCREENS = (
             ),
         ),
     ),
+    ("Busca na plataforma", search_results("Plataforma", "Busca na plataforma", "Organizações", "Prefeitura")),
+    ("Busca na Ajuda", search_results("Organização", "Busca na Ajuda", "Artigos", "Cadastrar a organização")),
     ("Conta · Perfil e Aparência", screen_account_profile),
     ("Conta · Ajuda", screen_account_help),
     ("Plataforma · Visão geral", screen_platform_overview),

@@ -195,11 +195,14 @@ def notification_types(request):
     from skeleton.notifications.instance_settings import DEFAULT_STATE, enabled_in_instance, instance_state
     from skeleton.notifications.registry import all_notification_types
 
+    from .helpers import memory_filter
+
     query = (request.GET.get("q") or "").strip()[:100]
+    matches = memory_filter(query)
     state = instance_state()
     rows = []
     for kind in all_notification_types():
-        if query and query.lower() not in f"{kind.label} {kind.description} {kind.code}".lower():
+        if not matches(kind.label, kind.description, kind.code):
             continue
         chosen = state.get(kind.code, DEFAULT_STATE)
         channels = chosen.default_channels if chosen.default_channels is not None else kind.default_channels

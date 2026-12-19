@@ -97,3 +97,7 @@ Diferenças em relação ao texto da issue: o pedido fica em `/profile/privacy/`
 ## Histórico dos fluxos
 
 O painel de processos mostra nomes das filas sem enumerar candidatos. Os resumos das caixas excluem campos sensíveis. Na tarefa, na instância e em `steps/`, só uma pessoa com tarefa acionável na instância em andamento vê valores sensíveis dos envios. As demais veem **Informação restrita**. Após o expurgo, o histórico exibe a data da retenção sem reconstruir valores.
+
+## Índices de nomes e endereços
+
+Os GIN de nomes, e-mail e perfil são dados pessoais no mesmo banco e acompanham o ciclo de vida da coluna. A busca de pessoas da organização exige `members.view` para pesquisar endereços. As menções só oferecem leitores do registro. Busca global, paleta, Ajuda e página de busca da plataforma enviam o termo por POST com CSRF. As listas paginadas da plataforma mantêm o filtro GET `q`, que pode ficar no histórico. O servidor e os proxies devem omitir a query string nos logs.

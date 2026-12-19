@@ -848,3 +848,49 @@ class InstallSearchIndex(Operation):
         table, q = model._meta.db_table, schema_editor.quote_name
         for suffix in ("_sk_search", "_sk_label"):
             schema_editor.execute(f"DROP INDEX IF EXISTS skeleton.{q(table + suffix)}")
+
+
+class InstallSearchFragmentIndex(Operation):
+    """Índice GIN de fragmentos sobre campos congelados, separado do vetor histórico (#1361)."""
+
+    reversible = True
+    reduces_to_sql = True
+
+    def __init__(self, app_label, model_name, fields, *, individual=False):
+        self.app_label = app_label
+        self.model_name = model_name
+        self.fields = tuple(fields)
+        self.individual = individual
+
+    def state_forwards(self, app_label, state):
+        pass
+
+    def describe(self):
+        return f"Install fragment search on {self.app_label}.{self.model_name}"
+
+    def _indexes(self, state):
+        from skeleton.common.search_sql import fragment_sql, label_sql
+
+        model = state.apps.get_model(self.app_label, self.model_name)
+        table = model._meta.db_table
+        if self.individual:
+            for field in self.fields:
+                yield model, f"{table}_{field}_sk_trgm", label_sql(model, field, qualified=False)
+        else:
+            yield model, f"{table}_sk_fragment", fragment_sql(model, self.fields, qualified=False)
+
+    def database_forwards(self, app_label, schema_editor, from_state, to_state):
+        require_postgresql(schema_editor.connection)
+        q = schema_editor.quote_name
+        for model, name, expression in self._indexes(to_state):
+            if self.allow_migrate_model(schema_editor.connection.alias, model):
+                schema_editor.execute(
+                    f"CREATE INDEX {q(name)} ON skeleton.{q(model._meta.db_table)} "
+                    f"USING gin ({expression} public.gin_trgm_ops)"
+                )
+
+    def database_backwards(self, app_label, schema_editor, from_state, to_state):
+        require_postgresql(schema_editor.connection)
+        for model, name, _ in self._indexes(from_state):
+            if self.allow_migrate_model(schema_editor.connection.alias, model):
+                schema_editor.execute(f"DROP INDEX IF EXISTS skeleton.{schema_editor.quote_name(name)}")

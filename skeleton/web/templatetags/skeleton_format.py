@@ -675,3 +675,31 @@ def account_page(parser, token):
     nodelist = parser.parse(("endaccount_page",))
     parser.delete_first_token()
     return _AccountPageNode(nodelist, parser.compile_filter(bits[1]))
+
+
+@register.inclusion_tag("skeleton/web/components/highlight.html")
+def highlight(value: object, term: str, group: str = "") -> dict[str, object]:
+    """Segmentos no texto original. Até uma SafeString recebida é tratada como texto."""
+    from django.core.exceptions import ValidationError
+
+    from skeleton.common.text_match import match_text
+    from skeleton.common.text_query import parse_query
+
+    text = str(value or "")
+    segments = []
+    end = 0
+    try:
+        config = "simple" if group in {"skeleton.people", "people", "organizations"} else "portuguese"
+        result = match_text(parse_query(term, config=config), (text,), partial=True)
+    except ValidationError:
+        result = None
+    if result:
+        for _index, left, right in result.positions:
+            if right <= end:
+                continue
+            if left > end:
+                segments.append((text[end:left], False))
+            segments.append((text[max(end, left) : right], True))
+            end = right
+    segments.append((text[end:], False))
+    return {"segments": segments}

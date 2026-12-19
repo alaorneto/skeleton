@@ -44,7 +44,9 @@ def users(request):
     # Service accounts belong to their organization, outside platform lists and limits (#44).
     queryset = _model("sk_accounts.User").objects.filter(account_type="human").order_by("email")
     if query:
-        queryset = queryset.filter(Q(email__icontains=query) | Q(first_name__icontains=query))
+        from .helpers import list_search
+
+        queryset = list_search(queryset, query)
     show, chips, filters = _show_chips(
         request,
         filters,

@@ -110,12 +110,13 @@ def _rows(cluster: bool, form=None):
 
 def _sections(rows, *, query: str, origin: str):
     """The rows by section of the catalog, filtered by text and origin on the server (#779)."""
-    needle = query.casefold()
+    from .helpers import memory_filter
+
+    matches = memory_filter(query)
     shown = [
         row
         for row in rows
-        if (not origin or row["origin"] == origin)
-        and (not needle or any(needle in str(row[field]).casefold() for field in ("key", "env", "description")))
+        if (not origin or row["origin"] == origin) and matches(row["key"], row["env"], row["description"])
     ]
     return [
         {"id": group, "label": label, "rows": [row for row in shown if row["group"] == group]}

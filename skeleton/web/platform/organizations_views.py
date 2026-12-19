@@ -3,7 +3,6 @@
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils.translation import gettext
@@ -33,7 +32,9 @@ def organizations(request):
     query, filters = _search(request)
     queryset = _model("sk_tenancy.Organization").objects.order_by("name")
     if query:
-        queryset = queryset.filter(Q(name__icontains=query) | Q(slug__icontains=query))
+        from .helpers import list_search
+
+        queryset = list_search(queryset, query, ("name", "slug"))
     from skeleton.tenancy import signup
     from skeleton.tenancy.models import OrganizationSignup
 

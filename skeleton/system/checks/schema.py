@@ -219,7 +219,7 @@ def _technical_table_triggers(triggers, tables, technical):
     ]
 
 
-def check_deployed_schema(*, using="default"):
+def check_deployed_schema(*, using="default", warnings=None):
     from ..models import TableDefinition
 
     connection = connections[using]
@@ -253,7 +253,10 @@ def check_deployed_schema(*, using="default"):
     # Full-text search (#180): the unaccent function and each declared search index.
     from ..search import search_problems
 
-    errors.extend(search_problems(using=using)[0])
+    search_errors, search_warnings = search_problems(using=using)
+    errors.extend(search_errors)
+    if warnings is not None:
+        warnings.extend(search_warnings)
     if TableDefinition._meta.db_table not in tables:
         errors.append("Catalog migrations are missing.")
     else:

@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 from django.urls import reverse
+from django.utils.html import strip_tags
 
 from skeleton.accounts.platform import grant_platform_role
 from skeleton.accounts.services import bootstrap_identity, create_identity
@@ -61,7 +62,7 @@ def test_platform_search_by_post_only_and_by_guard(setup, subtests):
         assert "search-admin@example.test" in post(admin, "platform:search", "search-admin").content.decode()
         palette = post(admin, "platform:search-palette", "jobs").content.decode()
         assert 'role="option"' in palette and reverse("platform:jobs") in palette
-        assert "Nova organização" in post(admin, "platform:search-palette", "nova org").content.decode()
+        assert "Nova organização" in strip_tags(post(admin, "platform:search-palette", "nova org").content.decode())
     with subtests.test("accents do not matter for the screens"):
         assert reverse("platform:instance") in post(admin, "platform:search-palette", "configuracao").content.decode()
     with subtests.test("a term out of 2..200 characters is refused"):
@@ -78,7 +79,7 @@ def test_platform_search_negative(setup, subtests):
         palette = post(auditor, "platform:search-palette", "audit").content.decode()
         assert reverse("platform:audit") in palette
         assert reverse("platform:jobs") not in post(auditor, "platform:search-palette", "jobs").content.decode()
-        assert "Nova organização" not in post(auditor, "platform:search-palette", "nova").content.decode()
+        assert "Nova organização" not in strip_tags(post(auditor, "platform:search-palette", "nova").content.decode())
     member = csrf_client(setup["member"])
     with subtests.test("a person without a platform role gets 403 and no platform search in the shell"):
         assert post(member, "platform:search", "busca").status_code == 403

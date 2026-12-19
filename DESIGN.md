@@ -109,3 +109,7 @@ Use `Atalho/Tecla compacta` no cabeçalho e `Atalho/Tecla` nas instruções da b
 Organização reúne catálogo, detalhe, responsáveis, editor, painel do registro e histórico.
 Conta reúne decisões e filas. Plataforma reutiliza catálogo e detalhe em leitura.
 Os quadros usam Cabeçalho de página, Apoio, Busca ao vivo e Botão em ambos os modos.
+
+## Busca e resultados
+
+`Busca/Realce` e `Busca/Dica` são componentes da biblioteca usados nas telas de busca global, plataforma, Ajuda e paleta. As instâncias herdam o modo de cor do quadro. O realce usa `base/heading` sobre `tema/marca-névoa-linha`.

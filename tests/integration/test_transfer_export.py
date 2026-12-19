@@ -230,3 +230,20 @@ def test_write_csv_stream_streams_without_buffering_all_rows_in_memory():
     assert count == 4000
     # 4000 rows * ~510 bytes ~= 2 MiB; spooled at 1 MiB so Python heap peak stays well below full output.
     assert peak < 2 * 1024 * 1024
+
+
+@pytest.mark.needs_example_app
+def test_search_export_filters_after_record_authorization(scenario):
+    scenario.create(scenario.a, owner=scenario.member, code="F-1", title="Contrato de locação")
+    scenario.create(scenario.a, owner=scenario.member, code="F-2", title="Contrato encerrado")
+    scenario.create(scenario.a, owner=scenario.admin_a, code="F-3", title="Acordo", visibility="private")
+    scenario.create(scenario.b, owner=scenario.admin_b, code="F-4", title="Acordo")
+    client = login(scenario.member)
+    url = export_url(scenario.a)
+    assert client.post(url, {"q": "-encerrado"}).status_code == 400
+    assert client.post(url, {"q": "cntrato -encerrado OU acordo"}).status_code == 302
+    run_pending_jobs()
+    (transfer,) = transfers(scenario.a)
+    assert (transfer.state, transfer.row_count) == ("ready", 1)
+    header, rows = read_csv(csv_content(transfer))
+    assert [row[header.index("code")] for row in rows] == ["F-1"]
