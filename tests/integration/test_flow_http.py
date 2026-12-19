@@ -293,7 +293,9 @@ def test_pages_work_without_javascript(world):
     claim = bob.post(target, {"operation": "claim", "revision": review.revision, "csrfmiddlewaretoken": csrf(bob)})
     assert claim.status_code == 302 and claim["Location"] == target
     approval_page = bob.get(target).content.decode()
-    assert "Aprovar" in approval_page and "Rejeitar" in approval_page and SECRET not in approval_page
+    assert (
+        "Aprovar" in approval_page and "Rejeitar" in approval_page and SECRET in approval_page
+    )  # Histórico de quem ainda pode agir (#1386).
     approved = bob.post(
         target,
         {"operation": "approved", "revision": review.revision + 1, "comment": "ok", "csrfmiddlewaretoken": csrf(bob)},

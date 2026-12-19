@@ -34,6 +34,7 @@ def back_to_before_0009(connection):
     0009 itself has no usable reverse (Django undoes its infrastructure while the column still
     exists), so its two schema steps are undone here in the order that works.
     """
+    MigrationExecutor(connection).migrate([(APP, TARGET)])  # Desfaz primeiro as sucessoras.
     frozen = import_module(f"skeleton.flows.migrations.{TARGET}")
     loader = MigrationLoader(connection)
     before, after = loader.project_state((APP, BEFORE)), loader.project_state((APP, TARGET))
@@ -58,7 +59,8 @@ def test_the_backfill_of_0009_advances_the_revision_of_existing_submissions(scen
 
     with owner_connection() as connection:
         back_to_before_0009(connection)
-        MigrationExecutor(connection).migrate([(APP, TARGET)])  # The backfill, under the v2 guard of 0008.
+        executor = MigrationExecutor(connection)
+        executor.migrate(executor.loader.graph.leaf_nodes())
     connections["default"].close()
 
     assert submission(scenario, receipt.sysid) == (revision + 1, flow_version, flow_version)

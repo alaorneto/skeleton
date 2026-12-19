@@ -103,3 +103,9 @@ Na página **Interações**, compare as duas colunas da mesma linha. A esquerda 
 Em subníveis com Voltar, instancie `Navegação/Trilha` antes do título. Para dois níveis ou no celular use `Navegação/Trilha curta`. Vincule apenas os ancestrais e exiba o destino atual em texto. Oculte a área redundante do cabeçalho com a propriedade `Mostrar área`. Os passos do assistente indicam progresso e coexistem com a trilha.
 
 Use `Atalho/Tecla compacta` no cabeçalho e `Atalho/Tecla` nas instruções da busca. Separe teclas simultâneas por + e alternativas por “ou”. Reutilize `Preferências/Tema` na conta e no menu e preserve a variável de largura comum de marca e trilho. Após gerar, valide o arquivo publicado com `tests/unit/test_design_library.py`.
+
+## Fluxos de processo (#1390)
+
+Organização reúne catálogo, detalhe, responsáveis, editor, painel do registro e histórico.
+Conta reúne decisões e filas. Plataforma reutiliza catálogo e detalhe em leitura.
+Os quadros usam Cabeçalho de página, Apoio, Busca ao vivo e Botão em ambos os modos.

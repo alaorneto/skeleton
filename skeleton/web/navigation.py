@@ -364,7 +364,6 @@ SETTINGS_AREAS: tuple[SettingsArea, ...] = (
             ),
         ),
     ),
-    # The flows keep their own tabs (Operação, Fluxos em dados), shared with the routine screens.
     SettingsArea(
         "flows",
         gettext_lazy("Fluxos"),
@@ -372,11 +371,36 @@ SETTINGS_AREAS: tuple[SettingsArea, ...] = (
         "resources",
         (
             SettingsItem(
-                "flows:operations",
-                gettext_lazy("Fluxos"),
+                "flows:catalog",
+                gettext_lazy("Catálogo"),
                 "flows",
                 "flows.manage",
-                ("flows:operations", "flows:drafts", "flows:draft"),
+                ("flows:catalog", "flows:catalog-detail", "flows:assignments"),
+                description=gettext_lazy("Etapas, formulários e responsáveis dos fluxos disponíveis."),
+            ),
+            SettingsItem(
+                "flows:drafts",
+                gettext_lazy("Rascunhos"),
+                "tables",
+                "flows.manage",
+                ("flows:drafts", "flows:draft", "flows:editor", "flows:new"),
+                description=gettext_lazy("Criar, editar e publicar fluxos da organização."),
+            ),
+            SettingsItem(
+                "flows:operations",
+                gettext_lazy("Operação"),
+                "configuration",
+                "flows.manage",
+                ("flows:operations",),
+                description=gettext_lazy("Processos com falha e tarefas sem responsável ou em atraso."),
+            ),
+            SettingsItem(
+                "flows:absences",
+                gettext_lazy("Ausências"),
+                "people",
+                "flows.manage",
+                ("flows:absences",),
+                description=gettext_lazy("Quem substitui cada pessoa e em qual período."),
             ),
         ),
     ),

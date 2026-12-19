@@ -74,7 +74,7 @@ def layout(spec: Any, *, active: set[str], done: set[str]) -> dict[str, Any]:
     }
 
 
-def for_instance(instance_id: Any) -> dict[str, Any] | None:
+def for_instance(instance_id: Any, *, page_size: int = 25) -> dict[str, Any] | None:
     """The diagram of an instance the caller already read through ``FlowService``."""
     from .engine import specification_of
     from .models import FlowInstance, FlowStepRun
@@ -82,7 +82,19 @@ def for_instance(instance_id: Any) -> dict[str, Any] | None:
     instance = FlowInstance.objects.select_related("definition").filter(pk=instance_id).first()
     if instance is None:
         return None
-    runs = FlowStepRun.objects.filter(instance=instance).values_list("step_key", "status")
-    active = {key for key, status in runs if status in ("active", "waiting", "failed")}
-    done = {key for key, status in runs if status == "completed"}
-    return layout(specification_of(instance.definition), active=active, done=done)
+    from skeleton.service_api.dto import encode_cursor
+
+    runs = list(
+        FlowStepRun.objects.filter(instance=instance).order_by("sequence").values_list("step_key", "status", "sequence")
+    )
+    active = {key for key, status, _ in runs if status in ("active", "waiting", "failed")}
+    done = {key for key, status, _ in runs if status == "completed"}
+    diagram = layout(specification_of(instance.definition), active=active, done=done)
+    links = {}
+    for index, (key, _, sequence) in enumerate(runs):
+        offset = index // page_size * page_size
+        query = "?steps=" + encode_cursor(offset) if offset else "?steps="
+        links[key] = f"{query}#run-{sequence}"
+    for node in diagram["nodes"]:
+        node["target"] = links.get(node["key"], "")
+    return diagram

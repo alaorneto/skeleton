@@ -36,7 +36,27 @@ def scenario(skeleton_db):
         reviewer = Role(organization=built.a, code="note_reviewer", name="Revisor de anotações")
         reviewer.save()
         # The reviewer has no table permission: an approver who cannot read the note itself.
-        provision_membership(organization=built.a, user=built.denied, role=reviewer)
+        membership = provision_membership(organization=built.a, user=built.denied, role=reviewer)
+        from skeleton.access.models import AccessGroup, GroupMember
+
+        group = AccessGroup.objects.create(
+            organization=built.a, code="external_reviewers", name="Revisores sem leitura"
+        )
+        GroupMember.objects.create(organization=built.a, group=group, membership=membership)
+    from skeleton.flows.responsibilities import configure
+
+    built.caller(
+        lambda actor: configure(
+            actor=actor,
+            flow_key="example_notes.publication",
+            step_key="content",
+            groups=[group.pk],
+            people=[],
+            mode="queue",
+            expected_revision=0,
+        ),
+        user=built.admin_a,
+    )()
     built.note = built.create(built.a, code="pub", title="Para publicar")
     built.foreign = built.create(built.b, code="foreign-code", title="Foreign title")
     return built
@@ -143,6 +163,9 @@ def test_rejection_returns_the_request_to_the_author_who_may_withdraw(scenario):
     assert back.step_key == "prepare" and status(scenario).status == "running"
     history = call(scenario, lambda actor: engine.history(actor=actor, instance_id=started.instance_id, page_size=100))
     assert "faltou contexto" in [entry.comment for entry in history.items]
+    page = call(scenario, lambda actor: engine.steps(actor=actor, instance_id=started.instance_id))
+    assert [entry.key for entry in page.items].count("prepare") == 2
+    assert any(task.comment == "faltou contexto" for entry in page.items for task in entry.tasks)
     prepare(scenario, "public", action="withdraw", withdrawal_reason="fica para depois")
     assert (status(scenario).status, status(scenario).outcome) == ("completed", "withdrawn")
 
@@ -235,3 +258,89 @@ def test_page_and_endpoint_start_the_request(scenario):
         endpoint, json.dumps({"note": str(uuid4())}), content_type="application/json", HTTP_X_CSRFTOKEN=token
     )
     assert missing.status_code == 404
+
+
+def test_default_profile_receives_public_notes(scenario):
+    from skeleton.access.profiles import reconcile_app_profiles
+    from skeleton.flows.models import FlowStepAssignment
+    from skeleton.flows.responsibilities import configure
+
+    with system_context(reason="fixture:reviewer-profile", organization_id=scenario.a.pk):
+        reconcile_app_profiles(organization_id=scenario.a.pk)
+        role = Role.objects.get(profile_id="example_notes.reviewers")
+        provision_membership(organization=scenario.a, user=scenario.member, role=role)
+        revision = FlowStepAssignment.objects.get(step_key="content").revision
+    call(
+        scenario,
+        lambda actor: configure(
+            actor=actor,
+            flow_key="example_notes.publication",
+            step_key="content",
+            expected_revision=revision,
+            groups=[],
+            people=[],
+            mode="queue",
+            reset=True,
+        ),
+        user=scenario.admin_a,
+    )
+    request(scenario)
+    prepare(scenario, "public")
+    assert task_of(scenario, scope="available").step_key == "content"
+
+
+def test_review_queue_and_panel_follow_group_membership(scenario):
+    from django.urls import reverse
+
+    from skeleton.access.models import GroupMember
+    from skeleton.tenancy.context import tenant_context
+    from tests.integration.test_flow_drafts import client
+
+    started = request(scenario)
+    prepare(scenario, "public")
+    reviewer = client(scenario.denied)
+    author = client(scenario.member)
+    page = reverse("example_notes:note", args=[scenario.a.pk, scenario.note.pk])
+    inbox = reverse("flows:global-tasks")
+    task = task_of(scenario, user=scenario.denied, scope="available")
+    assert str(task.sysid) in reviewer.get(inbox).content.decode()
+    before = author.get(page).content.decode()
+    assert "Revisores sem leitura" in before and str(started.instance_id) in before
+    with tenant_context(actor=scenario.admin_a, organization_id=scenario.a.pk, source="test:flows"):
+        GroupMember.objects.get(group__code="external_reviewers", membership__user=scenario.denied).delete()
+    assert str(task.sysid) not in reviewer.get(inbox).content.decode()
+    assert "Esta etapa está sem responsável" in author.get(page).content.decode()
+
+
+def test_reviewer_claims_and_returns_from_global_inbox(scenario):
+    from django.urls import reverse
+
+    from tests.integration.test_flow_drafts import client
+
+    started = request(scenario)
+    prepare(scenario, "public", summary="Primeiro pedido")
+    reviewer = client(scenario.denied)
+    inbox = reverse("flows:global-tasks")
+    task = task_of(scenario, user=scenario.denied, scope="available")
+    url = reverse("flows:task", args=[scenario.a.pk, task.sysid])
+    response = reviewer.post(url, dict(operation="claim", inbox="global", revision=task.revision))
+    assert response.status_code == 302 and response.url == inbox
+    claimed = task_of(scenario, user=scenario.denied)
+    assert claimed.sysid == task.sysid
+    response = reviewer.post(
+        url, dict(operation="rejected", inbox="global", revision=claimed.revision, comment="Revise a referência")
+    )
+    assert response.status_code == 302 and response.url == inbox
+    assert str(task.sysid) not in reviewer.get(inbox).content.decode()
+    decide(scenario, scenario.admin_a, "approved")
+    prepare(scenario, "public", summary="Segundo pedido")
+    page = call(scenario, lambda actor: engine.steps(actor=actor, instance_id=started.instance_id))
+    assert any(t.comment == "Revise a referência" for step in page.items for t in step.tasks)
+    assert [
+        v.value
+        for step in page.items
+        if step.key == "prepare"
+        for s in step.submissions
+        for v in s.fields
+        if v.name == "Resumo para os revisores"
+    ] == ["Primeiro pedido", "Segundo pedido"]

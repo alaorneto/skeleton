@@ -93,3 +93,7 @@ A mesma transação enfileira um job `accounts.forget_in_organization` por organ
 Os registros de negócio das organizações não mudam: continuam apontando para a mesma identidade, agora anônima (as relações são `PROTECT`), e os vínculos ficam como histórico. A auditoria antiga também fica; os `personal_fields` já saem `[REDACTED]` nos eventos novos e o comando `redact_audit_personal_data` (#189) redige os antigos. A eliminação não tem volta: a aprovação é a salvaguarda.
 
 Diferenças em relação ao texto da issue: o pedido fica em `/profile/privacy/`, a página do titular que já existe, e não em `/me/privacy/`. O domínio é `erased.invalid`, porque o validador de email recusa um domínio sem ponto. A anonimização da identidade acontece na aprovação, e não num job global: a guarda do último administrador no banco só aceita o plano de controle da plataforma, e fazê-la na mesma transação elimina a janela entre a aprovação e a execução. Os jobs ficam com a limpeza por organização.
+
+## Histórico dos fluxos
+
+O painel de processos mostra nomes das filas sem enumerar candidatos. Os resumos das caixas excluem campos sensíveis. Na tarefa, na instância e em `steps/`, só uma pessoa com tarefa acionável na instância em andamento vê valores sensíveis dos envios. As demais veem **Informação restrita**. Após o expurgo, o histórico exibe a data da retenção sem reconstruir valores.

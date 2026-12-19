@@ -414,6 +414,19 @@ def admission_provider() -> Iterable[LockableSetting]:
         )
 
 
+def flow_settings_provider():
+    yield LockableSetting(
+        "flows.assignments",
+        gettext("Responsáveis por etapa"),
+        gettext("Fluxos"),
+        "frozen",
+        lambda value: None,
+        _frozen,
+        _noop,
+    )
+
+
 def register_tenancy_providers() -> None:
+    register_setting_provider("flows", flow_settings_provider)
     register_setting_provider("organization", organization_settings_provider)
     register_setting_provider("admission", admission_provider)

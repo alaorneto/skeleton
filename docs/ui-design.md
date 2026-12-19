@@ -889,3 +889,9 @@ Templates de apps derivadas em `applications/` não são varridos porque o CSS i
 - As bibliotecas do editor (CodeMirror, ProseMirror, markdown-it e dependências — todas MIT, exceto `entities`, BSD-2-Clause) são empacotadas em `markdown_editor*.js`; `VENDOR.json` registra cada uma com `bundled_in` e `markdown_editor.LICENSES.txt` reúne as licenças. O bundle principal (modo visual, ~120 KB comprimido) só carrega em páginas com campo formatado; o modo Markdown (CodeMirror, ~100 KB comprimido) fica em chunk separado com hash no nome, importado apenas quando aberto. Todos os arquivos ficam abaixo do teto de 500 KB do hook `check-added-large-files`.
 
 O job `assets` do CI executa `npm ci --ignore-scripts`, `npm run check` e `npm test`; veja [testes](testing.md#integração-contínua).
+
+## Fluxos de processo
+
+Em **Configuração → Fluxos**, o catálogo liga cada definição às etapas e à configuração de responsáveis por busca múltipla. A plataforma reutiliza lista e detalhe em leitura. O editor apresenta o diagrama, as partes do rascunho e um formulário por parte, com revisão e erros. O modo avançado mantém o JSON acessível.
+
+A caixa global e a da organização compartilham o selo de aprovação, o resumo e as ações. A rejeição abre um `details` de confirmação. A tarefa usa outro `details` para o histórico. O painel do registro usa o mesmo componente nas páginas genéricas e na anotação.

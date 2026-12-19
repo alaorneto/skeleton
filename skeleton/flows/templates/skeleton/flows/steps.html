@@ -1,0 +1,9 @@
+{% load i18n %}{% load skeleton_format %}{% for entry in steps_page.items %}
+<article class="mt-4" id="run-{{ entry.sequence }}"><h3>{{ entry.sequence }} · {{ entry.label }}</h3>
+<p>{{ entry.kind|code_label:"flow" }} · {{ entry.status|code_label:"flow" }} · {{ entry.started_at|moment }} – {{ entry.finished_at|moment }}{% if entry.due_at %} {% translate "· Prazo" %} {{ entry.due_at|moment }}{% endif %}</p>
+<p>{{ entry.policy|code_label:"flow" }} {{ entry.outcome|code_label:"flow" }} {% if entry.targets %}→ {{ entry.targets|join:", " }}{% endif %}</p>
+{% for action in entry.tasks %}<p>{{ action.person }} · {{ action.action|default:action.status|code_label:"flow" }} {{ action.completed_at|moment }} {{ action.comment }}</p>
+{% for sent in entry.submissions %}{% if sent.task_id == action.task_id %}{% include "skeleton/flows/submission.html" %}{% endif %}{% endfor %}{% endfor %}
+{% for sent in entry.submissions %}{% if not sent.task_id %}{% include "skeleton/flows/submission.html" %}{% endif %}{% endfor %}
+{% if entry.purged_at %}<p>{% translate "Dados removidos pela retenção em" %} {{ entry.purged_at|moment }}</p>{% endif %}</article>{% endfor %}
+{% if steps_page.next_cursor %}<a href="?steps={{ steps_page.next_cursor|urlencode }}">{% translate "Mais etapas" %}</a>{% endif %}

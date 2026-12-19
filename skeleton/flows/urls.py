@@ -2,7 +2,7 @@ from django.urls import path, register_converter
 
 from skeleton.tenancy.routing import ORG
 
-from . import api_views, views
+from . import api_views, catalog_views, editor_views, views
 
 
 class InstanceActionConverter:
@@ -20,6 +20,26 @@ class InstanceActionConverter:
 register_converter(InstanceActionConverter, "flowaction")
 app_name = "flows"
 urlpatterns = [
+    path(f"{ORG}flows/drafts/new/", editor_views.new, name="new"),
+    path(f"{ORG}flows/drafts/<uuid:sysid>/edit/", editor_views.editor, name="editor"),
+    path("flows/tasks/inbox/", views.global_tasks, {"fragment": True}, name="inbox"),
+    path("flows/tasks/approvals/", views.global_tasks, {"fragment": True, "approvals": True}, name="approvals"),
+    path(
+        "api/v1/o/<uuid:organization_id>/flows/instances/<uuid:sysid>/steps/",
+        api_views.StepsView.as_view(),
+        name="api-steps",
+    ),
+    path(f"{ORG}flows/catalog/", catalog_views.catalog, name="catalog"),
+    path(f"{ORG}flows/catalog/<str:key>/", catalog_views.catalog, name="catalog-detail"),
+    path(f"{ORG}flows/catalog/<str:key>/<str:step>/assignments/", catalog_views.assignments, name="assignments"),
+    path(f"{ORG}flows/search/<str:kind>/", catalog_views.search, name="search"),
+    path(f"{ORG}flows/absences/", catalog_views.absences, name="absences"),
+    path("api/v1/o/<uuid:organization_id>/flows/catalog/", api_views.CatalogView.as_view(), name="api-catalog"),
+    path(
+        "api/v1/o/<uuid:organization_id>/flows/catalog/<str:key>/",
+        api_views.CatalogDetailView.as_view(),
+        name="api-catalog-detail",
+    ),
     path("flows/tasks/", views.global_tasks, name="global-tasks"),
     path(f"{ORG}flows/tasks/", views.task_list, name="tasks"),
     path(f"{ORG}flows/tasks/<uuid:sysid>/", views.task_detail, name="task"),
