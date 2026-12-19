@@ -8,10 +8,12 @@ from components import box
 from figcraft_script import Ref, Script, var
 from theme import THEME
 from tokens import COLORS, NUMBERS, TEXT_STYLES
+from workflows import segmented
 
 SCREEN_W, SCREEN_H = 1440, 900
 MOBILE_W, MOBILE_H = 375, 812
-MAIN_W = SCREEN_W - 256
+MAIN_ORIGIN = NUMBERS["casco/trilho"][0]
+MAIN_W = SCREEN_W - MAIN_ORIGIN
 
 
 # -- cover -------------------------------------------------------------------------------------
@@ -56,7 +58,7 @@ def build_cover(s: Script, _page=None) -> None:
     pages = box(s, root, "Páginas", layout="vertical", gap=8, align="min", paddingTop=24)
     for title, text in (
         ("Fundamentos", "Cores em claro e escuro, tipografia, espaços, raios, sombras e alvos."),
-        ("Ícones", "94 ícones de traço 1,75 em 24 px; a cor vem do modo da coleção Ícone."),
+        ("Ícones", "Ícones de traço em 16, 20 e 24 px com cor definida pela coleção Ícone."),
         (
             "Componentes",
             "A biblioteca: ações, estados, campos, navegação, tabela, linha do tempo, "
@@ -72,12 +74,13 @@ def build_cover(s: Script, _page=None) -> None:
         ),
         (
             "Telas · Organização",
-            "Início da organização, paleta Ctrl K, hub de configurações, membros, cobrança/limites e portal público.",
+            "Início da organização, paleta Ctrl + K, hub de configurações, membros, cobrança/limites e portal público.",
         ),
         (
             "Telas · Conta e Plataforma",
             "Perfil e aparência do usuário, visão geral da plataforma, fluxo de atualização e painel lateral.",
         ),
+        ("Interações", "Cadastro, escolhas, menus, busca e confirmações em pares de quadros claros e escuros."),
         ("Temas", "Comparação claro e escuro dos padrões e telas-chave do sistema."),
     ):
         row = box(s, pages, title, gap=16, align="min")
@@ -317,7 +320,11 @@ def build_foundations(s: Script) -> None:
             "Nível 2 · Barra fixa",
             "Barra de ações fixa sobre conteúdo rolável (elevação superior).",
         ),
-        ("Sombra/Flutuante", "Nível 3 · Flutuante", "Diálogos, painéis laterais, gaveta móvel, menus e paleta Ctrl K."),
+        (
+            "Sombra/Flutuante",
+            "Nível 3 · Flutuante",
+            "Diálogos, painéis laterais, gaveta móvel, menus e paleta Ctrl + K.",
+        ),
     ):
         col = box(s, sh_row, label, layout="vertical", gap=12, align="min", sizing=("fixed", "hug"), width=310)
         sample = box(
@@ -470,7 +477,7 @@ def build_icon_page(s: Script, icons: dict[str, list[str]]) -> IconLib:
 # -- screens -----------------------------------------------------------------------------------
 
 
-def _desktop(s: Script, name, x, y, lib, context, mode) -> tuple[Ref, Ref]:
+def _desktop(s: Script, name, x, y, lib, context, mode, active=None) -> tuple[Ref, Ref]:
     screen = s.frame(
         None,
         name,
@@ -487,7 +494,8 @@ def _desktop(s: Script, name, x, y, lib, context, mode) -> tuple[Ref, Ref]:
         clip=True,
     )
     s.mode(screen, "Cores", mode)
-    rail = s.instance(lib["Trilho"], screen, props={"Contexto": context})
+    current = active or {"Organização": "Início", "Conta": "Perfil", "Plataforma": "Organizações"}[context]
+    rail = s.instance(lib["Trilho"], screen, props={"Contexto": context, "Atual": current})
     s.set(rail, height=SCREEN_H)
     column = s.frame(screen, "Principal", layout="vertical", gap=0, crossAlign="min", sizingH="fill", sizingV="fill")
     s.instance(lib["Cabeçalho"], column, sizingH="fill")
@@ -504,10 +512,33 @@ def _desktop(s: Script, name, x, y, lib, context, mode) -> tuple[Ref, Ref]:
     return screen, content
 
 
-def _list(s, lib, icons, x, y, mode, empty=False):
+def _list(s, lib, icons, x, y, mode, empty=False, filtered=False, loading=False):
     name = "Lista vazia" if empty else "Lista com dados"
     screen, content = _desktop(s, name, x, y, lib, "Plataforma", mode)
-    s.instance(lib["Cabeçalho de página"], content, sizingH="fill")
+    s.instance(
+        lib["Cabeçalho de página"],
+        content,
+        sizingH="fill",
+        props={"Ações": "Criar", "Descrição": "Consulte as organizações ou cadastre uma nova."},
+    )
+    tabs = box(
+        s,
+        content,
+        "Páginas de organizações",
+        gap=8,
+        sizing=("fill", "hug"),
+        stroke="base/line",
+        strokeBottomWeight=1,
+        strokeTopWeight=0,
+        strokeLeftWeight=0,
+        strokeRightWeight=0,
+    )
+    for label, ic in (("Organizações", "building"), ("Política das novas", "settings"), ("Domínios próprios", "globe")):
+        s.instance(
+            lib["Aba"],
+            tabs,
+            props={"Estado": "Ativa" if ic == "building" else "Inativa", "Ícone": icons[ic, 20], "Rótulo": label},
+        )
     if not empty:
         stats = s.frame(
             content,
@@ -519,9 +550,9 @@ def _list(s, lib, icons, x, y, mode, empty=False):
             clip=False,
         )
         for label, value, hint, state, ic in (
-            ("Organizações ativas", "45", "Filtrando · limpar", "Filtrando", "building"),
-            ("Com fatura vencida", "1", "Há mais de 10 dias", "Padrão", "warning"),
-            ("Usuários", "1.284", "Em 46 organizações", "Padrão", "users"),
+            ("Organizações ativas", "45", "Em toda a plataforma", "Padrão", "building"),
+            ("Inativas", "1", "Em toda a plataforma", "Padrão", "no-symbol"),
+            ("Pessoas ativas", "148", "Contas pessoais", "Padrão", "users"),
         ):
             s.instance(
                 lib["Indicador"],
@@ -535,7 +566,6 @@ def _list(s, lib, icons, x, y, mode, empty=False):
                     "Ícone": icons[ic, 20],
                 },
             )
-        # Coherent filter bar matching the active KPI filter ("Ativas")
         bar = box(s, content, "Barra de lista", gap=8, sizing=("fill", "hug"))
         search = box(
             s,
@@ -548,18 +578,31 @@ def _list(s, lib, icons, x, y, mode, empty=False):
             pad=[0, 12, 0, 12],
             sizing=("fixed", "fixed"),
             width=320,
-            height=36,
+            height=40,
         )
-        s.instance(icons["search", 16], search, name="Ícone", modes={"Ícone": "Secundário"})
-        s.text(search, "Buscar organizações", "Texto/Corpo", "base/secondary", name="Termo")
+        s.instance(icons["search", 16], search, modes={"Ícone": "Secundário"})
+        s.text(
+            search,
+            "Jardim" if filtered else "Buscar por nome ou identificador",
+            "Texto/Corpo",
+            "base/body" if filtered else "base/secondary",
+            name="Termo",
+        )
+        if filtered:
+            s.instance(lib["Botão"], bar, props={"Tipo": "Secundário", "Rótulo": "Limpar filtros"})
         s.frame(bar, "Espaço", sizingH="fill", height=1)
-        for chip_label, chip_state in (("Todos", "Desligado"), ("Ativas", "Ligado"), ("Suspensas", "Desligado")):
-            s.instance(lib["Chip de filtro"], bar, props={"Estado": chip_state, "Rótulo": chip_label})
-    else:
-        s.instance(lib["Barra de lista"], content)
-    s.instance(lib["Tabela"], content, props={"Conteúdo": "Vazia" if empty else "Com dados"})
-    if not empty:
-        s.instance(lib["Paginação"], content)
+        for label in ("Todas", "Criadas por cadastro", "Inativas"):
+            s.instance(
+                lib["Chip de filtro"],
+                bar,
+                props={"Estado": "Ligado" if label == "Todas" else "Desligado", "Rótulo": label},
+            )
+    status = "Vazia" if empty else "Sem resultados" if filtered else "Carregando" if loading else "Com dados"
+    s.instance(lib["Tabela"], content, props={"Conteúdo": status})
+    if status == "Com dados":
+        s.instance(lib["Paginação"], content, props={"Resumo": "1–4 de 46 organizações"})
+    elif loading:
+        s.instance(lib["Mensagem"], content, props={"Tom": "Informação", "Título": "Buscando organizações…"})
     return screen
 
 
@@ -569,30 +612,7 @@ def _detail(s, lib, icons, x, y, mode):
         lib["Trilha"], content, props={"Nível 1": "Gestão", "Nível 2": "Organizações", "Atual": "Organização Exemplo"}
     )
     s.instance(lib["Cabeçalho do registro"], content, sizingH="fill")
-    tabs = box(
-        s,
-        content,
-        "Barra de abas",
-        gap=4,
-        align="max",
-        sizing=("fill", "hug"),
-        stroke="base/line",
-        strokeBottomWeight=1,
-        strokeTopWeight=0,
-        strokeLeftWeight=0,
-        strokeRightWeight=0,
-    )
-    for label, state, ic, show_cnt in (
-        ("Resumo", "Ativa", "building", False),
-        ("Pessoas", "Inativa", "users", True),
-        ("Pacote e limites", "Inativa", "cube", False),
-        ("Cobrança", "Inativa", "credit-card", False),
-        ("Auditoria", "Inativa", "document-search", False),
-    ):
-        props = {"Estado": state, "Rótulo": label, "Ícone": icons[ic]}
-        if show_cnt:
-            props["Mostrar contador"] = True
-        s.instance(lib["Aba"], tabs, props=props)
+    segmented(s, lib, content, ("Resumo", "Limites", "Cobrança"), "Resumo")
     cols = s.frame(
         content, "Colunas", layout="horizontal", gap=24, crossAlign="min", sizingH="fill", sizingV="hug", clip=False
     )
@@ -630,7 +650,12 @@ def _detail(s, lib, icons, x, y, mode):
             s.text(cell, value, "Texto/Código", "base/body", name="Valor")
         else:
             s.instance(lib["Valor"], values, width=268, props={"Rótulo": label, "Valor": value})
-    s.instance(lib["Zona de perigo"], left, sizingH="fill")
+    s.instance(
+        lib["Apoio"],
+        left,
+        sizingH="fill",
+        props={"Título": "Administradores", "Orientação": "Camila Freitas · camila@example.com"},
+    )
     right = s.frame(cols, "Histórico", layout="vertical", gap=16, crossAlign="min", sizingH="hug", sizingV="hug")
     s.instance(lib["Linha do tempo"], right, width=480)
     comments_card = box(
@@ -654,106 +679,40 @@ def _detail(s, lib, icons, x, y, mode):
     return screen
 
 
-def _form(s, lib, icons, x, y, mode):
+def _form(s, lib, icons, x, y, mode, state="Erro"):
     screen, content = _desktop(s, "Formulário", x, y, lib, "Plataforma", mode)
+    s.instance(lib["Trilha"], content, props={"Nível 1": "Gestão", "Nível 2": "Organizações", "Atual": "Cadastro"})
     s.instance(
         lib["Cabeçalho de página"],
         content,
         sizingH="fill",
         props={
             "Ações": "Sem ações",
+            "Mostrar área": False,
             "Título": "Nova organização",
-            "Descrição": "Quem vai usar a instância. Você poderá mudar tudo depois, menos o identificador.",
+            "Descrição": "Defina o endereço e quem vai administrar a organização.",
         },
     )
-    s.instance(lib["Resumo de erros"], content)
-    sec1 = box(
-        s,
-        content,
-        "Identificação",
-        layout="vertical",
-        gap=4,
-        align="min",
-        sizing=("fixed", "hug"),
-        width=720,
-        stroke="base/line",
-        paddingBottom=24,
-        strokeBottomWeight=1,
-        strokeTopWeight=0,
-        strokeLeftWeight=0,
-        strokeRightWeight=0,
-    )
-    s.text(sec1, "Identificação", "Título/Seção", "base/heading", name="Título")
-    s.text(sec1, "Como a organização aparece para quem entra.", "Texto/Apoio", "base/secondary", name="Descrição")
-    grid1 = box(s, sec1, "Campos", gap=16, crossGap=16, wrap=True, align="min", sizing=("fill", "hug"), paddingTop=12)
-    s.instance(
-        lib["Campo de texto"],
-        grid1,
-        width=352,
-        props={
-            "Rótulo": "Nome",
-            "Valor": "Organização Exemplo",
-            "Estado": "Preenchido",
-            "Mostrar ajuda": False,
-        },
-    )
-    s.instance(
-        lib["Campo de texto"],
-        grid1,
-        width=352,
-        props={
-            "Rótulo": "Identificador",
-            "Valor": "Org_Exemplo!",
-            "Estado": "Erro",
-            "Ajuda": "Use só minúsculas, dígitos e hífen.",
-            "Mostrar ajuda": True,
-        },
-    )
-    s.instance(
-        lib["Campo de texto"],
-        grid1,
-        width=720,
-        props={
-            "Rótulo": "Email de contato",
-            "Valor": "contato@",
-            "Estado": "Erro",
-            "Ajuda": "Informe um email completo, como nome@empresa.com.br.",
-            "Mostrar ajuda": True,
-        },
-    )
-    section = s.instance(
-        lib["Seção de formulário"], content, props={"Título": "Pacote", "Descrição": "O que a organização assina."}
-    )
-    for i, (title, desc, state) in enumerate(
-        (
-            ("Pacote base", "Até 15 membros e aplicativos essenciais.", "Escolhido"),
-            ("Pacote completo", "Membros ilimitados, fluxos e documentos.", "Padrão"),
-        )
-    ):
-        card = s.cmd(
-            "instance.slotInsert",
-            {"id": section, "slot": "Campos", "component": lib["Cartão de escolha"], "index": i, "replace": i == 0},
-            keep=True,
-        )
-        s.cmd(
-            "instance.setProperties",
-            {"ids": [card], "properties": {"Estado": state, "Título": title, "Descrição": desc}},
-        )
+    row = box(s, content, "Formulário e apoio", gap=24, align="min", sizing=("fill", "hug"))
+    s.instance(lib["Cadastro"], row, props={"Estado": state})
+    s.instance(lib["Apoio"], row, sizingH="fill")
     bar = s.instance(lib["Barra de ações"], screen, props={"Mostrar destrutiva": False})
-    s.set(bar, absolute=True, x=256, y=SCREEN_H - 64)
+    s.set(bar, absolute=True, x=MAIN_ORIGIN, y=SCREEN_H - 64)
     return screen
 
 
 def _confirm(s, lib, icons, x, y, mode):
-    screen, content = _desktop(s, "Confirmação", x, y, lib, "Plataforma", mode)
-    s.instance(lib["Trilha"], content, props={"Nível 1": "Identidade", "Nível 2": "Pessoas", "Atual": "Ana Exemplo"})
+    screen, content = _desktop(s, "Confirmação", x, y, lib, "Plataforma", mode, "Identidade")
+    s.instance(
+        lib["Trilha"], content, props={"Nível 1": "Pessoas", "Nível 2": "Ana Exemplo", "Atual": "Eliminar identidade"}
+    )
     s.instance(
         lib["Cabeçalho de página"],
         content,
         sizingH="fill",
         props={
             "Ações": "Sem ações",
-            "Área": "Confirmação irreversível",
+            "Mostrar área": False,
             "Título": "Eliminar identidade",
             "Descrição": "Revise o impacto permanente antes de confirmar esta operação.",
         },
@@ -841,22 +800,23 @@ def _mobile(s, lib, icons, x, y, mode, drawer=False):
         strokeLeftWeight=0,
         strokeRightWeight=0,
     )
-    s.text(head, "Ativas (45)", "Texto/Corpo forte", "base/heading", name="Título")
-    for item_title, detail in (
-        ("Organização Exemplo", "organizacao-exemplo · 14 membros"),
-        ("Cooperativa Norte", "cooperativa-norte · 6 membros"),
-        ("Instituto Sul", "instituto-sul · 28 membros"),
+    s.text(head, "Organizações", "Texto/Corpo forte", "base/heading", name="Título")
+    for title, slug, date in (
+        ("Ateliê Norte", "atelie-norte", "14 dez 2026"),
+        ("Casa Botânica", "casa-botanica", "11 dez 2026"),
+        ("Instituto Lume", "instituto-lume", "28 nov 2026"),
     ):
         s.instance(
-            lib["Item de lista"],
+            lib["Registro móvel"],
             org_list,
             sizingH="fill",
-            props={"Tipo": "Com ícone", "Título": item_title, "Detalhe": detail},
+            props={"Nome": title, "Identificador": slug, "Data": "Criada em " + date},
         )
+        s.instance(lib["Separador"], org_list, sizingH="fill")
     if drawer:
         veil = s.node("rectangle", screen, "Véu", width=MOBILE_W, height=MOBILE_H, fill=var("base/véu"))
         s.set(veil, absolute=True, x=0, y=0)
-        panel = s.instance(lib["Gaveta"], screen)
+        panel = s.instance(lib["Gaveta"], screen, props={"Contexto": "Plataforma"})
         s.set(panel, absolute=True, x=0, y=0)
     return screen
 

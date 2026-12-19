@@ -482,8 +482,7 @@ def fields(s: Script, icons, parent) -> dict:
                 sizing=("fill", "fixed"),
                 height=96 if area else 40,
             )
-            if state == "Foco":
-                focus_ring(s, control)
+            # The 2 px focus stroke is inside the field. An outer ring clips when help is hidden.
             value_text, ink = {
                 "Padrão": ("Ex.: Organização Exemplo", "base/secondary"),
                 "Preenchido": ("Organização Exemplo", "base/body"),
@@ -590,7 +589,7 @@ def fields(s: Script, icons, parent) -> dict:
         for _i, (name, state) in enumerate(
             (("Organização Exemplo", "Escolhida"), ("Organização Norte", "Hover"), ("Organização Sul", "Padrão"))
         ):
-            s.instance(out["Opção"], main, props={"Estado": state, "Rótulo": name})
+            s.instance(out["Opção"], main, sizingH="fill", props={"Estado": state, "Rótulo": name})
         return {"Termo": typed}
 
     out["Painel de escolha"] = s.single(
@@ -625,7 +624,7 @@ def fields(s: Script, icons, parent) -> dict:
                 stroke_weight=2 if state in ("Foco", "Aberta") else 1,
                 radius=8,
                 gap=8,
-                pad=[0, 12, 0, 12],
+                pad=[0, 16, 0, 12],
                 sizing=("fill", "fixed"),
                 height=40,
             )
@@ -642,7 +641,7 @@ def fields(s: Script, icons, parent) -> dict:
             )
             icon(s, icons, control, "chevron-down", 16, "Desabilitado" if state == "Desabilitado" else "Secundário")
             if state == "Aberta":
-                s.instance(out["Painel de escolha"], main)
+                s.instance(out["Painel de escolha"], main, sizingH="fill")
             return {"Rótulo": label, "Valor": value}
 
         return ({"Estado": state}, build)
@@ -650,12 +649,12 @@ def fields(s: Script, icons, parent) -> dict:
     out["Lista de escolha"], _ = s.variant_set(
         parent,
         "Lista de escolha",
-        [select(st) for st in ("Padrão", "Foco", "Aberta", "Desabilitado")],
-        columns=4,
+        [select(st) for st in ("Padrão", "Preenchida", "Foco", "Aberta", "Desabilitado")],
+        columns=3,
         text_props=["Rótulo", "Valor"],
         description="select com busca (combobox): todo select do núcleo vira lista de escolha com campo de busca; "
         "sem script, o select nativo.",
-        **comp_props(layout="vertical", gap=6, align="min", sizing=("fixed", "hug"), width=320),
+        **comp_props(layout="vertical", gap=6, align="min", clip=False, sizing=("fixed", "hug"), width=320),
     )
 
     def otp_field(main):
@@ -859,7 +858,7 @@ def navigation(s: Script, icons, parent, atoms) -> dict:
             active = state == "Ativa"
             if state == "Hover":
                 style_layer(s, main, fill="base/wash")
-            ic = icon(s, icons, main, "settings", 16, "Link" if active else "Secundário")
+            ic = icon(s, icons, main, "settings", 20, "Link" if active else "Secundário")
             label = s.text(
                 main, "Configuração", "Texto/Corpo médio", "tema/link" if active else "base/secondary", name="Rótulo"
             )
@@ -888,7 +887,7 @@ def navigation(s: Script, icons, parent, atoms) -> dict:
         bool_props={"Mostrar ícone": True, "Mostrar contador": False},
         swap_props=["Ícone"],
         description="link-tabs (nível 1): sublinhada, marca inferior de 3 px; aria-current=page. Até 7 abas.",
-        **comp_props(gap=8, pad=[0, 12, 0, 12], height=40, sizing=("hug", "fixed")),
+        **comp_props(gap=8, pad=[0, 12, 0, 12], height=44, sizing=("hug", "fixed")),
     )
 
     def tabbar(main):
@@ -899,7 +898,7 @@ def navigation(s: Script, icons, parent, atoms) -> dict:
             ("Jobs", "Inativa", "queue-list"),
             ("Aparência", "Inativa", "paint-brush"),
         ):
-            props = {"Estado": state, "Rótulo": label, "Ícone": icons[ic]}
+            props = {"Estado": state, "Rótulo": label, "Ícone": icons[ic, 20]}
             if label == "Jobs":
                 props["Mostrar contador"] = True
             s.instance(out["Aba"], main, props=props)
@@ -1019,6 +1018,21 @@ def navigation(s: Script, icons, parent, atoms) -> dict:
         crumbs,
         text_props=["Nível 1", "Nível 2", "Atual"],
         description="breadcrumbs: os ancestrais são links; o nível atual é texto.",
+        **comp_props(gap=6),
+    )
+
+    def short(main):
+        a = s.text(main, "Início", "Texto/Rótulo", "tema/link", name="Origem")
+        icon(s, icons, main, "chevron-right", 14, "Secundário")
+        b = s.text(main, "Acesso restrito", "Texto/Rótulo", "base/secondary", name="Atual")
+        return {"Origem": a, "Atual": b}
+
+    out["Trilha curta"] = s.single(
+        parent,
+        "Navegação/Trilha curta",
+        short,
+        text_props=["Origem", "Atual"],
+        description="Subnível direto ou celular. O nível atual é texto e o pai leva de volta à origem.",
         **comp_props(gap=6),
     )
 
@@ -1321,11 +1335,9 @@ def surfaces(s: Script, icons, parent, atoms) -> dict:
 # -- tables -------------------------------------------------------------------------
 
 COLUMNS = (
-    ("Organização", 440, "Esquerda"),
-    ("Pacote", 200, "Esquerda"),
-    ("Membros", 110, "Direita"),
-    ("Situação", 170, "Esquerda"),
-    ("Criada em", 140, "Esquerda"),
+    ("Nome e identificador", 540, "Esquerda"),
+    ("Situação", 240, "Esquerda"),
+    ("Criada em", 280, "Esquerda"),
     ("", 60, "Direita"),
 )
 TABLE_WIDTH = sum(width for _, width, _ in COLUMNS)
@@ -1446,8 +1458,6 @@ def tables(s: Script, icons, parent, atoms) -> dict:
             )
             values = (
                 ("Principal", "Organização Exemplo", "organizacao-exemplo"),
-                ("Texto", "Pacote completo", None),
-                ("Número", "14", None),
                 ("Estado", None, None),
                 ("Data", "02/03/2026", None),
                 ("Abrir hover" if state == "Hover" else "Abrir", None, None),
@@ -1562,7 +1572,7 @@ def tables(s: Script, icons, parent, atoms) -> dict:
         ),
     )
 
-    def _data_row(parent_row, state, org, slug, pkg, members, status_tone, status_label, created):
+    def _data_row(parent_row, state, org, slug, status_tone, status_label, created):
         r = box(
             s,
             parent_row,
@@ -1577,8 +1587,6 @@ def tables(s: Script, icons, parent, atoms) -> dict:
         )
         values = (
             ("Principal", org, slug),
-            ("Texto", pkg, None),
-            ("Número", members, None),
             ("Estado", None, None),
             ("Data", created, None),
             ("Abrir hover" if state == "Hover" else "Abrir", None, None),
@@ -1616,41 +1624,25 @@ def tables(s: Script, icons, parent, atoms) -> dict:
             s.instance(out["Linha de cabeçalho"], main)
             if content == "Com dados":
                 sample_rows = (
-                    (
-                        "Padrão",
-                        "Organização Exemplo",
-                        "organizacao-exemplo",
-                        "Pacote completo",
-                        "14",
-                        "Feito",
-                        "Ativa",
-                        "02/03/2026",
-                    ),
-                    (
-                        "Hover",
-                        "Cooperativa Norte",
-                        "cooperativa-norte",
-                        "Pacote base",
-                        "6",
-                        "Feito",
-                        "Ativa",
-                        "18/02/2026",
-                    ),
-                    (
-                        "Padrão",
-                        "Instituto Sul",
-                        "instituto-sul",
-                        "Pacote completo",
-                        "28",
-                        "Feito",
-                        "Ativa",
-                        "04/01/2026",
-                    ),
+                    ("Padrão", "Ateliê Norte", "atelie-norte", "Feito", "Ativa", "14 dez 2026"),
+                    ("Hover", "Casa Botânica", "casa-botanica", "Feito", "Ativa", "11 dez 2026"),
+                    ("Padrão", "Estúdio Horizonte", "estudio-horizonte", "Neutro", "Inativa", "5 dez 2026"),
+                    ("Padrão", "Instituto Lume", "instituto-lume", "Feito", "Ativa", "28 nov 2026"),
                 )
                 for row_args in sample_rows:
                     _data_row(main, *row_args)
             elif content == "Vazia":
-                s.instance(out["Linha vazia"], main)
+                s.instance(out["Linha vazia"], main, props={"Mostrar ação": False})
+            elif content == "Sem resultados":
+                s.instance(
+                    out["Linha vazia"],
+                    main,
+                    props={
+                        "Mostrar ação": False,
+                        "Mensagem": "Nenhuma organização encontrada",
+                        "Próximo passo": "Tente outro nome ou limpe os filtros.",
+                    },
+                )
             else:
                 for _ in range(3):
                     s.instance(out["Linha carregando"], main)
@@ -1661,7 +1653,7 @@ def tables(s: Script, icons, parent, atoms) -> dict:
     out["Tabela"], _ = s.variant_set(
         parent,
         "Tabela",
-        [table(c) for c in ("Com dados", "Vazia", "Carregando")],
+        [table(c) for c in ("Com dados", "Vazia", "Sem resultados", "Carregando")],
         columns=1,
         description="table-scroll table-stack: a tabela é o próprio cartão (nunca dentro de .card); título da seção "
         "fora, em section-heading; cabeçalho sempre; o laço termina em empty-row.",
@@ -1905,7 +1897,7 @@ def records(s: Script, icons, parent, atoms) -> dict:
         for kind, item_title, detail in (
             ("Aviso", "Atualização disponível: 0.25.0", "Há 2 horas"),
             ("Aviso", "Fatura de novembro emitida", "Ontem"),
-            ("Com ícone", "Organização Exemplo", "organizacao-exemplo"),
+            ("Aviso", "Convite aceito por Ana", "Há 2 dias"),
         ):
             s.instance(
                 out["Item de lista"],
@@ -1980,41 +1972,42 @@ def menus(s: Script, icons, parent, atoms) -> dict:
     )
 
     def separator(main):
-        s.node("rectangle", main, "Linha", width=228, height=1, fill=var("base/line"))
+        s.node("rectangle", main, "Linha", sizingH="fill", height=1, fill=var("base/line"))
         return {}
 
     out["Separador"] = s.single(
-        parent, "Menu/Separador", separator, description="dropdown-separator", **comp_props(pad=[4, 0, 4, 0])
+        parent,
+        "Menu/Separador",
+        separator,
+        description="dropdown-separator",
+        **comp_props(pad=[4, 0, 4, 0], sizing=("fixed", "hug"), width=228),
     )
 
     def panel(main):
-        for label, ic in (
-            ("Importar CSV", "arrow-up-tray"),
-            ("Exportar CSV", "arrow-down-tray"),
-            ("Ver auditoria", "document-search"),
-        ):
+        for label, ic in (("Importar CSV", "arrow-up-tray"), ("Exportar CSV", "arrow-down-tray")):
             s.instance(out["Item de menu"], main, props={"Rótulo": label, "Ícone": icons[ic]})
+        return {}
+
+    def contextual_panel(main):
+        panel(main)
+        s.instance(out["Item de menu"], main, props={"Rótulo": "Ver auditoria", "Ícone": icons["document-search"]})
         s.instance(out["Separador"], main)
         s.instance(out["Item de menu"], main, props={"Tipo": "Perigo", "Rótulo": "Remover", "Ícone": icons["trash"]})
         return {}
 
-    out["Painel de menu"] = s.single(
+    out["Painel de menu"], panels = s.variant_set(
         parent,
         "Menu/Painel",
-        panel,
-        description="more-menu-panel: ações raras agrupadas pelo objeto; abre e fecha sem script; Esc fecha.",
+        [({"Contexto": "Lista"}, panel), ({"Contexto": "Completo"}, contextual_panel)],
+        columns=2,
+        description="records.html oferece importação e exportação conforme a permissão. "
+        "No modelo completo, isolar ações destrutivas. Esc fecha o painel.",
         **comp_props(
-            fill="base/card",
-            stroke="base/line",
-            radius=8,
-            layout="vertical",
-            gap=0,
-            pad=4,
-            align="min",
-            sizing=("hug", "hug"),
+            fill="base/card", stroke="base/line", radius=8, layout="vertical", pad=4, align="min", sizing=("hug", "hug")
         ),
     )
-    shadow(s, out["Painel de menu"])
+    for variant in panels.values():
+        shadow(s, variant)
 
     def more(main):
         s.instance(
@@ -2030,6 +2023,50 @@ def menus(s: Script, icons, parent, atoms) -> dict:
         description='<details class="more-menu"> com o botão "…" (Mais ações) e o painel aberto.',
         **comp_props(layout="vertical", gap=6, align="max"),
     )
+
+    def cap(compact):
+        def build(main):
+            face = box(
+                s,
+                main,
+                "Face",
+                fill="base/card",
+                stroke="base/line",
+                radius=6,
+                pad=[0, 4 if compact else 8, 0, 4 if compact else 8],
+                sizing=("hug", "fill"),
+            )
+            label = s.text(
+                face,
+                "K" if compact else "Enter",
+                "Texto/Legenda média" if compact else "Texto/Rótulo",
+                "base/strong",
+                name="Tecla",
+            )
+            return {"Tecla": label}
+
+        return build
+
+    for compact in (False, True):
+        name = "Tecla compacta" if compact else "Tecla"
+        out[name] = s.single(
+            parent,
+            "Atalho/" + name,
+            cap(compact),
+            text_props=["Tecla"],
+            description="Uma tecla por instância. Use + para teclas simultâneas e ou para alternativas.",
+            **comp_props(
+                fill="base/edge",
+                radius=6,
+                pad=[0, 0, 2, 0],
+                height=20 if compact else 26,
+                sizing=("hug", "fixed"),
+                main="center",
+            ),
+        )
+
+    def key(parent, label, compact=False):
+        s.instance(out["Tecla compacta" if compact else "Tecla"], parent, props={"Tecla": label})
 
     def header_search(state):
         def build(main):
@@ -2051,8 +2088,10 @@ def menus(s: Script, icons, parent, atoms) -> dict:
                 sizingH="fill",
                 textAutoResize="height",
             )
-            kbd = box(s, main, "Atalho", stroke="base/line", radius=4, pad=[2, 6, 2, 6], fill="base/card")
-            s.text(kbd, "Ctrl K", "Texto/Legenda", "base/secondary", name="Tecla")
+            keys = box(s, main, "Atalho", gap=4)
+            key(keys, "Ctrl", True)
+            s.text(keys, "+", "Texto/Legenda", "base/secondary", name="Combinação")
+            key(keys, "K", True)
             return {"Termo": term}
 
         return ({"Estado": state}, build)
@@ -2063,7 +2102,7 @@ def menus(s: Script, icons, parent, atoms) -> dict:
         [header_search("Padrão"), header_search("Foco")],
         columns=2,
         text_props=["Termo"],
-        description="header-search: form POST com CSRF (o termo nunca vai para a URL); Ctrl K abre a paleta.",
+        description="header-search: form POST com CSRF (o termo nunca vai para a URL); Ctrl + K abre a paleta.",
         **comp_props(
             fill="base/wash", radius=8, gap=8, pad=[0, 8, 0, 12], height=36, sizing=("fixed", "fixed"), width=360
         ),
@@ -2094,7 +2133,7 @@ def menus(s: Script, icons, parent, atoms) -> dict:
                     badges,
                     props={"Tom": "Em andamento", "Rótulo": "14:30"},
                 )
-            enter = s.text(main, "Enter", "Texto/Legenda", "base/secondary", name="Tecla")
+            enter = s.instance(out["Tecla"], main, props={"Tecla": "Enter"})
             if state != "Escolhido":
                 s.set(enter, visible=False)
             return {"Título": title, "Detalhe": detail, "Ícone": ic}
@@ -2117,7 +2156,7 @@ def menus(s: Script, icons, parent, atoms) -> dict:
         **comp_props(radius=6, gap=10, pad=[6, 10, 6, 10], sizing=("fixed", "hug"), width=600),
     )
 
-    def palette(main):
+    def palette_field(main, term=""):
         top = box(
             s,
             main,
@@ -2133,23 +2172,44 @@ def menus(s: Script, icons, parent, atoms) -> dict:
             strokeRightWeight=0,
         )
         icon(s, icons, top, "search", 20, "Secundário")
-        term = s.text(
-            top, "exemplo", "Texto/Descrição", "base/body", name="Termo", sizingH="fill", textAutoResize="height"
+        field = s.text(
+            top,
+            term or "Buscar registros e telas",
+            "Texto/Descrição",
+            "base/body" if term else "base/secondary",
+            name="Termo",
+            sizingH="fill",
+            textAutoResize="height",
         )
-        s.text(top, "Esc", "Texto/Legenda", "base/secondary", name="Fechar")
-        body = box(s, main, "Resultados", layout="vertical", gap=2, pad=8, align="min", sizing=("fill", "hug"))
+        key(top, "Esc")
+        return field
+
+    def palette_footer(main):
+        foot = box(s, main, "Rodapé", gap=24, pad=[12, 20, 12, 20], sizing=("fill", "hug"), fill="base/wash")
+        for keys, label in ((("↑", "↓"), "Navegar"), (("Enter",), "Abrir"), ((">",), "Ações")):
+            group = box(s, foot, label, gap=6)
+            for i, symbol in enumerate(keys):
+                if i:
+                    s.text(group, "ou", "Texto/Legenda", "base/secondary", name="Alternativa")
+                key(group, symbol)
+            s.text(group, label, "Texto/Apoio", "base/strong", name="Ação")
+
+    def palette(main):
+        term = palette_field(main, "exemplo")
+        body = box(s, main, "Resultados", layout="vertical", gap=6, pad=12, align="min", sizing=("fill", "hug"))
         for group, items in (
             (
                 "Registros",
                 (
-                    ("Organização Exemplo", "Organizações", "building", "Escolhido", "Sim"),
+                    ("Projeto Exemplo", "Registros", "document", "Escolhido", "Sim"),
                     ("Ana Exemplo", "Pessoas", "users", "Padrão", "Não"),
                 ),
             ),
-            ("Ações", (("Nova organização", "Organizações", "plus", "Padrão", "Não"),)),
-            ("Ir para", (("Aparência", "Instância", "paint-brush", "Padrão", "Não"),)),
+            ("Ações", (("Novo registro", "Projeto Exemplo", "plus", "Padrão", "Não"),)),
+            ("Ir para", (("Tabelas", "Configuração", "table", "Padrão", "Não"),)),
         ):
-            s.text(body, group, "Texto/Cabeçalho de tabela", "base/secondary", name=group)
+            group_head = box(s, body, group, pad=[4, 8, 0, 8])
+            s.text(group_head, group, "Texto/Cabeçalho de tabela", "base/secondary", name=group)
             for title, detail, ic, state, sig in items:
                 s.instance(
                     out["Resultado"],
@@ -2157,10 +2217,7 @@ def menus(s: Script, icons, parent, atoms) -> dict:
                     props={"Estado": state, "Sinal": sig, "Título": title, "Detalhe": detail, "Ícone": icons[ic]},
                     sizingH="fill",
                 )
-        foot = box(s, main, "Rodapé", gap=16, pad=[10, 16, 10, 16], sizing=("fill", "hug"), fill="base/wash")
-        s.text(
-            foot, "↑ ↓ para andar · Enter para abrir · > para ações", "Texto/Legenda", "base/secondary", name="Dicas"
-        )
+        palette_footer(main)
         return {"Termo": term}
 
     out["Paleta de comandos"] = s.single(
@@ -2168,7 +2225,7 @@ def menus(s: Script, icons, parent, atoms) -> dict:
         "Busca/Paleta de comandos",
         palette,
         text_props=["Termo"],
-        description="components/palette.html (Ctrl K): registros, ações (>) e páginas; termo por POST; Esc devolve "
+        description="components/palette.html (Ctrl + K): registros, ações (>) e páginas; termo por POST; Esc devolve "
         "o foco.",
         **comp_props(
             fill="base/card",
@@ -2184,31 +2241,7 @@ def menus(s: Script, icons, parent, atoms) -> dict:
     shadow(s, out["Paleta de comandos"])
 
     def palette_recent(main):
-        top = box(
-            s,
-            main,
-            "Campo",
-            gap=10,
-            pad=[0, 16, 0, 16],
-            sizing=("fill", "fixed"),
-            height=52,
-            stroke="base/line",
-            strokeBottomWeight=1,
-            strokeTopWeight=0,
-            strokeLeftWeight=0,
-            strokeRightWeight=0,
-        )
-        icon(s, icons, top, "search", 20, "Secundário")
-        s.text(
-            top,
-            "Buscar registros e telas",
-            "Texto/Descrição",
-            "base/secondary",
-            name="Placeholder",
-            sizingH="fill",
-            textAutoResize="height",
-        )
-        s.text(top, "Esc", "Texto/Legenda", "base/secondary", name="Fechar")
+        palette_field(main)
         body = box(s, main, "Recentes", layout="vertical", gap=4, pad=8, align="min", sizing=("fill", "hug"))
         header = box(
             s,
@@ -2220,9 +2253,11 @@ def menus(s: Script, icons, parent, atoms) -> dict:
             main="space-between",
         )
         s.text(header, "Recentes", "Texto/Cabeçalho de tabela", "base/secondary", name="Título")
-        s.text(header, "Limpar recentes", "Texto/Legenda média", "tema/marca-tinta", name="Limpar")
+        clear = box(s, header, "Limpar recentes", gap=6)
+        icon(s, icons, clear, "close", 16, "Marca tinta")
+        s.text(clear, "Limpar recentes", "Texto/Legenda média", "tema/marca-tinta", name="Limpar")
         for title, concept_detail, ic, selected, with_pill in (
-            ("Maria Silva", "Pacientes · Consulta hoje", "users", True, True),
+            ("Ana Exemplo", "Pessoas · Equipe Norte", "users", True, True),
             ("Contrato de locação", "Anotações · S-1", "document", False, False),
         ):
             row = box(
@@ -2266,10 +2301,12 @@ def menus(s: Script, icons, parent, atoms) -> dict:
         )
         s.text(undo_bar, "Removido dos recentes.", "Texto/Legenda", "base/body", name="Mensagem")
         undo_actions = box(s, undo_bar, "Ação", gap=8, sizing=("hug", "hug"))
+        icon(s, icons, undo_actions, "restore", 16, "Marca tinta")
         s.text(undo_actions, "Desfazer", "Texto/Legenda média", "tema/marca-tinta", name="Botão Desfazer")
-        s.text(undo_actions, "Ctrl Z", "Texto/Legenda", "base/secondary", name="Atalho")
-        foot = box(s, main, "Rodapé", gap=16, pad=[10, 16, 10, 16], sizing=("fill", "hug"), fill="base/wash")
-        s.text(foot, "↑ ↓ andar · Enter abrir · Esc fechar", "Texto/Legenda", "base/secondary", name="Dicas")
+        key(undo_actions, "Ctrl")
+        s.text(undo_actions, "+", "Texto/Legenda", "base/secondary", name="Combinação")
+        key(undo_actions, "Z")
+        palette_footer(main)
         return {}
 
     out["Paleta · Recentes"] = s.single(
@@ -2277,7 +2314,7 @@ def menus(s: Script, icons, parent, atoms) -> dict:
         "Busca/Paleta · Recentes",
         palette_recent,
         description="components/palette-recent.html (#1384): acessos recentes sem termo, com remoção por item, "
-        "limpar lista e Desfazer por 8 s (Ctrl Z).",
+        "limpar lista e Desfazer por 8 s (Ctrl + Z).",
         **comp_props(
             fill="base/card",
             stroke="base/line",

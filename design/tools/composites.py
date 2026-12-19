@@ -25,6 +25,7 @@ from components import (
 from figcraft_script import Ref, Script, var
 from search_fields import live_search, markdown_editor
 from theme import THEME
+from workflows import composites, field, limit_body
 
 feedback_tones = {
     "Informação": ("andamento", "info", "Andamento"),
@@ -252,8 +253,11 @@ def feedback(s: Script, icons, parent, atoms) -> dict:
         action = box(s, main, "Desfazer", gap=6, pad=[4, 8, 4, 8], radius=6)
         icon(s, icons, action, "restore", 16, "Sobre o inverso")
         s.text(action, "Desfazer", "Texto/Corpo forte", "base/sobre-inverso", name="Rótulo")
-        kbd = box(s, main, "Atalho", stroke="base/secondary", radius=4, pad=[2, 6, 2, 6])
-        s.text(kbd, "Ctrl Z", "Texto/Legenda", "base/sobre-inverso", name="Tecla")
+        keys = box(s, main, "Desfazer pelo teclado", gap=4)
+        for label in ("Ctrl", "Z"):
+            if label == "Z":
+                s.text(keys, "+", "Texto/Legenda", "base/sobre-inverso", name="Combinação")
+            s.instance(atoms["Tecla"], keys, props={"Tecla": label})
         return {"Texto": text}
 
     out["Aviso desfazer"] = s.single(
@@ -261,7 +265,7 @@ def feedback(s: Script, icons, parent, atoms) -> dict:
         "Aviso desfazer",
         undo,
         text_props=["Texto"],
-        description="undo_message: a ação reversível executa e oferece Desfazer por 8 s (Ctrl Z); sem script fica "
+        description="undo_message: a ação reversível executa e oferece Desfazer por 8 s (Ctrl + Z); sem script fica "
         "nas mensagens com o botão.",
         **comp_props(fill="base/inverso", radius=8, gap=12, pad=[10, 12, 10, 16]),
     )
@@ -428,6 +432,7 @@ def confirmation(s: Script, icons, parent, atoms) -> dict:
                 "Ajuda": "Até 500 caracteres.",
             },
         )
+        field(s, atoms, main, "Para confirmar, digite ELIMINAR", " ", state="Padrão")
         row = box(
             s,
             main,
@@ -437,9 +442,24 @@ def confirmation(s: Script, icons, parent, atoms) -> dict:
             sizing=("fill", "hug"),
             stroke="base/line",
             **BORDER_TOP,
+            main="max",
         )
-        s.instance(atoms["Botão"], row, props={"Tipo": "Perigo", "Rótulo": "Eliminar identidade"})
-        s.instance(atoms["Botão"], row, props={"Tipo": "Secundário", "Estado": "Foco", "Rótulo": "Cancelar"})
+        s.instance(
+            atoms["Botão"],
+            row,
+            props={
+                "Tipo": "Secundário",
+                "Estado": "Foco",
+                "Rótulo": "Cancelar",
+                "Mostrar ícone": True,
+                "Ícone": icons["close"],
+            },
+        )
+        s.instance(
+            atoms["Botão"],
+            row,
+            props={"Tipo": "Perigo", "Rótulo": "Eliminar identidade", "Mostrar ícone": True, "Ícone": icons["trash"]},
+        )
         return {}
 
     out["Cartão de confirmação"] = s.single(
@@ -470,7 +490,7 @@ def overlays(s: Script, icons, parent, atoms) -> dict:
         head = box(s, main, "Cabeçalho", gap=12, align="center", sizing=("fill", "hug"))
         title = s.text(
             head,
-            "Trocar o pacote da organização?",
+            "Trocar o pacote de Ateliê Norte?",
             "Título/Bloco",
             "base/heading",
             name="Título",
@@ -480,7 +500,7 @@ def overlays(s: Script, icons, parent, atoms) -> dict:
         s.instance(atoms["Botão de ícone"], head, props={"Tipo": "Neutro", "Tamanho": "32", "Ícone": icons["close"]})
         text = s.text(
             main,
-            "O novo pacote vale a partir de amanhã. Você pode trocar de novo depois.",
+            "O plano Essencial será substituído pelo Completo em 1º de agosto. A mudança vale para toda a organização.",
             "Texto/Corpo",
             "base/body",
             name="Texto",
@@ -498,8 +518,16 @@ def overlays(s: Script, icons, parent, atoms) -> dict:
             stroke="base/line",
             **BORDER_TOP,
         )
-        s.instance(atoms["Botão"], row, props={"Tipo": "Secundário", "Rótulo": "Cancelar"})
-        s.instance(atoms["Botão"], row, props={"Tipo": "Primário", "Rótulo": "Trocar pacote"})
+        s.instance(
+            atoms["Botão"],
+            row,
+            props={"Tipo": "Secundário", "Rótulo": "Cancelar", "Mostrar ícone": True, "Ícone": icons["close"]},
+        )
+        s.instance(
+            atoms["Botão"],
+            row,
+            props={"Tipo": "Primário", "Rótulo": "Trocar pacote", "Mostrar ícone": True, "Ícone": icons["check"]},
+        )
         return {"Título": title, "Texto": text}
 
     out["Diálogo"] = s.single(
@@ -544,21 +572,29 @@ def overlays(s: Script, icons, parent, atoms) -> dict:
         )
         s.instance(atoms["Botão de ícone"], head, props={"Tipo": "Neutro", "Tamanho": "32", "Ícone": icons["close"]})
         body = box(s, main, "Corpo", layout="vertical", gap=16, pad=24, align="min", sizing=("fill", "fill"))
-        s.instance(
-            atoms["Campo de texto"],
-            body,
-            sizingH="fill",
-            props={"Rótulo": "Usuários", "Valor": "50", "Estado": "Preenchido", "Ajuda": "Hoje há 38 usuários ativos."},
-        )
-        s.instance(
-            atoms["Lista de escolha"], body, sizingH="fill", props={"Rótulo": "Vale a partir de", "Valor": "Agora"}
-        )
+        limit_body(s, atoms, body)
         s.cmd("component.makeSlot", {"id": body, "name": "Conteúdo"})
         foot = box(
-            s, main, "Rodapé", gap=12, pad=[16, 24, 16, 24], sizing=("fill", "hug"), stroke="base/line", **BORDER_TOP
+            s,
+            main,
+            "Rodapé",
+            main="max",
+            gap=12,
+            pad=[16, 24, 16, 24],
+            sizing=("fill", "hug"),
+            stroke="base/line",
+            **BORDER_TOP,
         )
-        s.instance(atoms["Botão"], foot, props={"Tipo": "Primário", "Rótulo": "Salvar limite"})
-        s.instance(atoms["Botão"], foot, props={"Tipo": "Secundário", "Rótulo": "Cancelar"})
+        s.instance(
+            atoms["Botão"],
+            foot,
+            props={"Tipo": "Secundário", "Rótulo": "Cancelar", "Mostrar ícone": True, "Ícone": icons["close"]},
+        )
+        s.instance(
+            atoms["Botão"],
+            foot,
+            props={"Tipo": "Primário", "Rótulo": "Salvar ajuste", "Mostrar ícone": True, "Ícone": icons["check"]},
+        )
         return {"Título": title}
 
     out["Painel lateral"] = s.single(
@@ -573,8 +609,8 @@ def overlays(s: Script, icons, parent, atoms) -> dict:
             layout="vertical",
             align="min",
             sizing=("fixed", "fixed"),
-            width=420,
-            height=640,
+            width=480,
+            height=900,
         ),
     )
     shadow(s, out["Painel lateral"])
@@ -622,13 +658,25 @@ def forms(s: Script, icons, parent, atoms) -> dict:
     )
 
     def action_bar(main):
-        s.instance(atoms["Botão"], main, name="Primária", props={"Tipo": "Primário", "Rótulo": "Criar organização"})
-        s.instance(atoms["Botão"], main, name="Cancelar", props={"Tipo": "Secundário", "Rótulo": "Cancelar"})
-        s.frame(main, "Espaço", sizingH="fill", height=1)
         danger = s.instance(
-            atoms["Botão"], main, name="Destrutiva", props={"Tipo": "Perigo contorno", "Rótulo": "Remover"}
+            atoms["Botão"],
+            main,
+            name="Destrutiva",
+            props={"Tipo": "Perigo contorno", "Rótulo": "Remover", "Mostrar ícone": True, "Ícone": icons["trash"]},
         )
         s.set(danger, visible=False)
+        s.instance(
+            atoms["Botão"],
+            main,
+            name="Cancelar",
+            props={"Tipo": "Secundário", "Rótulo": "Cancelar", "Mostrar ícone": True, "Ícone": icons["close"]},
+        )
+        s.instance(
+            atoms["Botão"],
+            main,
+            name="Primária",
+            props={"Tipo": "Primário", "Rótulo": "Criar organização", "Mostrar ícone": True},
+        )
         return {"Mostrar destrutiva": danger}
 
     out["Barra de ações"] = s.single(
@@ -636,8 +684,9 @@ def forms(s: Script, icons, parent, atoms) -> dict:
         "Formulário/Barra de ações",
         action_bar,
         bool_props={"Mostrar destrutiva": False},
-        description="form-actions fixa: primária à esquerda; a destrutiva isolada na outra ponta.",
+        description="form-actions fixa com o grupo à direita e a ação primária por último.",
         **comp_props(
+            main="max",
             fill="base/card",
             gap=12,
             pad=[12, 32, 12, 32],
@@ -711,28 +760,30 @@ def page_header(s: Script, icons, parent, atoms) -> dict:
                 "base/secondary",
                 name="Descrição",
             )
-            if kind == "Com ações":
+            if kind in ("Com ações", "Criar"):
                 bar = box(s, main, "Ações", gap=12)
-                s.instance(
-                    atoms["Botão de ícone"],
-                    bar,
-                    props={"Tipo": "Secundário", "Tamanho": "36", "Ícone": icons["ellipsis", 20]},
-                    size=(40, 40),
-                )
-                s.instance(atoms["Botão"], bar, props={"Tipo": "Secundário", "Rótulo": "Exportar"})
+                if kind == "Com ações":
+                    s.instance(
+                        atoms["Botão de ícone"],
+                        bar,
+                        props={"Tipo": "Secundário", "Tamanho": "36", "Ícone": icons["ellipsis", 20]},
+                        size=(40, 40),
+                    )
+                    s.instance(atoms["Botão"], bar, props={"Tipo": "Secundário", "Rótulo": "Exportar"})
                 s.instance(
                     atoms["Botão"], bar, props={"Tipo": "Primário", "Rótulo": "Nova organização", "Mostrar ícone": True}
                 )
-            return {"Área": eyebrow, "Título": title, "Descrição": text}
+            return {"Área": eyebrow, "Mostrar área": eyebrow, "Título": title, "Descrição": text}
 
         return ({"Ações": kind}, build)
 
     out["Cabeçalho de página"], _ = s.variant_set(
         parent,
         "Cabeçalho de página",
-        [header("Com ações"), header("Sem ações")],
+        [header("Com ações"), header("Criar"), header("Sem ações")],
         columns=1,
         text_props=["Área", "Título", "Descrição"],
+        bool_props={"Mostrar área": True},
         description="page-header: page-eyebrow ou breadcrumbs, h1, uma frase e a barra de ações (até 3 à vista, "
         "a primária à direita).",
         **comp_props(gap=24, align="max", sizing=("fixed", "hug"), width=1184),
@@ -906,6 +957,8 @@ def shell(s: Script, icons, parent, atoms) -> dict:
         ),
     )
 
+    s.bind(out["Marca"], "width", "casco/trilho")
+
     def switcher(context):
         def build(main):
             if context == "Plataforma":
@@ -950,33 +1003,68 @@ def shell(s: Script, icons, parent, atoms) -> dict:
             stroke="base/edge",
             radius=8,
             gap=10,
-            pad=[8, 10, 8, 10],
+            pad=[8, 16, 8, 10],
             sizing=("fixed", "hug"),
             width=232,
         ),
     )
 
-    def rail(context):
+    def rail(context, active):
         def build(main):
-            s.instance(out["Marca"], main)
+            s.bind(main, "width", "casco/trilho")
+            s.instance(out["Marca"], main, sizingH="fill")
             inner = box(s, main, "Navegação", layout="vertical", gap=2, pad=12, align="min", sizing=("fill", "fill"))
             org = context == "Organização"
+            account = context == "Conta"
+            groups = ORG_GROUPS if org else PLATFORM_GROUPS
+            if account:
+                groups = (
+                    (
+                        "Minha conta",
+                        tuple(
+                            (name, symbol, "Padrão")
+                            for name, symbol in (
+                                ("Perfil", "user"),
+                                ("Notificações", "bell"),
+                                ("Email", "envelope"),
+                                ("Senha", "lock"),
+                                ("Dois fatores", "shield"),
+                                ("Tokens de API", "key"),
+                                ("Dispositivos", "device-phone"),
+                            )
+                        ),
+                    ),
+                )
             # .sidebar-org (site.css): mb-2 between the context switcher and the first item.
-            holder = box(s, inner, "Contexto", layout="vertical", align="min", pad=[0, 0, 8, 0], sizing=("fill", "hug"))
+            holder = box(
+                s,
+                inner,
+                "Contexto",
+                layout="vertical",
+                align="min",
+                pad=[0, 0, 8, 0],
+                sizing=("fill", "hug"),
+                clip=False,
+            )
             s.instance(
                 out["Seletor de contexto"],
                 holder,
+                sizingH="fill",
                 props={
-                    "Contexto": "Organização" if org else "Plataforma",
-                    "Nome": "Organização Exemplo" if org else "Administração",
-                    "Subtítulo": "Organização" if org else "Plataforma",
+                    "Contexto": "Organização" if org or account else "Plataforma",
+                    "Nome": "Minha conta" if account else ("Organização Exemplo" if org else "Administração"),
+                    "Subtítulo": "Pessoal" if account else ("Organização" if org else "Plataforma"),
                 },
             )
-            for title, items in ORG_GROUPS if org else PLATFORM_GROUPS:
+            for title, items in groups:
                 if title:
                     s.instance(out["Grupo do trilho"], inner, props={"Rótulo": title})
-                for label, ic, state in items:
-                    props = {"Estado": state, "Rótulo": label, "Ícone": icons[ic, 20]}
+                for label, ic, _state in items:
+                    props = {
+                        "Estado": "Ativo" if label == active else "Padrão",
+                        "Rótulo": label,
+                        "Ícone": icons[ic, 20],
+                    }
                     if label == "Avisos":
                         props["Mostrar contador"] = True
                     s.instance(out["Item do trilho"], inner, props=props)
@@ -987,17 +1075,34 @@ def shell(s: Script, icons, parent, atoms) -> dict:
                 s.instance(
                     out["Item do trilho"],
                     foot,
-                    props={"Estado": "Padrão", "Rótulo": "Configuração", "Ícone": icons["cog", 20]},
+                    props={
+                        "Estado": "Ativo" if active == "Configuração" else "Padrão",
+                        "Rótulo": "Configuração",
+                        "Ícone": icons["cog", 20],
+                    },
                 )
             return {}
 
-        return ({"Contexto": context}, build)
+        return ({"Contexto": context, "Atual": active}, build)
 
     out["Trilho"], _ = s.variant_set(
         parent,
         "Casco/Trilho",
-        [rail("Organização"), rail("Plataforma")],
-        columns=2,
+        [
+            rail("Organização", "Início"),
+            rail("Plataforma", "Organizações"),
+            rail("Plataforma", "Visão geral"),
+            rail("Plataforma", "Avisos"),
+            rail("Plataforma", "Instância"),
+            rail("Plataforma", "Identidade"),
+            rail("Conta", "Perfil"),
+            rail("Conta", "Notificações"),
+            rail("Conta", "Ajuda"),
+            rail("Organização", "Configuração"),
+            rail("Organização", "Fluxos"),
+            rail("Organização", "Tabelas"),
+        ],
+        columns=3,
         description="Trilho do casco único: marca, seletor de contexto, itens por assunto e Configuração no pé "
         "(sidebar-foot).",
         **comp_props(
@@ -1019,7 +1124,7 @@ def shell(s: Script, icons, parent, atoms) -> dict:
         def build(main):
             ic = {"Avisos": "bell", "Tarefas": "clipboard-check", "Ajuda": "question-mark-circle"}.get(kind)
             if not ic:
-                s.instance(atoms["Avatar"], main, props={"Tamanho": "32", "Iniciais": "AS"})
+                s.instance(atoms["Avatar"], main, props={"Tamanho": "32", "Iniciais": "LM"})
                 return {}
             icon(s, icons, main, ic, 20, "Secundário")
             if kind != "Ajuda":
@@ -1038,7 +1143,7 @@ def shell(s: Script, icons, parent, atoms) -> dict:
                     height=18,
                     absolute=True,
                 )
-                s.text(count, "3", "Texto/Legenda média", "base/on-primary", name="Número")
+                s.text(count, "2" if kind == "Avisos" else "3", "Texto/Legenda média", "base/on-primary", name="Número")
                 s.set(count, x=18, y=0)
                 return {"Mostrar contador": count}
             return {}
@@ -1079,7 +1184,7 @@ def shell(s: Script, icons, parent, atoms) -> dict:
         ),
     )
 
-    def drawer(main):
+    def drawer(main, platform=False):
         top = box(
             s,
             main,
@@ -1107,7 +1212,16 @@ def shell(s: Script, icons, parent, atoms) -> dict:
             size=(44, 44),
         )
         inner = box(s, main, "Navegação", layout="vertical", gap=2, pad=12, align="min", sizing=("fill", "fill"))
-        s.instance(out["Seletor de contexto"], inner, sizingH="fill", props={"Contexto": "Organização"})
+        s.instance(
+            out["Seletor de contexto"],
+            inner,
+            sizingH="fill",
+            props={
+                "Contexto": "Plataforma" if platform else "Organização",
+                "Nome": "Administração" if platform else "Ateliê Norte",
+                "Subtítulo": "Plataforma" if platform else "Organização",
+            },
+        )
         util = box(
             s,
             inner,
@@ -1123,12 +1237,15 @@ def shell(s: Script, icons, parent, atoms) -> dict:
         nav_list = box(
             s, inner, "Itens", layout="vertical", gap=2, pad=[8, 0, 0, 0], align="min", sizing=("fill", "hug")
         )
-        for label, ic, state in (
+        rows = (
             ("Início", "home", "Ativo"),
             ("Tarefas", "clipboard-check", "Padrão"),
             ("Tabelas", "table", "Padrão"),
             ("Configuração", "cog", "Padrão"),
-        ):
+        )
+        if platform:
+            rows = tuple(row for _, items in PLATFORM_GROUPS for row in items if row[0] != "Avisos")
+        for label, ic, state in rows:
             s.instance(
                 out["Item do trilho"],
                 nav_list,
@@ -1137,10 +1254,11 @@ def shell(s: Script, icons, parent, atoms) -> dict:
             )
         return {}
 
-    out["Gaveta"] = s.single(
+    out["Gaveta"], _ = s.variant_set(
         parent,
         "Casco/Gaveta do celular",
-        drawer,
+        [({"Contexto": "Organização"}, drawer), ({"Contexto": "Plataforma"}, lambda main: drawer(main, True))],
+        columns=2,
         description="No celular o trilho vira gaveta: Avisos, Tarefas e Ajuda logo abaixo do seletor; alvos de 44 px.",
         **comp_props(
             fill="base/card",
@@ -1156,7 +1274,6 @@ def shell(s: Script, icons, parent, atoms) -> dict:
             height=812,
         ),
     )
-    shadow(s, out["Gaveta"], "Sombra/Flutuante")
 
     def mobile_header(main):
         s.instance(
@@ -1173,6 +1290,12 @@ def shell(s: Script, icons, parent, atoms) -> dict:
             name="Nome do produto",
             sizingH="fill",
             textAutoResize="height",
+        )
+        s.instance(
+            atoms["Botão de ícone"],
+            main,
+            props={"Tipo": "Neutro", "Tamanho": "36", "Ícone": icons["search", 20]},
+            size=(44, 44),
         )
         s.instance(out["Botão do cabeçalho"], main, props={"Botão": "Conta"}, size=(44, 44))
         return {}
@@ -1443,7 +1566,7 @@ SECTIONS = (
         "O que aconteceu no registro, do mais recente ao mais antigo, com quem fez e quando.",
     ),
     ("Agenda", "O dia por recurso, recolhido por padrão; horários livres como botões, marca só no escolhido."),
-    ("Menus e busca", 'Ações raras no menu "…"; busca global por Ctrl K, com o termo fora do endereço.'),
+    ("Menus e busca", 'Ações raras no menu "…"; busca global por Ctrl + K, com o termo fora do endereço.'),
     (
         "Retorno ao usuário",
         "O sistema diz o que está acontecendo e o que acabou de fazer; o que dá para desfazer "
@@ -1455,7 +1578,7 @@ SECTIONS = (
     ),
     (
         "Formulários e estrutura da página",
-        "Uma página, um formulário; seções com título; barra de ações fixa com a primária à esquerda.",
+        "Agrupe os campos por assunto e coloque a ação principal à direita na barra fixa.",
     ),
     (
         "Casco do aplicativo",
@@ -1488,6 +1611,7 @@ def build_components(s: Script, icons) -> dict:
     lib.update(identity(s, icons, sec["Estados, marcadores e contadores"]))
     lib.update(fields(s, icons, sec["Campos e escolhas"]))
     lib.update(choices(s, icons, sec["Campos e escolhas"]))
+    lib.update(menus(s, icons, sec["Menus e busca"], lib))
     lib.update(live_search(s, icons, sec["Campos e escolhas"], lib))
     lib.update(markdown_editor(s, icons, sec["Campos e escolhas"], lib))
     lib.update(navigation(s, icons, sec["Navegação"], lib))
@@ -1495,11 +1619,17 @@ def build_components(s: Script, icons) -> dict:
     lib.update(tables(s, icons, sec["Tabela"], lib))
     lib.update(records(s, icons, sec["Linha do tempo, comentários e listas"], lib))
     lib.update(day_timeline(s, icons, sec["Agenda"], lib))
-    lib.update(menus(s, icons, sec["Menus e busca"], lib))
     lib.update(feedback(s, icons, sec["Retorno ao usuário"], lib))
     lib.update(confirmation(s, icons, sec["Confirmação e sobreposições"], lib))
-    lib.update(overlays(s, icons, sec["Confirmação e sobreposições"], lib))
     lib.update(forms(s, icons, sec["Formulários e estrutura da página"], lib))
+    lib.update(overlays(s, icons, sec["Confirmação e sobreposições"], lib))
+
     lib.update(page_header(s, icons, sec["Formulários e estrutura da página"], lib))
     lib.update(shell(s, icons, sec["Casco do aplicativo"], lib))
+    composites(
+        s,
+        lib,
+        icons,
+        section(s, root, "Interações e modelos", "Peças reutilizáveis para navegação, ações contextuais e cadastro."),
+    )
     return lib

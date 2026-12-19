@@ -1,7 +1,7 @@
 """Live search fields and the formatted text editor (Campos e escolhas).
 
 Live search ("Busca ao vivo") is the field that asks the server while the person
-types, like the Ctrl K palette: the magnifier inside the field, no "Buscar"
+types, like the Ctrl + K palette: the magnifier inside the field, no "Buscar"
 button, results under the field, chosen with the arrows and Enter. It picks one
 record or several (chips inside the field, a checkbox on each result). The list
 filter ("Busca/Filtro da lista") is the same field without a floating list: the
@@ -83,7 +83,7 @@ def live_search(s: Script, icons, parent, atoms) -> dict:
             check = icon(s, icons, main, "check", 16, "Marca tinta")
             if not chosen:
                 s.set(check, visible=False)
-            enter = s.text(main, "Enter", "Texto/Legenda", "base/secondary", name="Tecla")
+            enter = s.instance(atoms["Tecla"], main, props={"Tecla": "Enter"})
             if state != "Ativa":
                 s.set(enter, visible=False)
             return {"Título": title, "Detalhe": detail}
@@ -190,13 +190,23 @@ def live_search(s: Script, icons, parent, atoms) -> dict:
                         "rectangle", row, "Detalhe", width=width - 90, height=8, fill=var("base/wash"), cornerRadius=4
                     )
             foot = box(s, main, "Rodapé", gap=16, pad=[8, 12, 8, 12], sizing=("fill", "hug"), fill="base/wash")
-            hint = {
-                "Uma": "↑ ↓ para andar · Enter para escolher · Esc para fechar",
-                "Várias": "↑ ↓ para andar · Enter marca e continua · Esc para fechar",
-                "Sem resultado": "Esc para fechar",
-                "Carregando": "Buscando…",
-            }[kind]
-            s.text(foot, hint, "Texto/Legenda", "base/secondary", name="Dicas")
+            if kind == "Carregando":
+                s.text(foot, "Buscando…", "Texto/Legenda", "base/secondary", name="Progresso")
+                return
+            shortcuts = [(("Esc",), "Fechar")]
+            if kind in ("Uma", "Várias"):
+                shortcuts = [
+                    (("↑", "↓"), "Navegar"),
+                    (("Enter",), "Marcar" if kind == "Várias" else "Escolher"),
+                    *shortcuts,
+                ]
+            for keys, label in shortcuts:
+                group = box(s, foot, label, gap=4)
+                for i, key in enumerate(keys):
+                    if i:
+                        s.text(group, "ou", "Texto/Legenda", "base/secondary", name="Alternativa")
+                    s.instance(atoms["Tecla"], group, props={"Tecla": key})
+                s.text(group, label, "Texto/Legenda", "base/strong", name="Ação")
 
         return ({"Tipo": kind}, build)
 
@@ -238,7 +248,7 @@ def live_search(s: Script, icons, parent, atoms) -> dict:
                 gap=6,
                 crossGap=6,
                 wrap=many,
-                pad=([7, 12, 7, 12] if state in ("Escolhidos", "Escolhendo") else [10, 12, 10, 12])
+                pad=([8, 12, 8, 12] if state in ("Escolhidos", "Escolhendo") else [10, 12, 10, 12])
                 if many
                 else [0, 12, 0, 12],
                 sizing=("fixed", "hug") if many else ("fill", "fixed"),
@@ -601,10 +611,15 @@ def markdown_editor(s: Script, icons, parent, atoms) -> dict:
                 "Ajuda": "Descreva a imagem para quem não a vê.",
             },
         )
-        row = box(s, main, "Ações", gap=12, sizing=("fill", "hug"))
-        s.instance(atoms["Botão"], row, props={"Tipo": "Primário", "Rótulo": "Aplicar"})
-        s.instance(atoms["Botão"], row, props={"Tipo": "Perigo contorno", "Rótulo": "Remover imagem"})
-        s.instance(atoms["Botão"], row, props={"Tipo": "Secundário", "Rótulo": "Cancelar"})
+        row = box(s, main, "Ações", gap=12, main="max", sizing=("fill", "hug"))
+        for label, kind, ic in (
+            ("Remover imagem", "Perigo contorno", "trash"),
+            ("Cancelar", "Secundário", "close"),
+            ("Aplicar", "Primário", "check"),
+        ):
+            s.instance(
+                atoms["Botão"], row, props={"Tipo": kind, "Rótulo": label, "Mostrar ícone": True, "Ícone": icons[ic]}
+            )
         return {"Título": title}
 
     out["Diálogo da imagem"] = s.single(
@@ -623,7 +638,7 @@ def markdown_editor(s: Script, icons, parent, atoms) -> dict:
             pad=24,
             align="min",
             sizing=("fixed", "hug"),
-            width=480,
+            width=520,
         ),
     )
     shadow(s, out["Diálogo da imagem"])

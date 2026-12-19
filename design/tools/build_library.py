@@ -31,6 +31,7 @@ from screens import (  # noqa: E402
     ACCOUNT_PLATFORM_SCREENS,
     ENTRY_SCREENS,
     ORG_SCREENS,
+    build_interactions,
     build_screen_group,
     screen_login,
     screen_org_home,
@@ -166,6 +167,7 @@ def build(theme: Theme | None = None, out: Path = OUT, script: Path = SCRIPT, ex
         "Telas · Entrada e Sistema",
         "Telas · Organização",
         "Telas · Conta e Plataforma",
+        "Interações",
         "Temas",
     ):
         pages[title] = s.cmd("page.add", {"name": title}, keep=True)
@@ -184,6 +186,8 @@ def build(theme: Theme | None = None, out: Path = OUT, script: Path = SCRIPT, ex
     build_screen_group(s, lib, icon_refs, ORG_SCREENS)
     s.cmd("page.select", {"id": pages["Telas · Conta e Plataforma"]})
     build_screen_group(s, lib, icon_refs, ACCOUNT_PLATFORM_SCREENS)
+    s.cmd("page.select", {"id": pages["Interações"]})
+    build_interactions(s, lib, icon_refs)
     s.cmd("page.select", {"id": pages["Temas"]})
     build_patterns(s, lib, icon_refs, themes=True, only=screens)
     # Also show Entry Login and Organization Home in Light vs Dark on Temas.
