@@ -1,0 +1,2 @@
+{% extends "skeleton/web/base.html" %}{% load i18n %}{% load skeleton_format %}{% block content %}<h1>{% translate "Ausências" %}</h1>{% include "skeleton/flows/_nav.html" %}
+{% for row in rows %}<p class="card">{{ row.user_id|person:people }} → {{ row.substitute_id|person:people }} · {{ row.starts_at|moment }} – {{ row.ends_at|moment }}</p>{% empty %}<p>{% translate "Nenhuma ausência registrada." %}</p>{% endfor %}{% endblock %}

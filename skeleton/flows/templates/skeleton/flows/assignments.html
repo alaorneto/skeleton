@@ -1,0 +1,7 @@
+{% extends "skeleton/web/base.html" %}{% load i18n %}{% block content %}
+<h1>{% translate "Configurar responsáveis" %}</h1><h2>{{ step.label|default:step.key }}</h2><p>{% translate "Padrão ·" %} {{ step.standard }}</p>
+{% if locked %}<p>{% translate "Configuração bloqueada pela plataforma." %}</p>{% endif %}
+<form method="post" class="card mt-4">{% csrf_token %}<input type="hidden" name="revision" value="{{ revision }}">
+{% include "skeleton/web/components/form-errors.html" with form=form %}{% include "skeleton/web/components/form-fields.html" with form=form %}
+{% if count != None %}<p role="status">{% blocktranslate count people=count %}Esta etapa chegará a {{ people }} pessoa.{% plural %}Esta etapa chegará a {{ people }} pessoas.{% endblocktranslate %}</p>{% endif %}
+{% if not locked %}<div class="toolbar mt-4"><button class="btn" name="operation" value="preview">{% include "skeleton/web/components/icon.html" with name="eye" class="size-4" only %}{% translate "Prévia" %}</button><button class="btn btn-primary" name="operation" value="save">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Salvar" %}</button><button class="btn" name="operation" value="reset">{% include "skeleton/web/components/icon.html" with name="refresh" class="size-4" only %}{% translate "Voltar ao padrão" %}</button></div>{% endif %}</form>{% endblock %}

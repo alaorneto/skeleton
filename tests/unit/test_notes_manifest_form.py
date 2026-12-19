@@ -26,4 +26,5 @@ def test_the_publication_flow_labels_its_options_in_a_new_version():
     audience = flows.REQUEST.fields[0]
     assert audience.choices == ("internal", "public")
     assert audience.choice_labels == ("Interno", "Público externo")
-    assert flows.PUBLICATION_FLOW.version == 2
+    assert flows.PUBLICATION_FLOW.version == 3
+    assert any(step.assignees_configurable for step in flows.PUBLICATION_FLOW.steps)

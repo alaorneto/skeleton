@@ -34,7 +34,7 @@ STEP_KINDS = (
 HUMAN_KINDS = ("task", "approval")
 SPLIT_KINDS = ("parallel", "inclusive")
 POLICIES = ("any", "all", "quorum", "sequential")
-ASSIGNMENT_KINDS = ("starter", "subject_owner", "field", "role", "group", "rule")
+ASSIGNMENT_KINDS = ("starter", "subject_owner", "field", "role", "group", "rule", "profile")
 OVERDUE_ACTIONS = ("notify", "reassign", "expire")
 MOMENTS = ("started", "completed", "cancelled", "failed")
 COMPARISONS = ("eq", "ne", "gt", "ge", "lt", "le")
@@ -85,6 +85,7 @@ class Field:
     choice_labels: tuple[str, ...] = ()
     width: int = 0
     section: str = ""
+    summary: bool = False
 
     def __post_init__(self) -> None:
         # ``choices`` takes plain values or ``(value, label)`` pairs; they are kept apart, so every
@@ -141,6 +142,11 @@ class Assignment:
     @classmethod
     def field(cls, name: str) -> Assignment:
         return cls("field", name)
+
+    @classmethod
+    def profile(cls, identifier: str) -> Assignment:
+        """Fila do papel gerido pela app, mesmo se o código já estava em uso."""
+        return cls("profile", identifier)
 
     @classmethod
     def role(cls, code: str, *, expand: bool = False) -> Assignment:
@@ -265,6 +271,7 @@ class Step:
     timeout_seconds: int = 0
     outcome: str = ""
     join: str = ""
+    assignees_configurable: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "assignees", tuple(self.assignees))
@@ -290,8 +297,18 @@ def task(
     form: Form | None = None,
     sla: Sla | None = None,
     delegable: bool = True,
+    assignees_configurable: bool = False,
 ) -> Step:
-    return Step(key, "task", label, assignees=assignees, form=form, sla=sla, delegable=delegable)
+    return Step(
+        key,
+        "task",
+        label,
+        assignees=assignees,
+        form=form,
+        sla=sla,
+        delegable=delegable,
+        assignees_configurable=assignees_configurable,
+    )
 
 
 def approval(
@@ -304,6 +321,7 @@ def approval(
     form: Form | None = None,
     sla: Sla | None = None,
     delegable: bool = True,
+    assignees_configurable: bool = False,
 ) -> Step:
     return Step(
         key,
@@ -313,6 +331,7 @@ def approval(
         form=form,
         sla=sla,
         delegable=delegable,
+        assignees_configurable=assignees_configurable,
         policy=policy,
         quorum=quorum,
     )
@@ -417,9 +436,9 @@ class Transition:
 
 # Step fields added after the first release, with the default that keeps them out of the
 # canonical form (and so out of the digest of every flow frozen before them).
-OPTIONAL_STEP_FIELDS = {"event": "", "correlate": "", "flow": "", "flow_version": 0}
+OPTIONAL_STEP_FIELDS = {"assignees_configurable": False, "event": "", "correlate": "", "flow": "", "flow_version": 0}
 # The same for the presentation fields of a form field (#959).
-OPTIONAL_FIELD_FIELDS = {"choice_labels": (), "width": 0, "section": ""}
+OPTIONAL_FIELD_FIELDS = {"summary": False, "choice_labels": (), "width": 0, "section": ""}
 # And for the danger flag of a transition (#949).
 OPTIONAL_TRANSITION_FIELDS = {"danger": False}
 
@@ -441,6 +460,7 @@ class FlowSpec:
     subject_events: tuple[tuple[str, str], ...] = ()
     # Days the form data of a closed instance is kept (#422); 0 uses SKELETON_FLOWS_FORM_RETENTION_DAYS.
     retention_days: int = 0
+    allow_copy: bool = False
     _index: dict[str, Any] = field(default_factory=dict, compare=False, repr=False, hash=False)
 
     def __post_init__(self) -> None:
@@ -498,6 +518,8 @@ class FlowSpec:
     def to_json(self) -> dict[str, Any]:
         raw = dataclasses.asdict(self)
         raw.pop("_index", None)
+        if not raw["allow_copy"]:
+            raw.pop("allow_copy")
         for step in raw["steps"]:
             # Fields added after the first release stay out of the canonical form while empty,
             # so the digest of every flow frozen before them does not change (#411).
@@ -548,6 +570,7 @@ class FlowSpec:
             starter_can_cancel=data.get("starter_can_cancel", True),
             number_sequence=data.get("number_sequence", ""),
             subject_events=tuple((moment, code) for moment, code in data.get("subject_events", ())),
+            allow_copy=data.get("allow_copy", False),
             retention_days=data.get("retention_days", 0),
         )
 

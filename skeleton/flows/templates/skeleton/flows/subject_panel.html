@@ -1,0 +1,5 @@
+{% load i18n %}{% load skeleton_format %}{% if processes %}<section class="card mt-4"><h2>{% translate "Processos do registro" %}</h2>
+{% for process in processes %}<h3><a href="{% url 'flows:instance' organization_id process.sysid %}">{{ process.label }} {{ process.number }}</a> {{ process.status|status_badge:"flows" }}</h3>
+{% for step in process.steps %}<p>{{ step.label }} · {{ step.responsible|join:", " }}</p>
+{% if step.unresolved %}<p>{% translate "Esta etapa está sem responsável. Peça a quem administra os fluxos." %} {% if step.reassign %}<a href="{% url 'flows:task' organization_id step.reassign %}">{% translate "Reatribuir" %}</a>{% endif %}</p>{% endif %}
+{% endfor %}{% endfor %}</section>{% endif %}

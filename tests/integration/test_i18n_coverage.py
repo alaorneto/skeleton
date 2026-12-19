@@ -143,6 +143,7 @@ def fixture_words(scenario) -> set[str]:
     # App manifests are data of each app (name, description, menu labels and the labels of its
     # screens, listed in the settings areas since #1058), not core text.
     for manifest in all_apps():
+        values.extend((profile.label, profile.description) for profile in manifest.access_profiles)
         values.append(
             (
                 manifest.label,

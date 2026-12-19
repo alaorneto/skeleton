@@ -760,6 +760,12 @@ def register_core_specs():
             "organization",
             (),
         ),
+        "sk_flows.flowstepassignment": (
+            gettext_lazy("Responsáveis por etapa"),
+            gettext_lazy("Grupos e pessoas definidos para as próximas ativações da etapa."),
+            "organization",
+            (),
+        ),
         "sk_flows.flowdraft": (
             gettext_lazy("Rascunhos de fluxo"),
             gettext_lazy("Fluxo definido em dados pela organização, com a versão publicada (#414)."),

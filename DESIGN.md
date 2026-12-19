@@ -104,6 +104,12 @@ Em subníveis com Voltar, instancie `Navegação/Trilha` antes do título. Para 
 
 Use `Atalho/Tecla compacta` no cabeçalho e `Atalho/Tecla` nas instruções da busca. Separe teclas simultâneas por + e alternativas por “ou”. Reutilize `Preferências/Tema` na conta e no menu e preserve a variável de largura comum de marca e trilho. Após gerar, valide o arquivo publicado com `tests/unit/test_design_library.py`.
 
+## Fluxos de processo (#1390)
+
+Organização reúne catálogo, detalhe, responsáveis, editor, painel do registro e histórico.
+Conta reúne decisões e filas. Plataforma reutiliza catálogo e detalhe em leitura.
+Os quadros usam Cabeçalho de página, Apoio, Busca ao vivo e Botão em ambos os modos.
+
 ## Busca e resultados
 
 `Busca/Realce` e `Busca/Dica` são componentes da biblioteca usados nas telas de busca global, plataforma, Ajuda e paleta. As instâncias herdam o modo de cor do quadro. O realce usa `base/heading` sobre `tema/marca-névoa-linha`.

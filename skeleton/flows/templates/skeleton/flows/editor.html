@@ -1,0 +1,19 @@
+{% extends "skeleton/web/base.html" %}{% load i18n %}{% block content %}
+<div class="page-header"><h1>{{ draft.label|default:"Novo fluxo" }}</h1>
+{% if draft %}<a href="{% url 'flows:draft' organization_id draft.sysid %}">{% translate "JSON avançado" %}</a>
+<form method="post">{% csrf_token %}<input type="hidden" name="revision" value="{{ revision }}"><button class="btn btn-primary" name="intent" value="publish">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Publicar versão salva" %}</button></form>{% endif %}</div>
+{% if draft.published_version %}<a href="{% url 'flows:catalog-detail' organization_id draft.key %}">{% translate "Configurar responsáveis da versão publicada" %}</a>{% endif %}
+{% if diagram %}{% include "skeleton/flows/diagram.html" %}{% endif %}
+{% for problem in draft.problems %}<p role="alert">{{ problem }}</p>{% endfor %}
+<div class="grid gap-4 lg:grid-cols-2">
+{% if draft %}<section class="card"><h2>{% translate "Partes do fluxo" %}</h2>
+{% for key,section in sections.items %}<h3>{{ section.0 }}</h3>
+{% for row in section.1 %}<p><a href="?part={{ key }}&amp;index={{ forloop.counter0 }}#edit">{{ row.label }} {{ row.key }} {{ row.name }} {{ row.kind }} {% if row.source %}{{ row.source }} → {{ row.target }} {{ row.on }} {{ row.description }}{% endif %}</a></p>
+{% for problem in draft.problems %}{% if row.key and row.key in problem %}<p>{{ problem }}</p>{% endif %}{% endfor %}{% endfor %}
+<a href="?part={{ key }}#edit">{% translate "Adicionar ·" %} {{ section.0 }}</a>{% endfor %}</section>{% endif %}
+<form class="card" id="edit" data-reversible method="post">{% csrf_token %}<h2>{{ title }}</h2>
+<input type="hidden" name="revision" value="{{ revision }}">
+{% include "skeleton/web/components/form-errors.html" with form=form %}
+{% include "skeleton/web/components/form-fields.html" with form=form %}
+<div class="form-actions"><button class="btn btn-primary" name="intent" value="save">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Salvar rascunho" %}</button>
+{% if editing %}<button class="btn btn-danger-outline" name="intent" value="remove" formnovalidate>{% include "skeleton/web/components/icon.html" with name="trash" class="size-4" only %}{% translate "Remover" %}</button>{% endif %}</div></form></div>{% endblock %}

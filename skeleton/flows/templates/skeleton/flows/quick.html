@@ -1,0 +1,11 @@
+{% load i18n skeleton_format %}{% if task.kind == "approval" %}{% include "skeleton/web/components/icon.html" with name="check-circle" class="size-4" only %} {{ "approval"|marker }}
+<span class="cell-secondary">{{ row.policy }} · {{ row.approved }} {% translate "de" %} {{ row.total }} · {{ row.subject_table }} #{{ row.subject_id|stringformat:"s"|slice:":8" }}</span>
+{% for label,value in row.summary %}<span class="cell-secondary">{{ label }} · {{ value }}</span>{% endfor %}
+{% if not row.decide and task.status == "open" %}<a href="{% url 'flows:task' organization_id task.sysid %}">{% translate "Revisar e decidir" %}</a>{% endif %}{% endif %}
+{% if row.claim or row.decide %}<form method="post" data-decision action="{% url 'flows:task' organization_id task.sysid %}">{% csrf_token %}
+{% if scope %}<input type="hidden" name="scope" value="{{ scope }}">{% endif %}{% if approvals %}<input type="hidden" name="approvals" value="1">{% endif %}
+<input type="hidden" name="revision" value="{{ task.revision }}"><input type="hidden" name="inbox" value="{{ inbox }}">
+{% if row.claim %}<button class="btn btn-secondary btn-sm" name="operation" value="claim">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Assumir" %}</button>{% endif %}
+{% if row.decide %}<button class="btn btn-primary btn-sm" name="operation" value="approved">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Aprovar" %}</button>
+<details><summary>{% translate "Rejeitar" %}</summary><label>{% translate "Comentário opcional" %}<textarea name="comment" rows="2" maxlength="4000"></textarea></label>
+<button class="btn btn-danger-outline btn-sm" name="operation" value="rejected">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Confirmar rejeição" %}</button></details>{% endif %}</form>{% endif %}

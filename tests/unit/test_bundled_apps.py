@@ -38,7 +38,7 @@ def bundled_manifest(**changes):
         navigation=[],
         model_ui=[],
     )
-    for key in ("outbound_hosts", "secret_fields", "inbound_webhooks", "public_links"):
+    for key in ("outbound_hosts", "secret_fields", "inbound_webhooks", "public_links", "access_profiles"):
         runtime.pop(key, None)  # The integrations of examples/notes (#1200) are not the agenda's.
     manifest.update(changes)
     return manifest

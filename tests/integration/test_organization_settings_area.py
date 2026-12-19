@@ -173,6 +173,7 @@ def test_administrator_reaches_every_group_through_the_gear(org, settings, subte
         "application-list",
         "integrations:webhooks",
         "integrations:service-accounts",
+        "flows:catalog",
         "flows:operations",
         "web:catalog",
         "web:audit",
@@ -246,7 +247,7 @@ def test_settings_routes_show_the_settings_menu_and_record_screens_keep_the_func
             url("integrations:webhooks", organization),
             url("integrations:webhooks", organization),
         ),
-        url("flows:drafts", organization): (url("flows:operations", organization), None),
+        url("flows:drafts", organization): (url("flows:catalog", organization), None),
         url("web:membership", organization): (url("web:membership", organization), None),
     }
     for page, (area, tab) in current.items():

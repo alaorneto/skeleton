@@ -39,7 +39,7 @@ from skeleton.api.openapi import (
 )
 from skeleton.api.openapi import UUID as UUID_SCHEMA
 from skeleton.api.views import TenantAPI, etag, request_fields
-from skeleton.service_api.flows import ActivityEntry, FlowService, InstanceInfo, TaskDetail, TaskSummary
+from skeleton.service_api.flows import ActivityEntry, FlowService, InstanceInfo, StepEntry, TaskDetail, TaskSummary
 
 FLOWS_READ = "flows:read"
 FLOWS_WRITE = "flows:write"
@@ -614,6 +614,16 @@ class InstanceView(TenantAPI):
         return etag(Response(asdict(instance)), instance.revision)
 
 
+class StepsView(TenantAPI):
+    token_methods = ("GET",)
+
+    openapi = {"GET": Operation("Etapas do processo", lambda: _cursor_page(StepEntry), query=_PAGING, scope=FLOWS_READ)}
+
+    def get(self, request, organization_id, sysid):
+        require_credential_scope(FLOWS_READ)
+        return _page(FlowService().steps(actor=request.user, instance_id=sysid, **_filters(request, ())))
+
+
 class InstanceHistoryView(TenantAPI):
     token_methods = ("GET",)
     openapi = {
@@ -680,3 +690,29 @@ TASK_ACTION_VIEWS = {
 INSTANCE_ACTION_VIEWS = {
     action: _action_view(InstanceActionView, action, INSTANCE_ACTION_OPERATIONS[action]) for action in INSTANCE_ACTIONS
 }
+
+
+class CatalogView(TenantAPI):
+    token_methods = ("GET",)
+    openapi = {"GET": Operation("Catálogo de fluxos", lambda: obj({"results": array(OBJECT)}), scope=FLOWS_READ)}
+
+    def get(self, request, organization_id):
+        from .catalog import organization_catalog
+
+        require_credential_scope(FLOWS_READ)
+        return Response({"results": organization_catalog(request.user)})
+
+
+class CatalogDetailView(TenantAPI):
+    token_methods = ("GET",)
+    openapi = {
+        "GET": Operation(
+            "Definição do fluxo", lambda: OBJECT, scope=FLOWS_READ, query=(("version", INTEGER, "Versão publicada."),)
+        )
+    }
+
+    def get(self, request, organization_id, key):
+        from .catalog import organization_catalog
+
+        require_credential_scope(FLOWS_READ)
+        return Response(organization_catalog(request.user, key, request.query_params.get("version"))[0])

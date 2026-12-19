@@ -26,6 +26,11 @@ from .errors import Conflict, Forbidden, InvalidInput, NotFound, Unavailable
 
 __all__ = [
     "ActivityEntry",
+    "SubjectProcess",
+    "ProcessStep",
+    "StepEntry",
+    "DecisionEntry",
+    "SubmissionEntry",
     "FlowService",
     "FlowValue",
     "FormFieldInfo",
@@ -50,6 +55,62 @@ INSTANCE_STATES = ("running", "suspended", "completed", "cancelled", "failed")
 class FlowValue:
     name: str
     value: Scalar
+
+
+@dataclass(frozen=True, slots=True)
+class ProcessStep:
+    key: str
+    label: str
+    responsible: tuple[str, ...]
+    unresolved: bool
+    reassign: UUID | None
+
+
+@dataclass(frozen=True, slots=True)
+class SubjectProcess:
+    sysid: UUID
+    flow_key: str
+    label: str
+    number: str
+    status: str
+    steps: tuple[ProcessStep, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionEntry:
+    task_id: UUID
+    person: str
+    status: str
+    action: str
+    comment: str
+    completed_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class SubmissionEntry:
+    task_id: UUID | None
+    origin: str
+    transition: str
+    person: str
+    fields: tuple[FlowValue, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class StepEntry:
+    sequence: int
+    key: str
+    label: str
+    kind: str
+    started_at: datetime
+    finished_at: datetime | None
+    due_at: datetime | None
+    status: str
+    outcome: str
+    policy: str
+    targets: tuple[str, ...]
+    tasks: tuple[DecisionEntry, ...]
+    submissions: tuple[SubmissionEntry, ...]
+    purged_at: datetime | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -333,8 +394,189 @@ def _owned_flow(flow_key: str) -> None:
         raise Forbidden(gettext("A app só inicia e sinaliza os próprios fluxos."))
 
 
+def _names(actor: Any, ids: list[Any]) -> dict[UUID, str]:
+    from .identity import IdentityService
+
+    unique = list(dict.fromkeys(i for i in ids if i))
+    return {
+        person.sysid: person.display_name
+        for start in range(0, len(unique), 200)
+        for person in IdentityService().people(actor=actor, user_ids=tuple(unique[start : start + 200]))
+    }
+
+
 class FlowService(ServiceAPI):
     """Start, read and operate instances and tasks of the flows declared by the apps."""
+
+    @service_method(read_only=True, since="0.34.0")
+    def subject_processes(self, *, actor: AbstractBaseUser, table_key: str, sysid: UUID) -> tuple[SubjectProcess, ...]:
+        """Processos visíveis do registro, com as etapas em aberto.
+
+        Autorização: leitura de cada instância, inclusive participação.
+        Erros: InvalidInput para identificador inválido.
+        Efeitos: nenhum.
+        """
+        from collections import defaultdict
+
+        from skeleton.flows.models import FlowInstance, FlowStepRun, FlowTask
+        from skeleton.flows.policies import is_flow_admin, visible_instances
+        from skeleton.flows.responsibilities import occupied_queues
+
+        subject = dict(subject_table=table_key, subject_sysid=as_uuid(sysid, field="sysid"))
+        if not FlowInstance.objects.filter(**subject).exists():
+            return ()
+        rows = list(
+            visible_instances(actor).filter(**subject).select_related("definition").order_by("-created_at", "sysid")
+        )
+        if not rows:
+            return ()
+        runs = defaultdict(list)
+        tasks = defaultdict(list)
+        for run in FlowStepRun.objects.filter(instance__in=rows, status__in=("active", "waiting", "failed")).order_by(
+            "sequence"
+        ):
+            runs[run.instance_id].append(run)
+        opened = list(
+            FlowTask.objects.filter(instance__in=rows, status="open")
+            .select_related("candidate_group", "candidate_role")
+            .order_by("slot")
+        )
+        names = _names(actor, [t.assignee_id for t in opened])
+        occupied = occupied_queues(opened)
+        for task in opened:
+            tasks[task.step_run_id].append(task)
+        admin = is_flow_admin(actor)
+        result = []
+        for row in rows:
+            spec = _spec(row)
+            steps = []
+            for run in runs[row.pk]:
+                labels = []
+                missing = None
+                for task in tasks[run.pk]:
+                    queue = task.candidate_group or task.candidate_role
+                    if task.assignee_id in names:
+                        labels.append(names[task.assignee_id])
+                    elif queue and queue.pk in occupied:
+                        labels.append(queue.name)
+                    else:
+                        missing = task.pk
+                steps.append(
+                    ProcessStep(
+                        run.step_key,
+                        _step_label(spec, run.step_key),
+                        tuple(labels),
+                        bool(missing),
+                        missing if admin else None,
+                    )
+                )
+            result.append(SubjectProcess(row.pk, row.flow_key, spec.label, row.number, row.status, tuple(steps)))
+        return tuple(result)
+
+    @service_method(read_only=True, since="0.34.0")
+    def steps(
+        self,
+        *,
+        actor: AbstractBaseUser,
+        instance_id: UUID,
+        cursor: str | None = None,
+        page_size: int = DEFAULT_PAGE_SIZE,
+    ) -> Page[StepEntry]:
+        """Ativações e envios em ordem de execução.
+
+        Autorização: leitura da instância. Valores sensíveis exigem tarefa acionável.
+        Erros: NotFound, Unavailable ou InvalidInput para paginação inválida.
+        Efeitos: nenhum.
+        """
+        from collections import defaultdict
+
+        from django.db.models import Q
+
+        from skeleton.flows.policies import actionable_tasks
+
+        with _flow_errors():
+            row = _readable_instance(actor, instance_id)
+        reveal = row.status == "running" and actionable_tasks(actor).filter(instance=row).exists()
+        page = paginate(row.runs.order_by("sequence"), convert=lambda r: r, cursor=cursor, page_size=page_size)
+        ids = [r.pk for r in page.items]
+        spec = _spec(row)
+        targets: defaultdict[UUID, list[str]] = defaultdict(list)
+        tasks = defaultdict(list)
+        submissions = defaultdict(list)
+        for activity in row.activities.filter(step_run_id__in=ids, kind__in=("gateway", "step_completed")):
+            target = activity.detail.get("to")
+            targets[activity.step_run_id].extend([target] if target else activity.detail.get("taken", []))
+        actions = list(row.tasks.filter(step_run_id__in=ids).order_by("slot"))
+        query = Q(step_run_id__in=ids)
+        if ids and not cursor:
+            query |= Q(step_run__isnull=True)
+        sent = list(row.submissions.filter(query).order_by("created_at", "sysid"))
+        names = _names(actor, [t.completed_by_id or t.assignee_id for t in actions] + [v.created_by for v in sent])
+        for t in actions:
+            user = t.completed_by_id or t.assignee_id
+            tasks[t.step_run_id].append(
+                DecisionEntry(
+                    t.pk,
+                    names.get(user, ""),
+                    t.status,
+                    t.decision or t.action,
+                    t.comment,
+                    _optional_utc(t.completed_at),
+                )
+            )
+        from skeleton.flows.models import FlowDefinition
+
+        versions = {
+            v.definition_version for v in sent if v.definition_version and v.definition_version != row.flow_version
+        }
+        definitions = {row.flow_version: spec}
+        for d in FlowDefinition.objects.filter(key=row.flow_key, version__in=versions):
+            from skeleton.flows.engine import specification_of
+
+            definitions[d.version] = specification_of(d)
+        for v in sent:
+            values = []
+            frozen = definitions.get(v.definition_version or row.flow_version)
+            declared = dict(frozen.data_fields()) if frozen else {}
+            transition = v.transition_key
+            if frozen and frozen.has_step(v.step_key):
+                step = frozen.step(v.step_key)
+                if step.form:
+                    declared.update({f.name: f for f in step.form.fields})
+                if transition:
+                    edge = next((e for e in frozen.outgoing(v.step_key) if e.ident == transition), None)
+                    if edge and edge.form:
+                        declared.update({f.name: f for f in edge.form.fields})
+                    if edge and edge.label:
+                        transition = edge.label
+            for key, value in {**v.values, **v.sensitive_values}.items():
+                field = declared.get(key)
+                if not reveal and (key in v.sensitive_values or not field or field.sensitive):
+                    value = gettext("Informação restrita")
+                values.append(FlowValue((field.label if field else "") or key, value))
+            submissions[v.step_run_id or ids[0]].append(
+                SubmissionEntry(v.task_id, v.origin, transition, names.get(v.created_by, ""), tuple(values))
+            )
+        entries = tuple(
+            StepEntry(
+                r.sequence,
+                r.step_key,
+                _step_label(spec, r.step_key),
+                r.kind,
+                as_utc(r.created_at),
+                _optional_utc(r.finished_at),
+                _optional_utc(r.due_at),
+                r.status,
+                r.outcome,
+                spec.step(r.step_key).policy if r.kind == "approval" and spec.has_step(r.step_key) else "",
+                tuple(targets[r.pk]),
+                tuple(tasks[r.pk]),
+                tuple(submissions[r.pk]),
+                _optional_utc(row.form_purged_at),
+            )
+            for r in page.items
+        )
+        return Page(items=entries, next_cursor=page.next_cursor, page_size=page.page_size)
 
     @service_method(read_only=False, since="0.1.0", allow_system=True)
     def start(
@@ -489,6 +731,7 @@ class FlowService(ServiceAPI):
         *,
         actor: AbstractBaseUser,
         scope: str = "mine",
+        approvals_only: bool = False,
         status: str | None = None,
         cursor: str | None = None,
         page_size: int = DEFAULT_PAGE_SIZE,
@@ -513,6 +756,8 @@ class FlowService(ServiceAPI):
                 rows = rows.filter(status=status)
         else:
             rows = policies.actionable_tasks(actor).filter(assignee__isnull=scope == "available")
+        if approvals_only:
+            rows = rows.filter(kind="approval")
         rows = rows.select_related("instance__definition").order_by("-created_at", "sysid")
         return paginate(rows, convert=_task, cursor=cursor, page_size=page_size)
 

@@ -137,7 +137,11 @@ def _cancel_open(execution: Execution, run: FlowStepRun, *, keep: Any = None) ->
 
 
 def _enter(execution: Execution, run: FlowStepRun, step: Step) -> None:
-    slots = resolve(execution, step.key, step.assignees)
+    from .responsibilities import configured_slots
+
+    slots = configured_slots(execution.spec, step)
+    if slots is None:
+        slots = resolve(execution, step.key, step.assignees)
     if step.kind == "approval" and step.policy == "sequential" and slots:
         run.state = {**run.state, "slots": [slot.as_json() for slot in slots], "index": 0}
         run.save(update_fields={"state"})

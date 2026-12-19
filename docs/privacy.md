@@ -94,6 +94,10 @@ Os registros de negócio das organizações não mudam: continuam apontando para
 
 Diferenças em relação ao texto da issue: o pedido fica em `/profile/privacy/`, a página do titular que já existe, e não em `/me/privacy/`. O domínio é `erased.invalid`, porque o validador de email recusa um domínio sem ponto. A anonimização da identidade acontece na aprovação, e não num job global: a guarda do último administrador no banco só aceita o plano de controle da plataforma, e fazê-la na mesma transação elimina a janela entre a aprovação e a execução. Os jobs ficam com a limpeza por organização.
 
+## Histórico dos fluxos
+
+O painel de processos mostra nomes das filas sem enumerar candidatos. Os resumos das caixas excluem campos sensíveis. Na tarefa, na instância e em `steps/`, só uma pessoa com tarefa acionável na instância em andamento vê valores sensíveis dos envios. As demais veem **Informação restrita**. Após o expurgo, o histórico exibe a data da retenção sem reconstruir valores.
+
 ## Índices de nomes e endereços
 
 Os GIN de nomes, e-mail e perfil são dados pessoais no mesmo banco e acompanham o ciclo de vida da coluna. A busca de pessoas da organização exige `members.view` para pesquisar endereços. As menções só oferecem leitores do registro. Busca global, paleta, Ajuda e página de busca da plataforma enviam o termo por POST com CSRF. As listas paginadas da plataforma mantêm o filtro GET `q`, que pode ficar no histórico. O servidor e os proxies devem omitir a query string nos logs.

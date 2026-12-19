@@ -6,6 +6,7 @@
   <div class="toolbar"><a class="btn btn-secondary" href="{% url 'web:record' organization_id 'example_notes.note' note.sysid %}">{% translate "Abrir no cadastro" %}</a><form method="post" action="{% url 'example_notes:request-publication' organization_id note.sysid %}">{% csrf_token %}<button type="submit" class="btn btn-primary">{% translate "Pedir publicação" %}</button></form></div>
 </div>
 {% comment %}Encaixe example_notes.note_highlights (#1056): outras apps contribuem só pelo nome; sem contribuição visível, nada sai.{% endcomment %}
+{% if processes %}{% include "skeleton/flows/subject_panel.html" %}{% endif %}
 {% if slots_available %}{% include 'example_notes/note_highlights.html' %}{% endif %}
 <section class="card mt-5"><h2>{% translate "Registro" %}</h2><dl class="meta-list mt-4"><div><dt>{% translate "Criada em" %}</dt><dd>{{ note.created_at|date:"SHORT_DATETIME_FORMAT" }}</dd></div><div><dt>{% translate "Atualizada em" %}</dt><dd>{{ note.updated_at|date:"SHORT_DATETIME_FORMAT" }}</dd></div><div><dt>{% translate "Revisão" %}</dt><dd>{{ note.revision }}</dd></div></dl></section>
 {% endblock %}

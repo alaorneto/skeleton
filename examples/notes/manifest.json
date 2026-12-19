@@ -9,10 +9,15 @@
   "description": "Anotações de demonstração do contrato de extensão",
   "version": "0.9.0",
   "publisher": "skeleton-examples",
-  "compatibility": {"skeleton": ">=0.9.0,<1.0.0", "python": ">=3.12,<3.15", "django": ">=6.1,<6.2"},
+  "compatibility": {"skeleton": ">=0.15.0,<1.0.0", "python": ">=3.12,<3.15", "django": ">=6.1,<6.2"},
   "dependencies": {},
   "conflicts": {},
   "runtime": {
+    "access_profiles": [{
+      "id": "example_notes.reviewers", "label": "Revisores de anotações",
+      "description": "Revisam o conteúdo das anotações para publicação",
+      "table_permissions": [{"table_key":"example_notes.note","actions":["read"]}]
+    }],
     "urls": "applications.notes.urls",
     "api_urls": "applications.notes.api_urls",
     "default_enabled": false,
