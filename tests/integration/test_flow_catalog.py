@@ -192,3 +192,24 @@ def test_platform_lock_and_disabled_app(scenario):
     with scenario.application_disabled():
         assert admin.get(target).status_code == 404
         assert admin.get(reverse("flows:editor", args=[scenario.a.pk, item.sysid])).status_code == 404
+
+
+def test_assignment_search_only_returns_local_groups_and_people(scenario):
+    from skeleton.access.models import AccessGroup
+    from skeleton.accounts.models import UserProfile
+    from skeleton.tenancy.context import system_context
+
+    for org, person in ((scenario.a, scenario.member), (scenario.b, scenario.admin_b)):
+        with system_context(reason="test:flow-search", organization_id=org.pk):
+            AccessGroup.objects.create(organization=org, name="Operações", code="ops")
+            profile = UserProfile.objects.get(user=person)
+            profile.display_name = "Beatriz Souza"
+            profile.save(update_fields={"display_name"})
+    admin = client(scenario.admin_a)
+    for kind, term, label in (("groups", "operacoes", "Operações"), ("people", "Beatriz", "Beatriz Souza")):
+        url = reverse("flows:search", args=[scenario.a.pk, kind])
+        assert client(scenario.member).post(url, {"q": term}).status_code == 404
+        [result] = admin.post(url, {"q": term}).json()["results"]
+        assert result["label"] == label
+        if kind == "people":
+            assert result["value"] == str(scenario.member.pk)

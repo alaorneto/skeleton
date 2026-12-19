@@ -1,7 +1,6 @@
 from django import forms
 from django.core.exceptions import ValidationError
-from django.db.models import Q
-from django.http import Http404
+from django.http import Http404, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
@@ -9,6 +8,8 @@ from django.views.decorators.http import require_http_methods, require_safe
 
 from skeleton.access.models import AccessGroup
 from skeleton.common.exceptions import ConcurrentUpdate
+from skeleton.common.text_query import parse_query
+from skeleton.system.search import filter_text, search_people_rows
 from skeleton.tenancy.setting_locks import locked_values
 from skeleton.web.form_widgets import LiveMultipleChoiceField
 from skeleton.web.live_search import LiveOption, live_search_response
@@ -64,7 +65,11 @@ def options(kind, values=None, term=""):
             return []
     if kind == "groups":
         rows = AccessGroup.objects.order_by("name")
-        rows = rows.filter(pk__in=values) if values is not None else rows.filter(name__icontains=term)[:21]
+        rows = (
+            rows.filter(pk__in=values)
+            if values is not None
+            else filter_text(rows, ("name",), parse_query(term, config="simple"), order=("name", "pk"))[:21]
+        )
         return [LiveOption(str(g.pk), g.name) for g in rows]
     if kind != "people":
         raise Http404
@@ -72,11 +77,7 @@ def options(kind, values=None, term=""):
     rows = (
         rows.filter(user_id__in=values)
         if values is not None
-        else rows.filter(
-            Q(user__first_name__icontains=term)
-            | Q(user__last_name__icontains=term)
-            | Q(user__profile__display_name__icontains=term)
-        )[:21]
+        else search_people_rows(rows, term, membership=True, email=False)[:21]
     )
     return [
         LiveOption(
@@ -91,7 +92,10 @@ def options(kind, values=None, term=""):
 def search(request, organization_id, kind):
     if not is_flow_admin(request.user):
         raise Http404
-    return live_search_response(request, lambda term: options(kind, term=term))
+    try:
+        return live_search_response(request, lambda term: options(kind, term=term))
+    except ValidationError:
+        return JsonResponse({"error": _("Revise os termos da busca.")}, status=400)
 
 
 @tenant_page()
