@@ -13,6 +13,8 @@ e monta o editor. Só os botões dos recursos do campo são renderizados (skelet
       <button type="button" class="markdown-mode" role="tab" data-mode="source" aria-selected="false" aria-label="{% translate 'Markdown' %}" title="{% translate 'Markdown' %}">{% include "skeleton/web/components/icon.html" with name="format-markdown" class="size-4" stroke="2" %}</button>
     </div>
   </div>
+  <p class="px-3 py-3" role="status" data-markdown-loading hidden>{% translate "Abrindo o modo Markdown…" %}</p>
+  <p class="markdown-editor-error" role="alert" data-markdown-failure hidden>{% translate "Não foi possível abrir o modo Markdown. Tente de novo." %}</p>
   <div class="markdown-editor-surface" role="tabpanel" data-markdown-surface></div>
   <p class="markdown-editor-error" data-markdown-error hidden></p>
   {% if widget.markdown_images %}<p class="sr-only" role="status" aria-live="polite" data-markdown-status></p>

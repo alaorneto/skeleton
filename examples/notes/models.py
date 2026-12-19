@@ -14,6 +14,14 @@ class Note(SecuredRecord):
     provider_token = AppSecretField(blank=True, default="")
 
     class Meta(SecuredRecord.Meta):
+        indexes = [
+            models.Index(
+                name="notes_live_search_cover",
+                fields=["organization", "created_at"],
+                include=["sysid", "code", "title", "visibility", "owner", "owning_group"],
+                condition=Q(deleted_at__isnull=True),
+            ),
+        ]
         constraints = SecuredRecord.Meta.constraints + [
             models.UniqueConstraint(
                 fields=("organization", "code"),

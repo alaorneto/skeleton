@@ -6,6 +6,7 @@
 // Markdown a cada edição. Alternar de modo sem editar não altera o valor.
 import { COMMANDS, activeVisual, commandsFor, linkAtVisual, setLinkVisual } from "./commands.js";
 import { isAllowedLink, validateFeatures } from "./dialect.js";
+import { modeAction, sourceLoader } from "./mode.js";
 import { PrepareError, prepareImage } from "./prepare.js";
 import {
   UploadError,
@@ -24,12 +25,10 @@ import { addPlaceholder, imageAtVisual, relabelPlaceholder, resolvePlaceholder }
 // O worker do preparo das imagens (#1375), gerado ao lado deste módulo.
 const IMAGE_WORKER = new URL("./markdown_editor-image-worker.js", import.meta.url);
 
-// O modo Markdown (CodeMirror) é carregado só quando alguém o abre: o modo visual é o padrão.
-let sourceModule = null;
-function loadSource() {
-  sourceModule ??= import("./source-mode.js");
-  return sourceModule;
-}
+const loadSource = sourceLoader(attempt =>
+  attempt ? import(new URL(`__SOURCE_CHUNK__?retry=${attempt}`, import.meta.url)) : import("./source-mode.js"),
+);
+const preloadSource = () => loadSource().catch(() => {});
 
 const STORAGE_KEY = "skeleton.markdown-editor.mode";
 const MODES = ["visual", "source"];
@@ -80,6 +79,8 @@ class MarkdownEditor {
     this.visual = new VisualMode({ features: this.features, imageOrganization: this.imageOrganization });
     this.root = chrome.content.firstElementChild.cloneNode(true);
     this.surface = this.root.querySelector("[data-markdown-surface]");
+    this.loading = this.root.querySelector("[data-markdown-loading]");
+    this.failure = this.root.querySelector("[data-markdown-failure]");
     this.error = this.root.querySelector("[data-markdown-error]");
     this.buttons = [...this.root.querySelectorAll("[data-command]")];
     this.tabs = [...this.root.querySelectorAll("[data-mode]")];
@@ -142,28 +143,15 @@ class MarkdownEditor {
   // ------------------------------------------------------------- modos
 
   setMode(mode, { focus = true } = {}) {
-    if (mode === this.mode) return;
-    // Os marcadores de envio vivem no editor aberto: trocar de modo esperaria o fim dos envios.
     if (this.uploads.pending && this.mode) return;
-    if (mode === "source" && !this.source) {
-      const ticket = (this.pending = {});
-      loadSource().then(
-        module => {
-          this.source = module;
-          if (this.pending === ticket) this.setMode(mode, { focus });
-        },
-        () => {
-          // Sem o módulo (rede), o editor fica no modo visual.
-          if (this.pending === ticket && !this.view) this.setMode("visual", { focus });
-        },
-      );
-      return;
-    }
+    const action = modeAction(this.mode, mode, this.source);
+    const waiting = action === "wait";
     this.pending = null;
-    const markdown = this.textarea.value;
-    if (this.view) this.view.destroy();
-    this.surface.replaceChildren();
-    this.mode = mode;
+    this.failure.hidden = true;
+    this.loading.hidden = !waiting;
+    this.surface.setAttribute("aria-busy", String(waiting));
+    this.surface.inert = waiting;
+    for (const button of this.buttons) button.disabled = waiting;
     this.root.dataset.mode = mode;
     for (const tab of this.tabs) {
       const selected = tab.dataset.mode === mode;
@@ -171,6 +159,30 @@ class MarkdownEditor {
       tab.tabIndex = selected ? 0 : -1;
       if (selected) this.surface.setAttribute("aria-labelledby", tab.id);
     }
+    if (waiting) {
+      const ticket = (this.pending = {});
+      loadSource().then(
+        module => {
+          this.source = module;
+          if (this.pending === ticket) this.setMode(mode, { focus });
+        },
+        () => {
+          if (this.pending !== ticket) return;
+          storeMode("visual");
+          this.setMode("visual", { focus });
+          this.failure.hidden = false;
+        },
+      );
+      return;
+    }
+    if (action === "keep") {
+      if (focus) this.view.focus();
+      return;
+    }
+    const markdown = this.textarea.value;
+    if (this.view) this.view.destroy();
+    this.surface.replaceChildren();
+    this.mode = mode;
     const onChange = value => this.write(value);
     const onUpdate = () => this.refreshToolbar();
     const onFiles = this.upload ? (files, pos) => this.insertFiles(files, pos) : null;
@@ -275,6 +287,10 @@ class MarkdownEditor {
   wireTabs() {
     const list = this.root.querySelector("[role=tablist]");
     for (const tab of this.tabs) {
+      if (tab.dataset.mode === "source") {
+        tab.addEventListener("pointerenter", preloadSource);
+        tab.addEventListener("focus", preloadSource);
+      }
       tab.addEventListener("click", () => {
         storeMode(tab.dataset.mode);
         this.setMode(tab.dataset.mode);
@@ -542,7 +558,7 @@ class MarkdownEditor {
     if (form) {
       form.addEventListener("reset", () =>
         setTimeout(() => {
-          const mode = this.mode;
+          const mode = this.root.dataset.mode;
           this.mode = null;
           this.setMode(mode, { focus: false });
         }),

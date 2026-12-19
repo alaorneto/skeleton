@@ -178,3 +178,23 @@ def test_search_web_count_and_pagination_use_only_authorized_matches(scenario):
         assert rows.paginator.count == 26 and len(rows) == size
         seen.update(row.code for row in rows)
     assert seen == {"S-1", *(f"P-{n:02}" for n in range(25))}
+
+
+def test_fragment_page_loads_body_only_for_the_authorized_page(scenario):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    scenario.create(scenario.a, owner=scenario.member, code="NF-001234", title="Nota pública")
+    scenario.create(scenario.b, owner=scenario.admin_b, code="NF-001234", title="Outra organização")
+    client = Client()
+    client.force_login(scenario.member)
+    page = reverse("web:records", kwargs={"organization_id": scenario.a.pk, "table_key": KEY})
+    with CaptureQueriesContext(connection) as captured:
+        response = client.get(page, {"q": "1234"})
+    rows = response.context["rows"]
+    assert rows.paginator.count == 1
+    assert [row.title for row in rows] == ["Nota pública"]
+    queries = [q["sql"] for q in captured if 'FROM "example_notes_note"' in q["sql"] and "to_tsvector" in q["sql"]]
+    assert len(queries) == 2
+    assert '"body"' not in queries[0] and "LIMIT 25" in queries[0]
+    assert '"body"' in queries[1] and '"sysid" IN' in queries[1]

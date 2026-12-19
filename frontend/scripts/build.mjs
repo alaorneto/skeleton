@@ -149,8 +149,11 @@ async function buildInto(outRoot) {
     write: false,
     logLevel: "warning",
   });
+  const sourceChunk = editor.outputFiles.find(file => basename(file.path).startsWith("markdown_editor-source-mode-"));
+  if (!sourceChunk) throw new Error("Módulo Markdown ausente");
   for (const output of editor.outputFiles) {
-    files.set(basename(output.path), Buffer.from(`${lf(output.text).trimEnd()}\n`));
+    const code = output.text.replace("__SOURCE_CHUNK__", "./" + basename(sourceChunk.path));
+    files.set(basename(output.path), Buffer.from(`${lf(code).trimEnd()}\n`));
   }
   // O worker do preparo das imagens (#1375): um script clássico autocontido, da mesma origem
   // (sem blob: nem CDN), carregado pelo editor ao lado dele.
