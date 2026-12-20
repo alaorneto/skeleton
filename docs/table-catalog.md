@@ -123,4 +123,6 @@ O caminho público de escrita é um comando de gerenciamento da app que abre `co
 
 ## Índices da busca textual
 
+Em Anotações, a migration `0009_search_cover` acrescenta o B-tree parcial `notes_live_search_cover` para registros vivos, por organização e data de criação. Ele inclui a chave, o código, o título e os campos de acesso. Na primeira página com busca, a lista consulta chaves e total e lê os corpos só para as chaves da página, com os mesmos filtros e autorização. Isso permite ao PostgreSQL consultar apenas o índice na primeira leitura sob RLS. O custo ainda cresce com o número de registros da organização.
+
 `InstallSearchIndex` mantém o GIN de `tsvector` e o índice do rótulo. `InstallSearchFragmentIndex` acrescenta o GIN `gin_trgm_ops` da concatenação normalizada, na ordem dos campos (Anotações usa `code` e `title`). Em modo individual há um índice de expressão por campo em `User` (`first_name`, `last_name`, `email`), `UserProfile` (`display_name`) e `Organization` (`name`, `slug`). O catálogo pequeno usa a mesma linguagem sem índice adicional.

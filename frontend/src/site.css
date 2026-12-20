@@ -1955,6 +1955,9 @@ svg[data-icon] {
     @apply mx-0.5 inline-flex items-center rounded-sm border border-default bg-neutral-secondary-soft px-2 py-0.5 align-middle text-xs/5 font-medium text-body-subtle select-none;
   }
   /* O modo Markdown (CodeMirror) tem o tema em src/markdown-editor/source-mode.js. */
+  .markdown-editor-surface[aria-busy="true"] {
+    display: none;
+  }
   .markdown-editor-surface {
     --markdown-min-height: calc(var(--markdown-rows, 6) * 1.5rem + 1.5rem);
     & .ProseMirror {

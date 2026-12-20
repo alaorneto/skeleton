@@ -213,7 +213,7 @@ def _page_number(request):
     return page
 
 
-def pagination(request, queryset, *, validated_filters=None):
+def pagination(request, queryset, *, validated_filters=None, search_fields=()):
     from django.core.paginator import Paginator
 
     number = _page_number(request)
@@ -222,9 +222,22 @@ def pagination(request, queryset, *, validated_filters=None):
         # As páginas seguintes conservam o ajuste de página fora da faixa do Paginator.
         from django.db.models import Count, Window
 
-        first = list(queryset.annotate(_sk_total=Window(Count("*")))[:PAGE_SIZE])
+        counted = queryset.annotate(_sk_total=Window(Count("*")))
+        # Com índice de cobertura, deixe os campos longos para depois do LIMIT.
+        # A segunda leitura preserva a autorização, os filtros e a ordem de relevância.
+        required = {"sysid", "created_at", *search_fields}
+        if search_fields and any(
+            required.issubset((*idx.fields, *idx.include)) for idx in queryset.model._meta.indexes
+        ):
+            matches = list(counted.values_list("pk", "_sk_total")[:PAGE_SIZE])
+            ids = [pk for pk, _ in matches]
+            first = list(queryset.filter(pk__in=ids)) if ids else []
+            total = matches[0][1] if matches else 0
+        else:
+            first = list(counted[:PAGE_SIZE])
+            total = first[0]._sk_total if first else 0
         paginator = Paginator(first, PAGE_SIZE)
-        paginator.count = first[0]._sk_total if first else 0
+        paginator.count = total
         rows = paginator.page(1)
     else:
         rows = Paginator(queryset, PAGE_SIZE).get_page(number)
@@ -1245,7 +1258,7 @@ def records(request, organization_id, table_key, deleted=False):
     queryset = filter_records(queryset, spec, request.GET, ignore_empty=True)
     filters = {name: value for name, value in request.GET.items() if value != ""}
     queryset = queryset.only(*list_fields(spec))
-    rows = pagination(request, queryset, validated_filters=filters)
+    rows = pagination(request, queryset, validated_filters=filters, search_fields=spec.search_fields or ())
     presentation = list_context(spec, rows.object_list, user=request.user, params=filters)
     return render(
         request,

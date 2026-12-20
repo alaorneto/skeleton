@@ -4,6 +4,19 @@ Registro do que rodou em cada rodada, com os comandos da época. As rodadas ante
 
 As rodadas anteriores à primeira release publicada (`v0.1.0`, #569) citam números de versão do desenvolvimento ("core/agente 0.3.0", "0.4.0", "0.5.0"), que nunca foram publicados e não correspondem às releases de mesmo número: são marcos internos daquela época, conservados como foram registrados. As versões publicadas e o que cada uma trouxe estão no [CHANGELOG](../CHANGELOG.md).
 
+## Lista de Anotações e troca de modo do editor (#1361 e #1370)
+
+No Windows com PostgreSQL 16.16 local, a carga sintética teve 50.001 anotações em A e 1.000 em B. Em A, 50 mil tinham código sequencial, título com hash e corpo com 12 repetições de uma frase de 23 caracteres. A anotação restante tinha título “Contrato de locação” e código “NF-2026-001234”. Após `VACUUM ANALYZE`, o cliente Django autenticado como membro abriu a lista. O teste capturou as duas consultas da própria página com `EXPLAIN (ANALYZE, BUFFERS)` no contexto da requisição. A medição separada com `tools.page_cost.measure` usou quatro repetições após aquecimento, todas HTTP 200, com orçamento de 300 ms.
+
+| Termo sintético | Chaves e total | Leitura da página | Mediana HTTP | Máximo HTTP |
+| --- | ---: | ---: | ---: | ---: |
+| cntrato | 40,26 ms | 0,26 ms | 63,36 ms | 64,13 ms |
+| 1234 | 36,77 ms | 1,84 ms | 65,14 ms | 69,29 ms |
+
+Em ambos os casos houve `Parallel Index Only Scan` em `notes_live_search_cover` com zero acessos ao heap, seguido de `Index Scan` pela chave ou por organização e chave. Nenhum `Seq Scan` em Anotações. O PostgreSQL aplicou os predicados textuais após a política de linha, sem combinar os GIN em `BitmapOr`. Na experiência anterior com corpos vazios e índice de cobertura, a consulta numérica ainda escolheu `Parallel Seq Scan`. A distribuição, a largura das linhas e o mapa de visibilidade influem no plano. Não se alteraram as políticas nem os parâmetros do planejador.
+
+No Chromium via Playwright, o teste carregou o widget Django e os assets gerados, reteve o módulo de Markdown e conferiu a seleção e o estado ocupado no mesmo clique (0,5 a 0,6 ms). Liberou a resposta após o primeiro clique, após cancelar no Visual e após alternar Markdown → Visual → Markdown. Em outra sessão abortou a primeira requisição, conferiu o alerta e o retorno ao Visual e liberou a segunda requisição após novo clique. Nos quatro cenários o valor original do campo, inclusive os espaços, permaneceu intacto. Em `frontend/`, `npm test` aprovou 176 testes e `npm run check` confirmou os assets.
+
 ## Busca textual comum (#1369, #1359 a #1368)
 
 Rodada local de 2026-12-18 e 2026-12-19 em Windows, Python 3.14 e PostgreSQL 16.16 com `pg_trgm` em `public`. Bases descartáveis de `tools/dev_postgres.py` com `SKELETON_TEST_POSTGRES_BIN` apontando para o PostgreSQL completo. Consultas de negócio com a role runtime, políticas RLS e `SKELETON_ENABLE_EXAMPLE_APP=true`.

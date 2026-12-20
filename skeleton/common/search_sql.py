@@ -182,7 +182,10 @@ def compile_search(
                 pattern = candidate_pattern(item.text, simple=config == "simple")
                 if pattern:
                     raw = " || ' ' || ".join(f"coalesce({column}, '')" for column in columns)
-                    parts.append(f"(({raw}) ~* {bind(pattern)})")
+                    if item.text.isdigit():
+                        parts.append(f"(strpos({raw}, {bind(pattern)}) > 0)")
+                    else:
+                        parts.append(f"(({raw}) ~* {bind(pattern)})")
             any_field = " OR ".join(predicate(item, text) for text in texts)
             parts.append(f"({any_field})" if not item.excluded else f"NOT COALESCE(({any_field}),FALSE)")
         return "(" + " AND ".join(parts) + ")"
