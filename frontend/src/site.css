@@ -706,10 +706,8 @@ svg[data-icon] {
     }
   }
 
-  /* Abas de navegação entre telas irmãs (links, não role=tab). Sem tema, pílulas (#1096): a aba
-   * atual recebe o fundo suave da marca. Os tokens --tab-* deixam o tema trocar por sublinhado
-   * (#1258). O respiro de 4px (compensado pela margem negativa) evita que a rolagem horizontal
-   * corte o contorno de foco. */
+  /* Abas de navegação e de registro. O respiro de 4px (compensado pela margem negativa)
+   * evita que a rolagem horizontal corte o contorno de foco. */
   .link-tabs {
     @apply -mx-1 -mt-1 mb-6 flex items-end gap-2 overflow-x-auto overflow-y-hidden px-1 pt-1 [scrollbar-width:thin];
     box-shadow: inset 0 calc(-1 * var(--tab-rule)) 0 var(--color-default);
@@ -730,9 +728,13 @@ svg[data-icon] {
       @apply size-5 shrink-0;
     }
   }
-  .link-tabs > a,
+  .record-tabs button:not([aria-selected="true"], :disabled),
+  .link-tabs > a:not([aria-current]),
   .link-tabs-more > summary {
-    @apply hover:bg-neutral-secondary-soft hover:text-heading;
+    @variant hover {
+      @apply text-heading;
+      box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--color-brand) 80%, white);
+    }
   }
   .record-tabs button[aria-selected="true"],
   .link-tabs > a[aria-current] {
@@ -2067,7 +2069,7 @@ svg[data-icon] {
     box-shadow: inset 0 calc(-1 * var(--tab-rule)) 0 var(--color-default);
   }
   .record-tabs button {
-    @apply cursor-pointer border-0 bg-transparent hover:bg-neutral-secondary-soft hover:text-heading;
+    @apply cursor-pointer border-0 bg-transparent;
   }
   [role="tabpanel"]:focus-visible {
     outline-offset: 4px;
