@@ -2,6 +2,12 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.34.1](https://github.com/alaorneto/skeleton/compare/v0.34.0...v0.34.1) — 2026-12-20
+
+### Correções
+
+- **portal:** open portal_page and PortalAPI to the apps (0.34) (PR [#1426](https://github.com/alaorneto/skeleton/pull/1426)) — parte de [#1424](https://github.com/alaorneto/skeleton/issues/1424)
+
 ## [0.34.0](https://github.com/alaorneto/skeleton/compare/v0.33.0...v0.34.0) — 2026-12-20
 
 ### ⚠ Mudanças incompatíveis
