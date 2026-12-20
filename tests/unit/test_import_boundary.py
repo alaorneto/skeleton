@@ -454,3 +454,11 @@ def test_an_app_builds_the_day_timeline_without_a_boundary_warning(tmp_path):
     assert [(item.path, item.line, item.code, item.is_error) for item in violations] == [
         ("internals.py", 1, "core_import", False)
     ], "Only the three listed names are public; anything else in the module stays a W019."
+
+
+def test_the_portal_surface_is_public_as_the_portal_doc_says():
+    """docs/portal.md (#533) tells the apps to use these two (#1424); the rest of both modules stays internal."""
+    assert classify("skeleton.web.views", "skeleton.web.views.portal_page") is None
+    assert classify("skeleton.api.views", "skeleton.api.views.PortalAPI") is None
+    assert classify("skeleton.web.views", "skeleton.web.views.error_response") == "core_import"
+    assert classify("skeleton.api.views", "skeleton.api.views.MemberAPI") == "core_import"
