@@ -2,6 +2,48 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.34.0](https://github.com/alaorneto/skeleton/compare/v0.33.0...v0.34.0) — 2026-12-20
+
+### ⚠ Mudanças incompatíveis
+
+- **search:** unifica a busca textual no núcleo e nas apps (PR [#1414](https://github.com/alaorneto/skeleton/pull/1414)) — `!` em título do PR: unifica a busca textual no núcleo e nas apps; label `breaking-change`; A busca textual comum exige que o operador instale pg_trgm em public antes de migrar. Apps existentes mantêm a busca lexical até a migration de fragmentos.
+
+### Funcionalidades
+
+- Oferecer às apps um QR code em SVG de um link ([#1410](https://github.com/alaorneto/skeleton/issues/1410)) — PR [#1412](https://github.com/alaorneto/skeleton/pull/1412)
+- Criar a linguagem de busca comum com radical, prefixo em toda palavra, frase, exclusão e OU ([#1359](https://github.com/alaorneto/skeleton/issues/1359)) — PR [#1414](https://github.com/alaorneto/skeleton/pull/1414)
+- Oferecer o motor de busca textual às apps pela API de serviços ([#1366](https://github.com/alaorneto/skeleton/issues/1366)) — PR [#1414](https://github.com/alaorneto/skeleton/pull/1414)
+- Mostrar o catálogo de fluxos da organização com etapas, bifurcações, formulários e app dona ([#1376](https://github.com/alaorneto/skeleton/issues/1376)) — PR [#1415](https://github.com/alaorneto/skeleton/pull/1415)
+- Mostrar o catálogo de fluxos das apps na administração da plataforma ([#1377](https://github.com/alaorneto/skeleton/issues/1377)) — PR [#1415](https://github.com/alaorneto/skeleton/pull/1415)
+- Permitir que a organização defina grupos e pessoas responsáveis por etapa de fluxo ([#1378](https://github.com/alaorneto/skeleton/issues/1378)) — PR [#1415](https://github.com/alaorneto/skeleton/pull/1415)
+- Mostrar no registro em que etapa está o processo e com quem ([#1381](https://github.com/alaorneto/skeleton/issues/1381)) — PR [#1415](https://github.com/alaorneto/skeleton/pull/1415)
+
+### Melhorias
+
+- Aplicar o padrão visual aprovado no FigCraft às telas do skeleton ([#1406](https://github.com/alaorneto/skeleton/issues/1406)) — PR [#1409](https://github.com/alaorneto/skeleton/pull/1409)
+- Revisar os fluxos e as sobreposições do Skeleton na biblioteca FigCraft ([#1354](https://github.com/alaorneto/skeleton/issues/1354)) — PR [#1413](https://github.com/alaorneto/skeleton/pull/1413)
+- Exigir a extensão pg_trgm em toda instância ([#1360](https://github.com/alaorneto/skeleton/issues/1360)) — PR [#1414](https://github.com/alaorneto/skeleton/pull/1414)
+- Usar o motor de busca comum no seletor de referências e nos alvos de concessão ([#1362](https://github.com/alaorneto/skeleton/issues/1362)) — PR [#1414](https://github.com/alaorneto/skeleton/pull/1414)
+- Usar o motor de busca comum nas buscas de pessoas da organização ([#1363](https://github.com/alaorneto/skeleton/issues/1363)) — PR [#1414](https://github.com/alaorneto/skeleton/pull/1414)
+- Usar o motor de busca comum nas buscas da administração da plataforma ([#1364](https://github.com/alaorneto/skeleton/issues/1364)) — PR [#1414](https://github.com/alaorneto/skeleton/pull/1414)
+- Usar a mesma linguagem de busca nas buscas em memória (Ajuda, avisos, ajustes) ([#1365](https://github.com/alaorneto/skeleton/issues/1365)) — PR [#1414](https://github.com/alaorneto/skeleton/pull/1414)
+- Realçar os termos encontrados e explicar a linguagem de busca ([#1367](https://github.com/alaorneto/skeleton/issues/1367)) — PR [#1414](https://github.com/alaorneto/skeleton/pull/1414)
+- Destacar aprovações em Minhas tarefas e decidir direto na lista ([#1383](https://github.com/alaorneto/skeleton/issues/1383)) — PR [#1415](https://github.com/alaorneto/skeleton/pull/1415)
+- Mostrar as tarefas de fila em Minhas tarefas ([#1385](https://github.com/alaorneto/skeleton/issues/1385)) — PR [#1415](https://github.com/alaorneto/skeleton/pull/1415)
+- Consultar as etapas do processo e os dados enviados em cada uma ([#1386](https://github.com/alaorneto/skeleton/issues/1386)) — PR [#1415](https://github.com/alaorneto/skeleton/pull/1415)
+- Editar fluxos definidos em dados por formulários, sem JSON ([#1388](https://github.com/alaorneto/skeleton/issues/1388)) — PR [#1415](https://github.com/alaorneto/skeleton/pull/1415)
+- Buscar por fragmento e com erro de digitação nas tabelas pesquisáveis ([#1361](https://github.com/alaorneto/skeleton/issues/1361)) — PR [#1416](https://github.com/alaorneto/skeleton/pull/1416)
+
+### Correções
+
+- Desligar as dependentes de fora da suíte no passo 4 do contrato de encaixe ([#1402](https://github.com/alaorneto/skeleton/issues/1402)) — PR [#1411](https://github.com/alaorneto/skeleton/pull/1411)
+- Pedido de publicação do Notes fica sem revisor e sem rastro na anotação ([#1379](https://github.com/alaorneto/skeleton/issues/1379)) — PR [#1415](https://github.com/alaorneto/skeleton/pull/1415)
+- Corrigir a troca de modo do editor de texto formatado que às vezes pede dois cliques ([#1370](https://github.com/alaorneto/skeleton/issues/1370)) — PR [#1416](https://github.com/alaorneto/skeleton/pull/1416)
+
+### Manutenção
+
+- Impedir buscas novas do núcleo fora do motor comum ([#1368](https://github.com/alaorneto/skeleton/issues/1368)) — PR [#1414](https://github.com/alaorneto/skeleton/pull/1414)
+
 ## [0.33.0](https://github.com/alaorneto/skeleton/compare/v0.32.0...v0.33.0) — 2026-12-16
 
 ### Funcionalidades
