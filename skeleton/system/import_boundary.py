@@ -108,7 +108,8 @@ PUBLIC_CORE_NAMES: dict[str, frozenset[str] | None] = {
     "skeleton.access.derivation": frozenset({"is_authorizable", "is_derived"}),
     # command_context (#576): only in the app's management commands (COMMAND_ONLY_NAMES).
     "skeleton.tenancy.context": frozenset({"current_context", "command_context"}),
-    "skeleton.web.views": frozenset({"tenant_page"}),
+    # The page and the API view of the app's portal (#533, #1424), as docs/portal.md tells the apps.
+    "skeleton.web.views": frozenset({"portal_page", "tenant_page"}),
     # The form widget of formatted text (#825), with the Markdown editor.
     "skeleton.web.markdown_widget": frozenset({"MarkdownTextarea"}),
     # Form controls of the interface (#944, #1107): radio cards, secrets, long lists, conditional fields, money, missing prerequisite.
@@ -191,7 +192,7 @@ PUBLIC_CORE_NAMES: dict[str, frozenset[str] | None] = {
         }
     ),
     "skeleton.service_api.memo": frozenset({"REQUEST_MEMO_CORE_MINIMUM", "request_memo"}),
-    "skeleton.api.views": frozenset({"TenantAPI", "request_fields"}),
+    "skeleton.api.views": frozenset({"PortalAPI", "TenantAPI", "request_fields"}),
     # Operation and schema builders for the ``openapi`` attribute of an app's API views (#178).
     "skeleton.api.openapi": None,
     # Registration in AppConfig.ready() (#84): the documented way to declare types of an app.
