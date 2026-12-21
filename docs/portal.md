@@ -154,13 +154,14 @@ O método deve retornar apenas registros alcançados pela ligação, responder d
 
 ### Superfícies do núcleo para os recursos da própria app (#741)
 
-Dentro de um método `allow_external=True`, após autorizar pela ligação da app, é possível acionar três superfícies do núcleo passando a pessoa externa como `actor`, na mesma transação da requisição: numerar sequências, publicar eventos e gerenciar projeções no calendário. Em caso de rollback, todas as três são desfeitas e o número é devolvido.
+Dentro de um método `allow_external=True`, após autorizar pela ligação da app, é possível acionar quatro superfícies do núcleo passando a pessoa externa como `actor`, na mesma transação da requisição: numerar sequências, publicar eventos e gerenciar projeções no calendário. Em caso de rollback, todas são desfeitas e o número é devolvido.
 
 | Superfície | O que o portal pode fazer | Regra |
 |---|---|---|
 | `SequenceService().next_number` | Numerar usando uma sequência da app | A sequência deve ter `owner_app` igual à app chamadora ([sequências](sequences.md)) |
 | `EventService().publish` | Publicar um tipo de evento da app | O tipo deve ter `owner_app` igual à app chamadora; basta o registro existir na organização (já autorizado pela ligação; `authorized_queryset` continua negando); o evento registra a pessoa como ator e `source="http:portal"` ([eventos](events.md)) |
 | `CalendarService().put_managed_event`, `remove_managed_event`, `managed_event` | Criar, mover, remover e ler o evento gerenciado da app | `source_app` deve ser a app chamadora em um calendário compartilhado e gerenciado por ela (`source_app` do calendário); o organizador é o dono do calendário; participantes não mudam (`attendee_user_ids` vazio); eventos de uma chave situados em calendários não gerenciados pela app não podem ser alterados pelo portal ([referência do calendário](../skeleton/contrib/calendar/docs/service-api.md)) |
+| `PublicLinkService().issue` | Emitir um link público de um registro da app para a pessoa (desde 0.38.0, [#1457](https://github.com/alaorneto/skeleton/issues/1457)) | O escopo deve ser da app chamadora (`runtime.public_links`, com handler) e a tabela, dela; basta o registro existir na organização (já autorizado pela ligação); o link abre como qualquer outro, e o endereço só existe na resposta. `revoke` e `attach_document` seguem fechados ao portal |
 
 A app chamadora é identificada automaticamente pela cadeia de chamadas da API de serviços — nunca por argumento: o método invocador precisa ser `allow_external=True`, pertencer à app dona e ter seu módulo verificado como no `system_context`. Fora dessa cadeia, o portal continua fechado:
 
@@ -178,7 +179,7 @@ A exportação de dados pessoais lista os acessos externos (organização, app, 
 
 - **Inscrição sem reconhecimento:** a inscrição só admite quem a app reconhece, e nunca cria registro da app.
 - **Token Bearer para pessoa externa:** o portal funciona somente por sessão; tokens nunca abrem `external_context`.
-- **Upload, remoção ou restauração de anexos pelo portal**, assim como links públicos ou assinados de arquivo, e **emissão de documentos pelo portal**.
+- **Upload, remoção ou restauração de anexos pelo portal**, assim como links assinados de arquivo, a revogação de link público e o anexo de documento a ele, e **emissão de documentos pelo portal**.
 - **Central de notificações no portal:** avisos a pessoas externas seguem apenas por email.
 - **Gateway genérico de registros no portal** e qualquer privilégio de membro, mesmo para quem também seja membro da organização.
 - **MFA obrigatória por organização para pessoas externas:** prevalece a preferência individual da pessoa.
