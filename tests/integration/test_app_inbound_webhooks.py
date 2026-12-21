@@ -128,6 +128,44 @@ def test_large_bodies_and_excess_rate_are_refused(scenario, settings):
     assert len(deliveries(scenario.a)) == 2
 
 
+def test_a_webhook_that_takes_documents_accepts_a_larger_body_up_to_its_own_limit(scenario, monkeypatch, settings):
+    """#1495: only the webhook that asks for it, above Django's own limit in memory and never past what it asked."""
+    from dataclasses import replace
+
+    from skeleton.integrations.inbound import registry
+
+    key = ("example_notes", "provider")
+    larger = replace(registry.get_registration(*key), max_body_bytes=4 * 1024 * 1024)
+    monkeypatch.setitem(registry._registrations, key, larger)
+    settings.DATA_UPLOAD_MAX_MEMORY_SIZE = 1024 * 1024
+    document = body("evt-document", padding="x" * (3 * 1024 * 1024))
+    assert post(scenario.a.pk, document).status_code == 200
+    (row,) = deliveries(scenario.a)
+    read = as_module("examples.notes.integrations", InboundWebhookService().delivery)
+    with system_context(reason="test:inbound", organization_id=scenario.a.pk):
+        stored = read(actor=None, delivery_id=row.pk)
+    assert stored.content() == document
+    assert post(scenario.a.pk, body("evt-over", padding="x" * (4 * 1024 * 1024))).status_code == 413
+    assert len(deliveries(scenario.a)) == 1
+
+
+@pytest.mark.parametrize("limit", (0, -1, 10 * 1024 * 1024 + 1, 1.5, True, "1024"))
+def test_the_body_limit_of_a_webhook_stays_within_the_ceiling(limit, monkeypatch):
+    from skeleton.integrations.inbound import registry
+    from skeleton.service_api.inbound_webhooks import register_inbound_webhook
+
+    monkeypatch.setattr(registry, "_registrations", {})
+
+    class Verifier:
+        def verify(self, request):
+            raise AssertionError
+
+    with pytest.raises(ValueError):
+        register_inbound_webhook("example_notes.provider", Verifier(), "example_notes.process", max_body_bytes=limit)
+    register_inbound_webhook("example_notes.provider", Verifier(), "example_notes.process")
+    assert registry.get_registration("example_notes", "provider").max_body_bytes == 256 * 1024
+
+
 def test_the_get_challenge_is_answered_only_when_the_verifier_accepts(scenario):
     client = Client()
     answer = client.get(url(scenario.a.pk), {"challenge": "abc123"})
