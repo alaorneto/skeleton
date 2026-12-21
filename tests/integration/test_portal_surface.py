@@ -52,6 +52,19 @@ def test_the_portal_lists_only_the_persons_open_portals(scenario):
     assert scenario.a.name not in member
 
 
+def test_the_organization_page_lists_the_active_app_with_a_portal_by_its_name(scenario, monkeypatch):
+    """#1460: an active app that declares ``portal_urls`` is listed by its visible name, without an error."""
+    import dataclasses
+
+    from skeleton.system import app_registry
+
+    declared = dataclasses.replace(app_registry.get_app(APP), portal_urls="portal_fixture_urls")
+    monkeypatch.setattr(app_registry, "all_apps", lambda: (declared,))
+    external = login(scenario.external, scenario.password)
+    home = external.get(reverse("web:portal-organization", kwargs={"organization_id": scenario.a.pk}))
+    assert home.status_code == 200 and declared.label in home.content.decode()
+
+
 def test_only_an_external_person_reaches_the_portal_of_an_active_app(scenario):
     external = login(scenario.external, scenario.password)
     page = external.get(app_url(scenario.a))

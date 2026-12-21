@@ -41,7 +41,7 @@ def _portal_apps(organization_id):
             url = reverse(f"{portal_namespace(manifest.app_label)}:home", kwargs={"organization_id": organization_id})
         except NoReverseMatch:
             url = f"/portal/{organization_id}/apps/{manifest.app_label}/"
-        apps.append({"name": manifest.name, "url": url})
+        apps.append({"name": manifest.label, "url": url})  # The app's visible name (#1460).
     return apps
 
 
