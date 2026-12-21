@@ -167,6 +167,10 @@ Como o download exige `available`, arquivos `pending`, `quarantined` ou `rejecte
 
 ## Objetos órfãos
 
+O job usa `iter_prefix` para percorrer o diretório local ou as páginas do S3, respeitando o prefixo do local. Outros backends podem materializar o diretório em `listdir`. A função de compatibilidade `list_prefix` ainda devolve a lista ordenada.
+
+O worker registra apenas chaves válidas em um índice SQLite temporário e anônimo, separado da configuração da instância (#1439). Reserve espaço temporário proporcional às chaves da organização. A leitura das referências ocorre em páginas por chave primária no PostgreSQL, incluindo logo, ícone, CSV e relatórios de importação. Só após concluir as listagens e retirar todas as referências do índice começa a exclusão. Uma falha nessa preparação interrompe o job. Objetos cuja data não pôde ser lida são preservados. Para simular, `orphan_keys` materializa os candidatos em uma lista.
+
 Como o upload grava os bytes antes do commit da linha no banco, um rollback ou queda entre as duas etapas pode deixar um objeto sem metadado correspondente. O job periódico `files.orphans` (a cada 6 horas, por organização) lista `org/<organização>/` no armazenamento e remove apenas objetos **sem nenhuma linha `Attachment`** cuja idade exceda o prazo de carência (`SKELETON_FILES_ORPHAN_GRACE_SECONDS`, padrão 1 hora, para não interferir em uploads em andamento). Objetos ligados a linhas vivas ou excluídas logicamente nunca são removidos por esse job, preservando a capacidade de restauração.
 
 Antes de listar o armazenamento, o mesmo job exclui logicamente as [imagens provisórias](#imagens-do-texto-formatado) vencidas, devolvendo a cota; os bytes delas saem com o expurgo.

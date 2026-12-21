@@ -419,6 +419,34 @@ def test_retention_job_cap_of_50_and_visible_limit_of_10(scenario):
         assert notes[-1].pk in remaining and notes[0].pk not in remaining
 
 
+def test_retention_rechecks_a_reopen_and_breaks_ties_by_sysid(scenario, monkeypatch):
+    from skeleton.system import recent_access
+
+    now = timezone.now()
+    with acting_as(scenario.member, scenario.a), pytest.raises(PermissionDenied):
+        purge_here()
+    with system_context(reason="test:retention-race", organization_id=scenario.a.pk):
+        rows = RecentAccess.objects.bulk_create(
+            [
+                RecentAccess(organization=scenario.a, user=scenario.member, concept=KEY, ref=uuid4(), accessed_at=now)
+                for _ in range(STORED_LIMIT + 3)
+            ]
+        )
+        ids = sorted(row.pk for row in rows)
+        delete = recent_access._delete_unchanged
+        monkeypatch.setattr(recent_access, "RETENTION_BATCH", 2)
+
+        def reopen(query, candidates):
+            monkeypatch.setattr(recent_access, "_delete_unchanged", delete)
+            assert ids[2] in candidates
+            query.filter(pk=ids[2]).update(accessed_at=now + timedelta(seconds=1))
+            return delete(query, candidates)
+
+        monkeypatch.setattr(recent_access, "_delete_unchanged", reopen)
+        assert purge_here() == 3
+        assert set(RecentAccess.objects.values_list("pk", flat=True)) == {ids[2], *ids[4:]}
+
+
 def test_privacy_export_includes_recent_accesses_and_erasure_removes_them(scenario):
     from skeleton.accounts.erasure import forget_in_organization
     from skeleton.accounts.privacy import export_my_data

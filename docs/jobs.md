@@ -125,6 +125,8 @@ Em testes, `skeleton.testing.jobs.run_pending_jobs()` executa os jobs vencidos u
 
 ## Jobs periódicos
 
+Na [conciliação de pagamentos](billing.md#conciliação-por-pagamento-1436), `billing.reconcile` e `billing.reconcile_page` gravam até 25 jobs e uma continuação na mesma transação. O cursor é o último UUID da página. Cada `billing.reconcile_payment` recebe apenas o UUID e a janela, com chave de idempotência por organização, pagamento e janela. O worker faz uma leitura remota por tentativa, com até três tentativas. Dimensione os workers da fila `default` de acordo com a concorrência aceita pelo provedor. O tamanho da página limita o despacho, sem impor uma taxa global de chamadas.
+
 Tarefas recorrentes são registradas em código com `register_periodic`, especificando a cadência (`every` ou `daily_at` em UTC) e se o job roda uma vez por organização ou globalmente:
 
 ```python

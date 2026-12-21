@@ -9,8 +9,8 @@
   the dunning retries.
 - **Webhooks** (``webhooks.py``) only record a ``ProviderEvent`` and enqueue
   ``billing.process_event``, which **fetches the payment from the provider** and applies it.
-- **Reconciliation:** ``billing.reconcile`` fetches the pending payments older than
-  ``RECONCILE_AFTER`` that no webhook resolved.
+- **Reconciliation:** ``billing.reconcile`` dispatches one page of unresolved payments
+  older than ``RECONCILE_AFTER``. Each provider fetch runs in its own job.
 
 ``apply_status`` is the only place a provider's answer changes the ledger: the invoice is marked
 paid only when the provider's payment names this invoice, in its currency, for the amount still
@@ -20,7 +20,7 @@ owed. Anything else leaves the invoice as it was and is logged.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -42,6 +42,9 @@ logger = logging.getLogger("skeleton.billing")
 COLLECT_JOB = "billing.collect"
 PROCESS_JOB = "billing.process_event"
 RECONCILE_JOB = "billing.reconcile"
+RECONCILE_PAGE = "billing.reconcile_page"
+RECONCILE_PAYMENT = "billing.reconcile_payment"
+RECONCILE_BATCH = 25
 RECONCILE_AFTER = timedelta(minutes=15)
 
 
@@ -374,41 +377,114 @@ def process_event(*, event: UUID, **payload: object) -> None:
     record.save()
 
 
-def reconcile(*, now: datetime | None = None) -> int:
-    """Fetch the provider's answer for the old pending payments of the current organization."""
-    from .models import Payment, ProviderAccount
+def _pending(now: datetime):
+    from .models import Payment
 
-    now = engine._now(now)
-    pending = list(
-        Payment.objects.filter(status="pending", created_at__lte=now - RECONCILE_AFTER)
+    return (
+        Payment.objects.filter(status=Payment.Status.PENDING, created_at__lte=now - RECONCILE_AFTER)
         .exclude(provider="")
         .exclude(provider_reference="")
-        .values_list("provider", "provider_reference", "invoice__account__provider_account_id")
     )
-    done = 0
-    for code, reference, account_id in pending:
-        provider_account = None
-        if account_id:
-            provider_account = ProviderAccount.objects.filter(pk=account_id, provider=code, enabled=True).first()
-        if provider_account is None:
-            provider_account = (
-                ProviderAccount.objects.filter(provider=code, enabled=True).order_by("-is_default").first()
+
+
+def _provider_account(code, account_id):
+    from .models import ProviderAccount
+
+    accounts = ProviderAccount.objects.filter(provider=code, enabled=True)
+    linked = accounts.filter(pk=account_id).first() if account_id else None
+    return linked or accounts.order_by("-is_default", "created_at", "pk").first()
+
+
+def _reconcile_one(payment, *, now: datetime, window: datetime | None = None) -> bool:
+    from .models import Invoice
+
+    pending = _pending(min(now, window) if window else now).filter(pk=payment)
+    fields = ("provider", "provider_reference", "invoice_id", "invoice__account__provider_account_id")
+    original = pending.values_list(*fields).first()
+    if original is None:
+        return False
+    code, reference, invoice_id, account_id = original
+    account = _provider_account(code, account_id)
+    if account is None:
+        return False
+    try:
+        status = get_provider(code).fetch_payment(account, reference)
+    except ProviderError as exc:
+        if window is not None and exc.retryable:
+            raise
+        return False
+    if status.reference != reference or parse_invoice_reference(status.invoice_reference) != (
+        engine._organization_id(),
+        invoice_id,
+    ):
+        return False
+    with transaction.atomic():
+        # Match apply_status's lock order. A webhook may have settled this invoice
+        # or the billing account may have changed during the remote read.
+        if not Invoice.objects.select_for_update().filter(pk=invoice_id).exists():
+            return False
+        locked = pending.select_related("invoice__account").select_for_update().first()
+        if (
+            locked is None
+            or (
+                locked.provider,
+                locked.provider_reference,
+                locked.invoice_id,
+                locked.invoice.account.provider_account_id,
             )
-        if provider_account is None:
-            continue
-        try:
-            status = get_provider(code).fetch_payment(provider_account, reference)
-        except ProviderError:
-            continue
-        with transaction.atomic():
-            apply_status(provider_account, status, now=now)
-        done += 1
-    return done
+            != original
+        ):
+            return False
+        current = _provider_account(code, account_id)
+        if current is None or (current.pk, current.revision) != (account.pk, account.revision):
+            return False
+        apply_status(account, status, now=now)
+    return True
 
 
-def reconcile_job(**payload: object) -> None:
+def reconcile(*, now: datetime | None = None) -> int:
+    """Synchronous callers keep the complete pass, without materializing every payment."""
+    from skeleton.common.keyset import iter_values
+
+    now = engine._now(now)
+    ids = iter_values(_pending(now), "pk", size=RECONCILE_BATCH)
+    return sum(_reconcile_one(pk, now=now) for (pk,) in ids)
+
+
+def _window_start(window: str) -> datetime:
+    return datetime.strptime(window, "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
+
+
+def reconcile_job(*, window: str, after=None) -> None:
+    """Dispatch one page. Its children and continuation commit together, before any provider I/O."""
+    from skeleton.jobs.services import enqueue
+
+    if not engine.billing_enabled():
+        return
+    pending = _pending(_window_start(window))
+    if after is not None:
+        pending = pending.filter(pk__gt=after)
+    ids = list(pending.order_by("pk").values_list("pk", flat=True)[: RECONCILE_BATCH + 1])
+    for payment in ids[:RECONCILE_BATCH]:
+        enqueue(
+            RECONCILE_PAYMENT,
+            organization_id=engine._organization_id(),
+            payload={"window": window, "payment": payment},
+            idempotency_key=f"payment:{window}:{payment}",
+        )
+    if len(ids) > RECONCILE_BATCH:
+        cursor = ids[RECONCILE_BATCH - 1]
+        enqueue(
+            RECONCILE_PAGE,
+            organization_id=engine._organization_id(),
+            payload={"window": window, "after": cursor},
+            idempotency_key=f"page:{window}:{cursor}",
+        )
+
+
+def reconcile_payment_job(*, window: str, payment: str) -> None:
     if engine.billing_enabled():
-        reconcile()
+        _reconcile_one(payment, now=engine._now(None), window=_window_start(window))
 
 
 def register_payment_jobs(*, enabled: bool) -> None:
@@ -434,6 +510,26 @@ def register_payment_jobs(*, enabled: bool) -> None:
     register_job_type(
         JobType(
             RECONCILE_JOB, reconcile_job, {"window": "str"}, run_as="system", max_attempts=3, owner_app="sk_billing"
+        )
+    )
+    register_job_type(
+        JobType(
+            RECONCILE_PAGE,
+            reconcile_job,
+            {"window": "str", "after": "uuid"},
+            run_as="system",
+            max_attempts=3,
+            owner_app="sk_billing",
+        )
+    )
+    register_job_type(
+        JobType(
+            RECONCILE_PAYMENT,
+            reconcile_payment_job,
+            {"window": "str", "payment": "uuid"},
+            run_as="system",
+            max_attempts=3,
+            owner_app="sk_billing",
         )
     )
     register_collector(retry_collector)

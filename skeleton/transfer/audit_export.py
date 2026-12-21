@@ -95,25 +95,15 @@ def build_audit_csv_stream(*, actor: Any, transfer: Any) -> tuple[Any, int] | st
     try:
         _require_administrator(actor)
         filters = parse_audit_filters(transfer.filters)
-        events = _filtered_audit_queryset(actor=actor, filters=filters).order_by("pk")
+        events = _filtered_audit_queryset(actor=actor, filters=filters)
     except PermissionDenied:
         return "unavailable"
     except Exception:  # noqa: BLE001 - stored filters were validated at request time
         return "unavailable"
-    limit = max_rows()
-    if events.count() > limit:
-        return "too_many_rows"
-    chunk = 500
+    from .pagination import TooManyRows, export_pages
 
     def iter_rows():
-        cursor = None
-        emitted = 0
-        while emitted < limit:
-            page_qs = events.filter(pk__gt=cursor) if cursor is not None else events
-            page = list(page_qs[: min(chunk, limit - emitted)])
-            if not page:
-                break
-            cursor = page[-1].pk
+        for page in export_pages(events, max_rows()):
             for event in page:
                 changes = json.dumps(visible_audit_changes(event), ensure_ascii=False, sort_keys=True)
                 yield [
@@ -127,9 +117,11 @@ def build_audit_csv_stream(*, actor: Any, transfer: Any) -> tuple[Any, int] | st
                     event.source,
                     changes,
                 ]
-                emitted += 1
 
-    return write_csv_stream(COLUMNS, iter_rows())
+    try:
+        return write_csv_stream(COLUMNS, iter_rows())
+    except TooManyRows:
+        return "too_many_rows"
 
 
 def build_audit_csv(*, actor: Any, transfer: Any) -> tuple[bytes, int] | str:

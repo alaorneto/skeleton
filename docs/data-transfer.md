@@ -12,6 +12,10 @@ O núcleo permite exportar e importar registros de tabelas de negócio expostas 
 
 ## Exportação
 
+Registros e auditoria usam `skeleton.transfer.pagination.export_pages` (#1438). A consulta autorizada e filtrada procura uma única linha depois do teto, sem contar todo o conjunto. A exportação percorre páginas de até 500 por chave primária crescente. Ao atingir o teto, ainda verifica se há uma linha excedente. Se houver, fecha o temporário, informa `too_many_rows` e não publica arquivo.
+
+Sob `READ COMMITTED`, cada página vê os commits disponíveis no início da consulta. Uma inserção depois do cursor pode entrar nas próximas páginas. Uma inserção antes dele ou posterior à última consulta pode ficar fora. O CSV não representa um instante único.
+
 1. Na listagem de registros, a ação **Exportar CSV** aproveita os filtros ativos na tela.
 2. Ainda durante a requisição, o sistema verifica se a pessoa lê a tabela e valida os filtros com a mesma regra da lista (`filter_records`). Filtros sobre campos sensíveis são recusados.
 3. O job `transfer.export` executa como a própria pessoa, no contexto dela. Se o acesso for revogado entre o pedido e a execução do job, a exportação falha fechada.

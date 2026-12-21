@@ -102,29 +102,39 @@ def assets_of(snapshot: dict[str, Any]) -> dict[str, Asset]:
     return assets
 
 
-def referenced_keys() -> set[str]:
-    """Keys of the context organization that ``files.orphans`` must keep."""
-    from .models import DocumentPreview, DocumentTemplate
+def stored_keys():
+    """Durable document references, including images of soft-deleted templates."""
+    from skeleton.common.keyset import iter_values
 
-    keys: set[str] = set()
-    for row in DocumentTemplate.objects.with_deleted().values_list("logo_key", "letterhead_key"):
-        keys |= {key for key in row if key}
-    from .models import DocumentTemplateImage
+    from .models import Document, DocumentPreview, DocumentTemplate, DocumentTemplateImage
 
-    # The images of the texts of templates (#1392), deleted templates included.
-    keys |= set(DocumentTemplateImage.objects.with_deleted().values_list("storage_key", flat=True))
-    keys |= {key for key in DocumentPreview.objects.values_list("file_key", flat=True) if key}
+    for images in iter_values(DocumentTemplate.objects.with_deleted(), "logo_key", "letterhead_key"):
+        yield from filter(bool, images)
+    for rows, field in (
+        (DocumentTemplateImage.objects.with_deleted(), "storage_key"),
+        (DocumentPreview.objects.all(), "file_key"),
+        (Document.objects.with_deleted(), "storage_key"),
+    ):
+        for (key,) in iter_values(rows, field):
+            if key:
+                yield key
+
+
+def pending_image_keys():
+    """Scan waiting snapshots once per cleanup, independently of the number of object pages."""
+    from skeleton.common.keyset import iter_values
+
     from .models import Document
 
-    # Issued PDFs never leave; a document still waiting keeps the images of its snapshot (#1186).
-    keys |= {key for key in Document.objects.with_deleted().values_list("storage_key", flat=True) if key}
     waiting = Document.objects.filter(state__in=(Document.State.PENDING, Document.State.RENDERING))
-    for snapshot in waiting.values_list("template_snapshot", flat=True):
+    for (snapshot,) in iter_values(waiting, "template_snapshot", size=32):
         for key_field, _ in IMAGE_FIELDS.values():
-            key = (snapshot or {}).get(key_field)
-            if key:
-                keys.add(key)
+            if key := (snapshot or {}).get(key_field):
+                yield key
         for entry in (snapshot or {}).get("images") or ():
             if isinstance(entry, dict) and entry.get("key"):
-                keys.add(str(entry["key"]))
-    return keys
+                yield str(entry["key"])
+
+
+def referenced_keys() -> set[str]:
+    return set(stored_keys()).union(pending_image_keys())

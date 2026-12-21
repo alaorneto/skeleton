@@ -134,6 +134,8 @@ O corpo-padrão, o cabeçalho e o rodapé de um template aceitam imagens do pró
 
 ## Emissão
 
+Na [limpeza de órfãos](files.md#objetos-órfãos), `stored_keys` percorre em páginas os PDFs e as imagens de templates, inclusive os excluídos logicamente. `pending_image_keys` lê uma vez os snapshots de documentos pendentes ou em renderização, em lotes de 32. Tanto as imagens do timbre quanto as do texto permanecem protegidas (#1439).
+
 Um documento é emitido a partir de um registro e guardado como registro `Document`, auditado e selado quando o PDF fica pronto ([#1186](https://github.com/alaorneto/skeleton/issues/1186)). A renderização nunca roda na requisição: a emissão grava o documento como `pending` e o job `documents.render` gera o PDF.
 
 ### Política da tabela (`DocumentPolicy`)

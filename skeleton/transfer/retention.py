@@ -93,3 +93,14 @@ def clean_transfers(*, now: Any = None) -> int:
 
         enqueue(RETENTION_JOB, organization_id=current_context().organization_id)
     return removed
+
+
+def referenced_keys():
+    """Exports and import reports leave only with their transfer."""
+    from skeleton.common.keyset import iter_values
+
+    from .models import TransferJob
+
+    for file_key, report_key in iter_values(TransferJob.objects.all(), "file_key", "report_key"):
+        yield file_key
+        yield report_key

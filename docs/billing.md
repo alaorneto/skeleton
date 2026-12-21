@@ -343,7 +343,7 @@ Os adaptadores são registrados em código com `register_provider`. Toda saída 
 | Cobrança automática | Faturas de renovação de assinaturas `auto_charge` enfileiram `billing.collect`, que cobra o meio salvo com a chave `collect:<fatura>:<tentativa>`, impedindo cobrança dupla caso o worker caia após a chamada. As retentativas da [inadimplência](#inadimplência) usam a mesma tarefa com o número da tentativa seguinte. Recusas disparam `billing.payment_failed` e agendam a próxima tentativa. |
 | Webhook | `POST /billing/webhooks/<provedor>/<sysid da conta>/` fica fora de `/o/` e `/api/`, sem sessão nem CSRF. Limita corpo (256 KiB) e taxa por conta, valida assinatura ou token em tempo constante, grava `ProviderEvent` uma única vez por `(conta, id do evento)` (repetições respondem 200 sem efeito), enfileira `billing.process_event` e responde 200. Webhooks rejeitados respondem 400 sem efeito colateral. |
 | Processar o aviso | O job **consulta o pagamento diretamente no provedor** com a chave da plataforma, pois o corpo do webhook não é confiável. A fatura só é marcada como paga se o pagamento consultado corresponder àquela fatura, na mesma moeda e pelo valor em aberto; divergências registram `amount_mismatch` sem alterar o estado contábil. |
-| Conciliação | `billing.reconcile` (a cada 30 minutos, por organização) consulta pagamentos pendentes há mais de 15 minutos usando a `ProviderAccount` vinculada à conta de cobrança (recorrendo à conta padrão do provedor apenas quando não há vínculo), cobrindo eventuais webhooks perdidos. |
+| Conciliação | A cada 30 minutos por organização, `billing.reconcile` seleciona pagamentos pendentes há pelo menos 15 minutos no início da janela. Cada página despacha até 25 pagamentos e, se necessário, uma continuação por chave. |
 
 ### Stripe
 
@@ -375,6 +375,12 @@ Implementado em `skeleton/billing/providers/asaas.py` (código `asaas`), restrit
 - **Webhook:** o Asaas envia o token no cabeçalho `asaas-access-token`, sem HMAC. O token é comparado em tempo constante e, como em todos os provedores, o pagamento é consultado antes de qualquer alteração, de modo que corpos forjados não têm efeito. Quando o payload não inclui `id`, o identificador do evento combina tipo de evento, pagamento, status e `dateCreated` para não confundir transições distintas. Em todos os provedores, segredos de webhook vazios são recusados e entregas simultâneas do mesmo evento respondem 200 de forma idempotente.
 
 Em testes, `skeleton.testing.billing.use_fake_provider()` registra um provedor em memória, determinístico e sem rede, acompanhado de uma conta padrão. Com a cobrança ligada e sem `SKELETON_PUBLIC_URL` válido, `check --deploy` emite o aviso `skeleton.W037`, pois o provedor não teria endereço para enviar webhooks nem para retornar após o checkout.
+
+### Conciliação por pagamento (#1436)
+
+Cada `billing.reconcile_payment` consulta um pagamento. Prefere a conta vinculada se habilitada para o provedor e, na falta dela, a padrão habilitada. Antes de aplicar a resposta, confere a referência e a fatura, trava a fatura e relê a pendência, o vínculo e a revisão da conta do provedor. Se um webhook já resolveu a pendência, a resposta antiga é descartada. Só `apply_status` altera o estado financeiro.
+
+O erro transitório do provedor permite repetir a unidade afetada. Os demais pagamentos podem avançar independentemente. A função síncrona `reconcile()` continua disponível para uma passagem completa.
 
 ## Superfícies
 
