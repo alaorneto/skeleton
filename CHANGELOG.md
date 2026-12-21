@@ -2,6 +2,12 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.37.0](https://github.com/alaorneto/skeleton/compare/v0.36.0...v0.37.0) — 2026-12-21
+
+### Funcionalidades
+
+- Aceitar POST em link público permanente com limite de falhas por link ([#1453](https://github.com/alaorneto/skeleton/issues/1453)) — PR [#1454](https://github.com/alaorneto/skeleton/pull/1454)
+
 ## [0.36.0](https://github.com/alaorneto/skeleton/compare/v0.35.0...v0.36.0) — 2026-12-21
 
 ### Funcionalidades
