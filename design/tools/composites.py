@@ -889,9 +889,21 @@ def shell(s: Script, icons, parent, atoms) -> dict:
                 sizingH="fill",
                 textAutoResize="height",
             )
-            count = s.instance(atoms["Contador"], main, name="Contador", props={"Número": "2"})
+            count = box(
+                s,
+                main,
+                "Contador",
+                fill="tema/marca",
+                radius=999,
+                main="center",
+                pad=[0, 5, 0, 5],
+                sizing=("hug", "fixed"),
+                height=18,
+                minWidth=18,
+            )
+            number = s.text(count, "2", "Texto/Legenda", "base/on-primary", name="Número")
             s.set(count, visible=False)
-            return {"Rótulo": label, "Ícone": ic, "Mostrar contador": count}
+            return {"Rótulo": label, "Ícone": ic, "Mostrar contador": count, "Número": number}
 
         return ({"Estado": state, "Tamanho": size}, build)
 
@@ -900,7 +912,7 @@ def shell(s: Script, icons, parent, atoms) -> dict:
         "Casco/Item do trilho",
         [rail_item(st, sz) for sz in ("Computador", "Celular") for st in ("Ativo", "Padrão", "Hover")],
         columns=3,
-        text_props=["Rótulo"],
+        text_props=["Rótulo", "Número"],
         bool_props={"Mostrar contador": False},
         swap_props=["Ícone"],
         description="sidebar: item ativo com a marca de 3 px na borda inicial; 44 px na gaveta do celular.",
@@ -1143,7 +1155,7 @@ def shell(s: Script, icons, parent, atoms) -> dict:
                     height=18,
                     absolute=True,
                 )
-                s.text(count, "2" if kind == "Avisos" else "3", "Texto/Legenda média", "base/on-primary", name="Número")
+                s.text(count, "3", "Texto/Legenda média", "base/on-primary", name="Número")
                 s.set(count, x=18, y=0)
                 return {"Mostrar contador": count}
             return {}
@@ -1297,6 +1309,7 @@ def shell(s: Script, icons, parent, atoms) -> dict:
             props={"Tipo": "Neutro", "Tamanho": "36", "Ícone": icons["search", 20]},
             size=(44, 44),
         )
+        s.instance(out["Botão do cabeçalho"], main, props={"Botão": "Avisos"}, size=(44, 44))
         s.instance(out["Botão do cabeçalho"], main, props={"Botão": "Conta"}, size=(44, 44))
         return {}
 
@@ -1304,7 +1317,7 @@ def shell(s: Script, icons, parent, atoms) -> dict:
         parent,
         "Casco/Cabeçalho do celular",
         mobile_header,
-        description="O botão de menu abre a gaveta; a conta fica à direita.",
+        description="O botão de menu abre a gaveta; os avisos, com o número, e a conta ficam à direita.",
         **comp_props(
             fill="base/card",
             stroke="base/line",
@@ -1322,7 +1335,7 @@ def shell(s: Script, icons, parent, atoms) -> dict:
 # -- day schedule ----------------------------------------------------------------------------------
 
 DAY_START, DAY_END, HOUR = 8, 18, 86  # 08h to 18h, 86 px an hour: an 860 px track
-NOW = 9 + 20 / 60
+NOW = 9.5
 DAY_STATES = {  # state: (fill, stroke)
     "Concluído": ("tema/identidade-linha", None),
     "Aguardando": ("estado/atenção/sólido", None),
@@ -1392,7 +1405,7 @@ def now_pill(s: Script, parent, **props) -> Ref:
         height=20,
         **props,
     )
-    s.text(pill, "Agora · 09:20", "Texto/Legenda média", "base/sobre-inverso", name="Hora")
+    s.text(pill, "Agora · 09:30", "Texto/Legenda média", "base/sobre-inverso", name="Hora")
     return pill
 
 

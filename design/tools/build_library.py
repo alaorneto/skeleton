@@ -1,23 +1,15 @@
-"""Build design/skeleton.figcraft, the Skeleton design system library.
+"""The Skeleton design system library: variables, icons, components, patterns, interactions and themes.
 
-Usage (from the repository root, with figcraft-cli on PATH):
+Variables come from tokens.py, icons from skeleton/web/templates/skeleton/web/components/icon.html.
+build_screens.py draws this library, adds the screen blocks and every screen of the product, and
+publishes design/skeleton.figcraft. Never edit that file by hand: the next build replaces it.
 
-    py -3 design/tools/build_library.py
-
-The file is rebuilt from scratch: variables from tokens.py, icons from
-skeleton/web/templates/skeleton/web/components/icon.html, components, screen
-patterns and the theme page. It is then published as a FigCraft library. Never
-edit skeleton.figcraft by hand without porting the change here: the next build
-replaces it.
-
-A product that extends Skeleton calls build() with its Theme (theme.py): the same
-library in the product's 12 theme colours, logo and name, plus the product's own
-pages through `extra`. See DESIGN.md.
+A product that extends Skeleton calls build_screens.build() with its Theme (theme.py): the same library
+in the product's 12 theme colours, logo and name, plus the product's own page and screens. See DESIGN.md.
 """
 
 from __future__ import annotations
 
-import json
 import re
 import sys
 from pathlib import Path
@@ -25,24 +17,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from composites import build_components  # noqa: E402
-from figcraft_script import FONT, MONO, Script, run  # noqa: E402
+from figcraft_script import FONT, MONO, Script  # noqa: E402
 from patterns import build_cover, build_foundations, build_icon_page, build_patterns  # noqa: E402
-from screens import (  # noqa: E402
-    ACCOUNT_PLATFORM_SCREENS,
-    ENTRY_SCREENS,
-    ORG_SCREENS,
-    build_interactions,
-    build_screen_group,
-    screen_login,
-    screen_org_home,
-)
+from screens import build_interactions  # noqa: E402
 from theme import THEME, Theme  # noqa: E402
 from tokens import COLORS, ICON_TONES, MODES, NUMBERS, TEXT_STYLE_EXTRAS, TEXT_STYLES  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 ICON_TEMPLATE = ROOT / "skeleton/web/templates/skeleton/web/components/icon.html"
-OUT = ROOT / "design/skeleton.figcraft"
-SCRIPT = ROOT / "design/tools/.build/skeleton.json"
 
 
 def read_icons() -> dict[str, list[str]]:
@@ -148,29 +130,14 @@ def apply_theme(theme: Theme) -> None:
         setattr(THEME, key, value)
 
 
-def build(theme: Theme | None = None, out: Path = OUT, script: Path = SCRIPT, extra=None) -> None:
-    """Build and publish the library; `extra(s, lib, icons, pages)` adds a product's own pages."""
-    if theme is not None:
-        apply_theme(theme)
+def draw_library(s: Script, extra=None) -> dict:
+    """The library pages on `s`; returns its components by key. `extra(s, lib, icons, pages)` adds a product's page."""
     icons = read_icons()
     icons.update(THEME.extra_icons)
-    s = Script()
     define_tokens(s)
     s.cmd("page.rename", {"name": "Capa"})
-    cover = None  # the first page; filled by build_cover through the current page
-    pages = {}
-    for title in (
-        "Fundamentos",
-        "Ícones",
-        "Componentes",
-        "Padrões de tela",
-        "Telas · Entrada e Sistema",
-        "Telas · Organização",
-        "Telas · Conta e Plataforma",
-        "Interações",
-        "Temas",
-    ):
-        pages[title] = s.cmd("page.add", {"name": title}, keep=True)
+    titles = ("Fundamentos", "Ícones", "Componentes", "Padrões de tela", "Interações", "Temas")
+    pages = {title: s.cmd("page.add", {"name": title}, keep=True) for title in titles}
     s.cmd("page.select", {"id": pages["Fundamentos"]})
     define_styles(s, None)
     build_foundations(s)
@@ -179,42 +146,17 @@ def build(theme: Theme | None = None, out: Path = OUT, script: Path = SCRIPT, ex
     s.cmd("page.select", {"id": pages["Componentes"]})
     lib = build_components(s, icon_refs)
     s.cmd("page.select", {"id": pages["Padrões de tela"]})
-    screens = build_patterns(s, lib, icon_refs)
-    s.cmd("page.select", {"id": pages["Telas · Entrada e Sistema"]})
-    build_screen_group(s, lib, icon_refs, ENTRY_SCREENS)
-    s.cmd("page.select", {"id": pages["Telas · Organização"]})
-    build_screen_group(s, lib, icon_refs, ORG_SCREENS)
-    s.cmd("page.select", {"id": pages["Telas · Conta e Plataforma"]})
-    build_screen_group(s, lib, icon_refs, ACCOUNT_PLATFORM_SCREENS)
+    patterns = build_patterns(s, lib, icon_refs)
     s.cmd("page.select", {"id": pages["Interações"]})
     build_interactions(s, lib, icon_refs)
     s.cmd("page.select", {"id": pages["Temas"]})
-    build_patterns(s, lib, icon_refs, themes=True, only=screens)
-    # Also show Entry Login and Organization Home in Light vs Dark on Temas.
-    base_y = 4 * (900 + 160)
-    for idx, (label, fn) in enumerate((("Entrada · Login", screen_login), ("Organização · Início", screen_org_home))):
-        y = base_y + idx * (900 + 160)
-        fn(s, lib, icon_refs, 0, y, "Claro")
-        dark = fn(s, lib, icon_refs, 1440 + 160, y, "Escuro")
-        s.set(dark, name=f"{label} · Escuro")
+    build_patterns(s, lib, icon_refs, themes=True, only=patterns)
     if extra is not None:
         extra(s, lib, icon_refs, pages)
     s.cmd("page.select", {"index": 0})
-    build_cover(s, cover)
+    build_cover(s, None)
     s.cmd(
         "design.configure",
         {"preset": "recommended", "grid": 2, "radii": [2, 4, 6, 8, 12, 16, 999], "brand": [COLORS["tema/marca"][0]]},
     )
-    script.parent.mkdir(parents=True, exist_ok=True)
-    s.dump(script)
-    print(run(script, out)[-600:])
-    publish = script.with_name("publish.json")
-    publish.write_text(
-        json.dumps([{"command": "library.publish", "params": {"description": THEME.description}}], ensure_ascii=False),
-        encoding="utf-8",
-    )
-    print(run(publish, out, source=out)[-300:])
-
-
-if __name__ == "__main__":
-    build()
+    return lib
