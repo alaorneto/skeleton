@@ -64,6 +64,11 @@ class DocumentPolicy:
     such as a formatted text field of the record with its images. Alone on a line of the body
     (``{descricao}``) such a placeholder prints the formatted text, images included; anywhere else
     it is escaped text like the others. The images must be of the record the document is issued from.
+
+    ``external_reader(record, user) -> bool`` (#1445), declared in code, lets an external person
+    download in the portal the available documents of a record when it answers true, decided from
+    the live target on every request, like ``AttachmentPolicy.external_reader``; without it, no
+    document of the table ever leaves through the portal.
     """
 
     fields: tuple[str, ...] = ()
@@ -71,6 +76,7 @@ class DocumentPolicy:
     templates: tuple[str, ...] | None = None
     issue_action: str = "update"
     markdown_fields: tuple[str, ...] = ()
+    external_reader: Callable[[Any, Any], bool] | None = None
 
     def __post_init__(self):
         import re
@@ -93,6 +99,8 @@ class DocumentPolicy:
             raise ValueError("DocumentPolicy.issue_action is read, create or update.")
         if self.values is not None and not callable(self.values):
             raise TypeError("DocumentPolicy.values must be callable.")
+        if self.external_reader is not None and not callable(self.external_reader):
+            raise TypeError("DocumentPolicy.external_reader must be callable.")
         if isinstance(self.markdown_fields, str) or not all(isinstance(name, str) for name in self.markdown_fields):
             raise TypeError("DocumentPolicy.markdown_fields must be a tuple of placeholder names.")
         object.__setattr__(self, "markdown_fields", tuple(self.markdown_fields))
@@ -274,11 +282,23 @@ def register_core_specs():
             "organization",
             (),
         ),
+        "sk_tenancy.externalsignuppolicy": (
+            gettext_lazy("Inscrição no portal externo"),
+            gettext_lazy("Se uma app abre a inscrição de pessoas externas no portal; sem linha, desligada."),
+            "organization",
+            (),
+        ),
+        "sk_tenancy.externalsignup": (
+            gettext_lazy("Inscrições no portal externo"),
+            gettext_lazy("Pessoa admitida no portal pela inscrição de uma app, sem os dados que ela informou."),
+            "organization",
+            (),
+        ),
         "sk_tenancy.externalinvitation": (
             gettext_lazy("Convites do portal externo"),
             gettext_lazy("Convite de uma pessoa externa ao portal, emitido para um registro de uma app."),
             "organization",
-            ("token_digest",),
+            ("token_digest", "code_digest"),
         ),
         "sk_tenancy.organizationadmissionpolicy": (
             "Política de admissão",
@@ -974,13 +994,13 @@ def register_core_specs():
     # Personal data redacted in the audit (#189); the triggers name the person only by sysid.
     personal_fields = {
         "sk_accounts.user": ("email", "first_name", "last_name"),
-        "sk_accounts.userprofile": ("display_name",),
+        "sk_accounts.userprofile": ("display_name", "phone"),
         # Form data may carry anyone's personal data: the audit never copies it (#422).
         "sk_flows.flowinstance": ("data",),
         "sk_flows.flowsubmission": ("values",),
         "sk_billing.billingaccount": ("legal_name", "billing_email", "tax_id"),
-        # The invited address of an external person (#532).
-        "sk_tenancy.externalinvitation": ("email",),
+        # The invited address or phone of an external person (#532, #1422).
+        "sk_tenancy.externalinvitation": ("email", "phone"),
         # The address and content of an app's email until it is sent (#1205).
         "sk_integrations.appmail": ("recipient", "subject", "text", "html"),
         # The name typed on a member invitation (#1076).

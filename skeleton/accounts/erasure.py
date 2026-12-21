@@ -186,7 +186,10 @@ def _anonymize(person: User, *, using: str, now: Any) -> None:
     profile = UserProfile.all_objects.filter(user_id=person.pk).first()
     if profile is not None:
         profile.display_name, profile.timezone, profile.language, profile.color_scheme = "", "", "", ""
-        profile.save(update_fields=["display_name", "timezone", "language", "color_scheme"])
+        profile.phone, profile.phone_verified_at = "", None  # The verified phone of the portal (#1422).
+        profile.save(
+            update_fields=["display_name", "timezone", "language", "color_scheme", "phone", "phone_verified_at"]
+        )
     EmailAddress.objects.filter(user_id=person.pk).delete()
     # SOCIALACCOUNT_STORE_TOKENS is off and the runtime role only reads socialaccount_socialtoken:
     # delete without the cascade collector, whose (always empty) DELETE there would be refused.

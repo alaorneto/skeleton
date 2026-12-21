@@ -6,6 +6,8 @@ from . import views
 
 app_name = "documents"
 urlpatterns = [
+    # The portal of external people (#1445): download only, decided by the table's external reader.
+    path("portal/<uuid:organization_id>/documents/<uuid:document_id>/", views.portal_download, name="portal-download"),
     # Templates of documents, in the organization's settings area (#1185).
     path(f"{ORG}admin/documents/templates/", views.template_list, name="templates"),
     path(f"{ORG}admin/documents/templates/new/", views.template_create, name="template-create"),

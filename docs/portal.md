@@ -5,12 +5,12 @@ O portal é a superfície dedicada a **pessoas externas** — como clientes, pac
 ## Vínculo e política
 
 - A pessoa externa utiliza um `User` comum, autenticado pelo allauth. A condição de "externa" pertence ao vínculo **`ExternalAccess`** (organização, pessoa, app que a admitiu e status ativo), completamente separado de `Membership`. A mesma pessoa pode ser membro em uma organização e externa em outra — ou acumular ambos na mesma organização, caso em que o portal reconhece apenas o vínculo externo.
-- **`ExternalAccessPolicy`** controla se o portal está ativo na organização (desligado quando não há registro) e define a validade dos convites (padrão de 72 horas, configurável entre 1 e 720 horas). O administrador gerencia a política, os acessos e os convites pendentes em **Pessoas externas** (`/o/<org>/admin/external/`), exigindo a capacidade `external.manage`.
+- **`ExternalAccessPolicy`** controla se o portal está ativo na organização (desligado quando não há registro) e define a validade dos convites (padrão de 72 horas, configurável entre 1 e 720 horas). **`ExternalSignupPolicy`**, uma por app, abre a [inscrição](#inscrição-pelo-portal-1423) daquela app (desligada quando não há registro). O administrador gerencia a política, os acessos e os convites pendentes em **Pessoas externas** (`/o/<org>/admin/external/`), exigindo a capacidade `external.manage`.
 - A métrica de plano `external_people` contabiliza os acessos externos ativos e é verificada no momento do aceite; a métrica `members` nunca inclui pessoas externas ([cobrança](billing.md)).
 
 ## Convite e aceite (#532)
 
-O acesso ao portal ocorre exclusivamente por convite: não há autoinscrição externa.
+O acesso ao portal ocorre por convite, por email ou, quando a app declara um canal, por telefone ([abaixo](#convite-por-telefone-1422)), ou pela [inscrição](#inscrição-pelo-portal-1423) que a organização abre para uma app que reconhece a pessoa.
 
 1. **Emitir.** A app chama `ExternalAccessService().invite(actor=..., email=..., app_label=..., subject_ref=..., idempotency_key=...)` após autorizar sua própria ação (informando seu `app_label`, com a app ativa), ou um membro com `external.manage` emite o convite diretamente. `subject_ref` é um UUID opaco escolhido pela app para representar seu registro (por exemplo, o cliente). Qualquer convite aberto anterior para o mesmo par `(app_label, subject_ref)` é revogado; repetir a mesma `idempotency_key` devolve o convite existente sem reenviar email. Se o portal estiver desligado, a chamada retorna `Conflict("external_disabled")`.
 2. **Token.** O banco armazena apenas o resumo SHA-256 (`token_digest`). O token em claro aparece uma única vez, no link enviado por email (`/portal/invite/<org>/<token>/`). `token_digest` é sensível e redigido na auditoria; `email` é tratado como dado pessoal (`[REDACTED]` na auditoria).
@@ -31,20 +31,80 @@ def link_customer(access_id, user_id, subject_ref):
 register_external_admission("acme_customers", link_customer)
 ```
 
+### Convite por telefone (#1422)
+
+Para quem não usa email, a app convida pelo número: `invite(actor=..., phone="+5511912345678", app_label=..., subject_ref=..., idempotency_key=...)`, com **um** dos dois, `email` ou `phone`. O número vai em E.164 (`+`, o código do país e até 15 dígitos, sem espaços nem traços) e é dado pessoal como o email: `[REDACTED]` na auditoria, nunca em log, evento, erro ou URL.
+
+O núcleo não fala com provedor de mensagens: a app que convida declara no `ready()` o canal que entrega o link e o código, e recebe uma `ExternalPhoneMessage` depois do commit, com valores prontos.
+
+```python
+from skeleton.service_api.external import register_external_phone_channel
+
+
+def send_portal_message(message):
+    # message.kind: "invitation" (message.url é o link) ou "code" (message.code é o código).
+    # message.text já traz o texto em português, com o link ou o código.
+    WhatsAppOutbox.deliver_now(to=message.phone, text=message.text)
+
+
+register_external_phone_channel("acme_customers", send_portal_message)
+```
+
+- **O canal.** Roda depois do commit, no contexto de sistema da organização do convite e numa transação própria, como um job: a app chama os próprios serviços com `actor=None` para chegar à configuração do provedor e medir o consumo. Entregue a mensagem ao provedor e nunca registre, guarde nem publique o número, o link ou o código. Uma exceção do canal é registrada como `external.phone_delivery_failed`, só com o `sysid` do convite e o tipo da mensagem, e a pessoa pode pedir outro código. Sem canal declarado, o convite por telefone responde `InvalidInput`. Nos testes, `skeleton.testing.external.phone_channel_double(app_label)` toma o lugar do canal e guarda as mensagens.
+- **O aceite.** A pessoa abre o link, entra ou cria a conta pelo allauth e pede o código na própria página do convite, que mostra só os quatro últimos dígitos do número. O código tem 6 dígitos, vale por 10 minutos, serve só à conta que o pediu e é guardado apenas como resumo (`code_digest`, um HMAC da instância ligado ao convite, sensível e redigido na auditoria); pedir outro anula o anterior. O código vai só no corpo do `POST`. Com o código certo, o núcleo admite a pessoa como no convite por email (o mesmo manipulador da app, na mesma transação) e grava o número como o **telefone verificado** da conta (`UserProfile.phone`, com `phone_verified_at`).
+- **Limites e recusas.** Cinco códigos errados anulam o código; o pedido de código é limitado a 5 por hora por número, por conta e por IP; a confirmação, a 20 por hora por número, por conta e por IP. Código errado, vencido, reusado, de outra conta ou de outro convite, número de outro convite e limite atingido dão a mesma página neutra das recusas de hoje, e o convite não é aceito. Um convite por telefone nunca é aceito pelo caminho do email, nem um convite por email pelo código.
+- **Fora do escopo.** O telefone não é forma de entrar: a autenticação continua a do allauth, e SMS ou WhatsApp não são segundo fator.
+
+## Inscrição pelo portal (#1423)
+
+Uma app pode deixar entrar sem convite quem ela já conhece: a pessoa cria a conta, confirma o email, informa os dados que a app pede (data de nascimento e CPF, por exemplo) e só é admitida se a app a reconhecer. A app declara, no `ready()`, o formulário e o reconhecedor:
+
+```python
+from django import forms
+
+from skeleton.service_api.external import register_external_signup
+
+
+class PatientSignupForm(forms.Form):
+    birth_date = forms.DateField(label="Data de nascimento")
+    document = forms.CharField(label="CPF", max_length=11)
+
+
+def recognize_patient(*, user_id, email, data):
+    # Roda no system_context da organização, na transação da admissão.
+    patient = Patient.objects.filter(email=email, birth_date=data["birth_date"], document=data["document"]).first()
+    return patient.sysid if patient else None
+
+
+register_external_signup("acme_patients", form=PatientSignupForm, recognizer=recognize_patient)
+```
+
+- **A política.** Desligada por padrão, por organização e por app. O administrador a liga em **Pessoas externas** (seção "Inscrição pelo portal", que lista as apps ativas que declaram inscrição) ou pelo serviço (`configure_signup`). A página só existe com o portal ligado, a inscrição da app ligada e a app ativa na organização: em qualquer outro caso, `GET` e `POST` respondem 404.
+- **A página.** `/portal/signup/<org>/<app_label>/`, também no host da organização. Sem sessão, oferece entrar ou criar conta e volta à página; com o email da conta ainda não confirmado, pede a confirmação antes de mostrar o formulário. O formulário é o da app, enviado só por `POST`; um campo malformado volta com o erro do campo e não chega ao reconhecedor.
+- **O reconhecedor.** Recebe a conta (`user_id`), o email verificado dela e os dados limpos do formulário (`data`), e devolve o `subject_ref` de um registro da app ou `None`. O núcleo cria o `ExternalAccess`, grava uma linha `ExternalSignup` (quem, qual app, qual registro, qual acesso) e chama o [manipulador de admissão](#convite-e-aceite-532) da app com o `subject_ref`, tudo em `system_context(reason="external:signup")` e na mesma transação: uma falha desfaz tudo. Reconheça só pelo que a pessoa prova (o email verificado, por exemplo) somado ao que ela informa: dados que qualquer um pode saber, sozinhos, entregam o registro a quem os souber. A inscrição nunca cria registro da app nem admite sem o reconhecimento.
+- **A resposta neutra.** Não reconhecido, conta já admitida na organização (com acesso ativo ou revogado: só um convite reabre um acesso revogado), registro já ligado a um acesso ativo de outra pessoa e limite de plano (`external_people`) dão a mesma página, "Inscrição não concluída", com 400. Uma conta já admitida nem chega ao reconhecedor.
+- **Limites.** Por hora: 5 tentativas por pessoa, 20 por IP e 200 por organização, contadas antes do reconhecedor; além deles, a mesma página com 429. O limite da organização protege o cadastro da app de varredura distribuída, ao custo de poder fechar a inscrição por uma hora sob ataque.
+- **O que fica.** Os dados informados vão só para o reconhecedor: nunca para o banco, o log, a auditoria ou a URL. A auditoria registra a criação do acesso e da linha `ExternalSignup` (com `source=system:external:signup`); o log de segurança, o evento `external.signup` com o resultado e o `sysid` do acesso. `access_for` encontra o acesso tanto por convite aceito quanto por inscrição.
+- **Testes.** `skeleton.testing.external.external_signup(organization, app_label, form=..., recognizer=...)` declara a inscrição e a liga na organização durante o bloco.
+
 ## Serviço
 
 Métodos de `ExternalAccessService` ([API de serviços](service-api.md#catálogo-do-núcleo)):
 
 | Método | Autorização | Erros |
 |---|---|---|
-| `invite(*, actor, email, app_label, subject_ref, idempotency_key) -> ExternalInvitationInfo` | `external.manage` ou a própria app | `Forbidden`; `Conflict("external_disabled")`; `Unavailable`; `InvalidInput` |
+| `invite(*, actor, email=None, app_label, subject_ref, idempotency_key, phone=None) -> ExternalInvitationInfo` | `external.manage` ou a própria app; um de `email` e `phone` (desde 0.35.0) | `Forbidden`; `Conflict("external_disabled")`; `Unavailable`; `InvalidInput` (inclusive os dois contatos ou nenhum, telefone fora do E.164 ou sem canal da app) |
 | `revoke_invitation(*, actor, invitation_id, expected_revision)`, `resend_invitation(...) -> ExternalInvitationInfo` | `external.manage` ou a app do convite | `NotFound`; `Forbidden`; `Conflict("stale_revision")`; `InvalidInput` |
 | `accesses(*, actor, app_label=None, cursor=None, page_size=25) -> Page[ExternalAccessInfo]`, `invitations(*, actor)` | `external.manage` | `Forbidden` |
 | `access_for(*, actor, app_label, subject_ref) -> ExternalAccessInfo \| None` | `external.manage` ou a própria app | `Forbidden`; `InvalidInput` |
 | `revoke(*, actor, access_id, expected_revision) -> ExternalAccessInfo` | `external.manage` ou a app que admitiu a pessoa | `NotFound`; `Forbidden`; `Conflict("stale_revision")` |
 | `me(*, actor) -> ExternalAccessInfo` | apenas no portal (`allow_external=True`) | `Forbidden` fora do portal; `NotFound` |
+| `portal_url(*, actor, path="") -> str` (desde 0.35.0) | o contexto de uma organização, de membro ou de sistema (`allow_system`); o endereço não abre nada sem o acesso da pessoa | `InvalidInput` para caminho com esquema, `..`, `//`, `/` inicial ou consulta; `Unavailable` sem endereço público |
+| `signup_policy(*, actor, app_label) -> ExternalSignupPolicyInfo`, `configure_signup(*, actor, app_label, enabled, expected_revision) -> ExternalSignupPolicyInfo` (desde 0.35.0) | `external.manage`; a app declarou inscrição e está ativa na organização | `Forbidden`; `Conflict("stale_revision")`; `InvalidInput` |
 
-`ExternalAccessInfo` expõe `sysid`, `user_id`, `display_name`, `app_label`, `is_active` e `revision`. `ExternalInvitationInfo` expõe `sysid`, `email`, `app_label`, `subject_ref`, `expires_at`, `accepted` e `revision`.
+`ExternalAccessInfo` expõe `sysid`, `user_id`, `display_name`, `app_label`, `is_active` e `revision`. `ExternalInvitationInfo` expõe `sysid`, `email`, `app_label`, `subject_ref`, `expires_at`, `accepted`, `revision` e `phone` (vazio num convite por email; `email` fica vazio num convite por telefone). `ExternalSignupPolicyInfo` expõe `app_label`, `enabled` e `revision` (0 sem linha). `register_external_admission`, `register_external_phone_channel` e `register_external_signup` são funções de registro, não métodos de serviço.
+
+`portal_url` (#1448) dá à app o endereço absoluto do portal da organização, com o caminho de uma página dele (`portal_url(actor=None, path="apps/<app>/")`), para o aviso que ela manda por outro canal que não o e-mail do núcleo, de um job ou de um consumidor: o endereço próprio da organização quando ela tem um, senão o `SKELETON_PUBLIC_URL`. O texto do aviso nunca leva token, dado pessoal ou consulta no endereço.
 
 ## Superfície (#533)
 
@@ -54,7 +114,9 @@ Métodos de `ExternalAccessService` ([API de serviços](service-api.md#catálogo
 | `/portal/<org>/` | Apps com portal ativas na organização |
 | `/portal/<org>/apps/<label>/...` | Páginas de portal da app (`runtime.portal_urls`), no namespace `<label>_portal` |
 | `/api/v1/portal/<org>/apps/<label>/...` | API de portal da app (`runtime.portal_api_urls`), no namespace `<label>_portal_api`, somente por sessão |
-| `/portal/invite/<org>/<token>/` | Aceite de convite para o portal (no host da organização, aceito apenas para a organização do próprio site) |
+| `/portal/invite/<org>/<token>/` | Aceite de convite para o portal (no host da organização, aceito apenas para a organização do próprio site); no convite por telefone, também o pedido e a confirmação do código, só por `POST` |
+| `/portal/signup/<org>/<app_label>/` | [Inscrição](#inscrição-pelo-portal-1423) pela app, quando a organização a abriu (404 em qualquer outro caso) |
+| `/portal/<org>/files/<id>/`, `/portal/<org>/documents/<id>/` | Download de um anexo ([#534](#anexos-534)) ou de um documento gerado ([#1445](#documentos-gerados-1445)), decidido pelo leitor externo da tabela |
 
 - **Contexto.** Em `/portal/<org>/` e `/api/v1/portal/<org>/`, o middleware de tenant abre `external_context` em vez de `tenant_context`. Qualquer impedimento — ausência de acesso, membro sem acesso externo, portal desligado, outra organização ou uso de token Bearer — responde 404 (enquanto páginas redirecionam usuários anônimos para o login). A raiz `portal/` é reservada e não pode ser capturada por apps, assim como `platform/` e `admin/`.
 - **Estado da cobrança.** Se a organização estiver `suspended`, o portal exibe uma página neutra de serviço indisponível (503); se estiver `restricted`, opera em modo somente leitura (`GET` funciona e métodos não seguros retornam 403).
@@ -67,6 +129,10 @@ Métodos de `ExternalAccessService` ([API de serviços](service-api.md#catálogo
 ## Anexos (#534)
 
 Uma tabela libera anexos no portal declarando `AttachmentPolicy(max_bytes=..., types=(...), external_reader=pode_ler)`, em que `pode_ler(record, user)` verifica a ligação definida pela app (por exemplo, confirmando que o registro pertence ao cliente vinculado àquela pessoa e já foi liberado). O download ocorre em `/portal/<org>/files/<attachment_id>/`, e `FileService().external_download_url` gera o endereço ([arquivos](files.md#download-pelo-portal-534)). O portal não permite upload, remoção nem links públicos.
+
+## Documentos gerados (#1445)
+
+Uma tabela entrega no portal os documentos gerados dos seus registros (o PDF de uma receita, de um recibo) declarando `DocumentPolicy(..., external_reader=pode_ler)`, com a mesma regra dos anexos: `pode_ler(record, user)` confere a ligação da app com o registro alvo vivo, a cada pedido. O download ocorre em `/portal/<org>/documents/<document_id>/`, `DocumentService().external_documents` lista os disponíveis de um registro e `external_download_url` gera o endereço ([documentos](documents.md#download-pelo-portal-1445)). Só sai documento `available`; pendente, com falha, de outra organização, de tabela sem leitor, de app desligada ou recusado pelo leitor responde 404, como o que não existe. Cada entrega fica no log de segurança só com o `sysid` do documento. O portal não emite nem refaz documentos.
 
 ## Notificações (#535)
 
@@ -110,9 +176,9 @@ A exportação de dados pessoais lista os acessos externos (organização, app, 
 
 ## O que não existe
 
-- **Autoinscrição externa:** o acesso é concedido apenas por convite.
+- **Inscrição sem reconhecimento:** a inscrição só admite quem a app reconhece, e nunca cria registro da app.
 - **Token Bearer para pessoa externa:** o portal funciona somente por sessão; tokens nunca abrem `external_context`.
-- **Upload, remoção ou restauração de anexos pelo portal**, assim como links públicos ou assinados de arquivo.
+- **Upload, remoção ou restauração de anexos pelo portal**, assim como links públicos ou assinados de arquivo, e **emissão de documentos pelo portal**.
 - **Central de notificações no portal:** avisos a pessoas externas seguem apenas por email.
 - **Gateway genérico de registros no portal** e qualquer privilégio de membro, mesmo para quem também seja membro da organização.
 - **MFA obrigatória por organização para pessoas externas:** prevalece a preferência individual da pessoa.

@@ -181,8 +181,10 @@ def test_only_the_expected_core_service_methods_are_open_to_external_people():
                 marked += [
                     f"{name}.{method}" for method, spec in value.service_methods().items() if spec.allow_external
                 ]
-    # #532, #534; #741: the calling app's own sequence and event type, only from its allow_external method.
+    # #532, #534, #1445; #741: the calling app's own sequence and event type, only from its allow_external method.
     assert sorted(marked) == [
+        "DocumentService.external_documents",
+        "DocumentService.external_download_url",
         "EventService.publish",
         "ExternalAccessService.me",
         "FileService.external_download_url",

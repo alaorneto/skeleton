@@ -171,3 +171,30 @@ class PolicyChangePasswordForm(PasswordPolicyMixin, GuideFieldsMixin, ChangePass
 
 class PolicySetPasswordForm(PasswordPolicyMixin, GuideFieldsMixin, SetPasswordForm):
     pass
+
+
+class PhoneCodeForm(forms.Form):
+    """The one-time code sent to the phone of a portal invitation (#1422), typed on a numeric keypad.
+
+    Drawn like the code of the authenticator (``mfa_forms.CODE_ATTRS``); the value goes only in the
+    body of the POST, never in the URL, and is never kept by the form.
+    """
+
+    code = forms.CharField(
+        label=gettext_lazy("Código"),
+        max_length=6,
+        min_length=6,
+        help_text=gettext_lazy("Os 6 dígitos da mensagem que enviamos ao seu telefone."),
+        widget=forms.TextInput(
+            attrs={
+                "inputmode": "numeric",
+                "autocomplete": "one-time-code",
+                "placeholder": "___ ___",
+                "maxlength": "6",
+                "class": "otp-input",
+                "data-otp": "6",
+                "spellcheck": "false",
+                "autocapitalize": "none",
+            }
+        ),
+    )
