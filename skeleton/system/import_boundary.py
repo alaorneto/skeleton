@@ -79,7 +79,9 @@ PUBLIC_CORE_NAMES: dict[str, frozenset[str] | None] = {
     # screen, the platform's included (#1285): registration in AppConfig.ready().
     "skeleton.system.administration": frozenset({"register_admin_handler", "register_admin_requirement"}),
     # Widgets of the organization dashboard (#620): registration in AppConfig.ready().
-    "skeleton.system.dashboard_widgets": frozenset({"DashboardWidget", "register_dashboard_widget"}),
+    "skeleton.system.dashboard_widgets": frozenset(
+        {"DashboardWidget", "HomeHeading", "register_dashboard_widget", "register_home_heading"}
+    ),
     # Providers (#1245) and context signals (#1382) of the global search: registered in AppConfig.ready().
     "skeleton.system.search_providers": frozenset(
         {

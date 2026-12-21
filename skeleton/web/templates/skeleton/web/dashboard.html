@@ -2,16 +2,23 @@
 {% load i18n %}{% comment %}
 Início interno da organização (#624): os blocos publicados em Configuração › Página inicial ou o
 padrão (aplicativos, minhas tarefas, notificações). A saída da organização fica em
-Configuração › Você › Seu vínculo (#1029), não aqui.
+Configuração › Você › Seu vínculo (#1029), não aqui. As apps preenchem três regiões para a pessoa
+(#1483): `now` (o destaque do topo), `main` e `side`; sem elas, valem os blocos.
 {% endcomment %}{% block title %}{{ organization.name }} · {{ site_name }}{% endblock %}
 {% block content %}
 {% if preview %}<div class="message warning mb-6" role="status">{% include "skeleton/web/components/icon.html" with name="info" %}<div class="min-w-0">{% if published %}{% translate "Pré-visualização do início publicado." %}{% else %}{% translate "Pré-visualização: este início ainda não está publicado; os membros veem o padrão." %}{% endif %} <a href="{{ back_url }}">{% translate "Voltar ao editor" %}</a></div></div>{% endif %}
 <div class="page-header">
   <div class="min-w-0">
-    <p class="page-eyebrow">{% translate "Início" %}</p>
-    <h1>{{ organization.name }}</h1>
+    {% if heading %}<p class="page-eyebrow">{{ organization.name }}</p>
+    <h1>{{ heading.title }}</h1>{% if heading.line %}<p class="page-description">{{ heading.line }}</p>{% endif %}
+    {% else %}<p class="page-eyebrow">{% translate "Início" %}</p>
+    <h1>{{ organization.name }}</h1>{% endif %}
   </div>
 </div>
 {% if setup_wizard_card %}{% include "skeleton/web/components/setup-wizard-card.html" %}{% endif %}
-{% include "skeleton/web/pages/blocks.html" %}
+{% if regions.now %}<div class="mb-6 space-y-4">{% for box in regions.now %}<div data-home-now="{{ box.name }}">{{ box.html }}</div>{% endfor %}</div>{% endif %}
+{% if regions.side %}<div class="home-grid">
+  <div class="min-w-0 space-y-6">{% include "skeleton/web/pages/home-region.html" with boxes=regions.main region="main" %}{% include "skeleton/web/pages/blocks.html" %}</div>
+  <div class="min-w-0 space-y-6">{% include "skeleton/web/pages/home-region.html" with boxes=regions.side region="side" %}</div>
+</div>{% else %}<div class="space-y-6">{% include "skeleton/web/pages/home-region.html" with boxes=regions.main region="main" %}{% include "skeleton/web/pages/blocks.html" %}</div>{% endif %}
 {% endblock %}

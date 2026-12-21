@@ -1,0 +1,4 @@
+{% load i18n %}{% comment %}
+Nada pendente, em uma linha (#1483): `message` troca o texto padrão. Para uma lista vazia dentro de um
+cartão; uma tabela vazia usa empty-row.html.
+{% endcomment %}<p class="nothing-pending">{% include "skeleton/web/components/icon.html" with name="check-circle" class="size-5 shrink-0 text-fg-success" only %}{% firstof message _("Nada precisa de você agora.") %}</p>

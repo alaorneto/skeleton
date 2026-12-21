@@ -14,10 +14,15 @@ so ``skeleton_slots`` lists it, and ``visible_widgets`` and ``render_widget`` fi
 with the slots' own rules. This registry stays the source of the widgets: the editor of the home
 page chooses them by name, and a contribution made with ``contribute`` to ``skeleton.dashboard``
 instead of ``register_dashboard_widget`` is reported by check ``skeleton.E056``.
+
+A widget with a ``region`` (#1483) is part of the home of whoever it is for, without anyone
+publishing it: ``now`` (the highlight on top), ``main`` and ``side``. It never appears in the editor.
+``register_home_heading`` lets an app say the title and the line of the home for a person.
 """
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -30,17 +35,27 @@ from .slots import CORE_OWNER, MAX_SLOT_LIMIT, Slot, SlotContribution, contribut
 
 __all__ = [
     "DASHBOARD_SLOT",
+    "HOME_REGIONS",
+    "HOME_REGIONS_CORE_MINIMUM",
     "DashboardWidget",
+    "HomeHeading",
     "WidgetContext",
     "dashboard_widget_problems",
     "dashboard_widgets",
     "get_dashboard_widget",
+    "home_heading",
     "register_dashboard_widget",
+    "register_home_heading",
     "visible_widgets",
     "widget_contribution",
 ]
 
 _NAME = re.compile(r"(?P<owner>[a-z][a-z0-9_]*)\.(?P<slug>[a-z0-9_]{1,40})")
+logger = logging.getLogger("skeleton.dashboard")
+
+# The places of the home an app may fill by itself (#1483), and the first core that has them.
+HOME_REGIONS = ("now", "main", "side")
+HOME_REGIONS_CORE_MINIMUM = "0.42.0"
 
 
 @dataclass(frozen=True)
@@ -53,6 +68,12 @@ class DashboardWidget:
     person's table permissions, or ``capability`` among their capabilities. ``deferred`` (#1166,
     the default): the dashboard draws the box with "Carregando…" and ``context`` runs in a request
     of its own, so a slow widget never delays the page; ``False`` runs it with the page, as before.
+
+    ``region`` (#1483) puts the box in the home by itself, with ``order`` inside its region, instead
+    of leaving it for the administrator to publish: ``now`` is the highlight on top (the template
+    draws its own panel, no frame), ``main`` the main column and ``side`` the second one. Then
+    ``visible(*, actor)`` says whether the box is for this person (it only hides) and ``context``
+    may return ``None``: nothing to show now.
     """
 
     name: str
@@ -64,6 +85,9 @@ class DashboardWidget:
     action: str = "read"
     capability: str = ""
     deferred: bool = True
+    region: str = ""
+    order: int = 100
+    visible: Callable[..., bool] | None = None
 
 
 # The organization dashboard as a slot of the core (#1055); declared in SystemConfig.ready().
@@ -84,13 +108,24 @@ class WidgetContext:
 
     The slot passes the subject (``organization_id``), which a widget does not take. ``dict()``
     keeps what the widget's rendering always did: anything but a mapping or pairs is an error of
-    the app (the neutral box, logged), never "nothing to show".
+    the app (the neutral box, logged), never "nothing to show", which only a box of a region has.
     """
 
     widget: DashboardWidget
 
-    def __call__(self, *, request: Any, actor: Any, organization_id: Any = None) -> dict[str, Any]:
-        return dict(self.widget.context(request=request, actor=actor))
+    def __call__(self, *, request: Any, actor: Any, organization_id: Any = None) -> dict[str, Any] | None:
+        data = self.widget.context(request=request, actor=actor)
+        return None if data is None and self.widget.region else dict(data)
+
+
+@dataclass(frozen=True)
+class _WidgetVisible:
+    """The widget's ``visible(*, actor)`` as the one of its slot contribution."""
+
+    widget: DashboardWidget
+
+    def __call__(self, *, actor: Any, organization_id: Any = None) -> bool:
+        return bool(self.widget.visible(actor=actor))
 
 
 def widget_contribution(widget: DashboardWidget) -> SlotContribution:
@@ -100,7 +135,9 @@ def widget_contribution(widget: DashboardWidget) -> SlotContribution:
         name=widget.name,
         owner_app=widget.owner_app,
         label=widget.label,
+        order=widget.order,
         context=WidgetContext(widget),
+        visible=_WidgetVisible(widget) if widget.visible is not None else None,
         template=widget.template,
         table_key=widget.table_key,
         action=widget.action,
@@ -151,7 +188,7 @@ def get_dashboard_widget(name: str) -> DashboardWidget | None:
 
 
 def visible_widgets(user: Any) -> tuple[DashboardWidget, ...]:
-    """Widgets of effective apps whose gate ``user`` passes, by name, in a fixed number of queries.
+    """Widgets of effective apps whose gate ``user`` passes, by order and name, in a fixed number of queries.
 
     Requires the tenant context of a request whose actor is ``user``. The filter is the one of the
     slots (``skeleton.system.slots.visible_among`` on ``skeleton.dashboard``): app states, table
@@ -169,8 +206,84 @@ def visible_widgets(user: Any) -> tuple[DashboardWidget, ...]:
     shown = visible_among(
         DASHBOARD_SLOT, [widget_contribution(widget) for widget in widgets], user=user, subject=subject
     )
-    names = {contribution.name for contribution in shown}
-    return tuple(widget for widget in widgets if widget.name in names)
+    return tuple(_registry[contribution.name] for contribution in shown)
+
+
+@dataclass(frozen=True)
+class HomeHeading:
+    """The title of the home for one person and the line under it, both plain text."""
+
+    title: Any
+    line: Any = ""
+
+
+_headings: dict[str, tuple[int, Callable[..., HomeHeading | None]]] = {}
+
+
+def register_home_heading(owner_app: str, heading: Callable[..., HomeHeading | None], *, order: int = 100) -> None:
+    """Register in ``AppConfig.ready()`` ``heading(*, actor) -> HomeHeading | None`` (#1483), one per app.
+
+    It runs with the page, in the request's tenant context and as the person, so it must be quick.
+    ``None`` leaves the title to the next app by ``order`` and, in the end, to the core.
+    """
+    if not isinstance(owner_app, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", owner_app) or not callable(heading):
+        raise ImproperlyConfigured("register_home_heading takes the label of the app and a callable.")
+    if owner_app in _headings and _headings[owner_app] != (order, heading):
+        raise ImproperlyConfigured(f"{owner_app} already registered its home heading.")
+    _headings[owner_app] = (order, heading)
+
+
+def home_heading(user: Any) -> HomeHeading | None:
+    """The heading of the first effective app with one for ``user``; an error costs only the heading."""
+    from django.core.exceptions import PermissionDenied
+    from django.db import transaction
+
+    from skeleton.tenancy.context import current_context
+
+    if not _headings or current_context().organization_id is None:
+        return None
+    from .applications import application_states
+
+    states = application_states()
+    for owner_app, (_, heading) in sorted(_headings.items(), key=lambda item: (item[1][0], item[0])):
+        if not states.get(owner_app, {}).get("effective"):
+            continue
+        try:
+            with transaction.atomic():  # A failed query of the app never breaks the page's transaction.
+                found = heading(actor=user)
+            if found is not None and not isinstance(found, HomeHeading):
+                raise TypeError("A home heading returns HomeHeading or None.")
+        except PermissionDenied:
+            continue
+        except Exception as error:  # noqa: BLE001 - the title of an app never takes the home down
+            logger.warning(
+                "home_heading_failed",
+                extra={"event": "home_heading_failed", "app_label": owner_app, "error_class": type(error).__name__},
+            )
+            continue
+        if found is not None:
+            return found
+    return None
+
+
+def _region_problems(widget: DashboardWidget) -> list[str]:
+    """The region, order and ``visible`` of a widget (#1483), and the core its app may start on."""
+    problems = []
+    if widget.region not in ("", *HOME_REGIONS):
+        problems.append(f"{widget.name}: region {widget.region!r} is not one of {', '.join(HOME_REGIONS)}")
+    if type(widget.order) is not int:
+        problems.append(f"{widget.name}: order must be an integer")
+    if widget.visible is not None and not callable(widget.visible):
+        problems.append(f"{widget.name}: visible is not callable")
+    if widget.region or widget.visible is not None or widget.order != 100:
+        from .checks.slots import _core_floor_problem
+
+        floor = _core_floor_problem(
+            widget.owner_app, feature="region, order and visible", minimum=HOME_REGIONS_CORE_MINIMUM, advice=""
+        )
+        if floor:
+            problems.append(f"{widget.name}: {floor[0]}")
+    return problems
 
 
 def dashboard_widget_problems() -> list[str]:
@@ -201,6 +314,7 @@ def dashboard_widget_problems() -> list[str]:
             problems.append(f"{widget.name}: action {widget.action!r} is not a table action")
         if not callable(widget.context):
             problems.append(f"{widget.name}: context is not callable")
+        problems.extend(_region_problems(widget))
         if not isinstance(widget.deferred, bool):
             problems.append(f"{widget.name}: deferred must be True or False")
         elif widget.deferred is False:  # Only an explicit False is new (#1166): True is the default.
