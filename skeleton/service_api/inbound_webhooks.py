@@ -6,7 +6,7 @@ The app declares each webhook in ``runtime.inbound_webhooks`` and registers it i
 
 The provider calls ``POST /hooks/<organization>/<app_label>/<code>/`` (no session, no CSRF). The core
 answers 404 for an undeclared webhook, an unknown organization or a disabled app, 413 above
-256 KB and 429 above the rate limit; it then opens ``system_context`` of the organization and calls
+256 KB (or ``max_body_bytes``) and 429 above the rate limit; it then opens ``system_context`` of the organization and calls
 ``verifier.verify(request)``. ``InboundRejected`` answers 401 and nothing is written. A verified call
 is recorded once per provider event id (a repeat answers 200 and enqueues nothing) with its body
 encrypted for a short time, and the app's job (``run_as="system"``, owned by the app) gets
@@ -71,17 +71,19 @@ class InboundEvent:
     event_type: str = ""
 
 
-def register_inbound_webhook(code: str, verifier: Any, handler_job: str) -> None:
+def register_inbound_webhook(code: str, verifier: Any, handler_job: str, *, max_body_bytes: int = 256 * 1024) -> None:
     """Bind ``"<app_label>.<code>"`` (declared in ``runtime.inbound_webhooks``) to its verifier and job.
 
     ``verifier`` has ``verify(request: InboundRequest) -> InboundEvent`` (raising ``InboundRejected``)
     and, for providers that confirm the URL with a GET, ``challenge(request) -> str | None``.
     ``handler_job`` is a job of the same app, ``run_as="system"``, with payload ``{"delivery_id": "uuid"}``.
+    ``max_body_bytes`` (since 0.41.0, #1495) is the largest call the webhook takes, up to 10 MiB, for a
+    provider that sends a document; keep the default for a provider that only sends notices.
     Call it in the app's ``AppConfig.ready()``; ``skeleton.E067`` checks the pairing.
     """
     from skeleton.integrations.inbound.registry import register
 
-    register(code, verifier, handler_job)
+    register(code, verifier, handler_job, max_body_bytes)
 
 
 @dataclass(frozen=True, slots=True)
