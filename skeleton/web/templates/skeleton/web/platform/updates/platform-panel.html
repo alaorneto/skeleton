@@ -1,6 +1,7 @@
 {% load i18n skeleton_format skeleton_deferred %}{% comment %}The agent's part of Atualizações da plataforma (#1165): a deferred region, so the page never waits for the agent. With the agent down, only this panel says so.{% endcomment %}{% if agent_error %}<div class="mb-5">{% include "skeleton/web/components/deferred-error.html" with message=agent_error %}</div>{% endif %}
 {% if inventory.error %}<div class="message error mb-5" role="alert">{% include "skeleton/web/components/icon.html" with name="error" %}<div class="min-w-0"><strong>{% translate "Divergência operacional:" %}</strong> {{ inventory.error }}. {% translate "O inventário não comprova um deployment coerente." %}</div></div>{% endif %}
 {% if inventory.quarantine.count %}<div class="message warning mb-5" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% blocktranslate trimmed count counter=inventory.quarantine.count %}O agente pôs de lado {{ counter }} arquivo de estado ilegível nos últimos dias e seguiu com os demais registros. O arquivo foi guardado, sem ser apagado.{% plural %}O agente pôs de lado {{ counter }} arquivos de estado ilegíveis nos últimos dias e seguiu com os demais registros. Os arquivos foram guardados, sem ser apagados.{% endblocktranslate %}{% if inventory.quarantine.last_at %} <span class="text-body-subtle">{% translate "Último:" %} {{ inventory.quarantine.last_at|moment }}</span>{% endif %}</div></div>{% endif %}
+{% if now %}<div class="mb-5">{% include "skeleton/web/components/now-card.html" with actions="skeleton/web/platform/updates/new-version-actions.html" %}</div>{% endif %}
 <div class="grid gap-5 lg:grid-cols-3">
   <div class="min-w-0 lg:col-span-2">
     {% if core_card %}{% include "skeleton/web/platform/updates/path.html" with card=core_card choose_target=True %}
@@ -36,7 +37,7 @@
     <div><dt>{% translate "Digest do núcleo" %}</dt><dd><code class="uuid">{{ inventory.core.digest }}</code>{% if inventory.core.digest_override %} {{ "digest_override"|marker }}{% endif %}</dd></div>
     {% if inventory.core.digest_override %}<div><dt>{% translate "Digest no índice da fonte" %}</dt><dd><code class="uuid">{{ inventory.core.digest_override.expected }}</code> <span class="text-body-subtle">· {% translate "aceito em" %} {{ inventory.core.digest_override.at|moment }}</span></dd></div>{% endif %}
   </dl>{% endif %}
-  {% if releases %}<h3 class="mt-4 mb-2 text-sm">{% translate "Versões do núcleo publicadas nas fontes" %}</h3>
+  {% if releases %}<h3 id="core-releases" class="mt-4 mb-2 text-sm">{% translate "Versões do núcleo publicadas nas fontes" %}</h3>
   <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Versão" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col">{% translate "Fonte" %}</th><th scope="col">{% translate "Notas" %}</th></tr></thead><tbody>
   {% for release in releases %}<tr><td data-label="{% translate "Versão" %}">{{ release.version }}</td><td data-label="{% translate "Situação" %}">{{ release.state|status_badge:"releases" }}</td><td data-label="{% translate "Fonte" %}">{{ release.source_id }}</td><td data-label="{% translate "Notas" %}">{{ release.notes }}</td></tr>{% endfor %}
   </tbody></table></div>{% endif %}

@@ -27,9 +27,11 @@ from django.views.decorators.http import require_http_methods, require_safe
 from packaging.version import InvalidVersion, Version
 
 from skeleton.accounts.reauthentication import recent_authentication_required
+from skeleton.common.exceptions import ConcurrentUpdate
 from skeleton.system.deployment_client import AgentError, sanitize_details
-from skeleton.system.models import ComponentInstallation
+from skeleton.system.models import ComponentInstallation, DeploymentOperation
 from skeleton.system.releases import (
+    RESCUE_PATH,
     accept_catalogue_digest,
     agent_client,
     invalidate_update_notice,
@@ -110,11 +112,13 @@ from .updates_common import (  # noqa: F401 - the facade of #1243
     guide_url,
     log_id_of,
     open_previews,
+    ready_plan,
     running_core,
 )
 from .updates_forms import (  # noqa: F401 - the facade of #929
     PACKAGE_ACTIONS,
     AgentSettingForm,
+    ApprovalForm,
     BoundedPackageUpload,
     ConfirmationForm,
     DigestAcceptForm,
@@ -146,6 +150,7 @@ from .updates_operation import (  # noqa: F401 - the facade of #1243
     _remedy,
     _rescue_code_rows,
     _rescue_event_rows,
+    approve_operation,
     cluster_restart,
     diagnostics,
     diagnostics_panel,
@@ -153,6 +158,7 @@ from .updates_operation import (  # noqa: F401 - the facade of #1243
     logs,
     logs_panel,
     operation,
+    operation_state,
     operations,
     prune,
     prune_panel,
@@ -183,6 +189,7 @@ from .updates_paths import (  # noqa: F401 - the facade of #1243
     toward_target,
     update_paths,
 )
+from .updates_progress import new_version_card, plan_title
 from .updates_sources import (  # noqa: F401 - the facade of #1243
     _actor_label,
     _actor_names,
@@ -248,6 +255,7 @@ __all__ = [
     "fetch_release",
     "installed",
     "operation",
+    "operation_state",
     "operations",
     "plan",
     "preview",
@@ -292,7 +300,8 @@ def _plan_page(
 
     The full form (operation, digests, app IDs) is the advanced, manual path, on a page of its
     own (one field form per page, #1104): it opens by itself when it comes back with an error or
-    when nothing came prefilled.
+    when nothing came prefilled. The summary only shows when something is missing (#1492): see
+    ``_prepare_plan``.
     """
     values = _plan_values(form)
     if manual is None:
@@ -303,7 +312,7 @@ def _plan_page(
         f"skeleton/web/platform/updates/{template}",
         _context(
             area_of(plan_action or values["action"]),
-            flow="choose",
+            flow="review",
             plan_manual=manual,
             plan_values=values,
             plan_heading=plan_heading(values, artifact),
@@ -317,6 +326,29 @@ def _plan_page(
         ),
         status=status,
     )
+
+
+def _prepare_plan(request, *, action, artifacts, artifact=None, agent_offer=None):
+    """Ask for the preview of a plan with its packages at hand (#1492), without a page in between.
+
+    The plan page opens only when something is missing: the release has no dependencies for this
+    server, its agent must come before the core, or the agent refuses the plan (then with what to add).
+    """
+    if (
+        artifact is not None
+        and artifact.get("kind") == "release"
+        and (not artifact.get("target") or (agent_offer or {}).get("before_core"))
+    ):
+        initial = {"action": action, "artifacts": artifacts}
+        return _plan_page(request, PlanForm(initial=initial), artifact=artifact, agent_offer=agent_offer)
+    form = PlanForm({"action": action, "artifacts": artifacts})
+    if not form.is_valid():
+        return _plan_page(request, form, status=400)
+    try:
+        plan_id = request_preview(user=request.user, **form.cleaned_data)
+    except (ValueError, RuntimeError, OSError) as exc:
+        return _preview_failure(request, form, exc)
+    return redirect("platform:updates-preview", plan_id=plan_id)
 
 
 def _agent_before_plan(request, *, identifiers=None, scope=None, selection=None):
@@ -414,7 +446,7 @@ def _agent_first(request, artifact, agent, *, identifiers=None, artifacts=None, 
         "skeleton/web/platform/updates/agent-first.html",
         _context(
             PLATFORM,
-            flow="choose",
+            flow="review",
             artifact=artifact,
             agent=agent,
             identifiers=identifiers,
@@ -478,6 +510,7 @@ def installed(request):
     ``?target=`` (the version chosen in the form of the core card) goes to the panel as is.
     """
     target = _text(request.GET.get("target"), 64)
+    pending = open_previews(PLATFORM)
     return render(
         request,
         "skeleton/web/platform/updates/platform.html",
@@ -486,7 +519,8 @@ def installed(request):
             "overview",
             core=running_core(),
             target=target if target and TARGET.fullmatch(target) else None,
-            pending=open_previews(PLATFORM),
+            pending=pending,
+            ready=ready_plan(pending),
             active=active_operations(),
             components=ComponentInstallation.objects.order_by("kind", "component_id"),
         ),
@@ -514,6 +548,11 @@ def platform_panel(request, target=None):
     if advice is None:
         mark_agent_first(paths, inventory.get("agent"))  # An agent without advice (compatibility).
     core_card = next((card for card in paths if card["component_id"] == CORE_COMPONENT), None)
+    releases = [
+        row
+        for row in status.get("releases") or ()
+        if isinstance(row, dict) and row.get("component_id") == CORE_COMPONENT
+    ]
     if advice is not None and core_card is not None and core_card["steps"]:
         mark = agent_first_mark(advice)
         if mark is not None:
@@ -536,11 +575,11 @@ def platform_panel(request, target=None):
             check=_check_summary(status),
             core_card=core_card,
             app_updates=sum(1 for card in paths if card["component_id"] != CORE_COMPONENT and card["latest"]),
-            releases=[
-                row
-                for row in status.get("releases") or ()
-                if isinstance(row, dict) and row.get("component_id") == CORE_COMPONENT
-            ],
+            releases=releases,
+            # A plan awaiting approval is already the first card of the page (#1492).
+            now=None if open_previews(PLATFORM) else new_version_card(core_card, running_core().get("version")),
+            release_notes=bool(core_card and core_card["steps"])
+            and any(row.get("notes") for row in releases if row.get("version") == core_card["steps"][0]["version"]),
         ),
         title=gettext("Núcleo e agente"),
         back="platform:updates",
@@ -702,10 +741,11 @@ def update_all_card(status, names=None):
 @require_safe
 def apps_overview(request):
     """Atualizações de aplicativos (#822): only what the database knows (#1165); the agent's panel loads after."""
+    pending = open_previews(APPS)
     return render(
         request,
         "skeleton/web/platform/updates/apps-area.html",
-        _context(APPS, "overview", pending=open_previews(APPS), active=active_operations()),
+        _context(APPS, "overview", pending=pending, ready=ready_plan(pending), active=active_operations()),
     )
 
 
@@ -736,6 +776,7 @@ def apps_panel(request):
             check=_check_summary(status),
             updates=[row for row in rows if row["update"]],
             apps=rows,
+            ready=bool(open_previews(APPS)),
             candidates=[
                 candidate
                 for candidate in install_candidates(status, inventory)
@@ -914,11 +955,8 @@ def _upload(request):
             if artifact.get("kind") == "agent":
                 return _agent_package_page(request, artifact)
             digest, action = upload_action(artifact)
-            return _plan_page(
-                request,
-                PlanForm(initial={"artifacts": digest, "action": action}),
-                artifact=artifact,
-                agent_offer=_agent_offer(artifact),
+            return _prepare_plan(
+                request, action=action, artifacts=digest, artifact=artifact, agent_offer=_agent_offer(artifact)
             )
         except (ValueError, RuntimeError, OSError) as exc:
             _error(request, exc)
@@ -1074,8 +1112,14 @@ def plan_summary(plan, inventory):
 @require_http_methods(["GET", "POST"])
 @recent_authentication_required(allow_get=True)
 def preview(request, plan_id):
-    """Follow a plan the agent prepares (#298). GET only reads; Continue (POST) records the operation."""
+    """Follow a plan the agent prepares (#298), then approve it or keep it for later (#1492).
+
+    GET only reads. ``intent=approve`` records the plan and approves it at once, bound to the digest
+    the page showed; any other POST only records it, waiting for approval.
+    """
     if request.method == "POST":
+        if request.POST.get("intent") == "approve":
+            return _approve_shown_plan(request, plan_id)
         try:
             row = record_preview(user=request.user, plan_id=plan_id)
         except (ValueError, RuntimeError, OSError) as exc:
@@ -1083,6 +1127,8 @@ def preview(request, plan_id):
             return redirect("platform:updates-preview", plan_id=plan_id)
         if getattr(row, "replaced", 0):
             messages.info(request, gettext("O plano anterior para os mesmos componentes foi substituído por este."))
+        if row.state == "preview":
+            messages.success(request, gettext("Plano guardado. Aprove quando quiser, enquanto a instalação não mudar."))
         return redirect("platform:updates-operation", operation_id=row.pk)
     try:
         status = preview_status(user=request.user, plan_id=plan_id)
@@ -1107,6 +1153,13 @@ def preview(request, plan_id):
         form.is_valid()
         return _preview_failure(request, form, _PreparationFailed(status, log_id=str(plan_id)))
     plan_data = status.get("plan") or {}
+    ready = status["state"] == "ready"
+    if ready and isinstance(plan_data.get("digest"), str):
+        recorded = DeploymentOperation.objects.filter(plan_digest=plan_data["digest"]).only("pk").first()
+        if recorded is not None:  # Kept for later or already approved: that page has its next step.
+            return redirect("platform:updates-operation", operation_id=recorded.pk)
+    inventory = _inventory() if ready else {}
+    generation = inventory.get("generation")
     return render(
         request,
         "skeleton/web/platform/updates/preview.html",
@@ -1114,13 +1167,47 @@ def preview(request, plan_id):
             area_of(plan_data.get("action") or source.get("action")),
             flow="review",
             plan_id=str(plan_id),
+            plan_title=plan_title(plan_data or source, "review", _component_names(inventory)),
+            # The installation changed while the plan was on screen: it can no longer run (#821).
+            stale=ready and type(generation) is int and generation != plan_data.get("generation"),
+            approval_form=ApprovalForm(
+                initial={"plan_digest": plan_data.get("digest")},
+                rolling=plan_data.get("rollout_mode") == "rolling",
+            )
+            if ready
+            else None,
+            rescue_path=RESCUE_PATH,
             plan_state=status["state"],
             preparing_message=preview_message(plan_progress(status)),
             plan=plan_data,
-            summary=plan_summary(plan_data, _inventory()) if status["state"] == "ready" else None,
+            summary=plan_summary(plan_data, inventory) if ready else None,
             theme_warnings=uninstall_theme_warnings(source),
         ),
     )
+
+
+def _approve_shown_plan(request, plan_id):
+    """Record and approve the plan the preview page showed, in one click (#1492).
+
+    Same guarantees as the approval of a kept plan: the digest posted is the one the page showed,
+    the row is locked and approved by its revision, and the generation is read from the agent again.
+    Anything that changed approves nothing and sends the person back to look.
+    """
+    form = ApprovalForm(request.POST, rolling=True)
+    if not form.is_valid():
+        messages.error(request, gettext("A confirmação não corresponde a este plano. Confira o plano de novo."))
+        return redirect("platform:updates-preview", plan_id=plan_id)
+    try:
+        row = record_preview(user=request.user, plan_id=plan_id, expected_digest=form.cleaned_data["plan_digest"])
+    except ConcurrentUpdate:
+        messages.error(request, gettext("O plano mudou desde que a página foi aberta. Confira o plano de novo."))
+        return redirect("platform:updates-preview", plan_id=plan_id)
+    except (ValueError, RuntimeError, OSError) as exc:
+        _error(request, exc)
+        return redirect("platform:updates-preview", plan_id=plan_id)
+    response = redirect("platform:updates-operation", operation_id=row.pk)
+    approve_operation(request, response, row.pk, revision=row.revision, force_window=form.cleaned_data["force_window"])
+    return response
 
 
 def preview_message(progress):
@@ -1314,7 +1401,7 @@ def _digest_page(
         "skeleton/web/platform/updates/digest.html",
         _context(
             PLATFORM if component == CORE_COMPONENT else APPS,
-            flow="choose",
+            flow="review",
             conflict=conflict,
             digest_form=form,
             prefix_length=12,
@@ -1373,7 +1460,7 @@ def accept_digest(request):
     if data["action"] and plan.is_valid() and data["action"] not in {"uninstall", "reinstall"}:
         # A fetch while assembling a plan (#1155): the plan goes on with every digest so far.
         artifacts = list(dict.fromkeys([*plan.cleaned_data["artifacts"], plan_artifact(artifact)[0]]))
-        return _plan_page(request, PlanForm(initial={"action": data["action"], "artifacts": " ".join(artifacts)}))
+        return _prepare_plan(request, action=data["action"], artifacts=" ".join(artifacts))
     identifiers = {name: data[name] for name in ("component_id", "version", "source_id")}
     return _fetched_plan(request, identifiers, artifact)
 
@@ -1501,9 +1588,6 @@ def _fetched_plan(request, identifiers, artifact, message=None, *, automatic=Tru
         action = "update" if identifiers["component_id"] in _installed_components() else "install"
     if message:
         messages.success(request, message)
-    return _plan_page(
-        request,
-        PlanForm(initial={"action": action, "artifacts": digest}),
-        artifact=artifact,
-        agent_offer=_agent_offer(artifact),
-    )
+    # After the wait (``automatic`` off) the agent is already the one this step asked for.
+    offer = _agent_offer(artifact) if automatic else None
+    return _prepare_plan(request, action=action, artifacts=digest, artifact=artifact, agent_offer=offer)

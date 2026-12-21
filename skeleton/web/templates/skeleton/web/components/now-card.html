@@ -1,0 +1,9 @@
+{% load i18n skeleton_format %}{% comment %}What matters now (#1492): the first card of a page about a process, with one sentence about where it stands and what to do. "now" = {label, title, body, chips}, each chip with the state code that colours it and its text; "actions" is the template of its buttons, "progress" the template that replaces the body while something runs. One card per page, always first.{% endcomment %}<section class="now-card" aria-labelledby="now-title">
+  <div class="now-card-text">
+    <p class="now-card-label">{{ now.label }}</p>
+    <h2 id="now-title">{{ now.title }}</h2>
+    {% if progress %}{% include progress %}{% elif now.body %}<p class="now-card-body">{{ now.body }}</p>{% endif %}
+    {% if now.chips %}<ul class="now-card-chips">{% for chip in now.chips %}<li>{{ chip.code|status_badge:chip.text }}</li>{% endfor %}</ul>{% endif %}
+  </div>
+  {% if actions %}<div class="now-card-actions">{% include actions %}</div>{% endif %}
+</section>

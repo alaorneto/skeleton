@@ -536,9 +536,10 @@ class PublisherConfirmForm(forms.Form):
         return cleaned
 
 
-class ConfirmationForm(forms.Form):
-    revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
-    plan_digest = forms.CharField(widget=forms.HiddenInput)
+class ApprovalForm(forms.Form):
+    """The approval on the preview page (#1492): the digest of the plan shown, and how to run it."""
+
+    plan_digest = forms.RegexField(regex=r"\A[0-9a-f]{64}\Z", widget=forms.HiddenInput)
     force_window = forms.BooleanField(
         required=False,
         label=gettext_lazy("Forçar janela de manutenção"),
@@ -551,6 +552,13 @@ class ConfirmationForm(forms.Form):
         super().__init__(*args, **kwargs)
         if not rolling:
             del self.fields["force_window"]  # Only a rolling-eligible plan in a cluster offers the choice (#682).
+
+
+class ConfirmationForm(ApprovalForm):
+    """The approval of a plan already kept: also the revision of its row (CAS)."""
+
+    plan_digest = forms.CharField(widget=forms.HiddenInput)
+    revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
 
 
 class RecoveryForm(forms.Form):

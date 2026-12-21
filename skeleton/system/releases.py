@@ -845,8 +845,12 @@ def preview_status(*, user, plan_id):
     return status
 
 
-def record_preview(*, user, plan_id):
-    """Mirror a ready plan as a DeploymentOperation in ``preview``; the same plan yields one row."""
+def record_preview(*, user, plan_id, expected_digest=None):
+    """Mirror a ready plan as a DeploymentOperation in ``preview``; the same plan yields one row.
+
+    ``expected_digest`` binds the record to the plan the person was shown (#1492): any other plan
+    raises ``ConcurrentUpdate`` and nothing is recorded.
+    """
     status = preview_status(user=user, plan_id=plan_id)
     if status["state"] != "ready":
         raise DeploymentUnavailable("The deployment plan is not ready.")
@@ -862,6 +866,8 @@ def record_preview(*, user, plan_id):
     action = plan.get("action")
     if action not in {"install", "update", "uninstall", "reinstall", "core_update"}:
         raise DeploymentUnavailable("Invalid agent preview response.")
+    if expected_digest is not None and plan["digest"] != expected_digest:
+        raise ConcurrentUpdate("The deployment plan is not the one that was shown.")
     existing = DeploymentOperation.objects.filter(plan_digest=plan["digest"]).first()
     if existing is not None:
         return existing

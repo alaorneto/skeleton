@@ -52,8 +52,7 @@ AREAS = {
         "eyebrow": gettext_lazy("Plataforma"),
         "title": gettext_lazy("Atualizações da plataforma"),
         "description": gettext_lazy(
-            "Veja a versão do núcleo e do agente de deployment e atualize a plataforma. "
-            "Nada é aplicado sem que você confira o impacto e aprove."
+            "Versão do núcleo e do agente de deployment. Nada é aplicado sem você conferir e aprovar."
         ),
         "tabs": (
             ("overview", gettext_lazy("Visão geral"), "platform:updates", ""),
@@ -62,8 +61,6 @@ AREAS = {
             ("publishers", gettext_lazy("Publicadores"), "platform:updates-publishers", ""),
             ("rescue", gettext_lazy("Resgate"), "platform:updates-rescue", ""),
             ("diagnostics", gettext_lazy("Diagnóstico"), "platform:updates-diagnostics", ""),
-            ("settings", gettext_lazy("Ajustes do agente"), "platform:updates-agent-settings", ""),
-            ("upload", gettext_lazy("Enviar pacote"), "platform:updates-upload", "?area=platform"),
         ),
     },
     APPS: {
@@ -84,12 +81,25 @@ AREAS = {
 }
 
 
-# The steps of one plan (#823): the only numbered sequence of the area.
+# The title of each page of an area (#1492): what the browser tab, the heading and the trail say.
+# "settings" and the platform's "upload" have no tab: they open from the "…" menu of the overview.
+PAGE_TITLES = {
+    "history": gettext_lazy("Histórico de atualizações"),
+    "sources": gettext_lazy("Fontes"),
+    "publishers": gettext_lazy("Publicadores"),
+    "rescue": gettext_lazy("Resgate"),
+    "diagnostics": gettext_lazy("Diagnóstico"),
+    "settings": gettext_lazy("Ajustes do agente"),
+    "upload": gettext_lazy("Enviar pacote"),
+}
+
+
+# The steps of one plan (#823, #1492): the only numbered sequence of the area. Choosing is a click on
+# the overview, and approving happens on the very screen that shows the impact.
 FLOW_STEPS = (
-    ("choose", gettext_lazy("Escolher")),
-    ("review", gettext_lazy("Conferir o impacto")),
-    ("approve", gettext_lazy("Aprovar")),
+    ("review", gettext_lazy("Conferir")),
     ("follow", gettext_lazy("Acompanhar")),
+    ("result", gettext_lazy("Resultado")),
 )
 
 
@@ -106,8 +116,11 @@ def _area(value):
     return value if value in AREAS else PLATFORM
 
 
-def _context(area, tab=None, *, flow=None, **values):
-    """The area (menu, header and tabs) and, on the pages of one plan, its step (#822, #823)."""
+def _context(area, tab=None, *, flow=None, trail=(), **values):
+    """The area (menu, header and tabs) and, on the pages of one plan, its step (#822, #823).
+
+    ``trail`` adds links between the area and the page on the breadcrumbs: ``[{label, url}]`` (#1492).
+    """
     meta = AREAS[_area(area)]
     tabs = [
         {"id": tab_id, "label": label, "url": reverse(url_name) + query, "current": tab_id == tab}
@@ -124,6 +137,9 @@ def _context(area, tab=None, *, flow=None, **values):
         "platform_section": meta["section"],
         "area": _area(area),
         "area_meta": {**meta, "url": reverse(meta["url_name"]), "tabs": tabs},
+        "area_tabs_shown": any(item["current"] for item in tabs) and len(tabs) > 1,
+        "page_name": PAGE_TITLES.get(tab),
+        "trail": trail,
         "flow_steps": steps,
         "updates_help": guide_url(),
         **values,
@@ -273,8 +289,11 @@ def guide_url():
     return f"{_documentation_base()}/updates.md"
 
 
-def describe_plan(plan):
-    """What a plan installs or takes out, for a list (#821): "Núcleo 0.9.0", "org.example.notes 1.4.0"."""
+def describe_plan(plan, names=None):
+    """What a plan installs or takes out, for a list (#821): "Núcleo 0.9.0", "org.example.notes 1.4.0".
+
+    ``names`` gives the readable name of an app by its id (#1492); without it, the id is shown.
+    """
     if not isinstance(plan, dict):
         return ""
     components = plan.get("components") if isinstance(plan.get("components"), list) else []
@@ -285,16 +304,24 @@ def describe_plan(plan):
     }
     parts = []
     for component in sorted(plan_scope(plan), key=lambda item: (item != CORE_COMPONENT, item)):
-        name = gettext("Núcleo") if component == CORE_COMPONENT else component
+        name = gettext("Núcleo") if component == CORE_COMPONENT else (names or {}).get(component) or component
         version = None if plan.get("action") == "uninstall" else _text(versions.get(component), 64)
         parts.append(f"{name} {version}" if version else name)
     return ", ".join(parts)
 
 
+def running_app_names():
+    """Readable names of the apps loaded in this process, by id: no agent call for a list (#1492)."""
+    from skeleton.system.app_registry import all_apps
+
+    return {manifest.app_id: str(manifest.label) for manifest in all_apps() if manifest.app_id}
+
+
 def _described(rows):
     rows = list(rows)
+    names = running_app_names() if rows else {}
     for row in rows:
-        row.target = describe_plan(row.plan)
+        row.target = describe_plan(row.plan, names)
     return rows
 
 
@@ -303,6 +330,22 @@ def open_previews(area):
     rows = DeploymentOperation.objects.filter(state="preview").order_by("-created_at")
     rows = rows.filter(operation="core_update") if area == PLATFORM else rows.exclude(operation="core_update")
     return _described(rows[:10])
+
+
+def ready_plan(pending):
+    """The newest plan awaiting approval as the first card of its area (#1492), or ``None``."""
+    from skeleton.system.models import ComponentInstallation
+
+    from .updates_progress import ready_plan_card
+
+    if not pending:
+        return None
+    return ready_plan_card(
+        pending[0],
+        core_version=running_core().get("version"),
+        installed=dict(ComponentInstallation.objects.values_list("component_id", "version")),
+        names=running_app_names(),
+    )
 
 
 def active_operations():

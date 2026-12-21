@@ -281,6 +281,11 @@ svg[data-icon] {
     }
   }
 
+  /* O menu de uma linha (#1492) sai da área de rolagem da tabela enquanto está aberto. */
+  .table-scroll:has(.more-menu[open]) {
+    @apply overflow-visible;
+  }
+
   /* Item destrutivo de menu (#1259): sempre o último, depois de .dropdown-separator. */
   .dropdown-separator {
     @apply my-1 border-t border-default;
@@ -840,6 +845,28 @@ svg[data-icon] {
   }
   .pending-detail {
     @apply block text-[0.8125rem]/5 text-body-subtle;
+  }
+  /* O que importa agora (#1492): o primeiro cartão de uma página sobre um processo. */
+  .now-card {
+    @apply flex min-w-0 flex-wrap items-center justify-between gap-x-6 gap-y-4 rounded-card border border-brand-subtle bg-brand-softer p-5 [overflow-wrap:anywhere] sm:p-6;
+    & h2 {
+      @apply mt-1;
+    }
+  }
+  .now-card-text {
+    @apply min-w-0 flex-1 basis-72;
+  }
+  .now-card-label {
+    @apply text-xs/5 font-medium text-fg-brand;
+  }
+  .now-card-body {
+    @apply mt-1 text-sm/6 text-body;
+  }
+  .now-card-chips {
+    @apply mt-2 flex flex-wrap gap-2;
+  }
+  .now-card-actions {
+    @apply flex flex-wrap items-center gap-2;
   }
   .card-heading {
     @apply mb-4 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1;
