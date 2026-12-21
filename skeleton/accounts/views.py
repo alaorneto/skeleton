@@ -72,6 +72,8 @@ def external_invitation_view(request, organization_id, token):
         proof = external.validate(organization_id, token)
     except ValidationError:
         return render(request, "account/invitation_invalid.html", status=400)
+    if proof.phone:
+        return _external_phone_invitation(request, organization_id, token, proof)
     if request.method == "POST":
         if not request.user.is_authenticated:
             return redirect(reverse_login(request.path))
@@ -84,6 +86,45 @@ def external_invitation_view(request, organization_id, token):
             return render(request, "account/invitation_invalid.html", status=400)
         return render(request, "account/external_invitation_accepted.html", {"organization_id": organization_id})
     return render(request, "account/external_invitation.html", {"invitation_email": proof.email})
+
+
+def _external_phone_invitation(request, organization_id, token, proof):
+    """A portal invitation by phone (#1422): sign in, ask for the code, then confirm it.
+
+    The page shows only the last digits of the number. ``send`` asks for a new code (sent by the
+    app's channel); ``confirm`` accepts with the code typed. The code travels only in the body of
+    the POST. Every refusal, a wrong code included, is the same neutral page.
+    """
+    from skeleton.accounts.forms import PhoneCodeForm
+    from skeleton.tenancy import external
+
+    page = {"phone_hint": external.masked_phone(proof.phone), "code_form": PhoneCodeForm()}
+    if request.method == "POST":
+        if not request.user.is_authenticated:
+            return redirect(reverse_login(request.path))
+        action = request.POST.get("action")
+        try:
+            if action == "send":
+                external.send_phone_code(
+                    user=request.user, organization_id=organization_id, token=token, ip=client_ip(request)
+                )
+                return render(request, "account/external_invitation_phone.html", {**page, "code_sent": True})
+            if action != "confirm":
+                return render(request, "account/invitation_invalid.html", status=400)
+            external.accept_phone(
+                user=request.user,
+                organization_id=organization_id,
+                token=token,
+                code=request.POST.get("code", ""),
+                ip=client_ip(request),
+            )
+        except external.TooManyAttempts:
+            return render(request, "account/invitation_invalid.html", status=429)
+        except ValidationError:
+            # A wrong, expired or spent code, another account's code, a plan limit: the same answer.
+            return render(request, "account/invitation_invalid.html", status=400)
+        return render(request, "account/external_invitation_accepted.html", {"organization_id": organization_id})
+    return render(request, "account/external_invitation_phone.html", page)
 
 
 def reverse_login(next_path):

@@ -286,7 +286,7 @@ def register_core_specs():
             gettext_lazy("Convites do portal externo"),
             gettext_lazy("Convite de uma pessoa externa ao portal, emitido para um registro de uma app."),
             "organization",
-            ("token_digest",),
+            ("token_digest", "code_digest"),
         ),
         "sk_tenancy.organizationadmissionpolicy": (
             "Política de admissão",
@@ -982,13 +982,13 @@ def register_core_specs():
     # Personal data redacted in the audit (#189); the triggers name the person only by sysid.
     personal_fields = {
         "sk_accounts.user": ("email", "first_name", "last_name"),
-        "sk_accounts.userprofile": ("display_name",),
+        "sk_accounts.userprofile": ("display_name", "phone"),
         # Form data may carry anyone's personal data: the audit never copies it (#422).
         "sk_flows.flowinstance": ("data",),
         "sk_flows.flowsubmission": ("values",),
         "sk_billing.billingaccount": ("legal_name", "billing_email", "tax_id"),
-        # The invited address of an external person (#532).
-        "sk_tenancy.externalinvitation": ("email",),
+        # The invited address or phone of an external person (#532, #1422).
+        "sk_tenancy.externalinvitation": ("email", "phone"),
         # The address and content of an app's email until it is sent (#1205).
         "sk_integrations.appmail": ("recipient", "subject", "text", "html"),
         # The name typed on a member invitation (#1076).

@@ -10,7 +10,7 @@ O portal é a superfície dedicada a **pessoas externas** — como clientes, pac
 
 ## Convite e aceite (#532)
 
-O acesso ao portal ocorre exclusivamente por convite: não há autoinscrição externa.
+O acesso ao portal ocorre exclusivamente por convite: não há autoinscrição externa. O convite vai por email ou, quando a app declara um canal, por telefone ([abaixo](#convite-por-telefone-1422)).
 
 1. **Emitir.** A app chama `ExternalAccessService().invite(actor=..., email=..., app_label=..., subject_ref=..., idempotency_key=...)` após autorizar sua própria ação (informando seu `app_label`, com a app ativa), ou um membro com `external.manage` emite o convite diretamente. `subject_ref` é um UUID opaco escolhido pela app para representar seu registro (por exemplo, o cliente). Qualquer convite aberto anterior para o mesmo par `(app_label, subject_ref)` é revogado; repetir a mesma `idempotency_key` devolve o convite existente sem reenviar email. Se o portal estiver desligado, a chamada retorna `Conflict("external_disabled")`.
 2. **Token.** O banco armazena apenas o resumo SHA-256 (`token_digest`). O token em claro aparece uma única vez, no link enviado por email (`/portal/invite/<org>/<token>/`). `token_digest` é sensível e redigido na auditoria; `email` é tratado como dado pessoal (`[REDACTED]` na auditoria).
@@ -31,20 +31,44 @@ def link_customer(access_id, user_id, subject_ref):
 register_external_admission("acme_customers", link_customer)
 ```
 
+### Convite por telefone (#1422)
+
+Para quem não usa email, a app convida pelo número: `invite(actor=..., phone="+5511912345678", app_label=..., subject_ref=..., idempotency_key=...)`, com **um** dos dois, `email` ou `phone`. O número vai em E.164 (`+`, o código do país e até 15 dígitos, sem espaços nem traços) e é dado pessoal como o email: `[REDACTED]` na auditoria, nunca em log, evento, erro ou URL.
+
+O núcleo não fala com provedor de mensagens: a app que convida declara no `ready()` o canal que entrega o link e o código, e recebe uma `ExternalPhoneMessage` depois do commit, com valores prontos.
+
+```python
+from skeleton.service_api.external import register_external_phone_channel
+
+
+def send_portal_message(message):
+    # message.kind: "invitation" (message.url é o link) ou "code" (message.code é o código).
+    # message.text já traz o texto em português, com o link ou o código.
+    WhatsAppOutbox.deliver_now(to=message.phone, text=message.text)
+
+
+register_external_phone_channel("acme_customers", send_portal_message)
+```
+
+- **O canal.** Roda fora de qualquer contexto de tenant, depois do commit, como o envio do email: entregue a mensagem ao provedor (ou à fila da própria app) e nunca registre, guarde nem publique o número, o link ou o código. Uma exceção do canal é registrada como `external.phone_delivery_failed`, só com o `sysid` do convite e o tipo da mensagem, e a pessoa pode pedir outro código. Sem canal declarado, o convite por telefone responde `InvalidInput`. Nos testes, `skeleton.testing.external.phone_channel_double(app_label)` toma o lugar do canal e guarda as mensagens.
+- **O aceite.** A pessoa abre o link, entra ou cria a conta pelo allauth e pede o código na própria página do convite, que mostra só os quatro últimos dígitos do número. O código tem 6 dígitos, vale por 10 minutos, serve só à conta que o pediu e é guardado apenas como resumo (`code_digest`, um HMAC da instância ligado ao convite, sensível e redigido na auditoria); pedir outro anula o anterior. O código vai só no corpo do `POST`. Com o código certo, o núcleo admite a pessoa como no convite por email (o mesmo manipulador da app, na mesma transação) e grava o número como o **telefone verificado** da conta (`UserProfile.phone`, com `phone_verified_at`).
+- **Limites e recusas.** Cinco códigos errados anulam o código; o pedido de código é limitado a 5 por hora por número, por conta e por IP; a confirmação, a 20 por hora por número, por conta e por IP. Código errado, vencido, reusado, de outra conta ou de outro convite, número de outro convite e limite atingido dão a mesma página neutra das recusas de hoje, e o convite não é aceito. Um convite por telefone nunca é aceito pelo caminho do email, nem um convite por email pelo código.
+- **Fora do escopo.** O telefone não é forma de entrar: a autenticação continua a do allauth, e SMS ou WhatsApp não são segundo fator.
+
 ## Serviço
 
 Métodos de `ExternalAccessService` ([API de serviços](service-api.md#catálogo-do-núcleo)):
 
 | Método | Autorização | Erros |
 |---|---|---|
-| `invite(*, actor, email, app_label, subject_ref, idempotency_key) -> ExternalInvitationInfo` | `external.manage` ou a própria app | `Forbidden`; `Conflict("external_disabled")`; `Unavailable`; `InvalidInput` |
+| `invite(*, actor, email=None, app_label, subject_ref, idempotency_key, phone=None) -> ExternalInvitationInfo` | `external.manage` ou a própria app; um de `email` e `phone` (desde 0.35.0) | `Forbidden`; `Conflict("external_disabled")`; `Unavailable`; `InvalidInput` (inclusive os dois contatos ou nenhum, telefone fora do E.164 ou sem canal da app) |
 | `revoke_invitation(*, actor, invitation_id, expected_revision)`, `resend_invitation(...) -> ExternalInvitationInfo` | `external.manage` ou a app do convite | `NotFound`; `Forbidden`; `Conflict("stale_revision")`; `InvalidInput` |
 | `accesses(*, actor, app_label=None, cursor=None, page_size=25) -> Page[ExternalAccessInfo]`, `invitations(*, actor)` | `external.manage` | `Forbidden` |
 | `access_for(*, actor, app_label, subject_ref) -> ExternalAccessInfo \| None` | `external.manage` ou a própria app | `Forbidden`; `InvalidInput` |
 | `revoke(*, actor, access_id, expected_revision) -> ExternalAccessInfo` | `external.manage` ou a app que admitiu a pessoa | `NotFound`; `Forbidden`; `Conflict("stale_revision")` |
 | `me(*, actor) -> ExternalAccessInfo` | apenas no portal (`allow_external=True`) | `Forbidden` fora do portal; `NotFound` |
 
-`ExternalAccessInfo` expõe `sysid`, `user_id`, `display_name`, `app_label`, `is_active` e `revision`. `ExternalInvitationInfo` expõe `sysid`, `email`, `app_label`, `subject_ref`, `expires_at`, `accepted` e `revision`.
+`ExternalAccessInfo` expõe `sysid`, `user_id`, `display_name`, `app_label`, `is_active` e `revision`. `ExternalInvitationInfo` expõe `sysid`, `email`, `app_label`, `subject_ref`, `expires_at`, `accepted`, `revision` e `phone` (vazio num convite por email; `email` fica vazio num convite por telefone). `register_external_admission` e `register_external_phone_channel` são funções de registro, não métodos de serviço.
 
 ## Superfície (#533)
 
@@ -54,7 +78,7 @@ Métodos de `ExternalAccessService` ([API de serviços](service-api.md#catálogo
 | `/portal/<org>/` | Apps com portal ativas na organização |
 | `/portal/<org>/apps/<label>/...` | Páginas de portal da app (`runtime.portal_urls`), no namespace `<label>_portal` |
 | `/api/v1/portal/<org>/apps/<label>/...` | API de portal da app (`runtime.portal_api_urls`), no namespace `<label>_portal_api`, somente por sessão |
-| `/portal/invite/<org>/<token>/` | Aceite de convite para o portal (no host da organização, aceito apenas para a organização do próprio site) |
+| `/portal/invite/<org>/<token>/` | Aceite de convite para o portal (no host da organização, aceito apenas para a organização do próprio site); no convite por telefone, também o pedido e a confirmação do código, só por `POST` |
 | `/portal/<org>/files/<id>/`, `/portal/<org>/documents/<id>/` | Download de um anexo ([#534](#anexos-534)) ou de um documento gerado ([#1445](#documentos-gerados-1445)), decidido pelo leitor externo da tabela |
 
 - **Contexto.** Em `/portal/<org>/` e `/api/v1/portal/<org>/`, o middleware de tenant abre `external_context` em vez de `tenant_context`. Qualquer impedimento — ausência de acesso, membro sem acesso externo, portal desligado, outra organização ou uso de token Bearer — responde 404 (enquanto páginas redirecionam usuários anônimos para o login). A raiz `portal/` é reservada e não pode ser capturada por apps, assim como `platform/` e `admin/`.

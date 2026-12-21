@@ -8,15 +8,24 @@ email is the invited one gets (or gets back) its ``ExternalAccess``, the invitat
 the admission handler the app registered (``register_external_admission``) links the access to its
 record, in the same transaction: a failing handler undoes everything. Every refusal of a token
 (unknown, expired, used, revoked, another organization, another email) answers the same.
+
+An invitation by phone (#1422) names a number in E.164 instead of an email. The link and, on
+acceptance, a short-lived one-time code go out through the channel the inviting app declared
+(``register_external_phone_channel``), after the commit, with ready values; the core keeps only
+the digests. The account that asked for the code proves the number with it, within a limit of
+wrong attempts and of codes per number, account and IP; a wrong, expired, reused or foreign code
+answers like any other refusal. The accepting account gets the number as its verified phone.
 """
 
 from __future__ import annotations
 
 import hashlib
+import hmac
+import re
 import secrets
 from collections.abc import Callable
-from dataclasses import dataclass
-from datetime import timedelta
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -31,7 +40,15 @@ from django.utils.translation import gettext
 from skeleton.accounts.emails import normalize_email
 
 ACCEPT_ATTEMPTS_PER_HOUR = 20
+# The one-time code of a phone invitation (#1422): six digits, short-lived, few wrong attempts, and
+# few codes per number, account and IP in an hour.
+PHONE_CODE_DIGITS = 6
+PHONE_CODE_TTL_MINUTES = 10
+PHONE_CODE_ATTEMPTS = 5
+PHONE_CODES_PER_HOUR = 5
+PHONE_E164 = re.compile(r"\+[1-9][0-9]{7,14}")
 _handlers: dict[str, Callable[[UUID, UUID, UUID], None]] = {}
+_phone_channels: dict[str, Callable[[ExternalPhoneMessage], None]] = {}
 
 
 class InvalidExternalInvitation(ValidationError):
@@ -57,6 +74,47 @@ class ExternalProof:
     app_label: str
     subject_ref: UUID
     token_digest: str
+    phone: str = field(default="", repr=False)
+
+
+@dataclass(frozen=True)
+class ExternalPhoneMessage:
+    """What the app's phone channel delivers (#1422): the invitation link or the one-time code.
+
+    ``kind`` is ``"invitation"`` (``url`` is the link) or ``"code"`` (``code`` is the one-time
+    code); ``text`` is a ready Portuguese message with it. The number, the link, the code and the
+    text are secrets of the delivery: never log, store or put them in an event, an error or a URL.
+    """
+
+    organization_id: UUID
+    app_label: str
+    invitation_id: UUID
+    kind: str
+    expires_at: datetime
+    phone: str = field(repr=False)
+    text: str = field(repr=False)
+    url: str = field(default="", repr=False)
+    code: str = field(default="", repr=False)
+
+
+def register_external_phone_channel(app_label: str, sender: Callable[[ExternalPhoneMessage], None]) -> None:
+    """``sender(message)`` delivers the link and the code of the app's phone invitations, after the commit."""
+    if not isinstance(app_label, str) or not app_label or not callable(sender):
+        raise ValueError("register_external_phone_channel(app_label, sender) requires a label and a callable.")
+    existing = _phone_channels.get(app_label)
+    if existing is not None and existing is not sender:
+        raise ValueError(f"{app_label} already registered an external phone channel.")
+    _phone_channels[app_label] = sender
+
+
+def valid_phone(value: Any) -> bool:
+    """A number in E.164: ``+``, the country code and up to 15 digits in all, nothing else."""
+    return isinstance(value, str) and PHONE_E164.fullmatch(value) is not None
+
+
+def masked_phone(phone: str) -> str:
+    """The last four digits only, to tell the person which number the code goes to."""
+    return f"•••• {phone[-4:]}" if len(phone) >= 4 else "••••"
 
 
 def register_external_admission(app_label: str, handler: Callable[[UUID, UUID, UUID], None]) -> None:
@@ -141,18 +199,20 @@ def _message(organization: Any, email: str, url: str, hours: int) -> EmailMultiA
 def issue(
     *,
     actor: Any,
-    email: str,
+    email: str = "",
     app_label: str,
     subject_ref: UUID,
     idempotency_key: str = "",
     request: Any = None,
     by_app: bool = False,
+    phone: str = "",
 ) -> Any:
     """Invite an external person for ``(app_label, subject_ref)``; a live invitation for it is revoked.
 
     ``by_app`` means the calling app is ``app_label`` and authorized its own act; otherwise the
     actor needs ``external.manage``. A repeated ``idempotency_key`` returns the same invitation
-    without a new email.
+    without a new email or message. Exactly one of ``email`` and ``phone`` (E.164, #1422); a phone
+    invitation needs the app's phone channel, which delivers the link after the commit.
     """
     from skeleton.access.capabilities import EXTERNAL_MANAGE, require_capability
     from skeleton.accounts.services import normalized_email
@@ -165,6 +225,12 @@ def issue(
 
     if not by_app:
         require_capability(actor, EXTERNAL_MANAGE)
+    if bool(email) == bool(phone):
+        raise ValidationError({"__all__": gettext("Informe o email ou o telefone da pessoa, só um deles.")})
+    if phone and not valid_phone(phone):
+        raise ValidationError({"phone": gettext("Informe o telefone no formato internacional, como +5511912345678.")})
+    if phone and app_label not in _phone_channels:
+        raise ValidationError({"phone": gettext("A app não declarou um canal para enviar o convite por telefone.")})
     require_application_enabled(app_label)
     current = policy()
     if not current.enabled:
@@ -183,7 +249,8 @@ def issue(
             live.delete()  # The previous invitation of the same record stops validating.
         invitation = ExternalInvitation(
             organization=organization,
-            email=normalized_email(email),
+            email=normalized_email(email) if email else "",
+            phone=phone,
             app_label=app_label,
             subject_ref=subject_ref,
             token_digest=_digest(token),
@@ -195,9 +262,75 @@ def issue(
         url = shareable_url(request, organization_id, path)
         if url is None:
             raise ValidationError("Invitation email requires a request or SKELETON_PUBLIC_URL.")
+        if phone:
+            _schedule_phone(
+                ExternalPhoneMessage(
+                    organization_id=organization.pk,
+                    app_label=app_label,
+                    invitation_id=invitation.pk,
+                    kind="invitation",
+                    expires_at=invitation.expires_at,
+                    phone=phone,
+                    text=_invitation_text(organization, url, current.invitation_ttl_hours),
+                    url=url,
+                )
+            )
+            return invitation
         message = _message(organization, invitation.email, url, current.invitation_ttl_hours)
         schedule_mail(message, request=request, target_sysid=invitation.pk)
         return invitation
+
+
+def _organization_name(organization: Any) -> str:
+    from skeleton.tenancy.email_brand import email_brand
+
+    return email_brand()["name"] or organization.name
+
+
+def _invitation_text(organization: Any, url: str, hours: int) -> str:
+    from django.utils.translation import ngettext
+
+    return " ".join(
+        (
+            gettext("%(name)s convidou você para acessar o portal:") % {"name": _organization_name(organization)},
+            url,
+            ngettext("O convite expira em %(hours)d hora.", "O convite expira em %(hours)d horas.", hours)
+            % {"hours": hours},
+        )
+    )
+
+
+def _code_text(organization: Any, code: str) -> str:
+    return gettext(
+        "Seu código para entrar no portal de %(name)s é %(code)s. Ele vale por %(minutes)d minutos. Não o"
+        " compartilhe com ninguém."
+    ) % {"name": _organization_name(organization), "code": code, "minutes": PHONE_CODE_TTL_MINUTES}
+
+
+def _schedule_phone(message: ExternalPhoneMessage) -> None:
+    """Deliver through the app's phone channel after the commit; a failure is logged without data."""
+    import logging
+
+    from skeleton.common.context import current_context
+    from skeleton.common.logging import security_event
+
+    sender = _phone_channels[message.app_label]
+    context = current_context()
+
+    def deliver() -> None:
+        try:
+            sender(message)
+        except Exception as error:  # noqa: BLE001 - any channel failure is logged as a security event
+            security_event(
+                "external.phone_delivery_failed",
+                level=logging.ERROR,
+                context_snapshot=context,
+                error_class=type(error).__name__,
+                reason_code=message.kind,
+                target_sysid=str(message.invitation_id),
+            )
+
+    transaction.on_commit(deliver)
 
 
 def validate(organization_id: Any, token: Any) -> ExternalProof:
@@ -214,7 +347,13 @@ def validate(organization_id: Any, token: Any) -> ExternalProof:
         if organization is None or invitation is None:
             raise InvalidExternalInvitation()
         return ExternalProof(
-            invitation.pk, organization.pk, invitation.email, invitation.app_label, invitation.subject_ref, digest
+            invitation.pk,
+            organization.pk,
+            invitation.email,
+            invitation.app_label,
+            invitation.subject_ref,
+            digest,
+            phone=invitation.phone,
         )
 
 
@@ -233,12 +372,13 @@ def accept(*, user: Any, organization_id: Any, token: Any, ip: str | None = None
     """Accept an external invitation with the account whose verified email is the invited one."""
     from allauth.account.models import EmailAddress
 
-    from skeleton.common.entitlements import check_limit
     from skeleton.tenancy.context import system_context
-    from skeleton.tenancy.models import ExternalAccess, ExternalInvitation, Organization
+    from skeleton.tenancy.models import Organization
 
     _throttle(user, ip)
     proof = validate(organization_id, token)
+    if proof.phone or not proof.email:
+        raise InvalidExternalInvitation()  # A phone invitation is accepted only with its code.
     if not user.is_active or user.deleted_at or normalize_email(user.email) != proof.email:
         raise InvalidExternalInvitation()
     if not EmailAddress.objects.filter(user=user, email__iexact=proof.email, verified=True).exists():
@@ -246,29 +386,170 @@ def accept(*, user: Any, organization_id: Any, token: Any, ip: str | None = None
     with system_context(reason="external:validated", organization_id=organization_id):
         with transaction.atomic():
             organization = Organization.objects.select_for_update(no_key=True).get(pk=organization_id, is_active=True)
-            invitation = (
-                ExternalInvitation.objects.select_for_update()
-                .filter(pk=proof.sysid, token_digest=proof.token_digest, accepted_at__isnull=True)
-                .filter(expires_at__gt=timezone.now())
-                .first()
-            )
+            invitation = _live_invitation(proof)
             if invitation is None or not policy().enabled:
                 raise InvalidExternalInvitation()
-            access = ExternalAccess.objects.select_for_update().filter(user=user).first()
-            if access is None or not access.is_active:
-                check_limit(organization.pk, "external_people", 1)  # The plan's external people.
-            if access is None:
-                access = ExternalAccess(organization=organization, user=user, app_label=invitation.app_label)
-                access.save()
-            elif not access.is_active:
-                access.is_active = True
-                access.save(update_fields={"is_active"})
-            invitation.accepted_at, invitation.accepted_by, invitation.access = timezone.now(), user.pk, access
-            invitation.save(update_fields={"accepted_at", "accepted_by", "access"})
-            handler = _handlers.get(invitation.app_label)
-            if handler is not None:
-                handler(access.pk, user.pk, invitation.subject_ref)
-            return access
+            return _admit(user, organization, invitation)
+
+
+def _live_invitation(proof: ExternalProof) -> Any:
+    from skeleton.tenancy.models import ExternalInvitation
+
+    return (
+        ExternalInvitation.objects.select_for_update()
+        .filter(pk=proof.sysid, token_digest=proof.token_digest, accepted_at__isnull=True)
+        .filter(expires_at__gt=timezone.now())
+        .first()
+    )
+
+
+def _admit(user: Any, organization: Any, invitation: Any) -> Any:
+    """Create or reactivate the access, mark the invitation and run the app's handler, in one transaction."""
+    from skeleton.common.entitlements import check_limit
+    from skeleton.tenancy.models import ExternalAccess
+
+    access = ExternalAccess.objects.select_for_update().filter(user=user).first()
+    if access is None or not access.is_active:
+        check_limit(organization.pk, "external_people", 1)  # The plan's external people.
+    if access is None:
+        access = ExternalAccess(organization=organization, user=user, app_label=invitation.app_label)
+        access.save()
+    elif not access.is_active:
+        access.is_active = True
+        access.save(update_fields={"is_active"})
+    invitation.accepted_at, invitation.accepted_by, invitation.access = timezone.now(), user.pk, access
+    invitation.save(update_fields={"accepted_at", "accepted_by", "access"})
+    handler = _handlers.get(invitation.app_label)
+    if handler is not None:
+        handler(access.pk, user.pk, invitation.subject_ref)
+    return access
+
+
+def _phone_key(organization_id: Any, phone: str) -> str:
+    """A rate-limit key for the number that never holds the number (an HMAC of the instance)."""
+    from django.utils.crypto import salted_hmac
+
+    return salted_hmac("skeleton.external.phone", f"{organization_id}:{phone}").hexdigest()[:32]
+
+
+def _code_digest(invitation_id: Any, code: str) -> str:
+    """The stored form of a one-time code: an HMAC of the instance bound to the invitation."""
+    from django.utils.crypto import salted_hmac
+
+    return salted_hmac("skeleton.external.phone_code", f"{invitation_id}:{code}", algorithm="sha256").hexdigest()
+
+
+def _phone_throttle(scope: str, keys: list[str], limit: int) -> None:
+    from skeleton.common.ratelimit import hit
+
+    for key in keys:
+        if not hit(f"external:phone:{scope}:{key}", limit=limit, window_s=3600).allowed:
+            raise TooManyAttempts()
+
+
+def _phone_proof(user: Any, organization_id: Any, token: Any) -> ExternalProof:
+    proof = validate(organization_id, token)
+    if not proof.phone or not user.is_active or user.deleted_at:
+        raise InvalidExternalInvitation()
+    return proof
+
+
+def send_phone_code(*, user: Any, organization_id: Any, token: Any, ip: str | None = None) -> None:
+    """Send a new one-time code to the invited number, for this account (#1422); the previous one stops.
+
+    Limited per account, IP and number; the code is kept only as its digest and delivered by the
+    app's channel after the commit. Every refusal is ``InvalidExternalInvitation`` (or
+    ``TooManyAttempts`` over a limit).
+    """
+    from skeleton.tenancy.context import system_context
+    from skeleton.tenancy.models import Organization
+
+    _phone_throttle("send", [f"user:{user.pk}", *([f"ip:{ip}"] if ip else [])], PHONE_CODES_PER_HOUR)
+    proof = _phone_proof(user, organization_id, token)
+    _phone_throttle("send", [f"number:{_phone_key(organization_id, proof.phone)}"], PHONE_CODES_PER_HOUR)
+    if proof.app_label not in _phone_channels:
+        raise InvalidExternalInvitation()
+    code = "".join(secrets.choice("0123456789") for _ in range(PHONE_CODE_DIGITS))
+    with system_context(reason="external:validated", organization_id=organization_id):
+        with transaction.atomic():
+            organization = Organization.objects.get(pk=organization_id, is_active=True)
+            invitation = _live_invitation(proof)
+            if invitation is None or not policy().enabled:
+                raise InvalidExternalInvitation()
+            invitation.code_digest = _code_digest(invitation.pk, code)
+            invitation.code_expires_at = timezone.now() + timedelta(minutes=PHONE_CODE_TTL_MINUTES)
+            invitation.code_attempts = 0
+            invitation.code_requested_by = user.pk
+            invitation.save(update_fields={"code_digest", "code_expires_at", "code_attempts", "code_requested_by"})
+            _schedule_phone(
+                ExternalPhoneMessage(
+                    organization_id=organization.pk,
+                    app_label=invitation.app_label,
+                    invitation_id=invitation.pk,
+                    kind="code",
+                    expires_at=invitation.code_expires_at,
+                    phone=invitation.phone,
+                    text=_code_text(organization, code),
+                    code=code,
+                )
+            )
+
+
+def accept_phone(*, user: Any, organization_id: Any, token: Any, code: Any, ip: str | None = None) -> Any:
+    """Accept a phone invitation with the one-time code sent to the number for this account (#1422).
+
+    A wrong code counts an attempt on the invitation (committed even though the acceptance is
+    refused); past ``PHONE_CODE_ATTEMPTS`` the code stops working. The code is spent on success.
+    The accepting account gets the number as its verified phone. Every refusal is
+    ``InvalidExternalInvitation`` (or ``TooManyAttempts`` over a limit).
+    """
+    from skeleton.tenancy.context import system_context
+    from skeleton.tenancy.models import Organization
+
+    _throttle(user, ip)
+    proof = _phone_proof(user, organization_id, token)
+    _phone_throttle("verify", [f"number:{_phone_key(organization_id, proof.phone)}"], ACCEPT_ATTEMPTS_PER_HOUR)
+    well_formed = isinstance(code, str) and len(code) == PHONE_CODE_DIGITS and code.isascii() and code.isdigit()
+    with system_context(reason="external:validated", organization_id=organization_id):
+        with transaction.atomic():
+            organization = Organization.objects.select_for_update(no_key=True).get(pk=organization_id, is_active=True)
+            invitation = _live_invitation(proof)
+            if invitation is None or not policy().enabled:
+                raise InvalidExternalInvitation()
+            live = (
+                bool(invitation.code_digest)
+                and invitation.code_requested_by == user.pk
+                and invitation.code_expires_at is not None
+                and invitation.code_expires_at > timezone.now()
+                and invitation.code_attempts < PHONE_CODE_ATTEMPTS
+            )
+            if not live:
+                raise InvalidExternalInvitation()
+            if not well_formed or not hmac.compare_digest(_code_digest(invitation.pk, code), invitation.code_digest):
+                invitation.code_attempts += 1
+                invitation.save(update_fields={"code_attempts"})
+            else:
+                invitation.code_digest, invitation.code_expires_at = "", None
+                invitation.save(update_fields={"code_digest", "code_expires_at"})
+                access = _admit(user, organization, invitation)
+                _verify_phone(user, invitation.phone)
+                return access
+    # A wrong code: refused after the block, so the attempt it counted is kept.
+    raise InvalidExternalInvitation()
+
+
+def _verify_phone(user: Any, phone: str) -> None:
+    """The account's verified phone becomes the number the code proved."""
+    from skeleton.accounts.models import UserProfile
+
+    profile = UserProfile.objects.select_for_update().filter(user=user).first()
+    if profile is None:
+        profile = UserProfile(user=user)
+    profile.phone, profile.phone_verified_at = phone, timezone.now()
+    if profile._state.adding:
+        profile.save()
+    else:
+        profile.save(update_fields={"phone", "phone_verified_at"})
 
 
 def _require_manager(user: Any) -> None:
@@ -315,6 +596,7 @@ def resend_invitation(
     return issue(
         actor=user,
         email=invitation.email,
+        phone=invitation.phone,
         app_label=invitation.app_label,
         subject_ref=invitation.subject_ref,
         request=request,

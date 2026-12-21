@@ -70,6 +70,9 @@ def _identity(user: Any) -> dict[str, Any]:
             "language": profile.language,
             "timezone": profile.timezone,
             "color_scheme": profile.color_scheme,
+            # The phone proved by a code on a portal invitation (#1422).
+            "phone": profile.phone,
+            "phone_verified_at": profile.phone_verified_at,
         },
         "api_tokens": tokens,
     }

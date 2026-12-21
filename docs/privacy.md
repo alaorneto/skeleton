@@ -63,7 +63,7 @@ A Ajuda mostra a cada pessoa os artigos das apps das organizações dela, em qua
 
 Em `/profile/privacy/`, a pessoa baixa um ZIP com `dados.json` ([#190](https://github.com/alaorneto/skeleton/issues/190)). O arquivo traz:
 
-- a identidade (email, nomes, criação, último login) e o perfil (nome de exibição, idioma, fuso, tema);
+- a identidade (email, nomes, criação, último login) e o perfil (nome de exibição, idioma, fuso, tema e o telefone verificado num convite do portal, com a data da confirmação);
 - os metadados dos tokens de API: prefixo, nome, escopos, validade e revogação, nunca o digest;
 - em cada organização em que a pessoa tem vínculo ativo, o vínculo, as notificações recebidas (tipo, datas, alvo e snapshot), os metadados dos anexos que ela enviou, os formulários de fluxo que ela enviou (`flow_submissions`: fluxo, instância, etapa, data e valores, inclusive os sensíveis, que são dela; [#422](https://github.com/alaorneto/skeleton/issues/422)) e os acessos recentes (`recent_accesses`: conceito, `sysid` e horário; [#1384](https://github.com/alaorneto/skeleton/issues/1384)).
 
@@ -82,7 +82,7 @@ Um administrador da plataforma decide em `/platform/privacy/`, por POST com CSRF
 - email `anon-<sysid>@erased.invalid`, nomes vazios, `is_active=False`, senha inutilizável e senha local desligada;
 - `is_staff` e `is_superuser` desligados e todos os papéis limitados de plataforma revogados (exclusão lógica auditada pelos triggers), para que uma reativação futura, por qualquer caminho, não devolva poderes de plataforma a uma identidade anonimizada;
 - `auth_version` incrementado, então toda sessão aberta termina na próxima requisição;
-- perfil de volta ao padrão (nome de exibição, idioma, fuso e tema vazios);
+- perfil de volta ao padrão (nome de exibição, idioma, fuso, tema e telefone verificado vazios);
 - emails, contas sociais e autenticadores MFA da allauth apagados;
 - tokens de API revogados e excluídos, preferências de notificação e inscrições de push excluídas, e as linhas da caixa da plataforma apagadas ([avisos da plataforma](notifications.md#avisos-da-plataforma)).
 

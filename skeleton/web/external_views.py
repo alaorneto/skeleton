@@ -128,7 +128,7 @@ def _describe_invitation_revoke(request, organization_id, sysid):
     invitation = _invitation(request, sysid)
     return Confirmation(
         title=gettext("Revogar o convite"),
-        subject=invitation.email,
+        subject=invitation.email or invitation.phone,
         message=gettext(
             "O link enviado deixa de funcionar na hora. Para convidar a pessoa de novo, a app precisa enviar outro"
             " convite."

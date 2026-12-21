@@ -2,7 +2,8 @@
 
 An app invites the person for one of its records (``subject_ref``) after authorizing its own act,
 or a member with ``external.manage`` does; ``register_external_admission`` (re-exported here)
-declares the handler that links the accepted access to the app's record. Inside the portal,
+declares the handler that links the accepted access to the app's record, and
+``register_external_phone_channel`` the channel that delivers a phone invitation (#1422). Inside the portal,
 ``me`` is the only way to know who the external person is: the app's services marked
 ``allow_external`` start from it.
 """
@@ -15,6 +16,8 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
+from skeleton.tenancy.external import ExternalPhoneMessage
+
 from .base import ServiceAPI, service_method
 from .dto import DEFAULT_PAGE_SIZE, Page, as_uuid, paginate
 from .errors import Conflict, Forbidden, InvalidInput, NotFound
@@ -26,7 +29,9 @@ __all__ = [
     "ExternalAccessInfo",
     "ExternalAccessService",
     "ExternalInvitationInfo",
+    "ExternalPhoneMessage",
     "register_external_admission",
+    "register_external_phone_channel",
 ]
 
 
@@ -38,6 +43,20 @@ def register_external_admission(app_label: str, handler: Callable[[UUID, UUID, U
     from skeleton.tenancy.external import register_external_admission as register
 
     register(app_label, handler)
+
+
+def register_external_phone_channel(app_label: str, sender: Callable[[ExternalPhoneMessage], None]) -> None:
+    """Declare, from the app's ``ready()``, ``sender(message)`` that delivers its phone invitations (#1422).
+
+    ``message`` is an ``ExternalPhoneMessage``: the invitation link (``kind="invitation"``) when
+    the app invites, and the one-time code (``kind="code"``) when the person accepts. It runs after
+    the commit, with ready values, outside any tenant context: hand the message to the provider
+    quickly (or to the app's own queue) and never log, store or publish the number, the link or
+    the code. A failure is logged without them, and the person can ask for another code.
+    """
+    from skeleton.tenancy.external import register_external_phone_channel as register
+
+    register(app_label, sender)
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +78,8 @@ class ExternalInvitationInfo:
     expires_at: datetime
     accepted: bool
     revision: int
+    # The invited phone in E.164 (#1422), when the invitation is by phone; ``email`` is then empty.
+    phone: str = ""
 
 
 def _display_name(user: Any) -> str:
@@ -82,6 +103,7 @@ def invitation_info(invitation: Any) -> ExternalInvitationInfo:
         invitation.expires_at,
         invitation.accepted_at is not None,
         invitation.revision,
+        invitation.phone,
     )
 
 
@@ -127,19 +149,26 @@ class ExternalAccessService(ServiceAPI):
         self,
         *,
         actor: AbstractBaseUser,
-        email: str,
+        email: str | None = None,
         app_label: str,
         subject_ref: UUID,
         idempotency_key: str,
+        phone: str | None = None,
     ) -> ExternalInvitationInfo:
         """Invite an external person to the portal for one record of an app; a live invitation for it is revoked.
+
+        Exactly one of ``email`` and ``phone`` (desde 0.35.0, #1422). ``phone`` is a number in E.164
+        (``+5511912345678``), personal data like the email; the invitation by phone needs the app's
+        channel (``register_external_phone_channel``), and its acceptance a one-time code sent to
+        the number.
 
         Autorização: ``external.manage``, ou a própria app ``app_label`` depois de autorizar o ato dela;
         a app precisa estar ativa.
         Erros: Forbidden; Conflict("external_disabled") com o portal desligado; Unavailable com a app
-        desativada; InvalidInput para email, referência ou chave inválidos.
-        Efeitos: grava o convite e agenda o email com o link (o token só existe nele) na transação; a
-        mesma ``idempotency_key`` devolve o convite já emitido, sem novo email.
+        desativada; InvalidInput para email ou telefone inválidos, os dois ou nenhum, telefone sem
+        canal da app, referência ou chave inválidos.
+        Efeitos: grava o convite e agenda, depois do commit, o email ou a mensagem do canal com o link
+        (o token só existe nele); a mesma ``idempotency_key`` devolve o convite já emitido, sem novo envio.
         """
         from django.core.exceptions import PermissionDenied
 
@@ -153,8 +182,12 @@ class ExternalAccessService(ServiceAPI):
         if not isinstance(idempotency_key, str) or not 1 <= len(idempotency_key) <= 200:
             raise InvalidInput({"idempotency_key": ("Chave de 1 a 200 caracteres.",)})
         subject = as_uuid(subject_ref, field="subject_ref")
-        if not isinstance(email, str) or "@" not in email or len(email) > 254:
+        if (email is None) == (phone is None):
+            raise InvalidInput({"__all__": ("Informe o email ou o telefone, só um deles.",)})
+        if email is not None and (not isinstance(email, str) or "@" not in email or len(email) > 254):
             raise InvalidInput({"email": ("Informe um email.",)})
+        if phone is not None and not external.valid_phone(phone):
+            raise InvalidInput({"phone": ("Informe o telefone no formato E.164, como +5511912345678.",)})
         try:
             from skeleton.system.applications import require_application_enabled
 
@@ -165,7 +198,8 @@ class ExternalAccessService(ServiceAPI):
             lambda: invitation_info(
                 external.issue(
                     actor=actor,
-                    email=email,
+                    email=email or "",
+                    phone=phone or "",
                     app_label=app_label,
                     subject_ref=subject,
                     idempotency_key=idempotency_key,

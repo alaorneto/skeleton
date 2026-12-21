@@ -158,6 +158,9 @@ class UserProfile(SystemRecord):
     language = models.CharField(max_length=16, blank=True, default="")
     # Blank follows the operating system; mirrored in the sk_color_scheme cookie (#666).
     color_scheme = models.CharField(max_length=8, blank=True, default="", choices=ColorScheme.choices)
+    # A phone in E.164 the person proved with a one-time code, on accepting a portal invitation (#1422).
+    phone = models.CharField(max_length=16, blank=True, default="", editable=False)
+    phone_verified_at = models.DateTimeField(null=True, blank=True, editable=False)
     immutable_fields = ("user_id",)
 
     def clean(self):
