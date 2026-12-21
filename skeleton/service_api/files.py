@@ -247,20 +247,26 @@ class FileService(ServiceAPI):
             kwargs={"organization_id": attachment.organization_id, "attachment_id": attachment.pk},
         )
 
-    @service_method(read_only=False, since="0.1.0")
-    def remove(self, *, actor: AbstractBaseUser, attachment_id: UUID, expected_revision: int) -> None:
+    @service_method(read_only=False, since="0.1.0", allow_system=True)
+    def remove(self, *, actor: AbstractBaseUser | None, attachment_id: UUID, expected_revision: int) -> None:
         """Remove (soft delete) an attachment with CAS.
 
-        Autorização: update no registro alvo.
-        Erros: NotFound (inexistente, de outra organização, ilegível); Forbidden sem update;
+        Desde 0.40.0 (#1463), ``actor=None`` em ``system_context`` de uma organização remove o anexo
+        de um registro de tabela da própria app chamadora (a retenção de um job, por exemplo), com o
+        mesmo selo e a mesma revisão.
+        Autorização: update no registro alvo; sem ator, a app chamadora dona da tabela.
+        Erros: NotFound (inexistente, de outra organização, ilegível); Forbidden sem update ou
+        ``caller_not_owner`` sem ator; ContextRequired sem ator e sem organização;
         Conflict("stale_revision") para revisão desatualizada.
-        Efeitos: exclusão lógica auditada; os bytes ficam até a limpeza de órfãos.
+        Efeitos: exclusão lógica auditada; os bytes ficam até o expurgo dos anexos excluídos.
         """
         from skeleton.files import services
 
         if type(expected_revision) is not int:
             raise InvalidInput({"expected_revision": [gettext("Use a revisão inteira do anexo.")]})
         attachment, spec = _attachment(attachment_id)
+        if actor is None:
+            _require_owning_app(spec)
         services.remove(spec, attachment.target_sysid, attachment.pk, user=actor, revision=expected_revision)
 
     @service_method(read_only=True, since="0.33.0")

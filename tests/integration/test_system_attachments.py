@@ -73,3 +73,37 @@ def test_another_app_another_organization_and_no_context_are_refused(scenario):
     assert without_actor.value.code == "actor_mismatch"
     with system_context(reason="job:example_notes.media"), pytest.raises(ContextRequired):
         attach("examples.notes.integrations", note)
+
+
+def remove(module, attachment):
+    return as_module(module, FileService().remove)(actor=None, attachment_id=attachment.sysid, expected_revision=1)
+
+
+def test_the_owning_app_removes_in_its_job_and_another_app_does_not(scenario):
+    """The retention of a job (#1463): the attachment goes, the bytes wait for the purge."""
+    note = scenario.create(scenario.a, owner=scenario.member, code="SA-4", title="T", visibility="organization")
+    attached = in_job(scenario.a, lambda: attach("examples.notes.integrations", note))
+    with pytest.raises(Forbidden) as other_app:
+        in_job(scenario.a, lambda: remove("tests.anything", attached))
+    assert other_app.value.code == "caller_not_owner"
+    with pytest.raises(NotFound):
+        in_job(scenario.b, lambda: remove("examples.notes.integrations", attached))
+    in_job(scenario.a, lambda: remove("examples.notes.integrations", attached))
+    listed = scenario.caller(lambda actor: FileService().list(actor=actor, table_key=KEY, record_id=note.pk))()
+    assert listed.items == ()
+
+
+def test_the_voice_note_and_the_video_of_a_messenger_are_recognized():
+    from skeleton.files.sniffing import detect
+
+    assert detect(b"OggS\x00\x02" + b"\x00" * 20, "voz.ogg") == "audio/ogg"
+    assert detect(b"OggS\x00\x02", "voz.opus") == "audio/ogg"
+    assert detect(b"#!AMR\n" + b"\x00" * 8, "voz.amr") == "audio/amr"
+    assert detect(b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 8, "video.mp4") == "video/mp4"
+    assert detect(b"\x00\x00\x00\x18ftypM4A " + b"\x00" * 8, "voz.m4a") == "audio/mp4"
+    assert detect(b"\x00\x00\x00\x14ftyp3gp4" + b"\x00" * 8, "video.3gp") == "video/3gpp"
+    assert detect(b"ID3\x04\x00" + b"\x00" * 8, "musica.mp3") == "audio/mpeg"
+    assert detect(b"\xff\xfb\x90\x00" + b"\x00" * 8, "musica.mp3") == "audio/mpeg"
+    assert detect(b"\xff\xf1\x50\x80" + b"\x00" * 8, "voz.aac") == "audio/aac"
+    assert detect(b"OggS\x00\x02", "voz.mp3") is None  # The extension must agree.
+    assert detect(b"\xff\xd8\xff\xe0" + b"\x00" * 8, "foto.jpg") == "image/jpeg"

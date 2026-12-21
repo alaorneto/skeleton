@@ -20,7 +20,17 @@ EXTENSIONS = {
     "application/zip": {".zip"},
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {".docx"},
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {".xlsx"},
+    # Audio and video (#1463): the voice note and the short video a person sends by a messenger.
+    "audio/ogg": {".ogg", ".oga", ".opus"},
+    "audio/mpeg": {".mp3"},
+    "audio/aac": {".aac"},
+    "audio/amr": {".amr"},
+    "audio/mp4": {".m4a"},
+    "video/mp4": {".mp4"},
+    "video/3gpp": {".3gp"},
 }
+# The ISO base media files (``ftyp`` box) by extension: the brand says little, the extension decides.
+MP4_FAMILY = {".m4a": "audio/mp4", ".mp4": "video/mp4", ".3gp": "video/3gpp"}
 ZIP_FAMILY = {
     ".zip": "application/zip",
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -53,6 +63,16 @@ def detect(head: bytes, filename: str) -> str | None:
         kind = "image/gif"
     elif head[:4] == b"RIFF" and head[8:12] == b"WEBP":
         kind = "image/webp"
+    elif head.startswith(b"OggS"):
+        kind = "audio/ogg"
+    elif head.startswith(b"#!AMR\n"):
+        kind = "audio/amr"
+    elif head[4:8] == b"ftyp":
+        kind = MP4_FAMILY.get(extension, "video/mp4")
+    elif len(head) > 1 and head[0] == 0xFF and head[1] & 0xF6 == 0xF0:
+        kind = "audio/aac"  # ADTS frame: sync, MPEG-4 or MPEG-2, layer 0.
+    elif head.startswith(b"ID3") or (len(head) > 1 and head[0] == 0xFF and head[1] & 0xE0 == 0xE0 and head[1] & 0x06):
+        kind = "audio/mpeg"
     elif head.startswith(b"PK\x03\x04"):
         kind = ZIP_FAMILY.get(extension, "application/zip")
     elif _text(head) and extension in {".txt", ".csv"}:

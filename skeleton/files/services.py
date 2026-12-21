@@ -249,7 +249,7 @@ def store(spec, *, organization_id, target_sysid, filename, content_type, head, 
 def _locked(spec, target_sysid, attachment_id, *, user, include_deleted: bool):
     from .models import Attachment
 
-    record = writable_target(spec, target_sysid, user=user)
+    record = writable_target(spec, target_sysid, user=user) if user is not None else system_target(spec, target_sysid)
     queryset = Attachment.objects.with_deleted() if include_deleted else Attachment.objects.all()
     attachment = (
         queryset.select_for_update()
