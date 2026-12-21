@@ -25,4 +25,11 @@ TABLES = (
         gettext_lazy("Página pública em blocos de texto que quem não entrou vê na raiz da plataforma."),
         scope="global",
     ),
+    CoreTable(
+        "sk_appearance.landingpackage",
+        gettext_lazy("Landing pages enviadas"),
+        gettext_lazy("Pacotes de landing page que o administrador da plataforma enviou, com HTML, CSS e JavaScript."),
+        scope="global",
+        sensitive_fields=("files",),
+    ),
 )

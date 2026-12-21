@@ -156,6 +156,8 @@ def _runtime_fields(m, bundled):
             "portal_urls",
             "portal_api_urls",
             "instance_themes",
+            # Landing pages of the app (#1471), offered to the instance and to the organizations.
+            "landing_pages",
             "document_templates",
             # Help articles of the app (#1278), shown by the help center of the instance.
             "help",
@@ -344,6 +346,29 @@ def _validate_instance_themes(m, value):
         paths.append(path)
     if not _core_floor_at_least(m["compatibility"]["skeleton"], INSTANCE_THEMES_CORE_MINIMUM):
         _fail("runtime.instance_themes requires a core minimum of " + INSTANCE_THEMES_CORE_MINIMUM + ".")
+
+
+def _validate_landing_pages(m, value):
+    """runtime.landing_pages (#1471): up to four page directories of the app, with the core floor."""
+    from .landing_pages import LANDING_PAGES_CORE_MINIMUM, MAX_LANDING_PAGES
+
+    if not isinstance(value, list) or not 1 <= len(value) <= MAX_LANDING_PAGES:
+        _fail(f"runtime.landing_pages requires 1 to {MAX_LANDING_PAGES} entries.")
+    slugs, paths = set(), []
+    for entry in value:
+        _object(entry, ("slug", "path"), ("slug", "path"))
+        slug, path = entry["slug"], entry["path"]
+        if not isinstance(slug, str) or not INSTANCE_THEME_SLUG.fullmatch(slug) or slug in slugs:
+            _fail("runtime.landing_pages requires unique slugs of lowercase letters, digits and hyphens.")
+        _path(path)
+        if path.split("/")[0] in INSTANCE_THEME_RESERVED_DIRECTORIES:
+            _fail("runtime.landing_pages path cannot live in migrations, templates, static, docs or wheels.")
+        if any(path == other or path.startswith(other + "/") or other.startswith(path + "/") for other in paths):
+            _fail("runtime.landing_pages paths must be distinct and never nested.")
+        slugs.add(slug)
+        paths.append(path)
+    if not _core_floor_at_least(m["compatibility"]["skeleton"], LANDING_PAGES_CORE_MINIMUM):
+        _fail("runtime.landing_pages requires a core minimum of " + LANDING_PAGES_CORE_MINIMUM + ".")
 
 
 def _validate_document_templates(m, value):
@@ -625,6 +650,8 @@ def _validate_runtime(m, label, prefix, bundled):
         _validate_presentation(m, r, label, prefix)
     if "instance_themes" in r:
         _validate_instance_themes(m, r["instance_themes"])
+    if "landing_pages" in r:
+        _validate_landing_pages(m, r["landing_pages"])
     if "document_templates" in r:
         _validate_document_templates(m, r["document_templates"])
     if "help" in r:

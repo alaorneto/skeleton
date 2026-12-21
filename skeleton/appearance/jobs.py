@@ -2,8 +2,9 @@
 
 An upload writes the bytes before its row commits; a rollback (or a crash between the two) leaves
 an object no row points to. Every six hours this job deletes the objects of the prefix that are
-none of the three current keys of the brand row nor a file of a live theme package, and are older than the grace period of
-``files.orphans`` (``skeleton.files.orphans.grace()``). It never lists or deletes ``org/…``.
+none of the three current keys of the brand row, nor a file of a live theme package or of a live
+uploaded landing page, and are older than the grace period of ``files.orphans``
+(``skeleton.files.orphans.grace()``). It never lists or deletes ``org/…``.
 """
 
 from __future__ import annotations
@@ -21,7 +22,8 @@ def orphan_keys(*, now: Any = None) -> list[str]:
     from skeleton.files.storage import list_prefix, private_storage
 
     from .images import is_image_key
-    from .models import InstanceBrand, InstanceTheme
+    from .landing_packages import stored_keys
+    from .models import InstanceBrand, InstanceTheme, LandingPackage
     from .packages import stored_files
 
     now = now or timezone.now()
@@ -33,6 +35,7 @@ def orphan_keys(*, now: Any = None) -> list[str]:
     }
     # The files of every live package theme (#635); a removed (soft deleted) theme protects nothing.
     referenced |= {key for theme in InstanceTheme.objects.filter(source="package") for key in stored_files(theme)}
+    referenced |= {key for page in LandingPackage.objects.all() for key in stored_keys(page)}  # Landing pages (#1471).
     storage = private_storage()
     orphans = []
     for key in keys:

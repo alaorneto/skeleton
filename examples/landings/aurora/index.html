@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ site_name }} · {{ headline }}</title>
+  <meta name="description" content="{{ intro }}">
+  <link rel="stylesheet" href="css/aurora.css">
+  <script src="js/aurora.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#conteudo">Ir para o conteúdo</a>
+  <header class="top">
+    <a class="brand" href="/">{{#logo_url}}<img src="{{ logo_url }}" alt="{{ site_name }}" height="32">{{/logo_url}}{{^logo_url}}{{ site_name }}{{/logo_url}}</a>
+    <nav aria-label="Principal"><a href="#recursos">Recursos</a>{{#signup}}<a href="#planos">Planos</a>{{/signup}}<a class="enter" href="{{ login_url }}">Entrar</a></nav>
+  </header>
+  <main id="conteudo">
+    <section class="hero">
+      <div class="sky" aria-hidden="true" data-sky></div>
+      <h1>{{ headline }}</h1>
+      <p>{{ intro }}</p>
+      <div class="actions">
+        {{#highlight}}<a class="button" href="{{ signup_url }}">Começar com {{ name }}</a>{{/highlight}}
+        {{^highlight}}{{#signup}}<a class="button" href="{{ signup_url }}">Criar minha conta</a>{{/signup}}{{^signup}}<a class="button" href="{{ login_url }}">Entrar</a>{{/signup}}{{/highlight}}
+        <a class="quiet" href="#recursos">Ver como funciona</a>
+      </div>
+    </section>
+    <section id="recursos" class="features">
+      <h2>Feito para o trabalho de todo dia</h2>
+      <ul>
+        <li><img src="img/agenda.svg" alt="" width="40" height="40"><h3>Agenda</h3><p>Compromissos da equipe em uma visão só, com aviso antes da hora.</p></li>
+        <li><img src="img/documentos.svg" alt="" width="40" height="40"><h3>Documentos</h3><p>Modelos prontos, impressos com a sua marca.</p></li>
+        <li><img src="img/tarefas.svg" alt="" width="40" height="40"><h3>Tarefas</h3><p>Cada pedido com responsável, prazo e histórico.</p></li>
+      </ul>
+    </section>
+    {{#signup}}<section id="planos" class="plans">
+      <h2>Planos</h2>
+      <div class="cards">
+        {{#packages}}<article>
+          <h3>{{ name }}</h3>{{#description}}<p>{{ description }}</p>{{/description}}
+          {{#price}}<p class="price"><small>{{ price_symbol }}</small> {{ price_amount }} <small>por mês</small></p>{{/price}}
+          <ul>{{#apps}}<li>{{ app_name }}</li>{{/apps}}</ul>
+          <a class="button" href="{{ signup_url }}">Contratar {{ name }}</a>
+        </article>{{/packages}}
+      </div>
+    </section>{{/signup}}
+  </main>
+  <footer>
+    <p>© {{ year }} {{ site_name }}</p>
+    <p>{{#email}}<a href="mailto:{{ email }}">{{ email }}</a>{{/email}} {{#phone}}<a href="tel:{{ phone_digits }}">{{ phone }}</a>{{/phone}}</p>
+  </footer>
+</body>
+</html>

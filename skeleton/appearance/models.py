@@ -5,7 +5,8 @@
 the active theme. Both are written only by ``skeleton.appearance.services`` and
 ``skeleton.appearance.images``, for the platform administrator; nothing here is tenant data.
 ``InstancePage`` is the public home page of the platform (#622), written only by
-``skeleton.appearance.pages``.
+``skeleton.appearance.pages``; ``LandingPackage`` is a landing page uploaded by the platform
+administrator (#1471), written only by ``skeleton.appearance.landing_packages``.
 """
 
 from django.db import models
@@ -128,7 +129,8 @@ class InstancePage(SystemRecord):
     """The public home page of the instance (#622): one row per slot, only ``slot = "home"`` today.
 
     ``document`` is a page of structured blocks validated by ``skeleton.common.page_blocks``
-    (``kind="platform_home"``): plain text, never HTML. Shown at ``/`` of the platform host to
+    (``kind="platform_home"``): plain text, never HTML, optionally with the landing page it uses
+    and the values of its fields (#1472). Shown at ``/`` of the platform host to
     whoever has not signed in, only while ``published``. Written only by
     ``skeleton.appearance.pages.save_home_page``, for the platform administrator, with CAS.
     """
@@ -144,3 +146,36 @@ class InstancePage(SystemRecord):
 
     def __str__(self):
         return self.slot
+
+
+class LandingPackage(SystemRecord):
+    """A landing page the platform administrator uploaded (#1471): real HTML, CSS and JavaScript, isolated.
+
+    The page itself (``html``) stays here, so no request that draws it opens the storage; the CSS,
+    JavaScript, images and fonts live in private storage under the keys of ``files`` and leave only
+    through ``/brand/landing/<digest>/<path>``. Which page a site shows is in the page documents
+    (``InstancePage``, ``OrganizationPage``), never here. Written only by
+    ``skeleton.appearance.landing_packages``, for the platform administrator.
+    """
+
+    package_id = models.CharField(max_length=128)
+    package_version = models.CharField(max_length=64)
+    package_digest = models.CharField(max_length=64)
+    name = models.CharField(max_length=80)
+    manifest = models.JSONField(default=dict)  # The validated landing.json, never bytes.
+    html = models.TextField()  # Up to 128 KiB, validated by skeleton.appearance.landing_format.
+    # Path, type, size, digest and private storage key of each file: sensitive, redacted in the audit.
+    files = models.JSONField(default=list, blank=True)
+
+    class Meta(SystemRecord.Meta):
+        constraints = SystemRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("package_id",),
+                condition=Q(deleted_at__isnull=True),
+                name="sk_appearance_landing_package_live",
+                violation_error_code="unique",
+            ),
+        ]
+
+    def __str__(self):
+        return self.name

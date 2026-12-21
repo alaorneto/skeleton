@@ -225,32 +225,41 @@ def read_theme_archive(data: bytes) -> ThemePackage:
     return from_files(archive_files(data))
 
 
-def archive_files(data: bytes) -> dict[str, bytes]:
-    """Every file of a zip (path → bytes) within the archive limits; nothing about the theme yet."""
+def archive_files(
+    data: bytes,
+    *,
+    max_bytes: int = MAX_ARCHIVE_BYTES,
+    max_unpacked: int = MAX_UNPACKED_BYTES,
+    max_members: int = MAX_MEMBERS,
+) -> dict[str, bytes]:
+    """Every file of a zip (path → bytes) within the archive limits; nothing about the theme yet.
+
+    The landing page package (``landing_format``, #1471) reads its zip here too, with its own limits.
+    """
     if not isinstance(data, (bytes, bytearray)):
         _fail("archive")
-    if len(data) > MAX_ARCHIVE_BYTES:
+    if len(data) > max_bytes:
         _fail("too_large")
     try:
         archive = zipfile.ZipFile(io.BytesIO(bytes(data)))
     except (zipfile.BadZipFile, OSError, ValueError) as error:
         raise ThemePackageError("archive", detail=str(error)) from error
     with archive:
-        if len(archive.infolist()) > MAX_MEMBERS:
+        if len(archive.infolist()) > max_members:
             _fail("too_many_files")
         total = 0
         for info in archive.infolist():
             if not info.is_dir() and info.file_size > max(1, info.compress_size) * MAX_EXPANSION_RATIO:
                 _fail("archive", path=info.filename, detail="Expansion ratio.")
             total += info.file_size
-        if total > MAX_UNPACKED_BYTES:
+        if total > max_unpacked:
             _fail("too_large")
         try:
-            members = zip_members(archive, maximum=MAX_MEMBERS)
+            members = zip_members(archive, maximum=max_members)
             files: dict[str, bytes] = {}
             real_total = 0
             for name, info in members.items():
-                remaining = MAX_UNPACKED_BYTES - real_total
+                remaining = max_unpacked - real_total
                 content = read_member(
                     archive,
                     info,
@@ -269,7 +278,9 @@ def read_theme_directory(path: str | os.PathLike[str]) -> ThemePackage:
     return from_files(directory_files(path))
 
 
-def directory_files(path: str | os.PathLike[str]) -> dict[str, bytes]:
+def directory_files(
+    path: str | os.PathLike[str], *, max_unpacked: int = MAX_UNPACKED_BYTES, max_members: int = MAX_MEMBERS
+) -> dict[str, bytes]:
     """Every file of a directory (path → bytes) with the archive rules: no links, no special files."""
     root = Path(path)
     if root.is_symlink() or not root.is_dir():
@@ -287,14 +298,14 @@ def directory_files(path: str | os.PathLike[str]) -> dict[str, bytes]:
             mode = os.lstat(source).st_mode
             if stat.S_ISLNK(mode) or not stat.S_ISREG(mode):
                 _fail("archive", path=relative, detail="Link or special file.")
-            if len(files) >= MAX_MEMBERS:
+            if len(files) >= max_members:
                 _fail("too_many_files")
             size = os.lstat(source).st_size
             total += size
-            if total > MAX_UNPACKED_BYTES:
+            if total > max_unpacked:
                 _fail("too_large")
             with open(source, "rb") as stream:
-                files[relative] = stream.read(MAX_UNPACKED_BYTES + 1)
+                files[relative] = stream.read(max_unpacked + 1)
     return files
 
 
