@@ -36,6 +36,8 @@ from .specs import (
     FormSectionSpec,
     ListSpec,
     ModelUISpec,
+    SettingsAreaSpec,
+    SettingsSectionSpec,
     TabSpec,
 )
 
@@ -60,6 +62,8 @@ __all__ = [
     "FormSectionSpec",
     "ListSpec",
     "ModelUISpec",
+    "SettingsAreaSpec",
+    "SettingsSectionSpec",
     "TabSpec",
     "get_admin_handler",
     "get_admin_requirement",

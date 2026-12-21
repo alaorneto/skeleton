@@ -1,8 +1,8 @@
-{% load i18n skeleton_format %}{% comment %}
+{% load i18n skeleton_format skeleton_navigation %}{% comment %}
 Menu lateral da organização. No desktop fica fixo à esquerda; no celular vira um
 painel recolhível (Flowbite collapse) e, sem JavaScript, permanece aberto.
-Fora da área de configuração: só o Início e as telas dos apps ativos; "Configuração", no pé do
-trilho, leva à área (#621, #1256), aberta a todo membro pelo grupo pessoal "Você" (#1029). Nas
+Fora da área de configuração: Início, Tarefas e as telas dos apps ativos, com o número do que espera
+a pessoa (#1483, organization_menu); "Configuração", no pé do trilho, leva à área (#621, #1256), aberta a todo membro pelo grupo pessoal "Você" (#1029). Nas
 rotas da área, o menu de configuração. No topo, o seletor de organização (a partir de lg; abaixo
 dele o cabeçalho mantém o seu), num <details> sem script.
 Links não concedem acesso: cada tela revalida a autorização no servidor.
@@ -41,16 +41,17 @@ Links não concedem acesso: cada tela revalida a autorização no servidor.
       {% for item in heading.entries %}<li><a class="sidebar-link" href="{{ item.url }}"{% if item.current %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name=item.icon|concept_icon app_icon_markup=item.icon_svg %}<span class="min-w-0 flex-1 truncate">{{ item.label }}</span></a></li>{% endfor %}
     </ul>
     {% endfor %}
-    {% else %}
+    {% else %}{% organization_menu as organization_rail %}
     <ul class="sidebar-list">
       <li><a class="sidebar-link" href="{{ dashboard_url }}"{% if request.path == dashboard_url %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="home"|concept_icon %}{% translate "Início" %}</a></li>
+      {% for entry in organization_rail.top %}<li>{% include "skeleton/web/components/rail-link.html" with entry=entry only %}</li>{% endfor %}
     </ul>
     {% if application_navigation %}
     {# By subject, never by suite (#1276): a heading per subject; entries without one go under "Aplicativos". #}
-    {% for group in application_subjects %}
+    {% for group in organization_rail.groups %}
     <p class="sidebar-heading" id="sidebar-apps-{{ forloop.counter }}">{% if group.subject %}{{ group.subject }}{% else %}{% translate "Aplicativos" %}{% endif %}</p>
     <ul class="sidebar-list" aria-labelledby="sidebar-apps-{{ forloop.counter }}">
-      {% for entry in group.entries %}<li><a class="sidebar-link" href="{{ entry.url }}"{% if entry.current %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name=entry.concept|concept_icon app_icon_markup=entry.icon_svg %}{{ entry.label }}</a></li>{% endfor %}
+      {% for entry in group.entries %}<li>{% include "skeleton/web/components/rail-link.html" with entry=entry only %}</li>{% endfor %}
     </ul>{% endfor %}
     {% else %}
     <p class="sidebar-heading" id="sidebar-apps">{% translate "Aplicativos" %}</p>

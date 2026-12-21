@@ -1,0 +1,4 @@
+{% load i18n skeleton_format %}{% comment %}
+Uma entrada do trilho (#1483): `entry={label, url, concept|icon, icon_svg, current, count_label}`. O número
+diz quanto trabalho espera a pessoa naquela tela; sem trabalho, não há número.
+{% endcomment %}<a class="sidebar-link" href="{{ entry.url }}"{% if entry.current %} aria-current="page"{% endif %}>{% firstof entry.concept entry.icon as concept %}{% include "skeleton/web/components/icon.html" with name=concept|concept_icon app_icon_markup=entry.icon_svg %}<span class="min-w-0 flex-1 truncate">{{ entry.label }}</span>{% if entry.count_label %}<span class="counter" aria-hidden="true">{{ entry.count_label }}</span><span class="sr-only"> — {{ entry.count_label }} {% translate "à espera" %}</span>{% endif %}</a>

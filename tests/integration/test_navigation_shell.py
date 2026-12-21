@@ -234,7 +234,8 @@ def test_the_rail_groups_apps_by_subject_never_by_suite(monkeypatch):
         },
         {"app_label": "c", "label": "Estoque", "url": home + "#e", "concept": "", "icon_svg": "", "subject": ""},
     ]
-    monkeypatch.setattr(applications, "navigation_for_user", lambda user, permissions=None: [dict(e) for e in fake])
+    fake = [{**entry, "url_name": f"{entry['app_label']}:home"} for entry in fake]
+    monkeypatch.setattr(applications, "navigation_for_user", lambda user, **facts: [dict(e) for e in fake])
     menu = client.get(home).content.decode().split('id="org-sidebar"', 1)[1].split("</nav>", 1)[0]
     assert menu.index(">Financeiro</p>") < menu.index("Faturas") < menu.index("Contas")
     assert menu.index("Contas") < menu.index(">Aplicativos</p>") < menu.index("Estoque")

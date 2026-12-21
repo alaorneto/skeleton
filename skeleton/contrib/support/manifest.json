@@ -16,7 +16,7 @@
     "default_enabled": false,
     "configuration_fields": [],
     "navigation": [
-      {"label": "Chamados", "url_name": "skeleton_support:home", "table_key": "skeleton_support.ticket", "action": "read", "icon": "support"}
+      {"label": "Chamados", "url_name": "skeleton_support:home", "table_key": "skeleton_support.ticket", "action": "read", "icon": "support", "subject": "Trabalho"}
     ],
     "urls": "skeleton.contrib.support.urls",
     "documentation_root": "docs",

@@ -18,6 +18,7 @@ from .page_editor import editor_route_names
 
 __all__ = [
     "ACCESS_SECTIONS",
+    "FLOW_TASK_ROUTES",
     "SETTINGS_AREAS",
     "SETTINGS_GROUPS",
     "SETTINGS_ROUTE_NAMES",
@@ -27,6 +28,7 @@ __all__ = [
     "app_settings_entries",
     "can_open_settings",
     "navigation_facts",
+    "organization_menu",
     "organization_shell",
     "settings_current",
     "settings_navigation",
@@ -831,6 +833,47 @@ def can_open_settings(groups: list[dict[str, Any]]) -> bool:
     return any(group["items"] for group in groups)
 
 
+# The person's own work in the flows: the screens of the menu entry "Tarefas" (#1483).
+FLOW_TASK_ROUTES = frozenset({"flows:tasks", "flows:task", "flows:instances", "flows:instance"})
+
+
+def organization_menu(
+    request: HttpRequest, organization_id: Any, entries: list[dict[str, Any]], *, tasks_open: int = 0
+) -> dict[str, Any]:
+    """The organization's rail (#1483): ``{top, groups}``, each entry with the ``count_label`` of its pending work.
+
+    Called when the rail is drawn, so a page fragment never pays for the numbers. ``entries`` are the
+    person's app entries (``application_navigation``); their numbers come from the callables the apps
+    registered (``skeleton.system.navigation_counts``), in the request's tenant context and together
+    inside one time budget. ``SKELETON_NAVIGATION_TASKS`` off leaves "Tarefas" only in the header.
+    """
+    from skeleton.notifications.inbox import counter_label
+    from skeleton.system.applications import rail_groups
+    from skeleton.system.navigation_counts import navigation_counts
+
+    match = getattr(request, "resolver_match", None)
+    counts = navigation_counts([entry["url_name"] for entry in entries], actor=request.user)
+    shown = [
+        {**entry, "count_label": _count_label(counts.get(entry["url_name"], 0), counter_label)} for entry in entries
+    ]
+    tasks = None
+    if getattr(settings, "SKELETON_NAVIGATION_TASKS", True):
+        tasks = {
+            "label": gettext("Tarefas"),
+            "url": reverse("flows:tasks", kwargs={"organization_id": organization_id}),
+            "concept": "tasks",
+            "icon_svg": "",
+            "current": getattr(match, "view_name", "") in FLOW_TASK_ROUTES,
+            "count_label": _count_label(tasks_open, counter_label),
+        }
+    top, groups = rail_groups(shown, tasks=tasks)
+    return {"top": top, "groups": groups}
+
+
+def _count_label(count: int, label: Any) -> str:
+    return label(count) if count else ""
+
+
 def _access_navigation(organization_id: Any, resource: str | None, capabilities: frozenset[str]) -> dict[str, Any]:
     from skeleton.access.capabilities import RESOURCE_VIEW_CAPABILITIES
 
@@ -925,11 +968,13 @@ def _signed_in_shell(request: HttpRequest, user: Any, site: Any) -> dict[str, An
     from skeleton.notifications.inbox import counter_label, unread_queryset
 
     organization_ids = [item["organization_id"] for item in memberships]
+    here = current_context().organization_id
     # The header's counters in one statement (#1168); own tasks of every organization (#409).
-    unread, tasks, platform_unread = count_together(
+    unread, tasks, platform_unread, tasks_here = count_together(
         unread_queryset(user, organization_ids=organization_ids),
         open_task_queryset(user, organization_ids=organization_ids),
         platform_inbox.unread_queryset(user),
+        open_task_queryset(user, organization_ids=[here]) if here is not None else None,
     )
     request._skeleton_platform_unread = platform_unread  # Read by the platform_notifications processor.
     values: dict[str, Any] = {
@@ -938,6 +983,7 @@ def _signed_in_shell(request: HttpRequest, user: Any, site: Any) -> dict[str, An
         "notifications_label": counter_label(unread),
         "flow_tasks_open": tasks,
         "flow_tasks_label": counter_label(tasks),
+        "flow_tasks_here": tasks_here,  # The number beside "Tarefas" in the organization's rail (#1483).
         "header_shortcuts": [],
         "user_menu_shortcuts": [],
     }

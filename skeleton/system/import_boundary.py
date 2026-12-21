@@ -95,6 +95,8 @@ PUBLIC_CORE_NAMES: dict[str, frozenset[str] | None] = {
     ),
     # Whether an app's menu entries appear to a person (#1078): registration in AppConfig.ready().
     "skeleton.system.navigation_visibility": frozenset({"register_navigation_visibility"}),
+    # The number of pending work beside a menu entry (#1483), also registered in AppConfig.ready().
+    "skeleton.system.navigation_counts": frozenset({"register_navigation_count"}),
     # Interface slots (#1051): declare a slot of the app, contribute to another app's slot by name.
     "skeleton.system.slots": frozenset(
         {"Highlight", "Notice", "Slot", "SlotContribution", "SlotItem", "contribute", "declare_slot"}
