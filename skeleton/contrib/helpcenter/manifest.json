@@ -7,9 +7,9 @@
   "app_config": "skeleton.contrib.helpcenter.apps.HelpCenterConfig",
   "name": "Suporte",
   "description": "Ajuda no cabeçalho de todas as telas: os artigos que as apps publicam, com categorias, busca e ajuda sobre a página em que a pessoa está",
-  "version": "0.39.0",
+  "version": "0.40.0",
   "publisher": "skeleton-core",
-  "compatibility": {"skeleton": ">=0.39.0,<0.40.0", "python": ">=3.12,<3.15", "django": ">=6.1,<6.2"},
+  "compatibility": {"skeleton": ">=0.40.0,<0.41.0", "python": ">=3.12,<3.15", "django": ">=6.1,<6.2"},
   "dependencies": {},
   "conflicts": {},
   "runtime": {
