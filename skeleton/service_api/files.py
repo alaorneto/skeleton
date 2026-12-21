@@ -74,6 +74,19 @@ def _spec(table_key: str) -> Any:
         raise NotFound() from None
 
 
+def _require_owning_app(spec: Any) -> None:
+    """Without an actor (#1463): a system context of an organization, and the app that owns the table."""
+    from skeleton.tenancy.context import current_context
+
+    from .applications import calling_app_label
+    from .errors import ContextRequired
+
+    if current_context().organization_id is None:
+        raise ContextRequired(gettext("O anexo sem pessoa é feito em system_context de uma organização."))
+    if calling_app_label() != spec.model._meta.app_label:
+        raise Forbidden(gettext("Só a app dona da tabela anexa sem pessoa."), code="caller_not_owner")
+
+
 def _info(attachment: Any) -> AttachmentInfo:
     return AttachmentInfo(
         sysid=attachment.pk,
@@ -106,11 +119,11 @@ def _attachment(attachment_id: UUID) -> Any:
 class FileService(ServiceAPI):
     """No direct storage access for apps: bytes go in and out only through these methods and views."""
 
-    @service_method(read_only=False, since="0.1.0")
+    @service_method(read_only=False, since="0.1.0", allow_system=True)
     def attach(
         self,
         *,
-        actor: AbstractBaseUser,
+        actor: AbstractBaseUser | None,
         table_key: str,
         record_id: UUID,
         filename: str,
@@ -119,15 +132,24 @@ class FileService(ServiceAPI):
     ) -> AttachmentInfo:
         """Attach a file to a record; the type is proven by the content, ``content_type`` is advisory.
 
-        Autorização: update no registro alvo (leitura sem update: Forbidden).
+        Desde 0.40.0 (#1463), um job ou consumidor de uma app anexa sem pessoa: em ``system_context``
+        de uma organização, ``actor=None`` anexa a um registro de uma tabela da própria app chamadora
+        (o arquivo que ela baixou de um host do manifesto, por exemplo), com as mesmas regras de
+        tipo, tamanho, cota, selo e antivírus.
+        Autorização: update no registro alvo (leitura sem update: Forbidden); sem ator, a app
+        chamadora dona da tabela, na organização do contexto.
         Erros: NotFound para tabela sem opt-in e alvo inexistente, de outra organização ou ilegível;
-        Forbidden sem update; InvalidInput para tipo não permitido, nome inválido ou arquivo acima
+        Forbidden sem update, ``caller_not_owner`` sem ator para tabela de outra app (ou fora de uma
+        app) e ``actor_mismatch`` sem ator fora de ``system_context``; ContextRequired sem ator e sem
+        organização no contexto; InvalidInput para tipo não permitido, nome inválido ou arquivo acima
         do limite; Conflict("quota_exceeded") acima da cota da organização.
         Efeitos: grava os bytes no armazenamento privado e o metadado na transação do chamador.
         """
         from skeleton.files import services
 
         spec = _spec(table_key)
+        if actor is None:
+            _require_owning_app(spec)
         try:
             attachment = services.upload(
                 spec, as_uuid(record_id, field="record_id"), user=actor, stream=stream, filename=filename

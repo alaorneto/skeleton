@@ -106,6 +106,21 @@ def writable_target(spec, target_sysid, *, user):
     return require_open(spec, record, "attachments")
 
 
+def system_target(spec, target_sysid):
+    """The live target in the organization of a system context (#1463); the caller checked the owning app.
+
+    No person, so no record authorization: the tenant manager keeps the organization, and a sealed
+    target whose ``SealPolicy`` freezes the attachments still refuses.
+    """
+    from skeleton.records.sealing import require_open
+
+    policy(spec)
+    record = spec.model.objects.filter(pk=target_sysid).first()
+    if record is None or getattr(record, "deleted_at", None) is not None:
+        raise Http404
+    return require_open(spec, record, "attachments")
+
+
 def _table(spec):
     from skeleton.system.models import TableDefinition
 
@@ -136,7 +151,7 @@ def upload(spec, target_sysid, *, user, stream: IO[bytes], filename: str, size: 
     """Store the bytes privately and record the metadata in the current transaction."""
 
     rules = policy(spec)
-    record = writable_target(spec, target_sysid, user=user)
+    record = writable_target(spec, target_sysid, user=user) if user is not None else system_target(spec, target_sysid)
     limit = upload_limit(rules)
     if size is not None and size > limit:
         raise UploadTooLarge()

@@ -40,7 +40,8 @@ from .errors import Forbidden, InvalidInput, Unavailable
 
 METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"})
 DEFAULT_RESPONSE_BYTES = 64 * 1024
-MAX_RESPONSE_BYTES = 1024 * 1024
+# A job may take a file of a declared host up to 16 MiB (#1463); the default stays small.
+MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 MAX_REQUEST_BYTES = 1024 * 1024
 MAX_HEADERS = 50
 _HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,100}\Z")
@@ -220,6 +221,8 @@ class OutboundService(ServiceAPI):
     ) -> OutboundResponse:
         """Send one request of the calling app to a host of its ``runtime.outbound_hosts``.
 
+        ``max_response_bytes`` vai até 16 MiB (desde 0.40.0, #1463; antes, 1 MiB), para o arquivo que
+        um job baixa; o padrão continua 64 KiB.
         ``client_certificate`` (desde 0.36.0, #1450) apresenta o certificado de cliente no handshake
         TLS de um host que pede TLS mútuo; a chave nunca é gravada nem registrada.
 
@@ -250,7 +253,7 @@ class OutboundService(ServiceAPI):
         if not isinstance(method, str) or method.upper() not in METHODS:
             raise InvalidInput({"method": [gettext("Método HTTP não permitido.")]})
         if type(max_response_bytes) is not int or not 0 < max_response_bytes <= MAX_RESPONSE_BYTES:
-            raise InvalidInput({"max_response_bytes": [gettext("Use de 1 byte a 1 MiB.")]})
+            raise InvalidInput({"max_response_bytes": [gettext("Use de 1 byte a 16 MiB.")]})
         destination = _destination(url, get_app(caller).outbound_hosts)
         sent_headers, sent_body = _headers(headers), _body(body)
         identity = _client_certificate(client_certificate)

@@ -69,6 +69,10 @@ Sem antivírus configurado, o anexo nasce `available`; com antivírus, nasce `pe
 | API | `GET` e `POST /api/v1/o/<org>/tables/<table_key>/records/<sysid>/attachments/` (multipart, campo `file`), `DELETE .../attachments/<id>/`, `POST .../attachments/<id>/restore/` |
 | HTML | Painel "Anexos" na página de detalhe do registro, com envio (`multipart/form-data`) e remoção via formulário. Envios sem arquivo, acima do limite ou além da cota retornam à página do registro com a mensagem apropriada ("Selecione um arquivo.", "O arquivo excede o limite de 10 MB." ou aviso de cota atingida), sem página de erro; a política da tabela é verificada antes |
 
+### Anexo por job de sistema (#1463)
+
+Um job ou consumidor de uma app anexa sem pessoa: `FileService.attach(actor=None)` em `system_context` de uma organização, só a um registro de tabela da própria app chamadora (`Forbidden("caller_not_owner")` para outra). Sem ator não há autorização por registro; valem a organização do contexto, o tipo provado pelo conteúdo, o limite, a cota, o selo e o antivírus. O caso típico é o arquivo que a app baixou de um host do manifesto com `OutboundService.request(max_response_bytes=...)`, até 16 MiB. Quem abre o anexo depois passa pela leitura do registro, como em qualquer download.
+
 ### Anexos de registro selado (#529)
 
 Em um registro selado ([modelo de dados](data-model.md#registros-selados-526)) cuja tabela declara `SealPolicy(attachments="frozen")` (padrão), envio, remoção e restauração de anexos são recusados com 409 `record_sealed` nas páginas e na API, e com `Conflict("record_sealed")` no `FileService`; o download continua permitido. Os anexos vivos (`sysid`, `sha256`, `size` e `filename`, ordenados por `sysid`) compõem o resumo do selo, de modo que `verify` detecta qualquer alteração posterior.
