@@ -73,7 +73,7 @@ Sem antivírus configurado, o anexo nasce `available`; com antivírus, nasce `pe
 
 Um job ou consumidor de uma app anexa sem pessoa: `FileService.attach(actor=None)` em `system_context` de uma organização, só a um registro de tabela da própria app chamadora (`Forbidden("caller_not_owner")` para outra). Sem ator não há autorização por registro; valem a organização do contexto, o tipo provado pelo conteúdo, o limite, a cota, o selo e o antivírus. O caso típico é o arquivo que a app baixou de um host do manifesto com `OutboundService.request(max_response_bytes=...)`, até 16 MiB. Quem abre o anexo depois passa pela leitura do registro, como em qualquer download.
 
-O mesmo vale para `FileService.remove(actor=None)`: a retenção de um job retira o anexo do registro da própria app (exclusão lógica com a revisão), e `files.purge` apaga os bytes no prazo dos anexos excluídos.
+O mesmo vale para `FileService.remove(actor=None)`: a retenção de um job retira o anexo do registro da própria app (exclusão lógica), e `files.purge` apaga os bytes no prazo dos anexos excluídos. O job passa `expected_revision=None` (#1465), já que não tem como ler a revisão, que a varredura do antivírus muda; a linha fica travada na remoção. Uma pessoa sempre passa a revisão.
 
 A detecção pelo conteúdo reconhece também o áudio e o vídeo que uma pessoa manda por um mensageiro: `audio/ogg` (`.ogg`, `.oga`, `.opus`), `audio/mpeg` (`.mp3`), `audio/aac` (`.aac`), `audio/amr` (`.amr`), `audio/mp4` (`.m4a`), `video/mp4` (`.mp4`) e `video/3gpp` (`.3gp`). A tabela os aceita só quando o `AttachmentPolicy.types` os declara.
 

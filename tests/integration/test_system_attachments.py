@@ -107,3 +107,21 @@ def test_the_voice_note_and_the_video_of_a_messenger_are_recognized():
     assert detect(b"\xff\xf1\x50\x80" + b"\x00" * 8, "voz.aac") == "audio/aac"
     assert detect(b"OggS\x00\x02", "voz.mp3") is None  # The extension must agree.
     assert detect(b"\xff\xd8\xff\xe0" + b"\x00" * 8, "foto.jpg") == "image/jpeg"
+
+
+def test_the_job_removes_the_current_revision_and_a_person_always_names_one(scenario):
+    """#1465: the job cannot read the revision the antivirus scan changes."""
+    note = scenario.create(scenario.a, owner=scenario.member, code="SA-5", title="T", visibility="organization")
+    attached = in_job(scenario.a, lambda: attach("examples.notes.integrations", note))
+    with pytest.raises(InvalidInput):
+        scenario.caller(
+            lambda actor: FileService().remove(actor=actor, attachment_id=attached.sysid, expected_revision=None)
+        )()
+    in_job(
+        scenario.a,
+        lambda: as_module("examples.notes.integrations", FileService().remove)(
+            actor=None, attachment_id=attached.sysid, expected_revision=None
+        ),
+    )
+    listed = scenario.caller(lambda actor: FileService().list(actor=actor, table_key=KEY, record_id=note.pk))()
+    assert listed.items == ()

@@ -248,21 +248,23 @@ class FileService(ServiceAPI):
         )
 
     @service_method(read_only=False, since="0.1.0", allow_system=True)
-    def remove(self, *, actor: AbstractBaseUser | None, attachment_id: UUID, expected_revision: int) -> None:
+    def remove(self, *, actor: AbstractBaseUser | None, attachment_id: UUID, expected_revision: int | None) -> None:
         """Remove (soft delete) an attachment with CAS.
 
         Desde 0.40.0 (#1463), ``actor=None`` em ``system_context`` de uma organização remove o anexo
         de um registro de tabela da própria app chamadora (a retenção de um job, por exemplo), com o
-        mesmo selo e a mesma revisão.
+        mesmo selo. Sem ator, ``expected_revision=None`` remove a revisão atual (#1465): o job não
+        tem como ler a revisão, que a varredura do antivírus muda.
         Autorização: update no registro alvo; sem ator, a app chamadora dona da tabela.
         Erros: NotFound (inexistente, de outra organização, ilegível); Forbidden sem update ou
         ``caller_not_owner`` sem ator; ContextRequired sem ator e sem organização;
-        Conflict("stale_revision") para revisão desatualizada.
+        InvalidInput sem revisão inteira (com ator, ``None`` também); Conflict("stale_revision")
+        para revisão desatualizada.
         Efeitos: exclusão lógica auditada; os bytes ficam até o expurgo dos anexos excluídos.
         """
         from skeleton.files import services
 
-        if type(expected_revision) is not int:
+        if type(expected_revision) is not int and not (actor is None and expected_revision is None):
             raise InvalidInput({"expected_revision": [gettext("Use a revisão inteira do anexo.")]})
         attachment, spec = _attachment(attachment_id)
         if actor is None:

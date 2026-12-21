@@ -266,10 +266,14 @@ def _locked(spec, target_sysid, attachment_id, *, user, include_deleted: bool):
     return attachment
 
 
-def remove(spec, target_sysid, attachment_id, *, user, revision: int) -> Any:
-    """Soft delete with CAS; the bytes stay until retention so restore keeps working."""
+def remove(spec, target_sysid, attachment_id, *, user, revision: int | None) -> Any:
+    """Soft delete with CAS; the bytes stay until retention so restore keeps working.
+
+    ``revision=None`` (only the system job of the owning app, #1465) removes the current revision,
+    with the row locked.
+    """
     attachment = _locked(spec, target_sysid, attachment_id, user=user, include_deleted=False)
-    if attachment.revision != revision:
+    if revision is not None and attachment.revision != revision:
         raise ConcurrentUpdate("Attachment revision is stale.")
     attachment.delete()
     release(attachment.organization_id, attachment.size)
