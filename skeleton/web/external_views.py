@@ -1,4 +1,7 @@
-"""Administration of the organization's external people (#532): portal policy, accesses and invitations."""
+"""Administration of the organization's external people (#532): portal policy, accesses and invitations.
+
+The self signup of each app that declared one (#1423) is opened or closed here too.
+"""
 
 from django import forms
 from django.contrib import messages
@@ -10,7 +13,7 @@ from django.utils.translation import gettext, gettext_lazy
 from django.views.decorators.http import require_http_methods, require_POST
 
 from skeleton.access.capabilities import EXTERNAL_MANAGE
-from skeleton.service_api import Conflict, Forbidden, NotFound
+from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
 from skeleton.service_api.external import ExternalAccessService
 from skeleton.web.confirm import Confirmation, confirmation_step
 from skeleton.web.views import tenant_page
@@ -74,6 +77,8 @@ def external_admin(request, organization_id):
                 return redirect("web:external", organization_id=organization_id)
         else:
             status = 400
+    from skeleton.tenancy import external_signup
+
     service = ExternalAccessService()
     return render(
         request,
@@ -81,6 +86,10 @@ def external_admin(request, organization_id):
         {
             "organization_id": organization_id,
             "form": form,
+            "signups": [
+                service.signup_policy(actor=request.user, app_label=policy.app_label)
+                for policy in external_signup.signup_policies()
+            ],
             "accesses": service.accesses(actor=request.user, page_size=100).items,
             "invitations": service.invitations(actor=request.user),
         },
@@ -171,4 +180,28 @@ def external_invitation_revoke(request, organization_id, sysid):
         messages.error(request, gettext("O convite mudou. Atualize a página e tente de novo."))
     else:
         messages.success(request, gettext("Convite revogado."))
+    return redirect("web:external", organization_id=organization_id)
+
+
+@tenant_page(capability=EXTERNAL_MANAGE)
+@require_POST
+@transaction.atomic
+def external_signup_policy(request, organization_id, app_label):
+    """Open or close the self signup of one app (#1423), from the checkbox of its row."""
+    try:
+        policy = ExternalAccessService().configure_signup(
+            actor=request.user,
+            app_label=app_label,
+            enabled=request.POST.get("enabled") == "on",
+            expected_revision=_revision(request),
+        )
+    except (NotFound, Forbidden, InvalidInput):
+        raise Http404 from None
+    except Conflict:
+        messages.error(request, gettext("A inscrição mudou. Atualize a página e tente de novo."))
+    else:
+        messages.success(
+            request,
+            gettext("Inscrição pelo portal ligada.") if policy.enabled else gettext("Inscrição pelo portal desligada."),
+        )
     return redirect("web:external", organization_id=organization_id)

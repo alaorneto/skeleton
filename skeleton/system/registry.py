@@ -282,6 +282,18 @@ def register_core_specs():
             "organization",
             (),
         ),
+        "sk_tenancy.externalsignuppolicy": (
+            gettext_lazy("Inscrição no portal externo"),
+            gettext_lazy("Se uma app abre a inscrição de pessoas externas no portal; sem linha, desligada."),
+            "organization",
+            (),
+        ),
+        "sk_tenancy.externalsignup": (
+            gettext_lazy("Inscrições no portal externo"),
+            gettext_lazy("Pessoa admitida no portal pela inscrição de uma app, sem os dados que ela informou."),
+            "organization",
+            (),
+        ),
         "sk_tenancy.externalinvitation": (
             gettext_lazy("Convites do portal externo"),
             gettext_lazy("Convite de uma pessoa externa ao portal, emitido para um registro de uma app."),

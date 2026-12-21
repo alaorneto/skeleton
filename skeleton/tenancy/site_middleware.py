@@ -71,6 +71,7 @@ def allowed_global(path, site):
         f"/invite/{site.organization_id}/",
         f"/join/{site.organization_id}/",
         f"/portal/invite/{site.organization_id}/",
+        f"/portal/signup/{site.organization_id}/",
         f"/portal/{site.organization_id}/",
         # Public links of apps (#1204) and their inbound webhooks (#1203) of this organization.
         f"/l/{site.organization_id}/",

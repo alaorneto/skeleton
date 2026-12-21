@@ -762,6 +762,54 @@ class ExternalInvitation(OrganizationRecord):
         return self.email or str(self.pk)  # Never the phone (#1422).
 
 
+class ExternalSignupPolicy(OrganizationRecord):
+    """Whether an app opens the self signup to the organization's portal (#1423); without a row it is off.
+
+    One row per app that registered a recognizer (``register_external_signup``). The portal policy
+    (``ExternalAccessPolicy``) still has to be on: this one only adds the entrance of the app.
+    """
+
+    app_label = models.CharField(max_length=100)
+    enabled = models.BooleanField(default=False)
+    immutable_fields = ("app_label",)
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "app_label"),
+                condition=Q(deleted_at__isnull=True),
+                name="sk_tenancy_external_signup_policy_app",
+                violation_error_code="unique",
+            ),
+        ]
+
+    def __str__(self):
+        return self.app_label
+
+
+class ExternalSignup(OrganizationRecord):
+    """A person admitted to the portal by the self signup of an app (#1423).
+
+    Who (``accepted_by``), for which record of the app (``subject_ref``, the recognizer's answer)
+    and through which access. Never what the person typed: the recognizer reads it and the core
+    forgets it.
+    """
+
+    app_label = models.CharField(max_length=100)
+    subject_ref = models.UUIDField()
+    access = models.ForeignKey(ExternalAccess, on_delete=models.PROTECT, related_name="+")
+    accepted_by = models.UUIDField()
+    immutable_fields = ("app_label", "subject_ref", "access_id", "accepted_by")
+
+    class Meta(OrganizationRecord.Meta):
+        indexes = [
+            models.Index(fields=("organization", "app_label", "subject_ref"), name="sk_tenancy_ext_signup_subject"),
+        ]
+
+    def __str__(self):
+        return str(self.pk)
+
+
 class OrganizationSettingLock(SystemRecord):
     """A setting of one organization fixed by the platform (#701): the organization cannot change it.
 

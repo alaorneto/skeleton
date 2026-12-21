@@ -127,6 +127,43 @@ def _external_phone_invitation(request, organization_id, token, proof):
     return render(request, "account/external_invitation_phone.html", page)
 
 
+@never_cache
+@require_http_methods(["GET", "POST"])
+def external_signup_view(request, organization_id, app_label):
+    """The self signup of an app to an organization's portal (#1423); 404 unless the organization opened it.
+
+    The person signs in (or signs up), confirms the email and types what the app asks. The data
+    goes to the app's recognizer and nowhere else; every refusal (not recognized, already admitted,
+    a plan limit) is the same neutral page, and too many attempts the same page with 429.
+    """
+    from skeleton.tenancy import external_signup
+
+    spec = external_signup.open_signup(organization_id, app_label)
+    page = {"organization_id": organization_id}
+    if not request.user.is_authenticated:
+        return render(request, "account/external_signup.html", page)
+    if external_signup.verified_email(request.user) is None:
+        return render(request, "account/external_signup.html", {**page, "unverified": True})
+    form = spec.form(request.POST if request.method == "POST" else None)
+    if request.method == "POST":
+        if not form.is_valid():
+            return render(request, "account/external_signup.html", {**page, "form": form}, status=400)
+        try:
+            external_signup.sign_up(
+                user=request.user,
+                organization_id=organization_id,
+                app_label=app_label,
+                data=form.cleaned_data,
+                ip=client_ip(request),
+            )
+        except external_signup.TooManyAttempts:
+            return render(request, "account/external_signup_refused.html", status=429)
+        except ValidationError:
+            return render(request, "account/external_signup_refused.html", status=400)
+        return render(request, "account/external_signup_done.html", page)
+    return render(request, "account/external_signup.html", {**page, "form": form})
+
+
 def reverse_login(next_path):
     from django.urls import reverse
 

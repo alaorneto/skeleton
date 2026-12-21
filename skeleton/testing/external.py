@@ -5,7 +5,8 @@
 person who is administrator of A **and** has portal access to it, and an ``outsider``.
 ``acting_external(user, organization)`` opens the portal context for the person.
 ``phone_channel_double(app_label)`` stands for the app's phone channel (#1422) and keeps what it
-would have delivered.
+would have delivered. ``external_signup(organization, app_label, form=..., recognizer=...)``
+declares an app's self signup (#1423) and opens it in the organization for the block.
 Tests only; data goes through the provisioning services and ``system_context``.
 """
 
@@ -124,6 +125,34 @@ def phone_channel_double(app_label: str) -> Iterator[PhoneChannelDouble]:
             external._phone_channels.pop(app_label, None)
         else:
             external._phone_channels[app_label] = previous
+
+
+@contextmanager
+def external_signup(
+    organization: Any, app_label: str, *, form: type, recognizer: Any, enabled: bool = True
+) -> Iterator[None]:
+    """Declare the self signup of ``app_label`` (#1423) and open it (``enabled``) in ``organization``.
+
+    The previous declaration of the app (or none) comes back at the end of the block; the policy
+    row stays, like any other fixture data of the test.
+    """
+    from skeleton.tenancy import external_signup as signup
+    from skeleton.tenancy.context import system_context
+    from skeleton.tenancy.models import ExternalSignupPolicy
+
+    previous = signup._signups.pop(app_label, None)
+    signup.register_external_signup(app_label, form=form, recognizer=recognizer)
+    with system_context(reason="test:external-signup", organization_id=organization.pk):
+        policy = ExternalSignupPolicy.objects.filter(app_label=app_label).first()
+        policy = policy or ExternalSignupPolicy(organization=organization, app_label=app_label)
+        policy.enabled = enabled
+        policy.save()
+    try:
+        yield
+    finally:
+        signup._signups.pop(app_label, None)
+        if previous is not None:
+            signup._signups[app_label] = previous
 
 
 @contextmanager

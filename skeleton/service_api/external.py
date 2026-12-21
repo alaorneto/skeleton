@@ -3,7 +3,8 @@
 An app invites the person for one of its records (``subject_ref``) after authorizing its own act,
 or a member with ``external.manage`` does; ``register_external_admission`` (re-exported here)
 declares the handler that links the accepted access to the app's record, and
-``register_external_phone_channel`` the channel that delivers a phone invitation (#1422). Inside the portal,
+``register_external_phone_channel`` the channel that delivers a phone invitation (#1422), and
+``register_external_signup`` the self signup the organization may open for the app (#1423). Inside the portal,
 ``me`` is the only way to know who the external person is: the app's services marked
 ``allow_external`` start from it.
 """
@@ -30,8 +31,10 @@ __all__ = [
     "ExternalAccessService",
     "ExternalInvitationInfo",
     "ExternalPhoneMessage",
+    "ExternalSignupPolicyInfo",
     "register_external_admission",
     "register_external_phone_channel",
+    "register_external_signup",
 ]
 
 
@@ -57,6 +60,35 @@ def register_external_phone_channel(app_label: str, sender: Callable[[ExternalPh
     from skeleton.tenancy.external import register_external_phone_channel as register
 
     register(app_label, sender)
+
+
+def register_external_signup(app_label: str, *, form: type, recognizer: Callable[..., UUID | None]) -> None:
+    """Declare, from the app's ``ready()``, the self signup to the portal the organization may open (#1423).
+
+    ``form`` is a Django ``Form`` class with the fields the person types (a birth date and a
+    document number, for example). ``recognizer(user_id=..., email=..., data=...)`` gets the
+    account, its verified email and the cleaned data, and answers the ``subject_ref`` of the app's
+    record that person is, or ``None``. It runs in the core's system context of the organization,
+    in the transaction of the admission; the admission handler then links the access. Recognize
+    only by what the person proves, never by data anyone may know alone, and never store, log or
+    publish ``data``.
+    """
+    from skeleton.tenancy.external_signup import register_external_signup as register
+
+    register(app_label, form=form, recognizer=recognizer)
+
+
+@dataclass(frozen=True, slots=True)
+class ExternalSignupPolicyInfo:
+    """Whether an app's self signup is open in the organization (#1423); revision 0 means no row yet."""
+
+    app_label: str
+    enabled: bool
+    revision: int
+
+
+def signup_policy_info(policy: Any) -> ExternalSignupPolicyInfo:
+    return ExternalSignupPolicyInfo(policy.app_label, policy.enabled, 0 if policy._state.adding else policy.revision)
 
 
 @dataclass(frozen=True, slots=True)
@@ -293,21 +325,63 @@ class ExternalAccessService(ServiceAPI):
         Erros: Forbidden; InvalidInput.
         Efeitos: nenhum.
         """
-        from skeleton.tenancy.models import ExternalAccess, ExternalInvitation
+        from skeleton.tenancy.models import ExternalAccess, ExternalInvitation, ExternalSignup
 
         if not _by_app(app_label):
             _manager(actor)
         subject = as_uuid(subject_ref, field="subject_ref")
-        accepted = (
-            ExternalInvitation.objects.filter(app_label=app_label, subject_ref=subject, accepted_at__isnull=False)
+        candidates = [
+            *ExternalInvitation.objects.filter(app_label=app_label, subject_ref=subject, accepted_at__isnull=False)
             .order_by("-accepted_at")
-            .values_list("access_id", flat=True)
-            .first()
-        )
-        if accepted is None:
+            .values_list("accepted_at", "access_id")[:1],
+            # A signup of the person the app recognized (#1423).
+            *ExternalSignup.objects.filter(app_label=app_label, subject_ref=subject)
+            .order_by("-created_at")
+            .values_list("created_at", "access_id")[:1],
+        ]
+        if not candidates:
             return None
+        accepted = max(candidates)[1]
         access = ExternalAccess.objects.select_related("user", "user__profile").filter(pk=accepted).first()
         return access_info(access) if access else None
+
+    @service_method(read_only=True, since="0.35.0")
+    def signup_policy(self, *, actor: AbstractBaseUser, app_label: str) -> ExternalSignupPolicyInfo:
+        """Whether the self signup of ``app_label`` is open in the organization (#1423).
+
+        Autorização: ``external.manage``.
+        Erros: Forbidden; InvalidInput (app sem inscrição declarada ou desligada na organização).
+        Efeitos: nenhum.
+        """
+        from skeleton.tenancy import external_signup
+
+        _manager(actor)
+        if not isinstance(app_label, str) or app_label not in {
+            policy.app_label for policy in external_signup.signup_policies()
+        }:
+            raise InvalidInput({"app_label": ["Este aplicativo não oferece inscrição no portal."]})
+        return signup_policy_info(external_signup.signup_policy(app_label))
+
+    @service_method(read_only=False, since="0.35.0")
+    def configure_signup(
+        self, *, actor: AbstractBaseUser, app_label: str, enabled: bool, expected_revision: int
+    ) -> ExternalSignupPolicyInfo:
+        """Open or close the self signup of ``app_label`` in the organization's portal (#1423).
+
+        Autorização: ``external.manage``.
+        Erros: Forbidden; Conflict("stale_revision"); InvalidInput.
+        Efeitos: grava a política de inscrição da app (auditada); a revisão 0 cria a linha.
+        """
+        from skeleton.tenancy import external_signup
+
+        _manager(actor)
+        return signup_policy_info(
+            _translate(
+                lambda: external_signup.configure_signup(
+                    user=actor, app_label=app_label, enabled=enabled, expected_revision=expected_revision
+                )
+            )
+        )
 
     @service_method(read_only=False, since="0.1.0")
     def revoke(self, *, actor: AbstractBaseUser, access_id: UUID, expected_revision: int) -> ExternalAccessInfo:

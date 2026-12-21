@@ -41,6 +41,10 @@ IdentityRef = HasSysid | UUID | str | None
 # by ``skeleton.integrations.inbound.views`` for the organization in the path before the app's verifier.
 # ``public_link:validated`` (#1204): a public link of an app, opened by
 # ``skeleton.integrations.public_links`` for the organization in the path; the token digest is the proof.
+# ``external:signup`` (#1423): the self signup of an app to the portal, opened by
+# ``skeleton.tenancy.external_signup`` for the organization in the path, to read whether the app
+# opened it and, for the signed-in person with a verified email, to admit whom the app's recognizer
+# recognized.
 VALIDATED_IDENTITY_REASONS = frozenset(
     {
         "invitation:validated",
@@ -48,6 +52,7 @@ VALIDATED_IDENTITY_REASONS = frozenset(
         "external:validated",
         "inbound_webhook:received",
         "public_link:validated",
+        "external:signup",
     }
 )
 PLATFORM_ADMIN_REASONS = frozenset(

@@ -106,6 +106,8 @@
   "sk_tenancy.externalaccess": "925931b4e25c17d532f4dc85bdeac294d8237776946610ce095894122f6ca178",
   "sk_tenancy.externalaccesspolicy": "2719f139cd5e1c5fa94015ad7f8269ccc41f4a7cdb39f96c8dbb36ac7eccb765",
   "sk_tenancy.externalinvitation": "7401adc760d53b8cdca79bbec30f4a24c035dfc0eef8139854f54b1757543c83",
+  "sk_tenancy.externalsignup": "b9bfd10da81096386c543ee6d7dce7e9640a9598744fe85298ee52a1c2bdd955",
+  "sk_tenancy.externalsignuppolicy": "9f0a0a374c5e7ecb9907bf015f4465c65e75f37fd9b1622abf7d8827eb0b5136",
   "sk_tenancy.identityprovideradmission": "4b3472aa16e9fe90b0009f4d464e5d99842eac214a1603668b65aa5f4203d0f1",
   "sk_tenancy.invitation": "a932679c0ff161c87c665413ff2f69e200109bc30bc47f0fbc17e3a47623262d",
   "sk_tenancy.joinlink": "187232f4c70aa40ac8fe45f82573acb0588f11548822a3a487f542b8b2db78e8",
