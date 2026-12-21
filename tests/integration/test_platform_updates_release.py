@@ -228,7 +228,7 @@ def sources_agent(monkeypatch, **options):
 def test_sources_page_suggests_the_upstream_repository(admin, monkeypatch):
     sources_agent(monkeypatch, rows=[{"id": "local", "type": "path", "channels": ["stable"], "origin": "config"}])
     client = support.login(admin, password=PASSWORD, csrf=False)
-    response = client.get(reverse("platform:updates-sources"))
+    response = client.get(reverse("platform:updates-sources-panel"))
     assert response.status_code == 200
     form = response.context["source_form"]
     assert form.initial["repository"] == "alaorneto/skeleton" and form.initial["source_id"] == "skeleton"
@@ -241,7 +241,7 @@ def test_sources_page_suggests_the_upstream_repository(admin, monkeypatch):
 def test_sources_page_without_publishers_explains_what_to_do(admin, monkeypatch):
     sources_agent(monkeypatch, publishers=())
     client = support.login(admin, password=PASSWORD, csrf=False)
-    body = client.get(reverse("platform:updates-sources")).content.decode()
+    body = client.get(reverse("platform:updates-sources-panel")).content.decode()
     assert "Nenhum publicador aprovado" in body and "aba Publicadores" in body
 
 
@@ -304,7 +304,7 @@ def test_unavailable_agent_shows_the_standard_notice(admin, monkeypatch):
 
     monkeypatch.setattr(releases, "agent_client", unavailable)
     client = support.login(admin, password=PASSWORD, csrf=False)
-    response = client.get(reverse("platform:updates-sources"))
+    response = client.get(reverse("platform:updates-sources-panel"))
     assert response.status_code == 200 and "não está disponível" in response.content.decode()
 
 

@@ -127,7 +127,7 @@ def test_page_lists_origins_fingerprints_sources_and_history(admin, monkeypatch,
     history = [{"at": "2026-11-30T10:00:00+00:00", "actor_id": str(admin.pk), "action": "add", "id": "acme"}]
     publishers_agent(monkeypatch, managed=[managed], history=[{**history[0], "fingerprint": key["fingerprint"]}])
     client = support.login(admin, password=PASSWORD, csrf=False)
-    response = client.get(reverse(URL))
+    response = client.get(reverse(URL + "-panel"))
     assert response.status_code == 200
     body = response.content.decode()
     assert "arquivo do agente" in body and "cadastrado aqui (só aplicativos)" in body
@@ -160,6 +160,15 @@ def test_register_shows_the_fingerprint_then_needs_the_explicit_check(admin, mon
     events = [record for record in caplog.records if getattr(record, "event", "") == "deployment.publisher_added"]
     assert len(events) == 1 and events[0].reason_code == "acme" and events[0].outcome == key["fingerprint"]
     assert all("BEGIN" not in record.getMessage() for record in caplog.records)
+
+
+def test_confirmation_rechecks_whether_the_id_became_reserved(admin, monkeypatch, key):
+    agent = publishers_agent(monkeypatch)
+    client = support.login(admin, password=PASSWORD, csrf=False)
+    assert review(client, key).status_code == 200
+    agent.listing["publishers"].append({"id": "acme", "origin": "config"})
+    assert confirm(client, key).status_code == 400
+    assert not agent.calls
 
 
 def test_a_fingerprint_that_is_not_the_key_never_reaches_the_agent(admin, monkeypatch, key):
@@ -206,7 +215,7 @@ def test_disabled_by_the_operator_shows_the_list_read_only(admin, monkeypatch, k
     managed = {"id": "acme", "origin": "managed", "fingerprint": key["fingerprint"], "sources": []}
     double = publishers_agent(monkeypatch, enabled=False, managed=[managed])
     client = support.login(admin, password=PASSWORD, csrf=False)
-    response = client.get(reverse(URL))
+    response = client.get(reverse(URL + "-panel"))
     body = response.content.decode()
     assert response.context["publisher_form"] is None and "platform_publishers: false" in body
     assert "?publisher_id=acme" not in body
@@ -217,7 +226,7 @@ def test_disabled_by_the_operator_shows_the_list_read_only(admin, monkeypatch, k
 def test_an_invalid_file_on_the_agent_is_said(admin, monkeypatch):
     publishers_agent(monkeypatch, error="invalid_managed_publishers")
     client = support.login(admin, password=PASSWORD, csrf=False)
-    body = client.get(reverse(URL)).content.decode()
+    body = client.get(reverse(URL + "-panel")).content.decode()
     assert "Restaurar a última versão válida" in body  # #1235: the page offers it, never the server.
     assert reverse("platform:updates-publishers-restore") in body and "publishers.json" not in body
 
@@ -240,7 +249,7 @@ def test_unavailable_agent_shows_the_standard_notice(admin, monkeypatch):
 
     monkeypatch.setattr(releases, "agent_client", unavailable)
     client = support.login(admin, password=PASSWORD, csrf=False)
-    response = client.get(reverse(URL))
+    response = client.get(reverse(URL + "-panel"))
     assert response.status_code == 200 and "não está disponível" in response.content.decode()
 
 

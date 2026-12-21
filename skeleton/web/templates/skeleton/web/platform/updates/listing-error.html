@@ -1,0 +1,5 @@
+{% load i18n %}
+<div class="load-error" role="alert">
+  <p>{{ error }}</p>
+  <a class="btn btn-secondary btn-sm" href="{{ retry_url }}">{% include "skeleton/web/components/icon.html" with name="refresh" %}{% translate "Tentar de novo" %}</a>
+</div>

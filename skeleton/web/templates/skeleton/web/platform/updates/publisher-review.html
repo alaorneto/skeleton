@@ -1,0 +1,11 @@
+{% load i18n %}
+<section class="card mt-6" aria-labelledby="publisher-review">
+  <h2 id="publisher-review">{% blocktranslate with id=review.id %}Conferir a chave de {{ id }}{% endblocktranslate %}</h2>
+  <p class="mt-1 text-sm/6 text-body">{% translate "Compare esta impressão digital, caractere por caractere, com a que o publicador divulga por outro canal (site, documentação ou contato direto). Se forem diferentes, não confirme." %}</p>
+  <p class="mt-4"><code class="uuid break-all">{{ review.fingerprint }}</code></p>
+  <p class="helptext">{% translate "Quem tem o arquivo da chave pública calcula a mesma impressão digital com: openssl pkey -pubin -in chave.pub.pem -outform DER | sha256sum" %}</p>
+  <form method="post" action="{% url 'platform:updates-publishers' %}" class="mt-5">{% csrf_token %}<input type="hidden" name="step" value="confirm">
+    {% with form=review.form %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" %}{% endwith %}
+    <div class="form-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" %}{% translate "Cadastrar publicador" %}</button><a class="btn btn-ghost" href="{% url 'platform:updates-publishers' %}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a></div>
+  </form>
+</section>

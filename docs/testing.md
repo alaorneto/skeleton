@@ -562,4 +562,6 @@ A aprovação exige evidência real dos backends e protocolos pertinentes: uma s
 
 ## Evidência histórica
 
+Para verificar as etapas [#1435](https://github.com/alaorneto/skeleton/issues/1435) e [#1440](https://github.com/alaorneto/skeleton/issues/1440), habilite a app de exemplo e prepare o PostgreSQL descartável conforme o guia acima. Execute os unitários e os módulos de integração indicados nas [medições e verificações das etapas 2 e 3](testing-evidence.md#etapas-2-e-3). As medições são locais. Evite transformar tempos absolutos em condições de aprovação do CI.
+
 Os resultados de cada rodada — com comando, ambiente e números medidos — ficam registrados em [testing-evidence.md](testing-evidence.md). Ao documentar uma nova rodada, adicione a nova seção no topo daquele arquivo, logo após o aviso inicial.
