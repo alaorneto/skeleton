@@ -2,6 +2,12 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.36.0](https://github.com/alaorneto/skeleton/compare/v0.35.0...v0.36.0) — 2026-12-21
+
+### Funcionalidades
+
+- Apresentar um certificado de cliente na requisição externa da app ([#1450](https://github.com/alaorneto/skeleton/issues/1450)) — PR [#1451](https://github.com/alaorneto/skeleton/pull/1451)
+
 ## [0.35.0](https://github.com/alaorneto/skeleton/compare/v0.34.0...v0.35.0) — 2026-12-21
 
 ### Funcionalidades
