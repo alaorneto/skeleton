@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from django.core.exceptions import EmptyResultSet
@@ -58,3 +60,40 @@ def bound_lock_waits(*, using: str = "default", milliseconds: int = LOCK_TIMEOUT
         raise ValueError("milliseconds must be an integer between 1 and 600000.")
     with connections[using].cursor() as cursor:
         cursor.execute("SELECT set_config('lock_timeout', %s, true)", [f"{milliseconds}ms"])
+
+
+@contextmanager
+def idle_transactions_allowed(*, milliseconds: int) -> Iterator[None]:
+    """Keep the open transactions alive while the block waits outside the database (#1480).
+
+    ``skeleton_runtime`` ends a session whose transaction is idle for 60 s
+    (``idle_in_transaction_session_timeout``, ``deploy/postgres/bootstrap.sql``). A job that waits
+    longer for a provider would lose its connection, and its work, with the answer already paid.
+    The limit is raised to ``milliseconds``, never lowered, only in the current transaction, and
+    goes back to what it was when the block ends. Outside a transaction there is nothing to keep.
+    """
+    if isinstance(milliseconds, bool) or not isinstance(milliseconds, int) or not 1 <= milliseconds <= 600_000:
+        raise ValueError("milliseconds must be an integer between 1 and 600000.")
+    raised: list[tuple[Any, int]] = []
+    for connection in connections.all(initialized_only=True):
+        if connection.vendor != "postgresql" or not connection.in_atomic_block or connection.needs_rollback:
+            continue
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT setting::integer FROM pg_catalog.pg_settings WHERE name = 'idle_in_transaction_session_timeout'"
+            )
+            current = int(cursor.fetchone()[0])
+            if 0 < current < milliseconds:
+                _set_idle_limit(cursor, milliseconds)
+                raised.append((connection, current))
+    try:
+        yield
+    finally:
+        for connection, previous in raised:
+            if connection.in_atomic_block and not connection.needs_rollback:
+                with connection.cursor() as cursor:
+                    _set_idle_limit(cursor, previous)
+
+
+def _set_idle_limit(cursor: Any, milliseconds: int) -> None:
+    cursor.execute("SELECT set_config('idle_in_transaction_session_timeout', %s, true)", [f"{milliseconds}ms"])

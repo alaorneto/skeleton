@@ -4,10 +4,14 @@ PostgreSQL with the runtime role. ``example_notes`` declares ``api.notes-provide
 """
 
 import socket
+import time
 from dataclasses import replace
 
 import pytest
+from django.db import connection
 
+from skeleton.common import outbound_http
+from skeleton.service_api import outbound
 from skeleton.service_api.errors import Forbidden, InvalidInput, Unavailable
 from skeleton.service_api.outbound import OutboundResponse, OutboundService
 from skeleton.tenancy.context import system_context
@@ -119,6 +123,68 @@ def test_a_job_sends_its_file_up_to_16_mib(scenario):
     assert sent.status == 200 and len(outbound.requests[0].body) == len(body)
 
 
+def _idle_limit():
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT current_setting('idle_in_transaction_session_timeout')")
+        return cursor.fetchone()[0]
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_long_call_keeps_the_transaction_of_the_job_and_gives_the_limit_back(scenario, monkeypatch, fails):
+    """A model that writes for minutes (#1480): the database would end the idle transaction at 60 s."""
+    seen = []
+
+    def transport(method, url, **options):
+        seen.append((options.get("timeout_seconds"), _idle_limit()))
+        if fails:
+            raise outbound_http.OutboundRequestFailed("late")
+        return outbound_http.OutboundResponse(status=200, headers={}, body=b"{}", truncated=False)
+
+    monkeypatch.setattr(outbound, "transport", transport)
+
+    def job():
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT set_config('idle_in_transaction_session_timeout', '60s', true)")
+        for options in ({}, {"timeout_seconds": 240}, {"timeout_seconds": 5}):
+            if fails:
+                with pytest.raises(Unavailable):
+                    call(method="GET", url=ACKS, **options)
+            else:
+                call(method="GET", url=ACKS, **options)
+            assert _idle_limit() == "1min"
+
+    in_job(scenario.a, job)
+    assert seen == [(None, "1min"), (240, "270s"), (5, "1min")]
+
+
+def test_the_wait_is_never_shortened_and_the_transaction_survives_it(scenario, monkeypatch):
+    """The session itself outlives the call; a higher limit, or none, stays as it is."""
+
+    def transport(method, url, **options):
+        time.sleep(1.5)
+        return outbound_http.OutboundResponse(status=200, headers={}, body=b"{}", truncated=False)
+
+    monkeypatch.setattr(outbound, "transport", transport)
+
+    def job(limit):
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT set_config('idle_in_transaction_session_timeout', %s, true)", [limit])
+        call(method="GET", url=ACKS, timeout_seconds=30)
+        return _idle_limit()
+
+    assert in_job(scenario.a, lambda: job("1s")) == "1s"
+    assert in_job(scenario.a, lambda: job("0")) == "0"
+
+
+def test_the_double_records_the_limit_the_app_asked_for(scenario):
+    with outbound_double() as double:
+        double.respond("POST", ACKS)
+        double.respond("POST", ACKS)
+        in_job(scenario.a, lambda: call(method="POST", url=ACKS))
+        in_job(scenario.a, lambda: call(method="POST", url=ACKS, timeout_seconds=180))
+    assert [item.timeout_seconds for item in double.requests] == [20, 180]
+
+
 def test_refusals_and_network_failures_keep_their_public_codes(scenario):
     with outbound_double() as outbound:
         outbound.refuse("GET", ACKS, code="blocked_address")
@@ -135,6 +201,11 @@ def test_invalid_input_is_refused(scenario):
         for kwargs in (
             {"method": "CONNECT", "url": ACKS},
             {"method": "GET", "url": ACKS, "max_response_bytes": 16 * 1024 * 1024 + 1},
+            {"method": "GET", "url": ACKS, "timeout_seconds": 0},
+            {"method": "GET", "url": ACKS, "timeout_seconds": 241},
+            {"method": "GET", "url": ACKS, "timeout_seconds": True},
+            {"method": "GET", "url": ACKS, "timeout_seconds": 30.5},
+            {"method": "GET", "url": ACKS, "timeout_seconds": "30"},
             {"method": "GET", "url": ACKS, "headers": {"X-Bad": "a\r\nInjected: 1"}},
             {"method": "GET", "url": ACKS, "headers": {"Bad Name": "x"}},
             {"method": "POST", "url": ACKS, "body": b"x" * (16 * 1024 * 1024 + 1)},
