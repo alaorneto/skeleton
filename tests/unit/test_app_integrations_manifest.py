@@ -10,6 +10,7 @@ import pytest
 from skeleton.system.packages import PackageError, canonical_json, manifest_template, validate_manifest
 from skeleton.system.packaging.limits import APP_INTEGRATIONS_CORE_MINIMUM, INSTANCE_SECRETS_CORE_MINIMUM
 from skeleton.system.packaging.manifest import (
+    MANY_OUTBOUND_HOSTS_CORE_MINIMUM,
     PERMANENT_PUBLIC_LINKS_CORE_MINIMUM,
     POSTING_PUBLIC_LINKS_CORE_MINIMUM,
     outbound_host_port,
@@ -75,6 +76,17 @@ def test_host_list_shape_is_refused():
     for value in ([], "api.provider.example", ["api.provider.example", "api.provider.example:443"]):
         with pytest.raises(PackageError, match="outbound_hosts"):
             validate_manifest(manifest(outbound_hosts=value))
+
+
+def hosts(count):
+    return [f"s{number}.provider.example" for number in range(count)]
+
+
+def test_a_provider_with_a_host_per_state_fits():
+    """#1476: up to 64 exact hosts; one more is refused."""
+    assert len(validate_manifest(manifest(outbound_hosts=hosts(64)))["runtime"]["outbound_hosts"]) == 64
+    with pytest.raises(PackageError, match="1 to 64 hosts"):
+        validate_manifest(manifest(outbound_hosts=hosts(65)))
 
 
 @pytest.mark.parametrize(
@@ -234,3 +246,11 @@ def test_the_build_raises_the_floor_of_an_app_with_integrations(tmp_path):
     published = validate_package(package, {"test-publisher": public}).manifest
     assert version_satisfies(POSTING_PUBLIC_LINKS_CORE_MINIMUM, published["compatibility"]["skeleton"])
     assert not version_satisfies("0.36.0", published["compatibility"]["skeleton"])
+    # More than 16 hosts (#1476), to the core that accepts them; 16 keep the floor.
+    for count, accepted in ((16, True), (17, False)):
+        value["runtime"]["outbound_hosts"] = hosts(count)
+        path.write_bytes(canonical_json(value))
+        package = build_package(root, path, tmp_path / f"provider-{count}.skapp", private)
+        published = validate_package(package, {"test-publisher": public}).manifest
+        assert version_satisfies(MANY_OUTBOUND_HOSTS_CORE_MINIMUM, published["compatibility"]["skeleton"])
+        assert version_satisfies("0.39.0", published["compatibility"]["skeleton"]) is accepted

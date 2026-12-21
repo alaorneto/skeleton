@@ -44,7 +44,6 @@ from skeleton_protocol.limits import (
     MAX_DOCUMENT_TEMPLATES,
     MAX_INBOUND_WEBHOOKS,
     MAX_INSTANCE_THEMES,
-    MAX_OUTBOUND_HOSTS,
     MAX_PROFILE_PERMISSIONS,
     MAX_PUBLIC_LINKS,
     MAX_SECRET_FIELDS,
@@ -221,6 +220,10 @@ POSTING_PUBLIC_LINKS_CORE_MINIMUM = "0.37.0"
 MAX_PUBLIC_LINK_FAILURES = 100
 DEFAULT_PUBLIC_LINK_FAILURES = 10
 PUBLIC_LINK_QUERY_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,39}\Z")
+# More than ``MAX_OUTBOUND_HOSTS`` exact hosts in runtime.outbound_hosts (#1476): a provider with a host
+# per state, such as the national health data network. ``package build`` writes this floor then.
+MANY_OUTBOUND_HOSTS_CORE_MINIMUM = "0.40.0"
+MAX_MANY_OUTBOUND_HOSTS = 64
 
 
 def _validate_navigation(m, r, label):
@@ -480,8 +483,8 @@ def outbound_host_port(entry):
 
 def _validate_outbound_hosts(value):
     """runtime.outbound_hosts (#1201): the exact hosts the app calls through ``OutboundService``."""
-    if not isinstance(value, list) or not 1 <= len(value) <= MAX_OUTBOUND_HOSTS:
-        _fail(f"runtime.outbound_hosts requires 1 to {MAX_OUTBOUND_HOSTS} hosts.")
+    if not isinstance(value, list) or not 1 <= len(value) <= MAX_MANY_OUTBOUND_HOSTS:
+        _fail(f"runtime.outbound_hosts requires 1 to {MAX_MANY_OUTBOUND_HOSTS} hosts.")
     seen = set()
     for entry in value:
         found = outbound_host_port(entry)
