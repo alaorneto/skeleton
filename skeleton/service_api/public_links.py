@@ -19,6 +19,10 @@ hour per link stop them with the neutral 429 until the window passes: a kiosk th
 guessed through. A scope that declares ``"query"`` gets those parameters of a GET
 in ``PublicLinkVisit.query``. ``attach_document`` attaches to a link one document of the core that
 the person reads; the handler answers ``PublicLinkDocument()`` and the core hands over that PDF.
+
+In the portal (#1457), an ``allow_external`` method of the app that owns the scope issues a link for
+the external person it authorized by its own link to them (``portal_caller_app``, #741): a teleconsultation
+room's page, for instance. A direct call from a portal view, or from another app, is refused.
 """
 
 from __future__ import annotations
@@ -127,7 +131,7 @@ def _caller_with_scope(scope: Any) -> str:
 class PublicLinkService(ServiceAPI):
     """Issue and revoke the calling app's public links in the current organization."""
 
-    @service_method(read_only=False, since="0.22.0", allow_system=True)
+    @service_method(read_only=False, since="0.22.0", allow_system=True, allow_external=True)
     def issue(
         self,
         *,
@@ -144,7 +148,10 @@ class PublicLinkService(ServiceAPI):
         responde só a GET e vale até ser revogado.
         Autorização: a app chamadora, ativa, que declarou o escopo e registrou o handler, numa
         tabela dela; com ``actor``, a pessoa precisa ler o registro (``AccessService.can``); em
-        ``system_context``, ``actor=None`` e o registro precisa existir na organização.
+        ``system_context``, ``actor=None`` e o registro precisa existir na organização. No portal
+        (desde a 0.38.0, #1457), só um método ``allow_external`` da própria app dona do escopo emite,
+        com a pessoa externa como ator: a app já a autorizou pelo próprio vínculo, e o registro
+        precisa existir na organização; fora disso, ``external_not_allowed`` ou ``Forbidden``.
         Erros: ContextRequired sem organização; Forbidden ``caller_not_app`` fora de uma app ou
         ``foreign_table`` para tabela de outra app; InvalidInput para escopo, validade (futura, até
         90 dias; ``None`` só num escopo permanente, e só ela nele) ou ``max_uses`` (1 a 100)
@@ -159,12 +166,14 @@ class PublicLinkService(ServiceAPI):
         from skeleton.tenancy.site import shareable_url
 
         from .access import AccessService
+        from .applications import require_portal_owner
         from .dto import as_uuid
 
         context = current_context()
         if context.organization_id is None:
             raise ContextRequired()
         caller = _caller_with_scope(scope)
+        require_portal_owner(caller, gettext("Só a app dona do escopo emite o link no portal."))
         identifier = as_uuid(record_id, field="record_id")
         try:
             spec = get_spec(table_key)
@@ -185,10 +194,12 @@ class PublicLinkService(ServiceAPI):
             raise InvalidInput({"expires_at": [gettext("Use uma validade futura de até 90 dias.")]})
         if type(max_uses) is not int or not 1 <= max_uses <= services.MAX_USES:
             raise InvalidInput({"max_uses": [gettext("Use de 1 a 100 usos.")]})
-        if actor is not None:
+        if actor is not None and not context.external:
             if not AccessService().can(actor=actor, action="read", table_key=table_key, record_id=identifier):
                 raise NotFound()
         elif not spec.model.objects.filter(pk=identifier).exists():
+            # In system context and in the portal (the app's own method authorized the person), the
+            # record only has to exist in the organization of the context.
             raise NotFound()
         link, token = services.issue(
             app_label=caller,
