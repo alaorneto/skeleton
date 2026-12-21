@@ -1261,7 +1261,7 @@ Uma app fala com provedores (mensageria, pagamentos, prefeitura) por cinco super
 
 | Superfície | Manifesto | Código | Onde roda |
 |---|---|---|---|
-| HTTP de saída | `outbound_hosts` | `OutboundService().request(...)` | job, consumidor ou comando; recusado durante uma requisição |
+| HTTP de saída | `outbound_hosts` | `OutboundService().request(...)`, com `client_certificate=ClientCertificate(...)` para TLS mútuo (desde 0.36.0) | job, consumidor ou comando; recusado durante uma requisição |
 | Segredos da organização ou da instância | `secret_fields` | `AppSecretService().get(actor=None, name=...)` | `system_context` de uma organização (job, consumidor, verificador de webhook) |
 | Credencial de um registro da app | (nenhum) | coluna `AppSecretField()` num modelo da app | o serviço da app grava; quem lê é o código da app |
 | Webhooks recebidos | `inbound_webhooks` | `register_inbound_webhook("<app>.<código>", verifier, job)` | rota `/hooks/<org>/<app>/<código>/` e job da app |
@@ -1296,7 +1296,7 @@ def process_provider(*, delivery_id):  # job run_as="system", owner_app="example
 - **Webhooks recebidos.** O job registrado precisa ser da própria app, `run_as="system"` (transacional) e de payload `{"delivery_id": "uuid"}`; `skeleton.E067` confere o par manifesto e registro. O fluxo da rota está em [webhooks recebidos por apps](webhooks.md#webhooks-recebidos-por-apps).
 - **Links públicos.** O handler recebe um `PublicLinkVisit` (organização, escopo, tabela, registro, método, campos do formulário) e devolve um `HttpResponse` ou um `PublicLinkPage`; nunca vê a requisição, a sessão nem um membro. Um GET não gasta uso; um POST cuja resposta não é erro gasta um, sob lock. Um escopo `"permanent": true` emite links sem validade que só respondem a GET; um escopo com `"query"` recebe esses parâmetros em `PublicLinkVisit.query`; e o handler que responde `PublicLinkDocument()` entrega o documento do núcleo anexado com `PublicLinkService().attach_document` (desde 0.33.0, [#1404](https://github.com/alaorneto/skeleton/issues/1404); a app de exemplo tem o escopo `verify`). `skeleton.E068` confere o par manifesto e handler. Regras completas em [controle de acesso](access-control.md#links-públicos-de-apps).
 - **Email.** Um destinatário por mensagem, sem quebra de linha no endereço ou no assunto, idempotente pela chave da app ([notificações](notifications.md#email-enviado-por-apps)).
-- **Testes.** `skeleton.testing.outbound.outbound_double()` troca o transporte de saída por respostas preparadas e bloqueia a rede no bloco: uma chamada não preparada ou um socket aberto reprova o teste com `NetworkAccessBlocked`. O CI nunca chama um serviço real.
+- **Testes.** `skeleton.testing.outbound.outbound_double()` troca o transporte de saída por respostas preparadas e bloqueia a rede no bloco: uma chamada não preparada ou um socket aberto reprova o teste com `NetworkAccessBlocked`. O CI nunca chama um serviço real. Cada requisição registrada diz em `client_certificate` se apresentou certificado de cliente (desde 0.36.0), nunca o PEM.
 
 ## Artigos de ajuda e central de Ajuda
 
