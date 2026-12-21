@@ -8,6 +8,8 @@ Quando o Django exibe `HINT:` após a mensagem do check, o texto corresponde à 
 
 ## Tabela
 
+Em `skeleton/system/checks/contract.py`, `record_contract_checks` registra uma única verificação de contrato (#1442). Ela monta os inventários de tabelas e apps uma vez, aplica em ordem as regras de identidade, campos, acesso, relações, segredos e busca e depois verifica apps, middleware e transações. Um modelo sem especificação recebe `E002` e pula apenas as regras que dependem dela. As demais verificações continuam sem consulta ao banco.
+
 | ID | Tipo | O que reprova | Como corrigir | Onde ler |
 |---|---|---|---|---|
 | `skeleton.E001` | erro | Modelo próprio que não herda de `SystemRecord` ou `OperationalRecord`, ou cuja chave primária não é o UUID `sysid`. | Herde de `SystemRecord`, `OrganizationRecord`, `SecuredRecord` ou `OperationalRecord` (`skeleton.common.models`) e não declare outra chave primária. | [modelo de dados](data-model.md#como-escolher-uma-base) |

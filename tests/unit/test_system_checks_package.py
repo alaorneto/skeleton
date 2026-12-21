@@ -44,6 +44,59 @@ def test_frozen_operations_keeps_its_old_name():
     assert frozen_operations is _frozen_operations and expected_sql is _expected_sql
 
 
+def test_core_inventory_resolves_to_the_registered_specs_and_rejects_duplicates(monkeypatch):
+    from django.apps import apps
+
+    from skeleton.system import core_specs, registry
+
+    tables = core_specs.declarations()
+    assert len({table.key for table in tables}) == len(tables)
+    for table in tables:
+        assert table.resolve(apps) == registry.get_spec(table.key)
+    monkeypatch.setattr(registry, "_registry", {})
+    monkeypatch.setattr(core_specs, "declarations", lambda: (tables[0], tables[0]))
+    with pytest.raises(ValueError, match="Duplicate table specification"):
+        registry.register_core_specs()
+
+
+def test_incomplete_contract_preserves_diagnostic_order_and_severity(monkeypatch):
+    from types import SimpleNamespace
+
+    from django.core.checks import Error, Warning
+    from django.core.exceptions import ValidationError
+
+    from skeleton.system.checks import contract
+    from skeleton.system.models import RecentAccess
+
+    def invalid(manifest):
+        raise ValidationError("invalid")
+
+    manifest = SimpleNamespace(app_label="example")
+    monkeypatch.setattr(contract, "all_apps", lambda: (manifest,))
+    monkeypatch.setattr(contract, "all_specs", lambda: ())
+    monkeypatch.setattr(contract, "dependency_problems", lambda: ["dependency"])
+    monkeypatch.setattr(contract, "validate_documentation", invalid)
+    monkeypatch.setattr(contract, "validate_presentation", invalid)
+    monkeypatch.setattr(contract, "navigation_configuration_warnings", lambda app: ["navigation"])
+    monkeypatch.setattr(
+        contract, "settings", SimpleNamespace(MIDDLEWARE=[], DATABASES={"default": {"ATOMIC_REQUESTS": True}})
+    )
+    issues = contract.record_contract_checks(apps_registry=SimpleNamespace(get_models=lambda: [RecentAccess]))
+    assert [(issue.id, type(issue), issue.obj, bool(issue.hint)) for issue in issues] == [
+        ("skeleton.E002", Error, None, True),
+        ("skeleton.E011", Error, None, False),
+        ("skeleton.E012", Error, None, False),
+        ("skeleton.E013", Error, None, False),
+        ("skeleton.W059", Warning, None, True),
+        ("skeleton.E009", Error, None, True),
+        ("skeleton.E010", Error, None, True),
+    ]
+    assert "AppConfig.ready()" in issues[0].hint
+    assert "runtime.administration.screens" in issues[4].hint
+    assert "TenantContextMiddleware" in issues[5].hint
+    assert "ATOMIC_REQUESTS" in issues[6].hint
+
+
 def test_the_package_replaces_the_module():
     from pathlib import Path
 
