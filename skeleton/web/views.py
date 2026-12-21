@@ -286,18 +286,20 @@ def check_html_revision(form, record):
 def home(request):
     """``/`` of the platform host: "my organizations", or the public home page for anonymous visitors (#622).
 
-    Without a published page an anonymous visitor goes to the login, as before. On an organization
+    The public page is a landing page (#1472) or blocks; without one an anonymous visitor goes to
+    the login. Who arrives from the contract button of that page, already signed in and without an
+    organization, goes on to the signup with the choice kept in the session (#1474). On an organization
     host ``/`` is rewritten to the organization's route and never reaches this view.
     """
     if not request.user.is_authenticated:
         from django.contrib.auth.views import redirect_to_login
 
         from skeleton.appearance.pages import home_page
+        from skeleton.web.public_page import public_page
 
         page = home_page()
-        if not page.published or not page.blocks:
-            return redirect_to_login(request.get_full_path())
-        return render(request, "skeleton/web/pages/public.html", {"blocks": page.blocks})
+        response = public_page(request, page, scope="platform") if page.published else None
+        return response if response is not None else redirect_to_login(request.get_full_path())
     from skeleton.service_api.organizations import OrganizationService
     from skeleton.tenancy.admission import directory
     from skeleton.tenancy.domains import suggestions
@@ -309,6 +311,12 @@ def home(request):
         for item in OrganizationService().my_organizations(actor=request.user)
     ]
     proof = pending_invitation(request)
+    if not memberships and proof is None:
+        from skeleton.web.signup_views import continue_signup
+
+        signup = continue_signup(request)
+        if signup is not None:
+            return signup
     return render(
         request,
         "skeleton/web/home.html",
@@ -493,14 +501,18 @@ def organization_home(request, organization_id):
     if not request.user.is_authenticated:
         from django.contrib.auth.views import redirect_to_login
 
+        from skeleton.common.page_blocks import PageState
         from skeleton.tenancy.pages import published_site_page
+        from skeleton.web.public_page import public_page
 
         site = getattr(request, "organization_site", None)
         own_host = site is not None and site.organization_id == organization_id
         document = published_site_page(organization_id) if own_host else None
-        if document is None:
-            return redirect_to_login(request.get_full_path())
-        return render(request, "skeleton/web/pages/public.html", {"blocks": document["blocks"]})
+        response = None
+        if document is not None:
+            state = PageState(document=document, published=True)
+            response = public_page(request, state, scope="organization", organization_name=site.name)
+        return response if response is not None else redirect_to_login(request.get_full_path())
     return dashboard(request, organization_id)
 
 

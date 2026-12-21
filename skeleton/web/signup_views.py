@@ -6,6 +6,11 @@ monthly total, the allowance, the prices above it, the discount and the first in
 JavaScript: the button "Atualizar resumo" (``action=preview``) only recomputes the page with
 what was marked (200, nothing created), "Criar organização" (``action=create``) validates and
 creates. Errors come back on their fields with 400 and what was typed.
+
+``/organizations/new/start/?bundle=&addons=`` (#1474) is the "contract" button of a public page: it
+keeps the codes offered now in the session and leads to the signup, through the account or the
+login when the person has not signed in. The choice only marks the form: no price, no permission
+and nothing created come from that address, which is why a plain link may use it.
 """
 
 from __future__ import annotations
@@ -21,6 +26,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import format_html_join
 from django.utils.translation import gettext, gettext_lazy, ngettext
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_safe
 
 from skeleton.tenancy import signup
@@ -28,6 +34,7 @@ from skeleton.tenancy import signup
 from .form_widgets import ChoiceCards
 from .slug_check import slug_check_attrs, slug_check_response
 
+CHOICE_KEY = "organization_signup_choice"
 PREVIEW = "preview"
 CREATE = "create"
 
@@ -211,8 +218,13 @@ def _chosen(form, bundles, addons):
     """The base package, the add-ons and the voucher marked on the page (offered ones only), for the summary."""
     data = form.data if form.is_bound else {}
     by_code = {item.code: item for item in bundles}
-    bundle = by_code.get(str(data.get("bundle", ""))) or default_bundle(bundles)
-    marked = set(data.getlist("addons")) if hasattr(data, "getlist") else set()
+    if form.is_bound:
+        marked = set(data.getlist("addons")) if hasattr(data, "getlist") else set()
+        code = str(data.get("bundle", ""))
+    else:  # What the public page chose (#1474), marked in the form.
+        marked = set(form.initial.get("addons") or ())
+        code = str(form.initial.get("bundle") or "")
+    bundle = by_code.get(code) or default_bundle(bundles)
     chosen = [item for item in addons if item.code in marked]
     voucher = str(data.get("voucher", "") or "").strip()[:40]
     return bundle, chosen, voucher
@@ -249,6 +261,48 @@ def _summary(form, bundles, addons, *, billing: bool, currency: str):
         return None
 
 
+def _stored_choice(request) -> dict[str, Any]:
+    value = request.session.get(CHOICE_KEY)
+    return value if isinstance(value, dict) else {}
+
+
+@never_cache
+@require_safe
+def organization_signup_start(request):
+    """Keep the package a public page offered and go on to the signup (#1474); public, creates nothing."""
+    from allauth.account.adapter import get_adapter
+    from django.contrib.auth.views import redirect_to_login
+    from django.utils.http import urlencode
+
+    from skeleton.tenancy.signup_offers import choice_of
+
+    if not signup.enabled():
+        raise Http404
+    target = reverse("web:organization-signup")
+    choice = choice_of(request.GET.get("bundle", ""), request.GET.getlist("addons"))
+    if choice.bundle or choice.addons:
+        request.session[CHOICE_KEY] = {"bundle": choice.bundle, "addons": list(choice.addons)}
+    else:
+        request.session.pop(CHOICE_KEY, None)
+    if request.user.is_authenticated:
+        return redirect(target)
+    if get_adapter(request).is_open_for_signup(request):
+        return redirect(f"{reverse('account_signup')}?{urlencode({'next': target})}")
+    return redirect_to_login(target)
+
+
+def continue_signup(request):
+    """The way back to the signup for who has a choice in the session and has not seen it there yet.
+
+    Confirming the email may end at the first page of the system instead of the signup. Once the
+    person has seen the signup, the first page is a page again.
+    """
+    choice = _stored_choice(request)
+    if not choice or choice.get("seen") or not signup.eligible(request.user):
+        return None
+    return redirect("web:organization-signup")
+
+
 @login_required
 @require_http_methods(["GET", "POST"])
 def organization_signup(request):
@@ -269,7 +323,17 @@ def organization_signup(request):
     cards = {
         item.code: _card(item, prices.get(item.pk), currency=currency, labels=labels) for item in [*bundles, *addons]
     }
-    form = SignupForm(request.POST or None, bundles=bundles, addons=addons, billing=billing, cards=cards)
+    choice = _stored_choice(request)
+    offered = {item.code for item in [*bundles, *addons]}
+    initial: dict[str, Any] = {}
+    if choice.get("bundle") in offered:
+        initial["bundle"] = choice["bundle"]
+    initial["addons"] = [code for code in choice.get("addons") or [] if code in offered]
+    if choice and not choice.get("seen"):
+        request.session[CHOICE_KEY] = {**choice, "seen": True}
+    form = SignupForm(
+        request.POST or None, bundles=bundles, addons=addons, billing=billing, cards=cards, initial=initial
+    )
     status = 200
     unavailable = signup.unavailable_reason()
     action = request.POST.get("action", CREATE) if request.method == "POST" else ""
@@ -302,6 +366,7 @@ def organization_signup(request):
                 form_error(form, exc)
                 status = 400
             else:
+                request.session.pop(CHOICE_KEY, None)
                 home = reverse("web:dashboard", kwargs={"organization_id": result.organization.pk})
                 if result.invoice_id is not None:
                     return _checkout(request, result, home)

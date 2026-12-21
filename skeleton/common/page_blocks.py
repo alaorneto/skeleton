@@ -6,6 +6,10 @@ the templates in ``skeleton/web/templates/skeleton/web/pages/`` show every value
 ``validate_page`` is the only door: unknown keys, types, schemes and control characters are refused
 with a message per block and field, and what it returns is the normalized document to store.
 
+A public page may also name a landing page (#1472): ``"landing": {"key": …, "values": {…}}``, shown
+instead of the blocks while it is available. Here only its shape is checked; the page it names and
+the values of its fields are checked by ``skeleton.appearance.landings.apply_landing``.
+
 Pure on purpose (rule R1 of ``tests/unit/test_core_layering.py``): no other ``skeleton.*`` package,
 no database. The editor (``skeleton/web/page_editor.py``) reads ``FIELDS`` to build its forms.
 """
@@ -50,6 +54,7 @@ VERSION = 1
 MAX_BLOCKS = 20
 MAX_BYTES = 32_768
 MAX_LINKS = 10
+MAX_LANDING_VALUES = 40
 MAX_URL = 500
 
 
@@ -58,7 +63,8 @@ class BlockField:
     """One field of a block type, as the editor shows it and the validation reads it.
 
     ``kind``: ``line`` (one line of text), ``text`` (several lines), ``bool``, ``email``, ``phone``,
-    ``links`` (the list of ``{label, url}`` items) or ``widget`` (a registered widget name).
+    ``url`` (one link), ``links`` (the list of ``{label, url}`` items), ``pairs`` (the list of
+    ``{title, text}`` items, up to ``limit``) or ``widget`` (a registered widget name).
     """
 
     name: str
@@ -67,10 +73,29 @@ class BlockField:
     max_length: int = 0
     required: bool = False
     help_text: Any = ""
+    limit: int = 0
 
 
 def _heading() -> BlockField:
     return BlockField("heading", "line", gettext_lazy("Título da seção"), 120)
+
+
+def _pairs(label: Any, help_text: Any, limit: int) -> BlockField:
+    return BlockField("items", "pairs", label, required=True, help_text=help_text, limit=limit)
+
+
+def _button(*, required: bool = False) -> tuple[BlockField, BlockField]:
+    return (
+        BlockField("button_label", "line", gettext_lazy("Texto do botão"), 60, required=required),
+        BlockField(
+            "button_url",
+            "url",
+            gettext_lazy("Endereço do botão"),
+            MAX_URL,
+            required=required,
+            help_text=gettext_lazy("Começa com https:// ou é um caminho deste site começando com /."),
+        ),
+    )
 
 
 FIELDS: dict[str, tuple[BlockField, ...]] = {
@@ -82,6 +107,53 @@ FIELDS: dict[str, tuple[BlockField, ...]] = {
             "bool",
             gettext_lazy("Mostrar o botão “Entrar”"),
             help_text=gettext_lazy("Leva à tela de login."),
+        ),
+        *_button(),
+    ),
+    # The blocks of a presentation page (#1473): still plain text, one item per line.
+    "features": (
+        _heading(),
+        _pairs(
+            gettext_lazy("Recursos"),
+            gettext_lazy("Um recurso por linha, no formato “Título | descrição”. Até 12."),
+            12,
+        ),
+    ),
+    "steps": (
+        _heading(),
+        _pairs(gettext_lazy("Passos"), gettext_lazy("Um passo por linha, no formato “Título | descrição”. Até 8."), 8),
+    ),
+    "stats": (
+        _heading(),
+        _pairs(gettext_lazy("Números"), gettext_lazy("Um por linha, no formato “Número | o que ele conta”. Até 6."), 6),
+    ),
+    "quote": (
+        BlockField("body", "text", gettext_lazy("Depoimento"), 800, required=True),
+        BlockField("author", "line", gettext_lazy("Quem disse"), 120, required=True),
+        BlockField("role", "line", gettext_lazy("Cargo ou empresa"), 120),
+    ),
+    "faq": (
+        _heading(),
+        _pairs(
+            gettext_lazy("Perguntas"),
+            gettext_lazy("Uma por linha, no formato “Pergunta | resposta”. Até 20."),
+            20,
+        ),
+    ),
+    "cta": (
+        BlockField("title", "line", gettext_lazy("Título"), 120, required=True),
+        BlockField("body", "text", gettext_lazy("Texto"), 600),
+        *_button(required=True),
+    ),
+    "plans": (
+        _heading(),
+        BlockField(
+            "addons",
+            "bool",
+            gettext_lazy("Mostrar os add-ons"),
+            help_text=gettext_lazy(
+                "Os pacotes, os preços e os add-ons são os do cadastro de organizações; nada é digitado aqui."
+            ),
         ),
     ),
     "text": (
@@ -131,15 +203,22 @@ BLOCK_LABELS: dict[str, Any] = {
     "text": gettext_lazy("Texto"),
     "contact": gettext_lazy("Contato"),
     "links": gettext_lazy("Links"),
+    "features": gettext_lazy("Recursos"),
+    "steps": gettext_lazy("Passo a passo"),
+    "stats": gettext_lazy("Números"),
+    "quote": gettext_lazy("Depoimento"),
+    "faq": gettext_lazy("Perguntas frequentes"),
+    "cta": gettext_lazy("Chamada para ação"),
+    "plans": gettext_lazy("Planos"),
     "apps": gettext_lazy("Aplicativos"),
     "tasks": gettext_lazy("Minhas tarefas"),
     "notifications": gettext_lazy("Notificações"),
     "widget": gettext_lazy("Quadro de aplicativo"),
 }
 
-_PUBLIC = ("hero", "text", "contact", "links")
+_PUBLIC = ("hero", "features", "steps", "stats", "quote", "faq", "cta", "text", "contact", "links")
 BLOCK_TYPES: dict[str, tuple[str, ...]] = {
-    PLATFORM_HOME: _PUBLIC,
+    PLATFORM_HOME: (*_PUBLIC[:4], "plans", *_PUBLIC[4:]),
     ORGANIZATION_PUBLIC: _PUBLIC,
     ORGANIZATION_HOME: ("text", "contact", "links", "apps", "tasks", "notifications", "widget"),
 }
@@ -155,6 +234,8 @@ DEFAULT_ORGANIZATION_HOME: dict[str, Any] = {
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _CONTROL_MULTILINE = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]")
 _PHONE = re.compile(r"[0-9+().\- ]*")
+_LANDING_KEY = re.compile(r"(?:app:[a-z][a-z0-9_]*:[a-z0-9-]{1,40}|package:[a-z0-9][a-z0-9._-]{0,127})")
+_LANDING_NAME = re.compile(r"[a-z][a-z0-9_]{0,39}")
 _HTTPS = URLValidator(schemes=["https"])
 
 
@@ -170,6 +251,12 @@ class PageState:
     def blocks(self) -> list[dict[str, Any]]:
         blocks = self.document.get("blocks") if isinstance(self.document, dict) else None
         return list(blocks) if isinstance(blocks, list) else []
+
+    @property
+    def landing(self) -> dict[str, Any] | None:
+        """The landing page the document names, ``{"key", "values"}``, or ``None`` (a page of blocks)."""
+        landing = self.document.get("landing") if isinstance(self.document, dict) else None
+        return landing if isinstance(landing, dict) and landing.get("key") else None
 
 
 def empty_page() -> dict[str, Any]:
@@ -266,6 +353,46 @@ def _links(errors: _Errors, key: str, value: Any) -> list[dict[str, str]]:
     return items
 
 
+def _items(errors: _Errors, key: str, value: Any, spec: BlockField) -> list[dict[str, str]]:
+    """The ``{title, text}`` items of a ``pairs`` field."""
+    if not isinstance(value, list) or not 1 <= len(value) <= spec.limit:
+        errors.add(key, gettext("Informe de 1 a %(limit)d itens.") % {"limit": spec.limit})
+        return []
+    specs = (BlockField("title", "line", "", 160, required=True), BlockField("text", "line", "", 800, required=True))
+    items = []
+    for position, item in enumerate(value):
+        item_key = f"{key}.{position}"
+        if not isinstance(item, dict):
+            errors.add(item_key, gettext("Item inválido."))
+            continue
+        for name in sorted(set(item) - {"title", "text"}, key=str):
+            errors.add(f"{item_key}.{name}", gettext("Campo não permitido."))
+        items.append({part.name: _text(errors, f"{item_key}.{part.name}", item.get(part.name), part) for part in specs})
+    return items
+
+
+def _landing(errors: _Errors, value: Any, kind: str) -> dict[str, Any] | None:
+    """The shape of the landing page of the document: a key and plain values by field name."""
+    if kind == ORGANIZATION_HOME:
+        errors.add("landing", gettext("Campo não permitido."))
+        return None
+    if not isinstance(value, dict) or set(value) - {"key", "values"} or not isinstance(value.get("key"), str):
+        errors.add("landing", gettext("Modelo de página inválido."))
+        return None
+    values = value.get("values", {})
+    if (
+        not _LANDING_KEY.fullmatch(value["key"])
+        or not isinstance(values, dict)
+        or len(values) > MAX_LANDING_VALUES
+        or any(not _LANDING_NAME.fullmatch(name) for name in values)
+        or any(not isinstance(item, (str, bool)) for item in values.values())
+        or any(_CONTROL_MULTILINE.search(item) for item in values.values() if isinstance(item, str))
+    ):
+        errors.add("landing", gettext("Modelo de página inválido."))
+        return None
+    return {"key": value["key"], "values": dict(values)}
+
+
 def _block(errors: _Errors, key: str, block: Any, kind: str, known_widgets: frozenset[str]) -> dict[str, Any] | None:
     if not isinstance(block, dict):
         errors.add(key, gettext("Bloco inválido."))
@@ -294,6 +421,11 @@ def _block(errors: _Errors, key: str, block: Any, kind: str, known_widgets: froz
             result[spec.name] = value
         elif spec.kind == "links":
             result[spec.name] = _links(errors, field_key, value)
+        elif spec.kind == "pairs":
+            result[spec.name] = _items(errors, field_key, value, spec)
+        elif spec.kind == "url":
+            filled = isinstance(value, str) and value.strip()
+            result[spec.name] = _url(errors, field_key, value) if filled or spec.required else ""
         elif spec.kind == "widget":
             name = value if isinstance(value, str) else ""
             if name not in known_widgets:
@@ -311,6 +443,9 @@ def _block(errors: _Errors, key: str, block: Any, kind: str, known_widgets: froz
             result[spec.name] = text
     if block_type == "contact" and not any(result[spec.name] for spec in specs):
         errors.add(key, gettext("Preencha ao menos um meio de contato."))
+    if block_type == "hero" and bool(result["button_label"]) != bool(result["button_url"]):
+        missing = "button_url" if result["button_label"] else "button_label"
+        errors.add(f"{key}.{missing}", gettext("Preencha o texto e o endereço do botão, ou nenhum dos dois."))
     return result
 
 
@@ -321,7 +456,8 @@ def validate_page(
 
     Error keys: ``document``, ``version``, ``blocks``, ``blocks.<i>``, ``blocks.<i>.<field>`` and
     ``blocks.<i>.items.<j>.<field>`` (0-based). ``allow_empty`` accepts a document without blocks
-    (a page that is not published); a published page needs from 1 to ``MAX_BLOCKS`` blocks.
+    (a page that is not published); a published page needs from 1 to ``MAX_BLOCKS`` blocks, or a
+    landing page.
     """
     if kind not in PAGE_KINDS:
         raise ValueError(f"Unknown page kind: {kind!r}.")
@@ -335,7 +471,7 @@ def validate_page(
         raise ValidationError(
             {"document": [gettext("A página passou do limite de %(limit)d KiB.") % {"limit": MAX_BYTES // 1024}]}
         )
-    for name in sorted(set(document) - {"version", "blocks"}, key=str):
+    for name in sorted(set(document) - {"version", "blocks", "landing"}, key=str):
         errors.add(str(name), gettext("Campo não permitido."))
     version = document.get("version")
     if type(version) is not int or version != VERSION:
@@ -344,7 +480,8 @@ def validate_page(
     if not isinstance(blocks, list):
         errors.add("blocks", gettext("Lista de blocos inválida."))
         blocks = []
-    minimum = 0 if allow_empty else 1
+    landing = _landing(errors, document["landing"], kind) if document.get("landing") is not None else None
+    minimum = 0 if allow_empty or document.get("landing") is not None else 1
     if not minimum <= len(blocks) <= MAX_BLOCKS:
         if blocks:
             errors.add("blocks", gettext("Use até %(limit)d blocos.") % {"limit": MAX_BLOCKS})
@@ -355,7 +492,9 @@ def validate_page(
         for index, block in enumerate(blocks[:MAX_BLOCKS])
     ]
     errors.raise_if_any()
-    result = {"version": VERSION, "blocks": [block for block in normalized if block is not None]}
+    result: dict[str, Any] = {"version": VERSION, "blocks": [block for block in normalized if block is not None]}
+    if landing is not None:
+        result["landing"] = landing
     if (_size(result) or 0) > MAX_BYTES:  # Defaults filled in may grow a document at the limit.
         raise ValidationError(
             {"document": [gettext("A página passou do limite de %(limit)d KiB.") % {"limit": MAX_BYTES // 1024}]}

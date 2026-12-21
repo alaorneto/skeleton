@@ -1,0 +1,30 @@
+{% extends "skeleton/web/platform/base.html" %}
+{% load i18n skeleton_format %}{% block page_title %}{% translate "Landing pages" %}{% endblock %}
+{% block content %}
+<div>
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Aparência" %}</p><h1>{% translate "Landing pages" %}</h1>
+<p class="page-description">{% translate "Páginas prontas, com HTML, CSS e JavaScript próprios, para quem ainda não entrou. Escolha a da plataforma em Página inicial pública; cada organização escolhe a dela entre as oferecidas." %}</p></div>
+<nav class="toolbar" aria-label="{% translate "Ações da página" %}"><a class="btn btn-secondary" href="{% url 'platform:appearance' %}">{% include "skeleton/web/components/icon.html" with name="arrow-left" class="size-4" only %}{% translate "Voltar" %}</a><a class="btn btn-secondary" href="{% url 'platform:appearance-home' %}">{% include "skeleton/web/components/icon.html" with name="pencil" class="size-4" only %}{% translate "Editar a página inicial" %}</a></nav></div>
+
+<section class="card mb-6" aria-labelledby="landing-upload">
+  <h2 id="landing-upload" class="section-heading">{% translate "Enviar landing page" %}</h2>
+  {% include "skeleton/web/components/error-summary.html" with message=package_error title=_("Não foi possível instalar o pacote") extra_class="mb-4" %}
+  <form method="post" enctype="multipart/form-data" action="{% url 'platform:appearance-landings' %}">{% csrf_token %}
+    <label class="mb-2 block text-sm font-medium text-heading" for="landing-package">{% translate "Arquivo .zip" %}</label>
+    <div class="toolbar"><input id="landing-package" type="file" name="package" accept=".zip,application/zip" aria-describedby="landing-package-help" required><button class="btn btn-secondary btn-sm" type="submit">{% include "skeleton/web/components/icon.html" with name="plus" class="size-4" only %}{% translate "Enviar" %}</button></div>
+    <p id="landing-package-help" class="helptext mt-2">{% translate "Um pacote com landing.json e index.html, até 12 MiB. Enviar não publica. O JavaScript roda isolado, sem acesso à sessão de quem visita, mas a página fala em nome da instância: envie só o que você conferiu." %}</p>
+  </form>
+</section>
+
+<section aria-labelledby="landing-list">
+  <h2 id="landing-list" class="section-heading">{% translate "Disponíveis" %}</h2>
+  <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Landing page" %}</th><th scope="col">{% translate "Origem" %}</th><th scope="col">{% translate "Para" %}</th><th scope="col" class="col-actions">{% translate "Ações" %}</th></tr></thead><tbody>
+  {% for item in rows %}<tr><td data-label="{% translate "Landing page" %}"><span class="cell-primary">{{ item.landing.name }}</span>{% if item.landing.description %}<span class="cell-secondary">{{ item.landing.description }}</span>{% endif %}{% if item.landing.package_id %}<span class="cell-secondary"><code>{{ item.landing.package_id }}</code></span>{% endif %}</td>
+  <td data-label="{% translate "Origem" %}">{% if item.landing.app_name %}{% blocktranslate trimmed with app=item.landing.app_name version=item.landing.version %}Da app {{ app }} · v{{ version }}{% endblocktranslate %}<span class="cell-secondary">{% translate "Sai da lista quando a app for desinstalada." %}</span>{% else %}{% blocktranslate trimmed with version=item.landing.version %}Pacote · v{{ version }}{% endblocktranslate %}{% endif %}</td>
+  <td data-label="{% translate "Para" %}">{{ item.scopes }}</td>
+  <td data-label="{% translate "Ações" %}" class="col-actions"><div class="row-actions">{% for preview in item.previews %}<a class="btn btn-secondary btn-sm" href="{{ preview.url }}">{% include "skeleton/web/components/icon.html" with name="eye" class="size-4" only %}{{ preview.label }}<span class="sr-only"> {{ item.landing.name }}</span></a>{% endfor %}{% if item.record %}<a class="btn btn-danger-outline btn-sm" href="{% url 'platform:appearance-landing-remove' item.record.pk %}">{% include "skeleton/web/components/icon.html" with name="trash" class="size-4" only %}{% translate "Remover" %}<span class="sr-only"> {{ item.landing.name }}</span></a>{% endif %}</div></td></tr>
+  {% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhuma landing page.") hint=_("Envie um pacote ou instale uma app que traga uma.") icon="public_page"|concept_icon %}{% endfor %}
+  </tbody></table></div>
+</section>
+</div>
+{% endblock %}

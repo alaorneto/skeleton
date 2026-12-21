@@ -218,7 +218,7 @@ def published_site_page(organization_id: Any) -> dict[str, Any] | None:
         .values_list("document", flat=True)
         .first()
     )
-    return document if isinstance(document, dict) and document.get("blocks") else None
+    return document if isinstance(document, dict) and (document.get("blocks") or document.get("landing")) else None
 
 
 def _live_sites():

@@ -75,6 +75,17 @@ urlpatterns = [
     path("appearance/brand/", appearance_views.appearance_brand, name="appearance-brand"),
     # The public home page of the instance (#622): the shared block editor (#619).
     *editor_urls("appearance/home/", "appearance-home", appearance_views.appearance_home),
+    path("appearance/landings/", appearance_views.appearance_landings, name="appearance-landings"),
+    path(
+        "appearance/landings/preview/<slug:scope>/",
+        appearance_views.appearance_landing_preview,
+        name="appearance-landing-preview",
+    ),
+    path(
+        "appearance/landings/<uuid:sysid>/remove/",
+        appearance_views.appearance_landing_remove,
+        name="appearance-landing-remove",
+    ),
     path("appearance/images/<slug:kind>/", appearance_views.appearance_image, name="appearance-image"),
     path("appearance/activate/", appearance_views.appearance_activate, name="appearance-activate"),
     path("appearance/themes/new/", appearance_views.appearance_theme_create, name="appearance-theme-create"),

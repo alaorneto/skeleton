@@ -1,0 +1,6 @@
+{% load i18n %}<section class="card">
+  {% if block.heading %}<h2 class="section-heading">{{ block.heading }}</h2>{% endif %}
+  <dl class="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+    {% for item in block.items %}<div class="flex min-w-0 flex-col-reverse justify-end"><dt class="mt-1 text-sm/6 text-body-subtle">{{ item.text }}</dt><dd class="text-3xl font-semibold tracking-tight tabular-nums text-heading">{{ item.title }}</dd></div>{% endfor %}
+  </dl>
+</section>

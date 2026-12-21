@@ -19,6 +19,7 @@ from django.core.exceptions import ValidationError
 from django.http import Http404, HttpResponseBadRequest
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.utils.http import urlencode
 from django.utils.translation import gettext, gettext_lazy
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
 
@@ -44,6 +45,9 @@ __all__ = [
     "appearance_builtin_preview",
     "appearance_builtin_preview_css",
     "appearance_image",
+    "appearance_landing_preview",
+    "appearance_landing_remove",
+    "appearance_landings",
     "appearance_package_install",
     "appearance_theme",
     "appearance_theme_create",
@@ -233,9 +237,11 @@ def _page(request, *, brand_form=None, image_errors=None, activate_error="", pac
         {"key": key, "theme": theme, "active": key == active_app}
         for key, theme in sorted(app_themes().items(), key=lambda item: (item[1].app_name, item[1].package.name))
     ]
+    from skeleton.appearance.landings import get_landing
     from skeleton.appearance.pages import current_home_page
 
     home = current_home_page()
+    landing = get_landing(home.landing["key"], "platform") if home.landing is not None else None
     return render(
         request,
         "skeleton/web/platform/appearance/index.html",
@@ -251,7 +257,11 @@ def _page(request, *, brand_form=None, image_errors=None, activate_error="", pac
             "orphan_app": orphan_app_theme(),
             "activate_error": activate_error,
             "package_error": package_error,
-            "home_page": {"published": home.published, "blocks": len(home.blocks)},
+            "home_page": {
+                "published": home.published,
+                "blocks": len(home.blocks),
+                "landing": landing.name if landing is not None else "",
+            },
         },
         status=status,
     )
@@ -697,16 +707,9 @@ class _HomePageStore:
 
 
 def _home_preview(request, state):
-    return render(
-        request,
-        "skeleton/web/pages/public.html",
-        {
-            "blocks": state.blocks,
-            "preview": True,
-            "published": state.published,
-            "back_url": reverse("platform:appearance-home"),
-        },
-    )
+    from skeleton.web.public_page import public_page
+
+    return public_page(request, state, scope="platform", preview=(state.published, reverse("platform:appearance-home")))
 
 
 def home_page_editor(request):
@@ -722,8 +725,9 @@ def home_page_editor(request):
         eyebrow=gettext("Aparência"),
         description=gettext(
             "O que quem não entrou vê na raiz da plataforma. Sem página publicada, a raiz leva ao login, "
-            "como antes. Os blocos são texto simples; a marca e o tema da instância valem na página."
+            "como antes. Use uma landing page de um app ou enviada por você, ou monte a página com blocos."
         ),
+        scope="platform",
         preview=_home_preview,
         extra_context={"platform_section": "appearance"},
     )
@@ -737,6 +741,134 @@ def appearance_home(request, operation, index=None):
 
     # Each write logs appearance.home_page_changed (without the content) in save_home_page.
     return dispatch(request, home_page_editor(request), operation, index=index)
+
+
+# --------------------------------------------------------------------------- landing pages (#1471)
+
+LANDING_MESSAGES = {
+    "installed": gettext_lazy("Landing page %(name)s %(version)s instalada. Pré-visualize e escolha-a na página."),
+    "updated": gettext_lazy("Landing page %(name)s atualizada de %(previous)s para %(version)s."),
+    "unchanged": gettext_lazy("A landing page %(name)s %(version)s já estava instalada."),
+}
+LANDING_SCOPES = {"platform": gettext_lazy("Plataforma"), "organization": gettext_lazy("Organizações")}
+
+
+def _landings_page(request, *, error="", status=200):
+    from skeleton.appearance.landings import landings
+    from skeleton.appearance.models import LandingPackage
+
+    records = {record.package_id: record for record in LandingPackage.objects.only("package_id", "revision")}
+    rows = []
+    for item in landings():
+        several = len(item.scopes) > 1
+        previews = [
+            {
+                "url": f"{reverse('platform:appearance-landing-preview', args=[scope])}?{urlencode({'key': item.key})}",
+                "label": gettext("Ver: %(scope)s") % {"scope": LANDING_SCOPES[scope]}
+                if several
+                else gettext("Pré-visualizar"),
+            }
+            for scope in item.scopes
+        ]
+        scopes = ", ".join(str(LANDING_SCOPES[scope]) for scope in item.scopes)
+        rows.append({"landing": item, "scopes": scopes, "previews": previews, "record": records.get(item.package_id)})
+    context = {"platform_section": "appearance", "rows": rows, "package_error": error}
+    return render(request, "skeleton/web/platform/appearance/landings.html", context, status=status)
+
+
+@platform_page
+@require_http_methods(["GET", "HEAD", "POST"])
+@recent_authentication_required(allow_get=True)
+def appearance_landings(request):
+    """The landing pages of the instance; ``POST`` installs or updates one from a .zip, never publishing it."""
+    from skeleton.appearance.landing_format import MAX_ARCHIVE_BYTES
+    from skeleton.appearance.landing_packages import install_landing
+
+    if request.method != "POST":
+        return _landings_page(request)
+    if _unknown_fields(request, set(), {"package"}):
+        return HttpResponseBadRequest(gettext("Campo não permitido."))
+    upload = request.FILES.get("package")
+    if upload is None:
+        return _landings_page(request, error=gettext("Escolha um arquivo .zip de landing page."), status=400)
+    if upload.size > MAX_ARCHIVE_BYTES:
+        _log("appearance.landing_rejected", request, "too_large")
+        return _landings_page(request, error=gettext("O pacote pode ter até 12 MiB."), status=400)
+    try:
+        result = install_landing(actor=request.user, data=upload.read())
+    except ValidationError as error:
+        items = error.error_dict.get("package", []) if hasattr(error, "error_dict") else error.error_list
+        code = next((item.code for item in items if item.code), "invalid")
+        _log("appearance.landing_rejected", request, str(code))
+        return _landings_page(
+            request, error=" ".join(message for item in items for message in item.messages), status=400
+        )
+    if result.outcome != "unchanged":
+        _log(f"appearance.landing_{result.outcome}", request, "package")
+    record = result.record
+    values = {"name": record.name, "version": record.package_version, "previous": result.previous_version}
+    messages.success(request, str(LANDING_MESSAGES[result.outcome]) % values)
+    return redirect("platform:appearance-landings")
+
+
+@platform_page
+@require_safe
+def appearance_landing_preview(request, scope):
+    """The page with the default content of its fields, before anybody chooses it."""
+    from skeleton.appearance.landings import get_landing
+    from skeleton.web.landing import landing_response
+
+    landing = get_landing(request.GET.get("key"), scope) if scope in LANDING_SCOPES else None
+    if landing is None:
+        raise Http404
+    example = gettext("Organização de exemplo") if scope == "organization" else ""
+    back = reverse("platform:appearance-landings")
+    response = landing_response(request, landing, {}, scope=scope, organization_name=example, preview=(False, back))
+    response["Cache-Control"] = "private, no-store"
+    return response
+
+
+@platform_page
+@require_http_methods(["GET", "HEAD", "POST"])
+@recent_authentication_required(allow_get=True)
+def appearance_landing_remove(request, sysid):
+    from skeleton.appearance.landing_packages import remove_landing
+    from skeleton.appearance.models import LandingPackage
+
+    record = LandingPackage.objects.filter(pk=sysid).first()
+    if record is None:
+        raise Http404
+    context = {
+        "platform_section": "appearance",
+        "eyebrow": gettext("Landing pages"),
+        "title": gettext("Remover landing page"),
+        "subject_label": record.name,
+        "message": gettext(
+            "A landing page %(id)s %(version)s sai da lista. A remoção é lógica e fica na auditoria; os arquivos "
+            "são apagados depois da carência. Para voltar, envie o pacote de novo."
+        )
+        % {"id": record.package_id, "version": record.package_version},
+        "submit_label": gettext("Remover landing page"),
+        "cancel_url": reverse("platform:appearance-landings"),
+        "form": _RevisionForm(initial={"revision": record.revision}),
+    }
+    if request.method != "POST":
+        return render(request, "skeleton/web/platform/confirm.html", context)
+    if _unknown_fields(request, {"revision"}):
+        return HttpResponseBadRequest(gettext("Campo não permitido."))
+    form = _RevisionForm(request.POST)
+    if not form.is_valid():
+        return HttpResponseBadRequest(gettext("Campo não permitido."))
+    try:
+        remove_landing(actor=request.user, record_id=record.pk, expected_revision=form.cleaned_data["revision"])
+    except ValidationError as error:
+        from skeleton.web.forms import validation_messages
+
+        context["error"] = " ".join(validation_messages(error))
+        return render(request, "skeleton/web/platform/confirm.html", context, status=409)
+    _log("appearance.landing_removed", request, "package")
+    messages.success(request, gettext("Landing page removida."))
+    return redirect("platform:appearance-landings")
 
 
 # --------------------------------------------------------------------------- export (#638)

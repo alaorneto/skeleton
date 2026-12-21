@@ -17,9 +17,9 @@
 
 <section class="card mb-6" aria-labelledby="appearance-home-page">
   <h2 id="appearance-home-page" class="section-heading">{% translate "Página inicial pública" %}</h2>
-  <p class="text-sm/6 text-body-subtle">{% translate "O que quem não entrou vê na raiz da plataforma, em blocos de texto simples. Sem página publicada, a raiz leva ao login." %}</p>
-  <p class="mt-3 text-sm/6">{% translate "Situação:" %} {% if home_page.published %}{{ "published"|status_badge }}{% else %}{{ "unpublished"|status_badge }}{% endif %} · {% blocktranslate trimmed count counter=home_page.blocks %}{{ counter }} bloco{% plural %}{{ counter }} blocos{% endblocktranslate %}</p>
-  <div class="form-actions"><a class="btn btn-secondary" href="{% url 'platform:appearance-home' %}">{% include "skeleton/web/components/icon.html" with name="pencil" %}{% translate "Editar a página inicial" %}</a></div>
+  <p class="text-sm/6 text-body-subtle">{% translate "O que quem não entrou vê na raiz da plataforma: uma landing page pronta ou blocos de texto simples. Sem página publicada, a raiz leva ao login." %}</p>
+  <p class="mt-3 text-sm/6">{% translate "Situação:" %} {% if home_page.published %}{{ "published"|status_badge }}{% else %}{{ "unpublished"|status_badge }}{% endif %} · {% if home_page.landing %}{% blocktranslate trimmed with name=home_page.landing %}Landing page {{ name }}{% endblocktranslate %}{% else %}{% blocktranslate trimmed count counter=home_page.blocks %}{{ counter }} bloco{% plural %}{{ counter }} blocos{% endblocktranslate %}{% endif %}</p>
+  <div class="form-actions"><a class="btn btn-secondary" href="{% url 'platform:appearance-home' %}">{% include "skeleton/web/components/icon.html" with name="pencil" %}{% translate "Editar a página inicial" %}</a><a class="btn btn-secondary" href="{% url 'platform:appearance-landings' %}">{% include "skeleton/web/components/icon.html" with name="public_page"|concept_icon class="size-4" only %}{% translate "Landing pages" %}</a></div>
 </section>
 
 <section class="mb-6" aria-labelledby="appearance-images">

@@ -1,0 +1,4 @@
+<figure class="card px-6 py-8 sm:px-10">
+  <blockquote class="text-lg/8 text-heading">{{ block.body|linebreaks }}</blockquote>
+  <figcaption class="mt-4 text-sm/6"><span class="font-semibold text-heading">{{ block.author }}</span>{% if block.role %} <span class="text-body-subtle">· {{ block.role }}</span>{% endif %}</figcaption>
+</figure>

@@ -18,6 +18,19 @@ revisão lida (CAS). A autorização é da view concreta que monta o PageEditor.
 {% if editor.notice %}<div class="message warning mb-4" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{{ editor.notice }}{% if editor.notice_link %} <a href="{{ editor.notice_link.1 }}">{{ editor.notice_link.0 }}</a>{% endif %}</div></div>{% endif %}
 {% include "skeleton/web/components/error-summary.html" with message=error title=_("Não foi possível concluir") extra_class="mb-4" %}
 
+{% if landing and landing.options or landing.key %}<section aria-labelledby="page-landing" class="card mb-6">
+  <h2 id="page-landing" class="section-heading">{% translate "Modelo da página" %}</h2>
+  <p class="text-sm/6 text-body-subtle">{% translate "Uma landing page é uma página pronta, com desenho próprio, que você completa com os seus textos. Enquanto ela estiver escolhida, os blocos abaixo ficam guardados e não aparecem." %}</p>
+  {% if landing.missing %}<div class="message warning mt-4" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% translate "A landing page escolhida não está mais disponível. Os blocos abaixo aparecem no lugar dela; se ela voltar, a página volta sozinha." %}</div></div>{% endif %}
+  <form method="post" action="{{ landing.choose_url }}" class="mt-4">{% csrf_token %}<input type="hidden" name="revision" value="{{ revision }}">
+    <label class="mb-2 block text-sm font-medium text-heading" for="page-landing-key">{% translate "Modelo" %}</label>
+    <div class="toolbar"><select id="page-landing-key" name="key"><option value="">{% translate "Blocos" %}</option>{% if landing.missing %}<option value="{{ landing.key }}" selected>{% translate "Landing page indisponível" %}</option>{% endif %}{% for item in landing.options %}<option value="{{ item.key }}"{% if item.key == landing.key %} selected{% endif %}>{{ item.name }}{% if item.app_name %} · {{ item.app_name }}{% endif %}</option>{% endfor %}</select>
+    <button type="submit" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Usar este modelo" %}</button>
+    {% if landing.fields_url %}<a class="btn btn-secondary" href="{{ landing.fields_url }}">{% include "skeleton/web/components/icon.html" with name="pencil" class="size-4" only %}{% translate "Editar o conteúdo" %}</a>{% endif %}</div>
+  </form>
+  {% if landing.current.description %}<p class="helptext mt-3">{{ landing.current.description }}</p>{% endif %}
+</section>{% endif %}
+
 <section aria-labelledby="page-blocks" class="mb-6">
   <h2 id="page-blocks" class="section-heading">{% translate "Blocos" %}</h2>
   <div class="table-scroll table-stack"><table><thead><tr><th scope="col">#</th><th scope="col">{% translate "Tipo" %}</th><th scope="col">{% translate "Conteúdo" %}</th><th scope="col" class="col-actions">{% translate "Ações" %}</th></tr></thead><tbody>

@@ -225,15 +225,16 @@ def _require_admin(request):
 def _public_preview(request, state, organization_id):
     from django.urls import reverse
 
-    return render(
+    from skeleton.service_api.organizations import OrganizationService
+    from skeleton.web.public_page import public_page
+
+    back_url = reverse("web:organization-page-public", kwargs={"organization_id": organization_id})
+    return public_page(
         request,
-        "skeleton/web/pages/public.html",
-        {
-            "blocks": state.blocks,
-            "preview": True,
-            "published": state.published,
-            "back_url": reverse("web:organization-page-public", kwargs={"organization_id": organization_id}),
-        },
+        state,
+        scope="organization",
+        organization_name=OrganizationService().current(actor=request.user).name,
+        preview=(state.published, back_url),
     )
 
 
@@ -256,8 +257,10 @@ def public_page_editor(request, organization_id):
         eyebrow=gettext("Organização"),
         description=gettext(
             "O que quem não entrou vê no endereço próprio da organização, com o nome, a cor e o logo dela. "
-            "Sem página publicada, o endereço leva ao login, como antes. Os blocos são texto simples."
+            "Sem página publicada, o endereço leva ao login, como antes. Use blocos de texto simples ou um "
+            "modelo de página oferecido pela instância."
         ),
+        scope="organization",
         notice=gettext("A página só aparece no endereço próprio da organização, que está desligado.")
         if address_off
         else "",

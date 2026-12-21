@@ -58,10 +58,11 @@ def save_organization_page(
     """Replace the page ``slot`` with CAS; only the organization administrator.
 
     Raises ``PermissionDenied`` (not the administrator), ``ValidationError`` (by block and field)
-    or ``ConcurrentUpdate`` (another revision). An unpublished page may have no block. Equal
-    values write nothing.
+    or ``ConcurrentUpdate`` (another revision). An unpublished page may have no block, and the
+    public page may use a landing page offered to organizations (#1472). Equal values write nothing.
     """
     from skeleton.access.services import organization_lock
+    from skeleton.appearance.landings import apply_landing
 
     from .models import OrganizationPage
     from .site import sync_site_page
@@ -77,6 +78,7 @@ def save_organization_page(
         row = OrganizationPage.objects.select_for_update().filter(slot=slot).first()
         if (row.revision if row is not None else 0) != expected_revision:
             raise ConcurrentUpdate("Organization page changed.")
+        normalized = apply_landing(normalized, scope="organization", previous=row.document if row is not None else None)
         if row is None:
             row = OrganizationPage(organization=organization, slot=slot, document=normalized, published=published)
             try:
