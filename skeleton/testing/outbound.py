@@ -42,6 +42,8 @@ class RecordedRequest:
     body: bytes | None
     # Whether the request presented a client certificate (#1450); the PEM is never kept.
     client_certificate: bool = False
+    # The limit of the whole exchange the app asked for (#1480).
+    timeout_seconds: int = 20
 
     def json(self) -> Any:
         return json_module.loads(self.body or b"null")
@@ -107,10 +109,13 @@ class OutboundDouble:
         body: bytes | None,
         max_response_bytes: int,
         client_certificate: tuple[bytes, bytes] | None = None,
+        timeout_seconds: int = 20,
     ) -> FakeResponse:
         from skeleton.common import outbound_http
 
-        self.requests.append(RecordedRequest(method, url, dict(headers), body, client_certificate is not None))
+        self.requests.append(
+            RecordedRequest(method, url, dict(headers), body, client_certificate is not None, timeout_seconds)
+        )
         queue = self.answers.get((method, url))
         if not queue:
             raise NetworkAccessBlocked(f"Unexpected outbound request {method} {url}: prepare it with respond().")

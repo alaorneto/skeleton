@@ -12,7 +12,7 @@ it could reach the internal network, the cloud metadata service or the database.
 - never follows redirects and ignores proxy environment variables (``http.client`` reads
   none); resolves the name in 5 s, connects in 5 s and reads in 10 s per operation, ends the
   whole exchange within 20 s however slowly the destination answers (#224), and keeps at most
-  64 KB of the response body.
+  64 KB of the response body. A job's caller may ask for a longer exchange, up to 240 s (#1480).
 
 ``SKELETON_OUTBOUND_HTTP_DEVELOPMENT_OVERRIDE`` lets a development instance (``DEBUG=True``)
 call ``http://`` and private addresses, such as a local receiver; with ``DEBUG=False`` it is
@@ -42,6 +42,7 @@ CONNECT_TIMEOUT = 5.0
 READ_TIMEOUT = 10.0
 DNS_TIMEOUT = 5.0
 TOTAL_TIMEOUT = 20.0
+TOTAL_TIMEOUT_CEILING = 240.0  # A job's long call (#1480), below the default limit of a job (300 s).
 MAX_RESPONSE_BYTES = 64 * 1024
 MAX_RESPONSE_BYTES_CEILING = 16 * 1024 * 1024  # The files a job takes (#1463).
 DEFAULT_PORTS = (443,)
@@ -265,9 +266,10 @@ def _connect_any(destination: Destination, port: int, connection: _AbortableConn
 class _PinnedHTTPSConnection(_AbortableConnection, http.client.HTTPSConnection):
     """HTTPS to a pre-validated address; SNI, certificate name and ``Host`` stay the URL's name."""
 
-    def __init__(self, destination: Destination, context: ssl.SSLContext):
+    def __init__(self, destination: Destination, context: ssl.SSLContext, read_timeout: float | None = None):
         super().__init__(destination.host, destination.port, timeout=CONNECT_TIMEOUT, context=context)
         self._destination = destination
+        self._read_timeout = read_timeout
         self._context = context
 
     def connect(self) -> None:
@@ -285,20 +287,21 @@ class _PinnedHTTPSConnection(_AbortableConnection, http.client.HTTPSConnection):
                 self._abortable.close()
             raise
         self.sock = secured
-        self.sock.settimeout(READ_TIMEOUT)
+        self.sock.settimeout(self._read_timeout or READ_TIMEOUT)
 
 
 class _PinnedHTTPConnection(_AbortableConnection, http.client.HTTPConnection):
     """Development override only: plain HTTP to the validated address."""
 
-    def __init__(self, destination: Destination):
+    def __init__(self, destination: Destination, read_timeout: float | None = None):
         super().__init__(destination.host, destination.port, timeout=CONNECT_TIMEOUT)
         self._destination = destination
+        self._read_timeout = read_timeout
 
     def connect(self) -> None:
         self.sock = _connect_any(self._destination, self.port, self)
         self._abortable = self.sock
-        self.sock.settimeout(READ_TIMEOUT)
+        self.sock.settimeout(self._read_timeout or READ_TIMEOUT)
 
 
 def request(
@@ -310,6 +313,7 @@ def request(
     resolver: Resolver | None = None,
     max_response_bytes: int = MAX_RESPONSE_BYTES,
     client_certificate: tuple[bytes, bytes] | None = None,
+    total_timeout: float | None = None,
 ) -> OutboundResponse:
     """Send one request to a validated destination; redirects come back as plain 3xx responses.
 
@@ -321,18 +325,25 @@ def request(
     the request fails with ``OutboundRequestFailed``. Name resolution has ``DNS_TIMEOUT`` of its own.
     ``max_response_bytes`` (at most ``MAX_RESPONSE_BYTES_CEILING``) lets a caller with a fixed,
     trusted destination, such as a payment provider (#400), keep a larger body.
+    ``total_timeout`` (at most ``TOTAL_TIMEOUT_CEILING``) replaces ``TOTAL_TIMEOUT`` for a destination
+    that answers only after a long work, such as a language model (#1480); past the default, one
+    read or send may take the whole of it.
     """
     if not 0 < max_response_bytes <= MAX_RESPONSE_BYTES_CEILING:
         raise ValueError("max_response_bytes out of range.")
+    if total_timeout is not None and not 0 < total_timeout <= TOTAL_TIMEOUT_CEILING:
+        raise ValueError("total_timeout out of range.")
+    deadline = TOTAL_TIMEOUT if total_timeout is None else total_timeout
+    read_timeout = deadline if deadline > TOTAL_TIMEOUT else READ_TIMEOUT
     destination = validate_url(url, resolver=resolver)
     connection: _PinnedHTTPSConnection | _PinnedHTTPConnection
     if destination.scheme == "https":
         context = _client_context(*client_certificate) if client_certificate is not None else _tls_context()
-        connection = _PinnedHTTPSConnection(destination, context)
+        connection = _PinnedHTTPSConnection(destination, context, read_timeout)
     else:
-        connection = _PinnedHTTPConnection(destination)
+        connection = _PinnedHTTPConnection(destination, read_timeout)
     # ``CONNECT_TIMEOUT``/``READ_TIMEOUT`` bound each socket operation; this timer bounds their sum.
-    timer = threading.Timer(TOTAL_TIMEOUT, connection.abort)
+    timer = threading.Timer(deadline, connection.abort)
     timer.daemon = True
     timer.start()
     try:

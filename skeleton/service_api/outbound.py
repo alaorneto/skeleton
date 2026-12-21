@@ -27,6 +27,7 @@ import base64
 import json
 import re
 from collections.abc import Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
@@ -44,6 +45,12 @@ DEFAULT_RESPONSE_BYTES = 64 * 1024
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 # A job may send its own file of up to 16 MiB (#1469: a recording to transcribe); before, 1 MiB.
 MAX_REQUEST_BYTES = 16 * 1024 * 1024
+# The whole exchange, in seconds. A job may wait longer for a provider that works before it answers
+# (#1480: a language model); below the default limit of a job (300 s).
+DEFAULT_TIMEOUT_SECONDS = 20
+MAX_TIMEOUT_SECONDS = 240
+# The database keeps the job's transaction this much longer than the call.
+IDLE_MARGIN_SECONDS = 30
 MAX_HEADERS = 50
 _HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,100}\Z")
 MAX_PEM_CHARS = 64 * 1024
@@ -122,6 +129,7 @@ def _default_transport(
     body: bytes | None,
     max_response_bytes: int,
     client_certificate: tuple[bytes, bytes] | None = None,
+    timeout_seconds: int | None = None,
 ) -> Any:
     from skeleton.common import outbound_http
 
@@ -132,6 +140,7 @@ def _default_transport(
         body=body,
         max_response_bytes=max_response_bytes,
         client_certificate=client_certificate,
+        total_timeout=timeout_seconds,
     )
 
 
@@ -219,6 +228,7 @@ class OutboundService(ServiceAPI):
         body: bytes | str | None = None,
         max_response_bytes: int = DEFAULT_RESPONSE_BYTES,
         client_certificate: ClientCertificate | None = None,
+        timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS,
     ) -> OutboundResponse:
         """Send one request of the calling app to a host of its ``runtime.outbound_hosts``.
 
@@ -227,6 +237,9 @@ class OutboundService(ServiceAPI):
         antes, 1 MiB), para o arquivo da app que um job manda ao provedor.
         ``client_certificate`` (desde 0.36.0, #1450) apresenta o certificado de cliente no handshake
         TLS de um host que pede TLS mútuo; a chave nunca é gravada nem registrada.
+        ``timeout_seconds`` (desde 0.40.0, #1480) é o prazo da troca inteira, de 1 a 240 segundos, para
+        o provedor que só responde depois de um trabalho longo; o padrão continua 20. Numa chamada
+        longa, a transação do job segue aberta no banco até a resposta.
 
         Autorização: a app chamadora, ativa na organização, e só os hosts (e portas) que o
         manifesto dela declara; recusada durante uma requisição HTTP (chame de um job, consumidor
@@ -235,13 +248,14 @@ class OutboundService(ServiceAPI):
         ``refused:<código>`` para destino recusado pelo cliente de saída (``scheme``, ``port``,
         ``blocked_address``, ``unresolvable``, ``invalid_url``), ``outbound_in_request`` dentro de
         uma requisição e ``caller_not_app`` fora de uma app; InvalidInput para método, cabeçalho,
-        corpo, limite ou certificado de cliente inválidos (o ``ssl`` recusou o par: sem detalhe);
+        corpo, limite, prazo ou certificado de cliente inválidos (o ``ssl`` recusou o par: sem detalhe);
         Unavailable com app desativada ou falha de rede
         (``network_error``, com nova tentativa do job).
         Efeitos: uma requisição HTTPS ao provedor (efeito externo, pelo menos uma vez quando o job
         repete); nada é gravado e nada do corpo ou dos cabeçalhos vai para o log.
         """
         from skeleton.common import outbound_http
+        from skeleton.common.db import idle_transactions_allowed
         from skeleton.common.request_timing import current_timing
         from skeleton.system.app_registry import get_app
 
@@ -256,19 +270,27 @@ class OutboundService(ServiceAPI):
             raise InvalidInput({"method": [gettext("Método HTTP não permitido.")]})
         if type(max_response_bytes) is not int or not 0 < max_response_bytes <= MAX_RESPONSE_BYTES:
             raise InvalidInput({"max_response_bytes": [gettext("Use de 1 byte a 16 MiB.")]})
+        if type(timeout_seconds) is not int or not 0 < timeout_seconds <= MAX_TIMEOUT_SECONDS:
+            raise InvalidInput({"timeout_seconds": [gettext("Use de 1 a 240 segundos.")]})
         destination = _destination(url, get_app(caller).outbound_hosts)
         sent_headers, sent_body = _headers(headers), _body(body)
         identity = _client_certificate(client_certificate)
-        extra = {"client_certificate": identity} if identity is not None else {}
+        extra: dict[str, Any] = {"client_certificate": identity} if identity is not None else {}
+        waiting: Any = nullcontext()
+        if timeout_seconds != DEFAULT_TIMEOUT_SECONDS:
+            extra["timeout_seconds"] = timeout_seconds
+        if timeout_seconds > DEFAULT_TIMEOUT_SECONDS:
+            waiting = idle_transactions_allowed(milliseconds=(timeout_seconds + IDLE_MARGIN_SECONDS) * 1000)
         try:
-            response = transport(
-                method.upper(),
-                destination,
-                headers=sent_headers,
-                body=sent_body,
-                max_response_bytes=max_response_bytes,
-                **extra,
-            )
+            with waiting:
+                response = transport(
+                    method.upper(),
+                    destination,
+                    headers=sent_headers,
+                    body=sent_body,
+                    max_response_bytes=max_response_bytes,
+                    **extra,
+                )
         except outbound_http.ClientCertificateRejected:
             raise InvalidInput({"client_certificate": [gettext("Certificado de cliente inválido.")]}) from None
         except outbound_http.OutboundRequestRefused as exc:

@@ -199,6 +199,8 @@ class _Receiver(BaseHTTPRequestHandler):
             self.send_header("Location", "http://127.0.0.1:1/elsewhere")
             self.end_headers()
             return
+        if self.path == "/slow":
+            time.sleep(1.2)
         payload = b"x" * (MAX_RESPONSE_BYTES * 2) if self.path == "/large" else b"ok"
         self.send_response(200)
         self.send_header("Content-Length", str(len(payload)))
@@ -254,6 +256,24 @@ def test_total_deadline_bounds_a_dripping_answer(receiver, monkeypatch, path):
         with pytest.raises(outbound_http.OutboundRequestFailed):
             request("POST", base + path, body=b"{}")
     assert time.monotonic() - started < 5
+
+
+def test_a_longer_total_deadline_waits_for_a_slow_answer_and_still_ends_it(receiver, monkeypatch):
+    """A caller may wait for a destination that works before it answers (#1480)."""
+    monkeypatch.setattr(outbound_http, "TOTAL_TIMEOUT", 0.5)
+    monkeypatch.setattr(outbound_http, "READ_TIMEOUT", 0.3)
+    base = f"http://127.0.0.1:{receiver.server_port}"
+    with override_settings(DEBUG=True, SKELETON_OUTBOUND_HTTP_DEVELOPMENT_OVERRIDE=True):
+        with pytest.raises(outbound_http.OutboundRequestFailed):
+            request("POST", base + "/slow", body=b"{}")
+        assert request("POST", base + "/slow", body=b"{}", total_timeout=10.0).body == b"ok"
+        started = time.monotonic()
+        with pytest.raises(outbound_http.OutboundRequestFailed):
+            request("POST", base + "/drip-body", body=b"{}", total_timeout=1.5)
+        assert time.monotonic() - started < 6
+    for value in (0, -1, outbound_http.TOTAL_TIMEOUT_CEILING + 1):
+        with pytest.raises(ValueError, match="total_timeout"):
+            request("POST", base + "/slow", body=b"{}", total_timeout=value)
 
 
 def test_name_resolution_has_its_own_timeout():
