@@ -194,7 +194,7 @@ Quando a geração termina, o job `documents.notify` avisa quem emitiu com a not
 
 ### Download pelo portal (#1445)
 
-Uma tabela entrega os próprios documentos à [pessoa externa](portal.md) declarando `DocumentPolicy(..., external_reader=pode_ler)`, como os anexos fazem com `AttachmentPolicy` ([#534](files.md#download-pelo-portal-534)). `pode_ler(registro, pessoa)` confere a ligação da app: por exemplo, que o registro é do paciente ligado àquela pessoa e que o documento já pode ser entregue. O download fica em `/portal/<org>/documents/<id>/`, e a app monta o endereço numa view de portal com `DocumentService().external_download_url(actor=..., document_id=...)` (`allow_external=True`, [API de serviços](service-api.md#documentservice)).
+Uma tabela entrega os próprios documentos à [pessoa externa](portal.md) declarando `DocumentPolicy(..., external_reader=pode_ler)`, como os anexos fazem com `AttachmentPolicy` ([#534](files.md#download-pelo-portal-534)). `pode_ler(registro, pessoa)` confere a ligação da app: por exemplo, que o registro é do paciente ligado àquela pessoa e que o documento já pode ser entregue. O download fica em `/portal/<org>/documents/<id>/`, e a app lista numa view de portal os documentos disponíveis de um registro com `DocumentService().external_documents(actor=..., table_key=..., record_id=...)` e monta o endereço de cada um com `DocumentService().external_download_url(actor=..., document_id=...)` (ambos `allow_external=True`, [API de serviços](service-api.md#documentservice)).
 
 ```python
 def paciente_le(record, user):

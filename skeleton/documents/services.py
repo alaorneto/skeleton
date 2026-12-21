@@ -138,6 +138,43 @@ def readable_document(document_id: Any, *, user: Any) -> Document:
     return document
 
 
+def external_target(spec: Any, target_sysid: Any, *, user: Any) -> Any:
+    """The live record of the table the external person reads in the portal (#1445); otherwise 404.
+
+    The same rule as ``external_document``: the table's ``external_reader`` decides from the live
+    record, the table's app has to be on, and only the portal's context gets an answer.
+    """
+    from skeleton.system.applications import require_application_enabled
+    from skeleton.tenancy.context import current_context
+
+    if not current_context().external:
+        raise Http404
+    reader = getattr(getattr(spec, "documents", None), "external_reader", None)
+    if reader is None:
+        raise Http404
+    try:
+        require_application_enabled(spec.model._meta.app_label)
+    except PermissionDenied:  # ApplicationUnavailable included.
+        raise Http404 from None
+    try:
+        record = spec.model.objects.filter(pk=target_sysid).first()
+    except (ValidationError, ValueError):
+        record = None
+    if record is None or not reader(record, user):
+        raise Http404
+    return record
+
+
+def external_documents_for(spec: Any, target_sysid: Any, *, user: Any) -> Any:
+    """The available documents of a record the external person reads in the portal, newest first."""
+    record = external_target(spec, target_sysid, user=user)
+    return (
+        Document.objects.filter(target_table=_table(spec), target_sysid=record.pk, state=Document.State.AVAILABLE)
+        .exclude(storage_key="")
+        .order_by("-created_at", "sysid")
+    )
+
+
 def external_document(document_id: Any, *, user: Any) -> Document:
     """The available document an external person may download in the portal (#1445); otherwise 404.
 
@@ -146,7 +183,6 @@ def external_document(document_id: Any, *, user: Any) -> Document:
     table without the reader or of an app turned off, a deleted target and a document of another
     organization (out of reach of the context) all look like a missing one.
     """
-    from skeleton.system.applications import require_application_enabled
     from skeleton.system.registry import get_spec
     from skeleton.tenancy.context import current_context
 
@@ -167,17 +203,9 @@ def external_document(document_id: Any, *, user: Any) -> Document:
         spec = get_spec(document.target_table.model_label)
     except (KeyError, LookupError, TypeError):
         raise Http404 from None
-    policy = getattr(spec, "documents", None) if spec is not None else None
-    reader = getattr(policy, "external_reader", None)
-    if reader is None:
+    if spec is None:
         raise Http404
-    try:
-        require_application_enabled(spec.model._meta.app_label)
-    except PermissionDenied:  # ApplicationUnavailable included.
-        raise Http404 from None
-    record = spec.model.objects.filter(pk=document.target_sysid).first()
-    if record is None or not reader(record, user):
-        raise Http404
+    external_target(spec, document.target_sysid, user=user)
     return document
 
 

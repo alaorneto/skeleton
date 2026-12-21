@@ -240,6 +240,38 @@ class DocumentService(ServiceAPI):
         )
 
     @service_method(read_only=True, since="0.35.0", allow_external=True)
+    def external_documents(
+        self, *, actor: AbstractBaseUser, table_key: str, record_id: UUID
+    ) -> tuple[DocumentInfo, ...]:
+        """The ``available`` documents of a record, for an external person in the portal (#1445).
+
+        Newest first, at most 20: the ones ``external_download_url`` hands over. The app lists them in
+        its portal page and builds each address from them.
+
+        Autorização: só no portal; o ``external_reader`` da ``DocumentPolicy`` da tabela decide pelo
+        registro alvo vivo, e a app da tabela precisa estar ativa.
+        Erros: NotFound para tabela sem política ou sem leitor externo, registro inexistente, de outra
+        organização, excluído ou recusado pelo leitor e app desligada; Forbidden fora do portal.
+        Efeitos: nenhum.
+        """
+        from django.http import Http404
+
+        from skeleton.documents.services import external_documents_for
+        from skeleton.system.registry import get_spec
+        from skeleton.tenancy.context import current_context
+
+        if not current_context().external:
+            raise Forbidden(code="external_only")
+        if not isinstance(table_key, str):
+            raise InvalidInput({"table_key": ("Informe a tabela.",)})
+        try:
+            spec = get_spec(table_key)
+            rows = external_documents_for(spec, as_uuid(record_id, field="record_id"), user=actor)
+        except (Http404, KeyError, LookupError, TypeError):
+            raise NotFound() from None
+        return tuple(_info(row) for row in rows.select_related("target_table")[:20])
+
+    @service_method(read_only=True, since="0.35.0", allow_external=True)
     def external_download_url(self, *, actor: AbstractBaseUser, document_id: UUID) -> str:
         """The portal download path of an ``available`` document, for an external person (#1445).
 

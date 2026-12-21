@@ -132,7 +132,7 @@ Uma tabela libera anexos no portal declarando `AttachmentPolicy(max_bytes=..., t
 
 ## Documentos gerados (#1445)
 
-Uma tabela entrega no portal os documentos gerados dos seus registros (o PDF de uma receita, de um recibo) declarando `DocumentPolicy(..., external_reader=pode_ler)`, com a mesma regra dos anexos: `pode_ler(record, user)` confere a ligação da app com o registro alvo vivo, a cada pedido. O download ocorre em `/portal/<org>/documents/<document_id>/`, e `DocumentService().external_download_url` gera o endereço ([documentos](documents.md#download-pelo-portal-1445)). Só sai documento `available`; pendente, com falha, de outra organização, de tabela sem leitor, de app desligada ou recusado pelo leitor responde 404, como o que não existe. Cada entrega fica no log de segurança só com o `sysid` do documento. O portal não emite nem refaz documentos.
+Uma tabela entrega no portal os documentos gerados dos seus registros (o PDF de uma receita, de um recibo) declarando `DocumentPolicy(..., external_reader=pode_ler)`, com a mesma regra dos anexos: `pode_ler(record, user)` confere a ligação da app com o registro alvo vivo, a cada pedido. O download ocorre em `/portal/<org>/documents/<document_id>/`, `DocumentService().external_documents` lista os disponíveis de um registro e `external_download_url` gera o endereço ([documentos](documents.md#download-pelo-portal-1445)). Só sai documento `available`; pendente, com falha, de outra organização, de tabela sem leitor, de app desligada ou recusado pelo leitor responde 404, como o que não existe. Cada entrega fica no log de segurança só com o `sysid` do documento. O portal não emite nem refaz documentos.
 
 ## Notificações (#535)
 

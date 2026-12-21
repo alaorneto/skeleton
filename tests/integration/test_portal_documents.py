@@ -172,3 +172,22 @@ def test_without_an_external_reader_nothing_leaves(portal):
     assert client_for(person).get(url(scenario.a, shared.sysid)).status_code == 404
     with acting_external(person, scenario.a) as actor, pytest.raises(NotFound):
         DocumentService().external_download_url(actor=actor, document_id=shared.sysid)
+
+
+def test_the_person_lists_the_available_documents_of_a_record_the_reader_allows(portal):
+    scenario, person = portal
+    note, shared = issue(scenario, scenario.a, SHARED)
+    other, _private = issue(scenario, scenario.a, "Particular")
+    with acting_as(scenario.member, scenario.a) as actor:
+        pending = DocumentService().issue(
+            actor=actor, table_key=KEY, record_id=note.pk, template="recibo", title=SHARED
+        )
+    with acting_external(person, scenario.a) as actor:
+        (listed,) = DocumentService().external_documents(actor=actor, table_key=KEY, record_id=note.pk)
+        assert listed.sysid == shared.sysid and listed.state == "available" and pending.sysid != listed.sysid
+        for table, record in ((KEY, other.pk), (KEY, scenario.a.pk), ("example_notes.missing", note.pk)):
+            with pytest.raises(NotFound):
+                DocumentService().external_documents(actor=actor, table_key=table, record_id=record)
+    with acting_as(scenario.member, scenario.a) as member, pytest.raises(Forbidden) as error:
+        DocumentService().external_documents(actor=member, table_key=KEY, record_id=note.pk)
+    assert error.value.code == "external_only"

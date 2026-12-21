@@ -183,6 +183,7 @@ def test_only_the_expected_core_service_methods_are_open_to_external_people():
                 ]
     # #532, #534, #1445; #741: the calling app's own sequence and event type, only from its allow_external method.
     assert sorted(marked) == [
+        "DocumentService.external_documents",
         "DocumentService.external_download_url",
         "EventService.publish",
         "ExternalAccessService.me",
