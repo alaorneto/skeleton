@@ -53,6 +53,8 @@ VALIDATED_IDENTITY_REASONS = frozenset(
         "inbound_webhook:received",
         "public_link:validated",
         "external:signup",
+        # #1422: the app's phone channel delivers in the organization of the invitation, after the commit.
+        "external:phone_delivery",
     }
 )
 PLATFORM_ADMIN_REASONS = frozenset(

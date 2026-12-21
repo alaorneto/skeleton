@@ -98,7 +98,11 @@ class ExternalPhoneMessage:
 
 
 def register_external_phone_channel(app_label: str, sender: Callable[[ExternalPhoneMessage], None]) -> None:
-    """``sender(message)`` delivers the link and the code of the app's phone invitations, after the commit."""
+    """``sender(message)`` delivers the link and the code of the app's phone invitations, after the commit.
+
+    It runs in the system context of the invitation's organization (``actor=None`` for the app's
+    services), in a transaction of its own.
+    """
     if not isinstance(app_label, str) or not app_label or not callable(sender):
         raise ValueError("register_external_phone_channel(app_label, sender) requires a label and a callable.")
     existing = _phone_channels.get(app_label)
@@ -308,18 +312,25 @@ def _code_text(organization: Any, code: str) -> str:
 
 
 def _schedule_phone(message: ExternalPhoneMessage) -> None:
-    """Deliver through the app's phone channel after the commit; a failure is logged without data."""
+    """Deliver through the app's phone channel after the commit; a failure is logged without data.
+
+    The channel runs in the system context of the invitation's organization, in a transaction of its
+    own, so the app reaches its own provider settings and meters the delivery like a job does.
+    """
     import logging
 
     from skeleton.common.context import current_context
     from skeleton.common.logging import security_event
+    from skeleton.tenancy.context import system_context
 
     sender = _phone_channels[message.app_label]
     context = current_context()
 
     def deliver() -> None:
         try:
-            sender(message)
+            with system_context(reason="external:phone_delivery", organization_id=message.organization_id):
+                with transaction.atomic():
+                    sender(message)
         except Exception as error:  # noqa: BLE001 - any channel failure is logged as a security event
             security_event(
                 "external.phone_delivery_failed",

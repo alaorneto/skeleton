@@ -317,3 +317,25 @@ def test_the_pages_never_show_the_number_or_the_code(scenario, channel, django_c
         assert person.get(page).status_code == 400  # Used: the neutral page.
     assert PHONE not in caplog.text and code not in caplog.text
     assert code not in page and PHONE not in page
+
+
+def test_the_channel_runs_in_the_system_context_of_the_invitation_organization(
+    scenario, django_capture_on_commit_callbacks
+):
+    from skeleton.tenancy.context import current_context
+    from skeleton.tenancy.external import register_external_phone_channel
+
+    seen = []
+
+    def channel(message):
+        context = current_context()
+        seen.append((context.system, context.organization_id, message.organization_id))
+
+    external._phone_channels.pop(APP, None)
+    register_external_phone_channel(APP, channel)
+    try:
+        with django_capture_on_commit_callbacks(execute=True):
+            invite(scenario)
+    finally:
+        external._phone_channels.pop(APP, None)
+    assert seen == [(True, scenario.a.pk, scenario.a.pk)]
