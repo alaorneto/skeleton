@@ -2,6 +2,40 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.37.0](https://github.com/alaorneto/skeleton/compare/v0.36.0...v0.37.0) — 2026-12-21
+
+### Funcionalidades
+
+- Aceitar POST em link público permanente com limite de falhas por link ([#1453](https://github.com/alaorneto/skeleton/issues/1453)) — PR [#1454](https://github.com/alaorneto/skeleton/pull/1454)
+
+## [0.36.0](https://github.com/alaorneto/skeleton/compare/v0.35.0...v0.36.0) — 2026-12-21
+
+### Funcionalidades
+
+- Apresentar um certificado de cliente na requisição externa da app ([#1450](https://github.com/alaorneto/skeleton/issues/1450)) — PR [#1451](https://github.com/alaorneto/skeleton/pull/1451)
+
+## [0.35.0](https://github.com/alaorneto/skeleton/compare/v0.34.0...v0.35.0) — 2026-12-21
+
+### Funcionalidades
+
+- Entregar à pessoa externa, no portal, o documento gerado de um registro dela ([#1445](https://github.com/alaorneto/skeleton/issues/1445)) — PR [#1447](https://github.com/alaorneto/skeleton/pull/1447)
+- Convidar a pessoa externa para o portal por telefone, com o número confirmado no aceite ([#1422](https://github.com/alaorneto/skeleton/issues/1422)) — PR [#1447](https://github.com/alaorneto/skeleton/pull/1447)
+- Permitir que uma app abra a inscrição no portal, admitindo só quem ela reconhece ([#1423](https://github.com/alaorneto/skeleton/issues/1423)) — PR [#1447](https://github.com/alaorneto/skeleton/pull/1447)
+- Dar à app o endereço do portal da organização ([#1448](https://github.com/alaorneto/skeleton/issues/1448)) — PR [#1447](https://github.com/alaorneto/skeleton/pull/1447)
+
+### Melhorias
+
+- Destacar a aba sob o ponteiro com uma linha mais clara da marca ([#1420](https://github.com/alaorneto/skeleton/issues/1420)) — PR [#1421](https://github.com/alaorneto/skeleton/pull/1421)
+
+### Correções
+
+- Liberar portal_page e PortalAPI para as apps, como a documentação do portal manda ([#1424](https://github.com/alaorneto/skeleton/issues/1424)) — PR [#1425](https://github.com/alaorneto/skeleton/pull/1425)
+
+### Manutenção
+
+- **deps:** bump keycloak/keycloak from 26.8.2-4 to 26.8.3-0 (PR [#1418](https://github.com/alaorneto/skeleton/pull/1418))
+- **deps-dev:** bump the frontend group in /frontend with 4 updates (PR [#1419](https://github.com/alaorneto/skeleton/pull/1419)) — parte de [#1073](https://github.com/alaorneto/skeleton/issues/1073)
+
 ## [0.34.0](https://github.com/alaorneto/skeleton/compare/v0.33.0...v0.34.0) — 2026-12-20
 
 ### ⚠ Mudanças incompatíveis

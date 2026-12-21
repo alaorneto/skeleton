@@ -149,6 +149,7 @@ Uma tabela só emite documentos se declarar `TableSpec(documents=DocumentPolicy(
 | `templates` | Os códigos de template permitidos (`None`: todos os ativos e os modelos da app da tabela) |
 | `issue_action` | A ação exigida no registro para emitir: `read`, `create` ou `update` (padrão) |
 | `markdown_fields` | Os campos de `fields` cujo valor é Markdown do dialeto, como um campo de texto formatado com imagens. Sozinho numa linha, o marcador imprime o texto formatado; em outro lugar, sai como texto ([#1391](https://github.com/alaorneto/skeleton/issues/1391)) |
+| `external_reader` | `pode_ler(registro, pessoa) -> bool`, declarado em código, deixa a pessoa externa baixar no portal os documentos `available` do registro quando responde sim ([portal](#download-pelo-portal-1445)). Sem ele (o padrão), nenhum documento da tabela sai pelo portal |
 
 ### Quem emite e quem lê
 
@@ -156,6 +157,7 @@ Uma tabela só emite documentos se declarar `TableSpec(documents=DocumentPolicy(
 |---|---|
 | Emitir | `read` e `issue_action` no registro alvo |
 | Ver, acompanhar e baixar | `read` no registro alvo, conferido de novo a cada pedido |
+| Baixar no portal (pessoa externa) | `external_reader` da política sim para o registro alvo vivo, a app da tabela ativa e o documento `available`, conferidos de novo a cada pedido |
 
 Um registro inexistente, de outra organização, excluído, não legível ou de uma tabela sem política responde 404. A emissão valida o template (ativo e permitido pela política), o título (até 200 caracteres), o número (até 60), o corpo (marcadores conhecidos, até 100.000 caracteres) e os valores (só os campos da política, até 1.000 caracteres cada, ou 100.000 nos `markdown_fields`). As imagens do corpo precisam ser do registro alvo, até o limite de imagens.
 
@@ -191,6 +193,23 @@ A página do registro mostra a seção **Documentos**, com os documentos emitido
 A página do documento (`/o/<org>/documents/<id>/`) mostra o estado e acompanha a geração com `{% operation_status %}`. O download sai como anexo, com `nosniff`, `sandbox` e `no-store`, e só existe com o documento `available`.
 
 Quando a geração termina, o job `documents.notify` avisa quem emitiu com a notificação `documents.ready` (contexto `organization`), com o estado e o link para a página do documento.
+
+### Download pelo portal (#1445)
+
+Uma tabela entrega os próprios documentos à [pessoa externa](portal.md) declarando `DocumentPolicy(..., external_reader=pode_ler)`, como os anexos fazem com `AttachmentPolicy` ([#534](files.md#download-pelo-portal-534)). `pode_ler(registro, pessoa)` confere a ligação da app: por exemplo, que o registro é do paciente ligado àquela pessoa e que o documento já pode ser entregue. O download fica em `/portal/<org>/documents/<id>/`, e a app lista numa view de portal os documentos disponíveis de um registro com `DocumentService().external_documents(actor=..., table_key=..., record_id=...)` e monta o endereço de cada um com `DocumentService().external_download_url(actor=..., document_id=...)` (ambos `allow_external=True`, [API de serviços](service-api.md#documentservice)).
+
+```python
+def paciente_le(record, user):
+    return PortalLink.objects.filter(access__user_id=user.pk, patient_id=record.patient_id, is_active=True).exists()
+
+
+register_table(TableSpec(..., documents=DocumentPolicy(fields=("paciente",), external_reader=paciente_le)))
+```
+
+- **Reautorizado a cada pedido.** A view só abre no contexto do portal e pergunta de novo ao leitor externo pelo registro alvo vivo: revogar a ligação, excluir o registro ou desligar a app fecha o download na requisição seguinte.
+- **A mesma recusa para tudo.** Documento inexistente, de outra organização, pendente, em geração ou com falha, de tabela sem leitor externo, de app desligada, recusado pelo leitor ou pedido por um membro fora do portal respondem 404. `external_download_url` responde `NotFound` nesses casos e `Forbidden("external_only")` fora do portal.
+- **Só leitura e sem dado na URL.** O portal só aceita `GET`: não emite, não refaz nem exclui documentos. A URL leva apenas a organização e o `sysid` do documento.
+- **Cabeçalhos e registro.** O PDF sai como anexo, com `nosniff`, `sandbox` e `no-store`, depois da transação, como o download dos membros. Cada entrega bem-sucedida grava no log de segurança o evento `documents.portal_download` com o `sysid` do documento (a pessoa e a organização vêm do contexto), nunca o título, o número, os valores ou os bytes.
 
 ### O PDF lido por uma app
 

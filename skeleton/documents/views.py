@@ -24,7 +24,7 @@ from django.views.decorators.http import require_http_methods, require_POST, req
 from skeleton.access.capabilities import DOCUMENTS_MANAGE
 from skeleton.common.exceptions import ConcurrentUpdate
 from skeleton.web.confirm import Confirmation, confirmation_step
-from skeleton.web.views import tenant_page
+from skeleton.web.views import portal_page, tenant_page
 
 from . import templates as service
 from .models import DocumentPreview, DocumentTemplate, DocumentTemplateImage
@@ -784,6 +784,26 @@ def document_download(request, organization_id, document_id):
     document = _document(request, document_id)
     if document.state != document.State.AVAILABLE or not document.storage_key:
         raise Http404
+    return DetachedFileResponse(
+        storage_key=document.storage_key, filename=download_filename(document), content_type="application/pdf"
+    )
+
+
+@portal_page
+@require_safe
+def portal_download(request, organization_id, document_id):
+    """A document for an external person (#1445): the table's external reader decides, on every request.
+
+    The download is recorded in the security log with the document's ``sysid`` only (the person and
+    the organization come from the context): never its title, number, values or bytes.
+    """
+    from skeleton.common.logging import security_event
+    from skeleton.files.responses import DetachedFileResponse
+
+    from .services import download_filename, external_document
+
+    document = external_document(document_id, user=request.user)
+    security_event("documents.portal_download", target_sysid=str(document.pk), outcome="success")
     return DetachedFileResponse(
         storage_key=document.storage_key, filename=download_filename(document), content_type="application/pdf"
     )

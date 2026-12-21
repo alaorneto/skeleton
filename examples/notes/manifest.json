@@ -30,7 +30,8 @@
     "inbound_webhooks": [{"code": "provider", "label": "Provedor de anotações"}],
     "public_links": [
       {"scope": "confirm", "label": "Confirmar leitura"},
-      {"scope": "verify", "label": "Conferir a anotação", "permanent": true, "query": ["code"]}
+      {"scope": "verify", "label": "Conferir a anotação", "permanent": true, "query": ["code"]},
+      {"scope": "kiosk", "label": "Totem da anotação", "permanent": true, "accepts_post": true, "failure_limit": 3}
     ],
     "administration": {
       "configuration_sections": [{"id": "general", "label": "Geral", "order": 10}],

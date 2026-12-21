@@ -8,6 +8,7 @@ from skeleton.accounts.views import email as account_email
 from skeleton.accounts.views import (
     email_remove,
     external_invitation_view,
+    external_signup_view,
     invitation_view,
     logout,
     mfa_reauthenticate,
@@ -47,6 +48,12 @@ def application_urls(project_urls=()):
             "portal/invite/<uuid:organization_id>/<str:token>/",
             external_invitation_view,
             name="external-invitation",
+        ),
+        # The self signup of an app to an organization's portal, when the organization opened it (#1423).
+        path(
+            "portal/signup/<uuid:organization_id>/<str:app_label>/",
+            external_signup_view,
+            name="external-signup",
         ),
     ]
     if project_urls:

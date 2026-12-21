@@ -215,6 +215,11 @@ NAVIGATION_SUBJECT_CORE_MINIMUM = "0.26.0"
 # GET with the declared query parameters; ``package build`` writes this floor when an app uses one.
 PERMANENT_PUBLIC_LINKS_CORE_MINIMUM = "0.33.0"
 MAX_PUBLIC_LINK_QUERY = 5
+# ``accepts_post`` and ``failure_limit`` (#1453): a permanent link that takes a form (a kiosk), with
+# a limit of refused answers an hour per link.
+POSTING_PUBLIC_LINKS_CORE_MINIMUM = "0.37.0"
+MAX_PUBLIC_LINK_FAILURES = 100
+DEFAULT_PUBLIC_LINK_FAILURES = 10
 PUBLIC_LINK_QUERY_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,39}\Z")
 
 
@@ -553,12 +558,26 @@ def _validate_integrations(m, r):
             "public_links",
             "scope",
             MAX_PUBLIC_LINKS,
-            ("scope", "label", "permanent", "query"),
+            ("scope", "label", "permanent", "query", "accepts_post", "failure_limit"),
             ("scope",),
         )
         for entry in r["public_links"]:
             if "permanent" in entry and type(entry["permanent"]) is not bool:
                 _fail("runtime.public_links permanent is a boolean.")
+            if "accepts_post" in entry and (
+                type(entry["accepts_post"]) is not bool
+                or (entry["accepts_post"] and entry.get("permanent") is not True)
+            ):
+                _fail("runtime.public_links accepts_post is a boolean, only on a permanent scope.")
+            if "failure_limit" in entry and (
+                type(entry["failure_limit"]) is not int
+                or not 1 <= entry["failure_limit"] <= MAX_PUBLIC_LINK_FAILURES
+                or entry.get("accepts_post") is not True
+            ):
+                _fail(
+                    f"runtime.public_links failure_limit is 1 to {MAX_PUBLIC_LINK_FAILURES} refused answers an hour, "
+                    "only with accepts_post."
+                )
             if "query" in entry:
                 query = entry["query"]
                 if (

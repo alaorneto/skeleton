@@ -368,6 +368,8 @@ O módulo `skeleton.testing.external` monta cenários e valida contratos do port
 
 - `external_scenario(slug)` cria as organizações A e B com o portal habilitado, além de administração de A, membro comum, pessoa externa de A, administradora de A que também é externa e uma pessoa de fora.
 - `acting_external(user, organization)` abre o contexto externo; `grant_external_access` e `enable_portal` ajustam o cenário.
+- `phone_channel_double(app_label)` toma o lugar do canal de telefone da app ([convite por telefone](portal.md#convite-por-telefone-1422)) e guarda as `ExternalPhoneMessage` que ele entregaria (`double.last("invitation").url`, `double.last("code").code`); execute os callbacks do commit para vê-las.
+- `external_signup(organization, app_label, form=..., recognizer=...)` declara a [inscrição pelo portal](portal.md#inscrição-pelo-portal-1423) da app e a liga na organização durante o bloco (`enabled=False` a deixa declarada e desligada).
 - `assert_external_contract(service_class, method, scenario=..., call=lambda actor: ..., unlinked=..., disabled=...)` prova, para um método `allow_external` de uma app, que ele declara a marcação, funciona no portal correto, recusa outro ator, nega acesso em contexto de membro sem acesso externo, não devolve dados de A a uma pessoa externa de outra organização e responde indisponível com a app desligada.
 
 ## Pessoas, organizações e grupos em fixtures

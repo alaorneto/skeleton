@@ -700,9 +700,16 @@ class ExternalInvitation(OrganizationRecord):
 
     ``subject_ref`` is an opaque identifier the app chooses (its customer, for example); the app's
     admission handler links it to the access on acceptance. Only the token digest is stored.
+
+    The invitation names exactly one contact: an ``email`` the account must have verified, or a
+    ``phone`` in E.164 (#1422) the person proves with a one-time code on acceptance. The code is
+    kept only as ``code_digest`` (an HMAC bound to this invitation), for the account that asked
+    for it (``code_requested_by``), until ``code_expires_at`` and while ``code_attempts`` stays
+    under the limit.
     """
 
-    email = models.EmailField()
+    email = models.EmailField(blank=True, default="")
+    phone = models.CharField(max_length=16, blank=True, default="")
     app_label = models.CharField(max_length=100)
     subject_ref = models.UUIDField()
     token_digest = models.CharField(max_length=64, unique=True, editable=False)
@@ -711,7 +718,19 @@ class ExternalInvitation(OrganizationRecord):
     accepted_at = models.DateTimeField(null=True, blank=True, editable=False)
     accepted_by = models.UUIDField(null=True, blank=True, editable=False)
     access = models.ForeignKey(ExternalAccess, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
-    immutable_fields = ("email", "app_label", "subject_ref", "token_digest", "expires_at", "idempotency_key")
+    code_digest = models.CharField(max_length=64, blank=True, default="", editable=False)
+    code_expires_at = models.DateTimeField(null=True, blank=True, editable=False)
+    code_attempts = models.PositiveSmallIntegerField(default=0, editable=False)
+    code_requested_by = models.UUIDField(null=True, blank=True, editable=False)
+    immutable_fields = (
+        "email",
+        "phone",
+        "app_label",
+        "subject_ref",
+        "token_digest",
+        "expires_at",
+        "idempotency_key",
+    )
 
     class Meta(OrganizationRecord.Meta):
         constraints = OrganizationRecord.Meta.constraints + [
@@ -728,6 +747,11 @@ class ExternalInvitation(OrganizationRecord):
                 name="sk_tenancy_external_invitation_key",
                 violation_error_code="unique",
             ),
+            # Exactly one contact (#1422): the verified email or the phone confirmed by a code.
+            models.CheckConstraint(
+                condition=(Q(email="") & ~Q(phone="")) | (~Q(email="") & Q(phone="")),
+                name="sk_tenancy_external_invitation_contact",
+            ),
         ]
 
     def clean_fields(self, exclude=None):
@@ -735,7 +759,55 @@ class ExternalInvitation(OrganizationRecord):
         super().clean_fields(exclude=exclude)
 
     def __str__(self):
-        return self.email
+        return self.email or str(self.pk)  # Never the phone (#1422).
+
+
+class ExternalSignupPolicy(OrganizationRecord):
+    """Whether an app opens the self signup to the organization's portal (#1423); without a row it is off.
+
+    One row per app that registered a recognizer (``register_external_signup``). The portal policy
+    (``ExternalAccessPolicy``) still has to be on: this one only adds the entrance of the app.
+    """
+
+    app_label = models.CharField(max_length=100)
+    enabled = models.BooleanField(default=False)
+    immutable_fields = ("app_label",)
+
+    class Meta(OrganizationRecord.Meta):
+        constraints = OrganizationRecord.Meta.constraints + [
+            models.UniqueConstraint(
+                fields=("organization", "app_label"),
+                condition=Q(deleted_at__isnull=True),
+                name="sk_tenancy_external_signup_policy_app",
+                violation_error_code="unique",
+            ),
+        ]
+
+    def __str__(self):
+        return self.app_label
+
+
+class ExternalSignup(OrganizationRecord):
+    """A person admitted to the portal by the self signup of an app (#1423).
+
+    Who (``accepted_by``), for which record of the app (``subject_ref``, the recognizer's answer)
+    and through which access. Never what the person typed: the recognizer reads it and the core
+    forgets it.
+    """
+
+    app_label = models.CharField(max_length=100)
+    subject_ref = models.UUIDField()
+    access = models.ForeignKey(ExternalAccess, on_delete=models.PROTECT, related_name="+")
+    accepted_by = models.UUIDField()
+    immutable_fields = ("app_label", "subject_ref", "access_id", "accepted_by")
+
+    class Meta(OrganizationRecord.Meta):
+        indexes = [
+            models.Index(fields=("organization", "app_label", "subject_ref"), name="sk_tenancy_ext_signup_subject"),
+        ]
+
+    def __str__(self):
+        return str(self.pk)
 
 
 class OrganizationSettingLock(SystemRecord):

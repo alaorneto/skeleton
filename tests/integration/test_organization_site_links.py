@@ -137,3 +137,30 @@ def test_one_index_read_for_many_links(scenario):
                 organization_url(a, f"/o/{a}/notifications/{uuid.UUID(int=number)}/open/")
     reads = [query for query in queries.captured_queries if "sk_tenancy_organizationsite" in query["sql"]]
     assert len(reads) == 1
+
+
+def test_the_app_gets_the_portal_address_of_the_organization(scenario, settings):
+    """``ExternalAccessService.portal_url`` (#1448): its own address when enabled, else the public URL."""
+    from skeleton.service_api.errors import InvalidInput, Unavailable
+    from skeleton.service_api.external import ExternalAccessService
+    from skeleton.tenancy.context import system_context
+
+    a, b = scenario.a.pk, scenario.b.pk
+    service = ExternalAccessService()
+    with system_context(reason="test:portal-url", organization_id=a):
+        assert (
+            service.portal_url(actor=None, path="apps/notes/")
+            == f"https://{host_of(scenario.a)}/portal/{a}/apps/notes/"
+        )
+        assert service.portal_url(actor=None) == f"https://{host_of(scenario.a)}/portal/{a}/"
+        for path in ("/apps/", "https://evil.example/", "apps/../admin/", "apps//x/", "apps/?next=x", "a b/", 1):
+            with pytest.raises(InvalidInput):
+                service.portal_url(actor=None, path=path)
+    settings.SKELETON_PUBLIC_URL = "https://app.example.test/"
+    with system_context(reason="test:portal-url-b", organization_id=b):
+        assert service.portal_url(actor=None, path="apps/notes/") == f"https://app.example.test/portal/{b}/apps/notes/"
+    with scenario.acting(scenario.member, scenario.a):
+        assert service.portal_url(actor=scenario.member).endswith(f"/portal/{a}/")
+    settings.SKELETON_PUBLIC_URL = ""
+    with system_context(reason="test:portal-url-off", organization_id=b), pytest.raises(Unavailable):
+        service.portal_url(actor=None)

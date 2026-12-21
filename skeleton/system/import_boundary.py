@@ -154,7 +154,7 @@ PUBLIC_CORE_NAMES: dict[str, frozenset[str] | None] = {
     "skeleton.service_api.insights": frozenset({"register_instance_metric"}),
     # External integrations of apps (#1200): the services, their DTOs and the registrations in ready();
     # never the transport seam of the outbound HTTP (tests replace it through skeleton.testing.outbound).
-    "skeleton.service_api.outbound": frozenset({"OutboundService", "OutboundResponse"}),
+    "skeleton.service_api.outbound": frozenset({"OutboundService", "OutboundResponse", "ClientCertificate"}),
     "skeleton.service_api.app_secrets": frozenset({"AppSecretField", "AppSecretService", "SealedSecret"}),
     "skeleton.service_api.inbound_webhooks": frozenset(
         {

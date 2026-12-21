@@ -91,6 +91,12 @@ urlpatterns = [
         external_views.external_invitation_revoke,
         name="external-invitation-revoke",
     ),
+    # The self signup of an app to the portal (#1423).
+    path(
+        f"{ORG}admin/external/signup/<str:app_label>/",
+        external_views.external_signup_policy,
+        name="external-signup-policy",
+    ),
     path(f"{ORG}identity/", identity_views.identity, name="identity"),
     path(
         f"{ORG}identity/<uuid:sysid>/",

@@ -13,7 +13,10 @@ organization; it returns an ``HttpResponse`` or a ``PublicLinkPage``. A GET neve
 POST whose answer is not an error spends one, under a row lock.
 
 A scope declared ``"permanent": true`` (#1404) issues links with ``expires_at=None``, which live
-until revoked and answer only GET. A scope that declares ``"query"`` gets those parameters of a GET
+until revoked and answer only GET; with ``"accepts_post": true`` too (#1453), they also take a POST
+without spending a use, and ``"failure_limit"`` (1 to 100, 10 by default) refused answers (4xx) an
+hour per link stop them with the neutral 429 until the window passes: a kiosk that cannot be
+guessed through. A scope that declares ``"query"`` gets those parameters of a GET
 in ``PublicLinkVisit.query``. ``attach_document`` attaches to a link one document of the core that
 the person reads; the handler answers ``PublicLinkDocument()`` and the core hands over that PDF.
 """
@@ -53,6 +56,9 @@ class PublicLinkVisit:
     has_document: bool = False
     # The link's own address, as ``issue`` returned it, for a page that points back at itself (#1404).
     url: str = field(default="", repr=False)
+    # Of a POST to a permanent link that takes one (#1453): the refused answers left in the hour,
+    # counting this one; the handler may say "procure a recepção" before the last.
+    failures_left: int = 0
 
 
 @dataclass(frozen=True)

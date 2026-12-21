@@ -274,9 +274,11 @@ def test_the_organization_host_serves_the_link_and_e068_checks_the_handlers(scen
     assert not allowed_global(f"/l/{scenario.b.pk}/token/", site)
     assert public_link_checks() == []
     monkeypatch.setattr(services, "_handlers", {})
-    assert [error.id for error in public_link_checks()] == ["skeleton.E068", "skeleton.E068"]  # confirm, verify
+    # confirm, verify, kiosk
+    assert [error.id for error in public_link_checks()] == ["skeleton.E068", "skeleton.E068", "skeleton.E068"]
     services.register("example_notes.confirm", lambda visit: None)
     services.register("example_notes.verify", lambda visit: None)
+    services.register("example_notes.kiosk", lambda visit: None)
     services.register("example_notes.undeclared", lambda visit: None)
     assert [error.id for error in public_link_checks()] == ["skeleton.E068"]
 
@@ -483,3 +485,71 @@ def test_attach_document_refuses_what_the_person_does_not_read_and_a_second_docu
         as_module(APP, PublicLinkService().revoke)(actor=None, link_id=revoked.sysid)
     with pytest.raises(NotFound):
         attach(scenario, revoked, document_id)
+
+
+# A kiosk (#1453): a permanent link that takes a form, without spending a use, until too many refusals.
+
+
+def kiosk(organization, record_id):
+    return issue(organization, record_id, scope="kiosk", expires_at=None)
+
+
+def post_code(client, path, code):
+    page = client.get(path)
+    assert page.status_code == 200, page.status_code
+    return client.post(path, {"csrfmiddlewaretoken": form_token(page), "code": code}, HTTP_ORIGIN="http://testserver")
+
+
+def test_a_kiosk_link_takes_a_form_without_spending_a_use(scenario, note):
+    link = kiosk(scenario.a, note.pk)
+    assert (link.permanent, link.expires_at) == (True, None)
+    client = Client()
+    for _ in range(3):
+        answer = post_code(client, link.path, "n-1")
+        assert answer.status_code == 200 and "Leia esta anotação" in answer.content.decode()
+    [row] = stored(scenario.a)
+    assert (row.uses, row.revoked_at) == (0, None)  # A device left on never wears out.
+
+
+def test_a_kiosk_link_stops_after_its_failure_limit_without_calling_the_handler(scenario, note, monkeypatch):
+    link = kiosk(scenario.a, note.pk)
+    client = Client()
+    unknown = client.get(f"/l/{scenario.a.pk}/{'x' * 43}/")
+    first = post_code(client, link.path, "wrong")
+    assert first.status_code == 401 and "Procure a recepção" not in first.content.decode()
+    assert post_code(client, link.path, "wrong").status_code == 401
+    last = post_code(client, link.path, "wrong")  # failure_limit 3 in the example manifest
+    assert last.status_code == 401 and "Procure a recepção" in last.content.decode()
+    from examples.notes import integrations
+
+    original = integrations.kiosk
+    seen = recording(monkeypatch, "kiosk", lambda visit: original(visit))
+    token = form_token(client.get(link.path))
+    blocked = client.post(link.path, {"csrfmiddlewaretoken": token, "code": "n-1"}, HTTP_ORIGIN="http://testserver")
+    # The same neutral page as an unknown link, with 429; even the right code waits for the window.
+    assert blocked.status_code == 429 and blocked.content == unknown.content
+    assert [visit.method for visit in seen] == ["GET"]
+    # The window passes: the link takes the form again.
+    later = time.time() + services.FAILURE_WINDOW_S + 1
+    from types import SimpleNamespace
+
+    monkeypatch.setattr("skeleton.common.ratelimit.time", SimpleNamespace(time=lambda: later))
+    assert post_code(client, link.path, "n-1").status_code == 200
+    # The limit is the link's: another kiosk of the same note still answers.
+    other = kiosk(scenario.a, note.pk)
+    assert post_code(client, other.path, "n-1").status_code == 200
+
+
+def test_the_kiosk_visit_tells_the_failures_left_and_a_revoked_kiosk_refuses(scenario, note, monkeypatch):
+    seen = recording(monkeypatch, "kiosk", lambda visit: HttpResponse(status=422 if visit.method == "POST" else 200))
+    link = kiosk(scenario.a, note.pk)
+    client = Client()
+    for _ in range(2):
+        client.post(link.path, {"code": "x"})
+    posts = [visit for visit in seen if visit.method == "POST"]
+    assert [visit.failures_left for visit in posts] == [3, 2]
+    assert all(visit.permanent and visit.query == {} and visit.form == {"code": "x"} for visit in posts)
+    with system_context(reason="job:example_notes", organization_id=scenario.a.pk):
+        assert as_module(APP, PublicLinkService().revoke)(actor=None, link_id=link.sysid) is True
+    assert client.post(link.path, {"code": "x"}).status_code == 404
+    assert len([visit for visit in seen if visit.method == "POST"]) == 2

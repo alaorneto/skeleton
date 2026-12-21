@@ -131,6 +131,28 @@ def verify(visit: PublicLinkVisit) -> HttpResponse | PublicLinkDocument | Public
     )
 
 
+def kiosk(visit: PublicLinkVisit) -> HttpResponse | PublicLinkPage:
+    """A permanent link that takes a form (#1453): a device left on asks for the note's code.
+
+    The right code gets the note title; a wrong one, the same page with 401, which the core counts
+    against the link's ``failure_limit``.
+    """
+    from .models import Note
+
+    note = Note.objects.filter(pk=visit.record_id).first()
+    if note is None:
+        return HttpResponse(status=404)
+    if visit.method != "POST":
+        return PublicLinkPage("example_notes/public_kiosk.html", {"title": None, "refused": False})
+    if visit.form.get("code") == note.code:
+        return PublicLinkPage("example_notes/public_kiosk.html", {"title": note.title, "refused": False})
+    return PublicLinkPage(
+        "example_notes/public_kiosk.html",
+        {"title": None, "refused": True, "last": visit.failures_left <= 1},
+        status=401,
+    )
+
+
 def register() -> None:
     from skeleton.jobs.registry import JobType, register_job_type
 
@@ -148,3 +170,4 @@ def register() -> None:
     register_inbound_webhook("example_notes.provider", ProviderVerifier(), PROCESS_JOB)
     register_public_link("example_notes.confirm", confirm)
     register_public_link("example_notes.verify", verify)
+    register_public_link("example_notes.kiosk", kiosk)

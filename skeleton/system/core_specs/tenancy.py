@@ -44,12 +44,24 @@ TABLES = (
         scope="organization",
     ),
     CoreTable(
+        "sk_tenancy.externalsignuppolicy",
+        gettext_lazy("Inscrição no portal externo"),
+        gettext_lazy("Se uma app abre a inscrição de pessoas externas no portal; sem linha, desligada."),
+        scope="organization",
+    ),
+    CoreTable(
+        "sk_tenancy.externalsignup",
+        gettext_lazy("Inscrições no portal externo"),
+        gettext_lazy("Pessoa admitida no portal pela inscrição de uma app, sem os dados que ela informou."),
+        scope="organization",
+    ),
+    CoreTable(
         "sk_tenancy.externalinvitation",
         gettext_lazy("Convites do portal externo"),
         gettext_lazy("Convite de uma pessoa externa ao portal, emitido para um registro de uma app."),
         scope="organization",
-        sensitive_fields=("token_digest",),
-        personal_fields=("email",),
+        sensitive_fields=("token_digest", "code_digest"),
+        personal_fields=("email", "phone"),
     ),
     CoreTable(
         "sk_tenancy.organizationadmissionpolicy",

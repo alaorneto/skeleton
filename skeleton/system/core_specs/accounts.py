@@ -16,7 +16,7 @@ TABLES = (
         gettext_lazy("Perfis de usuários"),
         gettext_lazy("Preferências e apresentação pessoal da identidade, sem regras de negócio."),
         scope="global",
-        personal_fields=("display_name",),
+        personal_fields=("display_name", "phone"),
     ),
     CoreTable(
         "sk_accounts.identityprovider",

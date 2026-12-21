@@ -2,7 +2,9 @@
 
 An app invites the person for one of its records (``subject_ref``) after authorizing its own act,
 or a member with ``external.manage`` does; ``register_external_admission`` (re-exported here)
-declares the handler that links the accepted access to the app's record. Inside the portal,
+declares the handler that links the accepted access to the app's record, and
+``register_external_phone_channel`` the channel that delivers a phone invitation (#1422), and
+``register_external_signup`` the self signup the organization may open for the app (#1423). Inside the portal,
 ``me`` is the only way to know who the external person is: the app's services marked
 ``allow_external`` start from it.
 """
@@ -15,6 +17,8 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
+from skeleton.tenancy.external import ExternalPhoneMessage
+
 from .base import ServiceAPI, service_method
 from .dto import DEFAULT_PAGE_SIZE, Page, as_uuid, paginate
 from .errors import Conflict, Forbidden, InvalidInput, NotFound
@@ -26,7 +30,11 @@ __all__ = [
     "ExternalAccessInfo",
     "ExternalAccessService",
     "ExternalInvitationInfo",
+    "ExternalPhoneMessage",
+    "ExternalSignupPolicyInfo",
     "register_external_admission",
+    "register_external_phone_channel",
+    "register_external_signup",
 ]
 
 
@@ -38,6 +46,49 @@ def register_external_admission(app_label: str, handler: Callable[[UUID, UUID, U
     from skeleton.tenancy.external import register_external_admission as register
 
     register(app_label, handler)
+
+
+def register_external_phone_channel(app_label: str, sender: Callable[[ExternalPhoneMessage], None]) -> None:
+    """Declare, from the app's ``ready()``, ``sender(message)`` that delivers its phone invitations (#1422).
+
+    ``message`` is an ``ExternalPhoneMessage``: the invitation link (``kind="invitation"``) when
+    the app invites, and the one-time code (``kind="code"``) when the person accepts. It runs after
+    the commit, with ready values, outside any tenant context: hand the message to the provider
+    quickly (or to the app's own queue) and never log, store or publish the number, the link or
+    the code. A failure is logged without them, and the person can ask for another code.
+    """
+    from skeleton.tenancy.external import register_external_phone_channel as register
+
+    register(app_label, sender)
+
+
+def register_external_signup(app_label: str, *, form: type, recognizer: Callable[..., UUID | None]) -> None:
+    """Declare, from the app's ``ready()``, the self signup to the portal the organization may open (#1423).
+
+    ``form`` is a Django ``Form`` class with the fields the person types (a birth date and a
+    document number, for example). ``recognizer(user_id=..., email=..., data=...)`` gets the
+    account, its verified email and the cleaned data, and answers the ``subject_ref`` of the app's
+    record that person is, or ``None``. It runs in the core's system context of the organization,
+    in the transaction of the admission; the admission handler then links the access. Recognize
+    only by what the person proves, never by data anyone may know alone, and never store, log or
+    publish ``data``.
+    """
+    from skeleton.tenancy.external_signup import register_external_signup as register
+
+    register(app_label, form=form, recognizer=recognizer)
+
+
+@dataclass(frozen=True, slots=True)
+class ExternalSignupPolicyInfo:
+    """Whether an app's self signup is open in the organization (#1423); revision 0 means no row yet."""
+
+    app_label: str
+    enabled: bool
+    revision: int
+
+
+def signup_policy_info(policy: Any) -> ExternalSignupPolicyInfo:
+    return ExternalSignupPolicyInfo(policy.app_label, policy.enabled, 0 if policy._state.adding else policy.revision)
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +110,8 @@ class ExternalInvitationInfo:
     expires_at: datetime
     accepted: bool
     revision: int
+    # The invited phone in E.164 (#1422), when the invitation is by phone; ``email`` is then empty.
+    phone: str = ""
 
 
 def _display_name(user: Any) -> str:
@@ -82,6 +135,7 @@ def invitation_info(invitation: Any) -> ExternalInvitationInfo:
         invitation.expires_at,
         invitation.accepted_at is not None,
         invitation.revision,
+        invitation.phone,
     )
 
 
@@ -127,19 +181,26 @@ class ExternalAccessService(ServiceAPI):
         self,
         *,
         actor: AbstractBaseUser,
-        email: str,
+        email: str | None = None,
         app_label: str,
         subject_ref: UUID,
         idempotency_key: str,
+        phone: str | None = None,
     ) -> ExternalInvitationInfo:
         """Invite an external person to the portal for one record of an app; a live invitation for it is revoked.
+
+        Exactly one of ``email`` and ``phone`` (desde 0.35.0, #1422). ``phone`` is a number in E.164
+        (``+5511912345678``), personal data like the email; the invitation by phone needs the app's
+        channel (``register_external_phone_channel``), and its acceptance a one-time code sent to
+        the number.
 
         Autorização: ``external.manage``, ou a própria app ``app_label`` depois de autorizar o ato dela;
         a app precisa estar ativa.
         Erros: Forbidden; Conflict("external_disabled") com o portal desligado; Unavailable com a app
-        desativada; InvalidInput para email, referência ou chave inválidos.
-        Efeitos: grava o convite e agenda o email com o link (o token só existe nele) na transação; a
-        mesma ``idempotency_key`` devolve o convite já emitido, sem novo email.
+        desativada; InvalidInput para email ou telefone inválidos, os dois ou nenhum, telefone sem
+        canal da app, referência ou chave inválidos.
+        Efeitos: grava o convite e agenda, depois do commit, o email ou a mensagem do canal com o link
+        (o token só existe nele); a mesma ``idempotency_key`` devolve o convite já emitido, sem novo envio.
         """
         from django.core.exceptions import PermissionDenied
 
@@ -153,8 +214,12 @@ class ExternalAccessService(ServiceAPI):
         if not isinstance(idempotency_key, str) or not 1 <= len(idempotency_key) <= 200:
             raise InvalidInput({"idempotency_key": ("Chave de 1 a 200 caracteres.",)})
         subject = as_uuid(subject_ref, field="subject_ref")
-        if not isinstance(email, str) or "@" not in email or len(email) > 254:
+        if (email is None) == (phone is None):
+            raise InvalidInput({"__all__": ("Informe o email ou o telefone, só um deles.",)})
+        if email is not None and (not isinstance(email, str) or "@" not in email or len(email) > 254):
             raise InvalidInput({"email": ("Informe um email.",)})
+        if phone is not None and not external.valid_phone(phone):
+            raise InvalidInput({"phone": ("Informe o telefone no formato E.164, como +5511912345678.",)})
         try:
             from skeleton.system.applications import require_application_enabled
 
@@ -165,7 +230,8 @@ class ExternalAccessService(ServiceAPI):
             lambda: invitation_info(
                 external.issue(
                     actor=actor,
-                    email=email,
+                    email=email or "",
+                    phone=phone or "",
                     app_label=app_label,
                     subject_ref=subject,
                     idempotency_key=idempotency_key,
@@ -259,21 +325,63 @@ class ExternalAccessService(ServiceAPI):
         Erros: Forbidden; InvalidInput.
         Efeitos: nenhum.
         """
-        from skeleton.tenancy.models import ExternalAccess, ExternalInvitation
+        from skeleton.tenancy.models import ExternalAccess, ExternalInvitation, ExternalSignup
 
         if not _by_app(app_label):
             _manager(actor)
         subject = as_uuid(subject_ref, field="subject_ref")
-        accepted = (
-            ExternalInvitation.objects.filter(app_label=app_label, subject_ref=subject, accepted_at__isnull=False)
+        candidates = [
+            *ExternalInvitation.objects.filter(app_label=app_label, subject_ref=subject, accepted_at__isnull=False)
             .order_by("-accepted_at")
-            .values_list("access_id", flat=True)
-            .first()
-        )
-        if accepted is None:
+            .values_list("accepted_at", "access_id")[:1],
+            # A signup of the person the app recognized (#1423).
+            *ExternalSignup.objects.filter(app_label=app_label, subject_ref=subject)
+            .order_by("-created_at")
+            .values_list("created_at", "access_id")[:1],
+        ]
+        if not candidates:
             return None
+        accepted = max(candidates)[1]
         access = ExternalAccess.objects.select_related("user", "user__profile").filter(pk=accepted).first()
         return access_info(access) if access else None
+
+    @service_method(read_only=True, since="0.35.0")
+    def signup_policy(self, *, actor: AbstractBaseUser, app_label: str) -> ExternalSignupPolicyInfo:
+        """Whether the self signup of ``app_label`` is open in the organization (#1423).
+
+        Autorização: ``external.manage``.
+        Erros: Forbidden; InvalidInput (app sem inscrição declarada ou desligada na organização).
+        Efeitos: nenhum.
+        """
+        from skeleton.tenancy import external_signup
+
+        _manager(actor)
+        if not isinstance(app_label, str) or app_label not in {
+            policy.app_label for policy in external_signup.signup_policies()
+        }:
+            raise InvalidInput({"app_label": ["Este aplicativo não oferece inscrição no portal."]})
+        return signup_policy_info(external_signup.signup_policy(app_label))
+
+    @service_method(read_only=False, since="0.35.0")
+    def configure_signup(
+        self, *, actor: AbstractBaseUser, app_label: str, enabled: bool, expected_revision: int
+    ) -> ExternalSignupPolicyInfo:
+        """Open or close the self signup of ``app_label`` in the organization's portal (#1423).
+
+        Autorização: ``external.manage``.
+        Erros: Forbidden; Conflict("stale_revision"); InvalidInput.
+        Efeitos: grava a política de inscrição da app (auditada); a revisão 0 cria a linha.
+        """
+        from skeleton.tenancy import external_signup
+
+        _manager(actor)
+        return signup_policy_info(
+            _translate(
+                lambda: external_signup.configure_signup(
+                    user=actor, app_label=app_label, enabled=enabled, expected_revision=expected_revision
+                )
+            )
+        )
 
     @service_method(read_only=False, since="0.1.0")
     def revoke(self, *, actor: AbstractBaseUser, access_id: UUID, expected_revision: int) -> ExternalAccessInfo:
@@ -294,6 +402,42 @@ class ExternalAccessService(ServiceAPI):
                 )
             )
         )
+
+    @service_method(read_only=True, since="0.35.0", allow_system=True)
+    def portal_url(self, *, actor: AbstractBaseUser | None, path: str = "") -> str:
+        """The absolute address of the organization's portal, with ``path`` of a portal page (#1448).
+
+        For an app that tells the external person, outside the core's email, that there is something
+        new in the portal (a notice on another channel, from a job or a consumer). ``path`` is relative
+        to ``/portal/<organization>/`` (``"apps/med_portal/"``): no scheme, no ``..``, no ``//`` and no
+        query. The address is the organization's own when it has an enabled site, otherwise the
+        platform's ``SKELETON_PUBLIC_URL``.
+        Autorização: o contexto de uma organização (de membro ou de sistema); nenhuma permissão a mais,
+        porque o endereço não abre nada sem o acesso da pessoa.
+        Erros: InvalidInput para caminho inválido; Unavailable sem endereço público configurado.
+        Efeitos: nenhum.
+        """
+        from django.utils.translation import gettext
+
+        from skeleton.tenancy.context import current_context
+        from skeleton.tenancy.site import shareable_url
+
+        from .errors import Unavailable
+
+        if (
+            not isinstance(path, str)
+            or len(path) > 300
+            or path.startswith("/")
+            or "//" in path
+            or ".." in path.split("/")
+            or any(char in path for char in "?#:\\ \t\r\n")
+        ):
+            raise InvalidInput({"path": [gettext("Use um caminho do portal, sem esquema nem consulta.")]})
+        organization = current_context().organization_id
+        url = shareable_url(None, organization, f"/portal/{organization}/{path}")
+        if not url:
+            raise Unavailable(gettext("O endereço público do sistema não está configurado."))
+        return url
 
     @service_method(read_only=True, since="0.1.0", allow_external=True)
     def me(self, *, actor: AbstractBaseUser) -> ExternalAccessInfo:

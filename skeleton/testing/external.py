@@ -4,6 +4,9 @@
 (administrator), an ``external`` person with portal access to A and no membership, a ``dual``
 person who is administrator of A **and** has portal access to it, and an ``outsider``.
 ``acting_external(user, organization)`` opens the portal context for the person.
+``phone_channel_double(app_label)`` stands for the app's phone channel (#1422) and keeps what it
+would have delivered. ``external_signup(organization, app_label, form=..., recognizer=...)``
+declares an app's self signup (#1423) and opens it in the organization for the block.
 Tests only; data goes through the provisioning services and ``system_context``.
 """
 
@@ -85,6 +88,71 @@ def _admit(organization: Any, user: Any, *, role: str) -> None:
         membership.save()
         builtin = Role.objects.get(code=role, is_builtin=True)
         MemberRole(organization_id=organization.pk, membership=membership, role=builtin).save()
+
+
+@dataclass
+class PhoneChannelDouble:
+    """The messages a phone channel would have delivered, in order (``ExternalPhoneMessage``)."""
+
+    app_label: str
+    messages: list[Any]
+
+    def last(self, kind: str) -> Any:
+        """The last message of ``kind`` (``"invitation"`` or ``"code"``)."""
+        found = [message for message in self.messages if message.kind == kind]
+        if not found:
+            raise AssertionError(f"The phone channel delivered no {kind!r} message.")
+        return found[-1]
+
+
+@contextmanager
+def phone_channel_double(app_label: str) -> Iterator[PhoneChannelDouble]:
+    """Register a phone channel for ``app_label`` that only keeps the messages (#1422).
+
+    The core calls it after the commit, as it would call the app's provider; the previous channel
+    of the app (or none) comes back at the end of the block. In a test, run the commit callbacks
+    (``django_capture_on_commit_callbacks(execute=True)``) to see the messages.
+    """
+    from skeleton.tenancy import external
+
+    double = PhoneChannelDouble(app_label, [])
+    previous = external._phone_channels.get(app_label)
+    external._phone_channels[app_label] = double.messages.append
+    try:
+        yield double
+    finally:
+        if previous is None:
+            external._phone_channels.pop(app_label, None)
+        else:
+            external._phone_channels[app_label] = previous
+
+
+@contextmanager
+def external_signup(
+    organization: Any, app_label: str, *, form: type, recognizer: Any, enabled: bool = True
+) -> Iterator[None]:
+    """Declare the self signup of ``app_label`` (#1423) and open it (``enabled``) in ``organization``.
+
+    The previous declaration of the app (or none) comes back at the end of the block; the policy
+    row stays, like any other fixture data of the test.
+    """
+    from skeleton.tenancy import external_signup as signup
+    from skeleton.tenancy.context import system_context
+    from skeleton.tenancy.models import ExternalSignupPolicy
+
+    previous = signup._signups.pop(app_label, None)
+    signup.register_external_signup(app_label, form=form, recognizer=recognizer)
+    with system_context(reason="test:external-signup", organization_id=organization.pk):
+        policy = ExternalSignupPolicy.objects.filter(app_label=app_label).first()
+        policy = policy or ExternalSignupPolicy(organization=organization, app_label=app_label)
+        policy.enabled = enabled
+        policy.save()
+    try:
+        yield
+    finally:
+        signup._signups.pop(app_label, None)
+        if previous is not None:
+            signup._signups[app_label] = previous
 
 
 @contextmanager
