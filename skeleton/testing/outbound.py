@@ -109,12 +109,12 @@ class OutboundDouble:
         body: bytes | None,
         max_response_bytes: int,
         client_certificate: tuple[bytes, bytes] | None = None,
-        timeout_seconds: int = 20,
+        timeout_seconds: int | None = None,
     ) -> FakeResponse:
         from skeleton.common import outbound_http
 
         self.requests.append(
-            RecordedRequest(method, url, dict(headers), body, client_certificate is not None, timeout_seconds)
+            RecordedRequest(method, url, dict(headers), body, client_certificate is not None, timeout_seconds or 20)
         )
         queue = self.answers.get((method, url))
         if not queue:
