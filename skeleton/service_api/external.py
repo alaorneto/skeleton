@@ -403,6 +403,42 @@ class ExternalAccessService(ServiceAPI):
             )
         )
 
+    @service_method(read_only=True, since="0.35.0", allow_system=True)
+    def portal_url(self, *, actor: AbstractBaseUser | None, path: str = "") -> str:
+        """The absolute address of the organization's portal, with ``path`` of a portal page (#1448).
+
+        For an app that tells the external person, outside the core's email, that there is something
+        new in the portal (a notice on another channel, from a job or a consumer). ``path`` is relative
+        to ``/portal/<organization>/`` (``"apps/med_portal/"``): no scheme, no ``..``, no ``//`` and no
+        query. The address is the organization's own when it has an enabled site, otherwise the
+        platform's ``SKELETON_PUBLIC_URL``.
+        Autorização: o contexto de uma organização (de membro ou de sistema); nenhuma permissão a mais,
+        porque o endereço não abre nada sem o acesso da pessoa.
+        Erros: InvalidInput para caminho inválido; Unavailable sem endereço público configurado.
+        Efeitos: nenhum.
+        """
+        from django.utils.translation import gettext
+
+        from skeleton.tenancy.context import current_context
+        from skeleton.tenancy.site import shareable_url
+
+        from .errors import Unavailable
+
+        if (
+            not isinstance(path, str)
+            or len(path) > 300
+            or path.startswith("/")
+            or "//" in path
+            or ".." in path.split("/")
+            or any(char in path for char in "?#:\\ \t\r\n")
+        ):
+            raise InvalidInput({"path": [gettext("Use um caminho do portal, sem esquema nem consulta.")]})
+        organization = current_context().organization_id
+        url = shareable_url(None, organization, f"/portal/{organization}/{path}")
+        if not url:
+            raise Unavailable(gettext("O endereço público do sistema não está configurado."))
+        return url
+
     @service_method(read_only=True, since="0.1.0", allow_external=True)
     def me(self, *, actor: AbstractBaseUser) -> ExternalAccessInfo:
         """The external person's own access, inside the portal.

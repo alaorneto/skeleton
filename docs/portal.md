@@ -99,9 +99,12 @@ Métodos de `ExternalAccessService` ([API de serviços](service-api.md#catálogo
 | `access_for(*, actor, app_label, subject_ref) -> ExternalAccessInfo \| None` | `external.manage` ou a própria app | `Forbidden`; `InvalidInput` |
 | `revoke(*, actor, access_id, expected_revision) -> ExternalAccessInfo` | `external.manage` ou a app que admitiu a pessoa | `NotFound`; `Forbidden`; `Conflict("stale_revision")` |
 | `me(*, actor) -> ExternalAccessInfo` | apenas no portal (`allow_external=True`) | `Forbidden` fora do portal; `NotFound` |
+| `portal_url(*, actor, path="") -> str` (desde 0.35.0) | o contexto de uma organização, de membro ou de sistema (`allow_system`); o endereço não abre nada sem o acesso da pessoa | `InvalidInput` para caminho com esquema, `..`, `//`, `/` inicial ou consulta; `Unavailable` sem endereço público |
 | `signup_policy(*, actor, app_label) -> ExternalSignupPolicyInfo`, `configure_signup(*, actor, app_label, enabled, expected_revision) -> ExternalSignupPolicyInfo` (desde 0.35.0) | `external.manage`; a app declarou inscrição e está ativa na organização | `Forbidden`; `Conflict("stale_revision")`; `InvalidInput` |
 
 `ExternalAccessInfo` expõe `sysid`, `user_id`, `display_name`, `app_label`, `is_active` e `revision`. `ExternalInvitationInfo` expõe `sysid`, `email`, `app_label`, `subject_ref`, `expires_at`, `accepted`, `revision` e `phone` (vazio num convite por email; `email` fica vazio num convite por telefone). `ExternalSignupPolicyInfo` expõe `app_label`, `enabled` e `revision` (0 sem linha). `register_external_admission`, `register_external_phone_channel` e `register_external_signup` são funções de registro, não métodos de serviço.
+
+`portal_url` (#1448) dá à app o endereço absoluto do portal da organização, com o caminho de uma página dele (`portal_url(actor=None, path="apps/<app>/")`), para o aviso que ela manda por outro canal que não o e-mail do núcleo, de um job ou de um consumidor: o endereço próprio da organização quando ela tem um, senão o `SKELETON_PUBLIC_URL`. O texto do aviso nunca leva token, dado pessoal ou consulta no endereço.
 
 ## Superfície (#533)
 
