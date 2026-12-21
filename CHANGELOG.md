@@ -2,6 +2,24 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.40.0](https://github.com/alaorneto/skeleton/compare/v0.39.0...v0.40.0) — 2026-12-21
+
+### Funcionalidades
+
+- Deixar um job de sistema da app anexar o arquivo que ela baixou ([#1463](https://github.com/alaorneto/skeleton/issues/1463)) — PR [#1464](https://github.com/alaorneto/skeleton/pull/1464)
+- Entregar landing pages em pacote, com HTML, CSS e JavaScript próprios e isolados da sessão ([#1471](https://github.com/alaorneto/skeleton/issues/1471)) — PR [#1479](https://github.com/alaorneto/skeleton/pull/1479)
+- Escolher e personalizar a landing page na página inicial da instância e na página pública da organização ([#1472](https://github.com/alaorneto/skeleton/issues/1472)) — PR [#1479](https://github.com/alaorneto/skeleton/pull/1479)
+- Levar o pacote escolhido na página pública até o cadastro da organização ([#1474](https://github.com/alaorneto/skeleton/issues/1474)) — PR [#1479](https://github.com/alaorneto/skeleton/pull/1479)
+
+### Melhorias
+
+- Deixar o job da app retirar o anexo sem a revisão ([#1465](https://github.com/alaorneto/skeleton/issues/1465)) — PR [#1466](https://github.com/alaorneto/skeleton/pull/1466)
+- Reconhecer o áudio WebM que o navegador grava ([#1467](https://github.com/alaorneto/skeleton/issues/1467)) — PR [#1468](https://github.com/alaorneto/skeleton/pull/1468)
+- Deixar o job da app ler o anexo e enviar corpo de até 16 MiB ([#1469](https://github.com/alaorneto/skeleton/issues/1469)) — PR [#1470](https://github.com/alaorneto/skeleton/pull/1470)
+- Aceitar até 64 hosts de saída no manifesto da app ([#1476](https://github.com/alaorneto/skeleton/issues/1476)) — PR [#1477](https://github.com/alaorneto/skeleton/pull/1477)
+- Acrescentar blocos mais ricos às páginas configuráveis ([#1473](https://github.com/alaorneto/skeleton/issues/1473)) — PR [#1479](https://github.com/alaorneto/skeleton/pull/1479)
+- Permitir um prazo maior por chamada externa de um job de app ([#1480](https://github.com/alaorneto/skeleton/issues/1480)) — PR [#1481](https://github.com/alaorneto/skeleton/pull/1481)
+
 ## [0.39.0](https://github.com/alaorneto/skeleton/compare/v0.38.0...v0.39.0) — 2026-12-21
 
 ### ⚠ Mudanças incompatíveis
