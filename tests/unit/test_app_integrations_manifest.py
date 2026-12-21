@@ -9,7 +9,11 @@ import pytest
 
 from skeleton.system.packages import PackageError, canonical_json, manifest_template, validate_manifest
 from skeleton.system.packaging.limits import APP_INTEGRATIONS_CORE_MINIMUM, INSTANCE_SECRETS_CORE_MINIMUM
-from skeleton.system.packaging.manifest import PERMANENT_PUBLIC_LINKS_CORE_MINIMUM, outbound_host_port
+from skeleton.system.packaging.manifest import (
+    PERMANENT_PUBLIC_LINKS_CORE_MINIMUM,
+    POSTING_PUBLIC_LINKS_CORE_MINIMUM,
+    outbound_host_port,
+)
 from skeleton.versioning import version_satisfies
 
 
@@ -138,6 +142,14 @@ def test_a_secret_cannot_share_the_name_of_a_configuration_field():
         ("public_links", [{"scope": "verify", "query": ["secret-code"]}]),
         ("public_links", [{"scope": "verify", "query": ["1code"]}]),
         ("public_links", [{"scope": "verify", "query": [7]}]),
+        # A kiosk (#1453): accepts_post only on a permanent scope, failure_limit only with it.
+        ("public_links", [{"scope": "kiosk", "accepts_post": True}]),
+        ("public_links", [{"scope": "kiosk", "permanent": True, "accepts_post": "yes"}]),
+        ("public_links", [{"scope": "kiosk", "permanent": True, "failure_limit": 5}]),
+        ("public_links", [{"scope": "kiosk", "permanent": True, "accepts_post": True, "failure_limit": 0}]),
+        ("public_links", [{"scope": "kiosk", "permanent": True, "accepts_post": True, "failure_limit": 101}]),
+        ("public_links", [{"scope": "kiosk", "permanent": True, "accepts_post": True, "failure_limit": True}]),
+        ("public_links", [{"scope": "kiosk", "permanent": True, "accepts_post": True, "failure_limit": "5"}]),
     ],
 )
 def test_invalid_webhook_codes_and_link_scopes_are_refused(key, entries):
@@ -153,6 +165,16 @@ def test_a_permanent_scope_that_reads_its_query_is_accepted():
     accepted = validate_manifest(manifest(public_links=links))
     assert accepted["runtime"]["public_links"] == links
     assert PERMANENT_PUBLIC_LINKS_CORE_MINIMUM == "0.33.0"
+
+
+def test_a_permanent_scope_that_takes_a_form_is_accepted():
+    links = [
+        {"scope": "kiosk", "permanent": True, "accepts_post": True, "failure_limit": 100},
+        {"scope": "panel", "permanent": True, "accepts_post": False},
+    ]
+    accepted = validate_manifest(manifest(public_links=links))
+    assert accepted["runtime"]["public_links"] == links
+    assert POSTING_PUBLIC_LINKS_CORE_MINIMUM == "0.37.0"
 
 
 @pytest.mark.posix
@@ -205,3 +227,10 @@ def test_the_build_raises_the_floor_of_an_app_with_integrations(tmp_path):
     published = validate_package(package, {"test-publisher": public}).manifest
     assert version_satisfies(PERMANENT_PUBLIC_LINKS_CORE_MINIMUM, published["compatibility"]["skeleton"])
     assert not version_satisfies("0.32.0", published["compatibility"]["skeleton"])
+    # One that takes a form (#1453), to the core that answers its POST.
+    value["runtime"]["public_links"] = [{"scope": "kiosk", "permanent": True, "accepts_post": True}]
+    path.write_bytes(canonical_json(value))
+    package = build_package(root, path, tmp_path / "provider-kiosk.skapp", private)
+    published = validate_package(package, {"test-publisher": public}).manifest
+    assert version_satisfies(POSTING_PUBLIC_LINKS_CORE_MINIMUM, published["compatibility"]["skeleton"])
+    assert not version_satisfies("0.36.0", published["compatibility"]["skeleton"])

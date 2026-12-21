@@ -176,6 +176,8 @@ class AppManifest:
     # Of those, the permanent scopes and the query parameters each scope reads (#1404).
     permanent_public_links: frozenset[str] = frozenset()
     public_link_query: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    # Of the permanent scopes, those that take a POST and their refused answers an hour (#1453).
+    posting_public_links: tuple[tuple[str, int], ...] = ()
     # Absolute and resolved package directory of the app; never shown, logged or put in a URL.
     root: str | None = None
 
@@ -322,6 +324,11 @@ class AppManifest:
                 (entry["scope"], tuple(entry["query"]))
                 for entry in runtime.get("public_links", ())
                 if entry.get("query")
+            ),
+            posting_public_links=tuple(
+                (entry["scope"], int(entry.get("failure_limit", 10)))
+                for entry in runtime.get("public_links", ())
+                if entry.get("permanent") is True and entry.get("accepts_post") is True
             ),
             root=str(root),
         )
