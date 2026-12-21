@@ -2,6 +2,35 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.39.0](https://github.com/alaorneto/skeleton/compare/v0.38.0...v0.39.0) — 2026-12-21
+
+### ⚠ Mudanças incompatíveis
+
+- **core:** melhore a robustez dos jobs e reduza o custo das operações em lote (PR [#1456](https://github.com/alaorneto/skeleton/pull/1456)) — label `breaking-change`; Ao parar, Worker.run() contínuo devolve uma lista vazia. Para acompanhar cada resultado, use Worker.iter_outcomes(). Execuções finitas e a contagem do comando run_worker permanecem compatíveis.
+
+### Melhorias
+
+- Limite o trabalho por execução da reconciliação de pagamentos ([#1436](https://github.com/alaorneto/skeleton/issues/1436)) — PR [#1456](https://github.com/alaorneto/skeleton/pull/1456)
+- Processe a retenção de recentes em lotes ([#1437](https://github.com/alaorneto/skeleton/issues/1437)) — PR [#1456](https://github.com/alaorneto/skeleton/pull/1456)
+- Unifique a paginação limitada de exportações CSV ([#1438](https://github.com/alaorneto/skeleton/issues/1438)) — PR [#1456](https://github.com/alaorneto/skeleton/pull/1456)
+- Reduza a memória da identificação de arquivos órfãos ([#1439](https://github.com/alaorneto/skeleton/issues/1439)) — PR [#1456](https://github.com/alaorneto/skeleton/pull/1456)
+- Adie a consulta de fontes e publicadores ao agente ([#1444](https://github.com/alaorneto/skeleton/issues/1444)) — PR [#1456](https://github.com/alaorneto/skeleton/pull/1456)
+
+### Correções
+
+- Limite a memória do worker contínuo ([#1429](https://github.com/alaorneto/skeleton/issues/1429)) — PR [#1456](https://github.com/alaorneto/skeleton/pull/1456)
+- Reconcilie transferências com o desfecho da fila ([#1430](https://github.com/alaorneto/skeleton/issues/1430)) — PR [#1456](https://github.com/alaorneto/skeleton/pull/1456)
+- Serialize a confirmação e a expiração de importações ([#1431](https://github.com/alaorneto/skeleton/issues/1431)) — PR [#1456](https://github.com/alaorneto/skeleton/pull/1456)
+- Vincule cada transição do job à concessão vigente ([#1432](https://github.com/alaorneto/skeleton/issues/1432)) — PR [#1456](https://github.com/alaorneto/skeleton/pull/1456)
+- Preserve o conceito ao marcar acessos na busca ([#1433](https://github.com/alaorneto/skeleton/issues/1433)) — PR [#1456](https://github.com/alaorneto/skeleton/pull/1456)
+
+### Manutenção
+
+- Isole as dependências da app de exemplo nos testes unitários ([#1434](https://github.com/alaorneto/skeleton/issues/1434)) — PR [#1456](https://github.com/alaorneto/skeleton/pull/1456)
+- Agrupe as declarações do catálogo por domínio ([#1441](https://github.com/alaorneto/skeleton/issues/1441)) — PR [#1456](https://github.com/alaorneto/skeleton/pull/1456)
+- Separe as regras dos checks de contrato ([#1442](https://github.com/alaorneto/skeleton/issues/1442)) — PR [#1456](https://github.com/alaorneto/skeleton/pull/1456)
+- Extraia as views de busca para um módulo próprio ([#1443](https://github.com/alaorneto/skeleton/issues/1443)) — PR [#1456](https://github.com/alaorneto/skeleton/pull/1456)
+
 ## [0.38.0](https://github.com/alaorneto/skeleton/compare/v0.37.0...v0.38.0) — 2026-12-21
 
 ### Funcionalidades
