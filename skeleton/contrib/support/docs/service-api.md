@@ -4,7 +4,7 @@
 `SupportService` dá a outras apps os chamados que a pessoa pode ler na organização do contexto e as ações do ciclo de vida, cada uma decidida pelo lado da pessoa (quem abriu, atendente da fila ou a plataforma). Com ele, uma app abre chamados para as próprias pessoas, mostra chamados ao lado das próprias telas ou monta um atendimento próprio registrando uma fila.
 
 ## Dependência
-`app_id`: `org.skeleton.support`. Faixa recomendada: `{"org.skeleton.support": ">=0.36.0,<0.37.0"}` (a versão acompanha a do núcleo e a faixa é atualizada na release). Importe exclusivamente `skeleton.contrib.support.service_api`. É uma app (`bundled_app`): a organização precisa ativá-la.
+`app_id`: `org.skeleton.support`. Faixa recomendada: `{"org.skeleton.support": ">=0.37.0,<0.38.0"}` (a versão acompanha a do núcleo e a faixa é atualizada na release). Importe exclusivamente `skeleton.contrib.support.service_api`. É uma app (`bundled_app`): a organização precisa ativá-la.
 
 Para só **contribuir** com um painel abaixo de um chamado, nenhuma dependência é necessária: a contribuição vai pelo nome do encaixe `skeleton_support.ticket_panels`. Para reagir a chamados, consuma os eventos `skeleton_support.ticket_opened` e `skeleton_support.ticket_changed`.
 
