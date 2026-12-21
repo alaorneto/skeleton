@@ -39,10 +39,10 @@ def _require_administrator(user: Any) -> None:
 def request_audit_export(*, user: Any, params: Any) -> Any:
     """Validate the filters now and enqueue the export in the caller's transaction."""
     from skeleton.audit.filters import parse_audit_filters
-    from skeleton.jobs.services import enqueue
     from skeleton.tenancy.context import current_context
 
     from .exports import EXPORT_JOB, retention
+    from .jobs import queue_stage
     from .models import TransferJob
 
     _require_administrator(user)
@@ -56,8 +56,7 @@ def request_audit_export(*, user: Any, params: Any) -> Any:
         filters=filters,
         expires_at=timezone.now() + retention(),
     )
-    transfer.save()
-    enqueue(EXPORT_JOB, organization_id=transfer.organization_id, payload={"transfer_id": transfer.pk}, actor=user)
+    queue_stage(transfer, EXPORT_JOB, user)
     return transfer
 
 

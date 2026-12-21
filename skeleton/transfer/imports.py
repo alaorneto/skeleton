@@ -57,11 +57,11 @@ def request_import(*, user: Any, table_key: str, upload: Any) -> Any:
     import io
 
     from skeleton.files.storage import StorageError, put_stream
-    from skeleton.jobs.services import enqueue
     from skeleton.records.services import record_queryset
     from skeleton.tenancy.context import current_context
 
     from .exports import exportable_spec, retention, transfer_key
+    from .jobs import queue_stage
     from .models import TransferJob
 
     spec = exportable_spec(table_key)
@@ -89,25 +89,22 @@ def request_import(*, user: Any, table_key: str, upload: Any) -> Any:
         filename=(getattr(upload, "name", "") or "import.csv")[:255],
         expires_at=timezone.now() + retention(),
     )
-    transfer.save()
-    enqueue(PREVIEW_JOB, organization_id=organization_id, payload={"transfer_id": transfer.pk}, actor=user)
+    queue_stage(transfer, PREVIEW_JOB, user)
     return transfer
 
 
 def confirm_import(*, user: Any, transfer: Any) -> Any:
     """Queue the application of a preview without errors (state check under row lock)."""
-    from skeleton.jobs.services import enqueue
-
+    from .jobs import queue_stage
     from .models import TransferJob
 
     locked = TransferJob.objects.select_for_update().filter(pk=transfer.pk, requester=user).first()
-    if locked is None or locked.kind != TransferJob.Kind.IMPORT:
+    if locked is None or locked.kind != TransferJob.Kind.IMPORT or locked.expires_at <= timezone.now():
         raise PermissionDenied("Unknown transfer.")
     if locked.state != TransferJob.State.PREVIEWED or locked.error_count:
         raise ValidationError(gettext("Só uma prévia sem erros pode ser aplicada."))
     locked.state = TransferJob.State.APPLYING
-    locked.save(update_fields={"state"})
-    enqueue(APPLY_JOB, organization_id=locked.organization_id, payload={"transfer_id": locked.pk}, actor=user)
+    queue_stage(locked, APPLY_JOB, user)
     return locked
 
 

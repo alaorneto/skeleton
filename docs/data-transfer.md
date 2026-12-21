@@ -35,6 +35,14 @@ A exportação filtrada de eventos de auditoria utiliza o mesmo pipeline: veja [
 
 Tanto `transfer.import_preview` quanto `transfer.import_apply` têm tentativa única, evitando reprocessar um arquivo de forma divergente do que a pessoa revisou. Ao final de cada etapa, `transfer.notify` avisa o solicitante.
 
+## Falha da fila e reenvio
+
+Cada etapa guarda em `stage_job_id` o identificador do job enfileirado na mesma transação. A cada hora, `transfer.reconcile` confere as etapas ainda ativas por organização. Se o job terminou sem concluir a etapa, por exemplo após revogação do vínculo do solicitante, a transferência passa a `failed` com `job_terminated`. Se a fila já expurgou o job, o código é `job_missing`. Nas transferências anteriores à atualização, a conferência usa organização, solicitante, identificador da transferência e tipo da etapa para recuperar o recibo.
+
+O reenvio manual anterior à reconciliação mantém a etapa ativa se o job voltou à fila. Depois que a transferência falhou, reenviar o job antigo não reabre a etapa. Para repetir uma importação, envie uma nova prévia e confirme-a. A reconciliação nunca aplica o CSV.
+
 ## Retenção
+
+A confirmação verifica a validade da prévia após bloquear a linha. A limpeza também confere as falhas da fila e bloqueia até 100 transferências expiradas por transação, pulando linhas ocupadas. Um lote cheio agenda a continuação. Arquivos já ausentes permitem concluir a limpeza. Outros erros de armazenamento interrompem a transação e preservam as referências para a retentativa.
 
 `TransferJob` guarda o estado do pipeline como `OperationalRecord` (sem revisão, exclusão lógica nem auditoria por linha). O job diário `transfer.retention` é o único caminho que apaga os registros finalizados e seus arquivos no armazenamento após `SKELETON_TRANSFER_RETENTION_DAYS` (padrão 7 dias), ignorando jobs ativos (`queued`, `running` e `applying`). O job `files.orphans` preserva os arquivos referenciados por transferências ativas e remove apenas objetos deixados por eventuais rollbacks.

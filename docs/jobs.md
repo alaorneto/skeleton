@@ -18,6 +18,7 @@ A API segue o modelo de `django.tasks` (`JobType.enqueue(...)` devolve um recibo
 
 Ela armazena os seguintes campos: `job_type`, `queue`, `job_organization` (FK `PROTECT` anulável, nunca chamada `organization`), `actor_id`, `payload`, `state` (`queued`, `running`, `succeeded`, `failed`, `dead` e `cancelled`; o estado `failed` é reservado — uma falha volta para `queued` ou termina em `dead`, e nenhum caminho atual grava `failed`), `attempts`, `max_attempts`, `run_after`, `locked_by`, `locked_until`, `last_error_class`, `last_error_code`, `idempotency_key` e `finished_at`.
 
+- Cada reivindicação também recebe um `lease_id` (UUID). O worker confere esse identificador, o estado e o nome do worker ao registrar sucesso, falha, cancelamento ou retentativa. O reenvio manual pode zerar `attempts` e reutilizar o nome, mas a nova execução recebe outro UUID. Ao perder a concessão, a tentativa informa `lease_lost` no rastreamento e desfaz as escritas da transação do handler. O estado da fila permanece sob controle da nova execução. Efeitos externos continuam exigindo idempotência.
 - Tipo, organização, ator, payload e chave de idempotência são imutáveis (protegidos por guard no banco).
 - No PostgreSQL, o guard de `INSERT` recusa um job de outra organização quando a GUC de tenant está definida (`cross-tenant insert`, SQLSTATE `42501`).
 - O payload não carrega dados de negócio nem segredos — apenas identificadores e valores escalares curtos. O handler relê o que precisar no próprio contexto de execução.
@@ -90,6 +91,8 @@ Uma operação que a pessoa dispara e que roda num job (exportar, gerar um relat
 A rota de status nunca lê a fila (`sk_jobs.Job` é operacional e não sai do núcleo) nem devolve o payload: o estado visível é o do registro da app, como o `TransferJob` da [exportação e importação](data-transfer.md).
 
 ## Executar: `run_worker`
+
+O comando conta os resultados de `Worker.iter_outcomes()` à medida que chegam, sem guardar o histórico na memória. Em Python, `Worker.run(once=True)` e `Worker.run(max_jobs=N)` devolvem a lista de resultados. A chamada contínua `Worker.run()` devolve uma lista vazia ao parar. Para acompanhar cada resultado, consuma o iterador.
 
 O comando `run_worker` consome a fila em segundo plano:
 

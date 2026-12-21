@@ -58,10 +58,10 @@ def _clean_filters(params: dict[str, Any]) -> dict[str, str]:
 
 def request_export(*, user: Any, table_key: str, params: dict[str, Any]) -> Any:
     """Record the export and enqueue its job in the caller's transaction."""
-    from skeleton.jobs.services import enqueue
     from skeleton.records.services import filter_records, record_queryset
     from skeleton.tenancy.context import current_context
 
+    from .jobs import queue_stage
     from .models import TransferJob
 
     spec = exportable_spec(table_key)
@@ -78,13 +78,7 @@ def request_export(*, user: Any, table_key: str, params: dict[str, Any]) -> Any:
         filters=filters,
         expires_at=timezone.now() + retention(),
     )
-    transfer.save()
-    enqueue(
-        EXPORT_JOB,
-        organization_id=transfer.organization_id,
-        payload={"transfer_id": transfer.pk},
-        actor=user,
-    )
+    queue_stage(transfer, EXPORT_JOB, user)
     return transfer
 
 

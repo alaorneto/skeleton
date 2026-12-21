@@ -189,6 +189,12 @@ Para o ensaio manual após migrar:
 - Suba o `runserver` e exercite no navegador o login real, perfil, dashboard, convites, papéis e grupos, a app opt-in Notes e a auditoria.
 - Use o cookie e o CSRF dessa sessão real no smoke de API — nunca `force_login` como prova de autenticação. Ao encerrar, confirme o estado final no navegador e feche as abas abertas.
 
+### Regressões de jobs, transferências e recentes (#1428)
+
+O teste de memória em `tests/unit/test_jobs_reap_interval.py` simula 50 mil resultados e acompanha quantos continuam vivos. Para verificar a independência da app de exemplo, rode `python -m pytest -q tests/unit/test_global_search_specs.py tests/unit/test_layering_seams.py` com e sem `SKELETON_ENABLE_EXAMPLE_APP=true`. Os testes usam um registro isolado de provedores e um modelo local de teste.
+
+No PostgreSQL descartável com a app de exemplo habilitada, rode `python -m pytest -q tests/integration/test_jobs_worker.py tests/integration/test_transfer_import.py tests/integration/test_transfer_export.py tests/integration/test_recent_access.py tests/integration_postgres/test_transfer_schema.py`. A cobertura inclui concessões sucessivas com o mesmo nome de worker, reenvio, revogação do vínculo, bloqueio de linha em duas conexões, falha do armazenamento e dois conceitos com o mesmo UUID.
+
 ## Isolamento da suíte
 
 O isolamento impede que um teste apague dados de outro teste ou de uma instalação real. Nesse desenho, **runtime** é a role restrita usada nas verificações de aplicação e RLS, enquanto **owner** é a role privilegiada usada exclusivamente para reconstruir o schema da fixture. Um banco não se torna seguro apenas pelo nome: as URLs, o sufixo do banco e o marcador de reset precisam atender simultaneamente a todas as barreiras abaixo.

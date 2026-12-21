@@ -83,6 +83,7 @@ def resend_dead_job(job_id: UUID, *, expected_updated_at: datetime, actor: Any) 
         finished_at=None,
         locked_by="",
         locked_until=None,
+        lease_id=None,
         last_error_class="",
         last_error_code="",
     )

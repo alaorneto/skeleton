@@ -270,7 +270,7 @@ def undo_recent(
 # --- Core context signal: "Aberto por você hoje" ------------------------------------------------
 
 
-def annotate_recent_today(*, actor: Any, refs: tuple[UUID, ...]) -> dict[UUID, Signal]:
+def annotate_recent_today(*, actor: Any, refs: tuple[tuple[str, UUID], ...]) -> dict[tuple[str, UUID], Signal]:
     """Core signal ``skeleton.recent``: neutral pill (weight 10) for items opened by ``actor`` today."""
     from .models import RecentAccess
     from .search_providers import resolvable_concepts
@@ -278,18 +278,19 @@ def annotate_recent_today(*, actor: Any, refs: tuple[UUID, ...]) -> dict[UUID, S
     if not refs or getattr(actor, "pk", None) is None:
         return {}
     concepts = resolvable_concepts()
-    if not concepts:
+    allowed = {(concept, ref) for concept, ref in refs if concept in concepts}
+    if not allowed:
         return {}
     start_of_day = timezone.localtime(timezone.now()).replace(hour=0, minute=0, second=0, microsecond=0)
     opened = RecentAccess.objects.filter(
         user_id=actor.pk,
         cleared_at__isnull=True,
         accessed_at__gte=start_of_day,
-        concept__in=concepts,
-        ref__in=refs,
-    ).values_list("ref", flat=True)
+        concept__in={concept for concept, _ in allowed},
+        ref__in={ref for _, ref in allowed},
+    ).values_list("concept", "ref")
     badge = HitBadge(text=gettext("Aberto por você hoje"), tone="neutral")
-    return {ref: Signal(badge=badge, weight=10) for ref in opened}
+    return {pair: Signal(badge=badge, weight=10) for pair in opened if pair in allowed}
 
 
 RECENT_SIGNAL = SearchSignal(

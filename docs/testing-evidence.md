@@ -4,6 +4,18 @@ Registro do que rodou em cada rodada, com os comandos da época. As rodadas ante
 
 As rodadas anteriores à primeira release publicada (`v0.1.0`, #569) citam números de versão do desenvolvimento ("core/agente 0.3.0", "0.4.0", "0.5.0"), que nunca foram publicados e não correspondem às releases de mesmo número: são marcos internos daquela época, conservados como foram registrados. As versões publicadas e o que cada uma trouxe estão no [CHANGELOG](../CHANGELOG.md).
 
+## Robustez dos jobs, transferências e busca (#1428, 2026-12-20)
+
+No Windows com Python 3.14 e PostgreSQL 16.16 descartável, a execução com a app de exemplo habilitada e `python -m pytest -q --tb=short -n 2` nos 29 módulos abaixo teve 243 testes e 308 subtestes aprovados. Três testes de prazo dependentes de POSIX foram pulados. As requisições de teste emitiram avisos sobre a ausência do diretório `staticfiles`. As integrações usaram a role runtime.
+
+- Em `tests/integration/`, os módulos `test_jobs_worker`, `test_transfer_import`, `test_transfer_export`, `test_recent_access`, `test_scheduler_worker_commands`, `test_jobs_wakeup`, `test_global_search`, `test_global_search_web`, `test_global_search_api`, `test_audit_export`, `test_jobs_operations`, `test_jobs_queue`, `test_jobs_periodic`, `test_job_owner_app`, `test_core_search_service`, `test_maintenance_jobs` e `test_core_job_event_services`.
+- Em `tests/integration_postgres/`, o módulo `test_transfer_schema`.
+- Em `tests/unit/`, os módulos `test_core_layering`, `test_page_slow_calls`, `test_jobs_reap_interval`, `test_jobs_delivery`, `test_recent_access_specs`, `test_global_search_specs`, `test_flow_retention_rules`, `test_slots_registry`, `test_layering_seams`, `test_job_deadline` e `test_documentation_references`.
+
+Sem a app de exemplo, os nove primeiros módulos unitários da lista passaram com 69 testes, 155 subtestes e um caso pulado que exige a app. Depois de ampliar os casos de expurgo de jobs e virada do dia, a repetição de `test_transfer_import`, `test_recent_access`, `test_transfer_export` e `test_documentation_references` passou com 44 testes e 15 subtestes. As rodadas têm casos em comum.
+
+Na simulação de `Worker.run(idle_sleep=0)`, `run_once` devolveu um novo resultado por turno, com UUID distinto, e pediu parada no turno 50.000. Sem heartbeat, banco ou pausa de manutenção, `tracemalloc` registrou 8.433.818 bytes vivos antes da alteração e 1.267 depois, após coleta de lixo no último turno. A lista devolvida passou de 50.000 itens para zero. A medição cobre apenas as alocações rastreadas no laço simulado. O teste do comando confere a contagem final e limita a dois os resultados vivos durante a troca de turno.
+
 ## Lista de Anotações e troca de modo do editor (#1361 e #1370)
 
 No Windows com PostgreSQL 16.16 local, a carga sintética teve 50.001 anotações em A e 1.000 em B. Em A, 50 mil tinham código sequencial, título com hash e corpo com 12 repetições de uma frase de 23 caracteres. A anotação restante tinha título “Contrato de locação” e código “NF-2026-001234”. Após `VACUUM ANALYZE`, o cliente Django autenticado como membro abriu a lista. O teste capturou as duas consultas da própria página com `EXPLAIN (ANALYZE, BUFFERS)` no contexto da requisição. A medição separada com `tools.page_cost.measure` usou quatro repetições após aquecimento, todas HTTP 200, com orçamento de 300 ms.

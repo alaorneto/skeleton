@@ -156,6 +156,23 @@ def test_stop_finishes_current_job_and_claims_no_other(tenant):
     assert Job.all_objects.filter(state=Job.State.QUEUED).count() == 1
 
 
+@pytest.mark.parametrize("fail", [False, True])
+def test_old_claim_cannot_finish_or_retry_under_reused_worker_name(tenant, fail):
+    _, organization = tenant
+    receipt = queue(organization, "lease", fail=fail)
+    old = claim("same")
+    Job.all_objects.filter(pk=receipt.id).update(locked_until=timezone.now() - timedelta(seconds=1))
+    assert reap_expired_leases() == 1
+    make_due()
+    new = claim("same")
+    assert new.lease_id != old.lease_id
+    assert execute(old, "same").state == "lease_lost"
+    assert role_codes(organization) == set()
+    current = Job.all_objects.get(pk=receipt.id)
+    assert current.lease_id == new.lease_id and current.state == "running"
+    assert execute(new, "same").state == ("dead" if fail else "succeeded")
+
+
 def test_expired_lease_is_requeued_once(tenant):
     _, organization = tenant
     receipt = queue(organization, "lease")
@@ -171,8 +188,26 @@ def test_expired_lease_is_requeued_once(tenant):
     # The crashed worker cannot mark the job anymore: it lost the lease.
     stale = Job.all_objects.get(pk=receipt.id)
     stale.state = Job.State.RUNNING
-    assert execute(stale, "crashed-worker").state in {"queued", "dead"}
+    assert execute(stale, "crashed-worker").state == "lease_lost"
+    assert Job.all_objects.get(pk=receipt.id).state == "queued"
     assert role_codes(organization) == set()
+
+
+def test_resend_cannot_restore_an_old_claim_even_with_the_same_attempt_number(tenant):
+    from skeleton.jobs.operations import resend_dead_job
+
+    user, organization = tenant
+    receipt = queue(organization, "resent")
+    old = claim("same")
+    Job.all_objects.filter(pk=receipt.id).update(state="dead", locked_by="", locked_until=None, lease_id=None)
+    dead = Job.all_objects.get(pk=receipt.id)
+    with system_context(reason="test:resend"):
+        resend_dead_job(dead.pk, expected_updated_at=dead.updated_at, actor=user)
+    new = claim("same")
+    assert old.attempts == new.attempts == 1
+    assert execute(old, "same").state == "lease_lost"
+    assert role_codes(organization) == set()
+    assert execute(new, "same").state == "succeeded"
 
 
 def test_two_postgres_workers_never_run_the_same_job(tenant):
