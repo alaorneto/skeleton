@@ -87,11 +87,12 @@ def home_page() -> PageState:
 def save_home_page(*, actor: Any, document: Any, published: bool, expected_revision: int) -> PageState:
     """Replace the page with CAS; only the full platform administrator (``PermissionDenied`` otherwise).
 
-    An unpublished page may have no block; a published one needs from 1 to 20. Equal values
-    write nothing. Raises ``ValidationError`` (by block and field) or ``ConcurrentUpdate``.
+    An unpublished page may have no block; a published one needs from 1 to 20, or a landing page
+    made for the platform (#1472). Equal values write nothing. Raises ``ValidationError`` (by block and field) or ``ConcurrentUpdate``.
     """
     from skeleton.common.logging import security_event
 
+    from .landings import apply_landing
     from .models import HOME_SLOT, InstancePage
     from .services import _check_revision, _require_platform
 
@@ -104,6 +105,7 @@ def save_home_page(*, actor: Any, document: Any, published: bool, expected_revis
         row = InstancePage.objects.select_for_update().filter(slot=HOME_SLOT).first()
         if (row.revision if row is not None else 0) != expected_revision:
             raise ConcurrentUpdate("Instance page changed.")
+        normalized = apply_landing(normalized, scope="platform", previous=row.document if row is not None else None)
         if row is None:
             row = InstancePage(slot=HOME_SLOT, document=normalized, published=published)
             try:

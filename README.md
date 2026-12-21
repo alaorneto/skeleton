@@ -13,7 +13,7 @@ Base reutilizável em Django 6.1 para sistemas com login, múltiplas organizaç�
 | Criar uma app de negócio | [Extensão](docs/extending.md), [Modelo de dados](docs/data-model.md), [Controle de acesso](docs/access-control.md) e [API de serviços](docs/service-api.md) |
 | Integrar apps entre si ou usar serviços do núcleo | [API de serviços](docs/service-api.md) e o skill `service-api` |
 | Criar um produto com várias apps desenvolvidas e versionadas juntas | [Suíte de apps](docs/concepts.md#suíte-de-apps) e [Criar uma suíte](docs/extending.md#criar-uma-suíte-de-apps) (`skeleton_startsuite`) |
-| Personalizar marca e tema da instância | [Criar e publicar um tema](docs/themes.md), [Aparência](docs/appearance.md) e o skill `instance-theme` |
+| Personalizar marca e tema da instância | [Criar e publicar um tema](docs/themes.md), [Aparência](docs/appearance.md), [Landing pages](docs/landing-pages.md) e o skill `instance-theme` |
 | Integrar uma interface ou cliente HTTP | [API](docs/api.md) e [Autenticação e SSO](docs/authentication-sso.md) |
 | Montar uma instância de produto (SaaS em níveis) | [Instância de produto](docs/product-instances.md) e, para vender, [Abrir o cadastro com cobrança](docs/billing-launch.md) |
 | Instalar, atualizar ou operar em produção | [Deployment](docs/deployment.md), [Manutenção](docs/maintenance.md), [Guia de atualização](docs/updates.md) e [Testes](docs/testing.md) |

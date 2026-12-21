@@ -88,7 +88,7 @@ Com a conta do provedor em modo `test` e `SKELETON_BILLING_FREE_MONTHS=0` (a pri
 
 As capacidades da organização são `billing.view` (ver pacotes, uso, estimativa e faturas) e `billing.manage` (contratar, trocar, pagar, cancelar, resgatar voucher e editar os dados de cobrança), do papel de administrador; na plataforma, o papel **Operador de cobrança** (`billing.operate`) opera vouchers e contas de provedor ([superfícies](billing.md#superfícies) e [operação da plataforma](billing.md#operação-da-plataforma)).
 
-O núcleo registra na conta de cobrança que os termos foram aceitos e a versão deles, mas não traz o texto: publique-o onde a pessoa o leia antes de contratar, por exemplo na [página inicial pública](appearance.md#página-inicial-pública) da instância.
+O núcleo registra na conta de cobrança que os termos foram aceitos e a versão deles, mas não traz o texto: publique-o onde a pessoa o leia antes de contratar, por exemplo na [página inicial pública](appearance.md#página-inicial-pública) da instância. Uma [landing page](landing-pages.md#levar-à-contratação) mostra ali os planos com o preço do catálogo e leva ao cadastro com o pacote marcado; confira esse caminho no ensaio.
 
 ## 7. Virada para produção
 

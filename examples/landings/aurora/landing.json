@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "id": "org.example.landing.aurora",
+  "version": "1.0.0",
+  "name": "Aurora",
+  "description": "Apresentação do produto com recursos e os planos do cadastro.",
+  "publisher": "org.example",
+  "compatibility": { "skeleton": ">=0.39.0" },
+  "scopes": ["platform", "organization"],
+  "fields": [
+    { "name": "headline", "kind": "line", "label": "Título", "max_length": 80, "default": "O dia da sua equipe em um só lugar" },
+    { "name": "intro", "kind": "text", "label": "Introdução", "max_length": 280, "default": "Agenda, documentos e tarefas conversando entre si, do primeiro contato ao fechamento do mês." },
+    { "name": "highlight", "kind": "package", "label": "Pacote em destaque", "help": "Leva o botão principal direto ao cadastro com ele marcado." },
+    { "name": "email", "kind": "email", "label": "E-mail de contato" },
+    { "name": "phone", "kind": "phone", "label": "Telefone" }
+  ]
+}

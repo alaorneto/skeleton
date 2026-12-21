@@ -8,6 +8,7 @@ from skeleton.web import (
     deferred_views,
     external_views,
     identity_views,
+    landing,
     portal_views,
     privacy_views,
     settings_views,
@@ -50,6 +51,7 @@ urlpatterns = [
     path("health/site-host/", site_domain_views.site_host_check, name="health-site-host"),
     path("join/", admission_views.join_directory, name="join"),
     path("organizations/new/", signup_views.organization_signup, name="organization-signup"),
+    path("organizations/new/start/", signup_views.organization_signup_start, name="organization-signup-start"),
     path("organizations/new/slug/", signup_views.organization_signup_slug, name="organization-signup-slug"),
     path("join/requests/<uuid:sysid>/withdraw/", admission_views.join_withdraw, name="join-withdraw"),
     # Public brand of the organization host (#484, #485): 404 on the main domain.
@@ -63,6 +65,8 @@ urlpatterns = [
     path("brand/logo-dark/", brand_views.brand_logo_dark, name="brand-logo-dark"),
     path("brand/icon/", brand_views.brand_icon, name="brand-icon"),
     path("brand/fonts/<str:name>", brand_views.brand_font, name="brand-font"),
+    # The files of the landing pages (#1471): the tag is the digest of the content they belong to.
+    path("brand/landing/<slug:tag>/<path:path>", landing.landing_file, name="landing-file"),
     path("brand/manifest.webmanifest", brand_views.brand_manifest, name="brand-manifest"),
     path("join/<uuid:organization_id>/", admission_views.join_organization, name="join-organization"),
     path("join/domain/<uuid:organization_id>/", admission_views.join_by_domain, name="join-by-domain"),

@@ -7,6 +7,10 @@ routes the operations with ``editor_urls``. Every change is a POST with CSRF and
 person read: an old revision answers 409 and writes nothing; a validation error answers 400 with the
 ``error-summary``. The store validates with ``skeleton.common.page_blocks.validate_page``; this
 module only turns forms into documents and documents into screens.
+
+An editor with a ``scope`` (``platform`` or ``organization``) also offers the landing pages made for
+it (#1472): ``landing`` chooses one, or goes back to blocks, and ``fields`` fills what the page
+declares. The blocks stay in the document, to be shown if the landing page is ever gone.
 """
 
 from __future__ import annotations
@@ -29,7 +33,7 @@ from skeleton.common.page_blocks import BLOCK_LABELS, BLOCK_TYPES, FIELDS, PageS
 
 __all__ = ["OPERATIONS", "PageEditor", "PageStore", "dispatch", "editor_route_names", "editor_urls"]
 
-OPERATIONS = ("index", "preview", "publish", "add", "edit", "move", "delete")
+OPERATIONS = ("index", "preview", "publish", "landing", "fields", "add", "edit", "move", "delete")
 STALE = gettext_lazy("Esta página foi alterada por outra pessoa. Recarregue para ver a versão atual.")
 CSRF = "csrfmiddlewaretoken"
 SAFE = ("GET", "HEAD")
@@ -58,6 +62,7 @@ class PageEditor:
     notice: Any = ""
     notice_link: tuple[Any, str] | None = None
     extra_context: Mapping[str, Any] = field(default_factory=dict)
+    scope: str = ""  # The landing pages this page may use; "" for a page made only of blocks.
 
     def url(self, operation: str, **kwargs: Any) -> str:
         name = self.url_name if operation == "index" else f"{self.url_name}-{operation}"
@@ -76,6 +81,8 @@ def editor_urls(prefix: str, name: str, view: Callable[..., HttpResponse]) -> li
         path(prefix, view, {"operation": "index"}, name=name),
         path(f"{prefix}preview/", view, {"operation": "preview"}, name=f"{name}-preview"),
         path(f"{prefix}publish/", view, {"operation": "publish"}, name=f"{name}-publish"),
+        path(f"{prefix}landing/", view, {"operation": "landing"}, name=f"{name}-landing"),
+        path(f"{prefix}landing/fields/", view, {"operation": "fields"}, name=f"{name}-fields"),
         path(f"{prefix}blocks/new/", view, {"operation": "add"}, name=f"{name}-add"),
         path(f"{prefix}blocks/<int:index>/", view, {"operation": "edit"}, name=f"{name}-edit"),
         path(f"{prefix}blocks/<int:index>/move/", view, {"operation": "move"}, name=f"{name}-move"),
@@ -88,6 +95,14 @@ def editor_urls(prefix: str, name: str, view: Callable[..., HttpResponse]) -> li
 
 class _RevisionForm(forms.Form):
     revision = forms.IntegerField(widget=forms.HiddenInput, min_value=0)
+
+
+def _pairs_text(items: Any) -> str:
+    return "\n".join(f"{item.get('title', '')} | {item.get('text', '')}" for item in items or [])
+
+
+def _parse_pairs(text: str) -> list[dict[str, str]]:
+    return [{"title": item["label"], "text": item["url"]} for item in _parse_links(text)]
 
 
 def _links_text(items: Any) -> str:
@@ -119,9 +134,9 @@ def block_form_class(block_type: str, widget_choices: tuple[tuple[str, Any], ...
             fields[spec.name] = forms.ChoiceField(
                 label=spec.label, choices=[("", gettext_lazy("Escolha um quadro")), *widget_choices], required=False
             )
-        elif spec.kind in ("text", "links"):
+        elif spec.kind in ("text", "links", "pairs"):
             # The limit shows as a counter (#957); validate_page still enforces it.
-            area: dict[str, Any] = {"rows": 6 if spec.kind == "text" else 4, "spellcheck": "true"}
+            area: dict[str, Any] = {"rows": 4 if spec.kind == "links" else 6, "spellcheck": "true"}
             if spec.max_length:
                 area["maxlength"] = spec.max_length
             fields[spec.name] = forms.CharField(
@@ -152,7 +167,8 @@ def _initial(block: Mapping[str, Any]) -> dict[str, Any]:
     values: dict[str, Any] = {}
     for spec in FIELDS[block["type"]]:
         value = block.get(spec.name)
-        values[spec.name] = _links_text(value) if spec.kind == "links" else value
+        as_text = {"links": _links_text, "pairs": _pairs_text}.get(spec.kind)
+        values[spec.name] = as_text(value) if as_text is not None else value
     return values
 
 
@@ -164,6 +180,8 @@ def _block_from(block_type: str, data: Mapping[str, Any]) -> dict[str, Any]:
             block[spec.name] = bool(raw)
         elif spec.kind == "links":
             block[spec.name] = _parse_links(raw or "")
+        elif spec.kind == "pairs":
+            block[spec.name] = _parse_pairs(raw or "")
         elif spec.kind == "text":
             block[spec.name] = (raw or "").replace("\r\n", "\n").replace("\r", "\n")
         else:
@@ -200,6 +218,8 @@ def summary(block: Mapping[str, Any], widget_labels: Mapping[str, Any]) -> str:
         if isinstance(value, str) and value.strip():
             text = " ".join(value.split())
             return text if len(text) <= 80 else text[:79] + "…"
+    if block.get("type") in ("features", "steps", "stats", "faq"):
+        return ", ".join(item.get("title", "") for item in block.get("items", []))[:80]
     if block.get("type") == "links":
         return ", ".join(item.get("label", "") for item in block.get("items", []))[:80]
     return ""
@@ -234,8 +254,31 @@ def _context(request: Any, editor: PageEditor, state: PageState, **extra: Any) -
         "add_url": editor.url("add"),
         "publish_url": editor.url("publish"),
         "preview_url": editor.url("preview"),
+        "landing": _landing_context(editor, state) if editor.scope else None,
         **extra,
     }
+
+
+def _landing_context(editor: PageEditor, state: PageState) -> dict[str, Any]:
+    """The choice of the landing page: what is offered, what is in use and whether it still exists."""
+    from skeleton.appearance.landings import get_landing, landings
+
+    chosen = state.landing
+    key = chosen["key"] if chosen is not None else ""
+    current = get_landing(key, editor.scope) if key else None
+    return {
+        "key": key,
+        "current": current,
+        "missing": bool(key) and current is None,
+        "options": landings(editor.scope),
+        "choose_url": editor.url("landing"),
+        "fields_url": editor.url("fields") if current is not None and current.fields else "",
+    }
+
+
+def _with_blocks(state: PageState, blocks: list[dict[str, Any]]) -> dict[str, Any]:
+    """The document with other blocks; whatever else it holds (the landing page) stays."""
+    return {**state.document, "version": state.document.get("version", 1), "blocks": blocks}
 
 
 def _index(request: Any, editor: PageEditor, state: PageState, *, error: Any = "", status: int = 200) -> HttpResponse:
@@ -303,10 +346,16 @@ def dispatch(request: Any, editor: PageEditor, operation: str, *, index: int | N
         return _edit(request, editor, index)
     if operation == "delete":
         return _delete(request, editor, index)
+    if operation in ("landing", "fields") and not editor.scope:
+        raise Http404
+    if operation == "fields":
+        return _fields(request, editor)
     if request.method != "POST":
         return HttpResponseNotAllowed(["POST"])
     if operation == "move":
         return _move(request, editor, index)
+    if operation == "landing":
+        return _choose_landing(request, editor)
     return _publish(request, editor)
 
 
@@ -331,9 +380,8 @@ def _add(request: Any, editor: PageEditor) -> HttpResponse:
     if revision != state.revision:
         return _stale(request, editor)
     block = _block_from(block_type, form.cleaned_data)
-    document = {"version": state.document.get("version", 1), "blocks": [*state.blocks, block]}
     try:
-        _save(request, editor, document, state.published, revision)
+        _save(request, editor, _with_blocks(state, [*state.blocks, block]), state.published, revision)
     except ConcurrentUpdate:
         return _stale(request, editor)
     except ValidationError as error:
@@ -372,9 +420,7 @@ def _edit(request: Any, editor: PageEditor, index: int | None) -> HttpResponse:
     blocks = state.blocks
     blocks[index] = _block_from(block["type"], form.cleaned_data)
     try:
-        _save(
-            request, editor, {"version": state.document.get("version", 1), "blocks": blocks}, state.published, revision
-        )
+        _save(request, editor, _with_blocks(state, blocks), state.published, revision)
     except ConcurrentUpdate:
         return _stale(request, editor)
     except ValidationError as error:
@@ -399,9 +445,7 @@ def _move(request: Any, editor: PageEditor, index: int | None) -> HttpResponse:
         return _index(request, editor, state, error=gettext("Este bloco não pode ir nessa direção."), status=400)
     blocks[index], blocks[target] = blocks[target], blocks[index]
     try:
-        _save(
-            request, editor, {"version": state.document.get("version", 1), "blocks": blocks}, state.published, revision
-        )
+        _save(request, editor, _with_blocks(state, blocks), state.published, revision)
     except ConcurrentUpdate:
         return _stale(request, editor)
     except ValidationError as error:
@@ -435,9 +479,7 @@ def _delete(request: Any, editor: PageEditor, index: int | None) -> HttpResponse
     blocks = state.blocks
     del blocks[index]
     try:
-        _save(
-            request, editor, {"version": state.document.get("version", 1), "blocks": blocks}, state.published, revision
-        )
+        _save(request, editor, _with_blocks(state, blocks), state.published, revision)
     except ConcurrentUpdate:
         return _stale(request, editor)
     except ValidationError as error:
@@ -466,4 +508,122 @@ def _publish(request: Any, editor: PageEditor) -> HttpResponse:
     messages.success(
         request, gettext("Página publicada.") if published else gettext("Página despublicada."), fail_silently=True
     )
+    return redirect(editor.url("index"))
+
+
+# --------------------------------------------------------------------------- the landing page (#1472)
+
+VALUE = "value_"
+
+
+def _choose_landing(request: Any, editor: PageEditor) -> HttpResponse:
+    if _unknown(request, {"revision", "key"}):
+        return HttpResponseBadRequest(gettext("Campo não permitido."))
+    state = editor.store.load()
+    revision = _revision(request)
+    if revision is None or revision != state.revision:
+        return _stale(request, editor)
+    key = request.POST.get("key", "")
+    document = {name: value for name, value in state.document.items() if name != "landing"}
+    current = state.landing
+    if key:
+        kept = current["values"] if current is not None and current["key"] == key else {}
+        document["landing"] = {"key": key, "values": kept}
+    try:
+        saved = _save(request, editor, document, state.published, revision)
+    except ConcurrentUpdate:
+        return _stale(request, editor)
+    except ValidationError as error:
+        return _index(request, editor, state, error=_validation_message(error), status=400)
+    if not key:
+        messages.success(request, gettext("A página voltou a usar os blocos."), fail_silently=True)
+        return redirect(editor.url("index"))
+    messages.success(request, gettext("Modelo escolhido."), fail_silently=True)
+    declares = bool(saved.landing and saved.landing.get("values"))
+    return redirect(editor.url("fields" if declares else "index"))
+
+
+def _package_field(spec: Any, value: str, scope: str) -> forms.Field:
+    """The package a landing page highlights: one of the signup's, or its code while none is offered."""
+    from skeleton.tenancy.signup_offers import offers
+
+    found = offers() if scope == "platform" else None
+    if found is None:
+        return forms.CharField(label=spec.label, required=False, max_length=64)
+    choices = [(item.code, item.label) for item in (*found.bases, *found.addons)]
+    if value and value not in dict(choices):
+        choices.append((value, gettext("%(code)s (não oferecido agora)") % {"code": value}))
+    return forms.ChoiceField(label=spec.label, required=False, choices=[("", gettext("Nenhum")), *choices])
+
+
+def landing_form_class(landing: Any, values: Mapping[str, Any], scope: str) -> type[forms.Form]:
+    """One field per value the page declares; the rules stay in ``skeleton.appearance.landings``."""
+    fields: dict[str, forms.Field] = {}
+    for spec in landing.fields:
+        attrs: dict[str, Any] = {"maxlength": spec.max_length} if spec.max_length else {}
+        made: forms.Field
+        if spec.kind == "bool":
+            made = forms.BooleanField(label=spec.label, required=False)
+        elif spec.kind == "package":
+            made = _package_field(spec, str(values.get(spec.name, "")), scope)
+        elif spec.kind == "text":
+            area = forms.Textarea(attrs={**attrs, "rows": 4, "spellcheck": "true"})
+            made = forms.CharField(label=spec.label, required=False, strip=False, widget=area)
+        else:
+            widget: forms.Widget = forms.TextInput(attrs=attrs)
+            if spec.kind == "email":
+                widget = forms.EmailInput(attrs={**attrs, "autocomplete": "off"})
+            elif spec.kind == "phone":
+                widget = _TelInput(attrs={**attrs, "autocomplete": "off"})
+            made = forms.CharField(label=spec.label, required=False, strip=False, widget=widget)
+        made.help_text = spec.help_text
+        fields[VALUE + spec.name] = made
+    fields["revision"] = forms.IntegerField(widget=forms.HiddenInput, min_value=0)
+    return type("LandingForm", (forms.Form,), fields)
+
+
+def _fields_page(request: Any, editor: PageEditor, state: PageState, form: Any, status: int = 200) -> HttpResponse:
+    context = _context(request, editor, state, form=form, form_action=editor.url("fields"))
+    return render(request, "skeleton/web/pages/editor-landing.html", context, status=status)
+
+
+def _fields(request: Any, editor: PageEditor) -> HttpResponse:
+    from skeleton.appearance.landings import effective_values, get_landing
+
+    state = editor.store.load()
+    chosen = state.landing
+    landing = get_landing(chosen["key"], editor.scope) if chosen is not None else None
+    if chosen is None or landing is None or not landing.fields:
+        if request.method in SAFE:
+            raise Http404
+        return _stale(request, editor)
+    values = effective_values(landing, chosen.get("values"))
+    form_class = landing_form_class(landing, values, editor.scope)
+    if request.method in SAFE:
+        initial = {VALUE + name: value for name, value in values.items()}
+        return _fields_page(request, editor, state, form_class(initial={**initial, "revision": state.revision}))
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["GET", "POST"])
+    if _unknown(request, {*form_class.base_fields}):
+        return HttpResponseBadRequest(gettext("Campo não permitido."))
+    revision = _revision(request)
+    if revision is None or revision != state.revision:
+        return _stale(request, editor)
+    form = form_class(request.POST)
+    if not form.is_valid():
+        return _fields_page(request, editor, state, form, status=400)
+    typed = {spec.name: form.cleaned_data[VALUE + spec.name] for spec in landing.fields}
+    document = {**state.document, "landing": {"key": landing.key, "values": typed}}
+    try:
+        _save(request, editor, document, state.published, revision)
+    except ConcurrentUpdate:
+        return _stale(request, editor)
+    except ValidationError as error:
+        details = error.message_dict if hasattr(error, "error_dict") else {"document": error.messages}
+        for key, items in details.items():
+            name = VALUE + key.removeprefix("landing.values.")
+            for message in items:
+                form.add_error(name if name in form.fields else None, message)
+        return _fields_page(request, editor, state, form, status=400)
+    messages.success(request, gettext("Conteúdo salvo."), fail_silently=True)
     return redirect(editor.url("index"))

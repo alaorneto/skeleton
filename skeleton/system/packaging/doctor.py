@@ -115,6 +115,14 @@ def _doctor_instance_themes(root, manifest, report):
         report("instance_theme_invalid", message, theme=slug, theme_code=code, path=path, line=line)
 
 
+def _doctor_landing_pages(root, manifest, report):
+    """Every problem of the landing pages the app ships (#1471)."""
+    from .landing_pages import landing_page_problems
+
+    for slug, code, message, path, line in landing_page_problems(root, manifest):
+        report("landing_page_invalid", message, landing=slug, landing_code=code, path=path, line=line)
+
+
 def _doctor_document_templates(root, manifest, report):
     """Every problem of the document templates the app ships (#1189)."""
     from .document_templates import document_template_problems, document_template_warnings
@@ -232,6 +240,7 @@ def doctor(
         return {"ok": False, "problems": problems}
     _doctor_source(root, manifest, manifest_file, report)
     _doctor_instance_themes(root, manifest, report)
+    _doctor_landing_pages(root, manifest, report)
     _doctor_document_templates(root, manifest, report)
     _doctor_help(root, manifest, report)
     _doctor_documentation(root, manifest, report)

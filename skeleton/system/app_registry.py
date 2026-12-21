@@ -93,6 +93,14 @@ class AppThemeDeclaration:
 
 
 @dataclass(frozen=True)
+class AppLandingDeclaration:
+    """One landing page the app ships (runtime.landing_pages, #1471): its slug and directory."""
+
+    slug: str
+    path: str  # Absolute and resolved, inside the app root; never shown, logged or put in a URL.
+
+
+@dataclass(frozen=True)
 class ProfilePermission:
     """Table actions an access profile gives on one table of the declaring app (#1059)."""
 
@@ -158,6 +166,8 @@ class AppManifest:
     portal_api_urls: str | None = None
     # Instance themes shipped with the app (#642); read by skeleton.appearance.app_themes, never here.
     instance_themes: tuple[AppThemeDeclaration, ...] = ()
+    # Landing pages shipped with the app (#1471); read by skeleton.appearance.landings, never here.
+    landing_pages: tuple[AppLandingDeclaration, ...] = ()
     # Templates of printable documents shipped with the app (#1189); read by skeleton.documents.app_templates.
     document_templates: tuple[AppDocumentTemplateDeclaration, ...] = ()
     # The help articles directory of the app (#1278): absolute and resolved, inside the app root; read
@@ -219,6 +229,12 @@ class AppManifest:
             if not directory.is_relative_to(root):
                 raise PackageError("Application instance theme escapes its root.")
             themes.append(AppThemeDeclaration(entry["slug"], str(directory)))
+        landing_pages = []
+        for entry in runtime.get("landing_pages", ()):
+            directory = (root / entry["path"]).resolve()  # A symbolic link out of the root is refused.
+            if not directory.is_relative_to(root):
+                raise PackageError("Application landing page escapes its root.")
+            landing_pages.append(AppLandingDeclaration(entry["slug"], str(directory)))
         document_templates = []
         for entry in runtime.get("document_templates", ()):
             directory = (root / entry["path"]).resolve()  # A symbolic link out of the root is refused.
@@ -290,6 +306,7 @@ class AppManifest:
             portal_urls=module(runtime.get("portal_urls")),
             portal_api_urls=module(runtime.get("portal_api_urls")),
             instance_themes=tuple(themes),
+            landing_pages=tuple(landing_pages),
             document_templates=tuple(document_templates),
             help_root=help_root,
             access_profiles=tuple(

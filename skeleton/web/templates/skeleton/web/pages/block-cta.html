@@ -1,0 +1,4 @@
+<section class="card flex flex-wrap items-center justify-between gap-6 px-6 py-8 sm:px-10">
+  <div class="min-w-0 flex-1 basis-80"><h2 class="text-xl font-semibold tracking-tight text-heading">{{ block.title }}</h2>{% if block.body %}<div class="mt-2 space-y-2 text-sm/6 text-body-subtle">{{ block.body|linebreaks }}</div>{% endif %}</div>
+  {% include "skeleton/web/pages/button.html" with url=block.button_url label=block.button_label kind="btn-primary" only %}
+</section>

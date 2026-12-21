@@ -1,0 +1,16 @@
+{% load i18n %}{% comment %}
+Planos do cadastro (#1473, #1474): nome, preço e apps vêm dos pacotes oferecidos agora. Sem cadastro
+aberto não há o que contratar, e o bloco não aparece.
+{% endcomment %}{% if offers.packages %}<section>
+  <h2 class="section-heading">{% firstof block.heading _("Planos") %}</h2>
+  <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+    {% for plan in offers.packages %}<div class="card flex flex-col gap-4{% if plan.is_default %} ring-2 ring-brand{% endif %}">
+      <div><h3 class="text-lg font-semibold text-heading">{{ plan.name }}</h3>{% if plan.description %}<p class="mt-1 text-sm/6 text-body-subtle">{{ plan.description }}</p>{% endif %}</div>
+      {% if plan.price %}<p><span class="text-3xl font-semibold tracking-tight tabular-nums text-heading">{{ plan.price }}</span> <span class="text-sm text-body-subtle">{% translate "por mês" %}</span></p>{% elif plan.free %}<p class="text-3xl font-semibold tracking-tight text-heading">{% translate "Grátis" %}</p>{% endif %}
+      <ul class="space-y-2 text-sm/6">{% for app in plan.apps %}<li class="flex gap-2">{% include "skeleton/web/components/icon.html" with name="check" class="mt-1 size-4 shrink-0 text-fg-brand" only %}<span class="min-w-0">{{ app.app_name }}</span></li>{% endfor %}{% if plan.members %}<li class="flex gap-2">{% include "skeleton/web/components/icon.html" with name="check" class="mt-1 size-4 shrink-0 text-fg-brand" only %}<span class="min-w-0">{{ plan.members }}</span></li>{% endif %}{% if plan.storage %}<li class="flex gap-2">{% include "skeleton/web/components/icon.html" with name="check" class="mt-1 size-4 shrink-0 text-fg-brand" only %}<span class="min-w-0">{% blocktranslate trimmed with size=plan.storage %}{{ size }} de arquivos{% endblocktranslate %}</span></li>{% endif %}</ul>
+      <p class="mt-auto"><a class="btn {% if plan.is_default %}btn-primary{% else %}btn-secondary{% endif %} w-full" href="{{ plan.signup_url }}">{% translate "Contratar" %}<span class="sr-only"> {{ plan.name }}</span>{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}</a></p>
+    </div>{% endfor %}
+  </div>
+  {% if block.addons and offers.addons %}<h3 class="mt-6 mb-3 text-base font-semibold text-heading">{% translate "Add-ons" %}</h3>
+  <ul class="grid gap-3 sm:grid-cols-2">{% for plan in offers.addons %}<li class="card flex flex-wrap items-center justify-between gap-3 p-5"><div class="min-w-0"><p class="font-semibold text-heading">{{ plan.name }}</p>{% if plan.description %}<p class="text-sm/6 text-body-subtle">{{ plan.description }}</p>{% endif %}</div><div class="flex flex-wrap items-center gap-3">{% if plan.price %}<p class="text-sm"><span class="font-semibold tabular-nums text-heading">{{ plan.price }}</span> <span class="text-body-subtle">{% translate "por mês" %}</span></p>{% endif %}<a class="btn btn-secondary btn-sm" href="{{ plan.signup_url }}">{% translate "Contratar" %}<span class="sr-only"> {{ plan.name }}</span>{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}</a></div></li>{% endfor %}</ul>{% endif %}
+</section>{% endif %}

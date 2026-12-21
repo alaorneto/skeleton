@@ -282,6 +282,11 @@ def build_package(app_root, manifest_path, output_path, private_key_path, wheels
 
     for slug, code, message, path, _line in instance_theme_problems(root, manifest):
         _fail(f"Instance theme {slug} is invalid ({code}{': ' + path if path else ''}): {message}")
+    from .landing_pages import landing_page_problems
+
+    for slug, code, message, path, line in landing_page_problems(root, manifest):
+        where = f": {path}{f':{line}' if line else ''}" if path else ""
+        _fail(f"Landing page {slug} is invalid ({code}{where}): {message}")
     from .document_templates import document_template_problems
 
     for slug, code, message, path in document_template_problems(root, manifest):

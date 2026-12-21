@@ -1,0 +1,13 @@
+{% extends base_template %}
+{% load i18n %}{% comment %}Os campos que a landing page escolhida declara (#1472).{% endcomment %}{% block title %}{% translate "Conteúdo da landing page" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div>
+<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{{ editor.title }}</p><h1>{% translate "Conteúdo da landing page" %}</h1><p class="page-description">{% blocktranslate trimmed with name=landing.current.name %}Modelo {{ name }}. Todo texto sai como você digita, sem HTML.{% endblocktranslate %}</p></div></div>
+<form method="post" action="{{ form_action }}" class="card">
+  {% csrf_token %}
+  {% include "skeleton/web/components/form-errors.html" %}
+  {% include "skeleton/web/components/form-fields.html" %}
+  <div class="form-actions"><a class="btn btn-secondary" href="{{ index_url }}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Salvar conteúdo" %}</button></div>
+</form>
+</div>
+{% endblock %}

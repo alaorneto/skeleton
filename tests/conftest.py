@@ -221,6 +221,17 @@ def pinned_home_page():
         reset_home_page_cache()
 
 
+@pytest.fixture(autouse=True)
+def fresh_public_page_caches():
+    """The uploaded landing pages (#1471) and the signup offers (#1474) are cached by process: forget them."""
+    yield
+    from skeleton.appearance.landings import reset_landings_cache
+    from skeleton.tenancy.signup_offers import reset_offers_cache
+
+    reset_landings_cache()
+    reset_offers_cache()
+
+
 @pytest.fixture
 def live_home_page(pinned_home_page):
     """Read the real page row (cache reset before and after the test)."""

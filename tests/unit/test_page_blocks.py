@@ -59,7 +59,8 @@ def test_the_example_of_the_design_is_valid_and_normalized():
     assert [block["type"] for block in result["blocks"]] == [block["type"] for block in EXAMPLE["blocks"]]
     assert result["blocks"][0]["body"] == "Parágrafo um.\n\nParágrafo dois."
     public = validate_page({"version": 1, "blocks": [{"type": "hero", "title": "  Olá  "}]}, kind="platform_home")
-    assert public["blocks"][0] == {"type": "hero", "title": "Olá", "subtitle": "", "login_button": True}
+    hero = {"type": "hero", "title": "Olá", "subtitle": "", "login_button": True}
+    assert public["blocks"][0] == {**hero, "button_label": "", "button_url": ""}
     assert validate_page(copy.deepcopy(PUBLIC), kind="organization_public")["blocks"][0]["login_button"] is True
     assert validate_page(copy.deepcopy(DEFAULT_ORGANIZATION_HOME), kind="organization_home")["blocks"]
 
