@@ -102,6 +102,10 @@ def _info(attachment: Any) -> AttachmentInfo:
     )
 
 
+# The largest file ``FileService.content`` hands to a job (#1469), as a job's outbound body.
+CONTENT_MAX_BYTES = 16 * 1024 * 1024
+
+
 def _attachment(attachment_id: UUID) -> Any:
     """The attachment and its spec; anything not found in the current tenant is NotFound."""
     from skeleton.files.models import Attachment
@@ -191,6 +195,46 @@ class FileService(ServiceAPI):
             cursor=cursor,
             key=("created_at", "sysid"),
         )
+
+    @service_method(read_only=True, since="0.40.0", allow_system=True)
+    def content(self, *, actor: AbstractBaseUser | None, attachment_id: UUID) -> bytes:
+        """The bytes of an available attachment, checked by size and SHA-256 (#1469).
+
+        For an app that sends its own file to a provider in a job (the recording a job transcribes):
+        with ``actor=None`` in ``system_context`` of an organization, only a record of a table of the
+        calling app; with a person, the reading of the record, as the download. Up to
+        ``CONTENT_MAX_BYTES`` (16 MiB); a larger file is read by its download, never here.
+        Autorização: leitura do registro alvo; sem ator, a app chamadora dona da tabela.
+        Erros: NotFound para anexo inexistente, de outra organização, ilegível, pendente, em
+        quarentena ou cujos bytes não conferem; Forbidden ``caller_not_owner`` sem ator e de outra
+        app; ContextRequired sem ator e sem organização; InvalidInput acima de 16 MiB.
+        Efeitos: nenhum; o conteúdo nunca vai para log.
+        """
+        import hashlib
+
+        from skeleton.files import services, storage
+        from skeleton.files.models import Attachment
+
+        attachment, spec = _attachment(attachment_id)
+        if actor is None:
+            _require_owning_app(spec)
+            record = spec.model.objects.filter(pk=attachment.target_sysid).first()
+            if record is None or getattr(record, "deleted_at", None) is not None:
+                raise NotFound()
+        else:
+            services.readable_target(spec, attachment.target_sysid, user=actor)
+        if attachment.state != Attachment.State.AVAILABLE:
+            raise NotFound()
+        if attachment.size > CONTENT_MAX_BYTES:
+            raise InvalidInput({"attachment_id": [gettext("O anexo passa de 16 MiB.")]})
+        try:
+            with storage.open_object(attachment.storage_key) as stream:
+                data = stream.read(attachment.size + 1)
+        except (OSError, storage.StorageError):
+            raise NotFound() from None
+        if len(data) != attachment.size or hashlib.sha256(data).hexdigest() != attachment.sha256:
+            raise NotFound()
+        return data
 
     @service_method(read_only=True, since="0.1.0")
     def download_url(self, *, actor: AbstractBaseUser, attachment_id: UUID) -> str:

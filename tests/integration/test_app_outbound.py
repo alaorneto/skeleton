@@ -110,6 +110,15 @@ def test_a_job_takes_a_file_up_to_16_mib(scenario):
     assert (taken.truncated, len(taken.content())) == (False, len(body))
 
 
+def test_a_job_sends_its_file_up_to_16_mib(scenario):
+    """The recording a job sends to a provider (#1469): past the old 1 MiB of body."""
+    body = b"x" * (3 * 1024 * 1024)
+    with outbound_double() as outbound:
+        outbound.respond("POST", ACKS, status=200, body=b"{}")
+        sent = in_job(scenario.a, lambda: call(method="POST", url=ACKS, body=body))
+    assert sent.status == 200 and len(outbound.requests[0].body) == len(body)
+
+
 def test_refusals_and_network_failures_keep_their_public_codes(scenario):
     with outbound_double() as outbound:
         outbound.refuse("GET", ACKS, code="blocked_address")
@@ -128,7 +137,7 @@ def test_invalid_input_is_refused(scenario):
             {"method": "GET", "url": ACKS, "max_response_bytes": 16 * 1024 * 1024 + 1},
             {"method": "GET", "url": ACKS, "headers": {"X-Bad": "a\r\nInjected: 1"}},
             {"method": "GET", "url": ACKS, "headers": {"Bad Name": "x"}},
-            {"method": "POST", "url": ACKS, "body": b"x" * (1024 * 1024 + 1)},
+            {"method": "POST", "url": ACKS, "body": b"x" * (16 * 1024 * 1024 + 1)},
             {"method": "GET", "url": ""},
         ):
             with pytest.raises(InvalidInput):

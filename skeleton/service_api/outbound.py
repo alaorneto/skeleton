@@ -42,7 +42,8 @@ METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"})
 DEFAULT_RESPONSE_BYTES = 64 * 1024
 # A job may take a file of a declared host up to 16 MiB (#1463); the default stays small.
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
-MAX_REQUEST_BYTES = 1024 * 1024
+# A job may send its own file of up to 16 MiB (#1469: a recording to transcribe); before, 1 MiB.
+MAX_REQUEST_BYTES = 16 * 1024 * 1024
 MAX_HEADERS = 50
 _HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,100}\Z")
 MAX_PEM_CHARS = 64 * 1024
@@ -200,7 +201,7 @@ def _body(value: Any) -> bytes | None:
     if isinstance(value, str):
         value = value.encode("utf-8")
     if not isinstance(value, bytes) or len(value) > MAX_REQUEST_BYTES:
-        raise InvalidInput({"body": [gettext("Corpo inválido ou acima de 1 MiB.")]})
+        raise InvalidInput({"body": [gettext("Corpo inválido ou acima de 16 MiB.")]})
     return value
 
 
@@ -222,7 +223,8 @@ class OutboundService(ServiceAPI):
         """Send one request of the calling app to a host of its ``runtime.outbound_hosts``.
 
         ``max_response_bytes`` vai até 16 MiB (desde 0.40.0, #1463; antes, 1 MiB), para o arquivo que
-        um job baixa; o padrão continua 64 KiB.
+        um job baixa; o padrão continua 64 KiB. O corpo enviado vai até 16 MiB (desde 0.40.0, #1469;
+        antes, 1 MiB), para o arquivo da app que um job manda ao provedor.
         ``client_certificate`` (desde 0.36.0, #1450) apresenta o certificado de cliente no handshake
         TLS de um host que pede TLS mútuo; a chave nunca é gravada nem registrada.
 
