@@ -187,6 +187,7 @@ def sign_up(*, user: Any, organization_id: Any, app_label: str, data: Mapping[st
         security_event("external.signup", outcome="throttled", reason_code="rate_limited")
         raise
     refusal: str | None = None
+    subject: UUID | None = None
     with system_context(reason=REASON, organization_id=organization_id):
         with transaction.atomic():
             organization = Organization.objects.select_for_update(no_key=True).filter(pk=organization_id).first()
@@ -196,17 +197,19 @@ def sign_up(*, user: Any, organization_id: Any, app_label: str, data: Mapping[st
             if ExternalAccess.objects.filter(user=user).exists():
                 refusal = "already_admitted"  # A revoked access stays revoked: only an invitation brings it back.
             else:
-                subject = spec.recognizer(user_id=user.pk, email=email, data=dict(data))
-                if not isinstance(subject, UUID):
+                answer = spec.recognizer(user_id=user.pk, email=email, data=dict(data))
+                if not isinstance(answer, UUID):
                     refusal = "not_recognized"
-                elif _subject_taken(app_label, subject):
+                elif _subject_taken(app_label, answer):
                     refusal = "subject_taken"
+                else:
+                    subject = answer
             if refusal is None:
                 try:
                     check_limit(organization.pk, "external_people", 1)
                 except ValidationError:
                     refusal = "limit"
-            if refusal is None:
+            if refusal is None and subject is not None:
                 access = ExternalAccess(organization=organization, user=user, app_label=app_label)
                 access.save()
                 ExternalSignup(
@@ -219,8 +222,8 @@ def sign_up(*, user: Any, organization_id: Any, app_label: str, data: Mapping[st
                 handler = external._handlers.get(app_label)
                 if handler is not None:
                     handler(access.pk, user.pk, subject)
-    if refusal is not None:
-        raise _refused(refusal)
+    if refusal is not None or subject is None:
+        raise _refused(refusal or "not_recognized")
     security_event("external.signup", target_sysid=str(access.pk), outcome="success")
     return access
 
