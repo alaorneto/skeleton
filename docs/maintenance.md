@@ -59,6 +59,10 @@ O comando descobre as colunas pelo registro de `EncryptedTextField` (`skeleton.c
 
 O texto vazio nunca é cifrado: um segredo opcional em branco (como o de um local de armazenamento em diretório) é gravado e lido como texto vazio e não exige o keyring; a recifragem transforma em texto vazio um vazio cifrado gravado antes dessa regra. A chave mestra do SQLite da instância tem rotação própria (`manage.py instance rotate-key`, [deployment](deployment.md)).
 
+## Retenção em segundo plano
+
+O worker executa `system.recent_access_retention` no contexto de sistema de cada organização. Os lotes de 500 compartilham a transação do job. As travas só são liberadas ao término dessa transação. Consulte a [política de acessos recentes](privacy.md#acessos-recentes) antes de ajustar o prazo.
+
 ## Limites
 
 - Manutenção não substitui backup: o plano de backup e recuperação de desastre está em [backup e recuperação](backup-recovery.md).

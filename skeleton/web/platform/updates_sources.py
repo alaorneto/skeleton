@@ -25,9 +25,10 @@ from skeleton.system.releases import (
     update_sources,
 )
 from skeleton.web.confirm import PLATFORM_TEMPLATE, Confirmation, confirmation_step
+from skeleton.web.fragments import deferred_region_html
 
 from .guards import platform_page
-from .updates_common import DIGEST, PLATFORM, _context, _error
+from .updates_common import DIGEST, PLATFORM, _context, _error, _panel, error_text
 from .updates_forms import (
     PublisherConfirmForm,
     PublisherForm,
@@ -80,6 +81,61 @@ def _source_row(row, names):
     }
 
 
+def _listing_url(request, tab):
+    edit = request.GET.get("edit") if tab == "sources" else None
+    query = {"edit": edit} if edit and re.fullmatch(r"[a-z][a-z0-9-]{0,31}", edit) else None
+    return reverse(f"platform:updates-{tab}-panel", query=query)
+
+
+def _listing_page(request, tab, title):
+    region = deferred_region_html(_listing_url(request, tab), title=title)
+    return render(request, f"skeleton/web/platform/updates/{tab}.html", _context(PLATFORM, tab, region=region))
+
+
+def _listing_response(request, tab, context, *, status):
+    if request.method == "POST":
+        return render(request, f"skeleton/web/platform/updates/{tab}.html", context, status=status)
+    return _panel(
+        request,
+        f"skeleton/web/platform/updates/{tab}-panel.html",
+        context,
+        title=gettext("Fontes") if tab == "sources" else gettext("Publicadores"),
+        back=f"platform:updates-{tab}",
+    )
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_http_methods(["GET"])
+@recent_authentication_required(allow_get=True)
+def sources_panel(request):
+    try:
+        listing = update_sources(user=request.user)
+    except (ValueError, RuntimeError, OSError) as exc:
+        return _listing_error(request, "sources", exc)
+    return _sources_page(request, listing=listing)
+
+
+@platform_page(capability="updates.operate", writes=True)
+@require_http_methods(["GET"])
+@recent_authentication_required(allow_get=True)
+def publishers_panel(request):
+    try:
+        listing = update_publishers(user=request.user)
+    except (ValueError, RuntimeError, OSError) as exc:
+        return _listing_error(request, "publishers", exc)
+    return _publishers_page(request, listing=listing)
+
+
+def _listing_error(request, tab, exc):
+    return _panel(
+        request,
+        "skeleton/web/platform/updates/listing-error.html",
+        {"error": error_text(exc)[0], "retry_url": _listing_url(request, tab)},
+        title=gettext("Fontes") if tab == "sources" else gettext("Publicadores"),
+        back=f"platform:updates-{tab}",
+    )
+
+
 def _sources_page(request, form=None, *, listing=None, status=200):
     listing = listing or {}
     rows = [row for row in listing.get("sources") or () if isinstance(row, dict)]
@@ -104,9 +160,9 @@ def _sources_page(request, form=None, *, listing=None, status=200):
             has_token=_own_token(editing),
         )
     names = _emails(row.get("token", {}).get("changed_by") for row in rows if isinstance(row.get("token"), dict))
-    return render(
+    return _listing_response(
         request,
-        "skeleton/web/platform/updates/sources.html",
+        "sources",
         _context(
             PLATFORM,
             "sources",
@@ -151,13 +207,13 @@ def sources(request):
     A private source may get its own read token (#1043): a write-only field, handed to the agent
     once and never shown again; saving it reads the repository at once to say whether it works.
     """
+    if request.method != "POST":
+        return _listing_page(request, "sources", gettext("Ver as fontes"))
     try:
         listing = update_sources(user=request.user)
     except (ValueError, RuntimeError, OSError) as exc:
         _error(request, exc)
         return _sources_page(request)
-    if request.method != "POST":
-        return _sources_page(request, listing=listing)
     form = SourceForm(
         request.POST,
         publishers=[value for value in listing.get("publishers", []) if isinstance(value, str)],
@@ -369,9 +425,9 @@ def _publishers_page(request, form=None, *, listing=None, review=None, status=20
     if form is None and enabled and review is None:
         form = PublisherForm(reserved=_reserved_publishers(listing))
     error = listing.get("error")
-    return render(
+    return _listing_response(
         request,
-        "skeleton/web/platform/updates/publishers.html",
+        "publishers",
         _context(
             PLATFORM,
             "publishers",
@@ -397,13 +453,13 @@ def publishers(request):
     Registering takes two POSTs: the key, then the explicit check of its SHA-256 fingerprint. The key
     goes to the agent and nothing of it stays in the web; a private key is refused before that.
     """
+    if request.method != "POST":
+        return _listing_page(request, "publishers", gettext("Ver os publicadores"))
     try:
         listing = update_publishers(user=request.user)
     except (ValueError, RuntimeError, OSError) as exc:
         _error(request, exc)
         return _publishers_page(request)
-    if request.method != "POST":
-        return _publishers_page(request, listing=listing)
     if listing.get("enabled") is not True:
         # The page already says the operator turned it off (#1119): no second message.
         return _publishers_page(request, listing=listing, status=400)
@@ -431,6 +487,11 @@ def publishers(request):
             "form": confirm,
         }
         return _publishers_page(request, listing=listing, review=review, status=400)
+    if confirm.cleaned_data["publisher_id"] in _reserved_publishers(listing):
+        messages.error(
+            request, gettext("Este publicador já está aprovado no arquivo do agente e não pode ser cadastrado aqui.")
+        )
+        return _publishers_page(request, listing=listing, status=400)
     try:
         add_update_publisher(
             user=request.user,

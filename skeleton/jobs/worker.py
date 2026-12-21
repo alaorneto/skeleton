@@ -106,6 +106,7 @@ def reap_expired_leases(*, using: str = "default") -> int:
                 locked_until=None,
                 finished_at=now,
                 last_error_code="lease_expired",
+                lease_id=None,
             )
         )
         requeued = 0
@@ -130,6 +131,7 @@ def reap_expired_leases(*, using: str = "default") -> int:
                     locked_until=None,
                     run_after=now + delay,
                     last_error_code="lease_expired",
+                    lease_id=None,
                 )
             )
     return dead + requeued
@@ -155,23 +157,38 @@ def claim(worker_id: str, *, queues: tuple[str, ...] = ("default",), using: str 
                 state=Job.State.RUNNING,
                 attempts=F("attempts") + 1,
                 locked_by=worker_id,
+                lease_id=uuid4(),
                 locked_until=locked_until,
             )
         )
         if changed != 1:
             return None
-    job.refresh_from_db(using=using)
+        job.refresh_from_db(using=using)
     _log("job.claimed", job, count=job.attempts)
     return job
 
 
-def _finish(job: Job, worker_id: str, state: str, *, using: str, **fields: Any) -> bool:
-    return (
+class LeaseLost(Exception):
+    """A different claim now owns this job, possibly under the same worker name."""
+
+
+def _finish(job: Job, worker_id: str, state: str, *, using: str, **fields: Any) -> None:
+    if job.lease_id is None:
+        raise LeaseLost
+    changed = (
         Job.all_objects.using(using)
-        .filter(pk=job.pk, state=Job.State.RUNNING, locked_by=worker_id)
-        .update(state=state, locked_by="", locked_until=None, finished_at=timezone.now(), **fields)
-        == 1
+        .filter(pk=job.pk, state=Job.State.RUNNING, locked_by=worker_id, lease_id=job.lease_id)
+        .update(
+            state=state,
+            locked_by="",
+            locked_until=None,
+            lease_id=None,
+            finished_at=None if state == Job.State.QUEUED else timezone.now(),
+            **fields,
+        )
     )
+    if changed != 1:
+        raise LeaseLost
 
 
 def _retry_delay(job_type, attempts: int) -> timedelta:
@@ -233,21 +250,18 @@ def _run_handler(job: Job, job_type, worker_id: str, using: str) -> None:
             _set_lock_timeout(using, job_type.timeout_s)
             with _deadline(job_type.timeout_s):
                 job_type.handler(actor=actor, **payload)
-            if not _finish(job, worker_id, Job.State.SUCCEEDED, using=using):
-                raise RuntimeError("Job lease was lost.")
+            _finish(job, worker_id, Job.State.SUCCEEDED, using=using)
         return
     if not job_type.transactional:
         with _deadline(job_type.timeout_s):
             job_type.handler(**payload)
-        if not _finish(job, worker_id, Job.State.SUCCEEDED, using=using):
-            raise RuntimeError("Job lease was lost.")
+        _finish(job, worker_id, Job.State.SUCCEEDED, using=using)
         return
     with system_context(reason=f"job:{job.job_type}", organization_id=job.job_organization_id, using=using):
         _set_lock_timeout(using, job_type.timeout_s)
         with _deadline(job_type.timeout_s):
             job_type.handler(**payload)
-        if not _finish(job, worker_id, Job.State.SUCCEEDED, using=using):
-            raise RuntimeError("Job lease was lost.")
+        _finish(job, worker_id, Job.State.SUCCEEDED, using=using)
 
 
 def _owner_app_enabled(job: Job, job_type: Any, using: str) -> bool:
@@ -293,7 +307,11 @@ def execute(job: Job, worker_id: str, *, using: str = "default") -> Outcome:
     trace span and the SQL spans under it (#176).
     """
     with bound_request_id(uuid4()), job_span(job) as span:
-        outcome = _execute(job, worker_id, using=using)
+        try:
+            outcome = _execute(job, worker_id, using=using)
+        except LeaseLost:
+            _log("job.skipped", job, reason_code="lease_lost")
+            outcome = Outcome(job.pk, job.job_type, "lease_lost", "LeaseLost")
         record_job_outcome(span, outcome.state, outcome.error_class)
         return outcome
 
@@ -319,6 +337,8 @@ def _execute(job: Job, worker_id: str, *, using: str) -> Outcome:
         return Outcome(job.pk, job.job_type, Job.State.CANCELLED)
     try:
         _run_handler(job, job_type, worker_id, using)
+    except LeaseLost:
+        raise
     except PermissionDenied:
         # Revoked actor access fails closed and is not retried: nothing was written.
         _finish(
@@ -342,10 +362,11 @@ def _execute(job: Job, worker_id: str, *, using: str) -> Outcome:
             _finish(job, worker_id, Job.State.DEAD, using=using, last_error_class=error_class, last_error_code=code)
             _log("job.dead", job, level=logging.ERROR, exc_info=error, error_class=error_class, count=job.attempts)
             return Outcome(job.pk, job.job_type, Job.State.DEAD, error_class)
-        Job.all_objects.using(using).filter(pk=job.pk, state=Job.State.RUNNING, locked_by=worker_id).update(
-            state=Job.State.QUEUED,
-            locked_by="",
-            locked_until=None,
+        _finish(
+            job,
+            worker_id,
+            Job.State.QUEUED,
+            using=using,
             run_after=timezone.now() + _retry_delay(job_type, job.attempts),
             last_error_class=error_class,
             last_error_code=code,
@@ -415,9 +436,20 @@ class Worker:
         self._last_beat = now
 
     def run(self, *, once: bool = False, max_jobs: int | None = None, idle_sleep: float = 1.0) -> list[Outcome]:
+        """Collect results only for finite runs. A daemon returns an empty list on shutdown."""
+        results = self.iter_outcomes(once=once, max_jobs=max_jobs, idle_sleep=idle_sleep)
+        if once or max_jobs is not None:
+            return list(results)
+        for _ in results:
+            pass
+        return []
+
+    def iter_outcomes(
+        self, *, once: bool = False, max_jobs: int | None = None, idle_sleep: float = 1.0
+    ) -> Iterator[Outcome]:
         # Every turn of the loop may beat, busy or idle: a worker that runs jobs back to back
         # used to write its heartbeat only when the queue emptied (#243).
-        outcomes: list[Outcome] = []
+        processed = 0
         self._beat(force=True)
         wake_r: socket.socket | None = None
         wake_w: socket.socket | None = None
@@ -435,7 +467,7 @@ class Worker:
             self._listener = Listener(self.using, wake_socket=wake_r, should_stop=lambda: self.stopping)
             self._listener.open()
         try:
-            while not self.stopping and (max_jobs is None or len(outcomes) < max_jobs):
+            while not self.stopping and (max_jobs is None or processed < max_jobs):
                 if maintenance_paused():
                     self._beat("paused", force=True)
                     if once:
@@ -452,7 +484,8 @@ class Worker:
                         break
                     self._idle(idle_sleep)
                     continue
-                outcomes.append(outcome)
+                processed += 1
+                yield outcome
         finally:
             self._wake_w = None
             if self._listener is not None:
@@ -463,4 +496,3 @@ class Worker:
                     with suppress(OSError):
                         sock.close()
             self._beat("stopped", force=True)
-        return outcomes

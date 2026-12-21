@@ -132,6 +132,10 @@ Trocar o publicador do núcleo altera apenas a origem e a chave confiável: o c�
 
 ## Publicadores confiáveis
 
+Fontes e Publicadores abrem sem esperar pelo agente (#1444). A lista e o formulário aparecem juntos no painel. Se o agente estiver indisponível, use **Tentar de novo**. Sem JavaScript, abra o painel pelo link da página. O painel exige a mesma permissão de operação e mantém a seleção da fonte em edição.
+
+Ao salvar, a plataforma verifica a autenticação recente e consulta novamente o agente. Uma alteração de permissões, publicadores reservados ou disponibilidade de fontes privadas pode impedir a gravação. O token permanece de escrita única, inclusive em respostas de erro.
+
 Nada é instalado sem a assinatura de um publicador aprovado. A aba "Publicadores" de "Atualizações da plataforma" mostra todos, com a impressão digital SHA-256 da chave pública, as fontes que usam cada um e o histórico de mudanças. Há dois tipos, com alcances diferentes:
 
 - **Do arquivo do agente** (`approved_publishers`): definidos pelo operador do servidor e só leitura na tela. São os únicos que assinam o núcleo, os pacotes de release e o agente, que rodam com a credencial owner do banco. A chave do publicador oficial vem da imagem na primeira partida.

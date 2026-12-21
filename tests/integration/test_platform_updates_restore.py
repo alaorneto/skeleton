@@ -84,7 +84,7 @@ def agent(monkeypatch, **options):
 def test_a_broken_list_offers_the_restore_and_the_page_still_opens(admin, monkeypatch, page, restore, options):
     agent(monkeypatch, **options)
     client = support.login(admin, password=PASSWORD, csrf=False)
-    response = client.get(reverse(page))
+    response = client.get(reverse(page + "-panel"))
     body = response.content.decode()
     assert response.status_code == 200
     assert reverse(restore) in body
@@ -98,7 +98,7 @@ def test_an_intact_list_offers_no_restore(admin, monkeypatch):
         ("platform:updates-sources", "platform:updates-sources-restore"),
         ("platform:updates-publishers", "platform:updates-publishers-restore"),
     ):
-        assert reverse(restore) not in client.get(reverse(page)).content.decode()
+        assert reverse(restore) not in client.get(reverse(page + "-panel")).content.decode()
 
 
 @pytest.mark.parametrize(

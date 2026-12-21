@@ -375,6 +375,7 @@ def _annotate_groups(candidate_groups: list[_CandidateGroup], *, user: Any) -> t
 
     annotations: dict[tuple[str, int], list[tuple[int, int, str, HitBadge | None]]] = {}
     resolvable: frozenset[str] | None = None
+    refs: tuple[UUID | tuple[str, UUID], ...]
     for signal in signals:
         matching_groups = [g for g in candidate_groups if not signal.providers or g.key in signal.providers]
         if signal.concept == "*":
@@ -399,7 +400,8 @@ def _annotate_groups(candidate_groups: list[_CandidateGroup], *, user: Any) -> t
                         continue
                 elif candidate.concept != signal.concept:
                     continue
-                result = annotated.get(candidate.ref)
+                key = (candidate.concept, candidate.ref) if signal.concept == "*" else candidate.ref
+                result = annotated.get(key)
                 if result is None:
                     continue
                 annotations.setdefault((group.key, candidate.position), []).append(
@@ -420,15 +422,16 @@ def _collect_refs(groups: list[_CandidateGroup], concept: str) -> tuple[UUID, ..
     return tuple(ordered)
 
 
-def _collect_refs_in_concepts(groups: list[_CandidateGroup], concepts: frozenset[str]) -> tuple[UUID, ...]:
-    seen: set[UUID] = set()
-    ordered: list[UUID] = []
-    for group in groups:
-        for candidate in group.candidates:
-            if candidate.concept in concepts and candidate.ref is not None and candidate.ref not in seen:
-                seen.add(candidate.ref)
-                ordered.append(candidate.ref)
-    return tuple(ordered)
+def _collect_refs_in_concepts(groups: list[_CandidateGroup], concepts: frozenset[str]) -> tuple[tuple[str, UUID], ...]:
+    # Only the core wildcard spans concepts. App signals still receive UUIDs.
+    return tuple(
+        dict.fromkeys(
+            (hit.concept, hit.ref)
+            for group in groups
+            for hit in group.candidates
+            if hit.concept in concepts and hit.ref is not None
+        )
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -637,7 +640,7 @@ def annotate_recent_items(items: list[tuple[str, Any]], *, user: Any) -> tuple[A
     return tuple(out)
 
 
-def _run_signal(signal: Any, *, user: Any, refs: tuple[UUID, ...]) -> dict[UUID, Signal]:
+def _run_signal[K](signal: Any, *, user: Any, refs: tuple[K, ...]) -> dict[K, Signal]:
     """Run one signal's ``annotate`` in a savepoint; refusals and errors drop only this signal."""
     from django.db import transaction
 
@@ -655,14 +658,14 @@ def _run_signal(signal: Any, *, user: Any, refs: tuple[UUID, ...]) -> dict[UUID,
         return {}
 
 
-def sanitize_signal_results(signal_name: str, raw: Any, allowed_refs: tuple[UUID, ...]) -> dict[UUID, Signal]:
+def sanitize_signal_results[K](signal_name: str, raw: Any, allowed_refs: tuple[K, ...]) -> dict[K, Signal]:
     """Validate and sanitize a signal's mapping: only ``allowed_refs``, weight 0..100, known tone, <= 40 chars."""
     from skeleton.common.logging import security_event
 
     if not isinstance(raw, Mapping):
         raise TypeError("A search signal must return a Mapping[UUID, Signal].")
     allowed = set(allowed_refs)
-    clean: dict[UUID, Signal] = {}
+    clean: dict[K, Signal] = {}
     discarded = 0
     for ref, entry in raw.items():
         if ref not in allowed:

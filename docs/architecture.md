@@ -16,6 +16,10 @@ Essa separação não é apenas organizacional: identidades globais nunca são d
 
 ## Onde cada responsabilidade fica
 
+O inventário de tabelas do núcleo é composto por domínio em [core_specs](../skeleton/system/core_specs/). A fachada de registro continua em `skeleton.system.registry`. Os [checks de contrato](checks.md) validam o inventário em memória.
+
+As rotas HTML de busca, paleta e recentes estão em `skeleton.web.search`. O decorador compartilhado fica em `skeleton.web.tenant_page`. A fachada `skeleton.web.views` reexporta esses nomes para os consumidores existentes. A consulta e a autorização dos resultados continuam em `skeleton.records.search` (#1443).
+
 | Diretório | Responsabilidade | Limite principal |
 |---|---|---|
 | `skeleton/common` | Bases abstratas, querysets, erros, logging, operações de migration, estado do contexto corrente (`skeleton/common/context.py`: `Context`, `current_context`, `is_tenant_model`; gerenciadores de contexto ficam em `skeleton.tenancy.context`), regras puras de DNS e nomes reservados (`skeleton/common/hostnames.py`), o cache por processo com TTL, último valor bom e falha fechada (`skeleton/common/process_cache.py`) validação das páginas em blocos (`skeleton/common/page_blocks.py`; [páginas em blocos](ui-design.md#páginas-em-blocos)) e o registro da política de pacotes (`skeleton/common/packages.py`: quando uma troca de pacote base ou a saída de um add-on vale, preenchido pela cobrança) e o que a validação de um registro decide sem ir ao banco (`skeleton/common/validation.py`; [validação na gravação](data-model.md#validação-na-gravação)) | Não conhece regras de negócio do derivado nem importa outros pacotes `skeleton.*` |

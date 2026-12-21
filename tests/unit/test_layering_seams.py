@@ -23,14 +23,19 @@ def test_owner_check_without_registration_refuses_instead_of_accepting(monkeypat
 
 
 def test_secured_record_clean_without_registration_never_accepts_the_owner(monkeypatch):
-    from django.apps import apps
+    from django.test.utils import isolate_apps
 
     from skeleton.common.models import OrganizationRecord, SecuredRecord
 
-    model = next(model for model in apps.get_models() if issubclass(model, SecuredRecord))
+    with isolate_apps():
+
+        class Example(SecuredRecord):
+            class Meta:
+                app_label = "example"
+
     monkeypatch.setattr(membership, "_check", None)
     monkeypatch.setattr(OrganizationRecord, "clean", lambda self: None)
-    record = model(organization_id=uuid.uuid4(), owner_id=uuid.uuid4())
+    record = Example(organization_id=uuid.uuid4(), owner_id=uuid.uuid4(), owning_group_id=None)
     with pytest.raises(ImproperlyConfigured):
         record.clean()
 

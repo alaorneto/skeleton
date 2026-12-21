@@ -87,10 +87,50 @@ MANAGED = {
 }
 
 
+@pytest.mark.parametrize("tab", ["sources", "publishers"])
+def test_initial_get_is_independent_of_the_agent_and_panel_can_retry(admin, monkeypatch, tab):
+    from skeleton.system import releases
+
+    agent = TokensAgent()
+    agent.publishers = lambda: {"publishers": [], "enabled": True}
+    reads = []
+
+    def intermittent():
+        reads.append(tab)
+        if len(reads) == 1:
+            raise releases.DeploymentUnavailable("unavailable")
+        return agent
+
+    monkeypatch.setattr(releases, "agent_client", intermittent)
+    client = support.login(admin, password=PASSWORD, csrf=False)
+    route = f"platform:updates-{tab}"
+    query = {"edit": "acme-apps"} if tab == "sources" else {}
+    panel = reverse(route + "-panel", query=query)
+    page = client.get(reverse(route), query)
+    assert page.status_code == 200 and panel in page.content.decode() and not reads
+    headers = {"X-Skeleton-Fragment": "1"}
+    error = client.get(panel, headers=headers)
+    assert error["X-Skeleton-Fragment"] == "1"
+    assert "Tentar de novo" in error.content.decode() and panel in error.content.decode()
+    success = client.get(panel, headers=headers)
+    assert success["X-Skeleton-Fragment"] == "1"
+    assert '<form method="post"' in success.content.decode() and TOKEN not in success.content.decode()
+    assert reads == [tab, tab]
+
+
+def test_source_revalidates_the_publishers_after_loading_the_form(admin, monkeypatch):
+    agent = tokens_agent(monkeypatch)
+    client = support.login(admin, password=PASSWORD, csrf=False)
+    assert client.get(reverse(URL + "-panel")).status_code == 200
+    agent.listing["publishers"] = ["skeleton"]
+    response = client.post(reverse(URL), data())
+    assert response.status_code == 400 and not agent.calls and TOKEN not in response.content.decode()
+
+
 def test_the_token_field_is_write_only(admin, monkeypatch):
     tokens_agent(monkeypatch)
     client = support.login(admin, password=PASSWORD, csrf=False)
-    body = client.get(reverse(URL)).content.decode()
+    body = client.get(reverse(URL + "-panel")).content.decode()
     assert 'type="password"' in body and 'name="token"' in body and 'autocomplete="off"' in body
     response = client.post(reverse(URL), data(private=None))  # A token without "private": refused.
     assert response.status_code == 400 and TOKEN not in response.content.decode()
@@ -135,7 +175,7 @@ def test_a_refused_token_is_said_without_the_value(admin, monkeypatch):
 def test_the_list_says_whether_a_source_has_a_token_and_the_last_read(admin, monkeypatch):
     tokens_agent(monkeypatch, rows=[MANAGED], default_token=True)
     client = support.login(admin, password=PASSWORD, csrf=False)
-    body = client.get(reverse(URL)).content.decode()
+    body = client.get(reverse(URL + "-panel")).content.decode()
     assert "Token próprio" in body and "recusou o token" in body and "token padrão" in body
     assert reverse(URL) + "?edit=acme-apps" in body
 
@@ -143,7 +183,7 @@ def test_the_list_says_whether_a_source_has_a_token_and_the_last_read(admin, mon
 def test_editing_keeps_or_removes_the_token_without_showing_it(admin, monkeypatch):
     double = tokens_agent(monkeypatch, rows=[MANAGED])
     client = support.login(admin, password=PASSWORD, csrf=False)
-    response = client.get(reverse(URL) + "?edit=acme-apps")
+    response = client.get(reverse(URL + "-panel") + "?edit=acme-apps")
     form = response.context["source_form"]
     assert form.initial["repository"] == "acme/apps" and form.initial["private"] is True
     assert "remove_token" in form.fields and 'value="' + TOKEN not in response.content.decode()

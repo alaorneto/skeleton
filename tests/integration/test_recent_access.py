@@ -182,6 +182,49 @@ def test_remove_clear_undo_and_reopen_never_delete_rows_by_http(scenario, subtes
         assert r.status_code == 200 and "Contrato Primeiro" not in html and "Desfazer" in html
 
 
+def test_recent_signal_distinguishes_two_concepts_with_the_same_ref(scenario):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from skeleton.system.recent_access import annotate_recent_today, remove_recent
+
+    ref = uuid4()
+
+    def search(*, actor, term, limit):
+        return ProviderResults(hits=(ProviderHit(label="Pessoa", url="/local/", ref=ref),))
+
+    with isolated_search_providers():
+        for concept in ("example_notes.patient", "example_notes.contact"):
+            register_search_provider(
+                SearchProvider(
+                    name=concept,
+                    owner_app="example_notes",
+                    label=concept,
+                    concept=concept,
+                    search=search,
+                    resolve=lambda *, actor, refs: {},
+                )
+            )
+        with acting_as(scenario.member, scenario.a):
+            SearchService().record_recent_access(actor=scenario.member, concept="example_notes.patient", ref=ref)
+        with acting_as(scenario.member, scenario.a):
+            groups = global_search(user=scenario.member, term="Pessoa")
+            badges = {group.key: group.hits[0].badges for group in groups}
+            assert badges["example_notes.patient"] and not badges["example_notes.contact"]
+            patient = ("example_notes.patient", ref)
+            refs = (patient, ("example_notes.contact", ref))
+            midnight = timezone.localtime().replace(hour=0, minute=0, second=0, microsecond=0)
+            rows = RecentAccess.objects.filter(user=scenario.member, concept=patient[0], ref=ref)
+            rows.update(accessed_at=midnight - timedelta(microseconds=1))
+            assert annotate_recent_today(actor=scenario.member, refs=refs) == {}
+            rows.update(accessed_at=midnight)
+            with CaptureQueriesContext(connection) as queries:
+                signals = annotate_recent_today(actor=scenario.member, refs=refs)
+            assert len(queries) == 1 and set(signals) == {patient} and signals[patient].weight == 10
+            assert remove_recent(scenario.member, concept=patient[0], ref=ref)
+            assert annotate_recent_today(actor=scenario.member, refs=refs) == {}
+
+
 def test_app_provider_resolve_badges_and_failure_isolation(scenario, subtests):
     member = login(scenario.member)
     p1, p2 = uuid4(), uuid4()
@@ -374,6 +417,34 @@ def test_retention_job_cap_of_50_and_visible_limit_of_10(scenario):
         assert RecentAccess.objects.filter(user=scenario.member).count() == STORED_LIMIT
         remaining = set(RecentAccess.objects.filter(user=scenario.member).values_list("ref", flat=True))
         assert notes[-1].pk in remaining and notes[0].pk not in remaining
+
+
+def test_retention_rechecks_a_reopen_and_breaks_ties_by_sysid(scenario, monkeypatch):
+    from skeleton.system import recent_access
+
+    now = timezone.now()
+    with acting_as(scenario.member, scenario.a), pytest.raises(PermissionDenied):
+        purge_here()
+    with system_context(reason="test:retention-race", organization_id=scenario.a.pk):
+        rows = RecentAccess.objects.bulk_create(
+            [
+                RecentAccess(organization=scenario.a, user=scenario.member, concept=KEY, ref=uuid4(), accessed_at=now)
+                for _ in range(STORED_LIMIT + 3)
+            ]
+        )
+        ids = sorted(row.pk for row in rows)
+        delete = recent_access._delete_unchanged
+        monkeypatch.setattr(recent_access, "RETENTION_BATCH", 2)
+
+        def reopen(query, candidates):
+            monkeypatch.setattr(recent_access, "_delete_unchanged", delete)
+            assert ids[2] in candidates
+            query.filter(pk=ids[2]).update(accessed_at=now + timedelta(seconds=1))
+            return delete(query, candidates)
+
+        monkeypatch.setattr(recent_access, "_delete_unchanged", reopen)
+        assert purge_here() == 3
+        assert set(RecentAccess.objects.values_list("pk", flat=True)) == {ids[2], *ids[4:]}
 
 
 def test_privacy_export_includes_recent_accesses_and_erasure_removes_them(scenario):

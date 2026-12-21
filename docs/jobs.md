@@ -18,6 +18,7 @@ A API segue o modelo de `django.tasks` (`JobType.enqueue(...)` devolve um recibo
 
 Ela armazena os seguintes campos: `job_type`, `queue`, `job_organization` (FK `PROTECT` anulável, nunca chamada `organization`), `actor_id`, `payload`, `state` (`queued`, `running`, `succeeded`, `failed`, `dead` e `cancelled`; o estado `failed` é reservado — uma falha volta para `queued` ou termina em `dead`, e nenhum caminho atual grava `failed`), `attempts`, `max_attempts`, `run_after`, `locked_by`, `locked_until`, `last_error_class`, `last_error_code`, `idempotency_key` e `finished_at`.
 
+- Cada reivindicação também recebe um `lease_id` (UUID). O worker confere esse identificador, o estado e o nome do worker ao registrar sucesso, falha, cancelamento ou retentativa. O reenvio manual pode zerar `attempts` e reutilizar o nome, mas a nova execução recebe outro UUID. Ao perder a concessão, a tentativa informa `lease_lost` no rastreamento e desfaz as escritas da transação do handler. O estado da fila permanece sob controle da nova execução. Efeitos externos continuam exigindo idempotência.
 - Tipo, organização, ator, payload e chave de idempotência são imutáveis (protegidos por guard no banco).
 - No PostgreSQL, o guard de `INSERT` recusa um job de outra organização quando a GUC de tenant está definida (`cross-tenant insert`, SQLSTATE `42501`).
 - O payload não carrega dados de negócio nem segredos — apenas identificadores e valores escalares curtos. O handler relê o que precisar no próprio contexto de execução.
@@ -91,6 +92,8 @@ A rota de status nunca lê a fila (`sk_jobs.Job` é operacional e não sai do n�
 
 ## Executar: `run_worker`
 
+O comando conta os resultados de `Worker.iter_outcomes()` à medida que chegam, sem guardar o histórico na memória. Em Python, `Worker.run(once=True)` e `Worker.run(max_jobs=N)` devolvem a lista de resultados. A chamada contínua `Worker.run()` devolve uma lista vazia ao parar. Para acompanhar cada resultado, consuma o iterador.
+
 O comando `run_worker` consome a fila em segundo plano:
 
 ```sh
@@ -121,6 +124,8 @@ Efeitos externos (SMTP, HTTP, push) têm garantia **pelo menos uma vez** e exige
 Em testes, `skeleton.testing.jobs.run_pending_jobs()` executa os jobs vencidos usando os mesmos contextos e regras de retentativa do worker e devolve os resultados. Chame essa função fora de qualquer contexto, após o commit que enfileirou os jobs.
 
 ## Jobs periódicos
+
+Na [conciliação de pagamentos](billing.md#conciliação-por-pagamento-1436), `billing.reconcile` e `billing.reconcile_page` gravam até 25 jobs e uma continuação na mesma transação. O cursor é o último UUID da página. Cada `billing.reconcile_payment` recebe apenas o UUID e a janela, com chave de idempotência por organização, pagamento e janela. O worker faz uma leitura remota por tentativa, com até três tentativas. Dimensione os workers da fila `default` de acordo com a concorrência aceita pelo provedor. O tamanho da página limita o despacho, sem impor uma taxa global de chamadas.
 
 Tarefas recorrentes são registradas em código com `register_periodic`, especificando a cadência (`every` ou `daily_at` em UTC) e se o job roda uma vez por organização ou globalmente:
 

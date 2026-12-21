@@ -39,10 +39,10 @@ def _require_administrator(user: Any) -> None:
 def request_audit_export(*, user: Any, params: Any) -> Any:
     """Validate the filters now and enqueue the export in the caller's transaction."""
     from skeleton.audit.filters import parse_audit_filters
-    from skeleton.jobs.services import enqueue
     from skeleton.tenancy.context import current_context
 
     from .exports import EXPORT_JOB, retention
+    from .jobs import queue_stage
     from .models import TransferJob
 
     _require_administrator(user)
@@ -56,8 +56,7 @@ def request_audit_export(*, user: Any, params: Any) -> Any:
         filters=filters,
         expires_at=timezone.now() + retention(),
     )
-    transfer.save()
-    enqueue(EXPORT_JOB, organization_id=transfer.organization_id, payload={"transfer_id": transfer.pk}, actor=user)
+    queue_stage(transfer, EXPORT_JOB, user)
     return transfer
 
 
@@ -96,25 +95,15 @@ def build_audit_csv_stream(*, actor: Any, transfer: Any) -> tuple[Any, int] | st
     try:
         _require_administrator(actor)
         filters = parse_audit_filters(transfer.filters)
-        events = _filtered_audit_queryset(actor=actor, filters=filters).order_by("pk")
+        events = _filtered_audit_queryset(actor=actor, filters=filters)
     except PermissionDenied:
         return "unavailable"
     except Exception:  # noqa: BLE001 - stored filters were validated at request time
         return "unavailable"
-    limit = max_rows()
-    if events.count() > limit:
-        return "too_many_rows"
-    chunk = 500
+    from .pagination import TooManyRows, export_pages
 
     def iter_rows():
-        cursor = None
-        emitted = 0
-        while emitted < limit:
-            page_qs = events.filter(pk__gt=cursor) if cursor is not None else events
-            page = list(page_qs[: min(chunk, limit - emitted)])
-            if not page:
-                break
-            cursor = page[-1].pk
+        for page in export_pages(events, max_rows()):
             for event in page:
                 changes = json.dumps(visible_audit_changes(event), ensure_ascii=False, sort_keys=True)
                 yield [
@@ -128,9 +117,11 @@ def build_audit_csv_stream(*, actor: Any, transfer: Any) -> tuple[Any, int] | st
                     event.source,
                     changes,
                 ]
-                emitted += 1
 
-    return write_csv_stream(COLUMNS, iter_rows())
+    try:
+        return write_csv_stream(COLUMNS, iter_rows())
+    except TooManyRows:
+        return "too_many_rows"
 
 
 def build_audit_csv(*, actor: Any, transfer: Any) -> tuple[bytes, int] | str:

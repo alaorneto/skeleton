@@ -144,6 +144,72 @@ def test_a_lost_webhook_is_reconciled(billing):
     assert invoice_status(scenario, invoice) == "paid"
 
 
+def test_reconciliation_pages_are_idempotent_and_errors_are_isolated(billing, monkeypatch):
+    from skeleton.billing.models import Payment
+    from skeleton.billing.providers.base import ProviderError
+    from skeleton.jobs.models import Job
+
+    scenario, provider, account, invoice = billing
+    first, second = checkout(scenario, invoice), checkout(scenario, invoice)
+    with in_a(scenario):
+        for attempt in (first, second):
+            payments.apply_status(account, provider.fetch_payment(account, attempt.reference))
+        assert Payment.objects.count() == 2
+    provider.pay(second.reference)
+    later = datetime.now(UTC) + timedelta(hours=1)
+    window = later.strftime("%Y%m%dT%H%M%SZ")
+    monkeypatch.setattr(engine, "clock", lambda: later)
+    monkeypatch.setattr(payments, "RECONCILE_BATCH", 1)
+    fetch = provider.fetch_payment
+    calls = []
+
+    def flaky(account, ref):
+        calls.append(ref)
+        if ref == first.reference:
+            raise ProviderError("unavailable")
+        return fetch(account, ref)
+
+    monkeypatch.setattr(provider, "fetch_payment", flaky)
+    with in_a(scenario):
+        payments.reconcile_job(window=window)
+        payments.reconcile_job(window=window)
+        jobs = Job.all_objects.filter(job_organization_id=scenario.a.pk)
+        assert jobs.filter(job_type=payments.RECONCILE_PAGE).count() == 1
+        payload = jobs.get(job_type=payments.RECONCILE_PAYMENT).payload
+        assert set(payload) == {"window", "payment"} and payload["window"] == window
+    with system_context(reason="test:wrong-tenant", organization_id=scenario.b.pk):
+        payments.reconcile_payment_job(**payload)
+    assert not calls
+    run_pending_jobs()
+    assert sorted(calls) == sorted([first.reference, second.reference])
+    assert invoice_status(scenario, invoice) == "paid"
+    with in_a(scenario):
+        payments.reconcile_job(window=window)
+    run_pending_jobs()
+    assert len(calls) == 2
+
+
+def test_webhook_winning_during_fetch_cannot_be_overwritten(billing, monkeypatch):
+    from skeleton.billing.models import Payment
+
+    scenario, provider, account, invoice = billing
+    attempt = checkout(scenario, invoice)
+    pending = provider.fetch_payment(account, attempt.reference)
+    with in_a(scenario):
+        payments.apply_status(account, pending)
+    provider.pay(attempt.reference)
+    succeeded = provider.fetch_payment(account, attempt.reference)
+
+    def fetch(account, reference):
+        assert payments.apply_status(account, succeeded) == "paid"
+        return pending
+
+    monkeypatch.setattr(provider, "fetch_payment", fetch)
+    with in_a(scenario):
+        assert payments.reconcile(now=datetime.now(UTC) + timedelta(hours=1)) == 0
+        assert Payment.objects.get().status == "succeeded"
+
+
 def test_reconcile_uses_billing_account_provider_account_over_default(billing):
     """#886: reconcile queries the billing account's own ProviderAccount when multiple exist."""
     from skeleton.billing.models import BillingAccount, Payment, ProviderAccount

@@ -140,17 +140,48 @@ def presigned_url(key: str, *, filename: str, expires: int = 60) -> str | None:
     return storage.url(key, parameters=parameters, expire=expires)
 
 
-def list_prefix(prefix: str) -> list[str]:
-    """Keys under ``org/<organization>/``, its ``branding/``, ``transfers/`` or ``documents/``, or ``platform/branding/``."""
+def iter_prefix(prefix: str):
+    """Direct children only. S3 and local storage stream, other backends may buffer listdir."""
+    import os
+
+    from django.core.files.storage import FileSystemStorage
+
     if not re.fullmatch(r"(?:org/[0-9a-f-]{36}(?:/branding|/transfers|/documents)?|platform/branding)/?", prefix):
         raise StorageError("Invalid prefix.")
     prefix = prefix.rstrip("/")
     storage = storage_for_key(prefix + "/")
-    try:
-        _, files = storage.listdir(prefix)
-    except FileNotFoundError:
-        return []
-    return sorted(f"{prefix}/{name}" for name in files)
+    if isinstance(storage, FileSystemStorage):
+        try:
+            entries = os.scandir(storage.path(prefix))
+        except FileNotFoundError:
+            return
+        with entries:
+            for entry in entries:
+                if not entry.is_dir():
+                    yield f"{prefix}/{entry.name}"
+    elif hasattr(storage, "bucket_name") and hasattr(storage, "connection"):
+        # Match S3Storage.listdir, including a location's private key prefix.
+        location = storage.location.strip("/")
+        path = f"{location}/{prefix}/" if location else f"{prefix}/"
+        paginator = storage.connection.meta.client.get_paginator("list_objects_v2")
+        for page in paginator.paginate(Bucket=storage.bucket_name, Prefix=path, Delimiter="/"):
+            for item in page.get("Contents", ()):
+                key = item["Key"]
+                name = key.removeprefix(path)
+                if key.startswith(path) and name and "/" not in name:
+                    yield f"{prefix}/{name}"
+    else:
+        try:
+            _, files = storage.listdir(prefix)
+        except FileNotFoundError:
+            return
+        for name in files:
+            yield f"{prefix}/{name}"
+
+
+def list_prefix(prefix: str) -> list[str]:
+    """Compatibility for callers that want the entire sorted list."""
+    return sorted(iter_prefix(prefix))
 
 
 def storage_problems(config: dict[str, Any] | None, *, static_root: Any) -> list[str]:

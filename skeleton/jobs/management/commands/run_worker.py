@@ -26,5 +26,5 @@ class Command(BaseCommand):
         for name in ("SIGTERM", "SIGINT"):
             if hasattr(signal, name):
                 signal.signal(getattr(signal, name), worker.stop)
-        outcomes = worker.run(once=once, max_jobs=max_jobs)
-        self.stdout.write(f"Jobs processados: {len(outcomes)}.")
+        count = sum(1 for _ in worker.iter_outcomes(once=once, max_jobs=max_jobs))
+        self.stdout.write(f"Jobs processados: {count}.")

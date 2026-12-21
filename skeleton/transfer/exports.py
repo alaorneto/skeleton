@@ -58,10 +58,10 @@ def _clean_filters(params: dict[str, Any]) -> dict[str, str]:
 
 def request_export(*, user: Any, table_key: str, params: dict[str, Any]) -> Any:
     """Record the export and enqueue its job in the caller's transaction."""
-    from skeleton.jobs.services import enqueue
     from skeleton.records.services import filter_records, record_queryset
     from skeleton.tenancy.context import current_context
 
+    from .jobs import queue_stage
     from .models import TransferJob
 
     spec = exportable_spec(table_key)
@@ -78,13 +78,7 @@ def request_export(*, user: Any, table_key: str, params: dict[str, Any]) -> Any:
         filters=filters,
         expires_at=timezone.now() + retention(),
     )
-    transfer.save()
-    enqueue(
-        EXPORT_JOB,
-        organization_id=transfer.organization_id,
-        payload={"transfer_id": transfer.pk},
-        actor=user,
-    )
+    queue_stage(transfer, EXPORT_JOB, user)
     return transfer
 
 
@@ -134,29 +128,21 @@ def run_export(*, actor: Any, transfer_id: Any) -> None:
     except (PermissionDenied, ValidationError):
         _fail(transfer, "unavailable")
         return
-    limit = max_rows()
-    rows = rows.order_by("pk")
-    if rows.count() > limit:
-        _fail(transfer, "too_many_rows")
-        return
+    from .pagination import TooManyRows, export_pages
+
     fields = export_fields(spec)
     header = tuple(dict.fromkeys((*SYSTEM_FIELDS, *fields)))
-    chunk = 500
 
     def iter_rows():
-        cursor = None
-        emitted = 0
-        while emitted < limit:
-            page_qs = rows.filter(pk__gt=cursor) if cursor is not None else rows
-            page = list(page_qs[: min(chunk, limit - emitted)])
-            if not page:
-                break
-            cursor = page[-1].pk
+        for page in export_pages(rows, max_rows()):
             for item in records_data(page, fields, user=actor):
                 yield [item.get(name) for name in header]
-                emitted += 1
 
-    stream, count = write_csv_stream(header, iter_rows())
+    try:
+        stream, count = write_csv_stream(header, iter_rows())
+    except TooManyRows:
+        _fail(transfer, "too_many_rows")
+        return
     try:
         _store(
             transfer, stream, count, filename=f"{spec.model._meta.model_name}-{timezone.localdate().isoformat()}.csv"

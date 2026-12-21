@@ -44,6 +44,10 @@ O que um provedor mostra no título e no detalhe de um resultado é dado da app,
 
 ## Acessos recentes
 
+O job diário limita cada exclusão a 500 linhas da organização (#1437). Confere o vínculo ativo por existência e numera os acessos de cada pessoa por `accessed_at` e `sysid` decrescentes. Conserva os 50 primeiros, inclusive nos empates. Antes de excluir o excedente, bloqueia as linhas e compara o instante do acesso. Uma reabertura entre a classificação e a trava faz a linha voltar à avaliação.
+
+A indicação “Aberto por você hoje” vale apenas para o conceito e o registro abertos pela pessoa na organização atual. Se outra tela usa o mesmo UUID para um conceito diferente, ela não herda essa indicação.
+
 Ao abrir a busca sem termo (paleta `Ctrl K` ou página de busca), a pessoa vê até os 10 registros que abriu por último na organização ([#1384](https://github.com/alaorneto/skeleton/issues/1384), [acessos recentes](extending.md#acessos-recentes)):
 
 - **O que fica:** a tabela operacional `RecentAccess` (`sk_system.recentaccess`) guarda apenas `organization`, `user`, `concept`, `ref` (`sysid`), `accessed_at` e `cleared_at`. Nenhum rótulo, detalhe ou URL é copiado para o banco: a cada abertura da lista, a app dona redesenha os itens sob a autorização vigente da pessoa, e nada vai para log, evento ou URL.

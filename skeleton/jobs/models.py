@@ -39,6 +39,7 @@ class Job(OperationalRecord):
     last_error_code = models.CharField(max_length=100, blank=True, default="")
     idempotency_key = models.CharField(max_length=200, null=True, blank=True)  # noqa: DJ001 - NULL means "no key"
     finished_at = models.DateTimeField(null=True, blank=True)
+    lease_id = models.UUIDField(null=True, editable=False)
     immutable_fields = ("job_type", "job_organization_id", "actor_id", "payload", "idempotency_key")
 
     class Meta(OperationalRecord.Meta):

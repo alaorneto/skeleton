@@ -47,6 +47,48 @@ def csv_content(transfer):
         return stream.read()
 
 
+@pytest.mark.parametrize("total", [0, 499, 500, 501, 502])
+def test_keyset_pages_respect_the_export_boundary(scenario, total):
+    from uuid import uuid4
+
+    from skeleton.system.models import RecentAccess
+    from skeleton.transfer.pagination import TooManyRows, export_pages
+
+    with system_context(reason="test:export-pages", organization_id=scenario.a.pk):
+        rows = RecentAccess.objects.bulk_create(
+            [
+                RecentAccess(organization=scenario.a, user=scenario.member, concept=TABLE, ref=uuid4())
+                for _ in range(total)
+            ]
+        )
+        pages = export_pages(RecentAccess.objects.all(), 501)
+        if total > 501:
+            with pytest.raises(TooManyRows):
+                next(pages)
+        else:
+            assert [row.pk for page in pages for row in page] == sorted(row.pk for row in rows)
+
+
+def test_export_detects_a_new_row_beyond_the_last_page(scenario):
+    from uuid import UUID, uuid4
+
+    from skeleton.system.models import RecentAccess
+    from skeleton.transfer.csvio import write_csv_stream
+    from skeleton.transfer.pagination import TooManyRows, export_pages
+
+    with system_context(reason="test:export-race", organization_id=scenario.a.pk):
+        values = dict(organization=scenario.a, user=scenario.member, concept=TABLE)
+        RecentAccess.objects.bulk_create([RecentAccess(**values, ref=uuid4()) for _ in range(500)])
+
+        def records():
+            for page in export_pages(RecentAccess.objects.all(), 500):
+                yield from ([row.pk] for row in page)
+                RecentAccess.objects.create(**values, sysid=UUID(int=2**128 - 1), ref=uuid4())
+
+        with pytest.raises(TooManyRows):
+            write_csv_stream(["pk"], records())
+
+
 def test_cells_are_formatted_for_excel_and_formulas_are_neutralized():
     from datetime import datetime
     from decimal import Decimal

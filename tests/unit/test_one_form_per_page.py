@@ -34,7 +34,6 @@ ALLOWED = {
     "skeleton/web/templates/skeleton/web/platform/organization_billing.html": "cobrança de uma organização na plataforma: conta, assinatura e fatura manual",
     "skeleton/web/templates/skeleton/web/platform/packages.html": "pacotes da plataforma: criação de pacote e edição de preços (divisão em issue própria)",
     "skeleton/web/templates/skeleton/web/platform/updates/operation.html": "operação de atualização: aprovação/recuperação em etapas operacionais",
-    "skeleton/web/templates/skeleton/web/platform/updates/publishers.html": "publicadores de apps: cadastro de publicador e token de fonte (divisão em issue própria)",
     "skeleton/web/templates/skeleton/web/platform/user.html": "detalhe de usuário na plataforma: dados da identidade e atribuição de papéis de plataforma",
 }
 

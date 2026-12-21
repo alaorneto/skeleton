@@ -20,8 +20,17 @@ def transfer_url(user: Any, row: Any) -> str | None:
         return None
 
 
+def queue_stage(transfer: Any, code: str, user: Any) -> None:
+    """Save the stage and its queue receipt in the caller's transaction."""
+    from skeleton.jobs.services import enqueue
+
+    receipt = enqueue(code, organization_id=transfer.organization_id, payload={"transfer_id": transfer.pk}, actor=user)
+    transfer.stage_job_id = receipt.id
+    transfer.save(update_fields=None if transfer._state.adding else {"state", "stage_job_id"})
+
+
 def register_transfer_jobs() -> None:
-    from datetime import time
+    from datetime import time, timedelta
 
     from django.utils.translation import gettext_lazy
 
@@ -30,7 +39,7 @@ def register_transfer_jobs() -> None:
     from skeleton.notifications.registry import NotificationType, register_notification_type
 
     from .exports import EXPORT_JOB, NOTIFY_JOB, READY_TYPE, notify_ready, run_export
-    from .retention import RETENTION_JOB, clean_transfers
+    from .retention import RECONCILE_JOB, RETENTION_JOB, clean_transfers, reconcile_transfers
 
     # Runs as the requester: a revoked membership or permission fails closed in the job.
     register_job_type(
@@ -68,6 +77,8 @@ def register_transfer_jobs() -> None:
         JobType(RETENTION_JOB, clean_transfers, {}, run_as="system", max_attempts=3, owner_app="sk_transfer")
     )
     register_periodic(RETENTION_JOB, RETENTION_JOB, daily_at=time(3, 30))
+    register_job_type(JobType(RECONCILE_JOB, reconcile_transfers, {}, run_as="system", owner_app="sk_transfer"))
+    register_periodic(RECONCILE_JOB, RECONCILE_JOB, every=timedelta(hours=1))
     register_notification_type(
         NotificationType(
             READY_TYPE,

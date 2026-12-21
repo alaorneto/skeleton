@@ -270,7 +270,7 @@ def undo_recent(
 # --- Core context signal: "Aberto por você hoje" ------------------------------------------------
 
 
-def annotate_recent_today(*, actor: Any, refs: tuple[UUID, ...]) -> dict[UUID, Signal]:
+def annotate_recent_today(*, actor: Any, refs: tuple[tuple[str, UUID], ...]) -> dict[tuple[str, UUID], Signal]:
     """Core signal ``skeleton.recent``: neutral pill (weight 10) for items opened by ``actor`` today."""
     from .models import RecentAccess
     from .search_providers import resolvable_concepts
@@ -278,18 +278,19 @@ def annotate_recent_today(*, actor: Any, refs: tuple[UUID, ...]) -> dict[UUID, S
     if not refs or getattr(actor, "pk", None) is None:
         return {}
     concepts = resolvable_concepts()
-    if not concepts:
+    allowed = {(concept, ref) for concept, ref in refs if concept in concepts}
+    if not allowed:
         return {}
     start_of_day = timezone.localtime(timezone.now()).replace(hour=0, minute=0, second=0, microsecond=0)
     opened = RecentAccess.objects.filter(
         user_id=actor.pk,
         cleared_at__isnull=True,
         accessed_at__gte=start_of_day,
-        concept__in=concepts,
-        ref__in=refs,
-    ).values_list("ref", flat=True)
+        concept__in={concept for concept, _ in allowed},
+        ref__in={ref for _, ref in allowed},
+    ).values_list("concept", "ref")
     badge = HitBadge(text=gettext("Aberto por você hoje"), tone="neutral")
-    return {ref: Signal(badge=badge, weight=10) for ref in opened}
+    return {pair: Signal(badge=badge, weight=10) for pair in opened if pair in allowed}
 
 
 RECENT_SIGNAL = SearchSignal(
@@ -305,39 +306,44 @@ RECENT_SIGNAL = SearchSignal(
 # --- Retention and LGPD privacy hooks -----------------------------------------------------------
 
 
-def purge_here() -> int:
-    """Retention job for one organization (runs in system context): ex-members, expired rows, cap of 50."""
-    from django.db.models import Count
+RETENTION_BATCH = 500
 
+
+def _delete_unchanged(rows, candidates):
+    # A window query cannot take row locks. Lock the current versions in a second
+    # statement and discard stale positions if a concurrent open refreshed a row.
+    locked = rows.filter(pk__in=candidates).order_by("pk").select_for_update()
+    unchanged = [pk for pk, stamp in locked.values_list("pk", "accessed_at") if stamp == candidates[pk]]
+    return rows.filter(pk__in=unchanged).delete()[0]
+
+
+def purge_here() -> int:
+    """Retention within the system transaction of one organization."""
+    from django.db.models import Exists, F, OuterRef, Q, Window
+    from django.db.models.functions import RowNumber
+
+    from skeleton.tenancy.context import current_context
     from skeleton.tenancy.models import Membership
 
     from .models import RecentAccess
 
-    active_users = set(
-        Membership.objects.filter(is_active=True, deleted_at__isnull=True).values_list("user_id", flat=True)
-    )
+    context = current_context()
+    if not context.system or context.organization_id is None:
+        raise PermissionDenied
+    rows = RecentAccess.objects.all()
+    active = Membership.objects.filter(user_id=OuterRef("user_id"), is_active=True, deleted_at__isnull=True)
     cutoff = timezone.now() - timedelta(days=_retention_days())
+    obsolete = rows.filter(Q(accessed_at__lt=cutoff) | ~Exists(active)).order_by("pk")
     deleted = 0
+    while ids := list(obsolete.select_for_update().values_list("pk", flat=True)[:RETENTION_BATCH]):
+        deleted += rows.filter(pk__in=ids).delete()[0]
 
-    # 1. Rows of former or inactive members.
-    deleted += RecentAccess.objects.exclude(user_id__in=active_users).delete()[0]
-    # 2. Rows older than the retention period.
-    deleted += RecentAccess.objects.filter(accessed_at__lt=cutoff).delete()[0]
-    # 3. Excess rows beyond STORED_LIMIT (50) per person in this organization.
-    crowded_users = (
-        RecentAccess.objects.values("user_id")
-        .annotate(total=Count("sysid"))
-        .filter(total__gt=STORED_LIMIT)
-        .values_list("user_id", flat=True)
+    ranked = rows.annotate(
+        position=Window(RowNumber(), partition_by="user_id", order_by=[F("accessed_at").desc(), F("sysid").desc()])
     )
-    for user_id in crowded_users:
-        overflow_ids = list(
-            RecentAccess.objects.filter(user_id=user_id)
-            .order_by("-accessed_at", "-sysid")
-            .values_list("sysid", flat=True)[STORED_LIMIT:]
-        )
-        if overflow_ids:
-            deleted += RecentAccess.objects.filter(sysid__in=overflow_ids).delete()[0]
+    overflow = ranked.filter(position__gt=STORED_LIMIT).order_by("user_id", "-accessed_at", "-sysid")
+    while candidates := dict(overflow.values_list("pk", "accessed_at")[:RETENTION_BATCH]):
+        deleted += _delete_unchanged(rows, candidates)
     return deleted
 
 

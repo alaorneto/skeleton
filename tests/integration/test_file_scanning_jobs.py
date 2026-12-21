@@ -167,6 +167,27 @@ def test_orphans_of_rolled_back_uploads_go_and_referenced_objects_stay(scenario,
     assert keys == {f"{prefix}{live['sysid']}", f"{prefix}{removed['sysid']}"}  # Live and soft-deleted stay.
 
 
+def test_incomplete_storage_listing_never_deletes_candidates(scenario, monkeypatch):
+    from uuid import uuid4
+
+    from skeleton.files import storage
+
+    def incomplete(prefix):
+        for _ in range(1001):
+            yield prefix + str(uuid4())
+        raise OSError("listing interrupted")
+
+    removed = []
+    monkeypatch.setattr(storage, "iter_prefix", incomplete)
+    monkeypatch.setattr(storage, "delete", removed.append)
+    with system_context(reason="test:orphans", organization_id=scenario.a.pk):
+        with pytest.raises(OSError, match="listing interrupted"):
+            clean_orphans(now=timezone.now() + timedelta(days=1))
+        with pytest.raises(storage.StorageError):
+            orphan_keys(scenario.b.pk)
+    assert not removed
+
+
 def _rescan(organization, *, hours=2):
     with system_context(reason="test:rescan", organization_id=organization.pk):
         return scanning.rescan_pending(now=timezone.now() + timedelta(hours=hours))

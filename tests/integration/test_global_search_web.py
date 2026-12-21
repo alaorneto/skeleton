@@ -137,6 +137,16 @@ def test_search_page(scenario, subtests):
         assert member.put(url).status_code == 405 and member.delete(url).status_code == 405
 
 
+def test_search_routes_preserve_the_facade_and_reject_head(scenario):
+    from django.urls import resolve
+
+    from skeleton.web import search, views
+
+    url = page(scenario.a)
+    assert resolve(url).func is views.global_search is search.global_search
+    assert login(scenario.member).head(url).status_code == 405
+
+
 def test_the_search_post_requires_the_csrf_token(scenario):
     member = login(scenario.member, enforce_csrf_checks=True)
     url = page(scenario.a)

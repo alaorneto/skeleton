@@ -386,6 +386,10 @@ Para a regra, *página* é um `GET` ou `HEAD` respondido com HTML que não é um
 
 ### Regiões adiadas
 
+As telas de Fontes e Publicadores usam `platform:updates-sources-panel` e `platform:updates-publishers-panel` para carregar a tabela e o formulário dependente do agente. Cada formulário aponta explicitamente para a rota de gravação da página, inclusive quando aberto sem JavaScript (#1444).
+
+Na busca, `skeleton.web.search` atende a página e a paleta. A região de recentes da página aceita GET sem termo. Pesquisar, pedir os recentes na paleta, remover, limpar e desfazer exigem POST com CSRF (#1443).
+
 Uma página abre o mais rápido possível e mostra depois o que pode demorar ([#1162](https://github.com/alaorneto/skeleton/issues/1162)): chamadas ao agente de deployment, agregações pesadas, quadros de apps. A página desenha um espaço reservado que diz "Carregando…" e o `site.js` busca o conteúdo numa rota própria, sem recarregar a página:
 
 ```django

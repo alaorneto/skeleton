@@ -4,6 +4,39 @@ from skeleton.jobs import worker as worker_module
 from skeleton.jobs.worker import REAP_EVERY_S, Worker
 
 
+def test_continuous_command_counts_without_retaining_results(monkeypatch):
+    import io
+    import weakref
+
+    from skeleton.jobs.management.commands import run_worker
+
+    class Result:
+        pass
+
+    live = weakref.WeakSet()
+    calls = 0
+
+    def step(worker):
+        nonlocal calls
+        calls += 1
+        result = Result()
+        live.add(result)
+        assert len(live) <= 2
+        if calls == 50_000:
+            worker.stop()
+        return result
+
+    monkeypatch.setattr(Worker, "run_once", step)
+    monkeypatch.setattr(Worker, "_beat", lambda *args, **kwargs: None)
+    monkeypatch.setattr(worker_module, "maintenance_paused", lambda: False)
+    monkeypatch.setattr(worker_module.Listener, "open", lambda self: None)
+    monkeypatch.setattr(run_worker.signal, "signal", lambda *args: None)
+    output = io.StringIO()
+    command = run_worker.Command(stdout=output)
+    command.handle(once=False, queues="default", max_jobs=None, worker_id="continuous", database="default")
+    assert not live and output.getvalue().strip() == "Jobs processados: 50000."
+
+
 def test_expired_leases_are_looked_for_at_the_start_and_then_by_the_interval(monkeypatch):
     clock, reaps = {"now": 1000.0}, []
     monkeypatch.setattr(worker_module.time, "monotonic", lambda: clock["now"])

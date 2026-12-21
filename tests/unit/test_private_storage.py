@@ -20,6 +20,30 @@ def instance_storage(monkeypatch):
     monkeypatch.setattr(locations, "location_for", lambda organization_id: None)
 
 
+def test_s3_listing_streams_direct_children_with_the_private_location(monkeypatch):
+    from types import SimpleNamespace
+
+    prefix = f"org/{uuid4()}/"
+    keys = [prefix + str(uuid4()) for _ in range(2)]
+    calls = []
+
+    def paginate(**kwargs):
+        assert kwargs == {"Bucket": "private", "Prefix": "tenant/" + prefix, "Delimiter": "/"}
+        for key in keys:
+            calls.append(key)
+            yield {"Contents": [{"Key": "tenant/" + key}, {"Key": "tenant/" + prefix + "nested/file"}]}
+
+    client = SimpleNamespace(get_paginator=lambda name: SimpleNamespace(paginate=paginate))
+    backend = SimpleNamespace(
+        bucket_name="private", location="tenant", connection=SimpleNamespace(meta=SimpleNamespace(client=client))
+    )
+    monkeypatch.setattr(storage, "storage_for_key", lambda key: backend)
+    listing = storage.iter_prefix(prefix)
+    assert next(listing) == keys[0]
+    assert calls == keys[:1]
+    assert list(listing) == keys[1:]
+
+
 def test_keys_are_two_uuids_and_never_a_user_file_name():
     org, attachment = uuid4(), uuid4()
     assert object_key(org, attachment) == f"org/{org}/{attachment}"

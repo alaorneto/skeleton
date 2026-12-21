@@ -25,55 +25,64 @@ def grace() -> timedelta:
     return DEFAULT_GRACE if seconds is None else timedelta(seconds=int(seconds))
 
 
-def orphan_keys(organization_id: Any, *, now: Any = None) -> list[str]:
+def _references():
+    from skeleton.common.keyset import iter_values
+    from skeleton.documents.storage import pending_image_keys, stored_keys
     from skeleton.tenancy.models import OrganizationSettings
+    from skeleton.transfer.retention import referenced_keys
 
     from .models import Attachment
-    from .storage import list_prefix, storage_for_key
 
-    now = now or timezone.now()
-    keys = [
-        *list_prefix(f"org/{organization_id}/"),
-        *list_prefix(f"org/{organization_id}/branding/"),
-        *list_prefix(f"org/{organization_id}/transfers/"),
-        *list_prefix(f"org/{organization_id}/documents/"),
-    ]
-    if not keys:
-        return []
-    # Live and soft-deleted rows both keep their bytes (with_deleted keeps the tenant filter).
-    referenced: set[str] = set()
-    for start in range(0, len(keys), 1000):  # Bounded IN lists, whatever the size of the prefix (#308).
-        referenced.update(
-            Attachment.objects.with_deleted()
-            .filter(storage_key__in=keys[start : start + 1000])
-            .values_list("storage_key", flat=True)
-        )
-        # The current logo of the organization (#168) and its icon (#485), in the same batches (#903).
-        batch = keys[start : start + 1000]
-        referenced |= set(OrganizationSettings.objects.filter(logo_key__in=batch).values_list("logo_key", flat=True))
-        referenced |= set(OrganizationSettings.objects.filter(icon_key__in=batch).values_list("icon_key", flat=True))
-    # CSV files of exports and imports (#182) leave only with their transfer's retention.
-    from skeleton.transfer.models import TransferJob
+    for (key,) in iter_values(Attachment.objects.with_deleted(), "storage_key"):
+        yield key
+    for logo, icon in iter_values(OrganizationSettings.objects.all(), "logo_key", "icon_key"):
+        yield logo
+        yield icon
+    yield from referenced_keys()
+    yield from stored_keys()
+    yield from pending_image_keys()
 
-    for row in TransferJob.objects.values_list("file_key", "report_key"):
-        referenced |= {key for key in row if key}
-    # Documents (#1185, #1186): the images of templates, live or deleted, and the PDFs of previews.
-    from skeleton.documents.storage import referenced_keys
 
-    referenced |= referenced_keys()
-    orphans = []
-    for key in keys:
-        if key in referenced:
-            continue
-        try:
-            modified = storage_for_key(key).get_modified_time(key)
-        except (FileNotFoundError, OSError):
-            continue
-        if timezone.is_naive(modified):
-            modified = timezone.make_aware(modified, timezone.get_default_timezone())
-        if now - modified >= grace():
-            orphans.append(key)
-    return orphans
+def _candidates(organization_id):
+    from skeleton.tenancy.context import current_context
+
+    from .storage import KEY, StorageError, iter_prefix
+
+    if str(current_context().organization_id) != str(organization_id):
+        raise StorageError("Invalid organization.")
+    for suffix in ("", "branding/", "transfers/", "documents/"):
+        prefix = f"org/{organization_id}/{suffix}"
+        yield from (k for k in iter_prefix(prefix) if KEY.fullmatch(k) and k.startswith(prefix))
+
+
+def _orphan_keys(organization_id, now):
+    import sqlite3
+    from contextlib import closing
+
+    from .storage import storage_for_key
+
+    # Anonymous, disk-backed scratch index (never the instance database). Only opaque
+    # object keys. Finish every listing and the single snapshot pass before deleting.
+    cutoff = (now or timezone.now()) - grace()
+    with closing(sqlite3.connect("")) as index:
+        index.execute("CREATE TABLE candidates (key TEXT PRIMARY KEY) WITHOUT ROWID")
+        index.executemany("INSERT OR IGNORE INTO candidates VALUES (?)", ((k,) for k in _candidates(organization_id)))
+        if not index.execute("SELECT 1 FROM candidates LIMIT 1").fetchone():
+            return
+        index.executemany("DELETE FROM candidates WHERE key = ?", ((k,) for k in _references() if k))
+        for (key,) in index.execute("SELECT key FROM candidates ORDER BY key"):
+            try:
+                modified = storage_for_key(key).get_modified_time(key)
+            except OSError:
+                continue
+            if timezone.is_naive(modified):
+                modified = timezone.make_aware(modified, timezone.get_default_timezone())
+            if modified <= cutoff:
+                yield key
+
+
+def orphan_keys(organization_id: Any, *, now: Any = None) -> list[str]:
+    return list(_orphan_keys(organization_id, now))
 
 
 def clean_orphans(*, now: Any = None) -> int:
@@ -86,7 +95,7 @@ def clean_orphans(*, now: Any = None) -> int:
     # Images of drafts never saved (#1372) are soft deleted first; files.purge takes their bytes.
     expire_provisional(now=now)
     removed = 0
-    for key in orphan_keys(current_context().organization_id, now=now):
+    for key in _orphan_keys(current_context().organization_id, now):
         delete(key)
         removed += 1
     return removed

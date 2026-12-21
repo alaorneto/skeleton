@@ -4,6 +4,53 @@ Registro do que rodou em cada rodada, com os comandos da época. As rodadas ante
 
 As rodadas anteriores à primeira release publicada (`v0.1.0`, #569) citam números de versão do desenvolvimento ("core/agente 0.3.0", "0.4.0", "0.5.0"), que nunca foram publicados e não correspondem às releases de mesmo número: são marcos internos daquela época, conservados como foram registrados. As versões publicadas e o que cada uma trouxe estão no [CHANGELOG](../CHANGELOG.md).
 
+## Etapas 2 e 3
+
+Em 2026-12-21, no Windows com Python 3.14.7, app de exemplo habilitada e PostgreSQL descartável com a role runtime, passaram 3.703 testes e 2.957 subtestes. Houve 318 testes pulados e 264 avisos. A execução cobriu `tests/unit` e os 20 módulos de integração abaixo, com `python -m pytest -q -n 6 --tb=short`. Entre os pulados estão casos POSIX e de dependências opcionais. Também passaram `manage.py check`, `makemigrations --check --dry-run`, Ruff e a conferência do diff.
+
+- Cobrança e fila — `test_billing_providers`, `test_jobs_worker`.
+- Transferências e acesso — `test_transfer_export`, `test_transfer_import`, `test_audit_export`, `test_admin_read_restricted`.
+- Busca — `test_global_search_web`, `test_recent_access`.
+- Operação — `test_platform_updates_publishers`, `test_platform_updates_source_tokens`, `test_platform_updates_release`, `test_platform_updates_restore`.
+- Arquivos — `test_storage_locations`, `test_file_scanning_jobs`, `test_documents_issue`, `test_document_templates`, `test_document_template_images`, `test_organization_branding`, `test_organization_site_icon`, `test_appearance_images`.
+
+No Debian, com as dependências fixadas em `requirements-dev.txt` e a app de exemplo, passaram 107 testes e 36 subtestes em cada Python (3.12 e 3.14). O recorte de `tests/unit` incluiu `test_core_layering`, `test_list_index_specification`, `test_system_checks_package`, `test_access_derivation`, `test_page_slow_calls`, `test_table_markup`, `test_layering_seams`, `test_private_storage`, `test_one_form_per_page` e `test_concept_icons`. No Windows, uma rodada adicional incluiu `test_i18n_coverage` e repetiu os testes de provedores de pagamento, tokens de fontes e publicadores (36 aprovados).
+
+### Medições locais (#1435)
+
+Uma rodada com dados sintéticos comparou a implementação anterior às etapas 2 e 3 com a nova, no mesmo processo e com a mesma massa por cenário. Cada célula mostra duração em ms, pico de alocações Python em KiB (`tracemalloc`) e chamadas SQL no PostgreSQL (`execute_wrapper`). Não mede RSS, memória nativa do SQLite, disco temporário ou um serviço de produção.
+
+| Cenário | Antes (ms / KiB / SQL) | Depois (ms / KiB / SQL) |
+|---|---:|---:|
+| Retenção de 1 pessoa | 7,1 / 29 / 6 | 10,7 / 75 / 5 |
+| Retenção de 100 pessoas | 211,5 / 97 / 204 | 23,3 / 115 / 5 |
+| Retenção de 1.000 pessoas | 2.180,7 / 617 / 2.004 | 332,5 / 391 / 8 |
+| Identificação de 10.000 órfãos simulados | 817,8 / 1.726 / 36 | 110,6 / 30 / 8 |
+
+Cada pessoa tinha 51 linhas com o mesmo instante. A transação de cada medição foi desfeita antes da próxima. Ambos os métodos retiraram exatamente uma linha por pessoa. O plano anterior usava índice e ordenação incremental por pessoa. A página nova de 500 excedentes usou varredura por bitmap, ordenação e `WindowAgg`. Não foi necessário criar índice. No storage simulado, os dois métodos encontraram as mesmas 10.000 chaves antigas. A nova medição consumiu o iterador do worker, sem materializar o relatório de simulação.
+
+**CSV (#1438).** Teto de 1.000 linhas e projeção de dois UUIDs, com 51.000 linhas no total. Para o filtro de uma pessoa (51 linhas), a contagem seguida de leitura custou 7,1 / 188 / 2, a sondagem limitada com páginas 5,0 / 205 / 2 e a passagem com sentinela 5,5 / 185 / 1. Sem filtro, os três recusaram o excesso. Os custos foram 5,9 / 9 / 1, 1,7 / 139 / 1 e 127,6 / 979 / 1 respectivamente. A sondagem evita serializar até o teto quando já existe excesso. Uma segunda guarda no percurso cobre inserções após a sondagem.
+
+**Pagamentos (#1436).** Com 30 pendências e 10 ms de espera por leitura simulada, o job anterior completo consumiu 489,9 / 89 / 151. O primeiro despacho de 25 unidades e uma continuação consumiu 47,7 / 166 / 105. Uma unidade consumiu 25,4 / 91 / 9. A separação aumenta o custo de fila e limita o trabalho que pode ser perdido em um timeout. Os dois últimos valores são por execução e não representam o tempo total até esvaziar a fila.
+
+### Contratos e administração (#1440)
+
+A comparação em memória entre o inventário anterior e as novas declarações resolveu os mesmos 124 modelos na mesma ordem e comparou por igualdade cada `TableSpec`, incluindo os metadados de privacidade, leitura e selo. Os testes cobrem duplicatas, registro incompleto, diagnósticos ordenados e a fachada das views de busca.
+
+O GET de Fontes com agente simulado normal passou de 136,9 para 68,9 ms. Com espera de 100 ms passou de 175,8 para 69,0 ms e, com a mesma espera seguida de indisponibilidade, de 166,1 para 63,7 ms. Os seis GETs fizeram cinco consultas cada. O tempo novo exclui o painel, que carrega depois. Os testes de ambas as telas verificam zero leituras do agente no GET inicial, falha, nova tentativa, sigilo e revalidação no POST.
+
+## Robustez dos jobs, transferências e busca (#1428, 2026-12-20)
+
+No Windows com Python 3.14 e PostgreSQL 16.16 descartável, a execução com a app de exemplo habilitada e `python -m pytest -q --tb=short -n 2` nos 29 módulos abaixo teve 243 testes e 308 subtestes aprovados. Três testes de prazo dependentes de POSIX foram pulados. As requisições de teste emitiram avisos sobre a ausência do diretório `staticfiles`. As integrações usaram a role runtime.
+
+- Em `tests/integration/`, os módulos `test_jobs_worker`, `test_transfer_import`, `test_transfer_export`, `test_recent_access`, `test_scheduler_worker_commands`, `test_jobs_wakeup`, `test_global_search`, `test_global_search_web`, `test_global_search_api`, `test_audit_export`, `test_jobs_operations`, `test_jobs_queue`, `test_jobs_periodic`, `test_job_owner_app`, `test_core_search_service`, `test_maintenance_jobs` e `test_core_job_event_services`.
+- Em `tests/integration_postgres/`, o módulo `test_transfer_schema`.
+- Em `tests/unit/`, os módulos `test_core_layering`, `test_page_slow_calls`, `test_jobs_reap_interval`, `test_jobs_delivery`, `test_recent_access_specs`, `test_global_search_specs`, `test_flow_retention_rules`, `test_slots_registry`, `test_layering_seams`, `test_job_deadline` e `test_documentation_references`.
+
+Sem a app de exemplo, os nove primeiros módulos unitários da lista passaram com 69 testes, 155 subtestes e um caso pulado que exige a app. Depois de ampliar os casos de expurgo de jobs e virada do dia, a repetição de `test_transfer_import`, `test_recent_access`, `test_transfer_export` e `test_documentation_references` passou com 44 testes e 15 subtestes. As rodadas têm casos em comum.
+
+Na simulação de `Worker.run(idle_sleep=0)`, `run_once` devolveu um novo resultado por turno, com UUID distinto, e pediu parada no turno 50.000. Sem heartbeat, banco ou pausa de manutenção, `tracemalloc` registrou 8.433.818 bytes vivos antes da alteração e 1.267 depois, após coleta de lixo no último turno. A lista devolvida passou de 50.000 itens para zero. A medição cobre apenas as alocações rastreadas no laço simulado. O teste do comando confere a contagem final e limita a dois os resultados vivos durante a troca de turno.
+
 ## Lista de Anotações e troca de modo do editor (#1361 e #1370)
 
 No Windows com PostgreSQL 16.16 local, a carga sintética teve 50.001 anotações em A e 1.000 em B. Em A, 50 mil tinham código sequencial, título com hash e corpo com 12 repetições de uma frase de 23 caracteres. A anotação restante tinha título “Contrato de locação” e código “NF-2026-001234”. Após `VACUUM ANALYZE`, o cliente Django autenticado como membro abriu a lista. O teste capturou as duas consultas da própria página com `EXPLAIN (ANALYZE, BUFFERS)` no contexto da requisição. A medição separada com `tools.page_cost.measure` usou quatro repetições após aquecimento, todas HTTP 200, com orçamento de 300 ms.

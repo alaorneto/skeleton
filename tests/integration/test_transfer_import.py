@@ -66,6 +66,161 @@ def report_rows(item):
     return [dict(zip(header, row, strict=True)) for row in rows]
 
 
+def test_revoked_actor_leaves_no_permanently_queued_import(scenario):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from skeleton.files.storage import private_storage
+    from skeleton.jobs.models import Job
+    from skeleton.tenancy.models import Membership
+    from skeleton.transfer.retention import clean_transfers, reconcile_transfers
+
+    upload(login(scenario.member), scenario.a, "code;title\nR-1;Revogada\n")
+    item = transfer(scenario.a)
+    with system_context(reason="test:revoke", organization_id=scenario.a.pk):
+        member = Membership.objects.get(user=scenario.member)
+        member.is_active = False
+        member.save(update_fields={"is_active"})
+    run_pending_jobs()
+    assert Job.all_objects.get(pk=item.stage_job_id).state == "dead"
+    with system_context(reason="test:other", organization_id=scenario.b.pk):
+        assert reconcile_transfers() == 0
+    with system_context(reason="test:reconcile", organization_id=scenario.a.pk):
+        assert reconcile_transfers() == 1
+        item.refresh_from_db()
+        assert (item.state, item.error_code) == ("failed", "job_terminated")
+        assert reconcile_transfers() == 0
+        later = timezone.now() + timedelta(days=30)
+        assert clean_transfers(now=later) == 1
+        assert clean_transfers(now=later) == 0
+        assert not private_storage().exists(item.file_key)
+
+
+def test_reconcile_after_job_retention_and_manual_resend(scenario, monkeypatch):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from skeleton.jobs.models import Job
+    from skeleton.jobs.operations import resend_dead_job
+    from skeleton.jobs.retention import purge_expired_jobs
+    from skeleton.transfer import retention
+    from skeleton.transfer.models import TransferJob
+
+    client = login(scenario.member)
+    upload(client, scenario.a, "code;title\nM-1;Primeira\n")
+    first = transfer(scenario.a)
+    upload(client, scenario.a, "code;title\nM-2;Segunda\n")
+    second = transfer(scenario.a)
+    with system_context(reason="test:missing-job"):
+        jobs = Job.objects.filter(pk__in=[first.stage_job_id, second.stage_job_id])
+        jobs.update(state="dead", finished_at=timezone.now() - timedelta(days=365))
+        dead = jobs.get(pk=second.stage_job_id)
+        resend_dead_job(dead.pk, expected_updated_at=dead.updated_at, actor=scenario.admin_a)
+        purge_expired_jobs()
+        assert not jobs.filter(pk=first.stage_job_id).exists()
+    monkeypatch.setattr(retention, "BATCH_SIZE", 1)
+    with system_context(reason="test:reconcile", organization_id=scenario.a.pk):
+        assert retention.reconcile_transfers() == 1
+        first.refresh_from_db()
+        second.refresh_from_db()
+        assert (first.state, first.error_code) == ("failed", "job_missing")
+        assert second.state == "queued"
+    run_pending_jobs()
+    with system_context(reason="test:reconciled", organization_id=scenario.a.pk):
+        assert TransferJob.objects.get(pk=second.pk).state == "previewed"
+        assert TransferJob.objects.get(pk=first.pk).state == "failed"
+
+
+def test_only_the_current_stage_is_reconciled(scenario):
+    from skeleton.jobs.models import Job
+    from skeleton.transfer.retention import reconcile_transfers
+
+    client = login(scenario.member)
+    upload(client, scenario.a, "code;title\nT-1;Teste\n")
+    run_pending_jobs()
+    preview = transfer(scenario.a)
+    assert apply(client, scenario.a, preview).status_code == 302
+    current = transfer(scenario.a)
+    assert current.stage_job_id != preview.stage_job_id
+    with system_context(reason="test:reconcile", organization_id=scenario.a.pk):
+        current.stage_job_id = None  # An import queued before the upgrade.
+        current.save(update_fields={"stage_job_id"})
+        assert reconcile_transfers() == 0
+        current.refresh_from_db()
+        assert Job.all_objects.get(pk=current.stage_job_id).job_type == "transfer.import_apply"
+        Job.all_objects.filter(pk=current.stage_job_id).update(state="cancelled")
+        assert reconcile_transfers() == 1
+        current.refresh_from_db()
+        assert current.state == "failed"
+    assert not notes(scenario.a)
+
+
+def test_expired_preview_is_refused_and_cleanup_skips_a_locked_row(scenario):
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import timedelta
+
+    from django.core.exceptions import PermissionDenied
+    from django.db import connections
+    from django.utils import timezone
+
+    from skeleton.files.storage import private_storage
+    from skeleton.transfer.imports import confirm_import
+    from skeleton.transfer.models import TransferJob
+    from skeleton.transfer.retention import clean_transfers
+
+    upload(login(scenario.member), scenario.a, "code;title\nT-1;Teste\n")
+    run_pending_jobs()
+    item = transfer(scenario.a)
+    with system_context(reason="test:expire", organization_id=scenario.a.pk):
+        item.expires_at = timezone.now() - timedelta(seconds=1)
+        item.save(update_fields={"expires_at"})
+
+    def cleanup():
+        try:
+            with system_context(reason="test:cleanup", organization_id=scenario.a.pk):
+                return clean_transfers()
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with system_context(reason="test:confirm", organization_id=scenario.a.pk):
+            TransferJob.objects.select_for_update().get(pk=item.pk)
+            assert pool.submit(cleanup).result(timeout=10) == 0
+            assert private_storage().exists(item.file_key)
+            with pytest.raises(PermissionDenied):
+                confirm_import(user=scenario.member, transfer=item)
+        assert pool.submit(cleanup).result(timeout=10) == 1
+    assert transfer(scenario.a) is None
+
+
+def test_failed_storage_cleanup_keeps_the_reference_for_retry(scenario, monkeypatch):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from skeleton.files import storage
+    from skeleton.transfer.retention import clean_transfers
+
+    upload(login(scenario.member), scenario.a, "code;title\nS-1;Teste\n")
+    run_pending_jobs()
+    item = transfer(scenario.a)
+    later = timezone.now() + timedelta(days=30)
+
+    def unavailable(key):
+        raise storage.StorageError("unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, "delete", unavailable)
+        with pytest.raises(storage.StorageError), system_context(reason="test:expire", organization_id=scenario.a.pk):
+            clean_transfers(now=later)
+    assert transfer(scenario.a).file_key == item.file_key
+    with system_context(reason="test:retry", organization_id=scenario.a.pk):
+        assert clean_transfers(now=later) == 1
+        assert clean_transfers(now=later) == 0
+
+
 def test_preview_writes_nothing_and_apply_creates_every_row(scenario):
     client = login(scenario.member)
     before = note_audit_count(scenario.a)

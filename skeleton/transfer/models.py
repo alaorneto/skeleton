@@ -42,6 +42,7 @@ class TransferJob(OperationalRecord):
     report_key = models.CharField(max_length=300, blank=True, default="")
     filename = models.CharField(max_length=255, blank=True, default="")
     expires_at = models.DateTimeField()
+    stage_job_id = models.UUIDField(null=True, editable=False)
     immutable_fields = ("requester_id", "kind", "table_key")
 
     class Meta(OperationalRecord.Meta):

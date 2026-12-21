@@ -96,9 +96,16 @@ def e070():
 
 
 @pytest.fixture
-def registry_of_the_test():
+def registry_of_the_test(monkeypatch):
+    from django.apps import apps
+
+    from skeleton.system import registry
     from skeleton.testing.registries import isolated_search_providers
 
+    # These checks need an owner label and a searchable table, not the example app.
+    configs = (*apps.get_app_configs(), SimpleNamespace(label="example_notes"))
+    monkeypatch.setattr(apps, "get_app_configs", lambda: configs)
+    monkeypatch.setattr(registry, "all_specs", lambda: [fake_spec("example_notes.note", label="Notes", order=1)])
     with isolated_search_providers(keep_existing=False):
         yield
 
