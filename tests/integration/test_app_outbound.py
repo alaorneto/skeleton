@@ -18,6 +18,8 @@ from tests.integration.test_core_application_service import as_module
 pytestmark = [pytest.mark.usefixtures("skeleton_db"), pytest.mark.needs_example_app]
 APP = "examples.notes.integrations"
 ACKS = "https://api.notes-provider.example/v1/acks"
+# Split so the private-key detector of the hooks does not take a test marker for a key.
+KEY_HEADER = "-----BEGIN " + "PRIVATE KEY-----"
 
 
 @pytest.fixture
@@ -163,3 +165,19 @@ def test_e065_reports_a_declared_port_the_instance_does_not_allow(settings, monk
     assert [error.id for error in app_integrations.outbound_port_checks()] == ["skeleton.E065"]
     settings.SKELETON_OUTBOUND_HTTP_PORTS = [443, 8443]
     assert app_integrations.outbound_port_checks() == []
+
+
+def test_a_client_certificate_reaches_the_transport_and_the_double_keeps_only_that_it_came(scenario):
+    """#1450: the pair goes to the transport; the double records that it came, never the PEM."""
+    from skeleton.service_api.outbound import ClientCertificate
+
+    pair = ClientCertificate("-----BEGIN CERTIFICATE-----\nAA\n-----END CERTIFICATE-----\n", KEY_HEADER + "\nAA\n")
+    with outbound_double() as outbound:
+        outbound.respond("POST", ACKS, status=201, json={})
+        outbound.respond("POST", ACKS, status=201, json={})
+        in_job(scenario.a, lambda: call(method="POST", url=ACKS, body="{}", client_certificate=pair))
+        in_job(scenario.a, lambda: call(method="POST", url=ACKS, body="{}"))
+    assert [item.client_certificate for item in outbound.requests] == [True, False]
+    assert "PRIVATE" not in repr(outbound.requests[0])
+    with outbound_double(), pytest.raises(InvalidInput):
+        in_job(scenario.a, lambda: call(method="POST", url=ACKS, client_certificate="pem"))

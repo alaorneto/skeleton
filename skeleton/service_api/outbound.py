@@ -13,6 +13,10 @@ already warns statically). Call it from a job, an event consumer or a command; a
 destination is final (``refused:<code>``), a network failure is ``Unavailable`` and the job retries.
 Neither the body nor the headers are ever logged.
 
+Since 0.36.0 (#1450) a request may present a client certificate (``ClientCertificate``) to a host
+that asks for mutual TLS, such as the national NFS-e issuer: the app brings the chain and the key
+from its own vault; the core keeps neither.
+
 ``transport`` is the single seam tests replace (``skeleton.testing.outbound.outbound_double``);
 production never changes it.
 """
@@ -40,6 +44,45 @@ MAX_RESPONSE_BYTES = 1024 * 1024
 MAX_REQUEST_BYTES = 1024 * 1024
 MAX_HEADERS = 50
 _HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,100}\Z")
+MAX_PEM_CHARS = 64 * 1024
+
+
+@dataclass(frozen=True, slots=True)
+class ClientCertificate:
+    """A client certificate for mutual TLS (#1450): the PEM chain (the entity's certificate first) and its key.
+
+    The key is PEM, not encrypted. It lives only in the caller's memory and, for the handshake, in
+    an owner-only temporary file removed before the connection; its ``repr`` never shows it.
+    """
+
+    certificate_chain_pem: str
+    private_key_pem: str
+
+    def __repr__(self) -> str:
+        return "ClientCertificate(certificate_chain_pem=..., private_key_pem=<hidden>)"
+
+
+def _client_certificate(value: Any) -> tuple[bytes, bytes] | None:
+    if value is None:
+        return None
+    invalid = InvalidInput({"client_certificate": [gettext("Certificado de cliente inválido.")]})
+    if not isinstance(value, ClientCertificate):
+        raise invalid
+    chain, key = value.certificate_chain_pem, value.private_key_pem
+    if (
+        not isinstance(chain, str)
+        or not isinstance(key, str)
+        or not 0 < len(chain) <= MAX_PEM_CHARS
+        or not 0 < len(key) <= MAX_PEM_CHARS
+        or "-----BEGIN CERTIFICATE-----" not in chain
+        or not re.search(r"-----BEGIN (RSA |EC )?PRIVATE KEY-----", key)
+        or "ENCRYPTED" in key
+    ):
+        raise invalid
+    try:
+        return chain.encode("ascii"), key.encode("ascii")
+    except UnicodeEncodeError:
+        raise invalid from None
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,11 +113,24 @@ class OutboundResponse:
 
 
 def _default_transport(
-    method: str, url: str, *, headers: Mapping[str, str], body: bytes | None, max_response_bytes: int
+    method: str,
+    url: str,
+    *,
+    headers: Mapping[str, str],
+    body: bytes | None,
+    max_response_bytes: int,
+    client_certificate: tuple[bytes, bytes] | None = None,
 ) -> Any:
     from skeleton.common import outbound_http
 
-    return outbound_http.request(method, url, headers=headers, body=body, max_response_bytes=max_response_bytes)
+    return outbound_http.request(
+        method,
+        url,
+        headers=headers,
+        body=body,
+        max_response_bytes=max_response_bytes,
+        client_certificate=client_certificate,
+    )
 
 
 transport = _default_transport
@@ -160,8 +216,12 @@ class OutboundService(ServiceAPI):
         headers: Mapping[str, str] | tuple[tuple[str, str], ...] = (),
         body: bytes | str | None = None,
         max_response_bytes: int = DEFAULT_RESPONSE_BYTES,
+        client_certificate: ClientCertificate | None = None,
     ) -> OutboundResponse:
         """Send one request of the calling app to a host of its ``runtime.outbound_hosts``.
+
+        ``client_certificate`` (desde 0.36.0, #1450) apresenta o certificado de cliente no handshake
+        TLS de um host que pede TLS mútuo; a chave nunca é gravada nem registrada.
 
         Autorização: a app chamadora, ativa na organização, e só os hosts (e portas) que o
         manifesto dela declara; recusada durante uma requisição HTTP (chame de um job, consumidor
@@ -170,7 +230,8 @@ class OutboundService(ServiceAPI):
         ``refused:<código>`` para destino recusado pelo cliente de saída (``scheme``, ``port``,
         ``blocked_address``, ``unresolvable``, ``invalid_url``), ``outbound_in_request`` dentro de
         uma requisição e ``caller_not_app`` fora de uma app; InvalidInput para método, cabeçalho,
-        corpo ou limite inválidos; Unavailable com app desativada ou falha de rede
+        corpo, limite ou certificado de cliente inválidos (o ``ssl`` recusou o par: sem detalhe);
+        Unavailable com app desativada ou falha de rede
         (``network_error``, com nova tentativa do job).
         Efeitos: uma requisição HTTPS ao provedor (efeito externo, pelo menos uma vez quando o job
         repete); nada é gravado e nada do corpo ou dos cabeçalhos vai para o log.
@@ -192,6 +253,8 @@ class OutboundService(ServiceAPI):
             raise InvalidInput({"max_response_bytes": [gettext("Use de 1 byte a 1 MiB.")]})
         destination = _destination(url, get_app(caller).outbound_hosts)
         sent_headers, sent_body = _headers(headers), _body(body)
+        identity = _client_certificate(client_certificate)
+        extra = {"client_certificate": identity} if identity is not None else {}
         try:
             response = transport(
                 method.upper(),
@@ -199,7 +262,10 @@ class OutboundService(ServiceAPI):
                 headers=sent_headers,
                 body=sent_body,
                 max_response_bytes=max_response_bytes,
+                **extra,
             )
+        except outbound_http.ClientCertificateRejected:
+            raise InvalidInput({"client_certificate": [gettext("Certificado de cliente inválido.")]}) from None
         except outbound_http.OutboundRequestRefused as exc:
             raise Forbidden(gettext("Destino recusado."), code=f"refused:{exc.code}") from None
         except outbound_http.OutboundRequestFailed:

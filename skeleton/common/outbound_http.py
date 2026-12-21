@@ -25,8 +25,11 @@ import concurrent.futures
 import functools
 import http.client
 import ipaddress
+import os
+import shutil
 import socket
 import ssl
+import tempfile
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -46,6 +49,10 @@ _CGNAT = ipaddress.ip_network("100.64.0.0/10")
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 Address = ipaddress.IPv4Address | ipaddress.IPv6Address
 Resolver = Callable[..., Sequence[tuple[Any, ...]]]
+
+
+class ClientCertificateRejected(Exception):  # noqa: N818 - named after what happened
+    """``ssl`` refused the client certificate or its key (#1450); never carries their content."""
 
 
 class OutboundRequestRefused(Exception):
@@ -76,6 +83,33 @@ class OutboundResponse:
 def _tls_context() -> ssl.SSLContext:
     """The default client context (system CAs, hostname check), built once per process."""
     return ssl.create_default_context()
+
+
+def _client_context(chain_pem: bytes, key_pem: bytes, base: ssl.SSLContext | None = None) -> ssl.SSLContext:
+    """A context of its own for one request with a client certificate (#1450).
+
+    ``ssl`` loads a certificate chain only from a file: the chain and the key go to owner-only
+    files of a private temporary directory, are read and removed in this block, before any
+    connection; nothing of them is logged or raised. ``base`` is for tests (a local CA).
+    """
+    context = base if base is not None else ssl.create_default_context()
+    folder = tempfile.mkdtemp(prefix="skeleton-tls-")
+    try:
+        os.chmod(folder, 0o700)
+        paths = []
+        for name, data in (("chain.pem", chain_pem), ("key.pem", key_pem)):
+            path = os.path.join(folder, name)
+            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(descriptor, "wb") as handle:
+                handle.write(data)
+            paths.append(path)
+        try:
+            context.load_cert_chain(certfile=paths[0], keyfile=paths[1])
+        except (ssl.SSLError, ValueError, OSError):
+            raise ClientCertificateRejected() from None
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    return context
 
 
 class _AbortableConnection:
@@ -275,8 +309,12 @@ def request(
     body: bytes | None = None,
     resolver: Resolver | None = None,
     max_response_bytes: int = MAX_RESPONSE_BYTES,
+    client_certificate: tuple[bytes, bytes] | None = None,
 ) -> OutboundResponse:
     """Send one request to a validated destination; redirects come back as plain 3xx responses.
+
+    ``client_certificate`` is ``(chain_pem, key_pem)`` for a destination that asks for mutual TLS
+    (#1450); ``ClientCertificateRejected`` when ``ssl`` refuses the pair, before any connection.
 
     The exchange after name resolution (connection, TLS handshake, request, response headers and
     body) ends within ``TOTAL_TIMEOUT`` seconds, however slowly the destination answers; past it
@@ -289,7 +327,8 @@ def request(
     destination = validate_url(url, resolver=resolver)
     connection: _PinnedHTTPSConnection | _PinnedHTTPConnection
     if destination.scheme == "https":
-        connection = _PinnedHTTPSConnection(destination, _tls_context())
+        context = _client_context(*client_certificate) if client_certificate is not None else _tls_context()
+        connection = _PinnedHTTPSConnection(destination, context)
     else:
         connection = _PinnedHTTPConnection(destination)
     # ``CONNECT_TIMEOUT``/``READ_TIMEOUT`` bound each socket operation; this timer bounds their sum.
