@@ -55,6 +55,7 @@ Métodos de `ExternalAccessService` ([API de serviços](service-api.md#catálogo
 | `/portal/<org>/apps/<label>/...` | Páginas de portal da app (`runtime.portal_urls`), no namespace `<label>_portal` |
 | `/api/v1/portal/<org>/apps/<label>/...` | API de portal da app (`runtime.portal_api_urls`), no namespace `<label>_portal_api`, somente por sessão |
 | `/portal/invite/<org>/<token>/` | Aceite de convite para o portal (no host da organização, aceito apenas para a organização do próprio site) |
+| `/portal/<org>/files/<id>/`, `/portal/<org>/documents/<id>/` | Download de um anexo ([#534](#anexos-534)) ou de um documento gerado ([#1445](#documentos-gerados-1445)), decidido pelo leitor externo da tabela |
 
 - **Contexto.** Em `/portal/<org>/` e `/api/v1/portal/<org>/`, o middleware de tenant abre `external_context` em vez de `tenant_context`. Qualquer impedimento — ausência de acesso, membro sem acesso externo, portal desligado, outra organização ou uso de token Bearer — responde 404 (enquanto páginas redirecionam usuários anônimos para o login). A raiz `portal/` é reservada e não pode ser capturada por apps, assim como `platform/` e `admin/`.
 - **Estado da cobrança.** Se a organização estiver `suspended`, o portal exibe uma página neutra de serviço indisponível (503); se estiver `restricted`, opera em modo somente leitura (`GET` funciona e métodos não seguros retornam 403).
@@ -67,6 +68,10 @@ Métodos de `ExternalAccessService` ([API de serviços](service-api.md#catálogo
 ## Anexos (#534)
 
 Uma tabela libera anexos no portal declarando `AttachmentPolicy(max_bytes=..., types=(...), external_reader=pode_ler)`, em que `pode_ler(record, user)` verifica a ligação definida pela app (por exemplo, confirmando que o registro pertence ao cliente vinculado àquela pessoa e já foi liberado). O download ocorre em `/portal/<org>/files/<attachment_id>/`, e `FileService().external_download_url` gera o endereço ([arquivos](files.md#download-pelo-portal-534)). O portal não permite upload, remoção nem links públicos.
+
+## Documentos gerados (#1445)
+
+Uma tabela entrega no portal os documentos gerados dos seus registros (o PDF de uma receita, de um recibo) declarando `DocumentPolicy(..., external_reader=pode_ler)`, com a mesma regra dos anexos: `pode_ler(record, user)` confere a ligação da app com o registro alvo vivo, a cada pedido. O download ocorre em `/portal/<org>/documents/<document_id>/`, e `DocumentService().external_download_url` gera o endereço ([documentos](documents.md#download-pelo-portal-1445)). Só sai documento `available`; pendente, com falha, de outra organização, de tabela sem leitor, de app desligada ou recusado pelo leitor responde 404, como o que não existe. Cada entrega fica no log de segurança só com o `sysid` do documento. O portal não emite nem refaz documentos.
 
 ## Notificações (#535)
 
@@ -112,7 +117,7 @@ A exportação de dados pessoais lista os acessos externos (organização, app, 
 
 - **Autoinscrição externa:** o acesso é concedido apenas por convite.
 - **Token Bearer para pessoa externa:** o portal funciona somente por sessão; tokens nunca abrem `external_context`.
-- **Upload, remoção ou restauração de anexos pelo portal**, assim como links públicos ou assinados de arquivo.
+- **Upload, remoção ou restauração de anexos pelo portal**, assim como links públicos ou assinados de arquivo, e **emissão de documentos pelo portal**.
 - **Central de notificações no portal:** avisos a pessoas externas seguem apenas por email.
 - **Gateway genérico de registros no portal** e qualquer privilégio de membro, mesmo para quem também seja membro da organização.
 - **MFA obrigatória por organização para pessoas externas:** prevalece a preferência individual da pessoa.

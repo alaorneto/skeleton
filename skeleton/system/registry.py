@@ -64,6 +64,11 @@ class DocumentPolicy:
     such as a formatted text field of the record with its images. Alone on a line of the body
     (``{descricao}``) such a placeholder prints the formatted text, images included; anywhere else
     it is escaped text like the others. The images must be of the record the document is issued from.
+
+    ``external_reader(record, user) -> bool`` (#1445), declared in code, lets an external person
+    download in the portal the available documents of a record when it answers true, decided from
+    the live target on every request, like ``AttachmentPolicy.external_reader``; without it, no
+    document of the table ever leaves through the portal.
     """
 
     fields: tuple[str, ...] = ()
@@ -71,6 +76,7 @@ class DocumentPolicy:
     templates: tuple[str, ...] | None = None
     issue_action: str = "update"
     markdown_fields: tuple[str, ...] = ()
+    external_reader: Callable[[Any, Any], bool] | None = None
 
     def __post_init__(self):
         import re
@@ -93,6 +99,8 @@ class DocumentPolicy:
             raise ValueError("DocumentPolicy.issue_action is read, create or update.")
         if self.values is not None and not callable(self.values):
             raise TypeError("DocumentPolicy.values must be callable.")
+        if self.external_reader is not None and not callable(self.external_reader):
+            raise TypeError("DocumentPolicy.external_reader must be callable.")
         if isinstance(self.markdown_fields, str) or not all(isinstance(name, str) for name in self.markdown_fields):
             raise TypeError("DocumentPolicy.markdown_fields must be a tuple of placeholder names.")
         object.__setattr__(self, "markdown_fields", tuple(self.markdown_fields))

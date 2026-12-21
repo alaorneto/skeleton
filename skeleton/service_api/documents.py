@@ -20,7 +20,7 @@ from django.contrib.auth.base_user import AbstractBaseUser
 
 from .base import ServiceAPI, service_method
 from .dto import DEFAULT_PAGE_SIZE, Page, as_utc, as_uuid, paginate
-from .errors import Conflict, InvalidInput, NotFound
+from .errors import Conflict, Forbidden, InvalidInput, NotFound
 
 
 @dataclass(frozen=True, slots=True)
@@ -236,6 +236,36 @@ class DocumentService(ServiceAPI):
             raise NotFound()
         return reverse(
             "documents:download",
+            kwargs={"organization_id": document.organization_id, "document_id": document.pk},
+        )
+
+    @service_method(read_only=True, since="0.35.0", allow_external=True)
+    def external_download_url(self, *, actor: AbstractBaseUser, document_id: UUID) -> str:
+        """The portal download path of an ``available`` document, for an external person (#1445).
+
+        The view of the path authorizes again on every request, exactly like this method.
+
+        Autorização: só no portal; o ``external_reader`` da ``DocumentPolicy`` da tabela decide pelo
+        registro alvo vivo, a app da tabela precisa estar ativa e o documento ``available``.
+        Erros: NotFound para documento inexistente, de outra organização, de tabela sem leitor externo,
+        quando o leitor nega ou ainda não disponível (pendente, em geração ou com falha); Forbidden
+        fora do portal.
+        Efeitos: nenhum.
+        """
+        from django.http import Http404
+        from django.urls import reverse
+
+        from skeleton.documents.services import external_document
+        from skeleton.tenancy.context import current_context
+
+        if not current_context().external:
+            raise Forbidden(code="external_only")
+        try:
+            document = external_document(as_uuid(document_id, field="document_id"), user=actor)
+        except Http404:
+            raise NotFound() from None
+        return reverse(
+            "documents:portal-download",
             kwargs={"organization_id": document.organization_id, "document_id": document.pk},
         )
 

@@ -290,7 +290,7 @@ O núcleo expõe sua própria API de serviços em submódulos de `skeleton.servi
 | `NotificationService` | `skeleton.service_api.notifications` | `notify`, `settings`, `unread_count`, `inbox`, `mark_read`, `archive` | [#107](https://github.com/alaorneto/skeleton/issues/107) |
 | `JobService`, `EventService` | `skeleton.service_api.jobs`, `skeleton.service_api.events` | `enqueue`, `publish` | [#108](https://github.com/alaorneto/skeleton/issues/108) |
 | `FileService` | `skeleton.service_api.files` | `attach`, `list`, `download_url`, `external_download_url`, `remove`, `inline_image_upload`, `upload_inline_image`, `bind_inline_images` | [#109](https://github.com/alaorneto/skeleton/issues/109) |
-| `DocumentService` | `skeleton.service_api.documents` | `list_templates`, `issue`, `get`, `list_for_record`, `download_url`, `content`, `derive` | [#1187](https://github.com/alaorneto/skeleton/issues/1187), [#1356](https://github.com/alaorneto/skeleton/issues/1356), [#1394](https://github.com/alaorneto/skeleton/issues/1394) |
+| `DocumentService` | `skeleton.service_api.documents` | `list_templates`, `issue`, `get`, `list_for_record`, `download_url`, `external_download_url`, `content`, `derive` | [#1187](https://github.com/alaorneto/skeleton/issues/1187), [#1356](https://github.com/alaorneto/skeleton/issues/1356), [#1394](https://github.com/alaorneto/skeleton/issues/1394), [#1445](https://github.com/alaorneto/skeleton/issues/1445) |
 | `CommentService` | `skeleton.service_api.comments` | `comments`, `add_comment`, `edit_comment`, `delete_comment`, `restore_comment` | [#187](https://github.com/alaorneto/skeleton/issues/187) |
 | `SearchService` | `skeleton.service_api.search` | `search`, `record_recent_access` | [#583](https://github.com/alaorneto/skeleton/issues/583), [#1384](https://github.com/alaorneto/skeleton/issues/1384) |
 | `SequenceService` | `skeleton.service_api.sequences` | `next_number` | [#155](https://github.com/alaorneto/skeleton/issues/155) |
@@ -496,7 +496,7 @@ Apps nunca acessam o storage diretamente. O alvo pode ser uma tabela exposta ou 
 
 ### DocumentService
 
-Emite [documentos para impressão](documents.md#emissão) em PDF a partir de registros de tabelas que declaram `DocumentPolicy`, autorizados pelo registro alvo como no `FileService`. A renderização roda sempre no job `documents.render`: `issue` só valida e enfileira, e o documento volta `pending`. Os métodos têm `since="0.22.0"`, menos `content`, de 0.30.0, e `derive`, de 0.31.0. O `DocumentInfo` traz `derived_from` e `derivation_label` desde 0.31.0 (vazios num documento renderizado).
+Emite [documentos para impressão](documents.md#emissão) em PDF a partir de registros de tabelas que declaram `DocumentPolicy`, autorizados pelo registro alvo como no `FileService`. A renderização roda sempre no job `documents.render`: `issue` só valida e enfileira, e o documento volta `pending`. Os métodos têm `since="0.22.0"`, menos `content`, de 0.30.0, `derive`, de 0.31.0, e `external_download_url`, de 0.35.0. O `DocumentInfo` traz `derived_from` e `derivation_label` desde 0.31.0 (vazios num documento renderizado).
 
 ```python
 from skeleton.service_api.documents import DocumentService
@@ -523,6 +523,7 @@ info = documents.issue(
 | `get(*, actor, document_id) -> DocumentInfo` | leitura do alvo, conferida a cada chamada | `NotFound` |
 | `list_for_record(*, actor, table_key, record_id, cursor=None, page_size=25) -> Page[DocumentInfo]` | leitura do alvo; mais novos primeiro | `NotFound`, `InvalidInput` |
 | `download_url(*, actor, document_id) -> str` | leitura do alvo e documento `available`; a view reautoriza a cada pedido | `NotFound` (inclusive pendente, em geração ou com falha) |
+| `external_download_url(*, actor, document_id) -> str` | apenas no portal (`allow_external=True`): o `external_reader` de `DocumentPolicy` decide pelo registro alvo vivo, a app da tabela ativa e o documento `available`; a view do portal reautoriza a cada pedido ([#1445](documents.md#download-pelo-portal-1445)) | `NotFound` (inclusive tabela sem leitor, leitor que nega, pendente ou com falha); `Forbidden("external_only")` fora do portal |
 | `content(*, actor, document_id) -> bytes` | leitura do alvo e documento `available`, como em `download_url`; chame num job, porque lê o armazenamento | `NotFound` (como em `download_url`); `Conflict("document_changed")` (o arquivo sumiu do armazenamento ou difere do tamanho ou do SHA-256 gravados ao selar) |
 | `derive(*, actor, document_id, content, label, idempotency_key) -> DocumentInfo` | leitura do alvo e documento de origem `available`, como em `content`; chame num job, porque grava no armazenamento | `NotFound` (como em `content`); `InvalidInput` (conteúdo que não é `bytes`, não começa com o original, só o repete, cresce mais de 2 MiB ou não termina em `%%EOF`; etiqueta vazia ou com mais de 80 caracteres; chave inválida); `Conflict("document_changed")`, `Conflict("quota_exceeded")` e `Conflict("idempotency_conflict")` (a chave já usada com outra origem ou outro conteúdo) |
 

@@ -138,6 +138,49 @@ def readable_document(document_id: Any, *, user: Any) -> Document:
     return document
 
 
+def external_document(document_id: Any, *, user: Any) -> Document:
+    """The available document an external person may download in the portal (#1445); otherwise 404.
+
+    Only in the portal's context. The table's ``DocumentPolicy.external_reader`` decides from the
+    live target record, on every call; a document still pending, rendering or failed, one of a
+    table without the reader or of an app turned off, a deleted target and a document of another
+    organization (out of reach of the context) all look like a missing one.
+    """
+    from skeleton.system.applications import require_application_enabled
+    from skeleton.system.registry import get_spec
+    from skeleton.tenancy.context import current_context
+
+    if not current_context().external:
+        raise Http404
+    try:
+        document = (
+            Document.objects.select_related("target_table")
+            .filter(pk=document_id, state=Document.State.AVAILABLE)
+            .exclude(storage_key="")
+            .first()
+        )
+    except (ValidationError, ValueError):
+        document = None
+    if document is None or not document.target_table.model_label:
+        raise Http404
+    try:
+        spec = get_spec(document.target_table.model_label)
+    except (KeyError, LookupError, TypeError):
+        raise Http404 from None
+    policy = getattr(spec, "documents", None) if spec is not None else None
+    reader = getattr(policy, "external_reader", None)
+    if reader is None:
+        raise Http404
+    try:
+        require_application_enabled(spec.model._meta.app_label)
+    except PermissionDenied:  # ApplicationUnavailable included.
+        raise Http404 from None
+    record = spec.model.objects.filter(pk=document.target_sysid).first()
+    if record is None or not reader(record, user):
+        raise Http404
+    return document
+
+
 def offered_templates(spec: Any) -> list[Resolved]:
     """The templates a person may choose for this table: the allowed active ones, default first."""
     from .templates import active_templates
