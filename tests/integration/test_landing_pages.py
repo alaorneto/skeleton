@@ -286,6 +286,16 @@ def test_the_editor_chooses_the_page_and_fills_its_fields(subtests):
         add = reverse("platform:appearance-home-add") + "?type=text"
         assert post(client, add, {"revision": saved.revision, "body": "Guardado"}).status_code == 302
         assert current_home_page().landing == saved.landing and len(current_home_page().blocks) == 1
+        assert post(client, add, {"revision": current_home_page().revision, "body": "Segundo"}).status_code == 302
+        for operation, index, extra in (
+            ("edit", 1, {"body": "Editado"}),
+            ("move", 1, {"direction": "up"}),
+            ("delete", 0, {}),
+        ):
+            url = reverse(f"platform:appearance-home-{operation}", args=[index])
+            assert post(client, url, {"revision": current_home_page().revision, **extra}).status_code == 302
+            assert current_home_page().landing == saved.landing, operation
+        assert [block["body"] for block in current_home_page().blocks] == ["Guardado"]
     publish = {"revision": current_home_page().revision, "published": "on"}
     assert post(client, reverse("platform:appearance-home-publish"), publish).status_code == 302
     assert "Um título" in Client().get("/").content.decode()

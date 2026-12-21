@@ -81,5 +81,9 @@ def test_the_administrator_chooses_only_among_the_offered(scenario):
     assert "value_headline" in client.get(f"{editor}landing/fields/").content.decode()
     preview = client.get(f"{editor}preview/")
     assert preview.status_code == 200 and "sandbox" in preview["Content-Security-Policy"]
-    other = login(scenario.admin_b, password=FIXTURE_PASSWORD)
-    assert other.get(f"{editor}landing/fields/").status_code in (403, 404)
+    for person in (scenario.member, scenario.admin_b):  # A member who does not manage, and another tenant.
+        other = login(person, password=FIXTURE_PASSWORD)
+        assert other.get(editor).status_code == 404 and other.get(f"{editor}landing/fields/").status_code == 404
+        data = {"revision": 1, "key": "", "csrfmiddlewaretoken": other.cookies["csrftoken"].value}
+        assert other.post(f"{editor}landing/", data).status_code == 404
+    assert "value_headline" in client.get(f"{editor}landing/fields/").content.decode()

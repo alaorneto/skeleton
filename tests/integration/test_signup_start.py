@@ -50,6 +50,18 @@ def test_who_has_no_account_goes_through_it_and_comes_back(packages, settings): 
     assert anonymous.get("/").status_code == 200
 
 
+def test_the_choice_leaves_the_session_with_the_organization(packages):  # noqa: F811
+    client = signed_in(person("start-create@example.test"))
+    client.get(START, {"bundle": "essencial", "addons": "relatorios"})
+    client.get(SIGNUP)
+    assert KEY in client.session
+    data = {"name": "Início", "slug": "start-create", "bundle": "essencial", "addons": ["relatorios"]}
+    refused = client.post(SIGNUP, {**data, "action": "create"})
+    assert refused.status_code == 400 and KEY in client.session  # Nothing was created: the choice stays.
+    created = client.post(SIGNUP, {**data, "accept_terms": "on", "action": "create"})
+    assert created.status_code == 302 and KEY not in client.session
+
+
 def test_nothing_is_offered_while_the_signup_is_off(packages, settings):  # noqa: F811
     settings.SKELETON_ORGANIZATION_SIGNUP_ENABLED = False
     assert Client().get(START, {"bundle": "essencial"}).status_code == 404
