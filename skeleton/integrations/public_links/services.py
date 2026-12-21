@@ -12,7 +12,10 @@ The handler gets a ``PublicLinkVisit`` (organization, scope, record, method, for
 request, the session or a member.
 
 A link of a permanent scope (#1404) has no validity and answers only GET (and HEAD): a POST gets the
-neutral refusal without calling the handler. A GET hands the handler the query parameters the scope
+neutral refusal without calling the handler, unless the scope declares ``accepts_post`` (#1453, a
+kiosk): then the POST reaches the handler without spending a use, and each refused answer (4xx)
+counts one failure of the link; with ``failure_limit`` failures in the hour, the link answers 429
+without calling the handler until the window passes. A GET hands the handler the query parameters the scope
 declares (``runtime.public_links[].query``), the first value of each, cut at ``QUERY_VALUE_LENGTH``.
 A handler that answers ``PublicLinkDocument`` gets the document of the core attached to the link
 (``attach``), checked against its seal; without one, the neutral refusal.
@@ -37,6 +40,7 @@ REASON = "public_link:validated"
 MAX_USES = 100
 MAX_DAYS = 90
 ATTEMPTS_PER_MINUTE = 30
+FAILURE_WINDOW_S = 3600
 QUERY_VALUE_LENGTH = 256
 SAFE_METHODS = ("GET", "HEAD")
 
@@ -169,6 +173,22 @@ def throttle(organization_id: Any, token: Any, ip: str | None) -> None:
             raise TooManyAttempts()
 
 
+def _failure_key(link: Any) -> str:
+    return f"public_link:failures:{link.pk}"
+
+
+def posting_limit(link: Any) -> int | None:
+    """The refused answers an hour a permanent link of a scope with ``accepts_post`` takes; ``None`` otherwise."""
+    from skeleton.system.app_registry import get_app
+
+    if not link.permanent:
+        return None
+    try:
+        return dict(get_app(link.app_label).posting_public_links).get(link.scope)
+    except KeyError:
+        return None
+
+
 def _usable(link: Any, now: datetime) -> PublicLinkRegistration:
     from skeleton.system.app_registry import get_app
     from skeleton.system.applications import require_application_enabled
@@ -245,9 +265,18 @@ def visit(
     link = links.first()
     registration = _usable(link, now)
     posted = method == "POST"
+    failures_left = 0
+    limit = posting_limit(link)
     if posted and link.permanent:
-        # A permanent link has no uses to spend: it only shows (#1404).
-        raise InvalidPublicLink()
+        if limit is None:
+            # A permanent link has no uses to spend: it only shows (#1404).
+            raise InvalidPublicLink()
+        from skeleton.common.ratelimit import peek
+
+        failures_left = limit - peek(_failure_key(link), window_s=FAILURE_WINDOW_S)
+        if failures_left <= 0:
+            # A kiosk tried too many times (#1453): the same 429 as the address limit, without the handler.
+            raise TooManyAttempts()
     from skeleton.service_api.public_links import PublicLinkDocument, PublicLinkVisit
     from skeleton.tenancy.site import shareable_url
 
@@ -266,11 +295,18 @@ def visit(
             permanent=link.permanent,
             has_document=link.document_id is not None,
             url=shareable_url(None, link.organization_id, f"/l/{link.organization_id}/{token}/") or "",
+            failures_left=failures_left,
         )
     )
     if isinstance(answer, PublicLinkDocument):
         answer = document_response(link)
     status = getattr(answer, "status_code", None) or getattr(answer, "status", 200)
+    if posted and link.permanent:
+        if 400 <= int(status) < 500:
+            from skeleton.common.ratelimit import hit
+
+            hit(_failure_key(link), limit=limit or 1, window_s=FAILURE_WINDOW_S)
+        return answer
     if posted and int(status) < 400:
         # Counted under the row lock taken above; a refused form (4xx) spends nothing.
         link.uses += 1

@@ -58,6 +58,8 @@ def public_link(request, organization_id: UUID, token: str):
                 answer = render(request, answer.template, dict(answer.context), status=answer.status)
     except services.InvalidPublicLink:
         return _refused(request, 404)
+    except services.TooManyAttempts:
+        return _refused(request, 429)
     if not isinstance(answer, HttpResponse):
         raise TypeError("A public link handler returns an HttpResponse or a PublicLinkPage.")
     answer["Referrer-Policy"] = REFERRER_POLICY

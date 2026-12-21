@@ -27,7 +27,12 @@ from .limits import (
     PORTAL_CORE_MINIMUM,
     SERVICE_API_CORE_MINIMUM,
 )
-from .manifest import PERMANENT_PUBLIC_LINKS_CORE_MINIMUM, load_manifest, validate_manifest
+from .manifest import (
+    PERMANENT_PUBLIC_LINKS_CORE_MINIMUM,
+    POSTING_PUBLIC_LINKS_CORE_MINIMUM,
+    load_manifest,
+    validate_manifest,
+)
 from .primitives import _path, _specifier, _stable_id, canonical_json
 from .signing import _private_key
 from .zipio import read_member
@@ -88,6 +93,9 @@ def build_artifact(manifest, payloads, output_path, private_key_path):
         # A permanent public link or one that reads its query (#1404): only a core that serves them.
         if any("permanent" in entry or "query" in entry for entry in m["runtime"].get("public_links", ())):
             minimum = max(minimum, PERMANENT_PUBLIC_LINKS_CORE_MINIMUM, key=Version)
+        # A permanent public link that takes a form (#1453): only a core that answers its POST.
+        if any("accepts_post" in entry for entry in m["runtime"].get("public_links", ())):
+            minimum = max(minimum, POSTING_PUBLIC_LINKS_CORE_MINIMUM, key=Version)
         m["compatibility"]["skeleton"] = _specifier(m["compatibility"]["skeleton"] + ",>=" + minimum)
     m["files"] = []
     contents = {}
