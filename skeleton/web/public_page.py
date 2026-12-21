@@ -23,9 +23,9 @@ def _plans(blocks: list[dict[str, Any]], scope: str) -> dict[str, Any]:
     """The packages for the ``plans`` blocks, read only when the page has one."""
     if not any(block.get("type") == "plans" for block in blocks):
         return {}
-    from .landing import _offers_context
+    from .landing import _offers, _offers_context
 
-    names, _by_code = _offers_context(scope)
+    names, _by_code = _offers_context(_offers(scope))
     return {"packages": names["packages"], "addons": names["addons"]}
 
 

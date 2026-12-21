@@ -125,6 +125,19 @@ Uma versão maior com o mesmo `id` atualiza a landing page, e as páginas que a 
    ```
 
 4. Na suíte da app, chame `skeleton.testing.appearance.assert_app_landing_pages_valid("acme_vendas")`.
+5. Teste também o que a página mostra em cada situação. `render_app_landing_page` a desenha com o mesmo código do site, sem banco, e com os pacotes que o teste informar:
+
+   ```python
+   from skeleton.testing.appearance import landing_offer, render_app_landing_page
+
+   basico = landing_offer("basico", "Básico", amount=9900, members=5)  # Centavos; sem amount, sem preço.
+   html = render_app_landing_page("acme_vendas", "aurora", values={"highlight": "basico"}, offers=[basico])
+   assert "/organizations/new/start/?bundle=basico" in html
+   fechado = render_app_landing_page("acme_vendas", "aurora", signup=False)
+   assert "/organizations/new/" not in fechado
+   ```
+
+   Importe só o kit: `skeleton.appearance` e `skeleton.common.landing_template` não são superfície para apps (`W019`).
 
 Cada app traz até 4. `package build` recusa uma landing page inválida, `package doctor` a aponta (`landing_page_invalid`) e, na carga, [`skeleton.E078`](checks.md) avisa e ela fica fora da lista. A landing page existe enquanto a app estiver instalada: instalar a app não publica nada, e desinstalar devolve a página aos blocos.
 

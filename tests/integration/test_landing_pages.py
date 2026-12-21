@@ -17,7 +17,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from skeleton.common.exceptions import ConcurrentUpdate
-from skeleton.testing.appearance import assert_app_landing_pages_valid
+from skeleton.testing.appearance import assert_app_landing_pages_valid, landing_offer, render_app_landing_page
 from tests.integration.appearance_support import acting, login, member, platform_admin
 from tests.landing_support import APP_ID, files, make_zip, manifest, register_landing_app, unregister_landing_app
 
@@ -310,6 +310,28 @@ def test_the_editor_chooses_the_page_and_fills_its_fields(subtests):
 
 
 # ----------------------------------------------------------------------------------- apps, console and example
+
+
+def test_the_kit_draws_the_page_as_the_site_does(landing_app, subtests):
+    def draw(**options):
+        return render_app_landing_page("landing_demo", "aurora", product_name="Acme", **options)
+
+    base = landing_offer("essencial", "Essencial", amount=12345, members=5)
+    extra = landing_offer("relatorios", "Relatórios", addon=True, amount=678)
+    chosen = {"main": "essencial", "extra": "relatorios", "headline": "<b>Oi</b>", "site": "javascript:x"}
+    with subtests.test("packages and prices of the test"):
+        html = draw(values=chosen, offers=[base, extra])
+        assert "/organizations/new/start/?bundle=essencial" in html and "addons=relatorios" in html
+        assert "123,45" in html and "&lt;b&gt;Oi" in html and "javascript:" not in html
+    with subtests.test("without a price"):
+        html = draw(values=chosen, offers=[landing_offer("essencial", "Essencial")])
+        assert "?bundle=essencial" in html and "R$" not in html
+    with subtests.test("a closed signup and an organization offer nothing"):
+        for html in (draw(values=chosen, offers=[base], signup=False), draw(values=chosen, organization_name="Beta")):
+            assert "/organizations/new/" not in html and "123,45" not in html
+        assert "Beta" in html
+    with subtests.test("a page that does not exist"), pytest.raises(AssertionError, match="outra"):
+        render_app_landing_page("landing_demo", "outra")
 
 
 def test_the_kit_and_the_check_name_every_problem(tmp_path):

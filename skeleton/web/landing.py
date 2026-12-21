@@ -88,13 +88,17 @@ def package_context(offer: Any, *, start_url: str) -> dict[str, Any]:
     }
 
 
-def _offers_context(scope: str) -> tuple[dict[str, Any], dict[str, Any]]:
-    """``(core names, packages by code)`` of the signup; empty on an organization's page or while it is off."""
-    from django.urls import reverse
-
+def _offers(scope: str) -> Any:
+    """What the signup offers now; ``None`` on an organization's page or while it is off."""
     from skeleton.tenancy.signup_offers import offers
 
-    found = offers() if scope == "platform" else None
+    return offers() if scope == "platform" else None
+
+
+def _offers_context(found: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+    """``(core names, packages by code)`` of the ``Offers`` found, or of a closed signup (``None``)."""
+    from django.urls import reverse
+
     if found is None:
         return {"signup": False, "signup_url": "", "packages": [], "addons": []}, {}
     start = reverse("web:organization-signup-start")
@@ -127,16 +131,17 @@ def _brand_context(request: Any, scope: str, organization_name: str) -> dict[str
 
 
 def landing_context(
-    request: Any, landing: Landing, values: Any, *, scope: str, organization_name: str = ""
+    landing: Landing, values: Any, *, found: Any, site_url: str, brand: dict[str, Any]
 ) -> dict[str, Any]:
+    """Every name a page may use."""
     from django.urls import reverse
 
-    names, by_code = _offers_context(scope)
+    names, by_code = _offers_context(found)
     context = {
         "year": str(timezone.localdate().year),
-        "site_url": f"{request.scheme}://{request.get_host()}",
+        "site_url": site_url,
         "login_url": reverse("account_login"),
-        **_brand_context(request, scope, organization_name),
+        **brand,
         **names,
     }
     for name, value in effective_values(landing, values).items():
@@ -148,6 +153,14 @@ def landing_context(
             context[f"{name}_digits"] = "".join(char for char in value if char.isdigit())
         context[name] = value
     return context
+
+
+def landing_html(
+    landing: Landing, values: Any, *, found: Any, site_url: str, brand: dict[str, Any], preview: str = ""
+) -> str:
+    """The document alone, without the policy; ``skeleton.testing.appearance`` also draws pages with it."""
+    context = landing_context(landing, values, found=found, site_url=site_url, brand=brand)
+    return render(landing.nodes, context, raw={"preview": preview} if preview else {})
 
 
 def _preview_bar(published: bool, back_url: str) -> str:
@@ -176,9 +189,15 @@ def landing_response(
     preview: tuple[bool, str] | None = None,
 ) -> HttpResponse:
     """The page of ``landing`` for this site; ``preview`` is ``(published, back_url)`` in the editor."""
-    context = landing_context(request, landing, values, scope=scope, organization_name=organization_name)
-    raw = {"preview": _preview_bar(*preview)} if preview is not None else {}
-    response = HttpResponse(render(landing.nodes, context, raw=raw))
+    html = landing_html(
+        landing,
+        values,
+        found=_offers(scope),
+        site_url=f"{request.scheme}://{request.get_host()}",
+        brand=_brand_context(request, scope, organization_name),
+        preview=_preview_bar(*preview) if preview is not None else "",
+    )
+    response = HttpResponse(html)
     response["Content-Security-Policy"] = landing_policy(request)
     # A sandboxed document may not ask to be isolated from who opened it: the browser refuses the page.
     response["Cross-Origin-Opener-Policy"] = "unsafe-none"
