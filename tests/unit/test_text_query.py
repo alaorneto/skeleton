@@ -74,15 +74,21 @@ def test_text_search_fragment_migration_is_recognized_without_importing():
 @pytest.mark.posix
 def test_text_search_build_requires_core_with_fragment_migration(tmp_path):
     from pathlib import Path
+    from shutil import copytree
 
     from skeleton.service_api import TEXT_SEARCH_CORE_MINIMUM
-    from skeleton.system.packages import build_package, validate_package
+    from skeleton.system.packages import build_package, canonical_json, load_manifest, validate_package
     from skeleton.versioning import version_satisfies
     from tests.unit.release_helpers import private_key
 
-    root = Path(__file__).resolve().parents[2] / "examples" / "notes"
+    # Keep the real fragment migration but isolate its floor from public-link features (#1453).
+    root = copytree(Path(__file__).resolve().parents[2] / "examples" / "notes", tmp_path / "notes")
+    manifest = root / "manifest.json"
+    source = load_manifest(manifest)
+    source["runtime"].pop("public_links", None)
+    manifest.write_bytes(canonical_json(source))
     private, public = private_key(tmp_path / "publisher.pem")
-    artifact = build_package(root, root / "manifest.json", tmp_path / "notes.skapp", private)
+    artifact = build_package(root, manifest, tmp_path / "notes.skapp", private)
     published = validate_package(artifact, {"skeleton-examples": public}).manifest
     required = published["compatibility"]["skeleton"]
     assert version_satisfies(TEXT_SEARCH_CORE_MINIMUM, required)
