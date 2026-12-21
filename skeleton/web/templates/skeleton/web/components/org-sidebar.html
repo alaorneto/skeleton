@@ -7,7 +7,7 @@ rotas da área, o menu de configuração. No topo, o seletor de organização (a
 dele o cabeçalho mantém o seu), num <details> sem script.
 Links não concedem acesso: cada tela revalida a autorização no servidor.
 {% endcomment %}
-{% url 'web:dashboard' organization_id as dashboard_url %}{% url 'web:organization-admin' organization_id as settings_hub_url %}
+{% url 'web:dashboard' organization_id as dashboard_url %}
 <div class="sidebar-wrapper pt-6 sm:pt-8">
   <button type="button" class="group sidebar-toggle hidden" data-collapse-toggle="org-sidebar" aria-controls="org-sidebar" aria-expanded="false">{% include "skeleton/web/components/icon.html" with name="menu" class="size-5 shrink-0" %}
     <span class="min-w-0 truncate">{{ current_organization.organization_name|default:_("Organização") }}</span>
@@ -32,13 +32,14 @@ Links não concedem acesso: cada tela revalida a autorização no servidor.
     {% if settings_area %}
     <ul class="sidebar-list">
       <li><a class="sidebar-link" href="{{ dashboard_url }}">{% include "skeleton/web/components/icon.html" with name="arrow-left" %}{% translate "Voltar para a organização" %}</a></li>
-      <li><a class="sidebar-link" href="{{ settings_hub_url }}"{% if request.resolver_match.view_name == "web:organization-admin" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="overview"|concept_icon %}{% translate "Visão geral" %}</a></li>
+      {# Quem não administra vê só "Você" (#1483): sem visão geral. #}
+      {% if administers_organization %}<li><a class="sidebar-link" href="{{ settings_home_url }}"{% if request.resolver_match.view_name == "web:organization-admin" %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="overview"|concept_icon %}{% translate "Visão geral" %}</a></li>{% endif %}
     </ul>
-    {# Áreas, não telas (#1323): as áreas do topo entram na lista acima; cada seção vira um título com as suas áreas, e as telas das apps ficam sob o nome da suíte ou "Apps". #}
+    {# Áreas, não telas (#1323): as áreas do topo entram na lista acima; cada seção vira um título com as suas áreas, inclusive as que as apps declaram (#1483). #}
     {% for heading in settings_rail %}
     {% if heading.label %}<p class="sidebar-heading{% if heading.icon_svg %} flex items-center gap-2{% endif %}" id="sidebar-settings-{{ heading.id }}">{% if heading.icon_svg %}{% include "skeleton/web/components/icon.html" with name="apps"|concept_icon app_icon_markup=heading.icon_svg class="size-4" %}{% endif %}{{ heading.label }}</p>{% endif %}
     <ul class="sidebar-list"{% if heading.label %} aria-labelledby="sidebar-settings-{{ heading.id }}"{% else %} aria-label="{% translate "Você" %}"{% endif %}>
-      {% for item in heading.entries %}<li><a class="sidebar-link" href="{{ item.url }}"{% if item.current %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name=item.icon|concept_icon app_icon_markup=item.icon_svg %}<span class="min-w-0 flex-1 truncate">{{ item.label }}</span></a></li>{% endfor %}
+      {% for item in heading.entries %}<li>{% include "skeleton/web/components/rail-link.html" with entry=item only %}</li>{% endfor %}
     </ul>
     {% endfor %}
     {% else %}{% organization_menu as organization_rail %}
@@ -58,6 +59,6 @@ Links não concedem acesso: cada tela revalida a autorização no servidor.
     <p class="px-3 text-sm/6 text-body-subtle">{% if organization_without_apps and can_manage_applications %}{% translate "Nenhum aplicativo em uso." %} <a href="{{ dashboard_url }}#apps-getting-started">{% translate "Comece por aqui" %}</a>{% elif organization_without_apps %}{% translate "Peça a quem administra a organização para liberar os aplicativos." %}{% else %}{% translate "Nenhum aplicativo disponível." %}{% endif %}</p>
     {% endif %}
     {% endif %}
-    {% if can_open_settings and not settings_area %}<div class="sidebar-foot"><a class="sidebar-link" href="{{ settings_hub_url }}">{% include "skeleton/web/components/icon.html" with name="configuration"|concept_icon %}{% translate "Configuração" %}</a></div>{% endif %}
+    {% if can_open_settings and not settings_area %}<div class="sidebar-foot"><a class="sidebar-link" href="{{ settings_home_url }}">{% include "skeleton/web/components/icon.html" with name="configuration"|concept_icon %}{% translate "Configuração" %}</a></div>{% endif %}
   </nav>
 </div>

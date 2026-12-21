@@ -23,7 +23,7 @@ def manifest():
         app_config_class="DemoConfig",
         service_classes=["DemoService"],
     )
-    value["compatibility"]["skeleton"] = ">=0.41.0,<1.0.0"
+    value["compatibility"]["skeleton"] = ">=0.42.0,<1.0.0"
     value["runtime"]["navigation"] = [
         {
             "label": "Meu fechamento",
@@ -72,8 +72,8 @@ def test_refusals_of_the_new_navigation_fields(manifest, subtests):
                 validate_manifest(value)
     with subtests.test(case="floor"):
         low = json.loads(canonical_json(manifest))
-        low["compatibility"]["skeleton"] = ">=0.40.0,<1.0.0"
-        with pytest.raises(PackageError, match="core minimum of 0.41.0"):
+        low["compatibility"]["skeleton"] = ">=0.41.0,<1.0.0"
+        with pytest.raises(PackageError, match="core minimum of 0.42.0"):
             validate_manifest(low)
 
 

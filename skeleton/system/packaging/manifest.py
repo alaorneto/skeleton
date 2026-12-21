@@ -230,8 +230,8 @@ MAX_MANY_OUTBOUND_HOSTS = 64
 
 # Order, extra gates and variants of a menu entry, and the app's own sections and areas of the
 # organization's settings rail (#1483).
-NAVIGATION_PROFILES_CORE_MINIMUM = "0.41.0"
-SETTINGS_AREAS_CORE_MINIMUM = "0.41.0"
+NAVIGATION_PROFILES_CORE_MINIMUM = "0.42.0"
+SETTINGS_AREAS_CORE_MINIMUM = "0.42.0"
 MAX_NAVIGATION_VARIANTS = 10
 MAX_NAVIGATION_ORDER = 10_000
 

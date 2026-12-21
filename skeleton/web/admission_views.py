@@ -627,7 +627,7 @@ def _domains_page(request, organization_id, form, *, status=200, error=None):
             "error": error,
             "breadcrumbs": [
                 {"label": gettext("Início"), "url": dashboard},
-                {"label": gettext("Domínios verificados")},
+                {"label": gettext("Domínios de e-mail")},
             ],
         },
         status=status,

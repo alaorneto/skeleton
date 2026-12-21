@@ -84,6 +84,8 @@ def test_access_screens_are_grouped_by_section_with_sibling_tabs(resource, secti
     assert [tab["resource"] for tab in current["tabs"] if tab["current"]] == [resource]
     html = response.content.decode()
     for sibling in siblings:
+        if sibling == resource:  # A list reached from its area's screens is not a tab of it (#1483).
+            continue
         url = reverse("web:access-list", kwargs={"organization_id": organization.pk, "resource": sibling})
         assert f'href="{url}"' in html
     assert [entry["id"] for entry in response.context["access_sections"] if entry["current"]] == [section]

@@ -6,10 +6,10 @@ every member reaches the hub; the administrative groups show only to whom opens 
 """
 
 from django.http import Http404
-from django.shortcuts import render
+from django.shortcuts import redirect, render
 from django.utils.translation import gettext
 
-from skeleton.web.navigation import can_open_settings, settings_navigation_for
+from skeleton.web.navigation import administers, can_open_settings, settings_navigation_for
 from skeleton.web.views import tenant_page
 
 __all__ = [
@@ -28,11 +28,14 @@ def organization_admin(request, organization_id):
 
     First what waits for a decision, then the numbers of the organization and the index of the areas.
     Every number and every pending item is read only for whom passes the gate of the screen it
-    leads to, in the tenant context of the request; a plain member sees only the index.
+    leads to, in the tenant context of the request. A plain member has nothing here to configure and
+    goes to their own membership (#1483).
     """
     groups = settings_navigation_for(request, organization_id)
     if not can_open_settings(groups):
         raise Http404
+    if not administers(groups):
+        return redirect("web:membership", organization_id=organization_id)  # A plain member has only "Você".
     return render(
         request,
         "skeleton/web/settings/hub.html",
@@ -77,7 +80,7 @@ def _overview_sections(groups):
         section = by_section.get(group["section"])
         if section is None:
             section = {
-                "id": group["section"] or "personal",
+                "id": group["section"].replace(".", "-") or "personal",
                 "label": group["section_label"] or gettext("Você"),
                 "icon_svg": "",
                 "cards": [],
@@ -100,7 +103,13 @@ def _overview_sections(groups):
             continue
         text = tabs[0]["description"] if len(tabs) == 1 else " · ".join(str(item["label"]) for item in tabs)
         section["cards"].append(
-            {"label": group["label"], "icon": group["icon"], "icon_svg": "", "url": group["url"], "text": text}
+            {
+                "label": group["label"],
+                "icon": group["icon"],
+                "icon_svg": group["icon_svg"],
+                "url": group["url"],
+                "text": text,
+            }
         )
     return sections
 
@@ -305,7 +314,7 @@ def home_page_editor(request, organization_id):
     from skeleton.web.page_editor import PageEditor
 
     # The administrator chooses among the widgets they see; any registered name stays valid (#624).
-    choices = tuple((widget.name, widget.label) for widget in visible_widgets(request.user))
+    choices = tuple((widget.name, widget.label) for widget in visible_widgets(request.user) if not widget.region)
     return PageEditor(
         kind=ORGANIZATION_HOME,
         store=_OrganizationPageStore(request.user, "home"),

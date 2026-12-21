@@ -4,7 +4,7 @@
 <div class="page-header"><div><p class="page-eyebrow">{% if platform %}{% translate "Plataforma" %}{% else %}{% translate "Configuração" %}{% endif %} {% translate "· Fluxos" %}</p>
 <h1>{{ item.label|default:"Catálogo de fluxos" }}</h1></div>
 {% if item %}<a href="{% if platform %}{% url 'platform:flows' %}{% else %}{% url 'flows:catalog' organization_id %}{% endif %}">{% translate "Todos os fluxos" %}</a>{% endif %}</div>
-{% if not platform %}{% include "skeleton/flows/_nav.html" %}{% endif %}
+{% if not platform %}{% include "skeleton/web/components/settings-tabs.html" %}{% endif %}
 {% for problem in problems %}<p role="alert">{{ problem }}</p>{% endfor %}
 {% if not item %}
 <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Fluxo" %}</th><th scope="col">{% translate "Aplicativo" %}</th><th scope="col">{% translate "Versão" %}</th><th scope="col">{% if platform %}{% translate "Disponibilidade" %}{% else %}{% translate "Processos abertos" %}{% endif %}</th></tr></thead><tbody>

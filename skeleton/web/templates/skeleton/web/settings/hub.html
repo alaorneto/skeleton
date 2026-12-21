@@ -3,14 +3,14 @@
 Visão geral da área de configuração da organização (#1323), no modelo da visão geral da plataforma:
 primeiro o que espera uma decisão, depois os números da organização e o índice das áreas do trilho,
 cada cartão dizendo o que há dentro. Números e pendências só aparecem para quem passa na porta da
-tela a que levam (skeleton/web/settings_views.py); o membro comum vê só o índice.
+tela a que levam (skeleton/web/settings_views.py). Quem só tem a seção Você não passa por aqui (#1483).
 {% endcomment %}{% block title %}{{ title }} · {{ site_name }}{% endblock %}
 {% block content %}
 <div class="page-header">
   <div class="min-w-0">
     <p class="page-eyebrow">{{ current_organization.organization_name|default:_("Organização") }}</p>
     <h1>{{ title }}</h1>
-    <p class="page-description">{% if shows_pending %}{% translate "A organização de relance: o que precisa de você e onde ajustar cada coisa." %}{% else %}{% translate "Suas preferências e o que você pode consultar nesta organização." %}{% endif %}</p>
+    <p class="page-description">{% if shows_pending %}{% translate "A organização de relance: o que precisa de você e onde ajustar cada coisa." %}{% else %}{% translate "O que você pode ajustar nesta organização." %}{% endif %}</p>
   </div>
 </div>
 {% if stats %}<dl class="stat-grid">
