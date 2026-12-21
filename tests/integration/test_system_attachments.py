@@ -125,3 +125,22 @@ def test_the_job_removes_the_current_revision_and_a_person_always_names_one(scen
     )
     listed = scenario.caller(lambda actor: FileService().list(actor=actor, table_key=KEY, record_id=note.pk))()
     assert listed.items == ()
+
+
+def test_the_owning_app_reads_the_bytes_in_its_job(scenario):
+    """#1469: the recording a job sends to a provider; another app and organization do not read it."""
+    note = scenario.create(scenario.a, owner=scenario.member, code="SA-6", title="T", visibility="organization")
+    attached = in_job(scenario.a, lambda: attach("examples.notes.integrations", note))
+    read = as_module("examples.notes.integrations", FileService().content)
+    content = in_job(scenario.a, lambda: read(actor=None, attachment_id=attached.sysid))
+    assert content.startswith(b"\x89PNG")
+    with pytest.raises(Forbidden) as other_app:
+        in_job(
+            scenario.a,
+            lambda: as_module("tests.anything", FileService().content)(actor=None, attachment_id=attached.sysid),
+        )
+    assert other_app.value.code == "caller_not_owner"
+    with pytest.raises(NotFound):
+        in_job(scenario.b, lambda: read(actor=None, attachment_id=attached.sysid))
+    member = scenario.caller(lambda actor: FileService().content(actor=actor, attachment_id=attached.sysid))()
+    assert member == content
