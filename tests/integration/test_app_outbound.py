@@ -101,6 +101,15 @@ def test_redirects_are_returned_not_followed_and_large_bodies_are_cut(scenario):
     assert (large.truncated, len(large.content())) == (True, 1024)
 
 
+def test_a_job_takes_a_file_up_to_16_mib(scenario):
+    """The photo a job downloads (#1463): past the old 1 MiB, within the new ceiling."""
+    body = b"x" * (3 * 1024 * 1024)
+    with outbound_double() as outbound:
+        outbound.respond("GET", ACKS, status=200, body=body)
+        taken = in_job(scenario.a, lambda: call(method="GET", url=ACKS, max_response_bytes=16 * 1024 * 1024))
+    assert (taken.truncated, len(taken.content())) == (False, len(body))
+
+
 def test_refusals_and_network_failures_keep_their_public_codes(scenario):
     with outbound_double() as outbound:
         outbound.refuse("GET", ACKS, code="blocked_address")
@@ -116,7 +125,7 @@ def test_invalid_input_is_refused(scenario):
     with outbound_double():
         for kwargs in (
             {"method": "CONNECT", "url": ACKS},
-            {"method": "GET", "url": ACKS, "max_response_bytes": 2 * 1024 * 1024},
+            {"method": "GET", "url": ACKS, "max_response_bytes": 16 * 1024 * 1024 + 1},
             {"method": "GET", "url": ACKS, "headers": {"X-Bad": "a\r\nInjected: 1"}},
             {"method": "GET", "url": ACKS, "headers": {"Bad Name": "x"}},
             {"method": "POST", "url": ACKS, "body": b"x" * (1024 * 1024 + 1)},
