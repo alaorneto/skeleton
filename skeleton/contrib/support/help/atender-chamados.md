@@ -8,7 +8,7 @@ A administração da organização põe as pessoas no grupo do perfil **Atendent
 
 Na página do chamado:
 
-- **Responder** envia uma mensagem e passa a vez para quem abriu (o chamado fica **Aguardando a organização**).
-- **Resolver** envia a solução. Quem abriu confirma ou reabre; sem resposta em 7 dias, o chamado fecha sozinho.
+- **Responder chamado** envia uma mensagem e passa a vez para quem abriu (o chamado fica **Aguardando a organização**).
+- **Resolver chamado** envia a solução. Quem abriu confirma ou reabre; sem resposta em 7 dias, o chamado fecha sozinho.
 
 A situação de cada chamado e quem deve agir aparecem na lista **Chamados**.

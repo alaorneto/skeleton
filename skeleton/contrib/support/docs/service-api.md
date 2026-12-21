@@ -25,7 +25,7 @@ Filas em que o ator pode abrir chamado agora. A fila da plataforma aparece para 
 Abre o chamado, gera o código e inicia o fluxo. Erros: `Forbidden(cannot_open)`; `InvalidInput` (fila, assunto até 200, texto até 20.000 no dialeto Markdown, categoria fora da fila, prioridade, chave); `Conflict(no_agents)` numa fila de organização sem o grupo de atendentes. A mesma `idempotency_key` de quem abriu devolve o primeiro chamado.
 
 #### `tickets(*, actor, queue=None, status=None, mine=False, page_size=25, cursor=None) -> Page[TicketSummary]`
-Chamados que o ator lê, atividade mais recente primeiro. Um chamado da plataforma é lido pela administração e por quem o abriu, enquanto está no grupo Solicitantes à plataforma.
+Chamados que o ator lê: primeiro os que esperam uma resposta dele, depois a atividade mais recente. `status` aceita uma situação ou uma tupla delas (desde 0.41.0). Um chamado da plataforma é lido pela administração e por quem o abriu, enquanto está no grupo Solicitantes à plataforma.
 
 #### `ticket(*, actor, ticket_id) -> TicketInfo`
 Um chamado, com `side` (`agent`, `requester` ou `None`) e `actions` (o que o ator pode fazer agora). Erros: `NotFound` para inexistente, de outra organização ou ilegível.
@@ -53,7 +53,7 @@ Toda ação responde `Forbidden(read_only)` a quem só lê, `Conflict(stale_revi
 ## DTOs
 
 - `QueueInfo(key, label, audience, description, categories)` e `CategoryInfo(id, label)`.
-- `TicketSummary(sysid, code, queue, subject, category, priority, status, status_label, awaiting, revision, opened_at, last_activity_at, closed_at)`.
+- `TicketSummary(sysid, code, queue, subject, category, priority, status, status_label, awaiting, revision, opened_at, last_activity_at, closed_at, opened_by)`.
 - `TicketInfo(sysid, code, queue, queue_label, subject, body, category, category_label, priority, status, status_label, awaiting, revision, opened_by, opened_at, last_activity_at, resolved_at, closed_at, flow_instance, side, actions)`.
 - `MessageInfo(sysid, side, kind, body, author_id, created_at)`.
 

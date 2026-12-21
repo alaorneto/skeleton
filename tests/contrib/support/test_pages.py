@@ -131,3 +131,43 @@ def test_the_wheel_snapshot_matches_the_installed_models(desk):
     assert shipped["tables"] == export_schema("skeleton_support")["tables"], (
         "Regenerate retained_schema.json (export_record_schema)."
     )
+
+
+def test_the_platform_queue_has_three_tabs_and_the_ticket_leads_to_the_organization(desk, login):
+    ticket = open_through_the_page(desk, login(desk.admin))
+    client = login(desk.outsider)
+    waiting = client.get(queue_url())
+    assert "1 chamado espera a sua resposta" in waiting.text and "Esperando há" in waiting.text
+    assert client.get(f"{queue_url()}?view=open").text.count(ticket.code) == 1  # The former tab still answers.
+    assert ticket.code not in client.get(f"{queue_url()}?view=organization").text
+    assert ticket.code not in client.get(f"{queue_url()}?view=closed").text
+    detail_url = f"{queue_url()}?organization={desk.a.pk}&ticket={ticket.pk}"
+    detail = client.get(detail_url)
+    assert "espera a sua resposta há" in detail.text
+    assert reverse("platform:organization", args=(desk.a.pk,)) in detail.text
+    answer = {
+        "action": "reply",
+        "body": "Qual navegador?",
+        "expected_revision": ticket.revision,
+        "csrfmiddlewaretoken": csrf(client),
+    }
+    assert client.post(detail_url, answer).status_code == 302
+    assert "Sem resposta há" in client.get(f"{queue_url()}?view=organization").text
+    assert ticket.code in client.get(f"{queue_url()}?view=organization").text
+    assert "Nenhum chamado espera você." in client.get(queue_url()).text
+
+
+def test_the_list_says_whose_turn_it_is_and_brings_it_first(desk, login):
+    from skeleton.contrib.support import services
+    from tests.contrib.support.test_tickets import open_platform_ticket, platform
+
+    waiting = open_platform_ticket(desk, subject="Espera a pessoa")
+    with platform(desk, desk.a) as agent:
+        services.reply(agent, waiting.sysid, body="Qual tela?", expected_revision=waiting.revision)
+    open_platform_ticket(desk, subject="Espera o suporte")
+    client = login(desk.admin)
+    listing = client.get(org_url("home", desk.a)).text
+    assert listing.index("Espera a pessoa") < listing.index("Espera o suporte")
+    assert "Aguardando você" in listing and "Aguardando suporte" in listing
+    assert "Espera a pessoa" in client.get(org_url("home", desk.a) + "?status=waiting_requester").text
+    assert "Espera a pessoa" not in client.get(org_url("home", desk.a) + "?status=resolved").text
