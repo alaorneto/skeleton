@@ -106,6 +106,8 @@ def test_the_voice_note_and_the_video_of_a_messenger_are_recognized():
     assert detect(b"\xff\xfb\x90\x00" + b"\x00" * 8, "musica.mp3") == "audio/mpeg"
     assert detect(b"\xff\xf1\x50\x80" + b"\x00" * 8, "voz.aac") == "audio/aac"
     assert detect(b"OggS\x00\x02", "voz.mp3") is None  # The extension must agree.
+    assert detect(b"\x1a\x45\xdf\xa3\x9f\x42\x86\x81", "gravacao.webm") == "audio/webm"  # #1467
+    assert detect(b"\x1a\x45\xdf\xa3\x9f\x42\x86\x81", "gravacao.ogg") is None
     assert detect(b"\xff\xd8\xff\xe0" + b"\x00" * 8, "foto.jpg") == "image/jpeg"
 
 

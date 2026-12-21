@@ -28,6 +28,8 @@ EXTENSIONS = {
     "audio/mp4": {".m4a"},
     "video/mp4": {".mp4"},
     "video/3gpp": {".3gp"},
+    # What the browser's MediaRecorder writes in Chrome and Edge (#1467).
+    "audio/webm": {".webm", ".weba"},
 }
 # The ISO base media files (``ftyp`` box) by extension: the brand says little, the extension decides.
 MP4_FAMILY = {".m4a": "audio/mp4", ".mp4": "video/mp4", ".3gp": "video/3gpp"}
@@ -65,6 +67,8 @@ def detect(head: bytes, filename: str) -> str | None:
         kind = "image/webp"
     elif head.startswith(b"OggS"):
         kind = "audio/ogg"
+    elif head.startswith(b"\x1a\x45\xdf\xa3"):
+        kind = "audio/webm"  # EBML header: a WebM (Matroska) file.
     elif head.startswith(b"#!AMR\n"):
         kind = "audio/amr"
     elif head[4:8] == b"ftyp":

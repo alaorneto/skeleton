@@ -77,7 +77,7 @@ O job lê os bytes do anexo da própria app com `FileService.content(actor=None,
 
 O mesmo vale para `FileService.remove(actor=None)`: a retenção de um job retira o anexo do registro da própria app (exclusão lógica), e `files.purge` apaga os bytes no prazo dos anexos excluídos. O job passa `expected_revision=None` (#1465), já que não tem como ler a revisão, que a varredura do antivírus muda; a linha fica travada na remoção. Uma pessoa sempre passa a revisão.
 
-A detecção pelo conteúdo reconhece também o áudio e o vídeo que uma pessoa manda por um mensageiro: `audio/ogg` (`.ogg`, `.oga`, `.opus`), `audio/mpeg` (`.mp3`), `audio/aac` (`.aac`), `audio/amr` (`.amr`), `audio/mp4` (`.m4a`), `video/mp4` (`.mp4`) e `video/3gpp` (`.3gp`). A tabela os aceita só quando o `AttachmentPolicy.types` os declara.
+A detecção pelo conteúdo reconhece também o áudio e o vídeo que uma pessoa manda por um mensageiro: `audio/ogg` (`.ogg`, `.oga`, `.opus`), `audio/mpeg` (`.mp3`), `audio/aac` (`.aac`), `audio/amr` (`.amr`), `audio/mp4` (`.m4a`), `video/mp4` (`.mp4`), `video/3gpp` (`.3gp`) e, o que o navegador grava no Chrome e no Edge, `audio/webm` (`.webm`, `.weba`, #1467). A tabela os aceita só quando o `AttachmentPolicy.types` os declara.
 
 ### Anexos de registro selado (#529)
 
