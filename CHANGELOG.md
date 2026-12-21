@@ -2,6 +2,16 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.38.0](https://github.com/alaorneto/skeleton/compare/v0.37.0...v0.38.0) — 2026-12-21
+
+### Funcionalidades
+
+- Emitir link público pela pessoa do portal, num método da app ([#1457](https://github.com/alaorneto/skeleton/issues/1457)) — PR [#1458](https://github.com/alaorneto/skeleton/pull/1458)
+
+### Correções
+
+- Corrigir o nome das apps na página do portal da organização ([#1460](https://github.com/alaorneto/skeleton/issues/1460)) — PR [#1461](https://github.com/alaorneto/skeleton/pull/1461)
+
 ## [0.37.0](https://github.com/alaorneto/skeleton/compare/v0.36.0...v0.37.0) — 2026-12-21
 
 ### Funcionalidades
