@@ -47,10 +47,11 @@ from django.utils.translation import gettext
 
 from skeleton.accounts.emails import normalize_email
 
+# The email invitation an anonymous person opened (#1490): identifiers and the digest, never the token.
+SESSION_KEY = "skeleton_external_invitation"
 ACCEPT_ATTEMPTS_PER_HOUR = 20
 # The one-time code of a phone invitation (#1422): six digits, short-lived, few wrong attempts, and
 # few codes per number, account and IP in an hour.
-SESSION_KEY = "skeleton_external_invitation"
 PHONE_CODE_DIGITS = 6
 PHONE_CODE_TTL_MINUTES = 10
 PHONE_CODE_ATTEMPTS = 5
@@ -675,7 +676,7 @@ def public_name(organization_id: Any) -> str:
 
 
 def only_external(user: Any) -> bool:
-    """Whether the person has a portal and no organization of her own, so the login goes to the portal (#1490).
+    """Whether the person has a portal and no organization of their own, so the login goes to the portal (#1490).
 
     Reads only the person's own rows (the self-discovery policies of both tables). Someone who
     administers the platform is never sent to the portal.
