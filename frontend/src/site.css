@@ -210,6 +210,11 @@ svg[data-icon] {
   [data-tooltip]:focus-visible::after {
     @apply visible opacity-100 delay-300;
   }
+  /* Com o menu aberto, a dica cobriria os itens. */
+  details[open] > [data-tooltip]::after,
+  [data-tooltip][aria-expanded="true"]::after {
+    display: none;
+  }
   @media (hover: none) {
     [data-tooltip]::after {
       display: none;
@@ -2239,6 +2244,10 @@ svg[data-icon] {
       & > * {
         grid-column: 2;
       }
+      /* A situação e o botão têm o tamanho do próprio texto, sem esticar pela célula. */
+      & > :is(.badge, .btn) {
+        justify-self: start;
+      }
     }
     .table-stack td[data-label]:not([data-label=""])::before {
       content: attr(data-label);
@@ -2596,6 +2605,14 @@ svg[data-icon] {
     & dd {
       @apply mt-0.5 text-sm/6 break-words whitespace-pre-wrap text-heading [overflow-wrap:anywhere];
     }
+    /* Na coluna lateral, dois dados lado a lado quebrariam no meio da palavra. */
+    aside & {
+      @apply sm:grid-cols-1;
+    }
+  }
+  /* O texto do botão discreto que fecha um cartão alinha com o texto do cartão. */
+  .card p > .btn-ghost:first-child {
+    @apply -ms-3;
   }
 
   /* Botão oficial "Entrar com gov.br" (padrão visual do Design System gov.br). */

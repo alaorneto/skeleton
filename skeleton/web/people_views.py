@@ -346,9 +346,14 @@ def _all_roles(held: Any) -> list[Any]:
     return [*held.roles, *(role for roles in held.group_roles.values() for role in roles)]
 
 
+def _table_of_app(table: str, app: str) -> str:
+    """ "Fornecedores · Compras"; once when the app and its table have the same name."""
+    return table if not app or table.casefold() == app.casefold() else f"{table} · {app}"
+
+
 def _preview_rows(change: Any) -> list[dict[str, Any]]:
     rows = [
-        {"title": f"{item.table} · {item.app}", "detail": item.detail, "text": item.text, "kind": item.kind}
+        {"title": _table_of_app(item.table, item.app), "detail": item.detail, "text": item.text, "kind": item.kind}
         for item in overview.compare_access(change.before, change.after)
     ]
     before, after = dict(change.administration_before), dict(change.administration_after)

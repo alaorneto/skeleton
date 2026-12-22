@@ -681,14 +681,15 @@ def person(user_id, people):
     """``{{ row.actor_sysid|person:people }}``: the member's name, or "Pessoa indisponível" (#475).
 
     ``people`` comes from ``skeleton.web.people.people_labels`` (one lookup per page) and only
-    holds active members of the current organization.
+    holds active members of the current organization. A named person carries no identifier: a
+    ``title`` could be read instead of the name, and the details of the row already show it.
     """
     if not user_id:
         return _("Sistema")
     key = str(user_id)
     name = (people or {}).get(key)
     if name:
-        return format_html('<span title="{}">{}</span>', key, name)
+        return format_html("<span>{}</span>", name)
     return format_html(
         '<span class="text-body-subtle">{}</span> <code class="uuid" title="{}">{}</code>',
         _("Pessoa indisponível"),

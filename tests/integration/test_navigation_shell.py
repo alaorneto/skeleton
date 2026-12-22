@@ -157,7 +157,7 @@ def test_audit_shows_the_actor_by_name_and_the_identifier_in_the_details():
     )
     assert created.status_code == 302
     html = client.get(reverse("web:audit", kwargs={"organization_id": organization.pk})).content.decode()
-    assert f'<span title="{actor.pk}">nav-audit</span>' in html
+    assert "<span>nav-audit</span>" in html
     assert actor.email not in html.split("<tbody>", 1)[1]  # The account menu shows it; the table never.
     # The full identifier lives in the row's details panel (#834).
     assert f'<dt>Quem</dt><dd><code class="uuid">{actor.pk}</code></dd>' in html
@@ -171,7 +171,7 @@ def test_person_filter_names_members_and_hides_the_rest():
     known, gone = uuid.uuid4(), uuid.uuid4()
     people = {str(known): "Ana"}
     assert str(person(None, people)) == "Sistema"
-    assert str(person(known, people)) == f'<span title="{known}">Ana</span>'
+    assert str(person(known, people)) == "<span>Ana</span>"
     unavailable = str(person(gone, people))
     assert "Pessoa indisponível" in unavailable and f">{str(gone)[:8]}</code>" in unavailable
     assert str(person(known, {str(known): "<b>x</b>"})).endswith(">&lt;b&gt;x&lt;/b&gt;</span>")
