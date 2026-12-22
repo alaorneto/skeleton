@@ -37,7 +37,7 @@ class PlatformUserCreateForm(forms.Form):
     """A new identity (#952): the password is new (``new-password``) and its rules show before typing."""
 
     sections = (
-        (gettext_lazy("Pessoa"), ("email", "first_name", "last_name")),
+        (gettext_lazy("Dados e acesso"), ("email", "first_name", "last_name")),
         (gettext_lazy("Senha inicial"), (("password1", 12), ("password2", 12))),
     )
 
@@ -220,16 +220,16 @@ class ProvisioningRuleRemoveForm(forms.Form):
 class OrganizationCreateForm(forms.Form):
     name = forms.CharField(label=gettext_lazy("Nome"), max_length=200)
     slug = forms.SlugField(
-        label=gettext_lazy("Identificador (slug)"),
+        label=gettext_lazy("Identificador"),
         max_length=63,
-        help_text=gettext_lazy("Aparece no endereço da organização; pode ser trocado depois."),
+        help_text=gettext_lazy("Aparece no endereço."),
     )
     # An email, not a list of every identity of the installation (#311).
     owner = forms.EmailField(
-        label=gettext_lazy("Email do administrador inicial"),
+        label=gettext_lazy("Email de quem administra"),
         max_length=254,
         widget=forms.EmailInput(attrs={**OTHER_PERSON, "placeholder": "nome@empresa.com.br"}),
-        help_text=gettext_lazy("Identidade ativa que recebe o papel de administrador da organização."),
+        help_text=gettext_lazy("Precisa ser de uma pessoa que já tem conta aqui."),
     )
 
     def __init__(self, *args, **kwargs):
@@ -240,6 +240,7 @@ class OrganizationCreateForm(forms.Form):
 
         super().__init__(*args, **kwargs)
         slug_check_attrs(self.fields["slug"], url=reverse("platform:organization-slug"))
+        self._add_packages()
         self.required_rules = add_required_rule_fields(self)
         locations = StorageLocation.objects.filter(is_active=True).order_by("label")
         if locations.exists():
@@ -250,6 +251,54 @@ class OrganizationCreateForm(forms.Form):
                 required=False,
                 empty_label=gettext("Armazenamento da instância"),
                 initial=locations.filter(is_default=True).first(),
+            )
+        packages = [name for name in ("base_package", "addons") if name in self.fields]
+        known = {"name", "slug", "owner", *packages}
+        others = [name for name in self.fields if name not in known]
+        self.sections = [
+            (gettext("Organização"), [("name", 8), ("slug", 4)]),
+            *([(gettext("Pacote"), packages)] if packages else []),
+            (gettext("Quem administra"), ["owner"]),
+            *([(gettext("Configuração"), others)] if others else []),
+        ]
+
+    def _add_packages(self):
+        """The base package and the add-ons to start with (#1491); no package published, no field."""
+        from skeleton.system.models import AppBundle
+
+        from .package_text import summaries
+
+        active = list(AppBundle.objects.filter(is_active=True).order_by("position", "label"))
+        texts = summaries(active)
+        base = [row for row in active if row.kind == AppBundle.Kind.BASE]
+        addons = [row for row in active if row.kind == AppBundle.Kind.ADDON]
+        default = next((row for row in base if row.is_default), None)
+        if base:
+            choices = [(row.code, row.label) for row in base]
+            if default is None:
+                choices.insert(0, ("", gettext("Sem pacote")))
+            few = 2 <= len(choices) <= 5
+            described = {row.code: texts[row.pk] for row in base}
+            self.fields["base_package"] = forms.TypedChoiceField(
+                label=gettext_lazy("Pacote base"),
+                choices=choices
+                if few
+                else [(code, f"{label} · {described[code]}") if code else (code, label) for code, label in choices],
+                required=False,
+                coerce={row.code: row for row in base}.get,
+                empty_value=None,
+                initial=default.code if default is not None else "",
+                widget=ChoiceCards(descriptions=described) if few else forms.Select,
+                help_text=gettext_lazy("Dá para trocar depois, na página da organização."),
+            )
+        if addons:
+            by_code = {row.code: row for row in addons}
+            self.fields["addons"] = forms.TypedMultipleChoiceField(
+                label=gettext_lazy("Add-ons"),
+                choices=[(row.code, f"{row.label} · {texts[row.pk]}") for row in addons],
+                required=False,
+                coerce=by_code.get,
+                widget=forms.CheckboxSelectMultiple,
             )
 
     def provided_settings(self):
@@ -282,7 +331,7 @@ class OrganizationCreateForm(forms.Form):
             email=normalized_email(self.cleaned_data["owner"]), is_active=True, account_type="human"
         ).first()
         if user is None:
-            raise forms.ValidationError(gettext_lazy("Não há identidade ativa com este email."))
+            raise forms.ValidationError(gettext_lazy("Não há conta ativa com este email."))
         return user
 
 

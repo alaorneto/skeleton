@@ -896,8 +896,9 @@ class BundlePreview:
 
 
 def bundle_change_preview(*, actor: Any, organization_id: Any, bundle: Any) -> BundlePreview:
-    """What a base package change does: apps in and out, members and storage before and after (no write).
+    """What ``bundle`` changes: apps in and out, members and storage before and after (no write).
 
+    A base package replaces the current one; an add-on is added to the ones the organization has.
     The apps that leave are only the ones no add-on in force still brings.
     """
     from skeleton.access.administration import read_only_inspection
@@ -912,7 +913,9 @@ def bundle_change_preview(*, actor: Any, organization_id: Any, bundle: Any) -> B
     require_platform_admin(actor)
     require_context_actor(actor)
     current = organization_packages(organization_id)
-    target = replace(current, base=bundle)
+    target = (
+        replace(current, addons=(*current.addons, bundle)) if bundle.kind == ADDON else replace(current, base=bundle)
+    )
     with (
         system_context(reason="platform:organization-inspect", organization_id=organization_id),
         read_only_inspection("default"),
