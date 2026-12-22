@@ -366,12 +366,15 @@ def test_task_scope_is_one_segmented_selector_and_flow_screens_share_tabs(world,
             selector = header.split('<nav class="segmented"', 1)[1].split("</nav>", 1)[0]
             assert selector.count("aria-current") == 1
             assert f'<a href="{current}" aria-current="true">' in selector
-    tabs = {name: url(name, world) for name in ("tasks", "instances", "operations", "drafts")}
+    work, setup = ("tasks", "instances"), ("catalog", "drafts", "operations", "absences")
+    tabs = {name: url(name, world) for name in (*work, *setup)}
     for name, target in tabs.items():
         with subtests.test(screen=name):
             html = admin.get(target).content.decode()
             nav = html.split('<nav class="link-tabs"', 1)[1].split("</nav>", 1)[0]
-            assert [link for link in tabs.values() if f'href="{link}"' in nav] == list(tabs.values())
+            # The work screens share their tabs; the setup screens, the ones of the settings area (#1487).
+            shared = [url(item, world) for item in (work if name in work else setup)]
+            assert [link for link in shared if f'href="{link}"' in nav] == shared
             assert nav.count('aria-current="page"') == 1 and f'href="{target}" aria-current="page"' in nav
     member = alice.get(tabs["instances"]).content.decode().split('<nav class="link-tabs"', 1)[1].split("</nav>", 1)[0]
     assert tabs["operations"] not in member and tabs["drafts"] not in member

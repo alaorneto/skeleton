@@ -11,9 +11,10 @@ from django import forms
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
+from django.http import Http404
 from django.shortcuts import redirect, render
 from django.urls import reverse
-from django.utils.translation import gettext, gettext_lazy
+from django.utils.translation import gettext, gettext_lazy, ngettext
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
 
@@ -639,56 +640,172 @@ def _version(value):
     return number if number > 0 else None
 
 
+class HandOverForm(forms.Form):
+    """Who takes a stopped task (#1487); ``reassign_task`` decides whether the person can."""
+
+    sections = ((None, ("to_user_id", "comment")),)
+
+    def __init__(self, *args, organization_id, **kwargs):
+        from skeleton.web.form_widgets import LiveChoiceField
+
+        from .catalog_views import options
+
+        super().__init__(*args, **kwargs)
+        self.fields["to_user_id"] = LiveChoiceField(
+            label=gettext_lazy("Quem vai fazer"),
+            source=reverse("flows:search", args=[organization_id, "people"]),
+            resolve=lambda values: options("people", values),
+        )
+        self.fields["comment"] = forms.CharField(
+            label=gettext_lazy("Recado"),
+            required=False,
+            max_length=MAX_COMMENT,
+            widget=forms.Textarea(attrs={"rows": 3}),
+            help_text=gettext_lazy("Fica no histórico do processo."),
+        )
+
+
+def _stopped(panel):
+    """One list of what is stopped: without an assignee first, then failed and late, each item once."""
+    late = {row.sysid for row in panel.overdue}
+    rows = [
+        {"task": row, "reasons": ["unassigned", *(["overdue"] if row.sysid in late else [])]}
+        for row in panel.unassigned
+    ]
+    rows += [{"instance": row, "reasons": ["failed"]} for row in panel.failed]
+    seen = {row.sysid for row in panel.unassigned}
+    return rows + [{"task": row, "reasons": ["overdue"]} for row in panel.overdue if row.sysid not in seen]
+
+
+def _reassign(request, organization_id, panel):
+    """The assignment of the task in ``?task=``: ``(task, form, status, response)``."""
+    wanted = request.GET.get("task")
+    if not wanted:
+        if request.method == "POST":
+            raise Http404
+        return None, None, 200, None
+    listed = {str(row.sysid): row for row in (*panel.unassigned, *panel.overdue, *panel.due_soon)}
+    task = listed.get(wanted)
+    if task is None:  # Decided or handed over since the list was drawn.
+        messages.info(request, gettext("Esta tarefa não está mais parada."))
+        return None, None, 200, redirect("flows:operations", organization_id=organization_id)
+    if request.method != "POST":
+        return task, HandOverForm(organization_id=organization_id), 200, None
+    form = HandOverForm(request.POST, organization_id=organization_id)
+    if not form.is_valid():
+        return task, form, 400, None
+    try:
+        with transaction.atomic():
+            FlowService().reassign_task(
+                actor=request.user,
+                task_id=task.sysid,
+                expected_revision=_revision(request),
+                to_user_id=form.cleaned_data["to_user_id"],
+                comment=form.cleaned_data["comment"],
+            )
+    except errors.Conflict as conflict:
+        form.add_error(None, STALE if conflict.code == "stale_revision" else conflict.detail)
+        return task, form, 409, None
+    except errors.InvalidInput as error:
+        form.add_error("to_user_id", error.detail)
+        return task, form, 400, None
+    messages.success(request, gettext("Tarefa entregue. A pessoa foi avisada."))
+    return task, form, 302, redirect("flows:operations", organization_id=organization_id)
+
+
 @tenant_page()
+@require_http_methods(["GET", "POST"])
 def operations(request, organization_id):
-    """Operations panel (#408): failed instances and the open tasks that need someone."""
-    from .operations import overview
+    """Operations panel (#408, #1487): what is stopped, and the action that moves each item."""
+    from .operations import LIST_LIMIT, overview
 
     flow_key = (request.GET.get("flow_key") or "").strip()[:100]
     flow_version = _version(request.GET.get("version"))
     panel = overview(request.user, flow_key=flow_key, flow_version=flow_version)
+    task, form, status, response = _reassign(request, organization_id, panel)
+    if response is not None:
+        return response
+    labels = {row.flow_key: row.flow_label for rows in (panel.failed, panel.unassigned, panel.overdue, panel.due_soon) for row in rows}  # fmt: skip
+    counts = panel.counts
     return render(
         request,
         TEMPLATES + "operations.html",
         {
             "organization_id": organization_id,
             "panel": panel,
+            "stopped": _stopped(panel),
+            "truncated": max(counts.failed, counts.unassigned, counts.overdue, counts.due_soon) > LIST_LIMIT,
+            "limit": LIST_LIMIT,
+            "task": task,
+            "form": form,
+            "revision": _revision(request) if request.method == "POST" else getattr(task, "revision", 0),
             "people": _people_labels(
                 request, (row.assignee_id for rows in (panel.unassigned, panel.overdue, panel.due_soon) for row in rows)
             ),
+            "flows": [(key, labels.get(key) or _flow_label(key)) for key in panel.flow_keys],
             "flow_key": flow_key,
             "flow_version": flow_version or "",
-            **_section(request, "operations"),
         },
+        status=status,
     )
 
 
-def _draft_steps(specification):
-    """Rows for the editor's tables; tolerant of a half-written specification."""
-    steps = specification.get("steps") if isinstance(specification, dict) else None
-    transitions = specification.get("transitions") if isinstance(specification, dict) else None
-    keep = lambda rows: [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []  # noqa: E731
-    return keep(steps), keep(transitions)
+def _flow_label(key):
+    """The name of a flow nothing listed names: a code flow by its registration, else its key."""
+    from .registry import all_flows
+
+    return next((spec.label for spec in all_flows() if spec.key == key), key)
 
 
-def _draft_page(request, organization_id, *, item=None, text="", errors=(), status=200):
+def _draft_paths(specification):
+    """What was read of the paths, for the JSON editor; tolerant of a half-written specification."""
+    from . import wording
+    from .spec import FlowSpec
+
+    try:
+        spec = FlowSpec.from_json({**specification, "version": 1})
+        names = {step.key: wording.step_name(step) for step in spec.steps}
+        return [
+            {
+                "source": item.source,
+                "source_name": names.get(item.source, ""),
+                "target": item.target,
+                "target_name": names.get(item.target, ""),
+                "when": wording.when_words(item, spec),
+            }
+            for item in spec.transitions
+        ]
+    except (KeyError, TypeError, ValueError, AttributeError, RecursionError):
+        return []
+
+
+def _draft_page(request, organization_id, *, item, text="", errors=(), status=200):
     import json
 
+    from . import wording
     from .registry import registered_names
 
-    specification = item.specification if item is not None else {}
-    steps, transitions = _draft_steps(specification)
+    names = registered_names()
+    titles = {
+        "handlers": gettext("Etapas automáticas"),
+        "conditions": gettext("Condições"),
+        "assignments": gettext("Regras de quem faz"),
+    }
     return render(
         request,
         TEMPLATES + "draft.html",
         {
             "organization_id": organization_id,
             "draft": item,
-            "text": text or (json.dumps(specification, indent=2, ensure_ascii=False) if item is not None else ""),
+            "text": text or json.dumps(item.specification, indent=2, ensure_ascii=False),
             "errors": list(errors),
-            "steps": steps,
-            "transitions": transitions,
-            "registered": registered_names(),
+            "missing": wording.missing(item.problems, item.specification),
+            "paths": _draft_paths(item.specification),
+            "next_version": (item.published_version or 0) + 1,
+            "registered": [
+                {"title": title, "names": [name for name, owner in names[kind] if owner == item.app_label]}
+                for kind, title in titles.items()
+            ],
         },
         status=status,
     )
@@ -721,8 +838,10 @@ def draft_list(request, organization_id):
 
     from . import definitions
 
+    errors, text = [], ""
     if request.method == "POST":
-        specification, errors = _parse_specification(request.POST.get("specification"))
+        text = request.POST.get("specification", "")
+        specification, errors = _parse_specification(text)
         if not errors:
             try:
                 with transaction.atomic():  # A refused write rolls back to here; the page still renders.
@@ -731,28 +850,35 @@ def draft_list(request, organization_id):
                 errors = _draft_messages(error)
             else:
                 return redirect("flows:draft", organization_id=organization_id, sysid=created.sysid)
-        rows = definitions.drafts(request.user)
-        return render(
-            request,
-            TEMPLATES + "drafts.html",
-            {
-                "organization_id": organization_id,
-                "rows": rows,
-                "errors": errors,
-                "text": request.POST.get("specification", ""),
-                **_section(request, "drafts"),
-            },
-            status=400,
-        )
-    rows = definitions.drafts(request.user)
-    context = {
-        "organization_id": organization_id,
-        "rows": rows,
-        "errors": [],
-        "text": "",
-        **_section(request, "drafts"),
-    }
-    return render(request, TEMPLATES + "drafts.html", context)
+    drafts = definitions.drafts(request.user)
+    published = definitions.unchanged(drafts)
+    return render(
+        request,
+        TEMPLATES + "drafts.html",
+        {
+            "organization_id": organization_id,
+            "rows": [_draft_row(item, published=item.sysid in published) for item in drafts],
+            "errors": errors,
+            "text": text,
+        },
+        status=400 if request.method == "POST" else 200,
+    )
+
+
+def _draft_row(item, *, published):
+    """A draft in the list: what it lacks, in plain words, and what can be done with it now."""
+    from skeleton.system.app_registry import get_app
+
+    from . import wording
+
+    try:
+        app = str(get_app(item.app_label).label)
+    except KeyError:
+        app = item.app_label
+    missing = wording.missing(item.problems, item.specification)
+    count = ngettext("Falta %(count)s coisa", "Faltam %(count)s coisas", len(missing)) % {"count": len(missing)}
+    state = "incomplete" if missing else "published" if published else "ready"
+    return {"draft": item, "app": app, "missing": missing, "count": count, "state": state}
 
 
 @tenant_page()
@@ -882,4 +1008,6 @@ def instance_action(request, organization_id, sysid, action):
         messages.error(request, STALE if conflict.code == "stale_revision" else conflict.detail)
     else:
         messages.success(request, gettext("Instância atualizada."))
+    if request.POST.get("next") == "operations":  # "Tentar de novo" in the operations list (#1487).
+        return redirect("flows:operations", organization_id=organization_id)
     return redirect("flows:instance", organization_id=organization_id, sysid=sysid)
