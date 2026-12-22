@@ -1,5 +1,6 @@
 """Inbox pages and the session API; work without JavaScript (plain forms with CSRF)."""
 
+from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
 from django.http import Http404
@@ -14,6 +15,10 @@ from skeleton.access.policies import require_credential_scope
 from skeleton.api.errors import BoundaryError
 from skeleton.api.openapi import BOOLEAN, INTEGER, OBJECT, UUID, Operation, array, obj, string
 from skeleton.api.views import SessionAPI, TenantAPI, request_fields
+from skeleton.tenancy.aggregate import aggregate_route
+from skeleton.tenancy.context import memberships_for_user
+from skeleton.tenancy.routing import site_organization_id
+from skeleton.web.undo import undo_message
 from skeleton.web.views import pagination, tenant_page
 
 from . import inbox
@@ -26,13 +31,25 @@ def _back(request, organization_id):
     return redirect("notifications:organization", organization_id=organization_id)
 
 
+def _chips(archived):
+    """Inbox or archived: the only place that switches between them."""
+    return [
+        {"label": gettext("Caixa de entrada"), "url": "?", "current": not archived},
+        {"label": gettext("Arquivadas"), "url": "?archived=1", "current": archived},
+    ]
+
+
 def _render_inbox(request, *, organization_id=None):
-    include_archived = request.GET.get("archived") == "1"
-    filters = {"archived": "1"} if include_archived else {}
-    rows = pagination(
-        request, inbox.inbox_queryset(request.user, include_archived=include_archived), validated_filters=filters
-    )
+    archived = request.GET.get("archived") == "1"
+    filters = {"archived": "1"} if archived else {}
+    rows = pagination(request, inbox.inbox_queryset(request.user, only_archived=archived), validated_filters=filters)
     rows.object_list = [inbox.row_data(row) for row in rows]
+    # On an organization's own address, or inside one, every row is of that organization.
+    with_organization = organization_id is None and site_organization_id() is None
+    if with_organization and rows.object_list:
+        names = {row["organization_id"]: row["organization_name"] for row in memberships_for_user(request.user)}
+        for row in rows.object_list:
+            row["organization_name"] = names.get(row["organization_id"], "")
     return render(
         request,
         "skeleton/notifications/inbox.html",
@@ -41,7 +58,10 @@ def _render_inbox(request, *, organization_id=None):
             "rows": rows,
             "organization_id": organization_id,
             "scope": "organization" if organization_id else "global",
-            "include_archived": include_archived,
+            "archived": archived,
+            "chips": _chips(archived),
+            "with_organization": with_organization,
+            "columns": 5 if with_organization else 4,
         },
     )
 
@@ -66,6 +86,18 @@ def change(request, organization_id, sysid, action):
         inbox.mark_read(request.user, [sysid], read=False)
     elif action == "archive":
         inbox.archive(request.user, [sysid])
+        undo_message(
+            request,
+            gettext("Notificação arquivada."),
+            reverse(
+                "notifications:change",
+                kwargs={"organization_id": organization_id, "sysid": sysid, "action": "unarchive"},
+            ),
+            fields={"from": "global"} if request.POST.get("from") == "global" else None,
+        )
+    elif action == "unarchive":
+        inbox.unarchive(request.user, [sysid])
+        messages.success(request, gettext("A notificação voltou para a caixa de entrada."))
     else:
         raise Http404
     return _back(request, organization_id)
@@ -77,6 +109,15 @@ def change(request, organization_id, sysid, action):
 def read_all(request, organization_id):
     inbox.mark_all_read(request.user)
     return _back(request, organization_id)
+
+
+@aggregate_route
+@login_required
+@require_POST
+def read_all_everywhere(request):
+    """The person's own rows, one transaction per organization (#1484)."""
+    inbox.mark_all_read_everywhere(request.user, request_id=request.request_id)
+    return redirect("notifications:global")
 
 
 def _safe_local_redirect(url: str | None, organization_id):

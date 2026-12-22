@@ -127,6 +127,7 @@ def _overview_facts(request, organization_id):
     from skeleton.common.db import count_together
     from skeleton.tenancy.admission import pending_requests
     from skeleton.tenancy.models import Invitation, Membership
+    from skeleton.web.attention import attention_querysets, attention_rows
     from skeleton.web.navigation import navigation_facts
     from skeleton.web.setup_wizard import setup_wizard_home_card
 
@@ -135,12 +136,13 @@ def _overview_facts(request, organization_id):
     sees_invitations = RESOURCE_VIEW_CAPABILITIES["invitations"] in capabilities
     decides = ADMISSION_DECIDE in capabilities
     manages_apps = APPS_MANAGE in capabilities
-    members, invitations, requests = count_together(
+    members, invitations, requests, *waiting = count_together(
         Membership.objects.filter(is_active=True) if sees_members else None,
         Invitation.objects.filter(accepted_at__isnull=True, expires_at__gt=timezone.now())
         if sees_invitations
         else None,
         pending_requests() if decides else None,
+        *attention_querysets(request, organization_id),
     )
 
     def url(name, **kwargs):
@@ -165,13 +167,25 @@ def _overview_facts(request, organization_id):
             if state["available"] and state["enabled"] and not is_library(label)
         )
         stats.append({"key": "apps", "value": active, "url": url("application-list")})
+    # The same rows of the home (#1484), and the setup that is still open.
+    pending = attention_rows(organization_id, waiting, origin="settings")
+    wizard = setup_wizard_home_card(request.user, organization_id) if manages_apps else None
+    if wizard is not None:
+        step = {"current": wizard["current_number"], "total": wizard["total"]}
+        pending.append(
+            {
+                "title": gettext("Configuração inicial: passo %(current)s de %(total)s") % step,
+                "detail": wizard["step_label"],
+                "icon": "configuration",
+                "tone": "brand",
+                "action": {"label": gettext("Continuar"), "url": wizard["wizard_url"]},
+            }
+        )
     return {
         "stats": stats,
         # Whoever may decide something here sees the block, also empty ("Nada precisa de você agora.").
-        "shows_pending": decides or manages_apps,
-        "join_requests": requests if decides else 0,
-        "join_requests_url": url("web:join-requests") if decides else "",
-        "setup_wizard_card": setup_wizard_home_card(request.user, organization_id) if manages_apps else None,
+        "shows_pending": decides or manages_apps or bool(pending),
+        "pending": pending,
     }
 
 

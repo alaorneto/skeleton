@@ -1,0 +1,10 @@
+{% load i18n %}{% comment %}
+A tarefa atrasada há mais tempo, no topo do Início (#1484): `row` de skeleton.flows.inbox.task_rows e a `task`
+dela. Numa aprovação sem campo obrigatório a decisão fica aqui mesmo, com as ações das listas de tarefas.
+{% endcomment %}<section class="now-panel" aria-labelledby="home-late-task">
+  <div class="min-w-0 flex-1"><p class="now-panel-eyebrow">{{ row.due|capfirst }}</p>
+    <h2 id="home-late-task" class="now-panel-title">{{ task.step_label }}</h2>
+    <p class="now-panel-detail">{{ task.flow_label }}{% if task.number %} {{ task.number }}{% endif %}{% for item in row.summary %} · {{ item }}{% endfor %}{% if row.requested_by %} · {% blocktranslate trimmed with person=row.requested_by %}pedido por {{ person }}{% endblocktranslate %}{% endif %}</p>
+  </div>
+  <div class="now-panel-actions">{% if row.decide %}{% include "skeleton/flows/quick.html" with inbox="home" %}{% endif %}<a class="btn btn-primary" href="{% url 'flows:task' organization_id task.sysid %}">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{% translate "Abrir a tarefa" %}</a></div>
+</section>

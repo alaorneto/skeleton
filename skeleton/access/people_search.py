@@ -3,7 +3,7 @@
 Members are data of the core, so no app can offer them to the search. The group exists only for
 whom already reads the member list of the access area: the same authorization of that page, the
 capability ``members.view`` (which a request by API token never has). It finds a member by name or
-e-mail, shows the e-mail as the detail and opens the membership in the access area. Name and e-mail
+e-mail, shows the e-mail and the roles given to the person (#1484) as the detail and opens the membership in the access area. Name and e-mail
 are data of the screen: they are never logged.
 """
 
@@ -36,6 +36,8 @@ def search_people(*, actor: Any, term: str, limit: int) -> ProviderResults:
     from skeleton.tenancy.context import current_context
     from skeleton.tenancy.models import Membership
 
+    from .models import MemberRole
+
     if not has_capability(actor, MEMBERS_VIEW):
         raise PermissionDenied("Organization capability required.")  # Default deny: the gate only hides.
     organization_id = current_context().organization_id
@@ -43,14 +45,18 @@ def search_people(*, actor: Any, term: str, limit: int) -> ProviderResults:
     rows = Membership.objects.filter(user__account_type="human", user__deleted_at__isnull=True)
     rows = search_people_rows(rows, term, membership=True).select_related("user", "user__profile")
     found = list(rows[: limit + 1])
+    roles: dict[Any, list[str]] = {}
+    given = MemberRole.objects.filter(membership__in=[row.pk for row in found[:limit]], role__deleted_at__isnull=True)
+    for membership_id, role in given.order_by("role__name").values_list("membership_id", "role__name"):
+        roles.setdefault(membership_id, []).append(role)
     hits = []
     for membership in found[:limit]:
         user = membership.user
         name = _name(user)
-        detail = user.email if name else ""
+        parts = [user.email if name else "", ", ".join(roles.get(membership.pk, ()))]
         if not membership.is_active:
-            inactive = gettext("vínculo inativo")
-            detail = f"{detail} · {inactive}" if detail else inactive
+            parts.append(gettext("vínculo inativo"))
+        detail = " · ".join(part for part in parts if part)
         url = reverse(
             "web:access-edit",
             kwargs={"organization_id": organization_id, "resource": "memberships", "sysid": membership.pk},

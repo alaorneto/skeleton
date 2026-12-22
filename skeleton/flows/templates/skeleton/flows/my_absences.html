@@ -1,0 +1,18 @@
+{% extends "skeleton/web/base.html" %}
+{% load i18n skeleton_format %}{% block title %}{% translate "Minhas ausências" %} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0">
+  <nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{% url 'flows:tasks' organization_id %}">{% translate "Tarefas" %}</a></li><li><span aria-current="page">{% translate "Minhas ausências" %}</span></li></ol></nav>
+  <h1>{% translate "Minhas ausências" %}</h1><p class="page-description">{% translate "Enquanto você está fora, as tarefas novas vão para quem cobre. As que já estão com você continuam suas." %}</p></div></div>
+<div class="table-scroll table-stack mb-6"><table><thead><tr><th scope="col">{% translate "Quem cobre" %}</th><th scope="col" class="col-date">{% translate "De" %}</th><th scope="col" class="col-date">{% translate "Até" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead><tbody>
+{% for row, state in rows %}<tr><td data-label="{% translate "Quem cobre" %}"><span class="cell-primary">{{ row.substitute_id|person:people }}</span></td><td data-label="{% translate "De" %}" class="col-date">{{ row.starts_at|moment }}</td><td data-label="{% translate "Até" %}" class="col-date">{{ row.ends_at|moment }}</td><td data-label="{% translate "Situação" %}">{{ state|status_badge:"absence" }}</td>
+<td data-label="" class="col-actions"><div class="row-actions"><form method="post" action="{% url 'flows:my-absence-remove' organization_id row.sysid %}" data-reversible data-confirm-title="{% translate "Remover a ausência?" %}" data-confirm-text="{% translate "As tarefas novas voltam a chegar a você. As que já foram para quem cobre continuam com essa pessoa." %}" data-confirm-submit="{% translate "Remover" %}">{% csrf_token %}<input type="hidden" name="revision" value="{{ row.revision }}"><button type="submit" class="btn btn-danger-outline btn-sm">{% include "skeleton/web/components/icon.html" with name="trash" class="size-4" only %}{% translate "Remover" %}<span class="sr-only"> {% translate "a ausência" %}</span></button></form></div></td></tr>
+{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=5 message=_("Nenhuma ausência marcada.") hint=_("Vai ficar fora? Registre abaixo o período e quem cobre.") icon="calendar"|concept_icon %}{% endfor %}
+</tbody></table></div>
+<section class="card" aria-labelledby="new-absence"><h2 id="new-absence" class="mb-4">{% translate "Registrar ausência" %}</h2>
+<form method="post">{% csrf_token %}
+  {% include "skeleton/web/components/form-errors.html" %}
+  {% include "skeleton/web/components/form-fields.html" %}
+  <div class="form-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Registrar" %}</button></div>
+</form></section>
+{% endblock %}

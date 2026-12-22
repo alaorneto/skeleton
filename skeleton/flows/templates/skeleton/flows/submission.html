@@ -1,1 +1,1 @@
-{% load i18n %}<p>{{ sent.person }} {{ sent.transition }}</p><dl class="meta-list">{% for field in sent.fields %}<div><dt>{{ field.name }}</dt><dd>{{ field.value }}</dd></div>{% endfor %}</dl>
+{% load i18n %}<div class="mt-2">{% if sent.person or sent.transition %}<p class="text-xs/5 text-body-subtle">{{ sent.person }}{% if sent.person and sent.transition %} · {% endif %}{{ sent.transition }}</p>{% endif %}<dl class="meta-list">{% for field in sent.fields %}<div><dt>{{ field.name }}</dt><dd>{{ field.value|default_if_none:"—" }}</dd></div>{% endfor %}</dl></div>

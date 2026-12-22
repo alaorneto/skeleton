@@ -1,0 +1,4 @@
+{% load i18n %}{% comment %}"Continuar de onde parei" (#1484), carregado depois da página: `items` de skeleton.records.search.list_recent. Limpar e remover ficam na busca.{% endcomment %}{% if items %}<ul class="pending-list">
+  {% for item in items %}<li class="pending-item"><span class="pending-text"><a class="pending-title" href="{{ item.url }}">{{ item.label }}</a><span class="pending-detail">{{ item.concept_label }}{% if item.detail %} · {{ item.detail }}{% endif %}</span></span></li>
+  {% endfor %}
+</ul>{% else %}<p class="text-sm/6 text-body-subtle">{% translate "O que você abrir aparece aqui." %}</p>{% endif %}

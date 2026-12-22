@@ -300,15 +300,24 @@ def home(request):
         page = home_page()
         response = public_page(request, page, scope="platform") if page.published else None
         return response if response is not None else redirect_to_login(request.get_full_path())
+    from skeleton.flows.inbox import open_task_counts
     from skeleton.service_api.organizations import OrganizationService
     from skeleton.tenancy.admission import directory
     from skeleton.tenancy.domains import suggestions
+    from skeleton.tenancy.external import has_external_access
     from skeleton.tenancy.invitations import pending_invitation
     from skeleton.web.admission_views import request_rows
 
+    found = OrganizationService().my_organizations(actor=request.user)
+    open_tasks = open_task_counts(request.user, organization_ids=[item.sysid for item in found])
     memberships = [
-        {"organization_id": item.sysid, "organization_name": item.name, "organization_slug": item.slug}
-        for item in OrganizationService().my_organizations(actor=request.user)
+        {
+            "organization_id": item.sysid,
+            "organization_name": item.name,
+            "organization_slug": item.slug,
+            "open_tasks": open_tasks.get(item.sysid, 0),
+        }
+        for item in found
     ]
     proof = pending_invitation(request)
     if not memberships and proof is None:
@@ -322,10 +331,12 @@ def home(request):
         "skeleton/web/home.html",
         {
             "memberships": memberships,
+            # The portals load after the page: whether each one is on is only known inside it (#1484).
+            "has_portals": has_external_access(request.user),
             # Join paths (#25): only the invitation this session opened; never other people's.
             "pending_invitation": {"email": proof.email} if proof else None,
             # The person's own requests (#26, self-discovery) and their email domain's organizations (#28).
-            "join_requests": request_rows(request.user),
+            "join_requests": [row for row in request_rows(request.user) if row["open"]],
             "suggested_organizations": [
                 {"organization_id": item.organization_id, "organization_name": item.name, "domain": item.domain}
                 for item in suggestions(request.user)

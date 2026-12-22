@@ -234,8 +234,9 @@ Ao enviar, o comunicado é marcado como `sent` e enfileira o job global `notific
 |---|---|
 | `/notifications/` | Caixa global: exibe as linhas da pessoa em todas as organizações com vínculo ativo, por [autodescoberta](access-control.md#rls-postgresql) |
 | `/o/<org>/notifications/` | Caixa da organização atual |
-| `POST /o/<org>/notifications/<id>/read/`, `unread/`, `archive/` | Marca como lida, não lida ou arquivada; idempotente, protegida por CSRF |
+| `POST /o/<org>/notifications/<id>/read/`, `unread/`, `archive/`, `unarchive/` | Marca como lida ou não lida, arquiva ou devolve à caixa; idempotente, protegida por CSRF. Arquivar oferece **Desfazer** |
 | `POST /o/<org>/notifications/read-all/` | Marca todas as notificações como lidas na organização |
+| `POST /notifications/everywhere/read/` | Marca como lidas as linhas da pessoa em todas as organizações da caixa global ([#1484](https://github.com/alaorneto/skeleton/issues/1484)): uma transação por organização, cada uma com o vínculo e a exigência de MFA dela |
 | `/o/<org>/notifications/<id>/open/` | Marca como lida e reautoriza o alvo (`require_record_action(..., "read")`): com acesso, redireciona para o registro (ou para o `open_url` do tipo, em tabelas derivadas); sem acesso ou com alvo removido, exibe uma página genérica sem título nem snapshot |
 | `GET /api/v1/notifications/` | API de sessão: devolve a página da caixa global (`page`, `page_size`, `archived=0/1`) e a contagem `unread`; cada item traz `title` e `text` renderizados no envio |
 | `POST /api/v1/o/<org>/notifications/actions/` | Executa `{"action": "read" \| "unread" \| "archive" \| "read_all", "ids": [...]}` (de 1 a 100 IDs) |
@@ -243,7 +244,9 @@ Ao enviar, o comunicado é marcado como `sent` e enfileira o job global `notific
 Com token Bearer, a leitura exige o escopo `notifications:read` e as ações, `notifications:write` ([escopos](api.md#autenticação-por-token)); a sessão não usa escopos.
 
 - A linha de outra pessoa responde 404, indistinguível de uma linha inexistente.
-- Toda escrita acontece no tenant da linha; a caixa global é somente leitura.
+- Toda escrita acontece no tenant da linha, inclusive a que marca todas como lidas na caixa global.
+- A caixa global diz a organização de cada aviso. **Caixa de entrada** e **Arquivadas** são o único filtro (`?archived=1` mostra só as arquivadas na página; na API, `archived=1` continua incluindo-as).
+- No celular, o sino com o número de não lidas fica no cabeçalho ([#1484](https://github.com/alaorneto/skeleton/issues/1484)).
 - O cabeçalho exibe o contador de não lidas somando todas as organizações com vínculo ativo, limitado a `99+`, com número constante de consultas graças ao índice parcial `(user_id) WHERE read_at IS NULL AND archived_at IS NULL`.
 - Todas as telas funcionam sem JavaScript, usando formulários HTML comuns.
 - A raiz `notifications/` é reservada ao núcleo e não pode ser capturada por apps.

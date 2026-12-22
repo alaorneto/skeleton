@@ -22,7 +22,9 @@ UNAVAILABLE = "Este quadro não está disponível agora."
 # 23 since #1168: the access decision of the request is taken once and reused until it ends, and the
 # shell's counters go out in one statement.
 # 22 since #1225: the person's profile comes with the user, in the same statement.
-DEFAULT_HOME_QUERIES = 22
+# 23 since #1484, with tasks: one statement counts all that may wait for the person, and the rows of
+# the tasks and of the notices are read only when there is something to read. Whatever the number of tasks.
+DEFAULT_HOME_QUERIES = 23
 
 
 @pytest.fixture
@@ -64,8 +66,11 @@ def test_without_a_published_page_the_home_shows_the_default(scenario):
     client = login(scenario.member, password=FIXTURE_PASSWORD, csrf=False)
     response = client.get(home(scenario.a))
     assert response.status_code == 200
-    assert headings(response.content.decode()) == ["Aplicativos", "Minhas tarefas", "Notificações"]
-    html = response.content.decode()
+    # Who has just arrived starts by the first steps (#1484); with a task, by the day.
+    assert headings(response.content.decode()) == ["Para começar", "Minhas tarefas", "Aplicativos"]
+    tasks_for(scenario, scenario.a, 1, "day")
+    html = client.get(home(scenario.a)).content.decode()
+    assert headings(html) == ["Minhas tarefas", "Notificações", "Aplicativos"]
     # Leaving lives in Configuração › Você › Seu vínculo (#1029), never on the home.
     assert "Sair da organização" not in html
     assert reverse("web:leave-organization", kwargs={"organization_id": scenario.a.pk}) not in html
@@ -194,12 +199,16 @@ def test_only_the_administrator_edits_with_cas_and_sees_the_widgets(scenario, su
 def test_the_default_home_has_a_fixed_query_budget(scenario):
     client = login(scenario.member, password=FIXTURE_PASSWORD, csrf=False)
     client.get(home(scenario.a))  # Warm the per-process caches (translations, templates).
-    with CaptureQueriesContext(connection) as captured:
+    with CaptureQueriesContext(connection) as nothing:
         assert client.get(home(scenario.a)).status_code == 200
+    tasks_for(scenario, scenario.a, 1, "one")
+    with CaptureQueriesContext(connection) as captured:
+        client.get(home(scenario.a))
     tasks_for(scenario, scenario.a, 3, "budget")
     with CaptureQueriesContext(connection) as more:
         client.get(home(scenario.a))
     assert len(captured) == len(more) == DEFAULT_HOME_QUERIES
+    assert len(nothing) < DEFAULT_HOME_QUERIES
 
 
 def widget_route(organization, name):

@@ -177,8 +177,7 @@ def test_provider_results_on_the_page(scenario, subtests):
         assert f'href="{note}"' in content and records not in content  # No generic record page in this group.
     with subtests.test("in its order, before the group of the table"):
         scenario.create(scenario.a, owner=scenario.member, code="alfa", title="Alfa em andamento")
-        content = member.post(url, {"q": "alfa"}).content.decode()
-        content = content[content.index("<main") :]  # The menu names the app too (#1483).
+        content = member.post(url, {"q": "alfa"}).content.decode().split('id="conteudo"', 1)[1]
         assert 0 < content.index("Anotações por código") < content.index(">Anotações<")
     with subtests.test("A/B, private of another person, default deny"):
         assert "Anotações por código" not in member.post(url, {"q": "B-1"}).content.decode()
@@ -300,8 +299,9 @@ def test_header_search_box(scenario, subtests):
             assert BOX in login(scenario.admin_a).get(dashboard).content.decode()
             # No permission on the table and no members.view: no provider is for this person.
             assert BOX not in login(scenario.denied).get(dashboard).content.decode()
-            content = member.post(page(scenario.a), {"q": "S-1"}).content.decode()
-            assert "Anotações por código" in content and ">Anotações<" not in content[content.index("<main") :]
+            response = member.post(page(scenario.a), {"q": "S-1"})
+            found = response.content.decode().split('id="conteudo"', 1)[1]  # The rail also names the app.
+            assert "Anotações por código" in found and ">Anotações<" not in found
     with subtests.test("no marked table and no provider, no box"):
         with table_spec_override(KEY, global_search=None), isolated_search_providers(keep_existing=False):
             assert BOX not in member.get(dashboard).content.decode()
