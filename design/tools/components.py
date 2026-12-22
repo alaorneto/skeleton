@@ -482,7 +482,7 @@ def fields(s: Script, icons, parent) -> dict:
                 sizing=("fill", "fixed"),
                 height=96 if area else 40,
             )
-            # The 2 px focus stroke is inside the field. An outer ring clips when help is hidden.
+            # In focus the border itself grows to 2 px, with no outer ring (#1502), as in every field.
             value_text, ink = {
                 "Padrão": ("Ex.: Organização Exemplo", "base/secondary"),
                 "Preenchido": ("Organização Exemplo", "base/body"),
@@ -628,8 +628,6 @@ def fields(s: Script, icons, parent) -> dict:
                 sizing=("fill", "fixed"),
                 height=40,
             )
-            if state in ("Foco", "Aberta"):
-                focus_ring(s, control)
             value = s.text(
                 control,
                 "Selecione" if state == "Padrão" else "Organização Exemplo",
@@ -2076,8 +2074,6 @@ def menus(s: Script, icons, parent, atoms) -> dict:
                 stroke="tema/foco" if state == "Foco" else "base/line",
                 stroke_weight=2 if state == "Foco" else 1,
             )
-            if state == "Foco":
-                focus_ring(s, main)
             icon(s, icons, main, "search", 16, "Secundário")
             term = s.text(
                 main,

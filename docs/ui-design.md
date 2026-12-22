@@ -44,7 +44,7 @@ A **cor de marca** entra apenas no que se clica (botão primário, links, foco, 
 | `marca-tinta` | Texto sobre a névoa da marca | `#253CA8` |
 | `marca-névoa` | Fundo do item ativo, cartão escolhido e botão suave | `#F1F5FF` |
 | `marca-névoa-linha` | Borda do chip ativo e do botão suave | `#C7D8FF` |
-| `foco` | Anel de foco (2 px, afastamento de 2 px) | `#3859ED` (escuro `#759AFF`) |
+| `foco` | Anel de foco (2 px, afastamento de 2 px); num campo, a própria borda passa a 2 px, sem anel | `#3859ED` (escuro `#759AFF`) |
 | `identidade` | Avatar e ladrilho de ícone | `#334155` |
 | `identidade-névoa` | Fundo do avatar e do ladrilho | `#EEF2F7` |
 | `identidade-linha` | Série concluída em faixas | `#CBD5E1` |
@@ -247,7 +247,7 @@ Use estas classes nos templates do núcleo e das apps; elas encapsulam os padrõ
 | `components/seal-box.html` (`seal-box`) | Registro selado: cadeado, `by`, `at` e a impressão digital `digest` em fonte monoespaçada. |
 | `components/distribution.html` | Partes de um total numa barra (`parts=[{label, value, percent, tone?}]`); a legenda traz cada valor em texto, então a leitura não depende de cor. |
 | `slot-grid`, `slot` | Grade de horários: `<label class="slot"><input type="radio" class="sr-only" …>09:00</label>`; o escolhido ganha a borda e o fundo da ação. |
-| `more-menu`, `more-menu-panel` | Menu "…" das ações raras no cabeçalho da página ([#1261](https://github.com/alaorneto/skeleton/issues/1261)): `<details class="more-menu">` com `<summary class="btn btn-secondary btn-icon" aria-label="Mais ações" data-tooltip="Mais ações">` e o ícone `ellipsis`; no painel, cada ação é `nav-link` (link ou botão de formulário). Abre e fecha sem script; com script, clique fora ou Esc fecha. |
+| `more-menu`, `more-menu-panel` | Menu "…" das ações raras no cabeçalho da página ([#1261](https://github.com/alaorneto/skeleton/issues/1261)): `<details class="more-menu">` com `<summary class="btn btn-secondary btn-icon" aria-label="Mais ações" data-tooltip="Mais ações">` e o ícone `ellipsis`; no painel, cada ação é `nav-link` (link ou botão de formulário). Abre e fecha sem script; com script, clique fora ou Esc fecha. O painel tem a largura do maior item, sem quebra de linha, até o limite da janela. |
 | `components/copy-value.html` (`data-copy`) | Um valor para levar a outro lugar, inteiro e em destaque, com o botão "Copiar" (`value`, `label`, `id`). O `site.js` mostra o botão só onde o navegador permite copiar; sem ele, o valor pode ser selecionado. |
 | `dropdown-separator`, `menu-item-danger` | Num menu, a ação destrutiva fica por último, depois de um separador, em vermelho. |
 | `card`, `link-card` (+ `link-card-icon`, `link-card-title`, `link-card-text`) | Superfícies e atalhos navegáveis. Em grades (`<ul class="grid ..."><li>`), todos os `link-card` compartilham a altura mínima de título + duas linhas de descrição e acompanham a linha quando um vizinho cresce. |
