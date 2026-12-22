@@ -281,6 +281,11 @@ class Step:
 
     @property
     def title(self) -> str:
+        """What people read. An unnamed start or end is "Início" or "Fim", never its key (#1484)."""
+        if not self.label and self.kind in ("start", "end"):
+            from .labels import LABELS
+
+            return str(LABELS[self.kind])
         return self.label or self.key
 
 

@@ -7,7 +7,7 @@
 </div>
 {% if detail.can_release or detail.can_reassign %}<nav class="toolbar" aria-label="{% translate "Ações da tarefa" %}"><details class="more-menu"><summary class="btn btn-secondary btn-icon" aria-label="{% translate "Mais ações" %}" data-tooltip="{% translate "Mais ações" %}">{% include "skeleton/web/components/icon.html" with name="ellipsis" class="size-5" %}</summary><div class="more-menu-panel">
   {% if detail.can_release %}<form method="post">{% csrf_token %}<input type="hidden" name="revision" value="{{ task.revision }}"><button type="submit" name="operation" value="release" class="nav-link">{% include "skeleton/web/components/icon.html" with name="restore" %}{% translate "Devolver à fila" %}</button></form>{% endif %}
-  {% if detail.can_reassign %}<a class="nav-link" href="?reassign=1" data-side-panel>{% include "skeleton/web/components/icon.html" with name="users" %}{% translate "Reatribuir" %}</a>{% endif %}
+  {% if detail.can_reassign %}<a class="nav-link" href="?reassign=1" data-side-panel>{% include "skeleton/web/components/icon.html" with name="people"|concept_icon %}{% translate "Reatribuir" %}</a>{% endif %}
 </div></details></nav>{% endif %}
 </div>
 {% if reassign_form %}
