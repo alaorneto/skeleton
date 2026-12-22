@@ -2,6 +2,21 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.43.0](https://github.com/alaorneto/skeleton/compare/v0.42.0...v0.43.0) — 2026-12-22
+
+### Melhorias
+
+- Manter cada item do menu Mais ações em uma linha e reforçar a borda do campo em foco ([#1502](https://github.com/alaorneto/skeleton/issues/1502)) — PR [#1504](https://github.com/alaorneto/skeleton/pull/1504)
+
+### Correções
+
+- Fazer a branch sandbox voltar a acompanhar a última versão depois de um hotfix ([#1505](https://github.com/alaorneto/skeleton/issues/1505)) — PR [#1506](https://github.com/alaorneto/skeleton/pull/1506)
+
+### Manutenção
+
+- Fazer o ensaio de atualização seguir do envio direto para a página do plano ([#1507](https://github.com/alaorneto/skeleton/issues/1507)) — PR [#1508](https://github.com/alaorneto/skeleton/pull/1508)
+- Atualizar o sqlparse e o pypdf para as versões sem os avisos de segurança ([#1509](https://github.com/alaorneto/skeleton/issues/1509)) — PR [#1510](https://github.com/alaorneto/skeleton/pull/1510)
+
 ## [0.42.0](https://github.com/alaorneto/skeleton/compare/v0.41.0...v0.42.0) — 2026-12-22
 
 ### ⚠ Mudanças incompatíveis
