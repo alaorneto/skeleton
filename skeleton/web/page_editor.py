@@ -243,7 +243,7 @@ BLOCK_NOTES = {
 
 def block_text(block: Mapping[str, Any]) -> list[str]:
     """Every text of the block, in the order of its fields: what is lost when it goes away."""
-    lines = []
+    lines: list[str] = []
     for spec in FIELDS.get(str(block.get("type", "")), ()):
         value = block.get(spec.name)
         if spec.kind in ("links", "pairs"):
