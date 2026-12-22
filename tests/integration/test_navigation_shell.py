@@ -159,7 +159,7 @@ def test_audit_shows_the_actor_by_name_and_the_identifier_in_the_details():
     assert f'<span title="{actor.pk}">nav-audit</span>' in html
     assert actor.email not in html.split("<tbody>", 1)[1]  # The account menu shows it; the table never.
     # The full identifier lives in the row's details panel (#834).
-    assert f'<dt>Ator</dt><dd><code class="uuid">{actor.pk}</code></dd>' in html
+    assert f'<dt>Quem</dt><dd><code class="uuid">{actor.pk}</code></dd>' in html
 
 
 def test_person_filter_names_members_and_hides_the_rest():

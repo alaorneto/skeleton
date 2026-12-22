@@ -22,6 +22,14 @@ from skeleton.access.policies import require_record_action
 from skeleton.access.resources import LINKS, create_resource, dedicated_model, delete_resource, update_resource
 from skeleton.common.exceptions import ConcurrentUpdate, LiveReferencesExist, ManagedRecord, RecordSealed
 from skeleton.records.dedicated import dedicated_input
+from skeleton.records.labels import (
+    field_label,
+    join_words,
+    model_field,
+    record_noun,
+    record_reference,
+    table_label,
+)
 from skeleton.records.services import (
     ACCESS_FIELDS,
     change_record_access,
@@ -53,7 +61,6 @@ from skeleton.web.forms import (
 )
 from skeleton.web.people import people_labels
 from skeleton.web.presentation import (
-    audit_rows,
     detail_sections,
     form_sections,
     grouped_specs,
@@ -76,6 +83,41 @@ from .search import (  # noqa: F401 - historical imports of the search views (#1
     global_search_recent_undo,
 )
 from .tenant_page import tenant_page as tenant_page
+
+CATALOG_COUNT_LIMIT = 1000
+
+
+def _record_counts(specs, *, user):
+    """How many records the person reads in each table, in one bounded statement (#1488).
+
+    Each count stops at ``CATALOG_COUNT_LIMIT`` + 1, so a very large table does not hold the page.
+    """
+    from skeleton.access.policies import authorized_queryset
+    from skeleton.common.db import count_together
+
+    keys = [spec.model._meta.label_lower for spec in specs]
+    counted = count_together(
+        *(
+            authorized_queryset(spec.model, user=user).order_by().values("pk")[: CATALOG_COUNT_LIMIT + 1]
+            for spec in specs
+        )
+    )
+    return dict(zip(keys, counted, strict=True))
+
+
+def _count_text(count):
+    from django.utils.formats import number_format
+    from django.utils.translation import ngettext
+
+    if count > CATALOG_COUNT_LIMIT:
+        return gettext("Mais de %(count)s registros") % {
+            "count": number_format(CATALOG_COUNT_LIMIT, force_grouping=True)
+        }
+    if not count:
+        return gettext("Nenhum registro ainda")
+    return ngettext("%(count)s registro", "%(count)s registros", count) % {
+        "count": number_format(count, force_grouping=True)
+    }
 
 
 def presented_specs(user):
@@ -112,6 +154,15 @@ def record_breadcrumbs(spec, organization_id):
             "url": reverse("web:records", kwargs={"organization_id": organization_id, "table_key": key}),
         },
     ]
+
+
+def _record_path(spec, organization_id, item, label=""):
+    """The path of a page of one record: the table's, plus the record when the person may read it."""
+    path = record_breadcrumbs(spec, organization_id)
+    if item is not None and label:
+        kwargs = {"organization_id": organization_id, "table_key": spec.model._meta.label_lower, "sysid": item.pk}
+        path.append({"label": label, "url": reverse("web:record", kwargs=kwargs)})
+    return path
 
 
 def _display(value):
@@ -169,9 +220,9 @@ def portal_page(view):
 PAGE_SIZE = 25
 
 
-def _page_number(request):
+def _page_number(request, params=None):
     try:
-        page = int(request.GET.get("page", "1"))
+        page = int((request.GET if params is None else params).get("page") or "1")
         if page < 1 or (page - 1) * PAGE_SIZE > MAX_OFFSET:
             raise ValueError
     except ValueError:
@@ -179,10 +230,10 @@ def _page_number(request):
     return page
 
 
-def pagination(request, queryset, *, validated_filters=None, search_fields=()):
+def pagination(request, queryset, *, validated_filters=None, search_fields=(), number=None):
     from django.core.paginator import Paginator
 
-    number = _page_number(request)
+    number = _page_number(request) if number is None else number
     if number == 1 and validated_filters and validated_filters.get("q"):
         # A consulta já autorizada traz a página e o total em uma única passagem.
         # As páginas seguintes conservam o ajuste de página fora da faixa do Paginator.
@@ -965,13 +1016,19 @@ def _access_delete_texts(resource, item=None):
 
 @tenant_page()
 def catalog(request, organization_id):
+    from skeleton.transfer.columns import importable_specs
+
     specs = presented_specs(request.user)
+    counts = _record_counts(readable_specs(request.user), user=request.user)
+    for entry in specs:
+        entry["count_text"] = _count_text(counts.get(entry["table_key"], 0))
     return render(
         request,
         "skeleton/web/catalog.html",
         {
-            "title": gettext("Catálogo"),
+            "title": gettext("Registros"),
             "specs": specs,
+            "can_import": bool(importable_specs(request.user)),
             "app_groups": grouped_specs(specs),
             "organization_id": organization_id,
         },
@@ -979,43 +1036,19 @@ def catalog(request, organization_id):
 
 
 @tenant_page()
-def audit(request, organization_id):
-    from skeleton.access.policies import is_organization_admin
-    from skeleton.audit.filters import operation_choices, parse_audit_filters
-    from skeleton.service_api.audit import AuditLogService
-
-    filters = parse_audit_filters(request.GET)
-    rows = service_pagination(
-        request,
-        lambda **page: AuditLogService().events(actor=request.user, **filters, **page),
-        validated_filters={name: value for name, value in request.GET.dict().items() if value != ""},
-    )
-    rows.object_list = audit_rows(rows)
-    # Domain events of the same request, still retained, for the administrator (#184).
-    related = ()
-    if "request_id" in filters and is_organization_admin(request.user):
-        related = AuditLogService().related_domain_events(actor=request.user, request_id=filters["request_id"])
-    return render(
-        request,
-        "skeleton/web/audit.html",
-        {
-            "title": gettext("Auditoria"),
-            "rows": rows,
-            "organization_id": organization_id,
-            "filters": request.GET,
-            "operations": operation_choices(),
-            "related_events": related,
-            # Actors by name, one lookup for the page (#475).
-            "people": people_labels((row.get("actor_sysid") for row in rows.object_list), actor=request.user),
-            # The filtered audit as CSV, for the administrator (#186).
-            "can_export_audit": is_organization_admin(request.user),
-        },
-    )
-
-
-@tenant_page()
+@require_http_methods(["GET", "HEAD", "POST"])
 def records(request, organization_id, table_key, deleted=False):
+    """The records of a table. The search of the page posts its term, which never goes into the URL."""
     spec = exposed_spec(table_key)
+    posted = request.method == "POST"
+    if posted and set(request.POST) - {"csrfmiddlewaretoken", "q", "page"}:
+        raise ValidationError(gettext("Filtro não permitido."))
+    params = request.GET.dict()
+    if posted:
+        params = {name: value for name, value in params.items() if name not in {"q", "page"}}
+        params["q"] = request.POST.get("q", "").strip()
+        if not spec.search_fields:
+            raise ValidationError(gettext("Filtro não permitido."))
     queryset = record_queryset(
         spec, user=request.user, action="restore" if deleted else "read", include_deleted=deleted
     ).order_by("created_at", "sysid")
@@ -1023,17 +1056,32 @@ def records(request, organization_id, table_key, deleted=False):
         queryset = queryset.filter(deleted_at__isnull=False)
     from skeleton.records.services import filter_records
 
-    queryset = filter_records(queryset, spec, request.GET, ignore_empty=True)
-    filters = {name: value for name, value in request.GET.items() if value != ""}
+    queryset = filter_records(queryset, spec, params, ignore_empty=True)
+    filters = {name: value for name, value in params.items() if value != ""}
     queryset = queryset.only(*list_fields(spec))
-    rows = pagination(request, queryset, validated_filters=filters, search_fields=spec.search_fields or ())
+    rows = pagination(
+        request,
+        queryset,
+        validated_filters=filters,
+        search_fields=spec.search_fields or (),
+        number=_page_number(request, request.POST) if posted else None,
+    )
     presentation = list_context(spec, rows.object_list, user=request.user, params=filters)
     return render(
         request,
         "skeleton/web/records.html",
         {
-            "title": spec.label or spec.model._meta.verbose_name_plural,
-            "description": spec.description,
+            "title": table_label(spec),
+            "description": spec.description
+            or gettext("%(table)s que você pode consultar.") % {"table": table_label(spec)},
+            "noun": record_noun(spec),
+            # The search says where it looks (#1488); its term is posted, so the pages after it are too.
+            "search_hint": gettext("Buscar por %(fields)s")
+            % {"fields": join_words([_lower_first(field_label(spec, name)) for name in spec.search_fields])}
+            if spec.search_fields
+            else "",
+            "search_term": filters.get("q", ""),
+            "searched": posted and bool(filters.get("q")),
             "rows": rows,
             "organization_id": organization_id,
             "table_key": table_key,
@@ -1047,6 +1095,10 @@ def records(request, organization_id, table_key, deleted=False):
             **presentation,
         },
     )
+
+
+def _lower_first(text):
+    return text if text[1:2].isupper() else text[:1].lower() + text[1:]
 
 
 def can_action(spec, user, action):
@@ -1070,11 +1122,12 @@ def record_detail(request, organization_id, table_key, sysid):
     permissions = record_permissions(item, spec, user=request.user)
     from skeleton.web.icons import concept_icon
 
+    noun = record_noun(spec)
     # The colour of an action follows what it does (#769): editing is the main one, removing is red.
     names = {
-        "update": ("web:record-edit", gettext("Editar"), "primary", "pencil"),
         "manage_access": ("web:record-access", gettext("Gerenciar acesso"), "secondary", concept_icon("roles")),
-        "delete": ("web:record-delete", gettext("Remover"), "danger", "trash"),
+        "delete": ("web:record-delete", gettext("Remover %(noun)s") % {"noun": noun}, "danger", "trash"),
+        "update": ("web:record-edit", gettext("Editar %(noun)s") % {"noun": noun}, "primary", "pencil"),
     }
     actions = [
         {
@@ -1094,6 +1147,12 @@ def record_detail(request, organization_id, table_key, sysid):
     from skeleton.service_api.flows import FlowService
 
     timeline = timeline_for(request.user, spec, item)
+    from skeleton.access.policies import has_table_permission, is_organization_admin
+
+    # The whole history of the record, for who may see the audit of this table (#1488).
+    audit_url = ""
+    if is_organization_admin(request.user) or has_table_permission(spec.model, user=request.user, action="audit"):
+        audit_url = reverse("web:audit", kwargs={"organization_id": organization_id}) + f"?record_sysid={item.pk}"
     if request.method == "GET" and spec.global_search is not None:
         from skeleton.service_api.search import SearchService
 
@@ -1110,9 +1169,14 @@ def record_detail(request, organization_id, table_key, sysid):
             # Audit and attachments of the record, each filtered for the reader (#185).
             "timeline": timeline,
             "timeline_people": people_labels((entry.actor_id for entry in timeline), actor=request.user),
+            "timeline_audit_url": audit_url,
             "record": {"sysid": item.sysid},
             "title": safe_record_label(item, spec),
+            "description": record_reference(spec, item),
             "actions": actions,
+            # Removing is rare: it stays in the "…" menu, after what people do every day (#1488).
+            "main_actions": [action for action in actions if action["kind"] != "danger"],
+            "more_actions": [action for action in actions if action["kind"] == "danger"],
             "organization_id": organization_id,
             "breadcrumbs": record_breadcrumbs(spec, organization_id),
             "table_key": table_key,
@@ -1240,20 +1304,25 @@ def record_edit(request, organization_id, table_key, sysid=None, operation="edit
         delete_url = reverse(
             "web:record-delete", kwargs={"organization_id": organization_id, "table_key": table_key, "sysid": item.pk}
         )
-    table_label = spec.label or spec.model._meta.verbose_name_plural
+    table = table_label(spec)
+    noun = record_noun(spec)
     # The record is named only to who may read it (a delete-only grant sees no title).
-    record_label = f"“{safe_record_label(item, spec)}”" if readable else gettext("O registro")
+    label = safe_record_label(item, spec) if readable else ""
+    record_label = f"“{label}”" if readable else gettext("O registro")
+    named = {"noun": noun, "record": label or noun}
     return render(
         request,
         "skeleton/web/form.html",
         {
             "title": {
-                "edit": gettext("Editar registro") if item else gettext("Novo registro"),
-                "delete": gettext("Remover registro"),
-                "restore": gettext("Restaurar registro"),
+                "edit": gettext("Editar %(record)s") if item else gettext("Criar %(noun)s"),
+                "delete": gettext("Remover %(record)s"),
+                "restore": gettext("Restaurar %(noun)s"),
                 "access": gettext("Gerenciar acesso"),
-            }[operation],
-            "description": table_label,
+            }[operation]
+            % named,
+            "description": (record_reference(spec, item) if readable else "") or table,
+            "noun": noun,
             "form": form,
             "organization_id": organization_id,
             "table_key": table_key,
@@ -1262,11 +1331,12 @@ def record_edit(request, organization_id, table_key, sysid=None, operation="edit
             "record": {"sysid": item.sysid} if item else None,
             "operation": operation,
             "submit_label": {
-                "edit": gettext("Salvar alterações") if item else gettext("Criar registro"),
-                "delete": gettext("Remover registro"),
-                "restore": gettext("Restaurar registro"),
+                "edit": gettext("Salvar %(noun)s") if item else gettext("Criar %(noun)s"),
+                "delete": gettext("Remover %(noun)s"),
+                "restore": gettext("Restaurar %(noun)s"),
                 "access": gettext("Salvar acesso"),
-            }[operation],
+            }[operation]
+            % named,
             "confirmation": {
                 "delete": gettext(
                     "%(record)s sai das listas de %(table)s. Quem pode restaurar registros desta tabela "
@@ -1274,9 +1344,9 @@ def record_edit(request, organization_id, table_key, sysid=None, operation="edit
                 ),
                 "restore": gettext("%(record)s volta às listas de %(table)s, com os mesmos dados de antes."),
             }.get(operation, "")
-            % {"record": record_label, "table": table_label}
+            % {"record": record_label, "table": table}
             or None,
-            "breadcrumbs": record_breadcrumbs(spec, organization_id),
+            "breadcrumbs": _record_path(spec, organization_id, item, label),
             **form_sections(form, spec, instance=item, user=request.user, operation=operation),
         },
         status=status,
@@ -1302,6 +1372,21 @@ def reference_picker(request, organization_id, table_key, field_name):
             kwargs={"organization_id": organization_id, "table_key": table_key, "sysid": item.pk},
         )
     params = request.GET.dict()
+    label = ""
+    if item is not None:
+        try:
+            require_record_action(item, user=request.user, action="read")
+            label = safe_record_label(item, spec)
+        except PermissionDenied:
+            pass  # A manager of the access who may not read it.
+    target = model_field(spec, field_name).remote_field.model._meta.label_lower
+    people = target == "sk_accounts.user"
+    options = data["results"]
+    if people:  # The API answers identifiers; the page names people as every other screen does.
+        named = people_labels((option["sysid"] for option in options), actor=request.user)
+        options = [
+            {**option, "label": named.get(option["sysid"]) or gettext("Pessoa indisponível")} for option in options
+        ]
 
     def page_url(number):
         return "?" + urlencode({**params, "page": number})
@@ -1310,9 +1395,13 @@ def reference_picker(request, organization_id, table_key, field_name):
         request,
         "skeleton/web/reference_picker.html",
         {
-            "title": gettext("Selecionar referência"),
+            "title": gettext("Escolher %(field)s") % {"field": _lower_first(field_label(spec, field_name))},
+            "description": (gettext("Para “%(record)s”.") % {"record": label} if label else "")
+            or gettext("Para %(table)s.") % {"table": table_label(spec)},
+            "choices_people": people,
+            "breadcrumbs": _record_path(spec, organization_id, item, label),
             "organization_id": organization_id,
-            "options": data["results"],
+            "options": options,
             "count": data["count"],
             "back_url": back_url,
             "previous_url": page_url(data["page"] - 1) if data["page"] > 1 else None,

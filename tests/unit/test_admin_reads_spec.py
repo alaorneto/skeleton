@@ -9,6 +9,7 @@ from skeleton.system import registry
 from skeleton.system.checks import record_contract_checks
 
 
+@isolate_apps("skeleton.system.apps.SystemConfig")  # The model must not stay for the tests that come next.
 def test_table_spec_admin_reads_defaults_true_and_rejects_non_bool():
     class Dummy(SecuredRecord):
         class Meta(SecuredRecord.Meta):

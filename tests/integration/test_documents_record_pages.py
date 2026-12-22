@@ -73,6 +73,12 @@ def test_the_record_page_defers_the_panel_and_the_panel_lists_documents(scenario
         reverse("documents:document", kwargs={"organization_id": scenario.a.pk, "document_id": document.pk})
     ).content.decode()
     assert detail in page
+    # Which model it came from and who issued it (#1488), with the file's data in a list.
+    assert '<p class="page-description">Recibo · emitido por ' in page
+    assert "<dt>Páginas</dt><dd>1</dd>" in page and "Baixar PDF" in page
+    # Opened as a page of its own, the panel says whose documents they are.
+    alone = client.get(panel).content.decode()
+    assert "<h1>Documentos de Nota</h1>" in alone and f'<li><a href="{detail}">Nota</a></li>' in alone
 
 
 def test_a_reader_without_update_sees_the_panel_without_the_button(scenario):

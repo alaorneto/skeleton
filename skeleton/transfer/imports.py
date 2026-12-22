@@ -9,8 +9,9 @@ succeeds: all or nothing.
 
 A row without ``sysid`` creates a record. A row with ``sysid`` updates it and must carry the
 ``revision`` the person saw; a different revision is an error of that row, never an overwrite.
-Columns other than ``sysid``, ``revision`` and the table's ``write_fields`` (never sequence,
-system or access fields) refuse the whole file. Both jobs run as the requester, so a revoked
+Columns go by the name the person reads or by the technical one (``columns.resolve_header``);
+anything other than ``sysid``, ``revision`` and the table's ``write_fields`` (never sequence,
+system or access fields) refuses the whole file. Both jobs run as the requester, so a revoked
 permission fails closed.
 """
 
@@ -18,6 +19,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any
+from uuid import UUID
 
 from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -25,11 +27,15 @@ from django.db import IntegrityError, models, transaction
 from django.utils import timezone
 from django.utils.translation import gettext
 
+from .columns import CONTROL_COLUMNS, importable_columns  # noqa: F401  (their historical path)
+
 PREVIEW_JOB = "transfer.import_preview"
 APPLY_JOB = "transfer.import_apply"
 DEFAULT_MAX_ROWS = 10_000
 BATCH_SIZE = 500
-CONTROL_COLUMNS = ("sysid", "revision")
+# The report keeps enough of a wrong value to recognize it, never a whole text.
+MAX_REPORTED_VALUE = 200
+REPORT_HEADER = ("linha", "coluna", "mensagem", "valor", "registro")
 
 
 def max_rows() -> int:
@@ -40,16 +46,36 @@ def max_bytes() -> int:
     return int(getattr(settings, "SKELETON_UPLOAD_MAX_BYTES", 10 * 1024 * 1024))
 
 
-def importable_columns(spec: Any) -> tuple[str, ...]:
-    sequence = {name for name, _key in getattr(spec, "sequence_fields", ())}
-    return tuple(name for name in spec.write_fields if name not in sequence)
-
-
 @dataclass
 class Outcome:
     rows: int = 0
-    errors: list[tuple[int, str, str]] = field(default_factory=list)  # (line, column, message)
+    # (line, column as written in the file, message, value that came, record of the line)
+    errors: list[tuple[int, str, str, str, str]] = field(default_factory=list)
     fatal: str = ""
+    created: int = 0
+    updated: int = 0
+    titles: dict[str, str] = field(default_factory=dict)  # Field name -> column as written.
+    hidden: frozenset[str] = frozenset()  # Sensitive columns: the report never repeats their value.
+    title_field: str = ""
+
+    def add_error(self, line: int, column: str, message: str, values: dict[str, str] | None = None) -> None:
+        values = values or {}
+        known = column in self.titles
+        value = values.get(column, "") if known and column not in self.hidden else ""
+        self.errors.append(
+            (
+                line,
+                self.titles.get(column, "" if column == "__all__" else column),
+                message,
+                value[:MAX_REPORTED_VALUE],
+                values.get(self.title_field, "")[:MAX_REPORTED_VALUE],
+            )
+        )
+
+    @property
+    def error_lines(self) -> int:
+        """How many lines need a correction (a line may have more than one error)."""
+        return len({error[0] for error in self.errors})
 
 
 def request_import(*, user: Any, table_key: str, upload: Any) -> Any:
@@ -108,7 +134,7 @@ def confirm_import(*, user: Any, transfer: Any) -> Any:
     return locked
 
 
-def _value(model: Any, name: str, raw: str) -> Any:
+def cell_value(model: Any, name: str, raw: str) -> Any:
     """CSV text to what the write path expects (booleans as bool, blanks as None when nullable)."""
     model_field = model._meta.get_field(name)
     if isinstance(model_field, models.CharField | models.TextField):
@@ -121,7 +147,7 @@ def _value(model: Any, name: str, raw: str) -> Any:
             return True
         if lowered in {"false", "0", "não", "nao", "no"}:
             return False
-        raise ValidationError({name: gettext("Use true ou false.")})
+        raise ValidationError({name: gettext("Escreva sim ou não.")})
     return raw.strip()
 
 
@@ -131,36 +157,48 @@ def _messages(error: ValidationError) -> list[tuple[str, str]]:
     return [("", str(message)) for message in error.messages]
 
 
-def _write_one(*, user: Any, spec: Any, values: dict[str, str], data: dict[str, Any]) -> None:
+def _write_one(*, user: Any, spec: Any, values: dict[str, str], data: dict[str, Any]) -> bool:
+    """Write one row through the gateway; True when it created a record."""
     from skeleton.records.services import create_record, record_queryset, update_record
 
     sysid = (values.get("sysid") or "").strip()
     if not sysid:
         create_record(spec, user=user, data=data)
-        return
+        return True
+    try:
+        identifier = UUID(sysid)
+    except ValueError:
+        raise ValidationError({"sysid": gettext("Copie o identificador da exportação, sem alterar.")}) from None
     revision = (values.get("revision") or "").strip()
     if not revision.isdigit():
-        raise ValidationError({"revision": gettext("Informe a revisão do registro.")})
-    record = record_queryset(spec, user=user, action="update").filter(pk=sysid).first()
+        raise ValidationError({"revision": gettext("Copie a versão do registro que veio na exportação.")})
+    record = record_queryset(spec, user=user, action="update").filter(pk=identifier).first()
     if record is None:
-        raise ValidationError({"sysid": gettext("Registro indisponível.")})
+        raise ValidationError({"sysid": gettext("Este registro não existe mais ou você não pode alterá-lo.")})
     if record.revision != int(revision):
-        raise ValidationError({"revision": gettext("O registro mudou depois da exportação.")})
+        raise ValidationError(
+            {"revision": gettext("O registro mudou depois da exportação. Exporte de novo e refaça a mudança.")}
+        )
     update_record(record, spec, user=user, data=data)
+    return False
 
 
-def _record_row_error(outcome: Outcome, line: int, error: Exception) -> None:
+def _record_row_error(outcome: Outcome, line: int, values: dict[str, str], error: Exception) -> None:
     from skeleton.common.exceptions import ConcurrentUpdate, RecordSealed
 
     if isinstance(error, ValidationError):
-        outcome.errors.extend((line, column, message) for column, message in _messages(error))
+        for column, message in _messages(error):
+            outcome.add_error(line, column, message, values)
     elif isinstance(error, RecordSealed):
         # A sealed record (#527) is a row error, never the end of the job.
-        outcome.errors.append((line, "record_sealed", gettext("O registro está selado e não pode mais ser alterado.")))
+        message = gettext("O registro está selado e não pode mais ser alterado.")
+        outcome.add_error(line, "record_sealed", message, values)
     elif isinstance(error, PermissionDenied | ConcurrentUpdate):
-        outcome.errors.append((line, "", gettext("Sem permissão ou registro alterado.")))
+        outcome.add_error(line, "", gettext("Você não pode gravar este registro, ou ele acabou de mudar."), values)
     elif isinstance(error, IntegrityError):
-        outcome.errors.append((line, "", gettext("A linha conflita com os dados existentes.")))
+        outcome.add_error(
+            line, "", gettext("Os dados desta linha conflitam com os de um registro que já existe."), values
+        )
     else:
         raise error
 
@@ -176,17 +214,23 @@ def _apply_batch(
     row_errors = (ValidationError, RecordSealed, PermissionDenied, ConcurrentUpdate, IntegrityError)
     try:
         with transaction.atomic():
-            for _line, values, data in prepared:
-                _write_one(user=user, spec=spec, values=values, data=data)
+            created = sum(
+                _write_one(user=user, spec=spec, values=values, data=data) for _line, values, data in prepared
+            )
+        outcome.created += created
+        outcome.updated += len(prepared) - created
         return
     except row_errors:
         pass
     for line, values, data in prepared:
         try:
             with transaction.atomic():
-                _write_one(user=user, spec=spec, values=values, data=data)
+                created = _write_one(user=user, spec=spec, values=values, data=data)
         except row_errors as error:
-            _record_row_error(outcome, line, error)
+            _record_row_error(outcome, line, values, error)
+        else:
+            outcome.created += created
+            outcome.updated += not created
 
 
 def _apply_rows(*, user: Any, spec: Any, header: list[str], rows: Any, outcome: Outcome) -> None:
@@ -204,20 +248,18 @@ def _apply_rows(*, user: Any, spec: Any, header: list[str], rows: Any, outcome: 
                 outcome.fatal = "too_many_rows"
                 return
             if len(row) != len(header):
-                outcome.errors.append(
-                    (
-                        line,
-                        "",
-                        gettext("A linha tem %(found)s colunas; o cabeçalho tem %(expected)s.")
-                        % {"found": len(row), "expected": len(header)},
-                    )
+                outcome.add_error(
+                    line,
+                    "",
+                    gettext("A linha tem %(found)s colunas; o cabeçalho tem %(expected)s.")
+                    % {"found": len(row), "expected": len(header)},
                 )
                 continue
             values = dict(zip(header, row, strict=True))
             try:
-                data = {name: _value(model, name, values[name]) for name in columns if name in values}
+                data = {name: cell_value(model, name, values[name]) for name in columns if name in values}
             except ValidationError as error:
-                outcome.errors.extend((line, column, message) for column, message in _messages(error))
+                _record_row_error(outcome, line, values, error)
                 continue
             batch.append((line, values, data))
             if len(batch) >= BATCH_SIZE:
@@ -227,12 +269,14 @@ def _apply_rows(*, user: Any, spec: Any, header: list[str], rows: Any, outcome: 
             _apply_batch(user=user, spec=spec, prepared=batch, outcome=outcome)
     except CsvFormatError as error:
         outcome.fatal = f"format_{error}"
-        outcome.errors.append((line + 1, "", gettext("Arquivo CSV inválido ou campo acima do limite permitido.")))
+        outcome.add_error(line + 1, "", gettext("Arquivo CSV inválido ou campo acima do limite permitido."))
 
 
 def _process(*, user: Any, transfer: Any) -> tuple[Any, Outcome]:
     from skeleton.files.storage import open_object
+    from skeleton.records.labels import record_title_field
 
+    from .columns import resolve_header
     from .csvio import CsvFormatError, read_csv
     from .exports import exportable_spec
 
@@ -249,11 +293,20 @@ def _process(*, user: Any, transfer: Any) -> tuple[Any, Outcome]:
     except CsvFormatError as error:
         outcome.fatal = f"format_{error}"
         return spec, outcome
-    unknown = [name for name in header if name not in (*CONTROL_COLUMNS, *importable_columns(spec))]
+    written = header
+    header, unknown = resolve_header(spec, written)
     if unknown:
         outcome.fatal = "unknown_columns"
-        outcome.errors.extend((1, name, gettext("Coluna não permitida.")) for name in unknown)
+        for name in unknown:
+            outcome.add_error(1, name, gettext("Este cadastro não recebe esta coluna. Apague a coluna da planilha."))
         return spec, outcome
+    if len(set(header)) != len(header):
+        outcome.fatal = "format_header"  # The same column twice, once by each of its names.
+        return spec, outcome
+    outcome.titles = dict(zip(header, written, strict=True))
+    outcome.hidden = frozenset(spec.sensitive_fields)
+    title = record_title_field(spec)
+    outcome.title_field = title if title and title not in outcome.hidden else ""
     try:
         _apply_rows(user=user, spec=spec, header=header, rows=rows, outcome=outcome)
     except PermissionDenied:
@@ -272,7 +325,7 @@ def _store_report(transfer: Any, outcome: Outcome) -> None:
     if not outcome.errors:
         return
     key = transfer_key(transfer.organization_id)
-    content = write_csv(("linha", "coluna", "mensagem"), outcome.errors)
+    content = write_csv(REPORT_HEADER, outcome.errors)
     put_stream(key, io.BytesIO(content), max_bytes=MAX_EXPORT_BYTES)
     if transfer.report_key:
         from skeleton.files.storage import delete
@@ -287,14 +340,25 @@ def _finish(transfer: Any, outcome: Outcome, *, success_state: str) -> None:
 
     _store_report(transfer, outcome)
     transfer.row_count = min(outcome.rows, max_rows())
-    transfer.error_count = len(outcome.errors)
+    transfer.error_count = outcome.error_lines
+    transfer.created_count, transfer.updated_count = outcome.created, outcome.updated
     if outcome.fatal:
         transfer.state, transfer.error_code = TransferJob.State.FAILED, outcome.fatal
     elif outcome.errors and success_state == TransferJob.State.APPLIED:
         transfer.state, transfer.error_code = TransferJob.State.FAILED, "row_errors"
     else:
         transfer.state = success_state
-    transfer.save(update_fields={"report_key", "row_count", "error_count", "state", "error_code"})
+    transfer.save(
+        update_fields={
+            "report_key",
+            "row_count",
+            "error_count",
+            "created_count",
+            "updated_count",
+            "state",
+            "error_code",
+        }
+    )
     from skeleton.jobs.services import enqueue
 
     from .exports import NOTIFY_JOB

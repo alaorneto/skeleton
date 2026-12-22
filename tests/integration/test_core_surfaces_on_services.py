@@ -10,6 +10,7 @@ from skeleton.api.errors import service_error_response
 from skeleton.service_api.errors import Conflict, Forbidden, InvalidInput, NotFound, Unavailable
 from skeleton.service_api.identity import IdentityService
 from skeleton.testing.service_api import acting_as, assert_service_contract, build_service_scenario
+from skeleton.web import audit_views
 from skeleton.web import views as web_views
 from skeleton.web.platform import views as platform_views
 
@@ -31,7 +32,7 @@ MIGRATED = (
     web_views.home,
     web_views.profile,
     web_views.dashboard,
-    web_views.audit,
+    audit_views.audit,
     platform_views.audit,
 )
 

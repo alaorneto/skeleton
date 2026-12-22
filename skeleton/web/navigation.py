@@ -127,6 +127,16 @@ _ACCESS_WITHOUT_TAB = frozenset({"member-roles", "group-members", "group-roles",
 # The settings area of an organization (#621) as areas with tabs (#1323), the way ``/platform/`` is
 # organized (#1277): the rail shows areas, the sister screens of an area are its tabs. Only the links
 # move here: every target view keeps its own authorization.
+# The steps of an import belong to the same screen of the area (#1488).
+_TRANSFER_ROUTES = (
+    "transfer:list",
+    "transfer:import-start",
+    "transfer:import",
+    "transfer:detail",
+    "transfer:lines",
+    "transfer:errors",
+    "transfer:apply",
+)
 SETTINGS_AREAS: tuple[SettingsArea, ...] = (
     # What concerns the person themself (#1029): open to every member, so "Configuração" always shows.
     # Notifications and the account are the person's own pages, valid in every organization.
@@ -425,7 +435,7 @@ SETTINGS_AREAS: tuple[SettingsArea, ...] = (
                 gettext_lazy("Importações e exportações"),
                 "transfers",
                 "audit",
-                ("transfer:list", "transfer:import", "transfer:apply"),
+                _TRANSFER_ROUTES,
                 gettext_lazy("Arquivos que você pediu e o andamento de cada um."),
             ),
             SettingsItem("web:audit", gettext_lazy("Auditoria"), "audit", "audit"),
@@ -527,7 +537,7 @@ SETTINGS_ROUTE_NAMES: frozenset[str] = frozenset(
 
 # Screens of the settings area that also serve whom does not administer: they keep the organization's
 # menu, unless the area is open to the person (#1483).
-_SHARED_ROUTES = frozenset({"web:catalog", "transfer:list", "transfer:import", "transfer:apply"})
+_SHARED_ROUTES = frozenset({"web:catalog", *_TRANSFER_ROUTES})
 
 
 def _gate_open(gate: str, facts: dict[str, Any]) -> bool:

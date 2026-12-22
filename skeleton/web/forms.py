@@ -3,6 +3,7 @@ from django.db import models
 from django.utils.translation import gettext, gettext_lazy
 
 from skeleton.access.resources import dedicated_model
+from skeleton.records.labels import CORE_LABELS
 from skeleton.web import form_widgets
 
 
@@ -122,20 +123,7 @@ def explicit_form(model, names, *, user, data=None, instance=None, revision=Fals
 
 # Labels of the fields of the access resources: the core models keep Django's default verbose
 # names, so the screens name them here, translatable (#174).
-DEDICATED_LABELS = {
-    "user": gettext_lazy("Pessoa"),
-    "is_active": gettext_lazy("Ativo"),
-    "code": gettext_lazy("Código"),
-    "name": gettext_lazy("Nome"),
-    "description": gettext_lazy("Descrição"),
-    "email": gettext_lazy("E-mail"),
-    "role": gettext_lazy("Papel"),
-    "membership": gettext_lazy("Pessoa"),
-    "group": gettext_lazy("Grupo"),
-    "table": gettext_lazy("Tabela"),
-    "action": gettext_lazy("Ação"),
-    "record_sysid": gettext_lazy("Registro"),
-}
+DEDICATED_LABELS = CORE_LABELS
 DEDICATED_HELP = {
     ("memberships", "user"): gettext_lazy(
         "E-mail da conta de quem já fez parte da organização. Para trazer alguém novo, envie um convite."

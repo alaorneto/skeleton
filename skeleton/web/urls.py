@@ -4,6 +4,7 @@ from skeleton.common.health import probe_response
 from skeleton.tenancy.routing import ORG
 from skeleton.web import (
     admission_views,
+    audit_views,
     brand_views,
     deferred_views,
     external_views,
@@ -156,7 +157,8 @@ urlpatterns = [
     path(f"{ORG}search/recent/remove/", views.global_search_recent_remove, name="search-recent-remove"),
     path(f"{ORG}search/recent/clear/", views.global_search_recent_clear, name="search-recent-clear"),
     path(f"{ORG}search/recent/undo/", views.global_search_recent_undo, name="search-recent-undo"),
-    path(f"{ORG}audit/", views.audit, name="audit"),
+    path(f"{ORG}audit/", audit_views.audit, name="audit"),
+    path(f"{ORG}audit/search/<str:kind>/", audit_views.audit_search, name="audit-search"),
     path(f"{ORG}invitations/<uuid:sysid>/resend/", resend, name="invitation-resend"),
     path(f"{ORG}access/<str:resource>/", views.access_list, name="access-list"),
     path(f"{ORG}access/<str:resource>/new/", views.access_edit, name="access-create"),

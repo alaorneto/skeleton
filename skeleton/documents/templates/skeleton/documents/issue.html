@@ -6,7 +6,7 @@
   <div class="min-w-0">
     {% include 'skeleton/web/components/breadcrumbs.html' %}
     <h1>{% translate "Emitir documento" %}</h1>
-    <p class="page-description">{% if chosen %}{% blocktranslate with name=chosen.name %}Template: {{ name }}. O PDF é gerado em segundo plano e fica guardado neste registro.{% endblocktranslate %}{% else %}{% translate "Escolha o template: ele traz o timbre, a página e o texto inicial." %}{% endif %}</p>
+    <p class="page-description">{% if chosen %}{% blocktranslate with name=chosen.name record=record_label %}Modelo: {{ name }}. O PDF fica pronto em instantes e é guardado em “{{ record }}”.{% endblocktranslate %}{% else %}{% translate "Escolha o modelo: ele traz o timbre, a página e o texto inicial." %}{% endif %}</p>
   </div>
 </div>
 {% if chosen %}
@@ -14,15 +14,15 @@
   {% csrf_token %}
   {% include "skeleton/web/components/form-errors.html" %}
   {% include "skeleton/web/components/form-fields.html" %}
-  <div class="form-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="documents"|concept_icon %}{% translate "Gerar PDF" %}</button>{% if offered|length > 1 %}<a class="btn btn-secondary" href="{% url 'documents:issue' organization_id table_key record.pk %}">{% include "skeleton/web/components/icon.html" with name="refresh" class="size-4" only %}{% translate "Trocar template" %}</a>{% endif %}<a class="btn btn-secondary" href="{{ record_url }}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a></div>
+  <div class="form-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="documents"|concept_icon %}{% translate "Gerar PDF" %}</button>{% if offered|length > 1 %}<a class="btn btn-secondary" href="{% url 'documents:issue' organization_id table_key record.pk %}">{% include "skeleton/web/components/icon.html" with name="refresh" class="size-4" only %}{% translate "Trocar modelo" %}</a>{% endif %}<a class="btn btn-secondary" href="{{ record_url }}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a></div>
 </form>
 {% elif offered %}
 <ul class="cards grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-  {% for item in offered %}<li><a class="link-card" href="{% url 'documents:issue' organization_id table_key record.pk %}?template={{ item.code|urlencode }}"><span class="link-card-icon">{% include "skeleton/web/components/icon.html" with name="documents"|concept_icon %}</span><span class="min-w-0"><span class="link-card-title">{{ item.name }}</span><span class="link-card-text">{{ item.code }}</span></span></a></li>{% endfor %}
+  {% for item in offered %}<li><a class="link-card" href="{% url 'documents:issue' organization_id table_key record.pk %}?template={{ item.code|urlencode }}"><span class="link-card-icon">{% include "skeleton/web/components/icon.html" with name="documents"|concept_icon %}</span><span class="min-w-0"><span class="link-card-title">{{ item.name }}</span>{% if item.template.description %}<span class="link-card-text">{{ item.template.description }}</span>{% endif %}</span></a></li>{% endfor %}
 </ul>
 <div class="form-actions"><a class="btn btn-secondary" href="{{ record_url }}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a></div>
 {% else %}
-<div class="message warning" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% translate "Nenhum template de documento ativo serve para este registro. Peça a quem administra a organização para cadastrar um." %}</div></div>
+<div class="message warning" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% translate "Nenhum modelo de documento ativo serve aqui. Peça a quem administra a organização para criar um." %}</div></div>
 <div class="form-actions"><a class="btn btn-secondary" href="{{ record_url }}">{% include "skeleton/web/components/icon.html" with name="arrow-left" class="size-4" only %}{% translate "Voltar ao registro" %}</a></div>
 {% endif %}
 </div>

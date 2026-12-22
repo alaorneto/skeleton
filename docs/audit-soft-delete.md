@@ -103,7 +103,15 @@ As três superfícies de consulta aceitam os mesmos filtros ([#184](https://gith
 
 O parser compartilhado é `skeleton.audit.filters.parse_audit_filters`. Filtros desconhecidos ou inválidos respondem 400. Os filtros apenas restringem o conjunto já permitido por `authorized_audit_queryset` — informar um `request_id` de outra organização não revela nada. As buscas apoiam-se nos índices `sk_audit_org_actor` (organização, ator, data) e `sk_audit_request`. Quando filtra por `request_id`, o administrador da organização vê também os eventos de domínio da mesma requisição ainda retidos, exibindo apenas identificadores e nunca o campo `data`.
 
-Nas duas páginas HTML, as alterações de cada evento aparecem em uma tabela **Campo / Antes / Depois**, com uma linha por coluna visível em ordem alfabética: valores ausentes aparecem como "—", valores redigidos como "[redigido]", e números, booleanos e estruturas são exibidos em JSON. A API REST mantém `changes` como objeto `{old, new, redacted}` por campo.
+A tela da organização mostra esses filtros em palavras ([#1488](https://github.com/alaorneto/skeleton/issues/1488)):
+
+- **Registro** e **Quem** são campos com busca no servidor: a pessoa digita o nome, o termo vai por `POST` (`/o/<org>/audit/search/records/` e `.../people/`) e o endereço da página leva só o identificador escolhido. A busca de registros cobre as tabelas cujo histórico a pessoa pode ver, só com os registros que ela lê e os removidos que ela pode restaurar. A de pessoas procura pelo nome, nunca pelo e-mail.
+- **Quando** é o parâmetro `period` (`7`, `30`, `90`, `365` ou `all`), aceito só por esta página, que o transforma em `from`. Aberta sem filtro, a página mostra os últimos 30 dias; um link que já traz um filtro mostra todo o período.
+- **Mais filtros** reúne as datas exatas, o cadastro e o código para o suporte (`request_id`).
+
+Cada linha diz o registro pelo nome, quando a pessoa pode lê-lo; senão, só o cadastro. "O que mudou" abre o antes e o depois lado a lado, com os rótulos das telas e os nomes do que cada referência aponta (`skeleton.records.changes.readable_changes`). Um campo sensível ou pessoal diz só que mudou. As chaves e os contadores das tabelas do núcleo aparecem como "Dado interno". Um registro removido oferece **Restaurar** a quem pode restaurá-lo: o botão leva à página de restauração de sempre, com confirmação e revisão.
+
+Na página da plataforma, as alterações de cada evento aparecem em uma tabela **Campo / Antes / Depois**, com uma linha por coluna visível em ordem alfabética: valores ausentes aparecem como "—", valores redigidos como "[redigido]", e números, booleanos e estruturas são exibidos em JSON. A API REST mantém `changes` como objeto `{old, new, redacted}` por campo.
 
 O nome físico da tabela (`table_name`) e a role do banco que efetuou a escrita (`db_principal`) interessam apenas à administração: no log, ambos chegam vazios para membros que leem eventos via `TablePermission audit` sem serem administradores da organização, embora a captura persistida permaneça completa.
 

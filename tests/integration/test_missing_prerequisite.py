@@ -167,7 +167,7 @@ def test_required_fk_shows_missing_prerequisite_and_respects_destination_gate(ow
             html = resp.content.decode()
             assert "Nenhum cadastro de consultório disponível ainda." not in html
             assert 'name="room"' in html
-            assert "Selecionar referência" in html
+            assert "Escolher na lista" in html
 
 
 def test_missing_prerequisite_falls_back_to_setup_wizard_when_target_has_no_generic_create(owner_schema_editor):

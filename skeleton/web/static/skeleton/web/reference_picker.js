@@ -14,9 +14,9 @@
       } else {
         try {
           await navigator.clipboard.writeText(sysid);
-          status.textContent = 'UUID copiado. Cole no campo do formulário aberto.';
+          status.textContent = 'Copiado. Cole no campo do formulário.';
         } catch {
-          status.textContent = `Copie o UUID: ${sysid}`;
+          status.textContent = `Copie e cole no campo do formulário: ${sysid}`;
         }
       }
     });

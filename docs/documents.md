@@ -188,7 +188,7 @@ O job roda no contexto de quem emitiu e confere de novo o acesso ao registro (`f
 
 ### Telas
 
-A página do registro mostra a seção **Documentos**, com os documentos emitidos e o botão "Emitir documento"; a emissão escolhe o template e abre o texto já preenchido com o corpo-padrão dele, que a pessoa pode editar antes de gerar o PDF ([padrão de tela](ui-design.md#documentos-do-registro)). Tabelas derivadas não têm página no núcleo: a app mostra os documentos dos filhos pelo `DocumentService` ([API de serviços](service-api.md#documentservice)).
+A página do registro mostra a seção **Documentos**, com os documentos emitidos e o botão "Emitir documento"; a emissão escolhe o modelo e abre o texto já preenchido com o corpo-padrão dele, que a pessoa pode editar antes de gerar o PDF ([padrão de tela](ui-design.md#documentos-do-registro)). Tabelas derivadas não têm página no núcleo: a app mostra os documentos dos filhos pelo `DocumentService` ([API de serviços](service-api.md#documentservice)).
 
 ### Página, download e aviso
 
