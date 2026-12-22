@@ -166,6 +166,10 @@ STATUS = {
     "assigned": (_("Atribuída"), "warning"),
     "tasks:assigned": (_("Aberta"), "warning"),
     "tasks:queued": (_("Na fila"), "neutral"),
+    # What the lists say of an open task before anything else (#1484).
+    "tasks:mine": (_("Com você"), "brand"),
+    "tasks:due_today": (_("Vence hoje"), "warning"),
+    "tasks:due_tomorrow": (_("Vence amanhã"), "warning"),
     "tasks:completed": (_("Concluída"), "success"),
     "tasks:cancelled": (_("Cancelada"), "neutral"),
     # Billing.

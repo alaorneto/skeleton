@@ -47,6 +47,7 @@ Scalar = str | int | bool | None
 FormInput = str | int | bool | Decimal | date | datetime | UUID | None
 FormData = tuple[tuple[str, FormInput], ...]
 TASK_SCOPES = ("mine", "available", "all")
+TASK_ORDERS = ("recent", "due")
 TASK_STATES = ("open", "completed", "cancelled")
 INSTANCE_STATES = ("running", "suspended", "completed", "cancelled", "failed")
 
@@ -281,9 +282,15 @@ def _step_label(spec: Any, key: str) -> str:
     return str(spec.step(key).title) if key and spec.has_step(key) else key
 
 
+LIVE_RUNS = ("active", "waiting", "failed")
+
+
 def _instance(row: Any) -> InstanceInfo:
     spec = _spec(row)
-    runs = row.runs.filter(status__in=("active", "waiting", "failed")).order_by("sequence")
+    # A list reads the runs of every row at once (``instances``); a single instance reads its own.
+    runs = getattr(row, "live_runs", None)
+    if runs is None:
+        runs = row.runs.filter(status__in=LIVE_RUNS).order_by("sequence")
     return InstanceInfo(
         sysid=row.pk,
         flow_key=row.flow_key,
@@ -670,7 +677,10 @@ class FlowService(ServiceAPI):
         Erros: InvalidInput para filtro, cursor ou tamanho de página inválidos.
         Efeitos: nenhum.
         """
+        from django.db.models import Prefetch
+
         from skeleton.flows import policies
+        from skeleton.flows.models import FlowStepRun
 
         rows = policies.visible_instances(actor).select_related("definition")
         if flow_key is not None:
@@ -683,6 +693,9 @@ class FlowService(ServiceAPI):
             if status not in INSTANCE_STATES:
                 raise InvalidInput({"status": [gettext("Estado inválido.")]})
             rows = rows.filter(status=status)
+        rows = rows.prefetch_related(
+            Prefetch("runs", FlowStepRun.objects.filter(status__in=LIVE_RUNS).order_by("sequence"), to_attr="live_runs")
+        )
         return paginate(rows.order_by("-created_at", "sysid"), convert=_instance, cursor=cursor, page_size=page_size)
 
     @service_method(read_only=True, since="0.1.0")
@@ -735,13 +748,16 @@ class FlowService(ServiceAPI):
         status: str | None = None,
         cursor: str | None = None,
         page_size: int = DEFAULT_PAGE_SIZE,
+        order: str = "recent",
     ) -> Page[TaskSummary]:
         """The actor's task inbox: ``mine`` (assigned and open), ``available`` (queues) or ``all``.
 
         Autorização: ``mine`` e ``available`` trazem só tarefas abertas em que o ator pode agir
         agora; ``all`` traz as que ele pode ler (as dele, passadas e presentes; todas para o
-        administrador da organização). Tarefas de apps desativadas são omitidas.
-        Erros: InvalidInput para escopo, estado, cursor ou tamanho de página inválidos.
+        administrador da organização). Tarefas de apps desativadas são omitidas. ``order`` (desde
+        0.42.0) é ``recent``, as mais novas primeiro, ou ``due``, o prazo mais antigo primeiro e as
+        sem prazo no fim.
+        Erros: InvalidInput para escopo, estado, ordem, cursor ou tamanho de página inválidos.
         Efeitos: nenhum.
         """
         from skeleton.flows import policies
@@ -750,6 +766,8 @@ class FlowService(ServiceAPI):
             raise InvalidInput({"scope": [gettext("Use mine, available ou all.")]})
         if status is not None and (status not in TASK_STATES or scope != "all"):
             raise InvalidInput({"status": [gettext("Estado inválido para este escopo.")]})
+        if order not in TASK_ORDERS:
+            raise InvalidInput({"order": [gettext("Use recent ou due.")]})
         if scope == "all":
             rows = policies.visible_tasks(actor)
             if status is not None:
@@ -758,7 +776,8 @@ class FlowService(ServiceAPI):
             rows = policies.actionable_tasks(actor).filter(assignee__isnull=scope == "available")
         if approvals_only:
             rows = rows.filter(kind="approval")
-        rows = rows.select_related("instance__definition").order_by("-created_at", "sysid")
+        keys = ("due_at", "created_at", "sysid") if order == "due" else ("-created_at", "sysid")
+        rows = rows.select_related("instance__definition").order_by(*keys)
         return paginate(rows, convert=_task, cursor=cursor, page_size=page_size)
 
     @service_method(read_only=True, since="0.1.0")

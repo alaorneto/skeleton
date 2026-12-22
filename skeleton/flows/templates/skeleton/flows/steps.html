@@ -1,9 +1,12 @@
-{% load i18n %}{% load skeleton_format %}{% for entry in steps_page.items %}
-<article class="mt-4" id="run-{{ entry.sequence }}"><h3>{{ entry.sequence }} · {{ entry.label }}</h3>
-<p>{{ entry.kind|code_label:"flow" }} · {{ entry.status|code_label:"flow" }} · {{ entry.started_at|moment }} – {{ entry.finished_at|moment }}{% if entry.due_at %} {% translate "· Prazo" %} {{ entry.due_at|moment }}{% endif %}</p>
-<p>{{ entry.policy|code_label:"flow" }} {{ entry.outcome|code_label:"flow" }} {% if entry.targets %}→ {{ entry.targets|join:", " }}{% endif %}</p>
-{% for action in entry.tasks %}<p>{{ action.person }} · {{ action.action|default:action.status|code_label:"flow" }} {{ action.completed_at|moment }} {{ action.comment }}</p>
-{% for sent in entry.submissions %}{% if sent.task_id == action.task_id %}{% include "skeleton/flows/submission.html" %}{% endif %}{% endfor %}{% endfor %}
-{% for sent in entry.submissions %}{% if not sent.task_id %}{% include "skeleton/flows/submission.html" %}{% endif %}{% endfor %}
-{% if entry.purged_at %}<p>{% translate "Dados removidos pela retenção em" %} {{ entry.purged_at|moment }}</p>{% endif %}</article>{% endfor %}
-{% if steps_page.next_cursor %}<a href="?steps={{ steps_page.next_cursor|urlencode }}">{% translate "Mais etapas" %}</a>{% endif %}
+{% load i18n skeleton_format %}{% comment %}
+As etapas de um processo em ordem (#1484): quem fez, quando e o resultado. O que cada pessoa enviou fica
+recolhido na própria linha; `run-<n>` é a âncora do diagrama.
+{% endcomment %}<div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Etapa" %}</th><th scope="col">{% translate "Responsável" %}</th><th scope="col" class="col-date">{% translate "Concluída em" %}</th><th scope="col">{% translate "Situação" %}</th></tr></thead><tbody>
+{% for entry in steps_page.items %}<tr id="run-{{ entry.sequence }}">
+  <td data-label="{% translate "Etapa" %}"><span class="cell-primary">{{ entry.label }}</span><span class="cell-secondary">{{ entry.kind|code_label:"flow" }}{% if entry.policy %} · {{ entry.policy|code_label:"flow" }}{% endif %}</span>{% if entry.submissions %}<details class="mt-1"><summary class="text-sm">{% translate "Ver o que foi enviado" %}</summary>{% for sent in entry.submissions %}{% include "skeleton/flows/submission.html" %}{% endfor %}</details>{% endif %}{% if entry.purged_at %}<span class="cell-secondary">{% translate "Dados removidos pela retenção em" %} {{ entry.purged_at|moment }}</span>{% endif %}</td>
+  <td data-label="{% translate "Responsável" %}">{% for action in entry.tasks %}<span class="block">{{ action.person|default:_("Sem responsável") }}{% if action.action or action.comment %}<span class="cell-secondary">{% if action.status == "completed" and entry.kind == "approval" %}{{ action.action|code_label:"flow" }}{% endif %}{% if action.comment %} “{{ action.comment }}”{% endif %}</span>{% endif %}</span>{% empty %}{% if entry.kind == "start" %}{{ starter|default:"—" }}{% else %}{% translate "Automático" %}{% endif %}{% endfor %}</td>
+  <td data-label="{% translate "Concluída em" %}" class="col-date">{{ entry.finished_at|moment }}{% if not entry.finished_at and entry.due_at %}<span class="cell-secondary">{% translate "prazo:" %} {{ entry.due_at|moment }}</span>{% endif %}</td>
+  <td data-label="{% translate "Situação" %}">{{ entry.status|status_badge:"flows" }}</td>
+</tr>{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=4 message=_("Nenhuma etapa ainda.") hint=_("As etapas aparecem aqui conforme o processo anda.") icon="flows"|concept_icon %}{% endfor %}
+</tbody></table></div>
+{% if steps_page.next_cursor %}<p class="mt-4"><a class="btn btn-ghost btn-sm" href="?steps={{ steps_page.next_cursor|urlencode }}">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{% translate "Mais etapas" %}</a></p>{% endif %}

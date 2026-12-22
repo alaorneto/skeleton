@@ -272,6 +272,9 @@ class Step:
     outcome: str = ""
     join: str = ""
     assignees_configurable: bool = False
+    # What the person has to do, in one or two sentences, shown on the task (#1484). Presentation
+    # only, since 0.42.0: out of the canonical form while empty.
+    description: str = ""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "assignees", tuple(self.assignees))
@@ -298,6 +301,7 @@ def task(
     sla: Sla | None = None,
     delegable: bool = True,
     assignees_configurable: bool = False,
+    description: str = "",
 ) -> Step:
     return Step(
         key,
@@ -308,6 +312,7 @@ def task(
         sla=sla,
         delegable=delegable,
         assignees_configurable=assignees_configurable,
+        description=description,
     )
 
 
@@ -322,6 +327,7 @@ def approval(
     sla: Sla | None = None,
     delegable: bool = True,
     assignees_configurable: bool = False,
+    description: str = "",
 ) -> Step:
     return Step(
         key,
@@ -436,7 +442,14 @@ class Transition:
 
 # Step fields added after the first release, with the default that keeps them out of the
 # canonical form (and so out of the digest of every flow frozen before them).
-OPTIONAL_STEP_FIELDS = {"assignees_configurable": False, "event": "", "correlate": "", "flow": "", "flow_version": 0}
+OPTIONAL_STEP_FIELDS = {
+    "assignees_configurable": False,
+    "event": "",
+    "correlate": "",
+    "flow": "",
+    "flow_version": 0,
+    "description": "",
+}
 # The same for the presentation fields of a form field (#959).
 OPTIONAL_FIELD_FIELDS = {"summary": False, "choice_labels": (), "width": 0, "section": ""}
 # And for the danger flag of a transition (#949).

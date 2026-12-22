@@ -945,7 +945,7 @@ O job `assets` do CI executa `npm ci --ignore-scripts`, `npm run check` e `npm t
 
 Em **Configuração → Fluxos**, cada lista traz na linha a ação que resolve: **Escolher quem faz** na etapa sem responsável, **Publicar** ou **Continuar** no rascunho, **Atribuir**, **Tentar de novo** ou **Passar adiante** na operação. A plataforma reutiliza lista e detalhe em leitura. O editor fala de etapas, de quem faz e do que acontece depois, em três vistas (`segmented`), com um formulário por parte, revisão e erros; as chaves ficam em **Opções avançadas** e a **Edição em JSON** continua no menu. As frases saem de `skeleton/flows/wording.py`, que traduz a definição e os problemas do validador sem mostrar chave nenhuma.
 
-A caixa global e a da organização compartilham o selo de aprovação, o resumo e as ações. A rejeição abre um `details` de confirmação. A tarefa usa outro `details` para o histórico. O painel do registro usa o mesmo componente nas páginas genéricas e na anotação.
+A caixa global, a da organização e o Início compartilham a célula da tarefa (`skeleton/flows/task_cell.html`: nome, resumo e quem pediu) e as ações da linha (`skeleton/flows/quick.html`). As frases de prazo, situação, resumo e histórico saem de `skeleton/flows/presentation.py`, e nenhuma chave de etapa aparece. **Rejeitar** pela linha confirma em diálogo. Na tarefa, a decisão fica logo abaixo dos dados, com os botões presos no pé da tela enquanto o formulário rola; **Devolver à fila** e **Reatribuir** ficam em **Mais ações**, e as etapas e os comentários, na coluna lateral. Antes de assumir, há um só botão. O painel do registro usa o mesmo componente nas páginas genéricas e na anotação.
 
 ## Busca textual e realce
 

@@ -290,7 +290,8 @@ def test_pages_work_without_javascript(world):
     assert done.status_code == 302 and done["Location"] == url("tasks", world)
 
     available = bob.get(url("tasks", world) + "?scope=available").content.decode()
-    assert "Revisar" in available and "Na fila" in available
+    # The queue has its own scope, with its name and one button to take the task (#1484).
+    assert "Revisar" in available and ">Fila</th>" in available and "Assumir" in available
     with actor_tenant(world.admin, world.a):
         review = FlowTask.objects.get(instance_id=world.instance_id, status="open")
     target = url("task", world, sysid=review.pk)
@@ -307,7 +308,10 @@ def test_pages_work_without_javascript(world):
     assert approved.status_code == 302
 
     detail = alice.get(url("instance", world, sysid=world.instance_id)).content.decode()
-    assert "instance_completed" in detail and "task_decided" in detail and "segue" in detail and SECRET not in detail
+    # The history reads in words; its codes stay in the API (#1484).
+    assert "Processo concluído" in detail and "Decisão registrada: Revisar" in detail and "Aprovado · ok" in detail
+    assert "segue" in detail and SECRET not in detail
+    assert not any(code in detail for code in ("instance_completed", "task_decided", ">example_notes.note<"))
     assert "Fluxo HTTP" in alice.get(url("instances", world)).content.decode()
     assert admin.get(url("instance", world, sysid=world.instance_id)).status_code == 200
     with actor_tenant(world.admin, world.a):
@@ -365,9 +369,10 @@ def test_task_scope_is_one_segmented_selector_and_flow_screens_share_tabs(world,
     ):
         with subtests.test(query=query):
             html = alice.get(url("tasks", world) + query).content.decode()
-            header = html.split('<div class="page-header">', 1)[1].split('<nav class="link-tabs"', 1)[0]
-            assert "badge badge-brand" not in header
-            selector = header.split('<nav class="segmented"', 1)[1].split("</nav>", 1)[0]
+            # Below the tabs, as in the drawing: the scope changes only the list (#1484).
+            controls = html.split('<nav class="link-tabs"', 1)[1].split("<table", 1)[0]
+            assert "badge badge-brand" not in controls
+            selector = controls.split('<nav class="segmented"', 1)[1].split("</nav>", 1)[0]
             assert selector.count("aria-current") == 1
             assert f'<a href="{current}" aria-current="true">' in selector
     # The person's work has its own tabs; whoever manages the flows has those of Configuração › Fluxos (#1483).
