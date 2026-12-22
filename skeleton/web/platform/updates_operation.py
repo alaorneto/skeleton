@@ -239,6 +239,7 @@ def operation(request, operation_id):
             now=None if closed else now_card(row, running_core().get("version"), steps),
             steps=steps,
             facts=operation_facts(row),
+            prepared_by=_emails([row.created_by]).get(row.created_by),  # A removed account stays out.
             step=current_step(row, steps) or "start",
             next_steps=next_steps,
             operation=row,

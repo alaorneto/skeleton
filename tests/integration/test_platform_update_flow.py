@@ -201,6 +201,7 @@ def test_the_result_says_the_site_is_back(admin, monkeypatch):  # noqa: F811
     body = client.get(reverse("platform:updates-operation", args=[row.pk])).content.decode()
     assert "<h1>Núcleo atualizado para 0.9.0</h1>" in body and "O site está no ar" in body
     assert "2 minutos em manutenção" in body and "Um nó ficou fora" in body and reverse("platform:nodes") in body
+    assert f"por {admin.email}." in body and f"por {row.created_by}" not in body  # A person, never an identifier.
     assert state(row) == "succeeded"
 
 
