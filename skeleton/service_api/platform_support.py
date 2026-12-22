@@ -180,7 +180,7 @@ class PlatformSupportService(ServiceAPI):
         )
         return paginate(rows, convert=_entry, page_size=page_size, cursor=cursor)
 
-    @service_method(read_only=True, since="0.41.0", tenant=False)
+    @service_method(read_only=True, since="0.42.0", tenant=False)
     def queue_totals(self, *, actor: AbstractBaseUser) -> SupportQueueTotals:
         """How many open tickets wait for the platform and for the organizations.
 

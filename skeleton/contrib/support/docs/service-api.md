@@ -4,7 +4,7 @@
 `SupportService` dá a outras apps os chamados que a pessoa pode ler na organização do contexto e as ações do ciclo de vida, cada uma decidida pelo lado da pessoa (quem abriu, atendente da fila ou a plataforma). Com ele, uma app abre chamados para as próprias pessoas, mostra chamados ao lado das próprias telas ou monta um atendimento próprio registrando uma fila.
 
 ## Dependência
-`app_id`: `org.skeleton.support`. Faixa recomendada: `{"org.skeleton.support": ">=0.40.0,<0.41.0"}` (a versão acompanha a do núcleo e a faixa é atualizada na release). Importe exclusivamente `skeleton.contrib.support.service_api`. É uma app (`bundled_app`): a organização precisa ativá-la.
+`app_id`: `org.skeleton.support`. Faixa recomendada: `{"org.skeleton.support": ">=0.40.0,<0.42.0"}` (a versão acompanha a do núcleo e a faixa é atualizada na release). Importe exclusivamente `skeleton.contrib.support.service_api`. É uma app (`bundled_app`): a organização precisa ativá-la.
 
 Para só **contribuir** com um painel abaixo de um chamado, nenhuma dependência é necessária: a contribuição vai pelo nome do encaixe `skeleton_support.ticket_panels`. Para reagir a chamados, consuma os eventos `skeleton_support.ticket_opened` e `skeleton_support.ticket_changed`.
 
@@ -25,7 +25,7 @@ Filas em que o ator pode abrir chamado agora. A fila da plataforma aparece para 
 Abre o chamado, gera o código e inicia o fluxo. Erros: `Forbidden(cannot_open)`; `InvalidInput` (fila, assunto até 200, texto até 20.000 no dialeto Markdown, categoria fora da fila, prioridade, chave); `Conflict(no_agents)` numa fila de organização sem o grupo de atendentes. A mesma `idempotency_key` de quem abriu devolve o primeiro chamado.
 
 #### `tickets(*, actor, queue=None, status=None, mine=False, page_size=25, cursor=None) -> Page[TicketSummary]`
-Chamados que o ator lê: primeiro os que esperam uma resposta dele, depois a atividade mais recente. `status` aceita uma situação ou uma tupla delas (desde 0.41.0). Um chamado da plataforma é lido pela administração e por quem o abriu, enquanto está no grupo Solicitantes à plataforma.
+Chamados que o ator lê: primeiro os que esperam uma resposta dele, depois a atividade mais recente. `status` aceita uma situação ou uma tupla delas (desde 0.42.0). Um chamado da plataforma é lido pela administração e por quem o abriu, enquanto está no grupo Solicitantes à plataforma.
 
 #### `ticket(*, actor, ticket_id) -> TicketInfo`
 Um chamado, com `side` (`agent`, `requester` ou `None`) e `actions` (o que o ator pode fazer agora). Erros: `NotFound` para inexistente, de outra organização ou ilegível.

@@ -94,7 +94,7 @@ def derived_level(billing_account: Any, *, now: datetime) -> AccessLevel:
 
 def refresh_access(*, now: datetime | None = None) -> AccessLevel:
     """Store the derived level when it changed, with the event and the notice of the new level."""
-    from . import notices
+    from . import notices, standing
 
     now = engine._now(now)
     billing_account = engine.account(lock=True)
@@ -102,11 +102,13 @@ def refresh_access(*, now: datetime | None = None) -> AccessLevel:
         return AccessLevel.ACTIVE
     level = derived_level(billing_account, now=now)
     if level.value == billing_account.access_state:
+        standing.refresh(billing_account, now=now)
         return level
     previous = billing_account.access_state
     billing_account.access_state = level.value
     billing_account.access_state_since = now
     billing_account.save(update_fields={"access_state", "access_state_since"})
+    standing.refresh(billing_account, now=now)
     engine._publish("billing.access_state_changed", billing_account, {"access_state": level.value})
     engine.forget()
     notices.access_changed(billing_account, previous=previous, now=now)
