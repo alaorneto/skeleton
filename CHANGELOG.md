@@ -2,6 +2,41 @@
 
 As versões a partir da primeira, `v0.1.0`, são escritas pelo workflow de release (`release.py run`, skill dev-workflow): não edite este arquivo à mão. O nível de cada versão e os PRs e issues incluídos seguem [docs/workflow.md](docs/workflow.md#versão).
 
+## [0.42.0](https://github.com/alaorneto/skeleton/compare/v0.41.0...v0.42.0) — 2026-12-22
+
+### ⚠ Mudanças incompatíveis
+
+- **web:** screens organized by who uses them (PR [#1501](https://github.com/alaorneto/skeleton/pull/1501)) — label `breaking-change`; O cabeçalho do CSV exportado passa a usar os nomes das colunas da tela, no lugar dos nomes técnicos: quem lê esses arquivos por programa precisa ajustar. O resto é capacidade nova; nenhum método da API de serviços, rota ou campo da API REST foi removido.
+
+### Funcionalidades
+
+- Reunir pessoas, convites, grupos e papéis em páginas que explicam o acesso de cada um ([#1485](https://github.com/alaorneto/skeleton/issues/1485)) — PR [#1501](https://github.com/alaorneto/skeleton/pull/1501)
+- Criar um fluxo a partir de um modelo e editar sem falar em chaves e transições ([#1487](https://github.com/alaorneto/skeleton/issues/1487)) — PR [#1501](https://github.com/alaorneto/skeleton/pull/1501)
+
+### Melhorias
+
+- Reorganizar os menus e dar às apps lugar no menu, no Início e na Configuração ([#1483](https://github.com/alaorneto/skeleton/issues/1483)) — PR [#1501](https://github.com/alaorneto/skeleton/pull/1501)
+- Fazer o Início, as tarefas, a busca e os avisos responderem à primeira pergunta do dia ([#1484](https://github.com/alaorneto/skeleton/issues/1484)) — PR [#1501](https://github.com/alaorneto/skeleton/pull/1501)
+- Mostrar em cada aplicativo quem usa e o que falta para começar ([#1486](https://github.com/alaorneto/skeleton/issues/1486)) — PR [#1501](https://github.com/alaorneto/skeleton/pull/1501)
+- Conferir importações na tela, procurar na auditoria por nome e mostrar o que mudou no registro ([#1488](https://github.com/alaorneto/skeleton/issues/1488)) — PR [#1501](https://github.com/alaorneto/skeleton/pull/1501)
+- Deixar cobrança, páginas, domínios, documentos e avisos da organização claros e reversíveis ([#1489](https://github.com/alaorneto/skeleton/issues/1489)) — PR [#1501](https://github.com/alaorneto/skeleton/pull/1501)
+- Tornar a entrada, os convites, a conta e o portal claros para quem chega ([#1490](https://github.com/alaorneto/skeleton/issues/1490)) — PR [#1501](https://github.com/alaorneto/skeleton/pull/1501)
+- Mostrar na administração da plataforma o que espera decisão, com a ação na linha ([#1491](https://github.com/alaorneto/skeleton/issues/1491)) — PR [#1501](https://github.com/alaorneto/skeleton/pull/1501)
+- Conferir, aprovar e acompanhar uma atualização em três etapas ([#1492](https://github.com/alaorneto/skeleton/issues/1492)) — PR [#1501](https://github.com/alaorneto/skeleton/pull/1501)
+- Fazer o console de resgate dizer o que houve e recomendar uma ação ([#1493](https://github.com/alaorneto/skeleton/issues/1493)) — PR [#1501](https://github.com/alaorneto/skeleton/pull/1501)
+
+### Correções
+
+- Entregar o token CSRF ao painel de uma app ([#1498](https://github.com/alaorneto/skeleton/issues/1498)) — PR [#1499](https://github.com/alaorneto/skeleton/pull/1499)
+
+### Documentação
+
+- Adotar a revisão geral de telas como referência no FigCraft ([#1478](https://github.com/alaorneto/skeleton/issues/1478)) — PR [#1501](https://github.com/alaorneto/skeleton/pull/1501)
+
+### Manutenção
+
+- **agent:** agent-v1.0.0 ([b86baa8](https://github.com/alaorneto/skeleton/commit/b86baa8462f9838f14e4af088ae362fb1ed518be))
+
 ## [0.41.0](https://github.com/alaorneto/skeleton/compare/v0.40.0...v0.41.0) — 2026-12-21
 
 ### Melhorias
