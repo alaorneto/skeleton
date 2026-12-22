@@ -918,6 +918,7 @@ def shared_pieces(s, lib, icons, parent):
             pad=12,
             wrap=True,
             gap=0,
+            crossGap=0,
             align="min",
         )
         pat = "1110111100010101110101101000111101110010110101010"
