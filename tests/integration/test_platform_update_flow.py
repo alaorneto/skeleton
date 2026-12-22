@@ -202,3 +202,49 @@ def test_the_result_says_the_site_is_back(admin, monkeypatch):  # noqa: F811
     assert "<h1>Núcleo atualizado para 0.9.0</h1>" in body and "O site está no ar" in body
     assert "2 minutos em manutenção" in body and "Um nó ficou fora" in body and reverse("platform:nodes") in body
     assert state(row) == "succeeded"
+
+
+def test_every_page_of_the_area_has_its_own_title_and_says_what_it_is(admin, monkeypatch, subtests):  # noqa: F811
+    flow_agent(monkeypatch, plan(str(uuid4())))
+    client = support.login(admin, password=PASSWORD, csrf=False)
+    titles = {
+        "operations": "Histórico de atualizações",
+        "sources": "Fontes",
+        "publishers": "Publicadores",
+        "rescue": "Resgate",
+        "diagnostics": "Diagnóstico",
+        "agent-settings": "Ajustes do agente",
+        "upload": "Enviar pacote",
+        "prune": "Liberar espaço",
+    }
+    for page, title in titles.items():
+        with subtests.test(page):
+            body = client.get(reverse(f"platform:updates-{page}")).content.decode()
+            assert f"<h1>{title}</h1>" in body and f"<title>{title}" in body
+            assert reverse("platform:updates") in body
+
+
+def test_the_history_names_who_prepared_each_operation(admin, monkeypatch, django_assert_max_num_queries):  # noqa: F811
+    for _ in range(3):
+        record(admin, monkeypatch, plan(str(uuid4()), action="update", artifacts=[uuid4().hex * 2]))
+    record(admin, monkeypatch, plan(str(uuid4())))
+    client = support.login(admin, password=PASSWORD, csrf=False)
+    client.get(reverse("platform:updates-operations"))
+    with django_assert_max_num_queries(40):
+        response = client.get(reverse("platform:updates-operations"), {"area": "apps"})
+    assert [row.prepared_by for row in response.context["operations"]] == [admin.email] * 3
+    assert "Encerradas sem rodar" in response.content.decode()
+
+
+def test_a_log_says_which_update_it_belongs_to(admin, monkeypatch, subtests):  # noqa: F811
+    client = support.login(admin, password=PASSWORD, csrf=False)
+    _double, row = approved(admin, monkeypatch, client)
+    for run_id in (row.pk, row.plan["id"]):
+        with subtests.test(run_id=str(run_id)):
+            body = client.get(reverse("platform:updates-logs", args=[run_id])).content.decode()
+            assert "<h1>Log da atualização para 0.9.0</h1>" in body
+            assert reverse("platform:updates-operation", args=[row.pk]) in body
+    with subtests.test("a run that is no operation, such as an agent build"):
+        assert (
+            "<h1>Log dos comandos</h1>" in client.get(reverse("platform:updates-logs", args=[uuid4()])).content.decode()
+        )

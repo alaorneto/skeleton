@@ -91,6 +91,29 @@ PAGE_TITLES = {
     "diagnostics": gettext_lazy("Diagnóstico"),
     "settings": gettext_lazy("Ajustes do agente"),
     "upload": gettext_lazy("Enviar pacote"),
+    "prune": gettext_lazy("Liberar espaço"),
+    "rescue-code": gettext_lazy("Código de resgate gerado"),
+}
+# What each of them is for, in one sentence.
+PAGE_DESCRIPTIONS = {
+    "history": gettext_lazy("O que está em aberto ou já rodou. Planos encerrados sem rodar ficam no outro filtro."),
+    "sources": gettext_lazy("Repositórios de onde vêm as versões novas."),
+    "publishers": gettext_lazy("Só pacotes assinados por eles são aceitos."),
+    "rescue": gettext_lazy("O console de resgate continua no ar quando uma atualização deixa o site em manutenção."),
+    "diagnostics": gettext_lazy(
+        "O que o agente confere nesta instalação. Cada problema traz a ação que o resolve; os que dependem da "
+        "infraestrutura dizem o que mudar nela."
+    ),
+    "settings": gettext_lazy(
+        "Volta automática, backup, pastas recuperáveis, verificação de atualizações e limite do ensaio. "
+        "Valem a partir da próxima operação."
+    ),
+    "upload": gettext_lazy("Para um pacote assinado recebido por fora das fontes. Nada é aplicado nesta etapa."),
+    "prune": gettext_lazy(
+        "Só entram versões sem uso, prévias com mais de 7 dias e backups fora do prazo. "
+        "A versão em uso, a anterior e o backup da última atualização ficam."
+    ),
+    "rescue-code": gettext_lazy("Copie agora, antes de sair desta página."),
 }
 
 
@@ -116,16 +139,19 @@ def _area(value):
     return value if value in AREAS else PLATFORM
 
 
-def _context(area, tab=None, *, flow=None, trail=(), **values):
+def _context(area, tab=None, *, page=None, flow=None, trail=(), **values):
     """The area (menu, header and tabs) and, on the pages of one plan, its step (#822, #823).
 
-    ``trail`` adds links between the area and the page on the breadcrumbs: ``[{label, url}]`` (#1492).
+    ``page`` names a page opened from a tab (its title, without the tabs), with the tab on the
+    breadcrumbs; ``trail`` adds other links there: ``[{label, url}]`` (#1492).
     """
     meta = AREAS[_area(area)]
     tabs = [
         {"id": tab_id, "label": label, "url": reverse(url_name) + query, "current": tab_id == tab}
         for tab_id, label, url_name, query in meta["tabs"]
     ]
+    if page is not None and not trail:
+        trail = [{"label": PAGE_TITLES[tab], "url": item["url"]} for item in tabs if item["current"]]
     steps = None
     if flow is not None:
         index = [step_id for step_id, _label in FLOW_STEPS].index(flow)
@@ -137,10 +163,12 @@ def _context(area, tab=None, *, flow=None, trail=(), **values):
         "platform_section": meta["section"],
         "area": _area(area),
         "area_meta": {**meta, "url": reverse(meta["url_name"]), "tabs": tabs},
-        "area_tabs_shown": any(item["current"] for item in tabs) and len(tabs) > 1,
-        "page_name": PAGE_TITLES.get(tab),
+        "area_tabs_shown": page is None and any(item["current"] for item in tabs) and len(tabs) > 1,
+        "page_name": PAGE_TITLES.get(page or tab),
+        "page_description": PAGE_DESCRIPTIONS.get(page or tab),
         "trail": trail,
         "flow_steps": steps,
+        "updates_crumb": bool(trail),
         "updates_help": guide_url(),
         **values,
     }

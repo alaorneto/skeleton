@@ -988,6 +988,29 @@ document.addEventListener("click", event => {
   input.scrollIntoView({block: "center"});
 });
 
+// Copying a value (#1492): components/copy-value.html. The button only appears where the page may
+// write to the clipboard; the value never leaves the page otherwise.
+enhancer(root => {
+  if (!navigator.clipboard) return;
+  for (const button of within(root, "[data-copy]")) {
+    const value = document.getElementById(button.dataset.copy);
+    const label = button.querySelector("[data-copy-label]");
+    if (!value || !label) continue;
+    const idle = label.textContent;
+    button.hidden = false;
+    button.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(value.textContent.trim());
+      } catch {
+        getSelection().selectAllChildren(value);  // Not allowed: selected, ready for the keyboard.
+        return;
+      }
+      label.textContent = button.dataset.copied;
+      setTimeout(() => { label.textContent = idle; }, 2000);
+    });
+  }
+});
+
 // Filtering a list while typing (#1348): <form method="post" data-live-search="<id of a region>">
 // with the field of components/search-field.html (data-live-search-input). The form is sent as the
 // person types (a pause of 300 ms, from 2 characters or with the field emptied) by POST with its own

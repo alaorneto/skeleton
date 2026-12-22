@@ -5,7 +5,7 @@
   <div class="min-w-0">
     {% if flow_steps or page_name or updates_crumb %}<nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{{ area_meta.url }}">{{ area_meta.title }}</a></li>{% for item in trail %}<li><a href="{{ item.url }}">{{ item.label }}</a></li>{% endfor %}<li><span aria-current="page">{% block crumb %}{{ page_name }}{% endblock %}</span></li></ol></nav>{% else %}<p class="page-eyebrow">{{ area_meta.eyebrow }}</p>{% endif %}
     <h1>{% block heading %}{{ page_name|default:area_meta.title }}{% endblock %}</h1>
-    <p class="page-description">{% block description %}{{ area_meta.description }}{% endblock %}</p>
+    <p class="page-description">{% block description %}{{ page_description|default:area_meta.description }}{% endblock %}</p>
   </div>
   <nav class="toolbar" aria-label="{% translate "Ações" %}">{% block toolbar %}{% endblock %}{% block help_link %}<a class="btn btn-ghost" href="{{ updates_help }}" rel="noopener noreferrer">{% include "skeleton/web/components/icon.html" with name="documentation"|concept_icon %}{% translate "Como funciona" %}</a>{% endblock %}</nav>
 </div>

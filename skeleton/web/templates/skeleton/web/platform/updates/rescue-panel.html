@@ -3,7 +3,7 @@
   <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
     <h2 id="rescue-codes" class="section-heading">{% translate "Códigos válidos" %}</h2>
     <div class="flex flex-wrap items-center gap-2">
-      <form method="post" action="{% url 'platform:updates-rescue-code' %}">{% csrf_token %}<button type="submit" class="btn btn-primary btn-sm"{% if not can_generate %} disabled{% endif %} data-busy-label="{% translate "Gerando…" %}">{% include "skeleton/web/components/icon.html" with name="plus" %}{% translate "Gerar código" %}</button></form>
+      <form method="post" action="{% url 'platform:updates-rescue-code' %}">{% csrf_token %}<button type="submit" class="btn btn-primary btn-sm"{% if not can_generate %} disabled{% endif %} data-busy-label="{% translate "Gerando…" %}">{% include "skeleton/web/components/icon.html" with name="plus" %}{% translate "Gerar código de resgate" %}</button></form>
       <a class="btn btn-danger-outline btn-sm" href="{% url 'platform:updates-rescue-sessions' %}">{% include "skeleton/web/components/icon.html" with name="archive" class="size-4" only %}{% translate "Encerrar sessões" %}</a>
     </div>
   </div>

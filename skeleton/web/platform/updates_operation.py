@@ -5,6 +5,7 @@ rescue codes, diagnostics and repairs.
 import re
 
 from django.contrib import messages
+from django.db.models import Q
 from django.http import Http404, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -78,6 +79,7 @@ from .updates_sources import _actor_label, _emails
 from .updates_text import (
     DIAGNOSTIC_CHECK_TEXT,
     ERROR_TEXT,
+    LOG_STEP_TEXT,
     REPAIR_TEXT,
     _text,
     diagnostic_sentence,
@@ -126,15 +128,19 @@ def operations(request):
     filters = [
         {"label": gettext("Em aberto e executadas"), "url": f"{base}?area={area}", "current": not closed},
         {
-            "label": gettext("Descartadas, substituídas e vencidas"),
+            "label": gettext("Encerradas sem rodar"),
             "url": f"{base}?area={area}&estado=encerradas",
             "current": closed,
         },
     ]
+    operations = _described(rows[:50])
+    names = _emails(operation.created_by for operation in operations)
+    for operation in operations:
+        operation.prepared_by = names.get(operation.created_by)  # A removed account stays out.
     return render(
         request,
         "skeleton/web/platform/updates/operations.html",
-        _context(area, "history", operations=_described(rows[:50]), filters=filters, closed=closed),
+        _context(area, "history", operations=operations, filters=filters, closed=closed),
     )
 
 
@@ -462,13 +468,34 @@ def rescue(request):
 def logs(request, run_id):
     """The command logs of an operation, a plan or an agent build (#1232); the agent's text loads after.
 
+    The page says whose log it is (#1492): the operation, found by its identifier or its plan's.
+
     Reading needs a recent authentication: the text is redacted by the agent, yet it is what the
     commands printed on the server.
     """
     return render(
         request,
         "skeleton/web/platform/updates/logs.html",
-        _context(PLATFORM, "history", run_id=str(run_id)),
+        _log_context(run_id),
+    )
+
+
+def _log_context(run_id):
+    row = DeploymentOperation.objects.filter(Q(pk=run_id) | Q(plan__id=str(run_id))).order_by("-created_at").first()
+    if row is None:  # An agent build, or a preview that was never recorded.
+        return _context(PLATFORM, run_id=str(run_id), log_title=gettext("Log dos comandos"), updates_crumb=True)
+    names, kind = running_app_names(), outcome(row)
+    kind = "closed" if row.state in CLOSED_PREVIEW_STATES else "approve" if kind == "preview" else kind
+    return _context(
+        area_of(row.operation),
+        run_id=str(run_id),
+        log_title=plan_title(row.plan, "log", names),
+        trail=[
+            {
+                "label": plan_title(row.plan, kind, names),
+                "url": reverse("platform:updates-operation", kwargs={"operation_id": row.pk}),
+            }
+        ],
     )
 
 
@@ -503,6 +530,7 @@ def logs_panel(request, run_id, step=None):
             "history",
             run_id=str(run_id),
             logs=logs,
+            log_steps=_log_steps(logs),
             agent_error=agent_error,
             missing=missing,
             reauthenticate=reauthenticate,
@@ -511,6 +539,20 @@ def logs_panel(request, run_id, step=None):
         title=gettext("Log"),
         back="platform:updates-operations",
     )
+
+
+def _log_steps(logs):
+    """The steps of a run in plain words, the one on the page marked."""
+    shown = ((logs or {}).get("step") or {}).get("name")
+    return [
+        {
+            "number": row["name"][:2],
+            "label": LOG_STEP_TEXT.get(row["name"][3:], row["name"][3:]),
+            "name": row["name"],
+            "current": row["name"] == shown,
+        }
+        for row in (logs or {}).get("steps", ())
+    ]
 
 
 @platform_page(capability="updates.operate", writes=True)
@@ -564,6 +606,7 @@ def rescue_code(request):
         _context(
             PLATFORM,
             "rescue",
+            page="rescue-code",
             code=_text(made["code"], 64),
             expires_at=_text(made.get("expires_at"), 64),
             rescue_url=request.build_absolute_uri(RESCUE_PATH),
@@ -749,7 +792,7 @@ class _Coded(Exception):
 @require_safe
 def prune(request):
     """What a prune removes (#1234): the agent's list loads after; removing asks for confirmation."""
-    return render(request, "skeleton/web/platform/updates/prune.html", _context(PLATFORM, "diagnostics"))
+    return render(request, "skeleton/web/platform/updates/prune.html", _context(PLATFORM, "diagnostics", page="prune"))
 
 
 @platform_page(capability="updates.operate", writes=True)

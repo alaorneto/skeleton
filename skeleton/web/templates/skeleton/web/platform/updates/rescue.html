@@ -1,11 +1,11 @@
 {% extends "skeleton/web/platform/updates/base.html" %}
-{% load i18n skeleton_format skeleton_deferred %}{% comment %}Resgate (#1230): o que é o console de resgate do agente e onde ele abre. A página só explica; os códigos válidos e o histórico vêm do agente numa região adiada (#1165). Nenhum código ou sessão fica guardado na web.{% endcomment %}{% block step_title %}{% translate "Resgate" %}{% endblock %}
+{% load i18n skeleton_format skeleton_deferred %}{% comment %}Resgate (#1230): o que é o console de resgate do agente e onde ele abre. A página só explica; os códigos válidos e o histórico vêm do agente numa região adiada (#1165). Nenhum código ou sessão fica guardado na web.{% endcomment %}
 {% block step %}
 <section class="card" aria-labelledby="rescue-about">
   <h2 id="rescue-about">{% translate "Console de resgate" %}</h2>
-  <p class="mt-1 text-sm/6 text-body">{% translate "Se uma atualização falhar e deixar o site em manutenção, esta tela fica fora do ar. O console de resgate continua aberto no endereço abaixo: ele mostra o que aconteceu e permite voltar à versão anterior, restaurar o backup, concluir a atualização ou trocar o agente, sem acesso ao servidor." %}</p>
-  <p class="mt-4"><code class="uuid break-all">{{ rescue_url }}</code></p>
-  <p class="helptext">{% translate "Entra no console quem aprovou a atualização, no mesmo navegador, ou quem tiver um código de resgate. Gere um código antes de atualizar e guarde-o fora deste sistema: ele só pode ser usado uma vez. Com o site no ar, o endereço traz de volta para estas telas." %}</p>
+  <p class="mt-1 mb-4 text-sm/6 text-body">{% translate "Se uma atualização falhar e deixar o site em manutenção, abra este endereço: o console diz o que aconteceu e permite voltar à versão anterior, restaurar o backup, concluir a atualização ou trocar o agente, sem acesso ao servidor. Com o site no ar, o endereço traz de volta para estas telas." %}</p>
+  {% include "skeleton/web/components/copy-value.html" with value=rescue_url label=_("Endereço do console") id="rescue-url" only %}
+  <p class="helptext">{% translate "Entra quem aprovou a atualização, no mesmo navegador, ou quem tem um código de resgate. Gere um código antes de atualizar e guarde-o fora deste sistema." %}</p>
 </section>
 <div class="mt-6">{% deferred_region "platform:updates-rescue-panel" label=_("Consultando o agente de deployment…") title=_("Ver os códigos de resgate") %}</div>
 {% endblock %}
