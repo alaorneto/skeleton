@@ -1,34 +1,32 @@
 {% extends "skeleton/web/platform/base.html" %}
-{% load i18n skeleton_format %}{% block page_title %}{% translate "Jobs" %}{% endblock %}
+{% load i18n skeleton_format %}{% comment %}The queue (#40): opens on the jobs that ran out of attempts (#1492), each named by what it does and by what stopped it, the codes beside.{% endcomment %}{% block page_title %}{% translate "Jobs" %}{% endblock %}
 {% block content %}
-<div class="page-header"><div class="min-w-0">{% include "skeleton/web/platform/area-eyebrow.html" %}<h1>{% translate "Jobs" %}</h1><p class="page-description">{% translate "Tarefas em segundo plano de todas as organizações. Um job esgotado pode ser reenviado ou descartado." %}</p></div></div>
+<div class="page-header"><div class="min-w-0">{% include "skeleton/web/platform/area-eyebrow.html" %}<h1>{% translate "Jobs" %}</h1><p class="page-description">{% if counts.dead %}{% blocktranslate trimmed count counter=counts.dead %}{{ counter }} job esgotou as tentativas. Reenvie depois de corrigir a causa, ou descarte.{% plural %}{{ counter }} jobs esgotaram as tentativas. Reenvie depois de corrigir a causa, ou descarte.{% endblocktranslate %}{% else %}{% translate "Tarefas em segundo plano de todas as organizações. Nenhuma espera uma decisão sua." %}{% endif %}</p></div></div>
 {% include "skeleton/web/platform/area-tabs.html" %}
 <dl class="stat-grid">
-  {% include "skeleton/web/components/stat.html" with label=_("Na fila") value=counts.queued key="queued" %}
-  {% blocktranslate asvar lag with seconds=health.oldest_due_lag_s|floatformat:0 %}{{ seconds }} s{% endblocktranslate %}{% include "skeleton/web/components/stat.html" with label=_("Atraso do mais antigo") value=lag key="lag" %}
-  {% include "skeleton/web/components/stat.html" with label=_("Esgotados") value=counts.dead key="dead" %}
+  {% if counts.dead %}{% translate "Precisam de decisão" as dead_hint %}{% endif %}{% include "skeleton/web/components/stat.html" with label=_("Esgotados") value=counts.dead key="dead" hint=dead_hint %}
+  {% if health.due %}{% blocktranslate asvar queue_hint with seconds=health.oldest_due_lag_s|floatformat:0 %}O mais antigo espera há {{ seconds }} s{% endblocktranslate %}{% endif %}{% include "skeleton/web/components/stat.html" with label=_("Na fila") value=counts.queued key="queued" hint=queue_hint %}
   {% include "skeleton/web/components/stat.html" with label=_("Workers ativos") value=health.live_workers key="workers" %}
 </dl>
+{% include "skeleton/web/components/filter-chips.html" with chips=state_chips label=_("Situação dos jobs") %}
 <form method="get" class="filter-bar" aria-label="{% translate "Filtros" %}">
-  <div class="field"><label for="{{ filter_form.state.id_for_label }}">{% translate "Estado" %}</label>{{ filter_form.state }}</div>
+  <input type="hidden" name="state" value="{{ state }}">
   <div class="field"><label for="{{ filter_form.queue.id_for_label }}">{% translate "Fila" %}</label>{{ filter_form.queue }}</div>
   <div class="field"><label for="{{ filter_form.job_type.id_for_label }}">{% translate "Tipo" %}</label>{{ filter_form.job_type }}</div>
   <div class="filter-actions"><button type="submit" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="filter" %}{% translate "Filtrar" %}</button>
-  {% if request.GET.state or request.GET.queue or request.GET.job_type %}<a class="btn btn-ghost" href="?">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Limpar" %}</a>{% endif %}</div>
+  {% if filtered %}<a class="btn btn-ghost" href="?">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Limpar" %}</a>{% endif %}</div>
 </form>
-<div class="table-scroll"><table><thead><tr><th scope="col">{% translate "Tipo" %}</th><th scope="col">{% translate "Fila" %}</th><th scope="col">{% translate "Organização" %}</th><th scope="col">{% translate "Estado" %}</th><th scope="col" class="col-num">{% translate "Tentativas" %}</th><th scope="col">{% translate "Erro" %}</th><th scope="col" class="col-date">{% translate "Executar após" %}</th><th scope="col" class="col-date">{% translate "Concluído em" %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead><tbody>
+<div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Job" %}</th><th scope="col">{% translate "Organização" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col" class="col-num">{% translate "Tentativas" %}</th><th scope="col">{% translate "O que deu errado" %}</th><th scope="col" class="col-date">{% translate "Quando" %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead><tbody>
 {% for job in rows %}<tr>
-  <td><span class="cell-primary cell-truncate" title="{{ job.job_type }}">{{ job.job_type }}</span></td>
-  <td><code>{{ job.queue }}</code></td>
-  <td>{% if job.job_organization_id %}<a href="{% url 'platform:organization' job.job_organization_id %}">{{ job.organization_name|default:job.job_organization_id }}</a>{% else %}<span class="text-body-subtle">{% translate "Global" %}</span>{% endif %}</td>
-  <td>{{ job.state|status_badge:job.get_state_display }}</td>
-  <td class="col-num">{{ job.attempts }} / {{ job.max_attempts }}</td>
-  <td>{% if job.last_error_code or job.last_error_class %}<span class="cell-truncate" title="{{ job.last_error_code|default:"—" }}">{{ job.last_error_code|default:"—" }}</span>{% if job.last_error_class %}<span class="cell-secondary">{{ job.last_error_class }}</span>{% endif %}{% else %}<span class="text-body-subtle">—</span>{% endif %}</td>
-  <td class="col-date">{{ job.run_after|moment }}</td>
-  <td class="col-date">{{ job.finished_at|moment }}</td>
-  <td class="col-actions">{% if job.state == dead_state %}<div class="row-actions"><form method="post" action="{% url 'platform:job-action' job.pk %}">{% csrf_token %}<input type="hidden" name="expected_updated_at" value="{{ job.updated_at.isoformat }}"><button type="submit" name="action" value="resend" class="btn btn-secondary btn-sm">{% include "skeleton/web/components/icon.html" with name="refresh" %}{% translate "Reenviar" %}</button></form><a class="btn btn-danger-outline btn-sm" href="{% url 'platform:job-action' job.pk %}?action=discard">{% include "skeleton/web/components/icon.html" with name="trash" %}{% translate "Descartar" %}</a></div>{% endif %}</td>
+  <td data-label="{% translate "Job" %}"><span class="cell-primary">{{ job.label|default:job.job_type }}</span><span class="cell-secondary"><code>{{ job.job_type }}</code> · {% translate "fila" %} {{ job.queue }}</span></td>
+  <td data-label="{% translate "Organização" %}">{% if job.job_organization_id %}<a href="{% url 'platform:organization' job.job_organization_id %}">{{ job.organization_name|default:job.job_organization_id }}</a>{% else %}<span class="text-body-subtle">{% translate "Toda a instância" %}</span>{% endif %}</td>
+  <td data-label="{% translate "Situação" %}">{{ job.state|status_badge:job.get_state_display }}</td>
+  <td data-label="{% translate "Tentativas" %}" class="col-num">{% blocktranslate trimmed with done=job.attempts total=job.max_attempts %}{{ done }} de {{ total }}{% endblocktranslate %}</td>
+  <td data-label="{% translate "O que deu errado" %}">{% if job.error_label %}{{ job.error_label }}<span class="cell-secondary"><code class="break-all" id="job-error-{{ job.pk }}">{{ job.error_id }}</code></span>{% else %}<span class="text-body-subtle">—</span>{% endif %}</td>
+  <td data-label="{% translate "Quando" %}" class="col-date">{% if job.finished_at %}{{ job.finished_at|moment }}{% else %}{{ job.run_after|moment }}<span class="cell-secondary">{% translate "próxima execução" %}</span>{% endif %}</td>
+  <td data-label="" class="col-actions">{% if job.state == dead_state %}<div class="row-actions"><form method="post" action="{% url 'platform:job-action' job.pk %}">{% csrf_token %}<input type="hidden" name="expected_updated_at" value="{{ job.updated_at.isoformat }}"><button type="submit" name="action" value="resend" class="btn btn-secondary btn-sm">{% include "skeleton/web/components/icon.html" with name="refresh" %}{% translate "Reenviar" %}</button></form><details class="more-menu"><summary class="btn btn-secondary btn-icon btn-sm" aria-label="{% blocktranslate with name=job.label|default:job.job_type %}Mais ações de {{ name }}{% endblocktranslate %}">{% include "skeleton/web/components/icon.html" with name="ellipsis" class="size-5" only %}</summary><div class="more-menu-panel">{% if job.error_id %}<button type="button" class="nav-link" data-copy="job-error-{{ job.pk }}" data-copied="{% translate "Código copiado" %}" hidden>{% include "skeleton/web/components/icon.html" with name="copy" class="size-4" only %}<span role="status" data-copy-label>{% translate "Copiar o código do erro" %}</span></button>{% endif %}<a class="nav-link menu-item-danger" href="{% url 'platform:job-action' job.pk %}?action=discard">{% include "skeleton/web/components/icon.html" with name="trash" class="size-4" only %}{% translate "Descartar job" %}</a></div></details></div>{% endif %}</td>
 </tr>
-{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=9 message=_("Nenhum job encontrado.") hint=_("Mude os filtros para ver os jobs de outro estado ou período.") icon="jobs"|concept_icon %}{% endfor %}
+{% empty %}{% if state == dead_state %}{% translate "Nenhum job esgotado." as empty_message %}{% translate "Os jobs que esgotam as tentativas aparecem aqui, com o que deu errado." as empty_hint %}{% else %}{% translate "Nenhum job encontrado." as empty_message %}{% translate "Mude os filtros para ver os jobs de outra situação." as empty_hint %}{% endif %}{% include "skeleton/web/components/empty-row.html" with colspan=7 message=empty_message hint=empty_hint icon="jobs"|concept_icon %}{% endfor %}
 </tbody></table></div>
 {% include "skeleton/web/pagination.html" %}
 {% endblock %}

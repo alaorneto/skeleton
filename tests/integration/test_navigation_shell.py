@@ -205,7 +205,7 @@ def test_jobs_filter_bar_offers_clear_only_with_a_filter():
     plain = client.get("/platform/jobs/").content.decode()
     clear = re.compile(r"</svg>\s*Limpar</a>")
     assert 'class="filter-bar"' in plain and 'class="stat-grid"' in plain and not clear.search(plain)
-    filtered = client.get("/platform/jobs/?state=dead").content.decode()
+    filtered = client.get("/platform/jobs/?state=all").content.decode()
     assert clear.search(filtered)
 
 

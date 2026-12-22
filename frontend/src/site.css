@@ -2489,10 +2489,7 @@ svg[data-icon] {
     @apply flex flex-wrap items-center gap-1.5 text-xs text-body-subtle;
   }
   .setting-toggle {
-    @apply self-start text-sm font-medium text-fg-brand md:justify-self-end;
-  }
-  details[open] > summary .setting-toggle {
-    @apply text-body-subtle;
+    @apply self-start md:justify-self-end;
   }
   .setting-form {
     @apply mb-4 grid max-w-xl gap-2 rounded-base bg-neutral-secondary-soft p-4;
