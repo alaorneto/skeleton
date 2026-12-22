@@ -1251,7 +1251,7 @@ def _admission_links(organization_id: Any, capabilities: frozenset[str], path: s
     for capability, name, label in (
         ("admission.decide", "web:join-requests", gettext("Solicitações")),
         ("invitations.manage", "web:join-links", gettext("Links de ingresso")),
-        ("admission.configure", "web:admission", gettext("Admissão")),
+        ("admission.configure", "web:admission", gettext("Entrada")),
         ("admission.configure", "web:verified-domains", gettext("Domínios de e-mail")),
         ("identity.configure", "web:identity", gettext("Identidade")),
         ("external.manage", "web:external", gettext("Pessoas externas")),

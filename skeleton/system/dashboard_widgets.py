@@ -125,7 +125,8 @@ class _WidgetVisible:
     widget: DashboardWidget
 
     def __call__(self, *, actor: Any, organization_id: Any = None) -> bool:
-        return bool(self.widget.visible(actor=actor))
+        visible = self.widget.visible
+        return visible is None or bool(visible(actor=actor))
 
 
 def widget_contribution(widget: DashboardWidget) -> SlotContribution:

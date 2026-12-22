@@ -1,6 +1,7 @@
 """REST and pages of the process flows (#206), with a real session login on PostgreSQL."""
 
 import json
+import re
 from datetime import timedelta
 from uuid import uuid4
 
@@ -366,15 +367,19 @@ def test_task_scope_is_one_segmented_selector_and_flow_screens_share_tabs(world,
             selector = header.split('<nav class="segmented"', 1)[1].split("</nav>", 1)[0]
             assert selector.count("aria-current") == 1
             assert f'<a href="{current}" aria-current="true">' in selector
-    tabs = {name: url(name, world) for name in ("tasks", "instances", "operations", "drafts")}
-    for name, target in tabs.items():
-        with subtests.test(screen=name):
-            html = admin.get(target).content.decode()
-            nav = html.split('<nav class="link-tabs"', 1)[1].split("</nav>", 1)[0]
-            assert [link for link in tabs.values() if f'href="{link}"' in nav] == list(tabs.values())
-            assert nav.count('aria-current="page"') == 1 and f'href="{target}" aria-current="page"' in nav
-    member = alice.get(tabs["instances"]).content.decode().split('<nav class="link-tabs"', 1)[1].split("</nav>", 1)[0]
-    assert tabs["operations"] not in member and tabs["drafts"] not in member
+    # The person's work has its own tabs; whoever manages the flows has those of Configuração › Fluxos (#1483).
+    groups = (("tasks", "instances"), ("catalog", "drafts", "operations", "absences"))
+    for names in groups:
+        targets = [url(name, world) for name in names]
+        for name, target in zip(names, targets, strict=True):
+            with subtests.test(screen=name):
+                html = admin.get(target).content.decode()
+                nav = html.split('<nav class="link-tabs"', 1)[1].split("</nav>", 1)[0]
+                assert re.findall(r'href="([^"]+)"', nav) == targets
+                assert nav.count('aria-current="page"') == 1 and f'href="{target}" aria-current="page"' in nav
+    with subtests.test("a member has no way to the administration of flows"):
+        page = alice.get(url("instances", world)).content.decode()
+        assert url("operations", world) not in page and url("drafts", world) not in page
 
 
 @pytest.mark.needs_example_app

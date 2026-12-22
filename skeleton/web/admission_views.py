@@ -317,7 +317,7 @@ def admission_policy(request, organization_id):
             "join_url": shareable_url(
                 request, organization_id, reverse("web:join-organization", args=[organization_id])
             ),
-            "breadcrumbs": [{"label": gettext("Início"), "url": dashboard}, {"label": gettext("Admissão")}],
+            "breadcrumbs": [{"label": gettext("Início"), "url": dashboard}, {"label": gettext("Entrada")}],
         },
         status=status,
     )

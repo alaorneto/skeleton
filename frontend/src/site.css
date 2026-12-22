@@ -818,7 +818,7 @@ svg[data-icon] {
     @apply divide-y divide-default-subtle;
   }
   .pending-item {
-    @apply flex items-center gap-3 py-3 first:pt-0 last:pb-0;
+    @apply flex flex-wrap items-center gap-3 py-3 first:pt-0 last:pb-0 sm:flex-nowrap;
   }
   .pending-icon {
     @apply grid size-10 shrink-0 place-items-center rounded-base bg-neutral-tertiary text-body;
@@ -832,8 +832,9 @@ svg[data-icon] {
   .pending-icon.tone-brand {
     @apply bg-brand-softer text-fg-brand;
   }
+  /* On a phone the badge and the action go below the text instead of squeezing it (#1483). */
   .pending-text {
-    @apply min-w-0 flex-1;
+    @apply min-w-0 grow basis-32;
   }
   .pending-title {
     @apply block text-sm/5 font-semibold text-heading;
