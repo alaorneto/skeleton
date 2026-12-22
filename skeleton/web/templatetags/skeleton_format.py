@@ -87,6 +87,8 @@ STATUS = {
     "applied": (_("Aplicado"), "success"),
     "suspended": (_("Suspensa"), "danger"),
     "active": (_("Ativo"), "success"),
+    "off": (_("Desligado"), "neutral"),
+    "failing": (_("Falhando"), "danger"),
     "waiting": (_("Aguardando ramos"), "brand"),
     "open": (_("Aberta"), "brand"),
     "past_due": (_("Em atraso"), "warning"),
@@ -126,6 +128,9 @@ STATUS = {
     # Announcements of the platform (#789): masculine in Portuguese.
     "announcement:sent": (_("Enviado"), "success"),
     # Notification and webhook deliveries.
+    "webhooks:active": (_("Ativo"), "success"),
+    "webhooks:off": (_("Desligado"), "neutral"),
+    "webhooks:failing": (_("Falhando"), "danger"),
     "deliveries:pending": (_("Na fila"), "brand"),
     "deliveries:succeeded": (_("Entregue"), "success"),
     "deliveries:dead": (_("Falhou"), "danger"),
