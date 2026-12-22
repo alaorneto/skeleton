@@ -369,6 +369,7 @@ def totp_code(secret: str, at: float | None = None) -> str:
 
 TERMINAL = frozenset({"succeeded", "failed", "cancelled", "restored", "interrupted", "discarded"})
 OPERATION_PATH = re.compile(r"/platform/updates/operations/([0-9a-f-]{36})/")
+PLAN_PATH = re.compile(r"/platform/updates/plan/[0-9a-f-]{36}/$")
 VOID_TAGS = frozenset({"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "wbr"})
 RESCUE_CODE = re.compile(r"\b[A-Z0-9]{5}(?:-[A-Z0-9]{5}){5}\b")
 
@@ -629,11 +630,14 @@ def operator_update(browser: Browser, package: Path, *, timeout: float) -> dict:
     """Send ``package``, prepare its plan, approve it and follow the operation, from the screens.
 
     Since #1492 the plan page approves in one click; before it, that page only kept the plan and the
-    operation page approved it. The rehearsal starts on a published version, so it drives both.
+    operation page approved it. The rehearsal starts on a published version, so it drives both. The
+    same goes for the upload: with nothing missing it opens the plan page itself, and only otherwise
+    (as an agent that must come first) the page in between, whose form asks for the plan (#1507).
     """
     browser.get("/platform/updates/upload/")
     browser.submit(browser.form(action="/platform/updates/upload/"), files={"package": package})
-    browser.submit(browser.form(action="/platform/updates/plan/"))
+    if not PLAN_PATH.search(browser.path):
+        browser.submit(browser.form(action="/platform/updates/plan/"))
     preview, deadline, approved = browser.path, time.monotonic() + timeout, False
     while "/operations/" not in browser.path:  # The plan is prepared in the agent; the page waits for it.
         if time.monotonic() > deadline:

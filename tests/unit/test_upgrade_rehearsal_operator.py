@@ -125,6 +125,10 @@ class Web(BaseHTTPRequestHandler):
         if kind.startswith("multipart/"):
             if TOKEN.encode() not in raw or b"PACKAGE-BYTES" not in raw:
                 return self.reply(400, "bad upload")
+            if self.state.get("refuse_upload"):
+                return self.reply(400, page(form("/platform/updates/upload/", '<input type="file" name="package">')))
+            if self.state.get("straight"):  # Nothing missing: the upload opens the plan itself (#1492).
+                return self.reply(302, location=f"/platform/updates/plan/{PLAN}/")
             fields = '<select name="action"><option value="core_update" selected>c</option></select><textarea name="artifacts">abc</textarea>'
             return self.reply(
                 200,
@@ -211,6 +215,26 @@ def test_the_operator_approves_on_the_plan_page_when_it_offers_that(web, tmp_pat
     assert rehearsal.operator_update(web, package, timeout=60) == {"id": OPERATION, "state": "succeeded"}
     assert Web.state["approved"] == {"csrfmiddlewaretoken": TOKEN, "plan_digest": "d", "intent": "approve"}
     assert not any(entry[:2] == ("POST", f"/platform/updates/operations/{OPERATION}/") for entry in Web.log)
+
+
+def test_the_operator_follows_an_upload_that_opens_the_plan_itself(web, tmp_path):
+    """Nothing missing in the package: there is no page in between, and no form of it to send (#1507)."""
+    package = tmp_path / "next.release.skapp"
+    package.write_bytes(b"PACKAGE-BYTES")
+    web.login(rehearsal.OPERATOR_EMAIL, "secret", SECRET)
+    Web.state.update(straight=True, one_click=True)
+    assert rehearsal.operator_update(web, package, timeout=60) == {"id": OPERATION, "state": "succeeded"}
+    assert Web.state["approved"] == {"csrfmiddlewaretoken": TOKEN, "plan_digest": "d", "intent": "approve"}
+    assert "plan" not in Web.state
+
+
+def test_a_refused_upload_stops_the_rehearsal(web, tmp_path):
+    package = tmp_path / "next.release.skapp"
+    package.write_bytes(b"PACKAGE-BYTES")
+    web.login(rehearsal.OPERATOR_EMAIL, "secret", SECRET)
+    Web.state["refuse_upload"] = True
+    with pytest.raises(SystemExit, match=r"No form .* at /platform/updates/upload/ \(HTTP 400\)$"):
+        rehearsal.operator_update(web, package, timeout=60)
 
 
 @pytest.mark.parametrize("one_click", (False, True))
