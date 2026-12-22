@@ -497,8 +497,7 @@ class FieldForm(forms.Form):
     """One field of a form of the flow."""
 
     sections = (
-        (None, (("label", 6), ("type", 6), "choices")),
-        (None, ("required", "summary", "sensitive", "personal")),
+        (None, (("label", 6), ("type", 6), "choices", "required", "summary", "sensitive", "personal")),
         (ADVANCED, (("name", 6), ("section", 6), ("width", 6)), {"collapsed": True}),
     )
     label = forms.CharField(label=_("Nome do campo"), required=False, max_length=200)
