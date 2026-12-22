@@ -9,6 +9,7 @@ from .specs import (
     _IDENTIFIER,
     _PERMISSION_ACTIONS,
     _REQUIREMENT,
+    _SETTINGS_NAME,
     FIELD_DIMENSIONS_CORE_MINIMUM,
     MANIFEST_V2_CORE_MINIMUM,
     MARKDOWN_IMAGES_CORE_MINIMUM,
@@ -27,6 +28,8 @@ from .specs import (
     FormSectionSpec,
     ListSpec,
     ModelUISpec,
+    SettingsAreaSpec,
+    SettingsSectionSpec,
     TabSpec,
 )
 
@@ -45,7 +48,9 @@ SCREEN_FIELDS = (
     "routes",
     "capability",
     "permission",
+    "settings_area",
 )
+SETTINGS_AREA_FIELDS = ("id", "label", "section", "order", "icon", "icon_svg", "description")
 
 
 class _Checks:
@@ -93,6 +98,14 @@ class _Checks:
         ids = [item["id"] for item in value]
         self.unique(ids, "Duplicate presentation section ID.")
         return set(ids)
+
+    def settings_name(self, value, declared):
+        """``<app_label>.<id>`` of a settings section or area (#1483); one of this app must be declared."""
+        if not isinstance(value, str) or len(value) > MAX_LABEL_LENGTH or not _SETTINGS_NAME.fullmatch(value):
+            self.fail("A settings section or area is named <app_label>.<id>.")
+        owner, identifier = value.split(".", 1)
+        if owner == self.app_label and identifier not in declared:
+            self.fail("A settings section or area of the application must be declared in its manifest.")
 
 
 def _validate_app_url_name(c, value, message):
@@ -151,7 +164,35 @@ def _validate_tenant_screen(c, screen):
             c.fail("Only custom tenant screens may declare sub-routes or gates.")
 
 
-def _validate_screen(c, screen, section_ids):
+def _validate_settings_areas(c, administration):
+    """The app's own sections and areas of the settings rail (#1483); returns the area IDs."""
+    section_ids = c.sections(administration.get("settings_sections", []))
+    areas = c.entries(administration.get("settings_areas", []), MAX_ADMIN_ENTRIES)
+    for area in areas:
+        c.obj(area, SETTINGS_AREA_FIELDS, ("id", "label", "section"))
+        c.identifier(area["id"])
+        c.text(area["label"])
+        c.settings_name(area["section"], section_ids)
+        if type(area.get("order", 0)) is not int:
+            c.fail("Settings area order must be an integer.")
+        for key in ("icon", "icon_svg", "description"):
+            c.text(area.get(key, ""), empty=True)
+        if area.get("icon") and area.get("icon_svg"):
+            c.fail("A settings area declares either icon or icon_svg, not both.")
+        if area.get("icon") and not re.fullmatch(r"[a-z][a-z_]{0,63}", area["icon"]):
+            c.fail("A settings area icon must name a concept (lowercase letters and underscores).")
+        path = area.get("icon_svg", "")
+        if path and (
+            not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./-]*\.svg", path)
+            or ".." in path
+            or path.split("/")[0] in ("migrations", "templates", "docs", "wheels")
+        ):
+            c.fail("A settings area icon_svg must be an .svg file inside the application.")
+    c.unique([area["id"] for area in areas], "Duplicate settings area ID.")
+    return {area["id"] for area in areas}
+
+
+def _validate_screen(c, screen, section_ids, area_ids):
     c.obj(screen, SCREEN_FIELDS, ("id", "section_id", "label", "scope", "kind"))
     c.identifier(screen["id"])
     c.identifier(screen["section_id"])
@@ -164,6 +205,10 @@ def _validate_screen(c, screen, section_ids):
         type(screen.get(key, False)) is not bool for key in ("organization_admin_only", "sensitive")
     ):
         c.fail("Invalid administrative screen order/flags.")
+    if screen.get("settings_area") is not None:
+        if screen["scope"] != "organization":
+            c.fail("Only organization screens may name a settings area.")
+        c.settings_name(screen["settings_area"], area_ids)
     if screen["scope"] == "platform":
         if (
             screen["kind"] != "custom"
@@ -182,12 +227,13 @@ def _validate_screen(c, screen, section_ids):
 def _validate_administration(c, runtime):
     """Sections and screens; returns the configuration section IDs."""
     administration = runtime.get("administration", {})
-    c.obj(administration, ("configuration_sections", "sections", "screens"))
+    c.obj(administration, ("configuration_sections", "sections", "screens", "settings_sections", "settings_areas"))
     configuration_ids = c.sections(administration.get("configuration_sections", []))
     section_ids = c.sections(administration.get("sections", []))
+    area_ids = _validate_settings_areas(c, administration)
     screens = c.entries(administration.get("screens", []), MAX_ADMIN_ENTRIES)
     for screen in screens:
-        _validate_screen(c, screen, section_ids)
+        _validate_screen(c, screen, section_ids, area_ids)
     c.unique([screen["id"] for screen in screens], "Duplicate administrative screen ID.")
     return configuration_ids
 
@@ -353,6 +399,8 @@ def presentation_from_runtime(runtime):
         ),
         sections=tuple(AdminSectionSpec(**item) for item in administration.get("sections", ())),
         screens=tuple(_screen_spec(item) for item in administration.get("screens", ())),
+        settings_sections=tuple(SettingsSectionSpec(**item) for item in administration.get("settings_sections", ())),
+        settings_areas=tuple(SettingsAreaSpec(**item) for item in administration.get("settings_areas", ())),
     )
     ui = []
     for item in runtime.get("model_ui", ()):

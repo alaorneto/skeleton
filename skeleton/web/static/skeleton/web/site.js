@@ -27,6 +27,26 @@ enhancer(root => { for (const navigation of within(root, "[data-segmented]")) {
   }
 } });
 
+// Copy buttons (#1483): shown only where the browser can write to the clipboard; the label says when it did.
+enhancer(root => { for (const button of within(root, "[data-copy]")) {
+  if (!navigator.clipboard) continue;
+  const label = button.querySelector("[data-copy-label]");
+  const original = label?.textContent;
+  let timer;
+  button.hidden = false;
+  button.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(button.dataset.copy);
+    } catch {
+      return; // Refused by the browser: the value stays on the page to be selected.
+    }
+    if (!label) return;
+    label.textContent = button.dataset.copied;
+    clearTimeout(timer);
+    timer = setTimeout(() => { label.textContent = original; }, 2000);
+  });
+} });
+
 // Native sections are the no-JavaScript interface; tabs are progressive only.
 enhancer(root => { for (const navigation of within(root, "[data-tabs]")) {
   const container = navigation.parentElement;

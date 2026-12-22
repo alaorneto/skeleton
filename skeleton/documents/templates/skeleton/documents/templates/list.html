@@ -1,11 +1,11 @@
 {% extends 'skeleton/web/base.html' %}
-{% load i18n skeleton_format %}{% block title %}{% translate "Templates de documento" %} · {{ site_name }}{% endblock %}
+{% load i18n skeleton_format %}{% block title %}{% translate "Modelos de documento" %} · {{ site_name }}{% endblock %}
 {% block content %}
 <div>
 <div class="page-header">
   <div class="min-w-0">
     {% include "skeleton/web/components/settings-eyebrow.html" %}
-    <h1>{% translate "Templates de documento" %}</h1>
+    <h1>{% translate "Modelos de documento" %}</h1>
     <p class="page-description">{% translate "O timbre, a página e os textos-padrão dos documentos em PDF que a organização emite." %}</p>
   </div>
   {% if not locked %}<nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-primary" href="{% url 'documents:template-create' organization_id %}">{% include "skeleton/web/components/icon.html" with name="plus" %}{% translate "Novo template" %}</a></nav>{% endif %}

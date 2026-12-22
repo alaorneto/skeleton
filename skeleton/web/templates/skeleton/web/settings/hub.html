@@ -3,14 +3,14 @@
 Visão geral da área de configuração da organização (#1323), no modelo da visão geral da plataforma:
 primeiro o que espera uma decisão, depois os números da organização e o índice das áreas do trilho,
 cada cartão dizendo o que há dentro. Números e pendências só aparecem para quem passa na porta da
-tela a que levam (skeleton/web/settings_views.py); o membro comum vê só o índice.
+tela a que levam (skeleton/web/settings_views.py). Quem só tem a seção Você não passa por aqui (#1483).
 {% endcomment %}{% block title %}{{ title }} · {{ site_name }}{% endblock %}
 {% block content %}
 <div class="page-header">
   <div class="min-w-0">
     <p class="page-eyebrow">{{ current_organization.organization_name|default:_("Organização") }}</p>
     <h1>{{ title }}</h1>
-    <p class="page-description">{% if shows_pending %}{% translate "A organização de relance: o que precisa de você e onde ajustar cada coisa." %}{% else %}{% translate "Suas preferências e o que você pode consultar nesta organização." %}{% endif %}</p>
+    <p class="page-description">{% if shows_pending %}{% translate "A organização de relance: o que precisa de você e onde ajustar cada coisa." %}{% else %}{% translate "O que você pode ajustar nesta organização." %}{% endif %}</p>
   </div>
 </div>
 {% if stats %}<dl class="stat-grid">
@@ -24,7 +24,7 @@ tela a que levam (skeleton/web/settings_views.py); o membro comum vê só o índ
     {% if join_requests %}<li class="pending-item"><span class="pending-icon tone-warning" aria-hidden="true">{% include "skeleton/web/components/icon.html" with name="join_requests"|concept_icon class="size-5" %}</span><span class="pending-text"><span class="pending-title">{% blocktranslate trimmed count n=join_requests %}{{ n }} solicitação de ingresso aguardando{% plural %}{{ n }} solicitações de ingresso aguardando{% endblocktranslate %}</span><span class="pending-detail">{% translate "Aprovar cria o vínculo; recusar não apaga nada." %}</span></span><a class="btn btn-soft btn-sm" href="{{ join_requests_url }}">{% include "skeleton/web/components/icon.html" with name="check-circle" class="size-4" only %}{% translate "Decidir" %}</a></li>{% endif %}
     {% if setup_wizard_card %}<li class="pending-item"><span class="pending-icon tone-brand" aria-hidden="true">{% include "skeleton/web/components/icon.html" with name="configuration"|concept_icon class="size-5" %}</span><span class="pending-text"><span class="pending-title">{% blocktranslate trimmed with current=setup_wizard_card.current_number total=setup_wizard_card.total %}Configuração inicial: passo {{ current }} de {{ total }}{% endblocktranslate %}</span><span class="pending-detail">{{ setup_wizard_card.step_label }}</span></span><a class="btn btn-ghost btn-sm" href="{{ setup_wizard_card.wizard_url }}">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{% translate "Continuar" %}</a></li>{% endif %}
   </ul>
-  {% else %}<p class="flex items-center gap-2 text-sm text-body">{% include "skeleton/web/components/icon.html" with name="check-circle" class="size-5 text-fg-success" %}{% translate "Nada precisa de você agora." %}</p>{% endif %}
+  {% else %}{% include "skeleton/web/components/nothing-pending.html" %}{% endif %}
 </section>
 {% endif %}
 <div class="space-y-8">

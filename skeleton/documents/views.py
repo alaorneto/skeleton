@@ -193,7 +193,7 @@ def _crumbs(organization_id: Any, *extra: dict[str, str]) -> list[dict[str, str]
             "url": reverse("web:organization-admin", kwargs={"organization_id": organization_id}),
         },
         {
-            "label": gettext("Templates de documento"),
+            "label": gettext("Modelos de documento"),
             "url": reverse("documents:templates", kwargs={"organization_id": organization_id}) if extra else "",
         },
         *extra,

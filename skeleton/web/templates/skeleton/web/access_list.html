@@ -2,7 +2,7 @@
 {% block content %}
 <div class="page-header mb-4! sm:mb-5!">
   <div class="min-w-0">{% include "skeleton/web/components/settings-eyebrow.html" %}<h1>{{ title }}</h1></div>
-  <nav class="toolbar" aria-label="{% translate "Ações" %}">{% if meter.full %}<button type="button" class="btn btn-primary" disabled aria-describedby="member-limit">{% include "skeleton/web/components/icon.html" with name="plus" %}{{ create_label }}</button>{% else %}<a class="btn btn-primary" href="{% url 'web:access-create' organization_id resource %}">{% include "skeleton/web/components/icon.html" with name="plus" %}{{ create_label }}</a>{% endif %}</nav>
+  <nav class="toolbar" aria-label="{% translate "Ações" %}">{% for link in settings_current.links %}{% if not link.current %}<a class="btn btn-ghost" href="{{ link.url }}">{% include "skeleton/web/components/icon.html" with name=link.icon|concept_icon class="size-4" only %}{{ link.label }}</a>{% endif %}{% endfor %}{% if meter.full %}<button type="button" class="btn btn-primary" disabled aria-describedby="member-limit">{% include "skeleton/web/components/icon.html" with name="plus" %}{{ create_label }}</button>{% else %}<a class="btn btn-primary" href="{% url 'web:access-create' organization_id resource %}">{% include "skeleton/web/components/icon.html" with name="plus" %}{{ create_label }}</a>{% endif %}</nav>
 </div>
 {% include "skeleton/web/components/settings-tabs.html" %}
 {% include "skeleton/web/components/limit_meter.html" %}

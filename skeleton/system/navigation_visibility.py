@@ -7,7 +7,8 @@ An app registers one predicate in ``AppConfig.ready()``::
 The predicate answers whether the person has anything to use in the app; when it says ``False``
 the app's entries leave the organization menu and the home page's apps block for that person.
 It only hides: the app's pages still decide access on the server, so a direct URL answers exactly
-as before, and an app without a predicate shows its entries as it always did.
+as before, and an app without a predicate shows its entries as it always did. The name may also be
+the route of one entry (``"example_notes:reviews"``, #1483): then only that entry leaves.
 
 The predicate runs in the request's tenant context (never ``system_context``), inside a savepoint
 with a short ``statement_timeout``. It fails open: an exception, a non-boolean answer or a query
@@ -19,7 +20,8 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from django.core.exceptions import ImproperlyConfigured
@@ -27,6 +29,7 @@ from django.db import connection, transaction
 
 __all__ = [
     "NAVIGATION_VISIBILITY_BUDGET_MS",
+    "bounded_statements",
     "navigation_visible",
     "register_navigation_visibility",
     "registered_navigation_visibility",
@@ -43,9 +46,9 @@ _MEMO = "skeleton.system.navigation_visibility"
 
 
 def register_navigation_visibility(app_label: str, predicate: Callable[..., Any]) -> None:
-    """Register the predicate ``predicate(*, actor) -> bool`` of ``app_label``; the same one again is a no-op."""
+    """Register ``predicate(*, actor) -> bool`` of an app, or of one of its routes; the same one again is a no-op."""
     if not isinstance(app_label, str) or not app_label:
-        raise ImproperlyConfigured("register_navigation_visibility needs the app_label of the app.")
+        raise ImproperlyConfigured("register_navigation_visibility needs the app_label of the app or a route of it.")
     if not callable(predicate):
         raise ImproperlyConfigured(f"The navigation visibility of {app_label} must be callable.")
     existing = _predicates.get(app_label)
@@ -55,31 +58,39 @@ def register_navigation_visibility(app_label: str, predicate: Callable[..., Any]
 
 
 def registered_navigation_visibility() -> frozenset[str]:
-    """Labels of the apps that registered a predicate."""
+    """Labels of the apps, and routes, that registered a predicate."""
     return frozenset(_predicates)
+
+
+@contextmanager
+def bounded_statements(milliseconds: int) -> Iterator[None]:
+    """Every statement inside is cancelled above ``milliseconds``; needs the savepoint of the caller.
+
+    A failed savepoint undoes the ``SET LOCAL`` itself; one that holds (also after a refusal the
+    caller handles) keeps it until the transaction ends, so the request's own timeout is put back.
+    """
+    from .slots import transaction_broken
+
+    if connection.vendor != "postgresql":
+        yield
+        return
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT current_setting('statement_timeout')")
+        previous = cursor.fetchone()[0]
+        cursor.execute("SELECT set_config('statement_timeout', %s, true)", [f"{milliseconds}ms"])
+    try:
+        yield
+    finally:
+        if not transaction_broken():
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT set_config('statement_timeout', %s, true)", [previous])
 
 
 def _evaluate(app_label: str, predicate: Callable[..., Any], actor: Any) -> bool:
     started = time.monotonic()
-    postgresql = connection.vendor == "postgresql"
     try:
-        with transaction.atomic():
-            previous = None
-            if postgresql:
-                with connection.cursor() as cursor:
-                    cursor.execute("SELECT current_setting('statement_timeout')")
-                    previous = cursor.fetchone()[0]
-                    cursor.execute(
-                        "SELECT set_config('statement_timeout', %s, true)", [f"{NAVIGATION_VISIBILITY_BUDGET_MS}ms"]
-                    )
-            try:
-                answer = predicate(actor=actor)
-            finally:
-                # A failed savepoint undoes the SET LOCAL itself; a successful one keeps it until the
-                # transaction ends, so the request's own timeout is put back.
-                if postgresql and not connection.needs_rollback:
-                    with connection.cursor() as cursor:
-                        cursor.execute("SELECT set_config('statement_timeout', %s, true)", [previous])
+        with transaction.atomic(), bounded_statements(NAVIGATION_VISIBILITY_BUDGET_MS):
+            answer = predicate(actor=actor)
     except Exception:  # noqa: BLE001 - fail open: an error of the app never hides its entries.
         logger.warning(
             "navigation_visibility_failed",

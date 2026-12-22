@@ -1035,11 +1035,11 @@ def test_platform_banner_for_release_operators(admin, monkeypatch, notice_cache,
         body = client.get(reverse("platform:overview")).content.decode()
         assert "Há uma versão nova do núcleo: 0.7.1." in body
         assert f'href="{reverse("platform:updates")}"' in body
-    with subtests.test("the menu marks the area with the update with a point of attention (#815, #822, #1277)"):
-        link = re.search(r'<a class="sidebar-link" href="/platform/instance/"[^>]*>(.*?)</a>', body, re.S)
-        assert link and 'class="attention-dot' in link[1] and "há atualização disponível" in link[1]
+    with subtests.test("the menu marks the area with the update and its tab (#815, #822, #1277, #1483)"):
+        link = re.search(r'<a class="sidebar-link" href="/platform/updates/"[^>]*>(.*?)</a>', body, re.S)
+        assert link and 'aria-hidden="true">1</span>' in link[1] and "há atualização disponível" in link[1]
         apps = re.search(r'<a class="sidebar-link" href="/platform/apps/"[^>]*>(.*?)</a>', body, re.S)
-        assert apps and "attention-dot" not in apps[1]  # STATUS has no app with a step to take.
+        assert apps and "counter" not in apps[1]  # STATUS has no app with a step to take.
         tabs = client.get(reverse("platform:instance")).content.decode()
         tab = re.search(r'<a href="/platform/updates/"[^>]*>(.*?)</a>', tabs.split('class="link-tabs"', 1)[1], re.S)
         assert tab and 'class="attention-dot' in tab[1]

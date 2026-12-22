@@ -1,7 +1,8 @@
 {% extends 'skeleton/web/base.html' %}{% load i18n skeleton_format %}
-{% block title %}{% translate "Exportações e importações" %} · {{ site_name }}{% endblock %}
+{% block title %}{% translate "Importações e exportações" %} · {{ site_name }}{% endblock %}
 {% block content %}
-<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{% translate "Arquivos" %}</p><h1>{% translate "Exportações e importações" %}</h1><p class="page-description">{% translate "Só você vê e baixa os arquivos que pediu. Eles são apagados depois do prazo de retenção." %}</p></div></div>
+<div class="page-header"><div class="min-w-0">{% if settings_current.eyebrow %}{% include "skeleton/web/components/settings-eyebrow.html" %}{% else %}<p class="page-eyebrow">{% translate "Arquivos" %}</p>{% endif %}<h1>{% translate "Importações e exportações" %}</h1><p class="page-description">{% translate "Só você vê e baixa os arquivos que pediu. Eles são apagados depois do prazo de retenção." %}</p></div></div>
+{% include "skeleton/web/components/settings-tabs.html" %}
 <div class="table-scroll table-stack"><table><thead><tr><th scope="col" class="col-date">{% translate "Pedido em" %}</th><th scope="col">{% translate "Tipo" %}</th><th scope="col">{% translate "Tabela" %}</th><th scope="col">{% translate "Estado" %}</th><th scope="col" class="col-num">{% translate "Linhas" %}</th><th scope="col" class="col-date">{% translate "Disponível até" %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead><tbody>
 {% for transfer in transfers %}<tr>
   <td data-label="{% translate "Pedido em" %}" class="col-date">{{ transfer.created_at|moment }}</td>

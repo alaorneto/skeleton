@@ -19,6 +19,8 @@ MARKDOWN_WIDGET_CORE_MINIMUM = "0.9.0"
 MARKDOWN_IMAGES_CORE_MINIMUM = "0.33.0"
 # The name of a registered condition: the app label, a dot and a simple identifier.
 _REQUIREMENT = re.compile(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\Z")
+# A section or an area of the settings rail, by the app that declares it: ``<app_label>.<id>`` (#1483).
+_SETTINGS_NAME = re.compile(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\Z")
 _CAPABILITY = re.compile(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\Z")
 _PERMISSION_ACTIONS = ("read", "create", "update", "delete", "restore", "manage_access", "audit")
 WIDGETS = frozenset(
@@ -71,6 +73,35 @@ class AdminScreenSpec:
     # (e.g. ``flows.manage``) or an owned table permission (``<app_label>.<model>:<action>``).
     capability: str | None = None
     permission: str | None = None
+    # The area of the organization's settings rail (#1483) this screen is a tab of, by name only
+    # (``<app_label>.<area id>``): the area may be another app's, which need not be installed.
+    settings_area: str | None = None
+
+
+@dataclass(frozen=True)
+class SettingsSectionSpec:
+    """A heading of its own in the organization's settings rail (#1483), above "Pessoas e acesso"."""
+
+    id: str
+    label: str
+    order: int = 0
+
+
+@dataclass(frozen=True)
+class SettingsAreaSpec:
+    """An area of the settings rail (#1483): the screens that name it, of any app, are its tabs.
+
+    ``section`` names a section, of this app or of another one, as ``<app_label>.<section id>``.
+    ``icon`` is a concept of ``CONCEPT_ICONS``; ``icon_svg`` a stroke icon inside the app, as in the menu.
+    """
+
+    id: str
+    label: str
+    section: str
+    order: int = 0
+    icon: str = ""
+    icon_svg: str = ""
+    description: str = ""
 
 
 @dataclass(frozen=True)
@@ -78,6 +109,8 @@ class AdministrationSpec:
     configuration_sections: tuple[AdminSectionSpec, ...] = ()
     sections: tuple[AdminSectionSpec, ...] = ()
     screens: tuple[AdminScreenSpec, ...] = ()
+    settings_sections: tuple[SettingsSectionSpec, ...] = ()
+    settings_areas: tuple[SettingsAreaSpec, ...] = ()
 
 
 @dataclass(frozen=True)

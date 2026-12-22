@@ -529,8 +529,9 @@ def dashboard(request, organization_id):
 
     organization = OrganizationService().current(actor=request.user)
     page = organization_page("home")
-    document = page.document if page.published and page.blocks else DEFAULT_ORGANIZATION_HOME
-    return render_home(request, organization_id, document, organization=organization)
+    published = page.published and bool(page.blocks)
+    document = page.document if published else DEFAULT_ORGANIZATION_HOME
+    return render_home(request, organization_id, document, organization=organization, default=not published)
 
 
 def member_limit_meter(organization_id):

@@ -2,7 +2,7 @@ Algumas apps da organização têm filas de atendimento próprias, como um help 
 
 ## Quem atende
 
-A administração da organização põe as pessoas no grupo do perfil **Atendentes**, em Configurações → Grupos. Cada chamado de uma fila da organização é compartilhado com esse grupo: toda pessoa do grupo lê e responde.
+A administração da organização põe as pessoas no grupo do perfil **Atendentes**, em Configuração › Grupos. Cada chamado de uma fila da organização é compartilhado com esse grupo: toda pessoa do grupo lê e responde.
 
 ## Responder e resolver
 

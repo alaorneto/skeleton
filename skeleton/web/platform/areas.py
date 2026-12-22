@@ -66,7 +66,7 @@ GROUPS: tuple[Group, ...] = (
                 (
                     Tab(_("Organizações"), "organizations", ADMIN, ("organizations",)),
                     Tab(_("Política das novas"), "organization-policy", ADMIN, ()),
-                    Tab(_("Domínios próprios"), "domains", ADMIN, ("domains",)),
+                    Tab(_("Domínios"), "domains", ADMIN, ("domains",)),
                 ),
             ),
             Area(
@@ -103,12 +103,13 @@ GROUPS: tuple[Group, ...] = (
                 _("Instância"),
                 "instance_configuration",
                 (
-                    Tab(_("Configuração"), "instance", ADMIN, ("instance",)),
+                    # From what is looked at every week to what is set once (#1483).
                     Tab(_("Atualizações do núcleo"), "updates", "updates.operate", ("updates",), "core_update"),
-                    Tab(_("Nós"), "nodes", "inventory.read", ("nodes",)),
-                    Tab(_("Fluxos"), "flows", ADMIN, ("flows", "flow-detail")),
                     Tab(_("Jobs"), "jobs", ADMIN, ("jobs",)),
+                    Tab(_("Nós"), "nodes", "inventory.read", ("nodes",)),
                     Tab(_("Aparência"), "appearance", ADMIN, ("appearance",)),
+                    Tab(_("Fluxos"), "flows", ADMIN, ("flows", "flow-detail")),
+                    Tab(_("Configuração"), "instance", ADMIN, ("instance",)),
                 ),
             ),
             Area(
@@ -178,17 +179,24 @@ def _allowed(tab: Tab, *, admin: bool, capabilities: Any) -> bool:
     return tab.guard in capabilities
 
 
-def _attention(tab: Tab, facts: dict[str, bool]) -> bool:
+_COUNT_HINTS = {
+    "unread": _("há avisos não lidos"),
+    "core_update": _("há atualização disponível"),
+    "apps_update": _("há atualização disponível"),
+}
+
+
+def _attention(tab: Tab, facts: dict[str, int]) -> bool:
     return bool(tab.attention and facts.get(tab.attention))
 
 
-def navigation(
-    *, admin: bool, capabilities: Any, section: str, url_name: str, facts: dict[str, bool]
-) -> dict[str, Any]:
+def navigation(*, admin: bool, capabilities: Any, section: str, url_name: str, facts: dict[str, int]) -> dict[str, Any]:
     """The trilho (``groups``), the current ``area`` and its ``tabs``, all filtered by the guards.
 
-    ``facts`` holds the points of attention (``unread``, ``core_update``, ``apps_update``).
+    ``facts`` holds how much waits in each place (``unread``, ``core_update``, ``apps_update``): the
+    number beside the area in the rail (#1483) and a point of attention on the tab.
     """
+    from skeleton.notifications.inbox import counter_label
 
     def area_entry(area: Area) -> dict[str, Any] | None:
         tabs = [tab for tab in area.tabs if _allowed(tab, admin=admin, capabilities=capabilities)]
@@ -199,13 +207,15 @@ def navigation(
             (tab for tab in tabs if section in tab.sections), None
         )
         current = current_tab is not None
+        waiting = sum(int(facts.get(tab.attention) or 0) for tab in tabs if tab.attention)
         return {
             "key": area.key,
             "label": area.label,
             "icon": area.icon,
             "url": reverse(f"platform:{tabs[0].url_name}"),
             "current": current,
-            "attention": any(_attention(tab, facts) for tab in tabs),
+            "count_label": counter_label(waiting) if waiting else "",
+            "count_hint": next((_COUNT_HINTS[tab.attention] for tab in tabs if _attention(tab, facts)), ""),
             "tabs": [
                 {
                     "label": tab.label,

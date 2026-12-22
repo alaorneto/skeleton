@@ -124,7 +124,7 @@ A configuração JSON é integralmente redigida na auditoria; segredos pertencem
 
 Configurar apps exige a capacidade `apps.manage` (gestor de apps `app_manager` ou administrador); quem não a possui recebe 404 no painel e na API. O painel lista apenas apps disponíveis para a organização; uma app ativa posteriormente retirada pela plataforma aparece sinalizada, com negócio bloqueado, aceitando apenas desativação (outros `PUT` retornam 400 `app_unavailable`). Telas organizacionais `custom` com `organization_admin_only` no manifesto também exigem `apps.manage` (o nome do campo permanece por compatibilidade).
 
-**Como uma app aparece em Configurações.** Basta declarar as telas em `runtime.administration.screens`: cada tela `scope: "organization"` (a `configuration` gerada pelo núcleo ou uma `custom` com `url_name` próprio) vira uma entrada do grupo **Apps** da área de configuração da organização enquanto a app estiver efetiva, para quem tem `apps.manage`; cada tela `scope: "platform"` com handler registrado vira uma entrada do grupo **Apps** no menu da plataforma. O rótulo é o `label` da tela, a ordem segue a `order` e o ícone é o da primeira entrada de `navigation` da app. Uma tela `custom` de organização pode ainda declarar `"require": "<app_label>.<nome>"`, uma condição registrada com `register_admin_requirement` em `ready()` que, com motivo, abre a tela só para leitura e recusa gravações com 403 (piso `ADMIN_REQUIREMENT_CORE_MINIMUM`, 0.15.0; veja [condição da tela](application-admin-ui-plan.md#condição-da-tela-require)).
+**Como uma app aparece em Configurações.** Basta declarar as telas em `runtime.administration.screens`: cada tela `scope: "organization"` (a `configuration` gerada pelo núcleo ou uma `custom` com `url_name` próprio) vira uma aba da área que nomeia em `settings_area` ou, sem ela, é aberta por **Configuração › Aplicativos** enquanto a app estiver efetiva, para quem tem `apps.manage`; cada tela `scope: "platform"` com handler registrado vira uma entrada do grupo **Apps** no menu da plataforma. O rótulo é o `label` da tela, a ordem segue a `order` e o ícone é o da primeira entrada de `navigation` da app. Uma tela `custom` de organização pode ainda declarar `"require": "<app_label>.<nome>"`, uma condição registrada com `register_admin_requirement` em `ready()` que, com motivo, abre a tela só para leitura e recusa gravações com 403 (piso `ADMIN_REQUIREMENT_CORE_MINIMUM`, 0.15.0; veja [condição da tela](application-admin-ui-plan.md#condição-da-tela-require)).
 
 O estado das apps de uma organização (`application_states()`: disponibilidade, ativação, configuração e estado efetivo com dependências) é lido em número fixo de consultas e memoizado apenas durante a requisição atual (qualquer escrita na requisição desativa o memo, e nada é cacheado entre requisições, garantindo efeito imediato de revogações). `navigation_for_user`, `require_application_enabled` e `authorized_queryset` consomem esse estado, e o menu avalia permissões de tabela em consulta única (`table_permissions`).
 
@@ -221,6 +221,27 @@ No sistema de design v6 ([interface](ui-design.md#navegação), [#1276](https://
 
 O assunto vem do campo opcional `subject` de cada entrada de `runtime.navigation` (formato 2, piso `NAVIGATION_SUBJECT_CORE_MINIMUM`, 0.26.0): um rótulo de 1 a 40 caracteres, numa linha só, igual entre as apps do mesmo domínio (`"subject": "Financeiro"`; maiúsculas e minúsculas não distinguem). As entradas seguem a ordem que a suíte declara: os membros de cada suíte instalada na ordem de `members`, depois as apps avulsas ([#1316](https://github.com/alaorneto/skeleton/issues/1316)). O trilho desenha um título por assunto, na ordem em que cada um aparece; um assunto com uma só entrada entra no fim do grupo anterior (ou do seguinte, quando é o primeiro, sem passar à frente das entradas dele), e as entradas sem assunto ficam no fim, sob **Aplicativos**. O agrupamento é só apresentação (`skeleton.system.applications.group_by_subject`): não muda quem vê cada entrada.
 
+**Ordem, portas e variantes de uma entrada** (desde 0.42.0, piso `NAVIGATION_PROFILES_CORE_MINIMUM`; [#1483](https://github.com/alaorneto/skeleton/issues/1483)). Cada entrada de `runtime.navigation` aceita ainda, todos opcionais:
+
+| Campo | O que faz |
+|---|---|
+| `order` | Inteiro de 0 a 10 000 (padrão 100): a posição da entrada entre as de todas as apps; empate segue a ordem da suíte. |
+| `capability` | Uma capacidade do núcleo que a pessoa também precisa ter para **ver** a entrada. |
+| `permission` | `<app_label>.<modelo>:<ação>`: uma permissão de tabela que a pessoa também precisa ter para **ver** a entrada. |
+| `variants` | Até 10 formas da mesma entrada, na ordem: a primeira cuja porta (`capability` e/ou `permission`, ao menos uma) a pessoa satisfaz troca o que ela declara entre `label`, `url_name`, `subject` e `order`. |
+
+```json
+{
+  "label": "Meu fechamento", "url_name": "acme_orders:mine", "table_key": "acme_orders.closing",
+  "subject": "Meu trabalho", "order": 30,
+  "variants": [
+    {"permission": "acme_orders.closing:update", "label": "Fechamento", "url_name": "acme_orders:closings", "subject": "Financeiro", "order": 10}
+  ]
+}
+```
+
+As portas só escondem ou renomeiam: cada rota continua decidindo o acesso no servidor. O núcleo acrescenta a entrada **Tarefas** (as tarefas abertas da pessoa nesta organização): ela abre o grupo do assunto `Trabalho` quando alguma app o usa e, sem ele, fica logo abaixo de Início. Um produto que mostra as tarefas em outra tela a tira do trilho com `SKELETON_NAVIGATION_TASKS = False` em `config/settings/project.py`; o botão do cabeçalho permanece.
+
 Dentro de cada app, separa-se o trabalho diário da administração estrutural:
 
 - **Rotina (`runtime.navigation` e abas da app):** telas do trabalho cotidiano — por exemplo, calendário do dia, recepção, prontuários, pedidos em aberto, movimentação de caixa e relatórios operacionais.
@@ -277,7 +298,7 @@ Algumas apps genéricas — como o calendário e o livro contábil — são dist
 **Uma biblioteca não entrega telas ao usuário** ([#1113](https://github.com/alaorneto/skeleton/issues/1113)). Ela provê tabelas fundacionais, serviços, APIs e funções para as apps construídas sobre ela; quem mostra calendários, eventos, lançamentos, títulos ou relatórios é a app. Por isso uma biblioteca:
 
 - não tem entrada no menu lateral nem no bloco de aplicativos da página inicial, nem páginas de membro, portal (`portal_urls`, `portal_api_urls`) ou interface declarativa (`model_ui`): o manifesto que declarar `navigation`, portal ou `model_ui` é recusado (`E011`);
-- só tem, em `runtime.urls`, as **telas de configuração** da organização: cada rota é o `url_name` ou uma das `routes` de uma tela `kind: "custom"` de `administration.screens` com `scope: "organization"`, alcançada em Configurações → Apps por quem tem `apps.manage` (`organization_admin_only`); rota fora de uma tela de configuração é recusada (`E013`). Telas de configuração da plataforma seguem as regras comuns;
+- só tem, em `runtime.urls`, as **telas de configuração** da organização: cada rota é o `url_name` ou uma das `routes` de uma tela `kind: "custom"` de `administration.screens` com `scope: "organization"`, alcançada em Configuração › Aplicativos por quem tem `apps.manage` (`organization_admin_only`); rota fora de uma tela de configuração é recusada (`E013`). Telas de configuração da plataforma seguem as regras comuns;
 - não declara quadros do painel (`E045`), encaixes nem contribuições a encaixes (`E055`/`E056`): eles pertencem à app que usa a biblioteca;
 - mantém `runtime.api_urls` e, em `runtime.user_urls`, só endpoints de dados como os feeds `.ics` do calendário, nunca páginas.
 
@@ -1409,11 +1430,27 @@ register_navigation_visibility("acme_projects", lambda *, actor: ProjectService(
 - Só esconde: as páginas da app continuam decidindo o acesso no servidor, e a URL direta responde exatamente como antes. O predicado autoriza pela API de serviços da própria app, no contexto de tenant da requisição, nunca em `system_context`.
 - Falha aberta: exceção, resposta que não é booleana ou consulta cancelada pelo orçamento de tempo (`statement_timeout` de 200 ms num savepoint) mostram as entradas, e o log registra só o `app_label` (`navigation_visibility_failed`, `navigation_visibility_slow`). O resultado é lido uma vez por requisição.
 
-As bibliotecas first-party (Calendário, Livro contábil) nunca aparecem no menu nem no bloco de aplicativos ([#1113](https://github.com/alaorneto/skeleton/issues/1113)): suas telas de configuração ficam em Configurações → Apps, com a linha "Usada por <apps>" listando as apps efetivas que dependem delas.
+Quando só uma das entradas da app deve sumir, registre o predicado pela rota dela, no lugar do `app_label` (desde 0.42.0): `register_navigation_visibility("acme_projects:archive", ...)`. Para uma regra que é só uma permissão ou capacidade, prefira os campos `permission` e `capability` da entrada ([rotina e configuração](#rotina-e-configuração)), que não executam consulta.
+
+### Número de pendências no menu
+
+Uma entrada de menu pode levar o número do que espera a pessoa naquela tela (desde 0.42.0, [#1483](https://github.com/alaorneto/skeleton/issues/1483)). `skeleton.system.navigation_counts` é superfície pública e a app registra uma contagem por rota em `ready()`:
+
+```python
+from skeleton.system.navigation_counts import register_navigation_count
+
+register_navigation_count("acme_orders:home", lambda *, actor: OrderService().pending(actor=actor))
+```
+
+- `count(*, actor) -> int | None` roda só quando o trilho é desenhado, como a pessoa da página e no contexto de tenant da requisição, nunca em `system_context`: autoriza pela API de serviços da app, como qualquer leitura. Conte só o que pede ação da pessoa, não o total de registros.
+- Zero e `None` não desenham nada; acima de 9 aparece "9+". O número vai também em texto para quem ouve a página.
+- Todas as contagens da página dividem 100 ms (`NAVIGATION_COUNTS_BUDGET_MS`), num savepoint: consulta acima do orçamento é cancelada. Recusa, erro ou resposta que não é inteiro tira só aquele número, com registro no log pelo `app_label` (`navigation_count_failed`, `navigation_counts_slow`).
+
+As bibliotecas first-party (Calendário, Livro contábil) nunca aparecem no menu nem no bloco de aplicativos ([#1113](https://github.com/alaorneto/skeleton/issues/1113)): suas telas de configuração são abertas por Configuração › Aplicativos, com a linha "Usada por <apps>" listando as apps efetivas que dependem delas.
 
 ## Quadros do painel da organização
 
-Uma app pode oferecer quadros para o painel inicial interno da organização ([páginas em blocos](ui-design.md#páginas-em-blocos)) registrando um `DashboardWidget` em `AppConfig.ready()` ([#620](https://github.com/alaorneto/skeleton/issues/620)). `skeleton.system.dashboard_widgets` é [superfície pública](service-api.md#superfícies-públicas-do-núcleo-para-apps) expondo `DashboardWidget` e `register_dashboard_widget`. Exemplo completo do quadro `example_notes.recent` em `examples/notes`:
+Uma app pode oferecer quadros para o painel inicial interno da organização ([páginas em blocos](ui-design.md#páginas-em-blocos)) registrando um `DashboardWidget` em `AppConfig.ready()` ([#620](https://github.com/alaorneto/skeleton/issues/620)). `skeleton.system.dashboard_widgets` é [superfície pública](service-api.md#superfícies-públicas-do-núcleo-para-apps) expondo `DashboardWidget`, `register_dashboard_widget`, `HomeHeading` e `register_home_heading`. Exemplo completo do quadro `example_notes.recent` em `examples/notes`:
 
 ```python
 # examples/notes/widgets.py
@@ -1451,10 +1488,65 @@ def register():
 
 - **Nome e validação:** nome repetido com declaração divergente, slug inválido ou prefixo diferente de `owner_app` levanta `ImproperlyConfigured` no `ready()`. O check `skeleton.E045` recusa `owner_app` não instalada, `table_key` sem `TableSpec`, `action` inválida, template ausente ou `context` não chamável.
 - **Visibilidade:** `visible_widgets(user)` retorna apenas quadros de apps efetivas na organização atual (instalada, disponível, ativa e com dependências; somente apps com manifesto) cuja porta o ator satisfaz (`(table_key, action)` ou `capability`). As permissões são consultadas em uma única query. A porta apenas oculta o quadro — nunca concede acesso, pois o `context` deve autorizar via API de serviços da própria app.
-- **Renderização segura:** `skeleton.web.widgets.render_widget(request, widget)` executa `context` no contexto de tenant da requisição (nunca em `system_context`) dentro de um savepoint e renderiza o template da app com o dicionário retornado somado a `organization_id` e `widget`, sem processadores de contexto. Qualquer exceção degrada para o quadro neutro "Este quadro não está disponível agora." (erros inesperados são registrados por `log_internal_error` com classe e pilha sanitizada, sem a mensagem; recusas da API de serviços como `NotFound`, `Forbidden` e `Unavailable` não contam como erro interno), garantindo que nenhum quadro cause erro 500 na página.
+- **Renderização segura:** `skeleton.web.widgets.render_widget(request, widget)` executa `context` no contexto de tenant da requisição (nunca em `system_context`) dentro de um savepoint e renderiza o template da app com o dicionário retornado somado a `organization_id`, `widget` e `csrf_token`, sem processadores de contexto. Qualquer exceção degrada para o quadro neutro "Este quadro não está disponível agora." (erros inesperados são registrados por `log_internal_error` com classe e pilha sanitizada, sem a mensagem; recusas da API de serviços como `NotFound`, `Forbidden` e `Unavailable` não contam como erro interno), garantindo que nenhum quadro cause erro 500 na página.
 - **Encaixe do núcleo** (desde 0.15.0, [#1055](https://github.com/alaorneto/skeleton/issues/1055)): o painel é o [encaixe](#encaixes-de-interface) `skeleton.dashboard` do núcleo (`kind="panel"`, `subject=("organization_id",)`, valor sempre tirado do contexto de tenant) e cada quadro registrado é também a contribuição equivalente, com o mesmo nome, app, rótulo, template e porta. `visible_widgets` e `render_widget` filtram e executam o quadro pelas regras dos encaixes, sem mudar o que a pessoa vê nem o número de consultas; o painel mostra no máximo 50 quadros por pessoa (`MAX_SLOT_LIMIT`). `python manage.py skeleton_slots` lista os quadros como contribuições de `skeleton.dashboard`. O nome do quadro ocupa o mesmo espaço dos nomes de contribuição: uma contribuição já registrada com esse nome recusa o quadro. Registre quadros sempre por `register_dashboard_widget`: uma contribuição feita com `contribute` a `skeleton.dashboard` não aparece no editor e é apontada por `skeleton.E056`.
 - **Carregado depois da página** (desde 0.21.0, [#1166](https://github.com/alaorneto/skeleton/issues/1166)): `DashboardWidget.deferred` é `True` por padrão. O painel aplica o portão e desenha só o cartão com "Carregando…" ([regiões adiadas](ui-design.md#regiões-adiadas)); o `context` roda numa requisição própria, em `/o/<org>/dashboard/widgets/<nome>/` (`web:dashboard-widget`), que repete tudo: o nome existe, o quadro é adiado, a app está efetiva e a pessoa passa no portão (`visible_widgets`). Nome inexistente e quadro que a pessoa não vê respondem o mesmo 404, e a rota não aceita parâmetro algum. O `context` continua rodando no contexto de tenant da requisição, num savepoint, nunca em `system_context`, e continua autorizando pela API de serviços da app; uma falha ou o tempo esgotado aparecem só no próprio cartão. Use `deferred=False` apenas para um quadro que lê pouco e precisa aparecer junto com a página; o campo explícito exige `compatibility.skeleton` a partir de `DEFERRED_PANELS_CORE_MINIMUM` (0.21.0), conferido por `skeleton.E045`. Apps anteriores, que não declaram nada, passam a ter os quadros adiados sem mudança.
 - **Uso no painel:** o administrador adiciona o quadro ao [início interno](ui-design.md#início-da-organização) em `/o/<org>/admin/pages/home/` (bloco `widget`). No painel, ele é exibido como cartão com `label` como título apenas para quem passa na porta. Desativar a app oculta o quadro sem invalidar a página, e religá-la o restaura.
+
+### Regiões do Início
+
+Um quadro com `region` (desde 0.42.0, [#1483](https://github.com/alaorneto/skeleton/issues/1483)) entra sozinho no Início de quem ele serve, sem que o administrador o publique:
+
+| Região | Onde aparece | Moldura |
+|---|---|---|
+| `now` | No topo: o próximo passo da pessoa. Um por app; use [`now-panel.html`](ui-design.md#componentes-das-telas-de-trabalho) no template | nenhuma |
+| `main` | Na coluna principal, antes dos blocos | cartão com `label` como título |
+| `side` | Na coluna lateral, que só existe quando há o que mostrar nela | cartão com `label` como título |
+
+```python
+register_dashboard_widget(
+    DashboardWidget(
+        name="acme_orders.next",
+        owner_app="acme_orders",
+        label=_("Próxima entrega"),
+        template="acme_orders/home/next.html",
+        context=next_context,
+        table_key="acme_orders.order",
+        region="now",
+        order=10,  # posição dentro da região; o padrão é 100
+        visible=lambda *, actor: OrderService().delivers(actor=actor),  # só esconde
+        deferred=False,
+    )
+)
+```
+
+- O portão e `visible(*, actor)` dizem para quem é o quadro; os dois só escondem, e o `context` continua autorizando pela API de serviços da app. Um `context` que devolve `None` (ou recebe uma recusa do serviço) não mostra nada: a região fica como se o quadro não existisse. Num quadro adiado (o padrão), o lugar já foi desenhado e a resposta vira a linha "Nada precisa de você agora."; por isso, decida em `visible` quando a pessoa não deve ver o quadro.
+- Quando alguma app preenche `main` para a pessoa, o conteúdo dela substitui os blocos padrão (Aplicativos, Minhas tarefas, Notificações). Blocos que o administrador publicou continuam, depois dos quadros da região. Sem quadro em `main`, vale o Início do núcleo.
+- Um quadro com região não aparece entre as escolhas do editor nem como bloco `widget`.
+- O template recebe o `csrf_token` da página, então um quadro pode ter um formulário `POST` curto para uma rota da própria app.
+- `register_home_heading("acme_orders", heading, order=100)` troca o título do Início: `heading(*, actor)` devolve `HomeHeading(title, line="")` (texto simples) ou `None` para deixar o título à próxima app e, por fim, ao núcleo. Roda junto com a página: leia pouco. Um erro custa só o título.
+- `region` fora da lista, `order` que não é inteiro, `visible` não chamável e `compatibility.skeleton` que admite núcleo anterior a 0.42.0 são apontados por `skeleton.E045`.
+
+### Seções e áreas da Configuração
+
+Uma app (ou uma suíte, por qualquer das suas apps) pode ter a própria seção no trilho de Configuração, acima de **Pessoas e acesso**, com áreas cujas abas são telas de administração de uma ou mais apps (desde 0.42.0, piso `SETTINGS_AREAS_CORE_MINIMUM`; [#1483](https://github.com/alaorneto/skeleton/issues/1483)):
+
+```json
+"administration": {
+  "settings_sections": [{"id": "orders", "label": "Pedidos", "order": 10}],
+  "settings_areas": [
+    {"id": "work", "label": "Trabalho", "section": "acme_orders.orders", "order": 10, "icon": "calendar", "description": "Prazos e etiquetas."}
+  ],
+  "sections": [{"id": "parameters", "label": "Parâmetros"}],
+  "screens": [
+    {"id": "deadlines", "section_id": "parameters", "label": "Prazos", "order": 10, "scope": "organization", "kind": "custom", "url_name": "acme_orders:deadlines", "organization_admin_only": true, "settings_area": "acme_orders.work"}
+  ]
+}
+```
+
+- O nome de uma seção ou área é `<app_label>.<id>`. Uma app de **outro pacote** põe a tela dela na mesma área com `"settings_area": "acme_orders.work"`, sem importar nem declarar dependência: é só um nome, como nos encaixes. Se a app dona da área não estiver efetiva na organização, a tela fica solta.
+- As abas seguem o `order` das telas, de qualquer app; cada uma aparece só para quem passa na porta da tela, e uma área sem abas visíveis some. A tela inclui `components/settings-eyebrow.html` e `components/settings-tabs.html`, como as do núcleo, para mostrar as mesmas abas na mesma ordem.
+- Uma tela sem `settings_area` (ou de área que ninguém declara) é aberta por **Configuração › Aplicativos** e pelo cartão da visão geral. Quem passa só na porta dela, sem `apps.manage`, a encontra no trilho, sob **Apps**.
 
 ## Encaixes de interface
 
