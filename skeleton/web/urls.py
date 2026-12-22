@@ -16,6 +16,7 @@ from skeleton.web import (
     privacy_views,
     role_views,
     settings_views,
+    setup_team,
     setup_wizard,
     signup_views,
     site_domain_views,
@@ -85,6 +86,7 @@ urlpatterns = [
     # The settings area of the organization (#621): the hub; the entries keep their own routes.
     path(f"{ORG}admin/", settings_views.organization_admin, name="organization-admin"),
     path(f"{ORG}setup/", setup_wizard.organization_setup, name="organization-setup"),
+    path(f"{ORG}setup/team/", setup_team.setup_team, name="setup-team"),
     path(f"{ORG}admin/me/", settings_views.membership, name="membership"),
     *editor_urls(f"{ORG}admin/pages/public/", "organization-page-public", settings_views.organization_public_page),
     path(
