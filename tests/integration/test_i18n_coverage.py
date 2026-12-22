@@ -28,6 +28,8 @@ ALWAYS_ALLOWED = {
     "sex",
     "sab",
     "dom",
+    # The name of a job queue, an option of the filter: what the operator writes in the settings.
+    "default",
     "source",
     "read",
     "delete",

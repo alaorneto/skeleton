@@ -18,7 +18,7 @@
 </form>
 <div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Job" %}</th><th scope="col">{% translate "Organização" %}</th><th scope="col">{% translate "Situação" %}</th><th scope="col" class="col-num">{% translate "Tentativas" %}</th><th scope="col">{% translate "O que deu errado" %}</th><th scope="col" class="col-date">{% translate "Quando" %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead><tbody>
 {% for job in rows %}<tr>
-  <td data-label="{% translate "Job" %}"><span class="cell-primary">{{ job.label|default:job.job_type }}</span><span class="cell-secondary"><code>{{ job.job_type }}</code> · {% translate "fila" %} {{ job.queue }}</span></td>
+  <td data-label="{% translate "Job" %}"><span class="cell-primary">{{ job.label|default:job.job_type }}</span><span class="cell-secondary"><code>{{ job.job_type }}</code> · {% translate "fila" %} <code>{{ job.queue }}</code></span></td>
   <td data-label="{% translate "Organização" %}">{% if job.job_organization_id %}<a href="{% url 'platform:organization' job.job_organization_id %}">{{ job.organization_name|default:job.job_organization_id }}</a>{% else %}<span class="text-body-subtle">{% translate "Toda a instância" %}</span>{% endif %}</td>
   <td data-label="{% translate "Situação" %}">{{ job.state|status_badge:job.get_state_display }}</td>
   <td data-label="{% translate "Tentativas" %}" class="col-num">{% blocktranslate trimmed with done=job.attempts total=job.max_attempts %}{{ done }} de {{ total }}{% endblocktranslate %}</td>
