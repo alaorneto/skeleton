@@ -348,7 +348,7 @@ O job recebe a janela agendada (`window`), de modo que mesmo atrasado ainda envi
 
 ## Web push
 
-Quando o push está configurado na instância, `/profile/notifications/` exibe a seção "Push neste navegador" (oculta sem JavaScript ou sem suporte do navegador, sem prejuízo ao restante da página). Ao ativar, `site.js` registra o service worker `/sw.js` (escopo `/`) e envia a assinatura do navegador com sessão e CSRF:
+Quando o push está configurado na instância, `/profile/notifications/` exibe a seção "Neste navegador" (oculta sem JavaScript ou sem suporte do navegador, sem prejuízo ao restante da página). Ao ativar, `site.js` registra o service worker `/sw.js` (escopo `/`) e envia a assinatura do navegador com sessão e CSRF:
 
 | Rota | O que faz |
 |---|---|

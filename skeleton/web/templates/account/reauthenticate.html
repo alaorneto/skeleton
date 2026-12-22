@@ -1,10 +1,7 @@
 {% extends "account/base_reauthenticate.html" %}
-{% load allauth i18n %}{% comment %}A página do allauth com o botão dizendo o que faz (#956).{% endcomment %}
+{% load i18n %}
+{% block reauthenticate_reason %}{% translate "Digite a senha da sua conta para continuar. É uma proteção para mudanças de segurança." %}{% endblock %}
 {% block reauthenticate_content %}
-    {% element p %}{% translate "Digite a senha da sua conta." %}{% endelement %}
-    {% url 'account_reauthenticate' as action_url %}
-    {% element form form=form method="post" action=action_url %}
-        {% slot body %}{% csrf_token %}{% element fields form=form %}{% endelement %}{{ redirect_field }}{% endslot %}
-        {% slot actions %}{% element button type="submit" tags="primary,reauthenticate" %}{% translate "Confirmar senha" %}{% endelement %}{% endslot %}
-    {% endelement %}
+<form method="post" action="{% url 'account_reauthenticate' %}">{% csrf_token %}{% include "skeleton/web/components/form-errors.html" %}{% include "skeleton/web/components/form-fields.html" with hide_marks=True %}{{ redirect_field }}
+<button type="submit" class="btn btn-primary mt-6 w-full">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Confirmar senha" %}</button></form>
 {% endblock %}

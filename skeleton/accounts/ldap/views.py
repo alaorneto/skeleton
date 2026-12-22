@@ -34,7 +34,7 @@ class LDAPLoginForm(forms.Form):
     """The directory's username and password; the browser fills them as this site's login (#956)."""
 
     username = forms.CharField(
-        label=gettext_lazy("Usuário do diretório"),
+        label=gettext_lazy("Usuário da rede"),
         max_length=256,
         strip=True,
         widget=forms.TextInput(attrs={"autocomplete": "username", "spellcheck": "false", "autocapitalize": "none"}),

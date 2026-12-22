@@ -1,0 +1,19 @@
+{% extends "socialaccount/base_manage.html" %}
+{% load i18n socialaccount skeleton_format %}{% comment %}As contas de outros provedores ligadas a esta (#1490), no lugar da página do allauth.{% endcomment %}
+{% block head_title %}{% translate "Contas conectadas" %}{% endblock %}
+{% block content %}
+<h1>{% translate "Contas conectadas" %}</h1>
+<p class="page-description">{% translate "Entre com uma destas contas, sem digitar a senha daqui." %}</p>
+{% include "skeleton/web/components/form-errors.html" %}
+{% url 'socialaccount_connections' as connections_url %}{% get_providers as socialaccount_providers %}
+{% if socialaccount_providers %}{% translate "Conecte uma conta abaixo para entrar sem digitar a senha." as empty_hint %}{% else %}{% translate "Este sistema ainda não tem outra forma de entrar." as empty_hint %}{% endif %}
+<div class="table-scroll table-stack"><table><thead><tr><th scope="col">{% translate "Conta" %}</th><th scope="col">{% translate "Provedor" %}</th><th scope="col" class="col-actions"><span class="sr-only">{% translate "Ações" %}</span></th></tr></thead><tbody>
+{% for connected in form.accounts %}{% with account=connected.get_provider_account %}<tr>
+  <td data-label="{% translate "Conta" %}"><span class="cell-primary break-all">{{ account }}</span></td>
+  <td data-label="{% translate "Provedor" %}">{{ account.get_brand.name }}</td>
+  <td data-label="" class="col-actions"><div class="row-actions"><form method="post" action="{{ connections_url }}" data-reversible>{% csrf_token %}<input type="hidden" name="account" value="{{ connected.pk }}"><button type="submit" class="btn btn-danger-outline btn-sm">{% include "skeleton/web/components/icon.html" with name="trash" %}{% translate "Remover" %}<span class="sr-only"> {{ account }}</span></button></form></div></td>
+</tr>{% endwith %}{% empty %}{% include "skeleton/web/components/empty-row.html" with colspan=3 message=_("Nenhuma conta conectada.") hint=empty_hint icon="account"|concept_icon %}{% endfor %}
+</tbody></table></div>
+{% if socialaccount_providers %}<section class="mt-8" aria-labelledby="connect-account"><h2 id="connect-account" class="section-heading mb-3">{% translate "Conectar outra conta" %}</h2>
+<ul class="grid gap-3 sm:grid-cols-2">{% for provider in socialaccount_providers %}<li><a class="link-card" href="{% provider_login_url provider process="connect" %}"><span class="link-card-icon">{% include "skeleton/web/components/icon.html" with name="organization"|concept_icon %}</span><span class="min-w-0"><span class="link-card-title">{{ provider.name }}</span>{% if not provider.is_govbr %}<span class="link-card-text">{% translate "A conta que você usa no trabalho" %}</span>{% endif %}</span></a></li>{% endfor %}</ul></section>{% endif %}
+{% endblock %}
