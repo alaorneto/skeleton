@@ -1,4 +1,4 @@
-{% load i18n skeleton_format skeleton_platform %}{% comment %}Menu lateral da administração da plataforma: as dez áreas de skeleton/web/platform/areas.py (#1277), filtradas pelas mesmas guardas das telas, e as telas de plataforma das apps.{% endcomment %}
+{% load i18n skeleton_format skeleton_platform %}{% comment %}Menu lateral da administração da plataforma: as dez áreas de skeleton/web/platform/areas.py (#1277), filtradas pelas mesmas guardas das telas, com o número do que espera (#1483), os chamados do canal de suporte junto dos avisos e as telas de plataforma das outras apps.{% endcomment %}
 <div class="sidebar-wrapper pt-6 sm:pt-8">
   <button type="button" class="group sidebar-toggle hidden" data-collapse-toggle="platform-sidebar" aria-controls="platform-sidebar" aria-expanded="false">{% include "skeleton/web/components/icon.html" with name="menu" class="size-5 shrink-0" %}
     <span class="min-w-0 truncate">{% translate "Plataforma" %} · {% translate "Administração" %}</span>
@@ -21,16 +21,16 @@
     </div>
     {% platform_navigation as platform_nav %}
     {% if platform_nav.top %}<ul class="sidebar-list">
-      {% for area in platform_nav.top %}<li><a class="sidebar-link" href="{{ area.url }}"{% if area.current %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name=area.icon|concept_icon %}<span class="min-w-0 flex-1 truncate">{{ area.label }}</span>{% if area.attention %}<span class="attention-dot" aria-hidden="true"></span><span class="sr-only">— {% translate "há avisos não lidos" %}</span>{% endif %}</a></li>{% endfor %}
+      {% for area in platform_nav.top %}<li>{% include "skeleton/web/components/rail-link.html" with entry=area only %}</li>{% endfor %}
     </ul>{% endif %}
     {% for group in platform_nav.groups %}<p class="sidebar-heading" id="platform-group-{{ forloop.counter }}">{{ group.label }}</p>
     <ul class="sidebar-list" aria-labelledby="platform-group-{{ forloop.counter }}">
-      {% for area in group.areas %}<li><a class="sidebar-link" href="{{ area.url }}"{% if area.current %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name=area.icon|concept_icon %}<span class="min-w-0 flex-1 truncate">{{ area.label }}</span>{% if area.attention %}<span class="attention-dot" aria-hidden="true"></span><span class="sr-only">— {% if area.key == "notifications" %}{% translate "há avisos não lidos" %}{% else %}{% translate "há atualização disponível" %}{% endif %}</span>{% endif %}</a></li>{% endfor %}
+      {% for area in group.areas %}<li>{% include "skeleton/web/components/rail-link.html" with entry=area only %}</li>{% endfor %}
     </ul>
     {% endfor %}
 {% if platform_app_screens %}    <p class="sidebar-heading" id="platform-app-screens">{% translate "Apps" %}</p>
     <ul class="sidebar-list" aria-labelledby="platform-app-screens">
-      {% for item in platform_app_screens %}<li><a class="sidebar-link" href="{{ item.url }}"{% if item.current %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name=item.icon|concept_icon app_icon_markup=item.icon_svg %}{{ item.label }}</a></li>{% endfor %}
+      {% for item in platform_app_screens %}<li>{% include "skeleton/web/components/rail-link.html" with entry=item only %}</li>{% endfor %}
     </ul>
 {% endif %}
   </nav>

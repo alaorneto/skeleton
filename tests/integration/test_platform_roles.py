@@ -172,7 +172,7 @@ def test_platform_sidebar_groups_by_subject_and_hides_empty_groups(setup):
     assert admin_menu == [
         (None, ["", "notifications"]),
         ("Gestão", ["organizations", "users", "apps", "billing"]),
-        ("Operação", ["instance", "catalog", "api-clients", "insights"]),
+        ("Operação", ["updates", "catalog", "api-clients", "insights"]),
     ]
     assert sidebar(login(setup["auditor"]), reverse("platform:notifications")) == [
         (None, ["notifications"]),

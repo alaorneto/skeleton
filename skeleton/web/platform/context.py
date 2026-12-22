@@ -38,7 +38,7 @@ def platform_notifications(request):
             memo["n"] = counted
         return memo["n"]
 
-    # A point of attention, not a count (#815): templates only test whether there is something.
+    # The rail shows the number (#1483); the other places only test whether there is something (#815).
     return {"platform_unread": SimpleLazyObject(count)}
 
 
@@ -47,6 +47,7 @@ def platform_app_screens(request):
 
     Only for the platform administrator, the only one ``app_screen`` lets in; a link grants
     nothing: the screen keeps the platform guard (and the recent authentication when sensitive).
+    The screen of the support channel (#1283) comes apart, with how many tickets wait for the platform.
     """
     from skeleton.accounts.platform import is_platform_admin
 
@@ -56,25 +57,40 @@ def platform_app_screens(request):
         return {}
     from django.urls import reverse
 
+    from skeleton.support.channel import support_channel
     from skeleton.system.administration import platform_screens
     from skeleton.system.app_icons import EntryIcon, entry_icon, icons_shared_between_apps
 
+    channel = support_channel()
+    support = None
     screens = platform_screens()
     shared = icons_shared_between_apps() if screens else None
     entries = []
     for manifest, screen in screens:
         url = reverse("platform:app-screen", kwargs={"app_label": manifest.app_label, "screen_id": screen.id})
         icon = entry_icon(manifest, manifest.navigation[0], shared=shared) if manifest.navigation else EntryIcon()
-        entries.append(
-            {
-                "label": screen.label,
-                "icon": icon.concept,
-                "icon_svg": icon.markup,
-                "url": url,
-                "current": path.startswith(url),
-            }
-        )
-    return {"platform_app_screens": entries}
+        entry = {
+            "label": screen.label,
+            "icon": icon.concept,
+            "icon_svg": icon.markup,
+            "url": url,
+            "current": path.startswith(url),
+        }
+        if channel is not None and (manifest.app_label, screen.id) == (channel.owner_app, channel.screen_id):
+            support = {**entry, "count_label": SimpleLazyObject(lambda: _tickets_waiting(user, channel.owner_app))}
+        else:
+            entries.append(entry)
+    return {"platform_app_screens": entries, "platform_support_screen": support}
+
+
+def _tickets_waiting(user, app_label):
+    """How many open tickets wait for the platform, as the rail writes it; empty without any."""
+    from skeleton.notifications.inbox import counter_label
+    from skeleton.support.models import AWAITING_PLATFORM
+    from skeleton.support.services import queue
+
+    waiting = queue(user=user, app_label=app_label, awaiting=AWAITING_PLATFORM).count()
+    return counter_label(waiting) if waiting else ""
 
 
 def platform_search(request):

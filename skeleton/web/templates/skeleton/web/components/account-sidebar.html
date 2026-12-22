@@ -1,7 +1,7 @@
 {% load i18n skeleton_format %}{% comment %}
 Trilho de Minha conta (#1300): o mesmo trilho das organizações e da plataforma, com a conta no lugar
-do seletor (avatar e nome, sem painel) e as telas da conta. No celular, a gaveta do botão de menu.
-{% endcomment %}{% url 'web:profile' as profile_url %}{% url 'notifications:preferences' as notifications_url %}{% url 'account_email' as email_url %}{% url 'account_change_password' as password_url %}{% url 'mfa_index' as mfa_url %}{% url 'integrations:personal-tokens' as tokens_url %}{% url 'connected-devices' as devices_url %}
+do seletor (avatar e nome, sem painel) e as telas da conta por assunto (#1483). No celular, a gaveta do botão de menu.
+{% endcomment %}{% url 'web:profile' as profile_url %}{% url 'notifications:preferences' as notifications_url %}{% url 'account_email' as email_url %}{% url 'account_change_password' as password_url %}{% url 'mfa_index' as mfa_url %}{% url 'integrations:personal-tokens' as tokens_url %}{% url 'connected-devices' as devices_url %}{% url 'web:privacy' as privacy_url %}
 <div class="sidebar-wrapper pt-6 sm:pt-8">
   <button type="button" class="group sidebar-toggle hidden" data-collapse-toggle="account-sidebar" aria-controls="account-sidebar" aria-expanded="false">{% include "skeleton/web/components/icon.html" with name="menu" class="size-5 shrink-0" %}
     <span class="min-w-0 truncate">{% translate "Minha conta" %}</span>
@@ -21,13 +21,25 @@ do seletor (avatar e nome, sem painel) e as telas da conta. No celular, a gaveta
       </details>{% endif %}
       {% include "skeleton/web/components/drawer-quick.html" %}
     </div>
-    <ul class="sidebar-list">
+    <p class="sidebar-heading" id="account-group-1">{% translate "Minha conta" %}</p>
+    <ul class="sidebar-list" aria-labelledby="account-group-1">
       <li><a class="sidebar-link" href="{{ profile_url }}"{% if request.path == profile_url %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="account"|concept_icon %}{% translate "Perfil" %}</a></li>
       <li><a class="sidebar-link" href="{{ notifications_url }}"{% if request.path == notifications_url %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="notifications"|concept_icon %}{% translate "Notificações" %}</a></li>
-      <li><a class="sidebar-link" href="{{ email_url }}"{% if request.path == email_url %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="email"|concept_icon %}{% translate "Email" %}</a></li>
-      <li><a class="sidebar-link" href="{{ password_url }}"{% if request.path == password_url %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="password"|concept_icon %}{% translate "Senha" %}</a></li>
-      <li><a class="sidebar-link" href="{{ mfa_url }}"{% if request.path == mfa_url %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="security"|concept_icon %}{% translate "Autenticação em dois fatores" %}</a></li>
-          {% if user.account_type == "human" %}<li><a class="sidebar-link" href="{{ tokens_url }}"{% if request.path == tokens_url %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="api_tokens"|concept_icon %}{% translate "Tokens de API" %}</a></li><li><a class="sidebar-link" href="{{ devices_url }}"{% if request.path == devices_url %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="connected_devices"|concept_icon %}{% translate "Dispositivos conectados" %}</a></li>{% endif %}
+      <li><a class="sidebar-link" href="{{ email_url }}"{% if request.path == email_url %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="email"|concept_icon %}{% translate "E-mail" %}</a></li>
     </ul>
+    <p class="sidebar-heading" id="account-group-2">{% translate "Segurança" %}</p>
+    <ul class="sidebar-list" aria-labelledby="account-group-2">
+      <li><a class="sidebar-link" href="{{ password_url }}"{% if request.path == password_url %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="password"|concept_icon %}{% translate "Senha" %}</a></li>
+      <li><a class="sidebar-link" href="{{ mfa_url }}"{% if request.path == mfa_url %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="security"|concept_icon %}{% translate "Dois fatores" %}</a></li>
+      {% if user.account_type == "human" %}<li><a class="sidebar-link" href="{{ devices_url }}"{% if request.path == devices_url %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="connected_devices"|concept_icon %}{% translate "Dispositivos" %}</a></li>{% endif %}
+    </ul>
+    <p class="sidebar-heading" id="account-group-3">{% translate "Privacidade" %}</p>
+    <ul class="sidebar-list" aria-labelledby="account-group-3">
+      <li><a class="sidebar-link" href="{{ privacy_url }}"{% if request.path == privacy_url %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="privacy"|concept_icon %}{% translate "Seus dados" %}</a></li>
+    </ul>
+    {% if user.account_type == "human" %}<p class="sidebar-heading" id="account-group-4">{% translate "Avançado" %}</p>
+    <ul class="sidebar-list" aria-labelledby="account-group-4">
+      <li><a class="sidebar-link" href="{{ tokens_url }}"{% if request.path == tokens_url %} aria-current="page"{% endif %}>{% include "skeleton/web/components/icon.html" with name="api_tokens"|concept_icon %}{% translate "Tokens de API" %}</a></li>
+    </ul>{% endif %}
   </nav>
 </div>
