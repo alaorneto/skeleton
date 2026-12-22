@@ -189,6 +189,12 @@ jobs:
             exit 0
           fi
           sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          # A hotfix from a maintenance line is not on main: from it, no later release is a fast-forward (#1505).
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$sha" --jq .status)
+          if [ "$status" != behind ] && [ "$status" != identical ]; then
+            echo "$TAG não está na main ($status): o branch sandbox fica onde está." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/sandbox" --silent 2>/dev/null; then
             # force=false: the API refuses anything that is not a fast-forward.
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/sandbox" -f sha="$sha" -F force=false --silent
