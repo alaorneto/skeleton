@@ -251,7 +251,7 @@ def test_pages(setup, settings):
     assert client.get(reverse("web:organization-signup")).status_code == 404  # Off.
     settings.SKELETON_ORGANIZATION_SIGNUP_ENABLED = True
     page = client.get(reverse("web:organization-signup"))
-    assert page.status_code == 200 and "Inclui até 3 membros" in page.content.decode()
+    assert page.status_code == 200 and "Inclui 3 usuários e " in page.content.decode()
     html = page.content.decode()
     # The bundles are the choice itself (#956): one card per bundle, no second list of cards.
     assert "choice-card" in html and html.count('type="radio" name="bundle"') == len(page.context["bundles"])

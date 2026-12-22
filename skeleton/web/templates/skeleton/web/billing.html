@@ -10,7 +10,7 @@ o pacote, os add-ons (contratados e disponíveis na mesma tabela), a próxima fa
 {% if can_manage and subscription and not subscription.cancel_at_period_end %}<nav class="toolbar" aria-label="{% translate "Ações" %}"><details class="more-menu"><summary class="btn btn-secondary btn-icon" data-tooltip="{% translate "Mais ações" %}">{% include "skeleton/web/components/icon.html" with name="ellipsis" class="size-5" %}<span class="sr-only">{% translate "Mais ações" %}</span></summary><div class="more-menu-panel"><a class="nav-link menu-item-danger" href="{% url 'billing-action' organization_id 'cancel' %}">{% include "skeleton/web/components/icon.html" with name="close" %}{% translate "Cancelar a assinatura" %}</a></div></details></nav>{% endif %}</div>
 {% include "skeleton/web/components/settings-tabs.html" %}
 
-{% if panel %}{% include "skeleton/web/components/now-panel.html" with title=panel.title eyebrow=panel.eyebrow detail=panel.detail primary=panel.primary %}
+{% if panel %}<div class="mb-8">{% include "skeleton/web/components/now-panel.html" with title=panel.title eyebrow=panel.eyebrow detail=panel.detail primary=panel.primary %}</div>
 {% elif access.level == "suspended" %}<div class="message error mb-5" role="alert">{% include "skeleton/web/components/icon.html" with name="error" %}<div class="min-w-0">{% translate "A organização está suspensa por pendência de pagamento. Fale com quem administra a plataforma." %}</div></div>
 {% elif access.level == "restricted" %}<div class="message error mb-5" role="alert">{% include "skeleton/web/components/icon.html" with name="error" %}<div class="min-w-0">{% translate "A organização está em modo somente leitura por pendência de pagamento. Fale com quem administra a plataforma." %}</div></div>
 {% elif free_until %}<div class="message info mb-5" role="status">{% include "skeleton/web/components/icon.html" with name="info" %}<div class="min-w-0">{% blocktranslate with date=free_until|moment:"date" %}Grátis até {{ date }}. Primeira fatura em {{ date }}.{% endblocktranslate %}</div></div>
@@ -52,7 +52,6 @@ o pacote, os add-ons (contratados e disponíveis na mesma tabela), a próxima fa
   {% if next_invoice %}
   <dl class="meta-list mt-4">
     {% for line in next_invoice.lines %}<div><dt>{{ line.description }}</dt><dd>{{ line.amount|price:next_invoice.currency }}</dd></div>{% endfor %}
-    {% if next_invoice.discount %}<div><dt>{% translate "Desconto" %}</dt><dd>−{{ next_invoice.discount|price:next_invoice.currency }}</dd></div>{% endif %}
     {% if next_invoice.tax %}<div><dt>{% translate "Impostos" %}</dt><dd>{{ next_invoice.tax|price:next_invoice.currency }}</dd></div>{% endif %}
     <div><dt>{% blocktranslate with date=next_invoice.issue_at|moment:"date" %}Total em {{ date }}{% endblocktranslate %}</dt><dd class="font-semibold">{{ next_invoice.total|price:next_invoice.currency }}</dd></div>
   </dl>

@@ -116,8 +116,8 @@ def default_bundle(bundles):
     return next((item for item in bundles if item.is_default), bundles[0] if bundles else None)
 
 
-def _members_line(bundle) -> str:
-    """How many members a base package without its own allowance brings, from the per-app amounts (#696)."""
+def _members_limit(*packages) -> int | None:
+    """How many members packages without their own allowance bring, from the per-app amounts (#696)."""
     from skeleton.common.limits import combine
     from skeleton.system.bundles import bundle_apps
     from skeleton.system.limits import MEMBERS, base_for
@@ -125,9 +125,15 @@ def _members_line(bundle) -> str:
 
     amounts = [
         int((limits or {}).get(MEMBERS, 0) or 0)
-        for limits in AppAvailability.objects.filter(app_label__in=bundle_apps(bundle)).values_list("limits", flat=True)
+        for limits in AppAvailability.objects.filter(
+            app_label__in={label for package in packages for label in bundle_apps(package)}
+        ).values_list("limits", flat=True)
     ]
-    limit = combine(base_for(MEMBERS), [amount for amount in amounts if amount])
+    return combine(base_for(MEMBERS), [amount for amount in amounts if amount])
+
+
+def _members_line(bundle) -> str:
+    limit = _members_limit(bundle)
     if limit is None:
         return gettext("Usuários sem limite")
     return ngettext("%(count)s usuário", "%(count)s usuários", limit) % {"count": limit}
@@ -236,9 +242,10 @@ def _summary(form, bundles, addons, *, billing: bool, currency: str):
     if not billing:
         packages = Packages(base=bundle, addons=tuple(chosen))
         storage = included_storage_bytes(packages)
+        members = included_members(packages)
         return {
             "names": [bundle.label, *(item.label for item in chosen)],
-            "included_members": included_members(packages),
+            "included_members": members if members is not None else _members_limit(bundle, *chosen),
             "included_storage_bytes": storage,
         }
     from skeleton.billing.quote import quote

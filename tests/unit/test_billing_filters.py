@@ -16,7 +16,13 @@ def portuguese():
 
 @pytest.mark.parametrize(
     ("amount", "currency", "text"),
-    [(29900, "BRL", "R$ 299,00"), (0, "BRL", "R$ 0,00"), (500, "USD", "US$ 5,00"), (700, "CHF", "7,00 CHF")],
+    [
+        (29900, "BRL", "R$ 299,00"),
+        (0, "BRL", "R$ 0,00"),
+        (500, "USD", "US$ 5,00"),
+        (-3190, "BRL", "−R$ 31,90"),
+        (700, "CHF", "7,00 CHF"),
+    ],
 )
 def test_a_price_has_the_symbol_people_read(amount, currency, text):
     assert price(amount, currency) == text

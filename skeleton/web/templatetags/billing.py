@@ -55,6 +55,8 @@ def price(amount, currency):
 
     For the organization's own screens; the platform's, which mix currencies, keep ``money``.
     """
+    if isinstance(amount, int) and amount < 0:
+        return f"−{price(-amount, currency)}"
     symbol = SYMBOLS.get(currency)
     text = str(money(amount, currency))
     return f"{symbol} {text.removesuffix(f' {currency}')}" if symbol and text.endswith(f" {currency}") else text
