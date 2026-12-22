@@ -25,6 +25,7 @@ from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.utils import timezone
+from django.utils.translation import gettext
 
 from skeleton.common.exceptions import ConcurrentUpdate
 from skeleton.tenancy.context import current_context, own_rows, system_context
@@ -397,8 +398,14 @@ def previous_members(user_ids: list[Any]) -> set[Any]:
     )
 
 
-def decide_join_request(*, actor: Any, join_request_id: Any, approve: bool, expected_revision: int, request=None):
-    """Approve or reject with CAS; one of two decisions on the same revision wins."""
+def decide_join_request(
+    *, actor: Any, join_request_id: Any, approve: bool, expected_revision: int, role: Any = None, request=None
+):
+    """Approve or reject with CAS; one of two decisions on the same revision wins.
+
+    ``role`` approves with another role than the one the request came with (#1485): a live role of
+    this organization, never the administrator, under the same rule of who may hand it out.
+    """
     from skeleton.access.capabilities import ADMISSION_DECIDE
     from skeleton.access.services import admit_member, organization_lock, require_unprivileged_target
 
@@ -419,13 +426,19 @@ def decide_join_request(*, actor: Any, join_request_id: Any, approve: bool, expe
         if effective_status(record) != models.JoinRequest.Status.PENDING:
             raise ValidationError({"status": ValidationError("O pedido não está mais pendente.", code="not_pending")})
         if approve:
+            if role is not None and role.pk != record.role_id:
+                if role.organization_id != organization.pk or role.deleted_at is not None:
+                    raise ValidationError({"role": gettext("Escolha um papel ativo desta organização.")})
+                if role.is_builtin and role.code == "organization_admin":
+                    raise ValidationError({"role": gettext("O papel de administrador não é dado a um pedido.")})
+                record.role = role
             # A people manager cannot let someone in with a role that carries capabilities.
             require_unprivileged_target(actor, role=record.role)
             admit_member(organization=organization, user=record.user, role=record.role)
         record.status = models.JoinRequest.Status.APPROVED if approve else models.JoinRequest.Status.REJECTED
         record.decided_at = timezone.now()
         record.decided_by = actor.pk
-        record.save(update_fields={"status", "decided_at", "decided_by"})
+        record.save(update_fields={"status", "decided_at", "decided_by", "role"})
         _notify_decision(record, organization, request=request)
         return record
 
