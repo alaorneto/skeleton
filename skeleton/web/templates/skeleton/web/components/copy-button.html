@@ -1,0 +1,5 @@
+{% load i18n %}{% comment %}
+Copiar um valor (#1483): `value` (o texto copiado) e `label` ("Copiar"). O site.js mostra o botão só onde o
+navegador permite copiar, troca o rótulo por "Copiado" e avisa quem ouve a página; sem JavaScript, o valor
+fica na tela para ser selecionado. Nunca para um segredo já guardado: só para o que a tela já mostra.
+{% endcomment %}{% if value %}<button type="button" class="btn btn-secondary btn-sm" data-copy="{{ value }}" data-copied="{% translate "Copiado" %}" hidden>{% include "skeleton/web/components/icon.html" with name="copy" class="size-4" only %}<span data-copy-label aria-live="polite">{% firstof label _("Copiar") %}</span></button>{% endif %}

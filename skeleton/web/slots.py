@@ -43,6 +43,7 @@ from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.http import Http404
 from django.middleware.csrf import get_token
+from django.template.context_processors import csrf
 from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils.http import urlencode
@@ -222,7 +223,14 @@ def panel_html(
             if data is None:
                 return None
             organization_id = current_context().organization_id
-            context = {**dict(data), "organization_id": organization_id, "slot": slot, "contribution": contribution}
+            # Only the CSRF token of the shell (lazy), so a panel may have a small POST form (#1483).
+            context = {
+                **csrf(request),
+                **dict(data),
+                "organization_id": organization_id,
+                "slot": slot,
+                "contribution": contribution,
+            }
             html = render_to_string(contribution.template, {**context, **extra})
     except REFUSALS:
         if options.refusal_is_404:

@@ -159,3 +159,19 @@ def test_the_check_reports_a_bad_region(add):
     add("bad", "top", order="1", visible="yes")
     problems = "\n".join(item for item in dashboard_widget_problems() if item.startswith("example_notes.bad"))
     assert "region 'top'" in problems and "order must be" in problems and "visible is not callable" in problems
+
+
+def test_a_box_may_have_a_small_form(scenario, add, monkeypatch):
+    """The template of a box gets the CSRF token of the page and nothing else of the shell."""
+    from skeleton.web import slots
+
+    seen = []
+
+    def render(name, context):
+        seen.append((name, bool(str(context.get("csrf_token", ""))), "organization_memberships" in context))
+        return "x"
+
+    add("work", "now")
+    monkeypatch.setattr(slots, "render_to_string", render)
+    home(scenario.member, scenario.a)
+    assert seen == [(TEMPLATE, True, False)]
