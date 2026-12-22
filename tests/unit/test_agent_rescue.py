@@ -18,7 +18,7 @@ import pytest
 pytest.importorskip("fcntl", reason="O agente de deployment exige fcntl (Linux ou macOS).")
 
 from deployment_agent import __main__ as cli  # noqa: E402
-from deployment_agent import recovery, rescue, selfupdate  # noqa: E402
+from deployment_agent import recovery, rescue, rescue_text, selfupdate  # noqa: E402
 from deployment_agent.bus import Bus  # noqa: E402
 from deployment_agent.routes import Routes  # noqa: E402
 from deployment_agent.storage import AgentError  # noqa: E402
@@ -228,6 +228,9 @@ def test_without_a_session_the_console_only_offers_the_entry(service, tmp_path):
     browser = Browser(service)
     page = browser.get()
     assert page["status"] == 200 and 'name="code"' in page["html"] and "migration_failed" not in page["html"]
+    assert "O site está em manutenção." in page["html"]  # Nothing else of the installation (#1493).
+    for private in ("falhou", "0.21.0", "Núcleo", "Recomendado", "Geração", "Agente"):
+        assert private not in page["html"], private
     policy = page["headers"]["Content-Security-Policy"]
     assert "default-src 'none'" in policy and "script" not in policy and "<script" not in page["html"]
     assert "frame-ancestors 'none'" in policy and "form-action 'self'" in policy
@@ -691,8 +694,131 @@ def test_the_console_lists_the_problems_the_quick_checks_find(service, tmp_path)
     browser = session(service)
     service.backend.database_checks = lambda *args: pytest.fail("the console never checks the database")
     page = browser.get()["html"]
-    assert "<h2>Diagnóstico</h2>" in page and "maintenance_on" in page
+    assert (
+        "<strong>Diagnóstico</strong>" in page
+        and "pede atenção" in page.replace("pedem", "pede")
+        and "maintenance_on" in page
+    )
     assert str(service.store.root) not in page
+
+
+AFTER_MIGRATIONS = [*STAGES, "migration_started", "migrated", "runtime_checked"]
+
+
+def core_update(service, tmp_path, stages, **fields):
+    """A failed core update from 0.20.0 to 0.21.0, one minute between its stages."""
+    trail = [{"stage": stage, "at": f"2026-11-30T09:{30 + n}:00+00:00"} for n, stage in enumerate(stages)]
+    operation = failed(service, tmp_path, events=trail, action="core_update", **fields)
+    plan_id = operation["binding"]["plan_id"]
+    record = service.store.get("plans", plan_id)
+    record["previous_inventory"]["core"] = {"version": "0.20.0"}
+    service.store.put("plans", plan_id, record)
+    return operation
+
+
+def backup_file(tmp_path, **metadata):
+    path = tmp_path / "backup.json"
+    path.write_text(json.dumps({"database": "database.dump", **metadata}))
+    return str(path)
+
+
+def card(page):
+    """The first card, up to the list of the other actions."""
+    return page.split('<section class="now">', 1)[1].split("</section>", 1)[0] if '"now"' in page else ""
+
+
+def test_the_console_says_what_happened_and_recommends_the_restore(service, tmp_path):
+    """#1493: one sentence, the action for this case first, and what does not fit without a button."""
+    stages = [*AFTER_MIGRATIONS, "workers_started", "failed", "auto_rollback_started", "auto_rollback_failed"]
+    core_update(service, tmp_path, stages, backup=backup_file(tmp_path), rollback="restore")
+    browser = session(service)
+    page = browser.get()["html"]
+    assert (
+        "A atualização para 0.21.0 falhou em 30/11/2026 às 09:38 (UTC), na conferência da versão nova, depois de "
+        "mudar o banco. A volta automática não terminou. O site não recebeu dados desde então."
+    ) in page
+    assert "O site está em manutenção desde 30/11/2026 09:31 (UTC)." in page
+    first = card(page)
+    assert "Recomendado para este caso" in first and "Restaurar o backup e voltar para 0.20.0" in first
+    assert "backup feito em 30/11/2026 às 09:33 (UTC)" in first and 'value="restore"' in first
+    assert page.count('value="restore"') == 1 and 'value="abort"' not in page
+    assert "Não serve agora" in page and "só o backup resolve" in page
+    # The log and the codes stay, folded, after the actions.
+    assert page.index("Para entender melhor") > page.index("Outras ações") and "<details><summary>" in page
+    assert "migration_failed" in page.split("Para entender melhor")[1] and "migration_failed" not in first
+    confirm = browser.post("confirm", csrf=browser.csrf(), action="restore")["html"]
+    assert "O banco volta ao backup feito em 30/11/2026 às 09:33 (UTC)" in confirm
+    assert "O núcleo volta para a versão 0.20.0" in confirm and "nada se perde" in confirm
+    assert ">Restaurar o backup</button>" in confirm and ">Confirmar</button>" not in confirm
+
+
+def test_the_recommendation_is_the_rule_of_the_automatic_rollback(service, tmp_path, subtests):
+    """The same answer, whether or not this server rolls back by itself, and never an unsafe action."""
+    external = tmp_path / "external"
+    external.mkdir()
+    cases = {
+        "database untouched": (STAGES, {}, "abort", ""),
+        "database changed": (AFTER_MIGRATIONS, {"backup": backup_file(tmp_path)}, "restore", ""),
+        "restore not finished": (
+            [*AFTER_MIGRATIONS, "restore_started"],
+            {"backup": backup_file(tmp_path)},
+            "restore",
+            "",
+        ),
+        "new data": (AFTER_MIGRATIONS, {"backup": backup_file(tmp_path), "traffic_released": True}, None, "perde"),
+        "committed": ([*AFTER_MIGRATIONS, "committed"], {"backup": backup_file(tmp_path)}, None, "confirmada"),
+        "no backup": (AFTER_MIGRATIONS, {}, None, "não tem backup"),
+        "continuous backup": (
+            AFTER_MIGRATIONS,
+            {"backup": backup_file(external, kind="external")},
+            None,
+            "contínuo da infraestrutura",
+        ),
+    }
+    for case, (stages, fields, action, text) in cases.items():
+        with subtests.test(case=case):
+            operation = core_update(service, tmp_path, stages, **fields)
+            record = service.store.get("plans", operation["binding"]["plan_id"])
+            assert recovery.way_back(service, operation, record)[0] == action
+            assert recovery.rollback_action(service, operation, record) == action
+            service.config["auto_rollback"] = False
+            page = session(service).get()["html"]
+            service.config["auto_rollback"] = True
+            first = card(page)
+            if action:
+                assert f'value="{action}"' in first and "Recomendado para este caso" in first
+            else:
+                assert "Recomendado" not in page and "<button" not in first and text in first
+            service.store.put("operations", operation["id"], {**operation, "state": "cancelled"})
+
+
+def test_the_advice_reads_the_database_once_and_never_breaks_the_console(service, tmp_path):
+    """Only the transaction of ``migrate_atomic`` needs the probe; its answer is kept, a failure is no advice."""
+    operation = core_update(service, tmp_path, [*STAGES, "migration_started"], backup=backup_file(tmp_path))
+    operation["plan"] = {**operation["plan"], "migration_mode": "atomic", "applied_migrations": ["a"]}
+    service.store.put("operations", operation["id"], operation)
+    calls = []
+    service.backend.probe = lambda release: calls.append(release) or {"applied": ["a"]}
+    browser = session(service)
+    for _ in range(3):
+        page = browser.get()["html"]
+    assert len(calls) == 1 and 'value="abort"' in card(page) and "o banco ficou como estava" in page
+    operation["events"].append({"stage": "recovery_failed", "at": "2026-11-30T10:00:00+00:00"})
+    service.store.put("operations", operation["id"], operation)
+    service.state = lambda: (_ for _ in ()).throw(AgentError("active_state_unavailable"))
+    assert browser.get()["status"] == 200
+
+
+def test_the_sentence_leaves_out_what_the_journal_does_not_say():
+    operation = {"action": "install", "state": "failed", "events": [{"stage": "approved"}, "broken"], "plan": {}}
+    text = rescue_text.sentence(operation, None, untouched=False)
+    assert text == "A instalação do aplicativo falhou, na conferência inicial. Ela não tinha tirado o site do ar."
+    assert rescue_text.sentence({"action": "cluster_restart", "state": "running"}, None, untouched=False) == (
+        "A reinicialização dos nós está em andamento."
+    )
+    interrupted = [{"stage": "maintenance_entering"}, {"stage": "interrupted", "at": "nunca"}]
+    text = rescue_text.sentence({"state": "interrupted", "events": interrupted}, None, untouched=False)
+    assert text.startswith("A operação foi interrompida, ao colocar o site em manutenção, antes de mudar o banco.")
 
 
 def test_a_slow_action_records_its_start_before_a_fast_worker_ends_it(service, tmp_path, monkeypatch):

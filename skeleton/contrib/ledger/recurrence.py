@@ -20,6 +20,7 @@ import logging
 from typing import Any
 
 from django.utils import timezone
+from django.utils.translation import gettext_lazy
 
 from .titles import add_months
 
@@ -174,5 +175,14 @@ def register_recurrences() -> None:
     from skeleton.jobs.periodic import register_periodic
     from skeleton.jobs.registry import JobType, register_job_type
 
-    register_job_type(JobType(JOB, generate_due, {}, owner_app="skeleton_ledger", max_attempts=3))
+    register_job_type(
+        JobType(
+            JOB,
+            generate_due,
+            {},
+            owner_app="skeleton_ledger",
+            max_attempts=3,
+            label=gettext_lazy("Gerar lançamentos recorrentes"),
+        )
+    )
     register_periodic(JOB, JOB, daily_at=RUN_AT, per_organization=True)

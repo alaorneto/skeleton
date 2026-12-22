@@ -230,6 +230,10 @@ STATUS = {
     "setup:pending": (_("Pendente"), "neutral"),
     # Deployment operations and installed components.
     # A plan awaiting approval asks for an action (#821); closed previews never run.
+    "update_step:done": (_("Feito"), "success"),
+    "update_step:running": (_("Em andamento"), "brand"),
+    "update_step:failed": (_("Falhou"), "danger"),
+    "update_step:waiting": (_("Falta"), "neutral"),
     "updates:preview": (_("Aguardando aprovação"), "warning"),
     "updates:discarded": (_("Descartada"), "neutral"),
     "updates:superseded": (_("Substituída"), "neutral"),

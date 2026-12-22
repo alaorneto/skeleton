@@ -108,7 +108,7 @@ def test_catalog_origin_actions_edit_404_and_removal(admin_client):
     send(client, package())
     installed = theme()
     html = client.get(reverse("platform:appearance")).content.decode()
-    assert "org.example.theme.aurora" in html and "v1.0.0" in html and "Instalar pacote" in html
+    assert "org.example.theme.aurora" in html and "Pacote 1.0.0" in html and "Instalar pacote" in html
     assert f'href="{reverse("platform:appearance-theme", args=[installed.pk])}"' not in html  # No "Editar".
     assert f'href="{reverse("platform:appearance-theme-delete", args=[installed.pk])}"' in html
     assert client.get(reverse("platform:appearance-theme", args=[installed.pk])).status_code == 404

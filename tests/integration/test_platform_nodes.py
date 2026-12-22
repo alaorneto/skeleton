@@ -112,6 +112,9 @@ def test_a_cluster_of_three_shows_who_is_alive_the_primary_and_the_services(admi
     assert "Sem sinal" in html and "há 1 min 30 s" in html and "há 2 s" in html
     assert "No ar" in html and "Aguardando" in html and "Com falha" in html
     assert "O nó não conseguiu baixar o pacote da origem" in html
+    # The node without a signal comes first, then the one with a failed service (#1492).
+    assert html.index("node-c</span>") < html.index("node-a</span>") < html.index("node-b</span>")
+    assert "O nó node-c não dá sinal há 1 min 30 s." in html and "O site continua no ar pelos outros nós." in html
     # Nothing internal: no URL of the old channel, path, whole digest or pid.
     for hidden in ("secret.internal", "/releases/", DIGEST, "4242", "pid"):
         assert hidden not in html, hidden

@@ -92,7 +92,7 @@ def test_the_page_offers_the_reachable_targets_and_the_steps_to_the_chosen_one(a
         response = panel(client, "0.5.0")
         body = response.content.decode()
         assert [item["version"] for item in core_card(response)["steps"]] == ["0.4.2", "0.5.0"]
-        assert body.count("Preparar atualização para") == 1 and "Depois: versão 0.5.0" in body
+        assert body.count("Conferir a atualização") == 1 and "Depois: versão 0.5.0" in body
         assert 'name="target" value="0.5.0"' in body and 'name="version" value="0.4.2"' in body
     with subtests.test("the choice stays for the session only after a step is prepared"):
         assert core_card(panel(client))["target"] is None
@@ -103,7 +103,7 @@ def test_the_page_offers_the_reachable_targets_and_the_steps_to_the_chosen_one(a
         response = panel(client, "0.4.0")
         body = response.content.decode()
         assert core_card(response)["steps"] == [] and "deixou de ser alcançável" in body
-        assert "Preparar atualização para" not in body
+        assert "Conferir a atualização" not in body
 
 
 def test_a_step_toward_the_target_is_fetched_and_remembered(admin, monkeypatch):
@@ -189,16 +189,16 @@ def test_after_each_step_the_next_toward_the_target_until_it_is_reached(admin, m
             ],
         )
         body = client.get(url).content.decode()
-        assert "Próximo passo" in body and 'name="version" value="0.5.0"' in body
+        assert "Depois desta" in body and 'name="version" value="0.5.0"' in body
         assert 'name="target" value="0.5.0"' in body and "Depois: versão 0.6.1" not in body
     with subtests.test("a target no longer reachable is refused, not replaced"):
         double.status = status(installed="0.4.2", steps=[step("0.6.1")], latest="0.6.1", targets=[])
         body = client.get(url).content.decode()
-        assert "deixou de ser alcançável" in body and "Preparar atualização para" not in body
+        assert "deixou de ser alcançável" in body and "Conferir a atualização" not in body
     with subtests.test("at the target, no core step and the choice is forgotten"):
         double.status = status(installed="0.5.0", steps=[step("0.6.1")], latest="0.6.1", targets=[])
         body = client.get(url).content.decode()
-        assert "Preparar atualização para" not in body and "Não há mais atualizações pendentes" in body
+        assert "Conferir a atualização" not in body and "Não há mais atualizações pendentes" in body
         assert updates.TARGET_SESSION_KEY not in client.session
     with subtests.test("afterwards the default path again"):
         body = client.get(url).content.decode()
@@ -260,6 +260,6 @@ def test_a_core_blocked_by_apps_names_them_and_offers_no_step(admin, monkeypatch
     body = response.content.decode()
     card = core_card(response)
     assert card["steps"] == [] and card["blocking"]["version"] == "0.4.2"
-    assert "Preparar atualização para" not in body
+    assert "Conferir a atualização" not in body
     assert "O núcleo 0.4.2 ainda não pode ser instalado" in body
     assert "Nenhuma versão publicada de acme_c funciona com o núcleo 0.4.2 (instalada: 1.0.0)." in body

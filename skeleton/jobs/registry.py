@@ -36,6 +36,8 @@ class JobType:
     channel: str = ""
     # False only for system jobs that perform long external I/O and open their own short transactions (#896).
     transactional: bool = True
+    # What the job does, for the operator ("Enviar o lembrete"); without it the screens show the code (#1492).
+    label: Any = ""
 
     def enqueue(self, **kwargs: Any):
         """``django.tasks``-like entry point: ``JobType.enqueue(...)`` returns a receipt with ``id``."""

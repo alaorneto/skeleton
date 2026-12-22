@@ -49,10 +49,15 @@ def test_the_lock_estimate_counts_the_schema_and_every_operation():
 @pytest.mark.parametrize(
     ("mode", "reason", "expected", "absent"),
     [
-        ("atomic", None, "numa única transação", "uma a uma"),
-        ("one_by_one", "non_atomic_migration", "não pode rodar dentro de uma transação", "numa única transação"),
-        ("one_by_one", "core_without_atomic_migrate", "não aplica migrations numa transação só", "Aplicadas numa"),
-        ("one_by_one", "lock_capacity", "max_locks_per_transaction", "Aplicadas numa"),
+        ("atomic", None, "de uma vez só", "uma a uma"),
+        ("one_by_one", "non_atomic_migration", "não pode rodar junto com as outras", "de uma vez só"),
+        (
+            "one_by_one",
+            "core_without_atomic_migrate",
+            "não aplica todas as mudanças de uma vez",
+            "Aplicadas de uma vez",
+        ),
+        ("one_by_one", "lock_capacity", "max_locks_per_transaction", "Aplicadas de uma vez"),
     ],
 )
 def test_the_summary_says_how_the_migrations_run_and_why(mode, reason, expected, absent):

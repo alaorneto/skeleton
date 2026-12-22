@@ -13,7 +13,6 @@ SOURCES = [ROOT / "skeleton", ROOT / "examples"]
 SCROLL_ONLY = {
     # Dense operational tables: many narrow columns that are compared across rows.
     "skeleton/web/templates/skeleton/web/components/audit-table.html": "auditoria: colunas comparadas linha a linha",
-    "skeleton/web/templates/skeleton/web/platform/jobs.html": "jobs: nove colunas operacionais",
     "skeleton/web/templates/skeleton/web/platform/updates/plan-details.html": "plano de atualização: tabelas técnicas",
     # Columns inside {% if %}: the cells do not line up with the headings statically.
     "skeleton/contrib/ledger/templates/skeleton_ledger/accounts.html": "colunas condicionais",
