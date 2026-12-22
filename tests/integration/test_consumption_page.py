@@ -138,60 +138,75 @@ def test_a_base_without_extra_price_cannot_contract(billing):
             service.set_contracted_allowance(actor=admin, metric="members", quantity=2, expected_quantity=0)
 
 
+def adjust(scenario, **values):
+    """What the form of the page sends: the quantities asked for and the ones the person saw."""
+    with in_org(scenario.a):
+        revision = engine.current_subscription().revision
+    return {
+        "members": 0,
+        "storage": 0,
+        "members_cap": "",
+        "storage_cap": "",
+        "seen_members": 0,
+        "seen_storage": 0,
+        "revision": revision,
+        **values,
+    }
+
+
 def test_the_page_shows_the_consumption_and_changes_it_after_confirming(billing):
+    from django.test import Client
+
     scenario = billing
     subscribe(scenario, addon="relatorios")
     admin = support.login(scenario.admin_a, password=scenario.password)
     page = text(admin.get(page_url(scenario.a)))
-    assert "Essencial" in page and "Relatorios" in page and "Total fixo por mês" in page
-    assert "Franquia: 5 do pacote base + 2 dos add-ons + 0 contratados" in page
-    assert "Usuários contratados" in page and "Teto do excedente" in page
+    assert "Essencial" in page and "Relatorios" in page and "De onde vem a franquia" in page
+    assert re.search(r"\d+ de 7, cabem mais \d+", page) and "de 1,5 GB, sobram 1,5 GB" in page
+    assert "R$ 129,00" in page and "R$ 15,00 cada, por mês." in page and "R$ 0,51 por GB, por mês." in page
     # The settings area lists it in "Plano e consumo".
     hub = text(admin.get(reverse("web:organization-admin", kwargs={"organization_id": scenario.a.pk})))
     assert "Plano e consumo" in hub and page_url(scenario.a) in hub
-    # The form shows the confirmation first (GET), then the POST changes it.
-    confirm = admin.get(
-        action_url(scenario.a, "allowance"), {"metric": "members", "quantity": 3, "expected_quantity": 0}
-    )
-    assert confirm.status_code == 200
+    # The form shows the confirmation first (GET), then the POST changes everything together.
+    url = action_url(scenario.a, "adjust")
+    wanted = adjust(scenario, members=3, storage=2, members_cap=2)
+    confirm = admin.get(url, wanted)
     body = text(confirm)
-    assert "Vale agora" in body and "Novo total fixo por mês" in body
-    csrf = admin.cookies["csrftoken"].value
-    done = admin.post(
-        action_url(scenario.a, "allowance"),
-        {"metric": "members", "quantity": 3, "expected_quantity": 0, "csrfmiddlewaretoken": csrf},
-        follow=True,
-    )
-    assert "Usuários contratados: 3." in text(done)
+    assert confirm.status_code == 200 and "Usuários além da franquia: de 0 para 3. Vale agora" in body
+    assert "Espaço além da franquia: de 0 GB para 2 GB." in body and "no máximo 2 usuários" in body
+    assert "Novo total fixo por mês: R$ 175,02." in body  # 129,00 + 3 × 15,00 + 2 × 0,51.
     with in_org(scenario.a):
-        assert engine.contracted(engine.current_subscription(), at=MAR1)["members"] == 3
-    # A stale quantity shows the confirmation again (409), never a 500.
-    stale = admin.post(
-        action_url(scenario.a, "allowance"),
-        {"metric": "members", "quantity": 5, "expected_quantity": 0, "csrfmiddlewaretoken": csrf},
-    )
-    assert stale.status_code == 409 and "mudou em outra aba" in text(stale)
-    # The cap, with the subscription's revision.
-    with in_org(scenario.a):
-        revision = engine.current_subscription().revision
-    capped = admin.post(
-        action_url(scenario.a, "cap"),
-        {"members": "2", "storage_mb": "", "expected_revision": revision, "csrfmiddlewaretoken": csrf},
-        follow=True,
-    )
-    assert "Teto do excedente salvo." in text(capped)
+        assert engine.contracted(engine.current_subscription(), at=MAR1)["members"] == 0  # Nothing yet.
+    csrf = {"csrfmiddlewaretoken": admin.cookies["csrftoken"].value}
+    done = admin.post(url, {**wanted, **csrf}, follow=True)
+    assert "Usuários e espaço ajustados." in text(done)
     with in_org(scenario.a):
         subscription = engine.current_subscription()
+        assert engine.contracted(subscription, at=MAR1)["members"] == 3
         assert (subscription.members_overage_cap, subscription.storage_overage_cap_bytes) == (2, None)
-    # Without CSRF, refused.
-    from django.test import Client
-
+    # Stale quantities show the form again with the values of now (409), and save nothing of the rest.
+    stale = admin.post(url, {**adjust(scenario, members=5, storage=2, members_cap=9), **csrf})
+    assert stale.status_code == 409 and "mudou em outra aba" in text(stale)
+    with in_org(scenario.a):
+        subscription = engine.current_subscription()
+        assert engine.contracted(subscription, at=MAR1)["members"] == 3 and subscription.members_overage_cap == 2
+    # The same values change nothing; an invalid one comes back on its field.
+    same = adjust(scenario, members=3, storage=2, seen_members=3, seen_storage=2, members_cap=2)
+    assert "Nada mudou" in text(admin.get(url, same, follow=True))
+    assert admin.get(url, {**same, "members": "muitos"}).status_code == 400
+    # Less: scheduled for the end of the period.
+    less = admin.post(url, {**same, "members": 1, **csrf}, follow=True)
+    assert "A redução vale em" in text(less) and "depois, 1." in text(less)
+    # The addresses of the forms before 0.42 lead to the page; an unknown one does not exist.
+    assert admin.get(action_url(scenario.a, "allowance"))["Location"] == page_url(scenario.a)
+    assert admin.get(action_url(scenario.a, "other")).status_code == 404
+    # Without CSRF, refused; who has no capability never reaches it.
     strict = Client(enforce_csrf_checks=True)
     scenario.admin_a.refresh_from_db()  # The logins above moved its revision.
     strict.force_login(scenario.admin_a)
-    assert (
-        strict.post(action_url(scenario.a, "cap"), {"members": "1", "expected_revision": revision}).status_code == 403
-    )
+    assert strict.post(url, same).status_code == 403
+    member = support.login(scenario.member, password=scenario.password)
+    assert member.get(url, same).status_code in (403, 404)
 
 
 def test_the_add_on_and_package_pages_return_to_the_consumption_page(billing):
@@ -237,7 +252,8 @@ def test_without_billing_the_page_only_reads(billing, settings):
     admin = support.login(scenario.admin_a, password=scenario.password)
     page = text(admin.get(page_url(scenario.a)))
     assert "fale com quem administra a plataforma" in page
-    assert "Total fixo por mês" not in page and "Revisar e confirmar" not in page and "BRL" not in page
+    assert "A cobrança está desligada nesta instalação" in page
+    assert "Por mês" not in page and "Revisar e confirmar" not in page and "R$" not in page
     with scenario.acting(scenario.admin_a) as admin_actor:
         data = BillingService().consumption(actor=admin_actor)
         assert not data.billing and data.monthly_total is None and data.members.included_total == 5

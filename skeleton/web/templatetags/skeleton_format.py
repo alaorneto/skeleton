@@ -13,6 +13,7 @@ from datetime import date, datetime, time
 from django import template
 from django.utils import formats, timezone
 from django.utils.html import format_html
+from django.utils.translation import gettext, ngettext
 from django.utils.translation import gettext_lazy as _
 
 from skeleton.flows.labels import LABELS as FLOW_LABELS
@@ -49,6 +50,31 @@ def moment(value, kind="datetime"):
     else:
         text = formats.time_format(value, "TIME_FORMAT")
     return format_html('<time datetime="{}">{}</time>', iso, text)
+
+
+@register.filter
+def elapsed(value):
+    """How long since ``value``, short and in one unit (#1491): "35 min", "3 h", "2 dias".
+
+    Always the time already gone by: write the "há" (or "espera há") around it in the template. A
+    moment in the future or less than a minute ago is "menos de 1 min"; anything else gives "—".
+    """
+    if isinstance(value, datetime):
+        seconds = int((timezone.now() - value).total_seconds()) if timezone.is_aware(value) else None
+    elif isinstance(value, date):
+        seconds = (timezone.localdate() - value).days * 86400
+    else:
+        seconds = None
+    if seconds is None:
+        return EMPTY
+    if seconds < 60:
+        return gettext("menos de 1 min")
+    if seconds < 3600:
+        return gettext("%(n)d min") % {"n": seconds // 60}
+    if seconds < 86400:
+        return gettext("%(n)d h") % {"n": seconds // 3600}
+    days = seconds // 86400
+    return ngettext("%(n)d dia", "%(n)d dias", days) % {"n": days}
 
 
 # State code -> (label, tone) for every *Status/*State TextChoices of the core (#469). Tone rule:
@@ -94,6 +120,8 @@ STATUS = {
     "gain": (_("Passa a poder"), "success"),
     "lose": (_("Deixa de poder"), "warning"),
     "same": (_("Não muda"), "neutral"),
+    "off": (_("Desligado"), "neutral"),
+    "failing": (_("Falhando"), "danger"),
     "waiting": (_("Aguardando ramos"), "brand"),
     "open": (_("Aberta"), "brand"),
     "past_due": (_("Em atraso"), "warning"),
@@ -133,6 +161,9 @@ STATUS = {
     # Announcements of the platform (#789): masculine in Portuguese.
     "announcement:sent": (_("Enviado"), "success"),
     # Notification and webhook deliveries.
+    "webhooks:active": (_("Ativo"), "success"),
+    "webhooks:off": (_("Desligado"), "neutral"),
+    "webhooks:failing": (_("Falhando"), "danger"),
     "deliveries:pending": (_("Na fila"), "brand"),
     "deliveries:succeeded": (_("Entregue"), "success"),
     "deliveries:dead": (_("Falhou"), "danger"),
@@ -173,6 +204,13 @@ STATUS = {
     "assigned": (_("Atribuída"), "warning"),
     "tasks:assigned": (_("Aberta"), "warning"),
     "tasks:queued": (_("Na fila"), "neutral"),
+    # What the lists say of an open task before anything else (#1484).
+    "mine": (_("Com você"), "brand"),
+    "due_today": (_("Vence hoje"), "warning"),
+    "due_tomorrow": (_("Vence amanhã"), "warning"),
+    "tasks:mine": (_("Com você"), "brand"),
+    "tasks:due_today": (_("Vence hoje"), "warning"),
+    "tasks:due_tomorrow": (_("Vence amanhã"), "warning"),
     "tasks:completed": (_("Concluída"), "success"),
     "tasks:cancelled": (_("Cancelada"), "neutral"),
     # Billing.
@@ -180,6 +218,9 @@ STATUS = {
     "subscription:active": (_("Ativa"), "success"),
     "subscription:canceled": (_("Cancelada"), "neutral"),
     "invoice:open": (_("Em aberto"), "warning"),
+    "invoice:overdue": (_("Vencida"), "warning"),
+    "contracted": (_("Contratado"), "success"),
+    "addon:available": (_("Disponível"), "neutral"),
     "payment:succeeded": (_("Confirmado"), "success"),
     "payment:failed": (_("Recusado"), "danger"),
     "item:pending": (_("Aguardando pagamento"), "warning"),
@@ -191,6 +232,8 @@ STATUS = {
     "disabled": (_("Desativado"), "neutral"),
     "published": (_("Publicada"), "success"),
     "unpublished": (_("Não publicada"), "neutral"),
+    "off_air": (_("Publicada, fora do ar"), "warning"),
+    "on_air": (_("No ar"), "success"),
     "unavailable": (_("Indisponível"), "warning"),
     "over_limit": (_("Acima do limite"), "warning"),
     "alive": (_("Com sinal"), "success"),
@@ -237,6 +280,10 @@ STATUS = {
     "setup:pending": (_("Pendente"), "neutral"),
     # Deployment operations and installed components.
     # A plan awaiting approval asks for an action (#821); closed previews never run.
+    "update_step:done": (_("Feito"), "success"),
+    "update_step:running": (_("Em andamento"), "brand"),
+    "update_step:failed": (_("Falhou"), "danger"),
+    "update_step:waiting": (_("Falta"), "neutral"),
     "updates:preview": (_("Aguardando aprovação"), "warning"),
     "updates:discarded": (_("Descartada"), "neutral"),
     "updates:superseded": (_("Substituída"), "neutral"),

@@ -31,11 +31,11 @@ MAX_TERM = 200
 PAGE_LIMIT = 20
 PALETTE_LIMIT = 5
 
-# Shortcuts to the "new" screens, with the guard of each screen (all administrator-only today).
+# Shortcuts to the "new" screens: what each one does and its guard (all administrator-only today).
 ACTIONS = (
-    (_("Nova organização"), "organization-create", ADMIN),
-    (_("Nova identidade"), "user-create", ADMIN),
-    (_("Novo comunicado"), "announcement-create", ADMIN),
+    (_("Novo comunicado"), _("Avisa as organizações"), "announcement-create", ADMIN),
+    (_("Nova organização"), _("Com pacote e administrador"), "organization-create", ADMIN),
+    (_("Nova identidade"), _("Uma pessoa com conta aqui"), "user-create", ADMIN),
 )
 
 
@@ -77,9 +77,9 @@ def search(*, user: Any, term: str, limit: int) -> list[dict[str, Any]]:
             groups.append({"key": "people", "label": gettext("Pessoas"), "hits": hits})
     matches = memory_filter(term)
     hits = [
-        {"label": str(label), "detail": "", "url": reverse(f"platform:{url_name}")}
-        for label, url_name, guard in ACTIONS
-        if (admin if guard == ADMIN else guard in capabilities) and matches(label)
+        {"label": str(label), "detail": str(detail), "url": reverse(f"platform:{url_name}")}
+        for label, detail, url_name, guard in ACTIONS
+        if (admin if guard == ADMIN else guard in capabilities) and (matches(label) or matches(detail))
     ]
     if hits:
         groups.append({"key": "actions", "label": gettext("Ações"), "hits": hits[:limit]})

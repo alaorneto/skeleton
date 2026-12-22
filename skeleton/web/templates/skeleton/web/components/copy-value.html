@@ -1,0 +1,8 @@
+{% load i18n %}{% comment %}A value to take elsewhere, whole and highlighted, with a button that copies it (#1492).
+Parameters: value, label, id (of the value). Without JavaScript, or where the browser does not let the page copy, the button stays hidden and the value can be selected.{% endcomment %}<div class="rounded-base border border-default bg-neutral-secondary-soft p-4">
+  <p class="text-sm font-medium text-heading" id="{{ id }}-label">{{ label }}</p>
+  <div class="mt-2 flex flex-wrap items-center justify-between gap-3">
+    <code class="uuid break-all text-lg" id="{{ id }}" aria-labelledby="{{ id }}-label">{{ value }}</code>
+    <button type="button" class="btn btn-secondary btn-sm" data-copy="{{ value }}" data-copy-source="{{ id }}" data-copied="{% translate "Copiado" %}" hidden>{% include "skeleton/web/components/icon.html" with name="copy" class="size-4" only %}<span role="status" data-copy-label>{% translate "Copiar" %}</span><span class="sr-only"> {{ label }}</span></button>
+  </div>
+</div>

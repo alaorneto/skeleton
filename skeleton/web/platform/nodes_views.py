@@ -68,6 +68,9 @@ def node_overview():
     nodes = cluster.get("nodes") or ()
     primary_node = next((node for node in nodes if node.get("node_id") == primary), None)
     rows = [_row(node, primary=primary, primary_node=primary_node) for node in nodes]
+    # What needs a look comes first (#1492): no signal, then a problem or a failed service, then the primary.
+    rows.sort(key=lambda row: (row["alive"], not _troubled(row), not row["primary"], row["node_id"]))
+    silent = [row for row in rows if not row["alive"]]
     return {
         "reachable": True,
         "mode": "cluster",
@@ -76,7 +79,18 @@ def node_overview():
         "rows": rows,
         "alive": sum(1 for row in rows if row["alive"]),
         "total": len(rows),
+        "silent": silent,
+        # Only said when another node really answers the site.
+        "site_up": any(row["alive"] and _serves(row) for row in rows),
     }
+
+
+def _serves(row):
+    return any(service["name"] == "web" and service.get("state") == "running" for service in row["services"])
+
+
+def _troubled(row):
+    return bool(row["problem"]) or any(service.get("state") == "failed" for service in row["services"])
 
 
 def _single_node():

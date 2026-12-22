@@ -1,0 +1,10 @@
+{% load i18n skeleton_format %}{% comment %}What to know before approving (#1492): beside the plan, on the preview page and on a kept plan.{% endcomment %}<section class="card" aria-labelledby="approve-what">
+  <h2 id="approve-what">{% translate "Ao aprovar" %}</h2>
+  <p class="mt-2 text-sm/6 text-body">{% translate "O acompanhamento abre em outra aba e continua no ar durante a manutenção. O agente faz o backup, aplica a mudança, confere e só então libera o site." %}</p>
+</section>
+<section class="card" aria-labelledby="approve-rescue">
+  <h2 id="approve-rescue">{% translate "Se o site não voltar" %}</h2>
+  <p class="mt-2 text-sm/6 text-body">{% translate "Abra o console de resgate. Neste navegador, você entra sem código; em outro aparelho, use um código de resgate." %}</p>
+  <p class="mt-2"><code class="uuid break-all">{{ rescue_path }}</code></p>
+  <p class="mt-3"><a class="btn btn-secondary btn-sm" href="{% url 'platform:updates-rescue' %}">{% include "skeleton/web/components/icon.html" with name="roles"|concept_icon class="size-4" only %}{% translate "Gerar código" %}</a></p>
+</section>

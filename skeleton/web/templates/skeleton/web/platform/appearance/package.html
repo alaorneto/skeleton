@@ -1,0 +1,14 @@
+{% extends "skeleton/web/platform/base.html" %}
+{% load i18n %}{% block page_title %}{% translate "Instalar pacote de tema" %}{% endblock %}
+{% block content %}
+<div>
+<div class="page-header"><div class="min-w-0"><nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{% url 'platform:appearance' %}">{% translate "Aparência" %}</a></li><li><span aria-current="page">{% translate "Instalar pacote" %}</span></li></ol></nav><h1>{% translate "Instalar pacote de tema" %}</h1><p class="page-description">{% translate "Instalar não ativa: pré-visualize o tema e ative depois." %}</p></div></div>
+<form method="post" enctype="multipart/form-data" action="{% url 'platform:appearance-package-install' %}" class="card">{% csrf_token %}
+  {% include "skeleton/web/components/error-summary.html" with message=package_error title=_("Não foi possível instalar o pacote") extra_class="mb-4" %}
+  <label class="mb-2 block text-sm font-medium text-heading" for="theme-package">{% translate "Arquivo .zip" %}</label>
+  <input id="theme-package" type="file" name="package" accept=".zip,application/zip" aria-describedby="theme-package-help" required>
+  <p id="theme-package-help" class="helptext mt-2">{% translate "Um pacote de tema (theme.json, CSS, imagens e fontes), até 4 MiB. Uma versão maior do mesmo pacote atualiza o tema." %}</p>
+  <div class="form-actions"><a class="btn btn-secondary" href="{% url 'platform:appearance' %}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="arrow-up-tray" class="size-4" only %}{% translate "Instalar pacote" %}</button></div>
+</form>
+</div>
+{% endblock %}

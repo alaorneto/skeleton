@@ -161,13 +161,13 @@ def _save(template: DocumentTemplate, **kwargs: Any) -> DocumentTemplate:
     if fields is None or "code" in fields:
         taken = DocumentTemplate.objects.filter(code=template.code).exclude(pk=template.pk).exists()
         if taken:
-            raise ValidationError({"code": gettext("Já existe um template com este código.")}, code="unique")
+            raise ValidationError({"code": gettext("Já existe um modelo com este código.")}, code="unique")
     try:
         with transaction.atomic():
             template.save(**kwargs)
     except IntegrityError as error:
         if "sk_documents_template_code" in str(error):
-            raise ValidationError({"code": gettext("Já existe um template com este código.")}) from None
+            raise ValidationError({"code": gettext("Já existe um modelo com este código.")}) from None
         if "sk_documents_template_default" in str(error):
             raise ConcurrentUpdate("Another default template was set concurrently.") from None
         raise
@@ -358,6 +358,17 @@ def _free_code(base: str) -> str:
     raise ValidationError({"code": gettext("Escolha outro código para a cópia.")}, code="unique")
 
 
+def code_for(name: str) -> str:
+    """A free code made from the name of a template (#1489): people name it, the system keeps the code.
+
+    Read outside the write's lock, so two people creating the same name at once still meet the
+    unique constraint, and the second one is asked to try again.
+    """
+    from django.utils.text import slugify
+
+    return _free_code(slugify(name)[:56].strip("-_") or "modelo")
+
+
 def copy_app_template(*, actor: Any, model_id: str) -> DocumentTemplate:
     """A template of the organization made from a model of an app (#1189), "Usar como base".
 
@@ -444,7 +455,7 @@ def set_default(*, actor: Any, template_id: Any, expected_revision: int) -> Docu
         _require_unlocked()
         template = _locked(template_id, expected_revision)
         if template.state != DocumentTemplate.State.ACTIVE:
-            raise ValidationError({"__all__": gettext("Só um template ativo pode ser o padrão.")})
+            raise ValidationError({"__all__": gettext("Só um modelo ativo pode ser o padrão.")})
         if template.is_default:
             return template
         for previous in DocumentTemplate.objects.select_for_update().filter(is_default=True).exclude(pk=template.pk):
@@ -523,7 +534,7 @@ def restore_template(*, actor: Any, template_id: Any, expected_revision: int) ->
             with transaction.atomic():
                 template.restore()
         except IntegrityError:
-            raise ValidationError({"code": gettext("Já existe um template com este código.")}) from None
+            raise ValidationError({"code": gettext("Já existe um modelo com este código.")}) from None
         return template
 
 

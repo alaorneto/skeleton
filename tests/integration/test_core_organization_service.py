@@ -172,6 +172,26 @@ def test_tampered_keyset_cursor_is_invalid_input(scenario):
     assert scenario.admin_b.pk not in {person.sysid for person in page.items}
 
 
+# --------------------------------------------------------------------------- administrators (#1491)
+
+
+@pytest.mark.needs_example_app
+def test_administrators_are_named_to_members_and_the_email_keeps_its_guard(scenario):
+    service = OrganizationService()
+    with acting_as(scenario.member, scenario.a) as actor:
+        [person] = service.administrators(actor=actor)
+        assert person.sysid == scenario.admin_a.pk and person.display_name and person.email is None
+        for limit in (0, 51, True):
+            with pytest.raises(InvalidInput):
+                service.administrators(actor=actor, limit=limit)
+    with acting_as(scenario.admin_a, scenario.a) as actor:
+        assert [item.email for item in service.administrators(actor=actor)] == [scenario.admin_a.email]
+        with pytest.raises(Forbidden):
+            service.administrators(actor=scenario.member)  # Not the actor of the context.
+    with acting_as(scenario.admin_b, scenario.b) as actor:
+        assert scenario.admin_a.pk not in {item.sysid for item in service.administrators(actor=actor)}
+
+
 # --------------------------------------------------------------------------- member_refs (#343)
 
 

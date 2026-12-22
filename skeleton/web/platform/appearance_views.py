@@ -75,6 +75,7 @@ IMAGE_KINDS = {
     "logo_dark": gettext_lazy("Logo para o modo escuro"),
     "icon": gettext_lazy("Ícone"),
 }
+LOGO_ACCEPT = "image/png,image/jpeg,image/webp"
 IMAGE_HELP = {
     "logo": gettext_lazy("PNG, JPEG ou WebP, até 512 KB. Aparece no cabeçalho e nos e-mails sem organização."),
     "logo_dark": gettext_lazy("PNG, JPEG ou WebP, até 512 KB. Usado no modo escuro, junto com o logo."),
@@ -91,6 +92,15 @@ class BrandForm(forms.Form):
     )
     footer_text = forms.CharField(
         label=gettext_lazy("Texto do rodapé"), required=False, max_length=160, help_text=gettext_lazy("Uma linha.")
+    )
+    logo = forms.FileField(
+        label=IMAGE_KINDS["logo"], required=False, widget=forms.FileInput(attrs={"accept": LOGO_ACCEPT})
+    )
+    logo_dark = forms.FileField(
+        label=IMAGE_KINDS["logo_dark"], required=False, widget=forms.FileInput(attrs={"accept": LOGO_ACCEPT})
+    )
+    icon = forms.FileField(
+        label=IMAGE_KINDS["icon"], required=False, widget=forms.FileInput(attrs={"accept": "image/png"})
     )
     revision = forms.IntegerField(widget=forms.HiddenInput, min_value=0)
 
@@ -196,67 +206,138 @@ def package_summary(theme):
     }
 
 
-def _page(request, *, brand_form=None, image_errors=None, activate_error="", package_error="", status=200):
-    from skeleton.appearance.services import current_brand, list_themes, revision_of
+def _views(current):
+    """The two views of Aparência (#1492): the list of themes, and the brand with its images."""
+    return [
+        {"label": gettext("Temas"), "url": reverse("platform:appearance"), "current": current == "themes"},
+        {
+            "label": gettext("Marca e imagens"),
+            "url": reverse("platform:appearance-brand"),
+            "current": current == "brand",
+        },
+    ]
+
+
+def _theme_rows(brand):
+    """Every theme in one list: the core's, the ready ones, the instance's and the apps'.
+
+    A theme is activated on its preview, after being seen; only the core's, without one, is
+    activated here, which is also the way back from a theme that hides the interface.
+    """
+    from skeleton.appearance.app_themes import app_themes
+    from skeleton.appearance.services import list_themes
     from skeleton.appearance.themes import BUILTIN_THEMES
 
-    brand = current_brand()
-    revision = revision_of(brand)
-    if brand_form is None:
-        brand_form = BrandForm(
-            initial={
-                "product_name": brand.product_name if brand else "",
-                "footer_text": brand.footer_text if brand else "",
-                "revision": revision,
-            }
-        )
     active_builtin = brand.builtin_theme if brand else ""
     active_theme = brand.active_theme_id if brand else None
-    images = [
-        {
-            "kind": kind,
-            "label": label,
-            "help": IMAGE_HELP[kind],
-            "present": bool(brand and getattr(brand, f"{kind}_key")),
-            "url": reverse(f"web:brand-{kind.replace('_', '-')}"),
-            "version": (getattr(brand, f"{kind}_key") or "")[-12:] if brand else "",
-            "errors": (image_errors or {}).get(kind, []),
-            "accept": "image/png" if kind == "icon" else "image/png,image/jpeg,image/webp",
-        }
-        for kind, label in IMAGE_KINDS.items()
-    ]
-    builtins = [
-        {"slug": slug, "name": values.name, "color": values.brand_color, "active": slug == active_builtin}
-        for slug, values in BUILTIN_THEMES.items()
-    ]
-    themes = [{"record": theme, "active": theme.pk == active_theme} for theme in list_themes()]
-    from skeleton.appearance.app_themes import app_themes, orphan_app_theme
-
     active_app = brand.app_theme if brand else ""
-    app_list = [
-        {"key": key, "theme": theme, "active": key == active_app}
-        for key, theme in sorted(app_themes().items(), key=lambda item: (item[1].app_name, item[1].package.name))
+    rows = [
+        {
+            "name": values.name,
+            "color": values.brand_color,
+            "origin": gettext("Pronto"),
+            "active": slug == active_builtin,
+            "preview_url": reverse("platform:appearance-builtin-preview", args=[slug]),
+            "export_url": reverse("platform:appearance-builtin-export", args=[slug]),
+        }
+        for slug, values in BUILTIN_THEMES.items()
+        if values.brand_color
     ]
-    from skeleton.appearance.landings import get_landing
-    from skeleton.appearance.pages import current_home_page
+    for theme in list_themes():
+        package, active = theme.source == "package", theme.pk == active_theme
+        rows.append(
+            {
+                "name": theme.name,
+                "color": theme.brand_color,
+                "origin": gettext("Pacote %(version)s") % {"version": theme.package_version}
+                if package
+                else gettext("Personalizado"),
+                "origin_code": theme.package_id if package else "",
+                "active": active,
+                "preview_url": reverse("platform:appearance-theme-preview", args=[theme.pk]),
+                "export_url": reverse("platform:appearance-theme-export", args=[theme.pk]),
+                "edit_url": None if package else reverse("platform:appearance-theme", args=[theme.pk]),
+                "delete_url": None if active else reverse("platform:appearance-theme-delete", args=[theme.pk]),
+                "delete_label": gettext("Remover pacote") if package else gettext("Excluir tema"),
+            }
+        )
+    for key, theme in sorted(app_themes().items(), key=lambda item: (item[1].app_name, item[1].package.name)):
+        rows.append(
+            {
+                "name": theme.package.name,
+                "color": theme.package.brand_color,
+                "origin": f"{theme.app_name} {theme.app_version}",
+                "origin_note": gettext("Sai da lista quando o aplicativo for desinstalado."),
+                "active": key == active_app,
+                "preview_url": _app_url("preview", theme),
+            }
+        )
+    core_active = not active_builtin and not active_theme and not any(row["active"] for row in rows)
+    core = {
+        "name": gettext("Cobalto e Ardósia"),
+        "origin": gettext("Núcleo"),
+        "active": core_active,
+        "activate": not core_active,
+    }
+    return [core, *rows]
 
-    home = current_home_page()
-    landing = get_landing(home.landing["key"], "platform") if home.landing is not None else None
+
+def _page(request, *, activate_error="", status=200):
+    from skeleton.appearance.app_themes import orphan_app_theme
+    from skeleton.appearance.services import current_brand, revision_of
+
+    brand = current_brand()
     return render(
         request,
         "skeleton/web/platform/appearance/index.html",
         {
             "platform_section": "appearance",
-            "brand_form": brand_form,
-            "revision": revision,
-            "images": images,
-            "builtins": builtins,
-            "themes": themes,
-            "core_active": not active_builtin and not active_theme and not any(item["active"] for item in app_list),
-            "app_themes": app_list,
+            "views": _views("themes"),
+            "revision": revision_of(brand),
+            "themes": _theme_rows(brand),
             "orphan_app": orphan_app_theme(),
             "activate_error": activate_error,
-            "package_error": package_error,
+        },
+        status=status,
+    )
+
+
+def _brand_page(request, *, form=None, status=200):
+    from skeleton.appearance.landings import get_landing
+    from skeleton.appearance.pages import current_home_page
+    from skeleton.appearance.services import current_brand, revision_of
+
+    brand = current_brand()
+    if form is None:
+        form = BrandForm(
+            initial={
+                "product_name": brand.product_name if brand else "",
+                "footer_text": brand.footer_text if brand else "",
+                "revision": revision_of(brand),
+            }
+        )
+    images = [
+        {
+            "kind": kind,
+            "label": IMAGE_KINDS[kind],
+            "field": form[kind],
+            "help": IMAGE_HELP[kind],
+            "present": bool(brand and getattr(brand, f"{kind}_key")),
+            "url": reverse(f"web:brand-{kind.replace('_', '-')}"),
+            "version": (getattr(brand, f"{kind}_key") or "")[-12:] if brand else "",
+        }
+        for kind in IMAGE_KINDS
+    ]
+    home = current_home_page()
+    landing = get_landing(home.landing["key"], "platform") if home.landing is not None else None
+    return render(
+        request,
+        "skeleton/web/platform/appearance/brand.html",
+        {
+            "platform_section": "appearance",
+            "views": _views("brand"),
+            "form": form,
+            "images": images,
             "home_page": {
                 "published": home.published,
                 "blocks": len(home.blocks),
@@ -274,28 +355,35 @@ def appearance(request):
 
 
 @platform_page
-@require_POST
-@recent_authentication_required
+@require_http_methods(["GET", "HEAD", "POST"])
+@recent_authentication_required(allow_get=True)
 def appearance_brand(request):
-    from skeleton.appearance.services import update_brand
+    """The name, the footer and the images of the instance, saved together (#1492)."""
+    from skeleton.appearance.images import save_brand
 
-    if _unknown_fields(request, {"product_name", "footer_text", "revision"}):
+    if request.method != "POST":
+        return _brand_page(request)
+    if _unknown_fields(request, {"product_name", "footer_text", "revision"}, set(IMAGE_KINDS)):
         return HttpResponseBadRequest(gettext("Campo não permitido."))
-    form = BrandForm(request.POST)
+    form = BrandForm(request.POST, request.FILES)
     if not form.is_valid():
-        return _page(request, brand_form=form, status=400)
+        return _brand_page(request, form=form, status=400)
     data = form.cleaned_data
+    images = {kind: data[kind] for kind in IMAGE_KINDS if data.get(kind)}
     try:
-        update_brand(
+        save_brand(
             actor=request.user,
             data={"product_name": data["product_name"], "footer_text": data["footer_text"]},
+            images=images,
             expected_revision=data["revision"],
         )
     except ValidationError as error:
-        return _page(request, brand_form=form, status=form_error(form, error))
+        return _brand_page(request, form=form, status=form_error(form, error))
     _log("appearance.brand_changed", request, "brand")
+    for kind in images:
+        _log("appearance.image_changed", request, f"{kind}:upload")
     messages.success(request, gettext("Marca da instância salva."))
-    return redirect("platform:appearance")
+    return redirect("platform:appearance-brand")
 
 
 def _describe_image_remove(request, kind):
@@ -315,7 +403,7 @@ def _describe_image_remove(request, kind):
             "o arquivo outra vez."
         ),
         submit_label=gettext("Remover imagem"),
-        cancel_url=reverse("platform:appearance"),
+        cancel_url=reverse("platform:appearance-brand"),
         eyebrow=gettext("Aparência"),
         hidden={"action": "remove", "revision": revision_of(brand)},
         template=PLATFORM_TEMPLATE,
@@ -347,13 +435,23 @@ def appearance_image(request, kind):
         else:
             raise ValidationError({kind: gettext("Escolha um arquivo de imagem.")})
     except ValidationError as error:
+        from skeleton.appearance.services import current_brand, revision_of
         from skeleton.web.forms import validation_messages
 
-        errors = validation_messages(error)
-        return _page(request, image_errors={kind: errors}, status=400)
+        brand = current_brand()
+        form = BrandForm(
+            {
+                "product_name": brand.product_name if brand else "",
+                "footer_text": brand.footer_text if brand else "",
+                "revision": revision_of(brand),
+            }
+        )
+        form.is_valid()
+        form.add_error(kind, validation_messages(error))
+        return _brand_page(request, form=form, status=400)
     _log("appearance.image_changed", request, f"{kind}:{action}")
     messages.success(request, gettext("Imagem removida.") if action == "remove" else gettext("Imagem atualizada."))
-    return redirect("platform:appearance")
+    return redirect("platform:appearance-brand")
 
 
 @platform_page
@@ -393,11 +491,18 @@ PACKAGE_MESSAGES = {
 }
 
 
+def _package_page(request, error="", *, status=200):
+    context = {"platform_section": "appearance", "package_error": error}
+    return render(request, "skeleton/web/platform/appearance/package.html", context, status=status)
+
+
 @platform_page
-@require_POST
-@recent_authentication_required
+@require_http_methods(["GET", "HEAD", "POST"])
+@recent_authentication_required(allow_get=True)
 def appearance_package_install(request):
     """Install, update or recognize a theme package sent as a .zip (#637); never activates it."""
+    if request.method != "POST":
+        return _package_page(request)
     from skeleton.appearance.package_format import MAX_ARCHIVE_BYTES
     from skeleton.appearance.packages import install_theme_package
     from skeleton.appearance.services import current_brand
@@ -406,10 +511,10 @@ def appearance_package_install(request):
         return HttpResponseBadRequest(gettext("Campo não permitido."))
     upload = request.FILES.get("package")
     if upload is None:
-        return _page(request, package_error=gettext("Escolha um arquivo .zip de pacote de tema."), status=400)
+        return _package_page(request, gettext("Escolha um arquivo .zip de pacote de tema."), status=400)
     if upload.size > MAX_ARCHIVE_BYTES:
         _log("appearance.package_rejected", request, "too_large")
-        return _page(request, package_error=gettext("O pacote pode ter até 4 MiB."), status=400)
+        return _package_page(request, gettext("O pacote pode ter até 4 MiB."), status=400)
     try:
         result = install_theme_package(actor=request.user, data=upload.read())
     except ValidationError as error:
@@ -417,7 +522,7 @@ def appearance_package_install(request):
         code = next((item.code for item in items if item.code), "invalid")
         _log("appearance.package_rejected", request, str(code))
         detail = " ".join(message for item in items for message in item.messages)
-        return _page(request, package_error=detail, status=400)
+        return _package_page(request, detail, status=400)
     theme = result.theme
     if result.outcome != "unchanged":
         _log(f"appearance.package_{result.outcome}", request, "package")
@@ -583,8 +688,22 @@ class _RevisionForm(forms.Form):
     revision = forms.IntegerField(widget=forms.HiddenInput)
 
 
-def _preview_page(request, *, name, css_url, theme=None):
+def _activation(field, value):
+    """What the preview sends to activate the theme it shows (#1492), under the same CAS as the list."""
+    from skeleton.appearance.services import current_brand, revision_of
+
+    brand = current_brand()
+    current = {
+        "builtin": brand.builtin_theme if brand else "",
+        "theme": str(brand.active_theme_id or "") if brand else "",
+        "app_theme": brand.app_theme if brand else "",
+    }[field]
+    return {"field": field, "value": value, "revision": revision_of(brand), "active": current == value}
+
+
+def _preview_page(request, *, name, css_url, activation, theme=None):
     context = {"platform_section": "appearance", "theme_name": name, "preview_css_url": css_url}
+    context["activation"] = activation
     context["package"] = package_summary(theme)
     if theme is not None:
         from skeleton.appearance.assets import package_assets
@@ -621,7 +740,9 @@ def _theme_values(theme):
 def appearance_theme_preview(request, sysid):
     theme = _theme_or_404(sysid)
     url = reverse("platform:appearance-theme-preview-css", kwargs={"sysid": theme.pk}) + f"?r={theme.revision}"
-    return _preview_page(request, name=theme.name, css_url=url, theme=theme)
+    return _preview_page(
+        request, name=theme.name, css_url=url, activation=_activation("theme", str(theme.pk)), theme=theme
+    )
 
 
 @platform_page
@@ -629,7 +750,10 @@ def appearance_theme_preview(request, sysid):
 def appearance_builtin_preview(request, slug):
     values = _builtin_or_404(slug)
     return _preview_page(
-        request, name=values.name, css_url=reverse("platform:appearance-builtin-preview-css", args=[slug])
+        request,
+        name=values.name,
+        css_url=reverse("platform:appearance-builtin-preview-css", args=[slug]),
+        activation=_activation("builtin", slug),
     )
 
 
@@ -729,6 +853,7 @@ def home_page_editor(request):
         ),
         scope="platform",
         preview=_home_preview,
+        crumbs=({"label": gettext("Aparência"), "url": reverse("platform:appearance")},),
         extra_context={"platform_section": "appearance"},
     )
 
@@ -975,6 +1100,7 @@ def appearance_app_preview(request, app_label, slug):
         "theme_name": theme.package.name,
         "preview_css_url": _app_url("preview-css", theme),
         "package": _app_package(theme),
+        "activation": _activation("app_theme", f"{theme.app_label}:{theme.slug}"),
     }
     kinds = {image.kind for image in theme.package.images}
     for kind in ("logo", "logo_dark"):

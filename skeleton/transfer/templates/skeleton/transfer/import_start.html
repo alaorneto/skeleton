@@ -1,0 +1,9 @@
+{% extends 'skeleton/web/base.html' %}{% load i18n skeleton_format %}
+{% block title %}{{ title }} · {{ site_name }}{% endblock %}
+{% block content %}
+<div class="page-header"><div class="min-w-0">{% include "skeleton/web/components/breadcrumbs.html" %}<h1>{{ title }}</h1><p class="page-description">{% translate "Primeiro você confere; nada é gravado antes disso." %}</p></div></div>
+{% if tables %}<form class="card" method="get" action="{% url 'transfer:import-start' organization_id %}">
+  <div class="form-field"><label for="import-table"><span class="field-label">{% translate "O que importar" %}</span></label><select id="import-table" name="table" required><option value="">{% translate "Escolha um cadastro" %}</option>{% for table in tables %}<option value="{{ table.key }}">{{ table.label }}</option>{% endfor %}</select></div>
+  <div class="form-actions"><a class="btn btn-secondary" href="{% url 'transfer:list' organization_id %}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button class="btn btn-primary" type="submit">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{% translate "Continuar" %}</button></div>
+</form>{% else %}{% include "skeleton/web/components/empty-state.html" with icon="transfers"|concept_icon message=_("Nenhum cadastro para importar") hint=_("Você precisa poder criar registros em algum cadastro. Fale com quem administra a organização.") %}{% endif %}
+{% endblock %}

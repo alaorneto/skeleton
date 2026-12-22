@@ -98,6 +98,7 @@ def run_export(*, actor: Any, transfer_id: Any) -> None:
     """Job handler (tenant context of the requester)."""
     from skeleton.records.services import SYSTEM_FIELDS, filter_records, record_queryset, records_data
 
+    from .columns import column_titles
     from .csvio import write_csv_stream
     from .models import TransferJob
 
@@ -139,7 +140,9 @@ def run_export(*, actor: Any, transfer_id: Any) -> None:
                 yield [item.get(name) for name in header]
 
     try:
-        stream, count = write_csv_stream(header, iter_rows())
+        # The names of the screens (#1488); the import reads them back.
+        titles = column_titles(spec)
+        stream, count = write_csv_stream([titles[name] for name in header], iter_rows())
     except TooManyRows:
         _fail(transfer, "too_many_rows")
         return

@@ -31,7 +31,6 @@ from skeleton.common.landing_template import render
 __all__ = ["landing_file", "landing_policy", "landing_response"]
 
 SANDBOX = "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox"
-SYMBOLS = {"BRL": "R$", "USD": "US$", "EUR": "€", "GBP": "£"}
 
 
 def landing_policy(request: Any) -> str:
@@ -55,7 +54,7 @@ def landing_policy(request: Any) -> str:
 
 def _price(amount: int, currency: str) -> tuple[str, str]:
     """``("R$", "199,00")``: the symbol (or the code) and the amount in the person's format."""
-    from .templatetags.billing import money
+    from .templatetags.billing import SYMBOLS, money
 
     text = str(money(amount, currency)).removesuffix(f" {currency}")
     return SYMBOLS.get(currency, currency), text
@@ -63,7 +62,7 @@ def _price(amount: int, currency: str) -> tuple[str, str]:
 
 def package_context(offer: Any, *, start_url: str) -> dict[str, Any]:
     """The names a page uses for one package of the signup."""
-    from .signup_views import _mb
+    from .templatetags.billing import space
 
     symbol, amount = _price(offer.amount, offer.currency) if offer.amount else ("", "")
     base = offer.kind == "base"
@@ -71,7 +70,7 @@ def package_context(offer: Any, *, start_url: str) -> dict[str, Any]:
     if offer.members is not None:
         members = ngettext("%(count)s usuário", "%(count)s usuários", offer.members) % {"count": offer.members}
         members = members if base else f"+{members}"
-    storage = "" if offer.storage_bytes is None else ("" if base else "+") + _mb(offer.storage_bytes)
+    storage = "" if offer.storage_bytes is None else ("" if base else "+") + str(space(offer.storage_bytes))
     return {
         "code": offer.code,
         "name": offer.label,

@@ -20,6 +20,7 @@ from skeleton.common import packages as hooks
 from skeleton.common.exceptions import QuotaLimitExceeded
 from skeleton.system import app_registry, availability, bundles, product_packages
 from skeleton.tenancy.context import request_context, system_context
+from skeleton.tenancy.models import Organization
 
 pytestmark = [pytest.mark.usefixtures("skeleton_db"), pytest.mark.closed_app_defaults, pytest.mark.needs_example_app]
 PASSWORD = "Packages-Password!1032"
@@ -316,8 +317,12 @@ def test_platform_pages(setup):
     admin = login(platform)
     page = admin.get(reverse("platform:organization", args=[org_a.pk]))
     html = page.content.decode()
-    assert page.status_code == 200 and "Relatórios" in html and 'name="action" value="add"' in html
+    assert page.status_code == 200 and url in html  # The choice is on its own page.
     assert [choice.code for choice in page.context["bundle"]["choices"]] == ["essencial", "profissional"]
+    choice = admin.get(url, {"bundle": "relatorios"})
+    assert choice.status_code == 200 and "Relatórios" in choice.content.decode()
+    assert choice.context["preview"].leaving == () and choice.context["entering"] == ["Anotações"]
+    assert packages(org_a).addons == ()  # Looking writes nothing.
     token = admin.cookies["csrftoken"].value
     assert admin.post(url, {"bundle": "relatorios", "action": "add"}).status_code == 403  # No CSRF token.
     assert admin.post(url, {"bundle": "essencial", "action": "add", "csrfmiddlewaretoken": token}).status_code == 404
@@ -351,6 +356,40 @@ def test_platform_pages(setup):
     # The base package preview and change through the existing page.
     preview = fresh.get(reverse("platform:organization-bundle", args=[org_a.pk]), {"bundle": "essencial"})
     assert preview.status_code == 200 and preview.context["preview"].members_after == 5
+    chooser = fresh.get(reverse("platform:organization-bundle", args=[org_a.pk]))
+    assert chooser.status_code == 200 and chooser.context["preview"] is None
+    listing = fresh.get(reverse("platform:organizations"))
+    rows = {row.slug: (row.package, row.addons) for row in listing.context["rows"]}
+    assert rows[org_a.slug][1] == 0
+    denied = other.get(url)
+    assert denied.status_code in (403, 404)
     assert (
         fresh.get(reverse("platform:organization-bundle", args=[org_a.pk]), {"bundle": "relatorios"}).status_code == 404
     )
+
+
+def test_the_platform_creates_an_organization_with_its_packages(setup):
+    platform, _, owner_b, _, essencial, profissional, relatorios = setup
+    admin = login(platform)
+    url = reverse("platform:organization-create")
+    page = admin.get(url)
+    html = page.content.decode()
+    assert "Essencial" in html and "Relatórios" in html and reverse("platform:user-create") in html
+    data = {
+        "name": "Com pacote",
+        "slug": "com-pacote",
+        "owner": owner_b.email,
+        "base_package": "profissional",
+        "addons": ["relatorios"],
+        "csrfmiddlewaretoken": admin.cookies["csrftoken"].value,
+    }
+    refused = admin.post(url, {**data, "slug": "sem-pacote", "base_package": "relatorios"})
+    assert refused.status_code == 400 and not Organization.objects.filter(slug="sem-pacote").exists()
+    assert admin.post(url, data).status_code == 302
+    created = Organization.objects.get(slug="com-pacote")
+    held = packages(created)
+    assert held.base.pk == profissional.pk and [row.pk for row in held.addons] == [relatorios.pk]
+    assert NOTES in effective(created)
+    listing = admin.get(reverse("platform:organizations"), {"q": "com-pacote"})
+    [row] = listing.context["rows"]
+    assert (row.package, row.addons) == (profissional.label, 1) and "1 add-on" in listing.content.decode()

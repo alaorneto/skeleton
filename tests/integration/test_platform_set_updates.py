@@ -110,21 +110,21 @@ def test_the_core_card_offers_everything_or_only_the_required_apps(admin, monkey
     with subtests.test("optional updates: both buttons"):
         set_agent(monkeypatch, status=status([step("0.7.0", APPS, ALL)]))
         body = support.with_regions(client, url)
-        assert "Atualizar tudo para 0.7.0" in body and "Atualizar só o necessário" in body
+        assert "Conferir a atualização" in body and "Conferir só o necessário" in body
         assert 'name="kind" value="core_step"' in body and 'name="scope" value="all"' in body
-        assert "Preparar atualização para" not in body and 'name="digest"' not in body
+        assert body.count("Conferir a atualização") == 1 and 'name="digest"' not in body
     with subtests.test("nothing optional: one button"):
         set_agent(monkeypatch, status=status([step("0.7.0", APPS, APPS)]))
         body = support.with_regions(client, url)
-        assert "Atualizar tudo para 0.7.0" in body and "Atualizar só o necessário" not in body
+        assert 'name="scope" value="all"' in body and "Conferir só o necessário" not in body
     with subtests.test("no newest set: only the required apps"):
         set_agent(monkeypatch, status=status([step("0.7.0", APPS, None)]))
         body = support.with_regions(client, url)
-        assert "Atualizar tudo para" not in body and "Atualizar só o necessário" in body
+        assert 'name="scope" value="all"' not in body and 'name="scope" value="required"' in body
     with subtests.test("no app involved: the step as before"):
         set_agent(monkeypatch, status=status([step("0.7.0")]))
         body = support.with_regions(client, url)
-        assert "Preparar atualização para 0.7.0" in body and "Atualizar tudo" not in body
+        assert "Conferir a atualização" in body and 'name="scope"' not in body
 
 
 def test_one_click_prepares_the_core_with_its_apps(admin, monkeypatch):
@@ -200,7 +200,7 @@ def test_the_apps_area_updates_everything_and_installs_with_dependencies(admin, 
     client = support.login(admin, password=PASSWORD, csrf=False)
     with subtests.test("update all button with its apps"):
         body = support.with_regions(client, reverse("platform:updates-apps"))
-        assert "Atualizar todas as apps (2)" in body and "1.0.0 → 1.0.5" in body
+        assert "Preparar os 2 num plano só" in body and "1.0.0 → 1.0.5" in body
         assert 'name="kind" value="apps_update_all"' in body
     with subtests.test("update all posts only the kind"):
         response = client.post(reverse("platform:updates-set"), {"kind": "apps_update_all"})

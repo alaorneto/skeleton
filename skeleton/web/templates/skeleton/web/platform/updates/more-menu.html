@@ -1,0 +1,4 @@
+{% load i18n skeleton_format %}{% comment %}The rare actions of an updates area (#1492): the package received by hand and, in the platform, the agent's settings.{% endcomment %}<details class="more-menu"><summary class="btn btn-secondary btn-icon" aria-label="{% translate "Mais ações" %}" data-tooltip="{% translate "Mais ações" %}">{% include "skeleton/web/components/icon.html" with name="ellipsis" class="size-5" only %}</summary><div class="more-menu-panel">
+  <a class="nav-link" href="{{ upload_url }}?area={{ area }}">{% include "skeleton/web/components/icon.html" with name="arrow-up-tray" class="size-4" only %}{% translate "Enviar pacote" %}</a>
+  {% if settings_url %}<a class="nav-link" href="{{ settings_url }}">{% include "skeleton/web/components/icon.html" with name="instance_configuration"|concept_icon class="size-4" only %}{% translate "Ajustes do agente" %}</a>{% endif %}
+</div></details>

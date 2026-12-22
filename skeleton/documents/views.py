@@ -31,7 +31,7 @@ from .models import DocumentPreview, DocumentTemplate, DocumentTemplateImage
 from .rendering import FONT_SIZE_RANGE, LINE_HEIGHT_RANGE, LOGO_HEIGHT_RANGE, MARGIN_RANGE
 
 TEMPLATES = "skeleton/documents/templates/"
-CHANGED = gettext_lazy("O template mudou. Atualize a página antes de tentar novamente.")
+CHANGED = gettext_lazy("O modelo mudou. Atualize a página antes de tentar novamente.")
 
 
 def _range(bounds: tuple[int, int]) -> dict[str, Any]:
@@ -49,7 +49,10 @@ class TemplateForm(forms.Form):
     code = forms.SlugField(
         label=gettext_lazy("Código"),
         max_length=60,
-        help_text=gettext_lazy("Minúsculas, números, - e _."),
+        required=False,
+        help_text=gettext_lazy(
+            "Como aplicativos e integrações encontram este modelo. Em branco, é criado a partir do nome."
+        ),
     )
     name = forms.CharField(label=gettext_lazy("Nome"), max_length=service.NAME_MAX)
     description = forms.CharField(label=gettext_lazy("Descrição"), max_length=service.DESCRIPTION_MAX, required=False)
@@ -103,7 +106,7 @@ class TemplateForm(forms.Form):
     )
     revision = forms.IntegerField(widget=forms.HiddenInput, required=False)
     sections = (
-        (gettext_lazy("Identificação"), (("code", 4), ("name", 8), "description")),
+        (gettext_lazy("Identificação"), (("name", 5), ("description", 7))),
         (
             gettext_lazy("Página"),
             (
@@ -116,12 +119,14 @@ class TemplateForm(forms.Form):
                 ("margin_left_mm", 3),
                 ("font_size_pt", 4),
                 ("line_height", 4),
+                ("page_numbers", 4),
+                "page_number_format",
             ),
         ),
-        (gettext_lazy("Numeração"), (("page_numbers", 4), ("page_number_format", 8))),
         (gettext_lazy("Timbre"), (("logo_position", 4), ("logo_height_mm", 4), ("letterhead_pages", 4))),
         (gettext_lazy("Cabeçalho e rodapé"), ("header_markdown", "footer_markdown")),
         (gettext_lazy("Corpo-padrão"), ("body_markdown",)),
+        (gettext_lazy("Opções avançadas"), ("code",), {"collapsed": True}),
     )
 
     def __init__(self, *args: Any, disabled: bool = False, template: Any = None, **kwargs: Any) -> None:
@@ -139,8 +144,11 @@ class TemplateForm(forms.Form):
                 field.disabled = True
 
     def service_data(self) -> dict[str, Any]:
+        """The fields for the service; a blank code comes from the name, or stays the one of the template."""
         data = dict(self.cleaned_data)
         data.pop("revision", None)
+        if not data["code"]:
+            data["code"] = self.initial.get("code") or service.code_for(data["name"])
         return data
 
 
@@ -238,7 +246,7 @@ def app_template_copy(request, organization_id, model_id):
     except ValidationError as error:
         messages.error(request, " ".join(error.messages))
         return redirect("documents:templates", organization_id=organization_id)
-    messages.success(request, gettext("Template criado a partir do modelo. Revise antes de usar."))
+    messages.success(request, gettext("Modelo criado a partir do pronto. Revise antes de usar."))
     return redirect("documents:template", organization_id=organization_id, template_id=template.pk)
 
 
@@ -266,12 +274,56 @@ def _image(template: DocumentTemplate, name: str) -> dict[str, Any]:
     }
 
 
-def _images(template: DocumentTemplate) -> list[dict[str, Any]]:
-    return [_image(template, name) for name in IMAGES]
+def _image_rows(organization_id: Any, template: DocumentTemplate, *, locked: bool) -> list[dict[str, Any]]:
+    """The two images as rows of ``action-list.html``: what is in use and the action that changes it."""
+    rows = []
+    for name in IMAGES:
+        image = _image(template, name)
+        url = reverse(
+            "documents:template-image",
+            kwargs={"organization_id": organization_id, "template_id": template.pk, "image": name},
+        )
+        rows.append(
+            {
+                "title": image["title"],
+                "detail": gettext("Imagem enviada.") if image["present"] else gettext("Nenhuma imagem."),
+                "action": None
+                if locked
+                else {
+                    "label": gettext("Trocar") if image["present"] else gettext("Enviar"),
+                    "url": url,
+                    "icon": "arrow-up-tray",
+                    "subject": image["title"],
+                },
+            }
+        )
+    return rows
+
+
+def _preview_rows(request, organization_id: Any, template: DocumentTemplate) -> list[dict[str, Any]]:
+    from skeleton.web.templatetags.skeleton_format import moment
+
+    found = DocumentPreview.objects.filter(template=template, requester=request.user).order_by("-created_at")[:3]
+    return [
+        {
+            "title": moment(preview.created_at),
+            "detail": gettext("Fica disponível por um dia."),
+            "badge": preview.state,
+            "action": {
+                "label": gettext("Abrir"),
+                "url": reverse(
+                    "documents:preview", kwargs={"organization_id": organization_id, "preview_id": preview.pk}
+                ),
+                "subject": gettext("a prévia"),
+            },
+        }
+        for preview in found
+    ]
 
 
 def _form_page(request, organization_id, form, template, status=200):
-    label = template.name if template is not None else gettext("Novo template")
+    label = template.name if template is not None else gettext("Novo modelo")
+    locked = service.locked()
     return render(
         request,
         TEMPLATES + "form.html",
@@ -279,13 +331,9 @@ def _form_page(request, organization_id, form, template, status=200):
             "organization_id": organization_id,
             "form": form,
             "template": template,
-            "locked": service.locked(),
-            "images": _images(template) if template is not None else (),
-            "previews": (
-                DocumentPreview.objects.filter(template=template, requester=request.user).order_by("-created_at")[:3]
-                if template is not None
-                else ()
-            ),
+            "locked": locked,
+            "images": _image_rows(organization_id, template, locked=locked) if template is not None else (),
+            "previews": _preview_rows(request, organization_id, template) if template is not None else (),
             "breadcrumbs": _crumbs(organization_id, {"label": label, "url": ""}),
         },
         status=status,
@@ -307,7 +355,7 @@ def template_create(request, organization_id):
             except (ValidationError, ConcurrentUpdate) as error:
                 status = _apply_error(form, error)
             else:
-                messages.success(request, gettext("Template criado."))
+                messages.success(request, gettext("Modelo criado."))
                 return redirect("documents:template", organization_id=organization_id, template_id=template.pk)
         else:
             status = 400
@@ -338,7 +386,7 @@ def template_detail(request, organization_id, template_id):
             except (ValidationError, ConcurrentUpdate) as error:
                 status = _apply_error(form, error)
             else:
-                messages.success(request, gettext("Template salvo."))
+                messages.success(request, gettext("Modelo salvo."))
                 return redirect("documents:template", organization_id=organization_id, template_id=template.pk)
         else:
             status = 400
@@ -382,10 +430,10 @@ def template_text_image_upload(request, organization_id, template_id):
     except (DocumentTemplate.DoesNotExist, Http404):
         return _json_error(gettext("Não encontrado."), status=404, code="not_found")
     except PermissionDenied:
-        return _json_error(gettext("Você não pode alterar templates de documento."), status=403, code="forbidden")
+        return _json_error(gettext("Você não pode alterar modelos de documento."), status=403, code="forbidden")
     except ConcurrentUpdate:
         return _json_error(
-            gettext("O template mudou desde que você abriu esta página. Atualize a página e insira a imagem de novo."),
+            gettext("O modelo mudou desde que você abriu esta página. Atualize a página e insira a imagem de novo."),
             status=409,
             code="conflict",
         )
@@ -447,9 +495,7 @@ def model_text_image(request, organization_id, model_id, name):
 
 
 class DuplicateForm(forms.Form):
-    code = forms.SlugField(label=gettext_lazy("Código da cópia"), max_length=60)
     name = forms.CharField(label=gettext_lazy("Nome da cópia"), max_length=service.NAME_MAX)
-    sections = ((None, (("code", 4), ("name", 8))),)
 
 
 @tenant_page(capability=DOCUMENTS_MANAGE)
@@ -457,7 +503,7 @@ class DuplicateForm(forms.Form):
 @transaction.atomic
 def template_duplicate(request, organization_id, template_id):
     template = _template(template_id)
-    initial = {"code": f"{template.code}-copia"[:60], "name": gettext("%(name)s (cópia)") % {"name": template.name}}
+    initial = {"name": gettext("%(name)s (cópia)") % {"name": template.name}}
     form = DuplicateForm(request.POST or None, initial=initial)
     status = 200
     if request.method == "POST":
@@ -467,7 +513,7 @@ def template_duplicate(request, organization_id, template_id):
                     copy = service.duplicate_template(
                         actor=request.user,
                         template_id=template.pk,
-                        code=form.cleaned_data["code"],
+                        code=service.code_for(form.cleaned_data["name"]),
                         name=form.cleaned_data["name"],
                     )
             except (ValidationError, ConcurrentUpdate) as error:
@@ -513,16 +559,20 @@ def _describe_action(request, organization_id, template_id, action):
     if action != "delete":
         return None
     template = _template(template_id)
+    detail = reverse("documents:template", kwargs={"organization_id": organization_id, "template_id": template.pk})
     return Confirmation(
         subject=template.name,
-        title=gettext("Excluir template"),
-        message=gettext("O template deixa de aparecer para emitir documentos. Os documentos já emitidos não mudam."),
-        submit_label=gettext("Excluir template"),
-        cancel_url=reverse(
-            "documents:template", kwargs={"organization_id": organization_id, "template_id": template.pk}
-        ),
+        title=gettext("Excluir modelo"),
+        message=gettext("O modelo deixa de aparecer para emitir documentos. Os documentos já emitidos não mudam."),
+        submit_label=gettext("Excluir modelo"),
+        cancel_url=detail,
         hidden={"revision": template.revision},
-        context={"organization_id": organization_id},
+        context={
+            "organization_id": organization_id,
+            "breadcrumbs": _crumbs(
+                organization_id, {"label": template.name, "url": detail}, {"label": gettext("Excluir"), "url": ""}
+            ),
+        },
     )
 
 
@@ -536,10 +586,10 @@ def template_action(request, organization_id, template_id, action):
     template = _template(template_id)
     revision = _revision(request)
     done = {
-        "activate": gettext("Template ativado."),
-        "deactivate": gettext("Template desativado."),
-        "default": gettext("Template definido como padrão."),
-        "delete": gettext("Template excluído."),
+        "activate": gettext("Modelo ativado."),
+        "deactivate": gettext("Modelo desativado."),
+        "default": gettext("Modelo definido como padrão."),
+        "delete": gettext("Modelo excluído."),
     }[action]
     try:
         with transaction.atomic():
@@ -650,7 +700,7 @@ FAILURES = {
     ),
     "too_many_images": gettext_lazy("O texto passou do limite de imagens de um documento."),
     "images_too_large": gettext_lazy("As imagens do texto passaram do tamanho máximo de um documento."),
-    "forbidden": gettext_lazy("Você não pode mais ver este template."),
+    "forbidden": gettext_lazy("Você não pode mais ver este modelo."),
 }
 
 
@@ -754,8 +804,23 @@ def document_page(request, organization_id, document_id):
             "document": document,
             "failure": document_failure(document.error_code) if document.state == document.State.FAILED else "",
             "breadcrumbs": breadcrumbs,
+            "origin": _origin(document, user=request.user),
         },
     )
+
+
+def _origin(document, *, user) -> str:
+    """Which model the document came from and who issued it, in one line."""
+    from skeleton.web.people import people_labels
+
+    from .app_templates import app_document_templates
+
+    model = document.template or app_document_templates().get(document.template_code)
+    parts = [str(model.name)] if model is not None else []
+    person = people_labels([document.requested_by_id], actor=user).get(str(document.requested_by_id))
+    if person:
+        parts.append(gettext("emitido por %(person)s") % {"person": person})
+    return " · ".join(parts)
 
 
 @tenant_page()
@@ -771,7 +836,7 @@ def document_status(request, organization_id, document_id):
         return operation_status_response("failed", document_failure(document.error_code), page)
     if document.state == document.State.RENDERING:
         return operation_status_response("running", gettext("Gerando o PDF…"))
-    return operation_status_response("pending", gettext("Na fila para gerar o PDF…"))
+    return operation_status_response("pending", gettext("Preparando o PDF…"))
 
 
 @tenant_page()
@@ -820,14 +885,14 @@ def _record_url(organization_id: Any, spec: Any, record: Any) -> str:
     )
 
 
-def _record_crumbs(organization_id: Any, spec: Any, record: Any, label: str) -> list[dict[str, str]]:
+def _record_crumbs(organization_id: Any, spec: Any, record: Any, label: str = "") -> list[dict[str, str]]:
     from skeleton.web.presentation import safe_record_label
     from skeleton.web.views import record_breadcrumbs
 
     return [
         *record_breadcrumbs(spec, organization_id),
         {"label": safe_record_label(record, spec), "url": _record_url(organization_id, spec, record)},
-        {"label": label, "url": ""},
+        *([{"label": label, "url": ""}] if label else []),
     ]
 
 
@@ -836,6 +901,7 @@ def _record_crumbs(organization_id: Any, spec: Any, record: Any, label: str) -> 
 def record_panel(request, organization_id, table_key, sysid):
     """The record's documents, for the deferred region of its page (#1188)."""
     from skeleton.web.fragments import render_fragment
+    from skeleton.web.presentation import safe_record_label
 
     from .services import can_issue, document_spec, documents_for, readable_target
 
@@ -852,8 +918,9 @@ def record_panel(request, organization_id, table_key, sysid):
             "rows": rows[:PANEL_ROWS],
             "more": len(rows) > PANEL_ROWS,
             "can_issue": can_issue(spec, record, user=request.user),
+            "breadcrumbs": _record_crumbs(organization_id, spec, record),
         },
-        title=gettext("Documentos"),
+        title=gettext("Documentos de %(record)s") % {"record": safe_record_label(record, spec)},
         back_url=_record_url(organization_id, spec, record),
     )
 
@@ -903,6 +970,8 @@ def issue_page(request, organization_id, table_key, sysid):
 
     The template is chosen first, by links (``?template=``), because the text starts as its body.
     """
+    from skeleton.web.presentation import safe_record_label
+
     from .services import document_spec, issuable_target, issue, offered_templates
 
     spec = document_spec(table_key)
@@ -918,6 +987,7 @@ def issue_page(request, organization_id, table_key, sysid):
         "record": record,
         "offered": offered,
         "chosen": chosen,
+        "record_label": safe_record_label(record, spec),
         "record_url": _record_url(organization_id, spec, record),
         "breadcrumbs": _record_crumbs(organization_id, spec, record, gettext("Emitir documento")),
     }
@@ -946,7 +1016,7 @@ def issue_page(request, organization_id, table_key, sysid):
             except ValidationError as error:
                 status = _apply_error(form, error)
             else:
-                messages.success(request, gettext("Documento na fila para gerar o PDF."))
+                messages.success(request, gettext("O PDF fica pronto em instantes."))
                 return redirect("documents:document", organization_id=organization_id, document_id=document.pk)
         else:
             status = 400

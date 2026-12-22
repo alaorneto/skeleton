@@ -1,5 +1,7 @@
 """Regions and heading of the organization's home filled by apps (#1483), on PostgreSQL with the runtime role."""
 
+import re
+
 import pytest
 from django.core.exceptions import PermissionDenied
 from django.db import connection
@@ -13,6 +15,8 @@ from tests.support import login
 
 pytestmark = [pytest.mark.usefixtures("skeleton_db"), pytest.mark.needs_example_app]
 TEMPLATE = "example_notes/widgets/recent.html"
+# The core greets by the hour, or welcomes who has just arrived (#1484); an app's heading comes first.
+GREETING = re.compile(r"<h1>(?:Bom dia|Boa tarde|Boa noite|Boas-vindas)")
 
 
 @pytest.fixture
@@ -69,7 +73,10 @@ def test_regions_are_for_the_people_they_name(scenario, add, subtests):
     with subtests.test("another organization, with the app off"), scenario.application_disabled(scenario.b):
         response = home(scenario.admin_b, scenario.b)
         assert shown(response) == {"now": [], "main": [], "side": []}
-        assert [block["type"] for block in response.context["blocks"]] == ["apps", "tasks", "notifications"]
+        # No app is on: the way to the apps comes to the main column (#1484).
+        assert [block["type"] for block in response.context["blocks"]] == ["tasks", "apps"]
+        assert response.context["side_blocks"] == []
+        assert response.context["welcome"]  # Nothing waits for who has just arrived (#1484).
 
 
 def test_the_core_home_stays_without_main_content(scenario, add):
@@ -82,7 +89,8 @@ def test_the_core_home_stays_without_main_content(scenario, add):
     add("refused", "main", context=refused)
     response = home(scenario.member, scenario.a)
     assert shown(response) == {"now": ["next"], "main": [], "side": []}
-    assert [block["type"] for block in response.context["blocks"]] == ["apps", "tasks", "notifications"]
+    assert [block["type"] for block in response.context["blocks"]] == ["tasks", "notifications"]
+    assert [block["type"] for block in response.context["side_blocks"]] == ["apps"]
 
 
 def test_a_failure_costs_only_its_box(scenario, add):
@@ -145,14 +153,14 @@ def test_the_heading_of_the_home_for_a_person(scenario, add, subtests):
         html = home(scenario.member, scenario.a).content.decode()
         assert "<h1>Boa tarde, Ana</h1>" in html and "3 pendências hoje" in html
     with subtests.test("someone else"):
-        assert f"<h1>{scenario.a.name}</h1>" in home(scenario.admin_a, scenario.a).content.decode()
+        assert GREETING.search(home(scenario.admin_a, scenario.a).content.decode())
     with subtests.test("app off"), scenario.application_disabled():
-        assert f"<h1>{scenario.a.name}</h1>" in home(scenario.member, scenario.a).content.decode()
+        assert GREETING.search(home(scenario.member, scenario.a).content.decode())
     with subtests.test("text is escaped and an error costs only the heading"):
         dashboard_widgets._headings["example_notes"] = (100, lambda *, actor: HomeHeading("<b>x</b>"))
         assert "&lt;b&gt;x&lt;/b&gt;" in home(scenario.member, scenario.a).content.decode()
         dashboard_widgets._headings["example_notes"] = (100, lambda *, actor: "text")
-        assert f"<h1>{scenario.a.name}</h1>" in home(scenario.member, scenario.a).content.decode()
+        assert GREETING.search(home(scenario.member, scenario.a).content.decode())
 
 
 def test_the_check_reports_a_bad_region(add):

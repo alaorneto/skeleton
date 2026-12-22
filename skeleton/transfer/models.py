@@ -37,6 +37,9 @@ class TransferJob(OperationalRecord):
     state = models.CharField(max_length=16, choices=State.choices, default=State.QUEUED)
     row_count = models.PositiveIntegerField(default=0)
     error_count = models.PositiveIntegerField(default=0)
+    # What an import creates and changes: the forecast of the preview, then what was written (#1488).
+    created_count = models.PositiveIntegerField(default=0, db_default=0)
+    updated_count = models.PositiveIntegerField(default=0, db_default=0)
     error_code = models.CharField(max_length=64, blank=True, default="")
     file_key = models.CharField(max_length=300, blank=True, default="")
     report_key = models.CharField(max_length=300, blank=True, default="")

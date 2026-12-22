@@ -1,17 +1,19 @@
-{% extends 'skeleton/web/base.html' %}{% load i18n %}
-{% block title %}{% translate "Importar CSV" %} · {{ site_name }}{% endblock %}
+{% extends 'skeleton/web/base.html' %}{% load i18n skeleton_format %}
+{% block title %}{{ title }} · {{ site_name }}{% endblock %}
 {% block content %}
-<div>
-<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{{ title }}</p><h1>{% translate "Importar CSV" %}</h1><p class="page-description">{% translate "Uma prévia valida cada linha sem gravar nada. Você confirma depois, e a importação só é aplicada se todas as linhas passarem." %}</p></div></div>
+<div class="page-header"><div class="min-w-0">{% include "skeleton/web/components/breadcrumbs.html" %}<h1>{{ title }}</h1><p class="page-description">{% translate "Primeiro você confere; nada é gravado antes disso." %}</p></div><nav class="toolbar" aria-label="{% translate "Ações" %}"><a class="btn btn-secondary" href="{% url 'transfer:import-start' organization_id %}">{% include "skeleton/web/components/icon.html" with name="tables"|concept_icon class="size-4" only %}{% translate "Escolher outro cadastro" %}</a></nav></div>
+{% include "skeleton/web/components/flow-steps.html" %}
 {% include "skeleton/web/components/error-summary.html" with errors=errors title=_("Verifique o arquivo") %}
-<section class="card">
-  <h2>{% translate "Formato" %}</h2>
-  <p class="mt-2 text-sm/6 text-body">{% translate "UTF-8, separado por ponto e vírgula ou vírgula, com o cabeçalho na primeira linha. Uma linha sem sysid cria um registro; com sysid, atualiza e precisa da revision exportada." %}</p>
-  <p class="mt-2 text-sm/6 text-body">{% translate "Colunas aceitas:" %} {% for column in columns %}<code>{{ column }}</code>{% if not forloop.last %}, {% endif %}{% endfor %}</p>
-  <form class="mt-5" method="post" enctype="multipart/form-data">{% csrf_token %}
-    <label class="mb-2 block text-sm font-medium text-heading" for="import-file">{% translate "Arquivo CSV" %}</label>
-    <div class="toolbar"><input id="import-file" type="file" name="file" accept=".csv,text/csv" required><button class="btn btn-primary" type="submit">{% include "skeleton/web/components/icon.html" with name="arrow-up-tray" class="size-4" only %}{% translate "Enviar para prévia" %}</button></div>
-  </form>
+<section class="card" aria-labelledby="prepare-heading">
+  <h2 id="prepare-heading">{% translate "Prepare a planilha" %}</h2>
+  <ul class="pending-list mt-3">
+    <li class="pending-item"><span class="pending-text"><span class="pending-title">{% translate "Planilha de exemplo" %}</span><span class="pending-detail">{% translate "Já vem com as colunas certas e duas linhas preenchidas." %}</span></span><a class="btn btn-soft btn-sm shrink-0" href="{% url 'transfer:import-example' organization_id table_key %}">{% include "skeleton/web/components/icon.html" with name="transfers"|concept_icon class="size-4" only %}{% translate "Baixar exemplo" %}</a></li>
+    <li class="pending-item"><span class="pending-text"><span class="pending-title">{% translate "Colunas" %}</span><span class="pending-detail">{{ columns }}.</span></span></li>
+    <li class="pending-item"><span class="pending-text"><span class="pending-title">{% translate "Para alterar o que já existe" %}</span><span class="pending-detail">{% blocktranslate %}Exporte a lista, mantenha as colunas {{ identifier }} e {{ revision }} e apague as colunas que não estão acima.{% endblocktranslate %}</span></span></li>
+  </ul>
 </section>
-</div>
+<form class="card mt-6" method="post" enctype="multipart/form-data">{% csrf_token %}
+  <div class="form-field"><label for="import-file"><span class="field-label">{% translate "Escolha a planilha em CSV" %}</span></label><input id="import-file" type="file" name="file" accept=".csv,text/csv" required aria-describedby="import-file-help"><div class="helptext" id="import-file-help">{% translate "Salve como CSV UTF-8 no seu editor de planilhas. A conferência leva alguns segundos; se fechar a página, ela fica em Importações e exportações." %}</div></div>
+  <div class="form-actions"><a class="btn btn-secondary" href="{% url 'transfer:list' organization_id %}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button class="btn btn-primary" type="submit">{% include "skeleton/web/components/icon.html" with name="arrow-up-tray" class="size-4" only %}{% translate "Conferir planilha" %}</button></div>
+</form>
 {% endblock %}

@@ -57,7 +57,14 @@ def global_search(request, organization_id):
                 else "",
             }
         )
-    context.update(term=term, searched=True, groups=groups, max_limit=MAX_LIMIT)
+    context.update(
+        term=term,
+        searched=True,
+        groups=groups,
+        max_limit=MAX_LIMIT,
+        total=sum(len(group["hits"]) for group in groups),
+        partial=any(group.has_more for group in found),
+    )
     return render(request, "skeleton/web/search.html", context)
 
 

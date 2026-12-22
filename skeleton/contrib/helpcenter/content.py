@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from django.utils.safestring import mark_safe
+from django.utils.translation import ngettext
 
 from skeleton.common.markdown import Heading, headings, render_html
 from skeleton.system.help import HelpArticle, HelpCatalog, effective_help_catalog, help_catalog, person_help_catalog
@@ -134,6 +135,50 @@ def by_category(catalog: HelpCatalog) -> list[tuple[Any, tuple[HelpArticle, ...]
         (category, tuple(article for article in catalog.articles if article.category == category.id))
         for category in catalog.categories
     ]
+
+
+START_LIMIT = 3
+JOIN_CATEGORY = "conta-e-entrada"
+
+
+def start(catalog: HelpCatalog, *, joined: bool = True) -> tuple[HelpArticle, ...]:
+    """The first articles to read (#1491): for everyone, in the catalog's order, never administration.
+
+    ``joined=False`` starts with how to enter an organization, which is what the person needs first.
+    """
+    items = [article for article in catalog.articles if article.audience == "member"]
+    if not joined:
+        items.sort(key=lambda article: article.category != JOIN_CATEGORY)
+    return tuple(items[:START_LIMIT])
+
+
+def description(articles: tuple[HelpArticle, ...]) -> str:
+    """What a category is about, in the titles of its first articles."""
+    titles = [article.title for article in articles[:3]]
+    more = len(articles) - len(titles)
+    if not titles:
+        return ""
+    text = ", ".join(titles)
+    if more:
+        return ngettext("%(titles)s e mais %(more)s artigo.", "%(titles)s e mais %(more)s artigos.", more) % {
+            "titles": text,
+            "more": more,
+        }
+    return f"{text}."
+
+
+def administrators(*, actor: Any) -> tuple[Any, ...]:
+    """Who administers the organization, when it chose to say so in the app's configuration (#1491)."""
+    from skeleton.service_api.applications import ApplicationService
+    from skeleton.service_api.organizations import OrganizationService
+
+    if (
+        not ApplicationService()
+        .my_configuration(actor=actor, app_label="skeleton_helpcenter")
+        .get("show_administrators")
+    ):
+        return ()
+    return OrganizationService().administrators(actor=actor, limit=5)
 
 
 # --- Article sources of other apps -------------------------------------------------------------

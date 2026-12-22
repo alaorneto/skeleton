@@ -79,17 +79,17 @@ def registered_center(*, account=True, platform=False):
 
 
 @contextmanager
-def catalog_with_route(route):
+def catalog_with_route(route, *, app_label="example_notes", audience="member"):
     article = HelpArticle(
-        key="example_notes/notas",
-        app_label="example_notes",
+        key=f"{app_label}/notas",
+        app_label=app_label,
         app_name="Anotações",
         slug="notas",
         title="Notas",
         category="geral",
         summary="",
         keywords=(),
-        audience="member",
+        audience=audience,
         routes=(route,),
         order=1,
         body="# Notas\n",
@@ -183,9 +183,15 @@ def test_outside_an_organization_the_center_answers_at_help(scenario, subtests):
         with subtests.test("/platform/help/ redirects, keeping from"):
             response = admin.get(reverse("platform:help:home"), {"from": "platform:overview"})
             assert response.status_code == 302 and response["Location"] == f"{url}?from=platform%3Aoverview"
-        with subtests.test("nothing to read: no button"):
-            outsider = login(scenario.outsider)
-            assert BUTTON not in outsider.get(reverse("web:home")).content.decode()
+        # In no organization: the center's own articles say how to get into one (#1491).
+        outsider = login(scenario.outsider)
+        with subtests.test("no organization: the center's own member articles"):
+            assert BUTTON in outsider.get(reverse("web:home")).content.decode()
+    with registered_center():
+        for case in ({"app_label": "other_app"}, {"audience": "organization_admin"}, {"audience": "platform"}):
+            with subtests.test("no organization and nothing to read: no button", **case):
+                with catalog_with_route("platform:overview", **case):
+                    assert BUTTON not in outsider.get(reverse("web:home")).content.decode()
     with registered_center(account=False):
         admin = login(scenario.admin_b)
         assert admin.get("/help/").status_code == 404

@@ -178,3 +178,35 @@ def test_check_e073_reports_the_channel_problems(channel):
     assert [error.msg for error in support_channel_checks()] == [
         "not_installed: the owner of the support channel is not an installed app"
     ]
+
+
+def test_the_queue_orders_by_who_waits_and_counts(setup):
+    platform, _, admin_b, org_b = setup
+    service = PlatformSupportService()
+    tickets = {name: uuid4() for name in ("low", "old", "new", "urgent", "answered", "done")}
+    with acting_as(admin_b, org_b) as actor:
+        opened(service, actor, tickets["low"], code="T-low", priority="low")
+        opened(service, actor, tickets["old"], code="T-old", priority="normal")
+        opened(service, actor, tickets["new"], code="T-new", priority="normal")
+        opened(service, actor, tickets["urgent"], code="T-urgent", priority="urgent")
+        opened(service, actor, tickets["answered"], code="T-answered", awaiting="organization")
+        opened(service, actor, tickets["done"], code="T-done", awaiting="nobody", closed_at=timezone.now())
+    with global_request(platform):
+        waiting = service.queue(actor=platform, awaiting="platform").items
+        assert [line.code for line in waiting] == ["T-urgent", "T-old", "T-new", "T-low"]
+        assert [line.code for line in service.queue(actor=platform, awaiting="organization").items] == ["T-answered"]
+        assert [line.code for line in service.queue(actor=platform, only_closed=True).items] == ["T-done"]
+        totals = service.queue_totals(actor=platform)
+        assert (totals.waiting_platform, totals.urgent, totals.waiting_organization) == (4, 1, 1)
+        assert totals.oldest_since == min(line.awaiting_since for line in waiting)
+    since = {line.code: line.awaiting_since for line in waiting}
+    with acting_as(admin_b, org_b) as actor:
+        opened(service, actor, tickets["old"], code="T-old", priority="high")  # Another message, the same turn.
+        opened(service, actor, tickets["new"], code="T-new", awaiting="organization")
+    with global_request(platform):
+        kept = service.queue_entry(actor=platform, organization_id=org_b.pk, ticket_id=tickets["old"])
+        passed = service.queue_entry(actor=platform, organization_id=org_b.pk, ticket_id=tickets["new"])
+        assert kept.awaiting_since == since["T-old"] and kept.last_activity_at > since["T-old"]
+        assert passed.awaiting_since > since["T-new"]
+    with global_request(admin_b), pytest.raises(Forbidden):
+        service.queue_totals(actor=admin_b)

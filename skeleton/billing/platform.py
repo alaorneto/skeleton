@@ -145,12 +145,14 @@ def _meter_statuses() -> list[Any]:
 
 def account_snapshot(user: Any, organization_id: Any) -> dict[str, Any]:
     """What the platform page shows of one organization's billing (read only)."""
+    from . import standing
     from .models import Invoice, Payment
 
     with _in_organization(user, organization_id):
         subscription = engine.current_subscription()
         return {
             "account": engine.account(),
+            "standing": standing.of_organizations((organization_id,)).get(organization_id),
             "subscription": subscription,
             "items": list(engine.live_items(subscription, now=engine.clock(), statuses=("active", "pending")))
             if subscription
@@ -159,6 +161,45 @@ def account_snapshot(user: Any, organization_id: Any) -> dict[str, Any]:
             "payments": list(Payment.objects.select_related("invoice").order_by("-created_at")[:50]),
             "meters": _meter_statuses() if subscription else [],
         }
+
+
+def monthly_change(user: Any, organization_id: Any, bundle: Any) -> dict[str, Any]:
+    """The monthly fee of the packages now and with ``bundle`` (a new base package or one more add-on).
+
+    What is contracted keeps the price it was contracted with; ``bundle`` comes at the current
+    one. Vouchers and overages stay out. ``before`` or ``after`` is ``None`` when a package has
+    no price in the account's currency.
+    """
+    from skeleton.system.product_packages import BASE, organization_packages
+
+    from .packages import active_amounts
+
+    with _in_organization(user, organization_id):
+        subscription = engine.current_subscription()
+        account = engine.account()
+        currency = account.currency if account is not None else engine.default_currency()
+        contracted = (
+            {
+                item.price.product.bundle_id: item.price.unit_amount
+                for item in engine.live_items(subscription, now=engine.clock(), statuses=("active", "pending"))
+            }
+            if subscription
+            else {}
+        )
+    packages = organization_packages(organization_id)
+    held = [row.pk for row in (packages.base, *packages.addons) if row is not None]
+    current = active_amounts([*held, bundle.pk], currency)
+    kept = [pk for pk in held if bundle.kind != BASE or packages.base is None or pk != packages.base.pk]
+
+    def total(ids: list[Any], extra: list[int | None]) -> int | None:
+        amounts = [contracted.get(pk, current.get(pk)) for pk in ids] + extra
+        return None if any(amount is None for amount in amounts) else sum(amount or 0 for amount in amounts)
+
+    return {
+        "currency": currency,
+        "before": total(held, []),
+        "after": total(kept, [current.get(bundle.pk)]),
+    }
 
 
 def mark_paid_offline(
@@ -201,15 +242,28 @@ def void(user: Any, organization_id: Any, invoice_id: Any, *, reason: str, now: 
 
 
 def extend_access(
-    user: Any, organization_id: Any, *, until: datetime | None, reason: str, now: datetime | None = None
+    user: Any,
+    organization_id: Any,
+    *,
+    until: datetime | None,
+    reason: str,
+    now: datetime | None = None,
+    expected_revision: int | None = None,
 ) -> Any:
-    """Keep (or stop keeping, with ``until=None``) the organization active whatever it owes."""
+    """Keep (or stop keeping, with ``until=None``) the organization active whatever it owes.
+
+    ``expected_revision`` is the revision of the billing account the person saw (#1491).
+    """
+    from skeleton.common.exceptions import ConcurrentUpdate
+
     from .dunning import refresh_access
 
     note = require_reason(reason)
     with _in_organization(user, organization_id):
         account = engine.ensure_account()
         account = engine.account(lock=True)
+        if expected_revision is not None and account.revision != expected_revision:
+            raise ConcurrentUpdate("The billing account changed.")
         account.access_override_until = until
         account.access_override_reason = note if until else ""
         account.save(update_fields={"access_override_until", "access_override_reason"})

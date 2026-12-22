@@ -1,27 +1,27 @@
 {% extends "skeleton/web/platform/updates/base.html" %}
-{% load i18n skeleton_deferred %}{% block extrahead %}{% if plan_state == 'preparing' %}<noscript><meta http-equiv="refresh" content="3"></noscript>{% endif %}{% endblock %}
-{% block step_title %}{% translate "Conferir o impacto" %}{% endblock %}
-{% block crumb %}{% translate "Conferir o impacto" %}{% endblock %}
-{% block heading %}{% translate "Conferir o impacto" %}{% endblock %}
-{% block description %}{% translate "Veja o que muda e o risco antes de seguir para a aprovação. Nada foi aplicado." %}{% endblock %}
+{% load i18n skeleton_deferred skeleton_format %}{% comment %}Conferir e aprovar na mesma tela (#1492): o que muda, o risco e o botão que inicia, preso ao digest mostrado aqui. Guardar para depois deixa o plano em Atualizações.{% endcomment %}{% block extrahead %}{% if plan_state == 'preparing' %}<noscript><meta http-equiv="refresh" content="3"></noscript>{% endif %}{% endblock %}
+{% block step_title %}{{ plan_title }}{% endblock %}
+{% block crumb %}{{ plan_title }}{% endblock %}
+{% block heading %}{{ plan_title }}{% endblock %}
+{% block description %}{% if plan_state == 'preparing' %}{% translate "O agente prepara a conferência numa cópia da instalação. O site continua no ar." %}{% elif stale %}{% translate "A instalação mudou enquanto o plano estava na tela. Nada foi aplicado." %}{% else %}{% translate "Tudo pronto. Nada foi aplicado ainda." %}{% endif %}{% endblock %}
 {% block step %}
 {% if plan_state == 'preparing' %}
 {% operation_status "platform:updates-preview-status" plan_id message=preparing_message %}
 <p class="helptext mt-4">{% translate "Uma preparação presa impede qualquer outra prévia." %} <a href="{% url 'platform:updates-repair' kind='cancel-preparation' %}">{% translate "Cancelar a preparação" %}</a></p>
 {% else %}
+{% if stale %}<div class="message warning mb-5" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% translate "Este plano venceu: outra operação mudou a instalação depois que ele foi preparado, e o agente não o aplicaria. Prepare a atualização de novo para ver o impacto atual." %}</div></div>{% endif %}
 {% for warning in theme_warnings %}{% if warning.active %}<div class="message warning mb-4" role="status">{% include "skeleton/web/components/icon.html" with name="warning" %}<div class="min-w-0">{% blocktranslate trimmed with name=warning.active %}O tema ativo da instância ({{ name }}) vem desta app. Depois da desinstalação, a instância volta ao tema do núcleo, a menos que você ative outro tema antes em{% endblocktranslate %} {% if platform_admin %}<a href="{% url 'platform:appearance' %}">{% translate "Aparência" %}</a>{% else %}{% translate "Aparência" %}{% endif %}.</div></div>{% endif %}<div class="message info mb-4" role="status">{% include "skeleton/web/components/icon.html" with name="info" %}<div class="min-w-0">{% blocktranslate trimmed with app=warning.app names=warning.names %}A app {{ app }} traz temas da instância ({{ names }}). Eles saem do catálogo com a desinstalação.{% endblocktranslate %}</div></div>{% endfor %}
-<div class="grid gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
+<div class="grid gap-5 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
 <div class="min-w-0 space-y-6">
-  {% include "skeleton/web/platform/updates/plan-summary.html" %}
+  {% include "skeleton/web/platform/updates/plan-summary.html" with announce=True %}
   {% include "skeleton/web/platform/updates/plan-details.html" with plan=plan %}
+  {% if stale %}<div class="form-actions"><a class="btn btn-primary" href="{{ area_meta.url }}">{% include "skeleton/web/components/icon.html" with name="tasks"|concept_icon class="size-4" only %}{% translate "Preparar de novo" %}</a></div>
+  {% else %}<form method="post" aria-label="{% translate "Aprovar e iniciar" %}">{% csrf_token %}{% include "skeleton/web/components/form-fields.html" with form=approval_form %}
+    <div class="form-actions"><a class="btn btn-ghost" href="{{ area_meta.url }}">{% include "skeleton/web/components/icon.html" with name="arrow-left" class="size-4" only %}{% translate "Voltar" %}</a><button type="submit" name="intent" value="keep" class="btn btn-secondary" data-busy-label="{% translate "Guardando o plano…" %}">{% include "skeleton/web/components/icon.html" with name="clock" class="size-4" only %}{% translate "Guardar para depois" %}</button><button type="submit" name="intent" value="approve" class="btn btn-primary" data-follow-up="{% translate "Abrindo o acompanhamento…" %}" data-busy-label="{% translate "Enviando ao agente…" %}">{% include "skeleton/web/components/icon.html" with name="check-circle" class="size-4" only %}{% translate "Aprovar e iniciar" %}</button></div>
+  </form>{% endif %}
 </div>
 <aside class="space-y-5">
-  <section class="card" aria-labelledby="preview-continue">
-    <h2 id="preview-continue" class="mb-3">{% translate "Plano pronto" %}</h2>
-    <p class="mb-4 text-sm/6 text-body">{% translate "Continue para a aprovação. O plano fica guardado aguardando você; se preparar outro para os mesmos componentes, este é substituído." %}</p>
-    <form method="post">{% csrf_token %}<button type="submit" class="btn btn-primary w-full" data-busy-label="{% translate "Guardando o plano…" %}">{% translate "Continuar para a aprovação" %}{% include "skeleton/web/components/icon.html" with name="arrow-right" %}</button></form>
-    <p class="mt-3"><a class="btn btn-ghost w-full" href="{{ area_meta.url }}">{% include "skeleton/web/components/icon.html" with name="arrow-left" class="size-4" only %}{% translate "Voltar sem guardar" %}</a></p>
-  </section>
+  {% if not stale %}{% include "skeleton/web/platform/updates/approval-aside.html" %}{% endif %}
   <details class="card">
     <summary class="font-medium text-heading">{% translate "Detalhes técnicos" %}</summary>
     <dl class="meta-list mt-3 sm:grid-cols-1!">

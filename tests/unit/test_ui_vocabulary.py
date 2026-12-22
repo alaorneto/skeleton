@@ -73,6 +73,7 @@ DESTRUCTIVE = (
     "Pedir a eliminação",
     "Rotacionar segredo",
     "Redefinir MFA",
+    "Redefinir os dois fatores",
     "Destravar",
 )
 # Labels that start like a destructive verb but switch a personal preference or are reversible with Undo (#1384).

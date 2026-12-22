@@ -65,6 +65,7 @@ class TicketSummary:
     opened_at: datetime
     last_activity_at: datetime
     closed_at: datetime | None
+    opened_by: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +130,7 @@ def _summary(ticket: Any) -> TicketSummary:
         opened_at=ticket.created_at,
         last_activity_at=ticket.last_activity_at,
         closed_at=ticket.closed_at,
+        opened_by=ticket.owner_id,
     )
 
 
@@ -262,12 +264,13 @@ class SupportService(ServiceAPI):
         *,
         actor: AbstractBaseUser,
         queue: str | None = None,
-        status: str | None = None,
+        status: str | tuple[str, ...] | None = None,
         mine: bool = False,
         page_size: int = 25,
         cursor: str | None = None,
     ) -> Page[TicketSummary]:
-        """The tickets the actor reads, the most recent activity first.
+        """The tickets the actor reads: the ones waiting for an answer of the actor first, then the
+        most recent activity.
 
         Autorização: ``read`` em cada chamado (quem abriu, os atendentes do grupo da fila e a
         administração da organização); um chamado da plataforma, só a administração e quem o
@@ -275,6 +278,8 @@ class SupportService(ServiceAPI):
         Erros: InvalidInput para status desconhecido ou cursor inválido.
         Efeitos: nenhum.
         """
+        from django.db.models import Case, IntegerField, Value, When
+
         from .models import Ticket
         from .services import readable
 
@@ -282,12 +287,15 @@ class SupportService(ServiceAPI):
         if queue is not None:
             rows = rows.filter(queue=queue)
         if status is not None:
-            if status not in Ticket.Status.values:
+            statuses = (status,) if isinstance(status, str) else tuple(status)
+            if not statuses or any(code not in Ticket.Status.values for code in statuses):
                 raise InvalidInput({"status": [gettext("Status desconhecido.")]})
-            rows = rows.filter(status=status)
+            rows = rows.filter(status__in=statuses)
         if mine:
             rows = rows.filter(owner_id=actor.pk)
-        rows = rows.order_by("-last_activity_at", "-sysid")
+        yours = When(owner_id=actor.pk, status=Ticket.Status.WAITING_REQUESTER, then=Value(0))
+        rows = rows.annotate(turn=Case(yours, default=Value(1), output_field=IntegerField()))
+        rows = rows.order_by("turn", "-last_activity_at", "-sysid")
         return paginate(rows, convert=_summary, page_size=page_size, cursor=cursor)
 
     @service_method(read_only=True, since=SINCE)

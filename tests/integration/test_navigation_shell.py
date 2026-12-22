@@ -51,7 +51,7 @@ def test_home_lists_organizations_without_the_header_switcher():
     home = client.get("/").content.decode()
     # The body lists the organizations; the header switcher would repeat them (#1326).
     assert 'id="organization-menu-button"' not in home and "Suas organizações" not in home
-    assert "Org nav-home" in home and "Abrir organização" in home
+    assert "Org nav-home" in home and "Nada esperando por você" in home
     # The bootstrap identity administers the platform: it reaches /platform/ from the page itself.
     assert 'href="/platform/" data-platform-link' in home
     # Other pages without a rail keep the switcher.
@@ -160,7 +160,7 @@ def test_audit_shows_the_actor_by_name_and_the_identifier_in_the_details():
     assert f'<span title="{actor.pk}">nav-audit</span>' in html
     assert actor.email not in html.split("<tbody>", 1)[1]  # The account menu shows it; the table never.
     # The full identifier lives in the row's details panel (#834).
-    assert f'<dt>Ator</dt><dd><code class="uuid">{actor.pk}</code></dd>' in html
+    assert f'<dt>Quem</dt><dd><code class="uuid">{actor.pk}</code></dd>' in html
 
 
 def test_person_filter_names_members_and_hides_the_rest():
@@ -208,7 +208,7 @@ def test_jobs_filter_bar_offers_clear_only_with_a_filter():
     plain = client.get("/platform/jobs/").content.decode()
     clear = re.compile(r"</svg>\s*Limpar</a>")
     assert 'class="filter-bar"' in plain and 'class="stat-grid"' in plain and not clear.search(plain)
-    filtered = client.get("/platform/jobs/?state=dead").content.decode()
+    filtered = client.get("/platform/jobs/?state=all").content.decode()
     assert clear.search(filtered)
 
 

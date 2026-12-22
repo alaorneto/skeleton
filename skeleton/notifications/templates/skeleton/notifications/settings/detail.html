@@ -6,26 +6,23 @@
   <div class="min-w-0">
     {% include 'skeleton/web/components/breadcrumbs.html' %}
     <h1>{{ kind.label }}</h1>
+    <p class="mt-2 flex flex-wrap gap-2">{% if kind.mandatory %}{{ "mandatory"|marker }}{% elif config.enabled %}{{ "enabled"|status_badge:"notifications" }}{% else %}{{ "disabled"|status_badge:"notifications" }}{% endif %}{% if config.locked_enabled %} {{ "platform_defined"|marker }}{% endif %}</p>
     <p class="page-description">{% if kind.description %}{{ kind.description }}{% else %}{% translate "Como este aviso é enviado aos membros da organização." %}{% endif %}</p>
   </div>
 </div>
 {% include "skeleton/web/components/error-summary.html" with title=_("Verifique os dados informados") errors=error_list extra_class="mb-6" %}
 
-<section class="card" aria-labelledby="org-sending-heading">
-  <h2 id="org-sending-heading" class="section-heading">{% translate "Envio" %}</h2>
-  <p class="text-sm/6 text-body">{% if config.enabled %}{{ "enabled"|status_badge:"notifications" }}{% else %}{{ "disabled"|status_badge:"notifications" }}{% endif %}{% if kind.mandatory %} {{ "mandatory"|marker }}{% endif %}{% if config.locked_enabled %} {{ "platform_defined"|marker }}{% endif %}</p>
-  <p class="mt-2 text-sm/6 text-body">
-  {% if config.reason == "mandatory" %}{% translate "Aviso obrigatório: sempre chega a quem deve recebê-lo." %}
-  {% elif config.reason == "platform_type" %}{% translate "Definido pela plataforma. Cada pessoa ainda escolhe como recebe nas preferências." %}
-  {% elif config.reason == "instance_disabled" %}{% translate "A plataforma desligou este aviso: nenhuma organização o envia." %}
-  {% elif config.locked_enabled %}{% translate "Definido pela plataforma." %}
-  {% elif config.enabled %}{% translate "Os membros recebem este aviso, cada um pelos canais que escolheu." %}
-  {% else %}{% translate "Desligado: nenhum membro da organização recebe este aviso." %}{% endif %}</p>
-  {% if config.can_disable and not config.locked_enabled and config.reason != "instance_disabled" %}
-  {% if config.enabled %}<div class="form-actions"><a class="btn btn-danger-outline" href="{% url 'notifications:organization-setting-switch' organization_id kind.code 'disable' %}">{% include "skeleton/web/components/icon.html" with name="no_access"|concept_icon class="size-4" only %}{% translate "Desligar para todos" %}</a></div>
-  {% else %}<form method="post" action="{% url 'notifications:organization-setting-switch' organization_id kind.code 'enable' %}" class="form-actions">{% csrf_token %}<input type="hidden" name="revision" value="{% if config.setting %}{{ config.setting.revision }}{% endif %}"><button type="submit" class="btn btn-soft">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Ligar aviso" %}</button></form>{% endif %}
-  {% endif %}
-</section>
+{% if off_panel %}{% include "skeleton/web/components/now-panel.html" with eyebrow=_("Aviso desligado") title=off_panel.title detail=off_panel.detail primary=off_panel.primary %}
+{% else %}<section aria-labelledby="org-sending-heading">
+  <h2 id="org-sending-heading" class="section-heading">{% translate "Quem recebe" %}</h2>
+  {% if config.reason == "mandatory" %}<p class="help mb-3">{% translate "Aviso obrigatório: sempre chega a quem deve recebê-lo." %}</p>
+  {% elif config.reason == "platform_type" %}<p class="help mb-3">{% translate "Definido pela plataforma. Cada pessoa ainda escolhe como recebe nas preferências." %}</p>
+  {% elif config.locked_enabled %}<p class="help mb-3">{% translate "Definido pela plataforma: a organização não pode desligar." %}</p>{% endif %}
+  {% if recipients %}<ul class="pending-list">
+    {% if recipients.uses_email %}<li class="pending-item"><span class="pending-text"><span class="pending-title">{% translate "Só incomoda no e-mail?" %}</span><span class="pending-detail">{% translate "Cada pessoa desliga o e-mail em Minha conta, Notificações. O aviso continua no sistema." %}</span></span>{% include "skeleton/web/components/copy-button.html" with value=recipients.preferences_url label=_("Copiar link") only %}</li>{% endif %}
+    <li class="pending-item"><span class="pending-text"><span class="pending-title">{% blocktranslate count total=recipients.total %}Ligado para {{ total }} pessoa{% plural %}Ligado para {{ total }} pessoas{% endblocktranslate %}</span><span class="pending-detail">{{ recipients.text }}</span></span>{% if recipients.disable %}{% include "skeleton/web/components/row-action.html" with action=recipients.disable variant="soft" small=True %}{% endif %}</li>
+  </ul>{% else %}<p class="text-sm/6 text-body">{% translate "Vai por e-mail para pessoas de fora da organização." %}</p>{% endif %}
+</section>{% endif %}
 
 <section class="card mt-6" aria-labelledby="org-text-heading">
   <h2 id="org-text-heading" class="section-heading">{% translate "Texto" %}</h2>
@@ -34,8 +31,7 @@
   {% for text in texts %}<div class="mt-4 rounded-base border border-default p-4"><p class="text-xs font-medium text-body-subtle">{{ text.language_label }}</p><p class="mt-1 font-semibold text-heading">{{ text.preview_title }}</p>{% if text.preview_body %}<p class="mt-1 text-sm/6 text-body">{{ text.preview_body|linebreaksbr }}</p>{% endif %}</div>{% endfor %}
   {% else %}
   {% if config.locked_text %}<p class="text-sm/6 text-body">{% translate "Definido pela plataforma." %}</p>{% endif %}
-  <p class="helptext">{% translate "Marcadores que você pode usar:" %}</p>
-  <ul class="mt-2 space-y-1 text-sm/6 text-body">{% for field in fields %}<li><code>{{ field.placeholder }}</code> — {{ field.label }}</li>{% endfor %}</ul>
+  <details><summary class="cursor-pointer text-sm/6 font-medium text-body">{% translate "Marcadores que você pode usar" %}</summary><p class="helptext mt-2">{% translate "Cada um é trocado pelo dado certo na hora do envio." %}</p><ul class="mt-2 space-y-1 text-sm/6 text-body">{% for field in fields %}<li><code>{{ field.placeholder }}</code> — {{ field.label }}</li>{% endfor %}</ul></details>
   {% for text in texts %}
   <form method="post" action="{% url 'notifications:organization-setting-text' organization_id kind.code text.language %}" class="mt-6 border-t border-default pt-6" aria-labelledby="org-text-{{ text.language }}">
     {% csrf_token %}<input type="hidden" name="revision" value="{% if text.row %}{{ text.row.revision }}{% endif %}">
@@ -44,10 +40,10 @@
     {% for name, items in text.errors.items %}{% if name != "title" and name != "body" %}<ul class="errorlist nonfield">{% for error in items %}<li>{{ error }}</li>{% endfor %}</ul>{% endif %}{% endfor %}
     <div class="form-stack mt-3">
       <div class="form-field"><label for="org-title-{{ text.language }}">{% translate "Título" %}</label><input id="org-title-{{ text.language }}" name="title" maxlength="150" required value="{{ text.title }}"{% if text.errors.title %} aria-invalid="true" aria-describedby="org-title-{{ text.language }}_error"{% endif %}{% if config.locked_text %} disabled{% endif %}>{% if text.errors.title %}<ul class="errorlist" id="org-title-{{ text.language }}_error">{% for error in text.errors.title %}<li>{{ error }}</li>{% endfor %}</ul>{% endif %}</div>
-      <div class="form-field"><label for="org-body-{{ text.language }}">{% translate "Texto" %} <span class="optional">{% translate "(opcional)" %}</span></label><textarea id="org-body-{{ text.language }}" name="body" rows="4" maxlength="2000" aria-describedby="{% if text.errors.body %}org-body-{{ text.language }}_error{% else %}org-body-{{ text.language }}_helptext{% endif %}"{% if text.errors.body %} aria-invalid="true"{% endif %}{% if config.locked_text %} disabled{% endif %}>{{ text.body }}</textarea>{% if text.errors.body %}<ul class="errorlist" id="org-body-{{ text.language }}_error">{% for error in text.errors.body %}<li>{{ error }}</li>{% endfor %}</ul>{% else %}<p class="help" id="org-body-{{ text.language }}_helptext">{% translate "Os marcadores da lista acima são trocados pelos dados de cada envio." %}</p>{% endif %}</div>
+      <div class="form-field"><label for="org-body-{{ text.language }}">{% translate "Texto" %} <span class="optional">{% translate "(opcional)" %}</span></label><textarea id="org-body-{{ text.language }}" name="body" rows="4" maxlength="2000" aria-describedby="{% if text.errors.body %}org-body-{{ text.language }}_error{% else %}org-body-{{ text.language }}_helptext{% endif %}"{% if text.errors.body %} aria-invalid="true"{% endif %}{% if config.locked_text %} disabled{% endif %}>{{ text.body }}</textarea>{% if text.errors.body %}<ul class="errorlist" id="org-body-{{ text.language }}_error">{% for error in text.errors.body %}<li>{{ error }}</li>{% endfor %}</ul>{% else %}<p class="help" id="org-body-{{ text.language }}_helptext">{% translate "Pode usar os mesmos marcadores do título." %}</p>{% endif %}</div>
     </div>
-    <div class="mt-4 rounded-base border border-default p-4" aria-label="{% translate "Prévia" %}"><p class="text-xs font-medium text-body-subtle">{% translate "Prévia" %}</p><p class="mt-1 font-semibold text-heading">{{ text.preview_title }}</p>{% if text.preview_body %}<p class="mt-1 text-sm/6 text-body">{{ text.preview_body|linebreaksbr }}</p>{% endif %}</div>
-    {% if not config.locked_text %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Salvar texto" %}</button>{% if text.row %}<a class="btn btn-secondary" href="{% url 'notifications:organization-setting-text-restore' organization_id kind.code text.language %}">{% include "skeleton/web/components/icon.html" with name="restore" class="size-4" only %}{% translate "Restaurar texto padrão" %}</a>{% endif %}</div>{% endif %}
+    <div class="mt-4 rounded-base border border-default p-4" aria-label="{% translate "Como a pessoa vê" %}"><p class="text-xs font-medium text-body-subtle">{% translate "Como a pessoa vê" %}</p><p class="mt-1 font-semibold text-heading">{{ text.preview_title }}</p>{% if text.preview_body %}<p class="mt-1 text-sm/6 text-body">{{ text.preview_body|linebreaksbr }}</p>{% endif %}</div>
+    {% if not config.locked_text %}<div class="form-actions"><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{% translate "Salvar texto" %}</button>{% if text.row %}<a class="btn btn-secondary" href="{% url 'notifications:organization-setting-text-restore' organization_id kind.code text.language %}">{% include "skeleton/web/components/icon.html" with name="restore" class="size-4" only %}{% translate "Voltar ao texto padrão" %}</a>{% endif %}</div>{% endif %}
   </form>
   {% endfor %}
   {% endif %}

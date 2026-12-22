@@ -1,23 +1,30 @@
-{% extends "skeleton/web/platform/base.html" %}{% load skeleton_format %}
-{% load i18n %}{% block page_title %}{{ bundle.label }} · {{ subject.name }}{% endblock %}
+{% extends "skeleton/web/platform/base.html" %}
+{% load i18n billing skeleton_format %}{% block page_title %}{{ title }}{% endblock %}
 {% block content %}
-<div>
-<div class="page-header"><div class="min-w-0">
-  <nav class="breadcrumbs" aria-label="{% translate "Caminho" %}"><ol><li><a href="{% url 'platform:organizations' %}">{% translate "Organizações" %}</a></li><li><a href="{% url 'platform:organization' subject.pk %}">{{ subject.name }}</a></li><li><span aria-current="page">{% translate "Pacote" %}</span></li></ol></nav>
-  <h1>{% blocktranslate with bundle=bundle.label %}Atribuir o pacote {{ bundle }}{% endblocktranslate %}</h1>
-</div></div>
-<section class="card">
-  <dl class="meta-list">
-    <div><dt>{% translate "Apps que entram" %}</dt><dd>{{ preview.entering|join:", "|default:"—" }}</dd></div>
-    <div><dt>{% translate "Apps que saem" %}</dt><dd>{{ preview.leaving|join:", "|default:"—" }}</dd></div>
-    <div><dt>{% translate "Limite de membros" %}</dt><dd>{% if preview.members_before is None %}{% translate "ilimitado" %}{% else %}{{ preview.members_before }}{% endif %} → {% if preview.members_after is None %}{% translate "ilimitado" %}{% else %}{{ preview.members_after }}{% endif %}</dd></div>
-    <div><dt>{% translate "Armazenamento" %}</dt><dd>{% if preview.storage_before is None %}{% translate "ilimitado" %}{% else %}{{ preview.storage_before|filesizeformat }}{% endif %} → {% if preview.storage_after is None %}{% translate "ilimitado" %}{% else %}{{ preview.storage_after|filesizeformat }}{% endif %}</dd></div>
-  </dl>
-  {% if preview.over_limit %}<p class="message warning mt-4" role="status">{% blocktranslate with used=preview.members_used %}A organização tem {{ used }} membros: ficará acima do limite e novas entradas serão bloqueadas.{% endblocktranslate %}</p>{% endif %}
-  <form method="post" class="mt-5">{% csrf_token %}<input type="hidden" name="bundle" value="{{ bundle.code }}">
-    <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="lock_apps"> {% translate "Travar as apps do pacote (a organização não as desativa)" %}</label>
-    <div class="form-actions"><a class="btn btn-secondary" href="{% url 'platform:organization' subject.pk %}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="external_people"|concept_icon class="size-4" only %}{% translate "Atribuir pacote" %}</button></div>
-  </form>
-</section>
+<div class="page-header"><div class="min-w-0">{% include "skeleton/web/components/breadcrumbs.html" %}<h1>{{ title }}</h1><p class="page-description">{{ description }}</p></div></div>
+<form method="get" action="{{ action }}" class="card mb-6"><fieldset><legend class="mb-3 text-sm/6 font-semibold text-heading">{% if addon %}{% translate "Add-on" %}{% else %}{% translate "Pacote base" %}{% endif %}</legend>
+  <div class="choice-cards">{% for choice in choices %}<label class="choice-card"><input type="radio" name="bundle" value="{{ choice.bundle.code }}" required{% if choice.bundle == bundle or not bundle and choice.current %} checked{% endif %}><span class="choice-card-body"><span class="choice-card-title">{{ choice.bundle.label }}{% if choice.current %} {% translate "(atual)" %}{% endif %}</span><span class="choice-card-text">{{ choice.text }}</span></span></label>{% empty %}<p class="text-body-subtle">{% if addon %}{% translate "A organização já tem todos os add-ons publicados." %}{% else %}{% translate "Nenhum pacote base publicado." %}{% endif %} <a href="{% url 'platform:packages' %}">{% translate "Ver pacotes" %}</a></p>{% endfor %}</div></fieldset>
+  {% if choices %}<div class="form-actions"><button type="submit" class="btn btn-secondary">{% include "skeleton/web/components/icon.html" with name="eye" class="size-4" only %}{% translate "Conferir o que muda" %}</button></div>{% endif %}
+</form>
+{% if preview %}
+<div class="mb-6 grid gap-5 sm:grid-cols-2">
+  <section class="card" aria-labelledby="before-heading"><h2 id="before-heading" class="mb-4">{% if current %}{% blocktranslate with name=current.label %}Hoje, com {{ name }}{% endblocktranslate %}{% else %}{% translate "Hoje" %}{% endif %}</h2><dl class="meta-list">
+    <div><dt>{% translate "Limite de usuários" %}</dt><dd>{% if preview.members_before is None %}{% translate "Sem limite" %}{% else %}{{ preview.members_before }}{% endif %}</dd></div>
+    <div><dt>{% translate "Armazenamento" %}</dt><dd>{% if preview.storage_before is None %}{% translate "Sem limite" %}{% else %}{{ preview.storage_before|megabytes }} MB{% endif %}</dd></div>
+    {% if fees %}<div><dt>{% translate "Mensalidade" %}</dt><dd>{% if fees.before is None %}{% translate "Sem preço" %}{% else %}{{ fees.before|money:fees.currency }}{% endif %}</dd></div>{% endif %}
+    {% if not addon %}<div><dt>{% translate "Aplicativos que saem" %}</dt><dd>{{ leaving|join:", "|default:_("Nenhum") }}</dd></div>{% endif %}
+  </dl></section>
+  <section class="card" aria-labelledby="after-heading"><h2 id="after-heading" class="mb-4">{% blocktranslate with name=bundle.label %}Com {{ name }}{% endblocktranslate %}</h2><dl class="meta-list">
+    <div><dt>{% translate "Limite de usuários" %}</dt><dd>{% if preview.members_after is None %}{% translate "Sem limite" %}{% else %}{{ preview.members_after }}{% endif %}</dd></div>
+    <div><dt>{% translate "Armazenamento" %}</dt><dd>{% if preview.storage_after is None %}{% translate "Sem limite" %}{% else %}{{ preview.storage_after|megabytes }} MB{% endif %}</dd></div>
+    {% if fees %}<div><dt>{% translate "Mensalidade" %}</dt><dd>{% if fees.after is None %}{% translate "Sem preço" %}{% else %}{{ fees.after|money:fees.currency }}{% endif %}</dd></div>{% endif %}
+    <div><dt>{% translate "Aplicativos que entram" %}</dt><dd>{{ entering|join:", "|default:_("Nenhum") }}</dd></div>
+  </dl></section>
 </div>
+{% if preview.over_limit %}<p class="message warning mb-6" role="status">{% blocktranslate trimmed count used=preview.members_used %}A organização tem {{ used }} usuário: ela fica acima do limite e ninguém novo entra até sobrar vaga.{% plural %}A organização tem {{ used }} usuários: ela fica acima do limite e ninguém novo entra até sobrar vaga.{% endblocktranslate %}</p>{% endif %}
+{% if fees %}<p class="mb-6 text-sm/6 text-body-subtle">{% translate "A mensalidade não conta descontos de voucher nem uso acima do pacote." %}{% if not addon and fees.before is not None and fees.after is not None and fees.after < fees.before %} {% translate "Um pacote mais barato vale no fim do período já pago." %}{% endif %}</p>{% endif %}
+<form method="post" action="{{ action }}">{% csrf_token %}<input type="hidden" name="bundle" value="{{ bundle.code }}">{% if addon %}<input type="hidden" name="action" value="add">{% else %}
+  <label class="card flex items-center gap-2 text-sm"><input type="checkbox" name="lock_apps"> {% translate "Travar os aplicativos do pacote (a organização não os desliga)" %}</label>{% endif %}
+  <div class="form-actions"><a class="btn btn-secondary" href="{% url 'platform:organization' subject.pk %}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% if addon %}{% include "skeleton/web/components/icon.html" with name="plus" class="size-4" only %}{% translate "Adicionar add-on" %}{% else %}{% include "skeleton/web/components/icon.html" with name="refresh" class="size-4" only %}{% translate "Trocar pacote" %}{% endif %}</button></div>
+</form>{% endif %}
 {% endblock %}

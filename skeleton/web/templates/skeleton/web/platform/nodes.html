@@ -1,12 +1,12 @@
 {% extends "skeleton/web/platform/base.html" %}
 {% load i18n skeleton_format skeleton_deferred %}{% block page_title %}{% translate "Nós" %}{% endblock %}
-{% comment %}Os nós da instância (#939): só leitura, com os dados do socket do agente local. As ações sobre nós (esquecer, transferir o primário) ficam na CLI do agente; o reinício em rolagem fica em Atualizações.{% endcomment %}
+{% comment %}Os nós da instância (#939), com os dados do socket do agente local; esquecer um nó e transferir o primário pedem confirmação (#1239); o reinício em rolagem fica em Atualizações.{% endcomment %}
 {% block content %}
 <div>
 <div class="page-header"><div class="min-w-0">
   {% include "skeleton/web/platform/area-eyebrow.html" %}
   <h1>{% translate "Nós da instância" %}</h1>
-  <p class="page-description">{% translate "Os servidores de aplicação da instância, o agente de cada um e o estado dos serviços. Cada nó dá sinal a cada 10 segundos; sem sinal por 60 segundos, ele aparece como sem sinal." %}</p>
+  <p class="page-description">{% translate "Servidores da instância. Cada nó dá sinal a cada 10 segundos; sem sinal por 60 segundos, aparece como sem sinal." %}</p>
 </div></div>
 {% include "skeleton/web/platform/area-tabs.html" %}
 {% deferred_region "platform:nodes-panel" refresh=15 label=_("Consultando o agente de deployment…") title=_("Ver os nós") %}

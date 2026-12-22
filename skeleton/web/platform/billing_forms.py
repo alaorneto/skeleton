@@ -457,6 +457,8 @@ class ExtendAccessForm(forms.Form):
         help_text=_("Vazio encerra a prorrogação."),
     )
     reason = forms.CharField(label=_("Motivo"), max_length=500)
+    # The billing account read by the page; none before the organization's first account.
+    revision = forms.IntegerField(widget=forms.HiddenInput, required=False, min_value=0)
 
     def __init__(self, *args, **kwargs):
         kwargs.setdefault("auto_id", "extend_%s")

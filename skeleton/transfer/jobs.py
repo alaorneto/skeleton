@@ -6,15 +6,21 @@ from typing import Any
 
 
 def transfer_url(user: Any, row: Any) -> str | None:
-    """Where a finished transfer leads (#806): the person's transfers, only for their own transfer."""
+    """Where a finished transfer leads (#806): the check of an import, the list for an export.
+
+    Only for the person's own transfer.
+    """
     from django.core.exceptions import ValidationError
     from django.urls import NoReverseMatch, reverse
 
     from .models import TransferJob
 
     try:
-        if not TransferJob.objects.filter(pk=row.payload.get("transfer"), requester=user).exists():
+        transfer = TransferJob.objects.filter(pk=row.payload.get("transfer"), requester=user).first()
+        if transfer is None:
             return None
+        if transfer.kind == TransferJob.Kind.IMPORT:
+            return reverse("transfer:detail", kwargs={"organization_id": row.organization_id, "sysid": transfer.pk})
         return reverse("transfer:list", kwargs={"organization_id": row.organization_id})
     except (NoReverseMatch, ValueError, ValidationError):
         return None

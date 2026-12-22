@@ -206,6 +206,40 @@ def update_settings(*, actor: Any, data: dict[str, Any], expected_revision: int)
         return record
 
 
+def enable_site(*, actor: Any, expected_revision: int) -> Any:
+    """Turn the organization's own address on, and nothing else, with CAS (#1489); return the saved row.
+
+    The step that follows a published public page: the same rules as ``update_settings`` (the
+    administrator only, the platform's lock and ``site_refusal``), without the other settings.
+    """
+    from skeleton.access.services import organization_lock
+
+    from .models import OrganizationSettings
+    from .setting_locks import require_unlocked
+    from .site import sync_site
+
+    if type(expected_revision) is not int:
+        raise ValidationError({"revision": gettext("Informe a revisão.")})
+    with organization_lock(actor) as organization:
+        require_unlocked({"organization.site_enabled": True}, field_of={"organization.site_enabled": "site_enabled"})
+        record = OrganizationSettings.objects.select_for_update().filter(organization=organization).first()
+        if revision_of(record) != expected_revision:
+            raise ConcurrentUpdate("Organization settings changed.")
+        if record is not None and record.site_enabled:
+            return record
+        refusal = site_refusal(organization)
+        if refusal:
+            raise ValidationError({"site_enabled": refusal})
+        if record is None:
+            record = OrganizationSettings(organization=organization, site_enabled=True)
+            record.save()
+        else:
+            record.site_enabled = True
+            record.save(update_fields=["site_enabled"])
+        sync_site(organization, record)
+        return record
+
+
 def update_mfa_policy(*, actor: Any, policy: Any, expected_revision: int) -> Any:
     """Set who must enrol MFA in the context organization (#740), with CAS; return the saved row.
 

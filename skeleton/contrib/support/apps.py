@@ -79,6 +79,9 @@ def register_tables() -> None:
             "open": (labels["open"], "warning"),
             "in_progress": (labels["in_progress"], "brand"),
             "waiting_requester": (labels["waiting_requester"], "warning"),
+            # The same situations for who opened the ticket (#1491): whose turn it is.
+            "waiting_you": (gettext_lazy("Aguardando você"), "warning"),
+            "waiting_support": (gettext_lazy("Aguardando suporte"), "brand"),
             "resolved": (labels["resolved"], "success"),
             "closed": (labels["closed"], "neutral"),
             "cancelled": (labels["cancelled"], "neutral"),

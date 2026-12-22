@@ -1,6 +1,6 @@
 {% extends "skeleton/web/platform/updates/base.html" %}
 {% load i18n skeleton_format skeleton_deferred %}{% comment %}Atualizações de aplicativos (#822): atualizar, instalar, reinstalar e retirar o código de uma app sem digitar digest nem ID. Cada ação leva à prévia do impacto, que já é a confirmação. O que vem do agente chega depois, numa região adiada (#1165).{% endcomment %}
-{% block toolbar %}{% include "skeleton/web/platform/updates/check-button.html" %}{% endblock %}
+{% block toolbar %}{% url "platform:updates-upload" as upload_url %}{% include "skeleton/web/platform/updates/more-menu.html" %}{% include "skeleton/web/platform/updates/check-button.html" %}{% endblock %}
 {% block step %}
 {% include "skeleton/web/platform/updates/pending.html" %}
 {% deferred_region "platform:updates-panel-apps" label=_("Consultando o agente de deployment…") title=_("Ver os aplicativos") %}

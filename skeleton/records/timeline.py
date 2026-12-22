@@ -19,8 +19,9 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from django.core.exceptions import FieldDoesNotExist
 from django.utils.translation import gettext, gettext_lazy
+
+from skeleton.records.labels import field_label  # noqa: F401  (its historical path)
 
 LIMIT = 50
 
@@ -32,11 +33,6 @@ OPERATION_TITLES = {
     "soft_delete": gettext_lazy("Removeu o registro"),
     "restore": gettext_lazy("Restaurou o registro"),
     "hard_delete": gettext_lazy("Apagou o registro"),
-}
-CORE_FIELD_LABELS = {
-    "owner": gettext_lazy("Responsável"),
-    "visibility": gettext_lazy("Visibilidade"),
-    "owning_group": gettext_lazy("Grupo responsável"),
 }
 
 
@@ -72,6 +68,8 @@ def _audit(user: Any, spec: Any, record: Any) -> Iterable[TimelineItem]:
     from skeleton.service_api.audit import AuditService
     from skeleton.service_api.errors import NotFound
 
+    from .changes import readable_changes
+
     try:
         page = AuditService().history(
             actor=user, table_key=spec.model._meta.label_lower, record_id=record.pk, page_size=LIMIT
@@ -79,39 +77,30 @@ def _audit(user: Any, spec: Any, record: Any) -> Iterable[TimelineItem]:
     except NotFound:
         return []
     labels = dict(AuditEvent.Operation.choices)
+    # What changed, before and after (#1488): the entries are already redacted; a creation lists nothing.
+    changes = readable_changes(
+        (
+            (
+                spec.model._meta.label_lower,
+                {item.name: {"old": item.old, "new": item.new, "redacted": item.redacted} for item in entry.changes}
+                if entry.operation == "update"
+                else {},
+            )
+            for entry in page.items
+        ),
+        user=user,
+    )
     return [
         TimelineItem(
             at=entry.occurred_at,
             kind="audit",
             title=str(OPERATION_TITLES.get(entry.operation, labels.get(entry.operation, entry.operation))),
-            detail=", ".join(field_label(spec, change.name) for change in entry.changes)
-            if entry.operation == "update"
-            else "",
+            detail=", ".join(change.field for change in changed),
             actor_id=entry.actor_id,
-            extra={"revision": entry.record_revision},
+            extra={"revision": entry.record_revision, "changes": changed},
         )
-        for entry in page.items
+        for entry, changed in zip(page.items, changes, strict=True)
     ]
-
-
-def field_label(spec: Any, column: str) -> str:
-    """The label a person reads for an audited column: the form's, the core's, or the model's."""
-    from skeleton.system.presentation import get_model_ui
-
-    model = spec.model
-    try:
-        field = model._meta.get_field(column)
-    except FieldDoesNotExist:
-        field = next((item for item in model._meta.concrete_fields if item.attname == column), None)
-    if field is None:
-        return column
-    for section in get_model_ui(model._meta.label_lower).form.sections:
-        for item in section.fields:
-            if item.name == field.name and item.label is not None:
-                return str(item.label)
-    if field.name in CORE_FIELD_LABELS:
-        return str(CORE_FIELD_LABELS[field.name])
-    return str(field.verbose_name).capitalize()
 
 
 def _attachments(user: Any, spec: Any, record: Any) -> Iterable[TimelineItem]:
@@ -125,6 +114,7 @@ def _attachments(user: Any, spec: Any, record: Any) -> Iterable[TimelineItem]:
             kind="attachment",
             title=gettext("Anexo adicionado"),
             detail=row.filename,
+            actor_id=row.created_by,
         )
         for row in services.attachments_for(spec, record.pk, user=user)
     ]

@@ -16,10 +16,16 @@ from typing import Any
 
 @dataclass(frozen=True)
 class SupportChannel:
-    """The support channel app and its platform screen (the queue and each ticket, by query)."""
+    """The support channel app and its platform screen (the queue and each ticket, by query).
+
+    ``new_url_name`` is the route of the organization's "new ticket" page (it receives only
+    ``organization_id``); with it, screens of the core offer a ticket already written
+    (``skeleton/support/drafts.py``, #1489).
+    """
 
     owner_app: str
     screen_id: str
+    new_url_name: str = ""
 
 
 _channels: list[SupportChannel] = []

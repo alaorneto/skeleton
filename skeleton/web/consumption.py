@@ -1,12 +1,11 @@
 """The organization's consumption (/o/<org>/billing/consumption/, #1087), over ``BillingService``.
 
-One page with what the organization consumes of its packages: the base package and the add-ons
-with their allowance and price, then members and storage against the allowance (base package,
-add-ons, the quantity contracted), the peak and the excess of the period and the cap on the excess.
-Whoever holds ``billing.manage`` changes the base package and the add-ons there (the billing
-pages, which return here) and the members and GB contracted and the cap (``consumption_action``,
-confirmed first, saying when it takes effect and the new monthly total). With billing off the
-page only reads the packages' allowance and the use of now.
+It opens with members and storage against the allowance and how much still fits (#1489), then says
+where the allowance comes from (base package, add-ons and what was contracted), the storage by
+app and the meters of the apps. Whoever holds ``billing.manage`` changes the base package (the
+billing page, which returns here) and, in one form, the members and GB contracted and the cap on
+the excess (``adjust``, confirmed first, saying when it takes effect and the new monthly total). With
+billing off the page says so and only reads the packages' allowance and the use of now.
 
 It lives under the ``billing`` segment, so it stays reachable while the organization's access is
 limited, like the billing pages.
@@ -14,34 +13,34 @@ limited, like the billing pages.
 
 from __future__ import annotations
 
+from django import forms
 from django.contrib import messages
+from django.db import transaction
 from django.http import Http404
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils.http import urlencode
-from django.utils.translation import gettext, ngettext
-from django.views.decorators.http import require_POST, require_safe
+from django.utils.translation import gettext, gettext_lazy, ngettext
+from django.views.decorators.http import require_http_methods, require_safe
 
 from skeleton.access.capabilities import BILLING_MANAGE, BILLING_VIEW, has_capability
 from skeleton.service_api import errors as service_errors
 from skeleton.service_api.billing import BillingService
-from skeleton.web.confirm import Confirmation, confirmation_page, confirmation_step
+from skeleton.web.confirm import Confirmation, confirmation_page
 from skeleton.web.views import tenant_page
 
-ACTIONS = frozenset({"allowance", "cap"})
-METRICS = ("members", "storage")
 MB = 1_048_576
-GB = 1024 * MB
+MAX_QUANTITY = 100_000
 
 
 def consumption_url(organization_id):
     return reverse("billing-consumption", kwargs={"organization_id": organization_id})
 
 
-def _money(amount, currency):
-    from skeleton.web.templatetags.billing import money
+def _price(amount, currency):
+    from skeleton.web.templatetags.billing import price
 
-    return money(amount, currency)
+    return price(amount, currency)
 
 
 def _day(moment):
@@ -62,16 +61,41 @@ def _percent(used, bound):
     return min(100, used * 100 // bound)
 
 
-def _meter_view(meter, *, storage):
-    """What the page shows of one meter; storage counts in MB (and contracted in GB)."""
-    scale = MB if storage else 1
+def _meter_view(meter, *, storage, reserved=0):
+    """What the page shows of one meter: the share used, what still fits and whether it passed the cap.
+
+    ``reserved`` are the seats the open invitations hold, already taken from what still fits.
+    """
     total = meter.included_total
     return {
         "meter": meter,
         "percent": _percent(meter.used, total),
+        "left": None if total is None else max(total - meter.used - reserved, 0),
         "over_cap": meter.cap is not None and total is not None and meter.used > total + meter.cap,
-        "scale": scale,
+        "cap": None if meter.cap is None else (meter.cap // MB if storage else meter.cap),
     }
+
+
+def _app_meters(statuses):
+    """The contracted meters of the period with the share of the limit used (#525); unlimited ones are left out."""
+    rows = []
+    for status in statuses:
+        if status.overage == "unlimited":
+            continue
+        bound = status.limit if status.limit else status.included
+        percent = min(100, status.used * 100 // bound) if bound else 0
+        rows.append({"status": status, "percent": percent, "bound": bound})
+    return rows
+
+
+def _storage_by_app(names):
+    from skeleton.billing.models import UsageSnapshot
+
+    snapshot = UsageSnapshot.objects.order_by("-day").first()
+    if snapshot is None:
+        return []
+    rows = [(names.get(label, label), used) for label, used in (snapshot.by_app or {}).items()]
+    return sorted(rows, key=lambda row: (-row[1], row[0]))
 
 
 def _contracted_monthly(data):
@@ -86,24 +110,105 @@ def _contracted_monthly(data):
     return total if found else None
 
 
-@tenant_page(capability=BILLING_VIEW)
-@require_safe
-def consumption(request, organization_id):
+class AdjustForm(forms.Form):
+    """Members and GB beyond the packages and the cap on what goes over them, reviewed before it is saved.
+
+    The hidden fields are what the person saw (the quantities and the subscription's revision): the
+    services refuse the change when any of them moved.
+    """
+
+    members = forms.IntegerField(
+        label=gettext_lazy("Usuários além da franquia"), min_value=0, max_value=MAX_QUANTITY, required=False
+    )
+    storage = forms.IntegerField(
+        label=gettext_lazy("Espaço além da franquia, em GB"), min_value=0, max_value=MAX_QUANTITY, required=False
+    )
+    members_cap = forms.IntegerField(
+        label=gettext_lazy("Limite de usuários a mais"),
+        min_value=0,
+        required=False,
+        help_text=gettext_lazy("Vazio: sem limite."),
+    )
+    storage_cap = forms.IntegerField(
+        label=gettext_lazy("Limite de espaço a mais, em MB"),
+        min_value=0,
+        required=False,
+        help_text=gettext_lazy("Vazio: sem limite."),
+    )
+    seen_members = forms.IntegerField(min_value=0, required=False, widget=forms.HiddenInput)
+    seen_storage = forms.IntegerField(min_value=0, required=False, widget=forms.HiddenInput)
+    revision = forms.IntegerField(min_value=0, widget=forms.HiddenInput)
+    sections = ((None, (("members", 6), ("storage", 6), ("members_cap", 6), ("storage_cap", 6))),)
+
+    def __init__(self, data=None, *, consumption):
+        self.consumption = consumption
+        super().__init__(data, initial=_seen(consumption))
+        for name, meter, text in (
+            ("members", consumption.members, gettext_lazy("%(price)s cada, por mês.")),
+            ("storage", consumption.storage, gettext_lazy("%(price)s por GB, por mês.")),
+        ):
+            if meter.contract_unit_amount is None:  # The base package does not sell it.
+                del self.fields[name]
+            else:
+                self.fields[name].help_text = text % {"price": _price(meter.contract_unit_amount, consumption.currency)}
+        for name in self.fields:
+            self.fields[name].widget.attrs.setdefault("inputmode", "numeric")
+
+    def changes(self):
+        """``(allowances, cap)``: ``[(metric, before, after)]`` and ``(members, storage MB)`` or ``None``."""
+        data = self.cleaned_data
+        allowances = []
+        for metric in ("members", "storage"):
+            if metric not in self.fields:
+                continue
+            seen = data.get(f"seen_{metric}") or 0
+            wanted = data.get(metric) or 0
+            if wanted != seen:
+                allowances.append((metric, seen, wanted))
+        now = _seen(self.consumption)
+        cap = (data.get("members_cap"), data.get("storage_cap"))
+        return allowances, (cap if cap != (now["members_cap"], now["storage_cap"]) else None)
+
+
+def _seen(data):
+    """The values in force (or already scheduled) that the form starts from."""
+    quantities = {
+        name: meter.scheduled_quantity if meter.scheduled_quantity is not None else meter.contracted_quantity
+        for name, meter in (("members", data.members), ("storage", data.storage))
+    }
+    return {
+        **quantities,
+        "seen_members": quantities["members"],
+        "seen_storage": quantities["storage"],
+        "members_cap": data.members.cap,
+        "storage_cap": None if data.storage.cap is None else data.storage.cap // MB,
+        "revision": data.revision,
+    }
+
+
+def _page(request, organization_id, *, data=None, form=None, error="", status=200):
+    from skeleton.tenancy.invitations import pending_invitations
+
     service = BillingService()
     actor = request.user
-    data = service.consumption(actor=actor)
+    data = data or service.consumption(actor=actor)
     names = _app_names()
-    owned = {addon.code for addon in data.packages.addons}
     here = consumption_url(organization_id)
+    base = data.packages.base
     offers = service.packages(actor=actor) if data.billing else ()
     ends = dict(data.packages.addon_ends)
+    can_manage = data.billing and has_capability(actor, BILLING_MANAGE)
+    can_adjust = can_manage and data.can_contract and data.revision is not None
+    invitations = pending_invitations()
+    package_url = f"{reverse('billing-package', args=[organization_id])}?{urlencode({'next': here})}"
+    others = any(offer.kind == "base" and (base is None or offer.code != base.code) for offer in offers)
     return render(
         request,
         "skeleton/web/consumption.html",
         {
             "organization_id": organization_id,
             "consumption": data,
-            "base_apps": [names.get(label, label) for label in data.packages.base.apps] if data.packages.base else [],
+            "base_apps": [names.get(label, label) for label in base.apps] if base is not None else [],
             "addon_rows": [
                 {
                     "offer": addon,
@@ -112,202 +217,170 @@ def consumption(request, organization_id):
                 }
                 for addon in data.packages.addons
             ],
-            "available_addons": [offer for offer in offers if offer.kind == "addon" and offer.code not in owned],
-            "other_bases": [
-                offer
-                for offer in offers
-                if offer.kind == "base" and (data.packages.base is None or offer.code != data.packages.base.code)
-            ],
-            "members": _meter_view(data.members, storage=False),
+            "members": _meter_view(data.members, storage=False, reserved=invitations),
             "storage": _meter_view(data.storage, storage=True),
-            "can_manage": data.billing and has_capability(actor, BILLING_MANAGE),
+            "invitations": invitations,
+            "app_meters": _app_meters(service.usage(actor=actor)) if data.billing else [],
+            "storage_by_app": _storage_by_app(names) if data.billing else [],
+            "can_manage": can_manage,
+            "form": (form or AdjustForm(consumption=data)) if can_adjust else None,
+            "form_error": error,
             "contracted_monthly": _contracted_monthly(data),
-            "storage_cap_mb": None if data.storage.cap is None else data.storage.cap // MB,
-            "here": here,
-            "choose_package_url": f"{reverse('billing-package', args=[organization_id])}?{urlencode({'next': here})}",
+            "package_url": package_url if can_manage and others else "",
         },
+        status=status,
     )
 
 
-def _int(value, *, optional=False):
-    text = str(value if value is not None else "").strip()
-    if not text and optional:
+@tenant_page(capability=BILLING_VIEW)
+@require_safe
+def consumption(request, organization_id):
+    return _page(request, organization_id)
+
+
+def _new_total(data, allowances):
+    """The fixed monthly total with the quantities asked for instead of the contracted ones."""
+    if data.monthly_total is None:
         return None
-    if not text.isdigit():
-        raise ValueError
-    return int(text)
+    total = data.monthly_total
+    for metric, _, wanted in allowances:
+        meter = data.members if metric == "members" else data.storage
+        total += (wanted - meter.contracted_quantity) * (meter.contract_unit_amount or 0)
+    return total
 
 
-def _params(request):
-    return request.POST if request.method == "POST" else request.GET
-
-
-def _new_total(consumption_data, metric, quantity):
-    """The fixed monthly total with ``quantity`` of ``metric`` contracted instead of the current one."""
-    meter = consumption_data.members if metric == "members" else consumption_data.storage
-    if consumption_data.monthly_total is None or meter.contract_unit_amount is None:
-        return None
-    return consumption_data.monthly_total + (quantity - meter.contracted_quantity) * meter.contract_unit_amount
-
-
-def _describe_allowance(request, organization_id):
-    params = _params(request)
-    metric = str(params.get("metric", ""))
-    if metric not in METRICS:
-        raise Http404
-    data = BillingService().consumption(actor=request.user)
+def _allowance_line(data, metric, before, after):
+    """One change of quantity in words: from how much to how much, and when it takes effect."""
     meter = data.members if metric == "members" else data.storage
-    if meter.contract_unit_amount is None:
-        raise Http404
-    try:
-        quantity = _int(params.get("quantity"))
-        expected = _int(params.get("expected_quantity"))
-    except ValueError:
-        quantity, expected = None, None
-    unit = _money(meter.contract_unit_amount, data.currency)
-    current = meter.scheduled_quantity if meter.scheduled_quantity is not None else meter.contracted_quantity
     if metric == "members":
-        title = gettext("Usuários contratados")
-        what = ngettext("%(n)s usuário", "%(n)s usuários", quantity or 0) % {"n": quantity or 0}
-        price = gettext("%(price)s por usuário por mês") % {"price": unit}
+        what = gettext("Usuários além da franquia: de %(before)s para %(after)s.")
     else:
-        title = gettext("Espaço contratado")
-        what = gettext("%(n)s GB") % {"n": quantity or 0}
-        price = gettext("%(price)s por GB por mês") % {"price": unit}
-    if quantity is None or expected is None:
-        message = gettext("Informe a quantidade.")
-    elif quantity > meter.contracted_quantity:
-        message = gettext("Vale agora; a próxima fatura cobra o proporcional de hoje até %(date)s.") % {
-            "date": _day(data.period_end)
-        }
-    elif quantity == meter.contracted_quantity:
-        message = gettext("A quantidade em vigor continua; a redução agendada é desfeita.")
+        what = gettext("Espaço além da franquia: de %(before)s GB para %(after)s GB.")
+    if after > meter.contracted_quantity:
+        when = gettext("Vale agora; a próxima fatura cobra o proporcional de hoje até %(date)s.")
+    elif after == meter.contracted_quantity:
+        when = gettext("A quantidade em vigor continua; a redução agendada é desfeita.")
     else:
-        message = gettext("Vale em %(date)s, no fim do período já pago, sem reembolso.") % {
-            "date": _day(data.period_end)
-        }
-    total = _new_total(data, metric, quantity or 0)
-    if total is not None and quantity is not None:
-        message = f"{message} " + gettext("Novo total fixo por mês: %(total)s (%(price)s).") % {
-            "total": _money(total, data.currency),
-            "price": price,
-        }
+        when = gettext("Vale em %(date)s, no fim do período já pago, sem reembolso.")
+    return f"{what % {'before': before, 'after': after}} {when % {'date': _day(data.period_end)}}"
+
+
+def _cap_line(cap):
+    members, storage_mb = cap
+    if members is None and storage_mb is None:
+        return gettext("O que passar da franquia fica sem limite.")
+    parts = []
+    if members is not None:
+        parts.append(ngettext("%(n)s usuário", "%(n)s usuários", members) % {"n": members})
+    if storage_mb is not None:
+        parts.append(f"{storage_mb} MB")
+    return gettext(
+        "Acima da franquia, no máximo %(limit)s: depois disso, novas pessoas e novos arquivos são recusados. "
+        "Nada do que já existe é removido."
+    ) % {"limit": f" {gettext('e')} ".join(parts)}
+
+
+def _confirmation(organization_id, data, form):
+    allowances, cap = form.changes()
+    lines = [_allowance_line(data, *change) for change in allowances]
+    if cap is not None:
+        lines.append(_cap_line(cap))
+    if allowances:
+        total = _new_total(data, allowances)
+        if total is not None:
+            lines.append(gettext("Novo total fixo por mês: %(total)s.") % {"total": _price(total, data.currency)})
+    title = gettext("Ajustar usuários e espaço")
     return Confirmation(
         title=title,
-        subject=what,
-        message=message,
+        subject=gettext("Confira antes de salvar."),
+        message="",
+        consequences=tuple(lines),
         submit_label=gettext("Confirmar"),
         cancel_url=consumption_url(organization_id),
-        hidden={
-            "metric": metric,
-            "quantity": "" if quantity is None else quantity,
-            "expected_quantity": current if expected is None else expected,
-        },
+        hidden={name: "" if form.cleaned_data.get(name) is None else form.cleaned_data[name] for name in form.fields},
         template="skeleton/web/billing_confirm.html",
-        context={"organization_id": organization_id, "terms": False},
-    )
-
-
-def _describe_cap(request, organization_id):
-    params = _params(request)
-    data = BillingService().consumption(actor=request.user)
-    if data.revision is None:
-        raise Http404
-    try:
-        members = _int(params.get("members"), optional=True)
-        storage_mb = _int(params.get("storage_mb"), optional=True)
-    except ValueError:
-        members, storage_mb = None, None
-    parts = [
-        gettext("usuários: %(value)s") % {"value": members if members is not None else gettext("sem teto")},
-        gettext("espaço: %(value)s") % {"value": f"{storage_mb} MB" if storage_mb is not None else gettext("sem teto")},
-    ]
-    message = gettext(
-        "O teto vale para o que vier daqui em diante: acima dele, novas pessoas e novos arquivos são recusados. "
-        "Nada do que já existe é removido."
-    )
-    return Confirmation(
-        title=gettext("Teto do excedente"),
-        subject="; ".join(parts),
-        message=message,
-        submit_label=gettext("Salvar o teto"),
-        cancel_url=consumption_url(organization_id),
-        hidden={
-            "members": "" if members is None else members,
-            "storage_mb": "" if storage_mb is None else storage_mb,
-            "expected_revision": params.get("expected_revision") or data.revision,
+        context={
+            "organization_id": organization_id,
+            "terms": False,
+            "breadcrumbs": [
+                {
+                    "label": gettext("Configuração"),
+                    "url": reverse("web:organization-admin", kwargs={"organization_id": organization_id}),
+                },
+                {"label": gettext("Consumo"), "url": consumption_url(organization_id)},
+                {"label": title, "url": ""},
+            ],
         },
-        template="skeleton/web/billing_confirm.html",
-        context={"organization_id": organization_id, "terms": False},
     )
-
-
-def _describe(request, organization_id, action):
-    if action == "allowance":
-        return _describe_allowance(request, organization_id)
-    if action == "cap":
-        return _describe_cap(request, organization_id)
-    raise Http404
 
 
 def _first_error(error):
     return next(iter(next(iter(error.errors.values()), ())), gettext("Verifique os campos informados."))
 
 
-def _conflict_message(error):
-    if error.code == "organization_restricted":
-        return gettext("Regularize a cobrança antes de mudar o consumo.")
-    if error.code == "stale_revision":
-        return gettext("O consumo mudou em outra aba ou por outra pessoa. Confira os valores e tente de novo.")
-    return gettext("A operação conflita com o estado atual.")
+def _apply(service, actor, form):
+    """Save every change of the form together: all of them or none."""
+    allowances, cap = form.changes()
+    data = None
+    with transaction.atomic():
+        if cap is not None:  # First: it checks the revision the person saw, which the quantities do not move.
+            data = service.set_overage_cap(
+                actor=actor, members=cap[0], storage_mb=cap[1], expected_revision=form.cleaned_data["revision"]
+            )
+        for metric, seen, wanted in allowances:
+            data = service.set_contracted_allowance(actor=actor, metric=metric, quantity=wanted, expected_quantity=seen)
+    return data
 
 
 @tenant_page(capability=BILLING_MANAGE)
-@confirmation_step(_describe)
-@require_POST
+@require_http_methods(["GET", "HEAD", "POST"])
 def consumption_action(request, organization_id, action):
-    """Change the members or GB contracted (``allowance``) or the cap on the excess (``cap``), from its confirmation."""
-    if action not in ACTIONS:
+    """Review (GET) and save (POST) the members and GB contracted and the cap on the excess."""
+    if action in ("allowance", "cap") and request.method != "POST":  # Their own forms until 0.41.
+        return redirect(consumption_url(organization_id))
+    if action != "adjust":
         raise Http404
     service = BillingService()
-    confirmation = _describe(request, organization_id, action)
-    data = request.POST
+    data = service.consumption(actor=request.user)
+    if not data.billing or not data.can_contract or data.revision is None:
+        raise Http404
+    values = request.POST if request.method == "POST" else request.GET
+    form = AdjustForm(values, consumption=data)
+    if not form.is_valid():
+        return _page(request, organization_id, data=data, form=form, status=400)
+    allowances, cap = form.changes()
+    if not allowances and cap is None:
+        messages.info(request, gettext("Nada mudou: os valores já são esses."))
+        return redirect(consumption_url(organization_id))
+    if request.method != "POST":
+        return confirmation_page(request, _confirmation(organization_id, data, form))
     try:
-        if action == "allowance":
-            try:
-                quantity = _int(data.get("quantity"))
-                expected = _int(data.get("expected_quantity"))
-            except ValueError:
-                return confirmation_page(
-                    request, confirmation, status=400, error=gettext("Informe um número inteiro de 0 a 100.000.")
-                )
-            metric = str(data.get("metric", ""))
-            result = service.set_contracted_allowance(
-                actor=request.user, metric=metric, quantity=quantity, expected_quantity=expected
-            )
-            meter = result.members if metric == "members" else result.storage
-            if meter.scheduled_quantity is not None:
-                messages.success(
-                    request,
-                    gettext("A redução vale em %(date)s.") % {"date": _day(result.period_end)},
-                )
-            elif metric == "members":
-                messages.success(request, gettext("Usuários contratados: %(n)s.") % {"n": meter.contracted_quantity})
-            else:
-                messages.success(request, gettext("Espaço contratado: %(n)s GB.") % {"n": meter.contracted_quantity})
-        else:
-            try:
-                members = _int(data.get("members"), optional=True)
-                storage_mb = _int(data.get("storage_mb"), optional=True)
-                revision = _int(data.get("expected_revision"))
-            except ValueError:
-                return confirmation_page(request, confirmation, status=400, error=gettext("Informe números inteiros."))
-            service.set_overage_cap(
-                actor=request.user, members=members, storage_mb=storage_mb, expected_revision=revision
-            )
-            messages.success(request, gettext("Teto do excedente salvo."))
+        result = _apply(service, request.user, form)
     except service_errors.InvalidInput as error:
-        return confirmation_page(request, confirmation, status=400, error=_first_error(error))
+        return confirmation_page(
+            request, _confirmation(organization_id, data, form), status=400, error=_first_error(error)
+        )
     except service_errors.Conflict as error:
-        return confirmation_page(request, confirmation, status=409, error=_conflict_message(error))
+        if error.code == "organization_restricted":
+            message = gettext("Regularize a cobrança antes de mudar o consumo.")
+            return confirmation_page(request, _confirmation(organization_id, data, form), status=409, error=message)
+        # What the person typed stays on the form, over the values in force now: nothing is saved by itself.
+        fresh = {**values.dict(), **{name: _seen(data)[name] for name in ("seen_members", "seen_storage", "revision")}}
+        return _page(
+            request,
+            organization_id,
+            data=data,
+            form=AdjustForm(fresh, consumption=data),
+            error=gettext("O consumo mudou em outra aba ou por outra pessoa. Confira os valores e revise de novo."),
+            status=409,
+        )
+    scheduled = any(
+        meter.scheduled_quantity is not None
+        for metric, meter in (("members", result.members), ("storage", result.storage))
+        if metric in {change[0] for change in allowances}
+    )
+    if scheduled:
+        messages.success(request, gettext("Salvo. A redução vale em %(date)s.") % {"date": _day(result.period_end)})
+    else:
+        messages.success(request, gettext("Usuários e espaço ajustados."))
     return redirect(consumption_url(organization_id))

@@ -5,6 +5,7 @@ each target view keeps its own authorization. Every member has the personal grou
 every member reaches the hub; the administrative groups show only to whom opens their gates.
 """
 
+from django.contrib import messages
 from django.http import Http404
 from django.shortcuts import redirect, render
 from django.utils.translation import gettext
@@ -18,6 +19,7 @@ __all__ = [
     "organization_admin",
     "organization_home_page",
     "organization_public_page",
+    "organization_public_page_address",
     "public_page_editor",
 ]
 
@@ -127,6 +129,7 @@ def _overview_facts(request, organization_id):
     from skeleton.common.db import count_together
     from skeleton.tenancy.admission import pending_requests
     from skeleton.tenancy.models import Invitation, Membership
+    from skeleton.web.attention import attention_querysets, attention_rows
     from skeleton.web.navigation import navigation_facts
     from skeleton.web.setup_wizard import setup_wizard_home_card
 
@@ -135,12 +138,13 @@ def _overview_facts(request, organization_id):
     sees_invitations = RESOURCE_VIEW_CAPABILITIES["invitations"] in capabilities
     decides = ADMISSION_DECIDE in capabilities
     manages_apps = APPS_MANAGE in capabilities
-    members, invitations, requests = count_together(
+    members, invitations, requests, *waiting = count_together(
         Membership.objects.filter(is_active=True) if sees_members else None,
         Invitation.objects.filter(accepted_at__isnull=True, expires_at__gt=timezone.now())
         if sees_invitations
         else None,
         pending_requests() if decides else None,
+        *attention_querysets(request, organization_id),
     )
 
     def url(name, **kwargs):
@@ -165,13 +169,25 @@ def _overview_facts(request, organization_id):
             if state["available"] and state["enabled"] and not is_library(label)
         )
         stats.append({"key": "apps", "value": active, "url": url("application-list")})
+    # The same rows of the home (#1484), and the setup that is still open.
+    pending = attention_rows(organization_id, waiting, origin="settings")
+    wizard = setup_wizard_home_card(request.user, organization_id) if manages_apps else None
+    if wizard is not None:
+        step = {"current": wizard["current_number"], "total": wizard["total"]}
+        pending.append(
+            {
+                "title": gettext("Configuração inicial: passo %(current)s de %(total)s") % step,
+                "detail": wizard["step_label"],
+                "icon": "configuration",
+                "tone": "brand",
+                "action": {"label": gettext("Continuar"), "url": wizard["wizard_url"]},
+            }
+        )
     return {
         "stats": stats,
         # Whoever may decide something here sees the block, also empty ("Nada precisa de você agora.").
-        "shows_pending": decides or manages_apps,
-        "join_requests": requests if decides else 0,
-        "join_requests_url": url("web:join-requests") if decides else "",
-        "setup_wizard_card": setup_wizard_home_card(request.user, organization_id) if manages_apps else None,
+        "shows_pending": decides or manages_apps or bool(pending),
+        "pending": pending,
     }
 
 
@@ -258,15 +274,91 @@ def _public_preview(request, state, organization_id):
     )
 
 
-def public_page_editor(request, organization_id):
+def _settings_crumb(organization_id):
     from django.urls import reverse
 
+    return {
+        "label": gettext("Geral"),
+        "url": reverse("web:organization-settings", kwargs={"organization_id": organization_id}),
+    }
+
+
+def _public_standing(state, organization_id):
+    """What is missing for a visitor to see the public page: publish it, then the address (#1489).
+
+    The address is one of the settings: turning it on is a separate write, with their revision. When
+    the platform locked it off, or the instance offers none, the panel says so and offers nothing.
+    """
+    from django.urls import reverse
+
+    from skeleton.tenancy.organization_settings import current_settings, revision_of, site_refusal
+    from skeleton.tenancy.setting_locks import locked_fields
+    from skeleton.tenancy.site import organization_origin, site_of, site_origin
+    from skeleton.web.page_editor import PageStanding
+
+    row = current_settings()
+    address_on = row is not None and row.site_enabled
+    site = site_of(organization_id) if address_on else None
+    address = site_origin(site) if site is not None else None
+    if not state.published:
+        detail = gettext("Confira os blocos e publique. Depois falta ligar o endereço próprio.")
+        if address:
+            detail = gettext("Confira os blocos e publique. Ela vai aparecer em %(address)s.") % {"address": address}
+        return PageStanding(
+            "draft",
+            now={
+                "eyebrow": gettext("Rascunho"),
+                "title": gettext("Só quem administra vê esta página"),
+                "detail": detail,
+            },
+        )
+    if address:
+        return PageStanding("on_air", address=address)
+    organization = _current_organization(organization_id)
+    refusal = site_refusal(organization)
+    if refusal or "site_enabled" in locked_fields("organization"):
+        return PageStanding(
+            "off_air",
+            now={
+                "eyebrow": gettext("Fora do ar"),
+                "title": gettext("A página está publicada, mas ninguém de fora a vê"),
+                "detail": refusal
+                or gettext(
+                    "O endereço próprio desta organização foi desligado pela plataforma. Para ligá-lo, fale com "
+                    "quem cuida da plataforma."
+                ),
+            },
+        )
+    return PageStanding(
+        "off_air",
+        now={
+            "eyebrow": gettext("Falta 1 passo"),
+            "title": gettext("Ligue o endereço próprio para a página aparecer"),
+            "detail": gettext(
+                "Ela vai ficar em %(address)s, visível para qualquer pessoa, com o nome, a cor e o logo da organização."
+            )
+            % {"address": organization_origin(organization.slug)},
+            "primary": {
+                "label": gettext("Ligar endereço próprio"),
+                "url": reverse("web:organization-page-public-address", kwargs={"organization_id": organization_id}),
+                "icon": "globe",
+                "method": "post",
+                "fields": {"revision": revision_of(row)},
+            },
+        },
+    )
+
+
+def _current_organization(organization_id):
+    from skeleton.tenancy.models import Organization
+
+    return Organization.objects.get(pk=organization_id)
+
+
+def public_page_editor(request, organization_id):
     from skeleton.common.page_blocks import ORGANIZATION_PUBLIC
-    from skeleton.tenancy.organization_settings import current_settings
     from skeleton.web.page_editor import PageEditor
 
-    settings_row = current_settings()
-    address_off = settings_row is None or not settings_row.site_enabled
     return PageEditor(
         kind=ORGANIZATION_PUBLIC,
         store=_OrganizationPageStore(request.user, "public"),
@@ -275,21 +367,11 @@ def public_page_editor(request, organization_id):
         base_template="skeleton/web/base.html",
         title=gettext("Página pública"),
         eyebrow=gettext("Organização"),
-        description=gettext(
-            "O que quem não entrou vê no endereço próprio da organização, com o nome, a cor e o logo dela. "
-            "Sem página publicada, o endereço leva ao login, como antes. Use blocos de texto simples ou um "
-            "modelo de página oferecido pela instância."
-        ),
+        description=gettext("O que visitantes veem antes de entrar."),
         scope="organization",
-        notice=gettext("A página só aparece no endereço próprio da organização, que está desligado.")
-        if address_off
-        else "",
-        notice_link=(
-            gettext("Configurações gerais"),
-            reverse("web:organization-settings", kwargs={"organization_id": organization_id}),
-        )
-        if address_off
-        else None,
+        crumbs=(_settings_crumb(organization_id),),
+        blocks_help=gettext("Sem página publicada, o endereço próprio leva à entrada."),
+        standing=lambda state: _public_standing(state, organization_id),
         preview=lambda request, state: _public_preview(request, state, organization_id),
         extra_context={"organization_id": organization_id},  # The organization shell (sidebar).
     )
@@ -302,6 +384,36 @@ def organization_public_page(request, organization_id, operation, index=None):
 
     _require_admin(request)
     return dispatch(request, public_page_editor(request, organization_id), operation, index=index)
+
+
+@tenant_page()
+def organization_public_page_address(request, organization_id):
+    """Turn the organization's own address on from its public page (#1489): ``POST``, with the settings revision."""
+    from django.core.exceptions import ValidationError
+    from django.db import transaction
+    from django.http import HttpResponseNotAllowed
+
+    from skeleton.common.exceptions import ConcurrentUpdate
+    from skeleton.service_api.organizations import is_setting_locked
+    from skeleton.tenancy.organization_settings import enable_site
+    from skeleton.web.forms import validation_messages
+    from skeleton.web.page_editor import editor_page
+
+    _require_admin(request)
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
+    value = request.POST.get("revision", "")
+    try:
+        with transaction.atomic():
+            enable_site(actor=request.user, expected_revision=int(value) if value.isdecimal() else -1)
+    except ConcurrentUpdate:
+        error, status = gettext("As configurações mudaram. Confira e tente de novo."), 409
+    except ValidationError as exc:
+        error, status = " ".join(validation_messages(exc)), 409 if is_setting_locked(exc) else 400
+    else:
+        messages.success(request, gettext("Endereço próprio ligado."))
+        return redirect("web:organization-page-public", organization_id=organization_id)
+    return editor_page(request, public_page_editor(request, organization_id), error=error, status=status)
 
 
 def _home_preview(request, state, organization_id):
@@ -334,11 +446,9 @@ def home_page_editor(request, organization_id):
         base_template="skeleton/web/base.html",
         title=gettext("Página inicial"),
         eyebrow=gettext("Organização"),
-        description=gettext(
-            "O início que os membros veem ao entrar na organização: textos, contatos, links, os aplicativos, "
-            "as tarefas e as notificações de cada pessoa e os quadros dos aplicativos. Sem página publicada, "
-            "vale o padrão: aplicativos, minhas tarefas e notificações. Cada pessoa só vê o que já pode ver."
-        ),
+        description=gettext("O que os membros veem ao abrir a organização."),
+        crumbs=(_settings_crumb(organization_id),),
+        blocks_help=gettext("Sem página publicada, valem Aplicativos, Minhas tarefas e Notificações."),
         widget_choices=choices,
         preview=lambda request, state: _home_preview(request, state, organization_id),
         extra_context={"organization_id": organization_id},

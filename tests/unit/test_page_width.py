@@ -28,7 +28,6 @@ ALLOWED = {
     # Measure of a text, not of the screen.
     "skeleton/web/templates/skeleton/web/pages/public.html": "página pública em blocos: medida de leitura",
     "skeleton/web/templates/skeleton/web/pages/block-hero.html": "subtítulo do hero: medida de leitura",
-    "skeleton/integrations/templates/skeleton/integrations/webhooks/deliveries.html": "trecho da resposta numa célula",
 }
 WIDTH = re.compile(r"(?<![\w-])(?:[a-z]+:)*max-w-(?:xs|sm|md|lg|xl|\dxl|prose|screen-\w+|\[[^\]]+\])(?![\w-])")
 

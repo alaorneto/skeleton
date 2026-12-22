@@ -246,7 +246,7 @@ def test_removing_an_attachment_on_the_page_is_confirmed(scenario):
     kwargs = {"organization_id": scenario.a.pk, "table_key": "example_notes.note", "sysid": note.pk}
     detail = client.get(reverse("web:record", kwargs=kwargs)).content.decode()
     remove = reverse("files:remove", kwargs={**kwargs, "attachment_id": attachment["sysid"]})
-    assert f'href="{remove}"' in detail and "Até 200" in detail and "image/png" in detail
+    assert f'href="{remove}"' in detail and "até 200" in detail and "PNG ou PDF, até" in detail
     page = client.get(remove)
     assert page.status_code == 200 and "keep.png" in page.content.decode()
     assert page.context["hidden"] == [("revision", attachment["revision"])]

@@ -151,9 +151,14 @@ def test_the_button_is_on_every_screen_but_where_the_center_is_off(people, login
         page = alice.get(reverse("web:dashboard", kwargs={"organization_id": people.b.pk}))
         assert page.status_code == 200 and "data-help" not in page.text
         assert alice.get(org_help(people.b)).status_code == 404
-    with subtests.test("nobody to read: no button"):
-        page = login(people.outsider).get(reverse("web:home"))
-        assert page.status_code == 200 and "data-help" not in page.text
+    with subtests.test("no organization yet: how to get into one, and nothing of the apps (#1491)"):
+        outsider = login(people.outsider)
+        page = outsider.get(reverse("web:home"))
+        assert page.status_code == 200 and "data-help" in page.text
+        first = outsider.get(account_help()).text.split('id="help-start"', 1)[1].split("</section>", 1)[0]
+        for title in ("Aceitar um convite", "Pedir para entrar em uma organização", "Trocar a senha"):
+            assert title in first
+        assert not reads(outsider, CENTER_ADMIN) and not reads(outsider, X_MEMBER)
 
 
 def test_sources_and_actions_stay_in_their_organization(people, login):

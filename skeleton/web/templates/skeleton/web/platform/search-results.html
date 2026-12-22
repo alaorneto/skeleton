@@ -3,14 +3,13 @@
 {% block content %}
 <div class="page-header">
   <div class="min-w-0">
-    <p class="page-eyebrow">{% translate "Plataforma" %}</p>
     <h1>{% translate "Busca" %}</h1>
-    <p class="page-description">{% translate "Procura organizações, pessoas e telas da administração que você pode abrir." %}</p>
+    <p class="page-description">{% translate "Organizações, pessoas, telas e ações que você pode abrir." %}</p>
   </div>
 </div>
 {# The term goes by POST (#1276, as #1245): it never reaches the address, the history, the server log or the Referer. #}
 <form method="post" action="{% url 'platform:search' %}" role="search" class="filter-bar" aria-label="{% translate "Busca na plataforma" %}">{% csrf_token %}
-  <div class="search-field"><label class="sr-only" for="platform-search-q">{% translate "Termo" %}</label><input id="platform-search-q" type="search" name="q" value="{{ term }}" minlength="2" maxlength="200" required autocomplete="off" placeholder="{% translate "Buscar organização, pessoa ou tela" %}"{% if error %} aria-invalid="true" aria-describedby="search-hint-platform platform-search-q-error"{% else %} aria-describedby="search-hint-platform"{% endif %}><button type="submit" class="search-field-submit">{% include "skeleton/web/components/icon.html" with name="search" class="size-4" %}<span class="sr-only">{% translate "Buscar" %}</span></button></div>
+  <div class="search-field"><label class="sr-only" for="platform-search-q">{% translate "Termo" %}</label><input id="platform-search-q" type="search" name="q" value="{{ term }}" minlength="2" maxlength="200" required autocomplete="off" placeholder="{% translate "Buscar organização, pessoa, tela ou ação" %}"{% if error %} aria-invalid="true" aria-describedby="search-hint-platform platform-search-q-error"{% else %} aria-describedby="search-hint-platform"{% endif %}><button type="submit" class="search-field-submit">{% include "skeleton/web/components/icon.html" with name="search" class="size-4" %}<span class="sr-only">{% translate "Buscar" %}</span></button></div>
   {% if error %}<p class="errorlist w-full" id="platform-search-q-error">{{ error }}</p>{% endif %}
 </form>
 {% include "skeleton/web/components/search-hint.html" with scope="platform" only %}

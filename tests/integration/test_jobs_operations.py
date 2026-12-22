@@ -13,6 +13,7 @@ from django.utils import timezone
 
 from skeleton.accounts.services import bootstrap_identity
 from skeleton.common.exceptions import ConcurrentUpdate
+from skeleton.jobs import labels
 from skeleton.jobs.models import Job, WorkerHeartbeat
 from skeleton.jobs.operations import discard_dead_job, queue_health, resend_dead_job
 from skeleton.jobs.registry import JobType, register_job_type
@@ -85,9 +86,38 @@ def test_list_shows_states_and_never_the_payload(platform):
     assert "test.ops" in html and "boom" in html and organization.name in html
     assert SECRET_PAYLOAD not in html
     assert reverse("platform:job-action", args=[job.pk]) in html
+    # In words beside the codes: this type and this error have no name, so the code speaks for itself.
+    assert "Erro inesperado" in html and "1 job esgotou as tentativas" in html
     filtered = client.get(reverse("platform:jobs"), {"state": "queued"}).content.decode()
     assert reverse("platform:job-action", args=[job.pk]) not in filtered
     assert client.get(reverse("platform:jobs"), {"state": "nope"}).status_code == 200  # Invalid filter: ignored.
+
+
+def test_the_page_opens_on_the_jobs_that_wait_for_a_decision(platform, monkeypatch, subtests):
+    """#1492: the dead jobs first, each named by what it does; the rest one click away."""
+    user, organization = platform
+    dead, queued = make_job(organization), make_job(organization, state="queued")
+    Job.all_objects.filter(pk=dead.pk).update(last_error_code="timeout")
+    monkeypatch.setitem(labels.CORE_JOB_LABELS, "test.ops", "Enviar um aviso por email")
+    client = login(user.email)
+    ids = lambda response: [row.pk for row in response.context["rows"]]  # noqa: E731
+    with subtests.test("opened without a filter"):
+        response = client.get(reverse("platform:jobs"))
+        html = response.content.decode()
+        assert ids(response) == [dead.pk] and response.context["state"] == "dead"
+        assert "Enviar um aviso por email" in html and "Passou do tempo limite" in html
+        assert "test.ops" in html and "action=discard" in html
+    with subtests.test("every state, and one type"):
+        assert set(ids(client.get(reverse("platform:jobs"), {"state": "all"}))) == {dead.pk, queued.pk}
+        found = client.get(reverse("platform:jobs"), {"state": "all", "job_type": "test.ops"})
+        assert set(ids(found)) == {dead.pk, queued.pk}
+        assert "job_type=test.ops&amp;state=dead" in found.content.decode()  # A chip keeps the other filters.
+    with subtests.test("a type no code registers any more still filters"):
+        gone = client.get(reverse("platform:jobs"), {"job_type": "gone.app"}).content.decode()
+        assert '<option value="gone.app" selected>gone.app</option>' in gone
+    with subtests.test("the confirmation names the effect"):
+        confirm = client.get(reverse("platform:job-action", args=[dead.pk]), {"action": "discard"})
+        assert "Enviar um aviso por email" in confirm.content.decode()
 
 
 def test_only_platform_administrators_reach_the_page(platform):

@@ -322,22 +322,155 @@ def test_non_utf8_uploads_are_refused(scenario):
     assert response.status_code == 400 and transfer(scenario.a) is None
 
 
-def test_applying_an_import_is_confirmed_with_the_row_count(scenario):
-    """Applying writes every row and is not undone at once (#955): a confirmation page with the count."""
+def detail_url(organization, item, name="detail"):
+    return reverse(f"transfer:{name}", kwargs={"organization_id": organization.pk, "sysid": item.pk})
+
+
+def fragment(client, url):
+    response = client.get(url, headers={"X-Skeleton-Fragment": "1"})
+    assert response.status_code == 200
+    return response.content.decode()
+
+
+def test_the_check_and_the_button_that_applies_share_one_page(scenario):
+    """The check says what happens to each line and holds the button (#1488); its GET writes nothing."""
+    note = scenario.create(scenario.a, owner=scenario.member, code="C-1", title="Antes")
     client = login(scenario.member)
-    upload(client, scenario.a, "code;title\nC-1;Um\nC-2;Dois\nC-3;Três\n")
+    text = f"Identificador;Versão;Código;Título\n;;C-2;Dois\n;;C-3;Três\n{note.pk};{note.revision};C-1;Depois\n"
+    response = upload(client, scenario.a, text)
+    item = transfer(scenario.a)
+    url = detail_url(scenario.a, item)
+    assert response.status_code == 302 and response["Location"] == url
+    waiting = client.get(url).content.decode()
+    assert "Conferindo a planilha" in waiting and "Aplicar importação" not in waiting
+    assert client.get(detail_url(scenario.a, item, "status")).json()["state"] == "running"
+    run_pending_jobs()
+    assert client.get(detail_url(scenario.a, item, "status")).json() == {
+        "state": "done",
+        "message": "",
+        "next_url": url,
+    }
+    item = transfer(scenario.a)
+    assert (item.state, item.row_count, item.created_count, item.updated_count) == ("previewed", 3, 2, 1)
+    page = client.get(url).content.decode()
+    apply_url = detail_url(scenario.a, item, "apply")
+    assert f'action="{apply_url}"' in page and "As 3 linhas são gravadas de uma vez" in page
+    lines = fragment(client, detail_url(scenario.a, item, "lines"))
+    assert lines.count("Criar") == 2 and "Alterar título" in lines and "Dois" in lines
+    assert str(note.pk) not in lines  # Technical columns stay out of the table.
+    assert client.get(apply_url)["Location"] == url  # An old link leads to the check.
+    assert set(notes(scenario.a)) == {"C-1"} and notes(scenario.a)["C-1"].title == "Antes"
+
+    assert apply(client, scenario.a, item)["Location"] == url
+    assert "Gravando as linhas" in client.get(url).content.decode()
     run_pending_jobs()
     item = transfer(scenario.a)
-    url = reverse("transfer:apply", kwargs={"organization_id": scenario.a.pk, "sysid": item.pk})
-    listing = client.get(reverse("transfer:list", kwargs={"organization_id": scenario.a.pk})).content.decode()
-    assert f'href="{url}"' in listing
-    page = client.get(url)
-    assert page.status_code == 200 and "As 3 linhas da prévia" in page.content.decode()
-    assert notes(scenario.a) == {}  # The GET writes nothing.
-    assert login(scenario.admin_a).get(url).status_code == 404  # Only the requester.
-    assert apply(client, scenario.a, item).status_code == 302
+    assert (item.state, item.created_count, item.updated_count) == ("applied", 2, 1)
+    result = client.get(url).content.decode()
+    assert "3 linhas gravadas" in result and "2 registros criados" in result and "e 1 alterado" in result
+    assert reverse("web:records", kwargs={"organization_id": scenario.a.pk, "table_key": TABLE}) in result
+    assert apply(client, scenario.a, item).status_code == 409  # Applied once.
+    assert client.get(detail_url(scenario.a, item, "lines")).status_code == 404
+
+
+def test_the_pages_of_an_import_belong_to_who_sent_it(scenario):
+    from skeleton.access.models import TablePermission
+
+    client = login(scenario.member)
+    upload(client, scenario.a, "code;title\nO-1;Um\n")
     run_pending_jobs()
-    assert client.get(url).status_code == 404  # Applied: nothing left to confirm.
+    item = transfer(scenario.a)
+    names = ("detail", "status", "lines", "apply")
+    for other in (scenario.admin_a, scenario.admin_b, scenario.denied):
+        stranger = login(other)
+        assert {stranger.get(detail_url(scenario.a, item, name)).status_code for name in names} == {404}
+    with system_context(reason="test:import-revoke", organization_id=scenario.a.pk):
+        TablePermission.objects.filter(table__model_label=TABLE, action="read").delete()
+    for name in ("detail", "status", "lines"):
+        assert client.get(detail_url(scenario.a, item, name)).status_code == 404
+
+
+def test_errors_are_on_the_screen_with_line_column_and_how_to_fix(scenario):
+    client = login(scenario.member)
+    upload(client, scenario.a, "Código;Título;Texto\nE-1;Um;<b>segredo</b>\n;<i>Dois</i>;x\nE-3;Três\n")
+    run_pending_jobs()
+    item = transfer(scenario.a)
+    assert (item.state, item.row_count, item.error_count) == ("previewed", 3, 2)
+    page = client.get(detail_url(scenario.a, item)).content.decode()
+    assert "Nada foi gravado" in page and "2 de 3 linhas com erro" in page and "Aplicar importação" not in page
+    problems = fragment(client, detail_url(scenario.a, item, "errors"))
+    assert "Linha 3" in problems and "Código" in problems and "&lt;i&gt;Dois&lt;/i&gt;" in problems
+    assert "Linha 4" in problems and "A linha tem 2 colunas; o cabeçalho tem 3." in problems
+    assert "segredo" not in problems
+    assert notes(scenario.a) == {}
+
+
+def test_a_wrong_sensitive_value_is_never_repeated(scenario):
+    client = login(scenario.member)
+    note = scenario.create(scenario.a, owner=scenario.member, code="S-1", title="Antes")
+    upload(client, scenario.a, f"sysid;revision;Texto\n{note.pk};x;segredo de teste\nnao-e-uuid;1;segredo de teste\n")
+    run_pending_jobs()
+    item = transfer(scenario.a)
+    rows = report_rows(item)
+    assert [(row["linha"], row["coluna"], row["valor"]) for row in rows] == [
+        ("2", "revision", "x"),
+        ("3", "sysid", "nao-e-uuid"),
+    ]
+    assert not any("segredo de teste" in value for row in rows for value in row.values())
+
+
+def test_the_same_column_by_its_two_names_refuses_the_file(scenario):
+    client = login(scenario.member)
+    upload(client, scenario.a, "code;Código;title\nD-1;D-2;Um\n")
+    run_pending_jobs()
+    item = transfer(scenario.a)
+    assert (item.state, item.error_code) == ("failed", "format_header")
+    assert "sem repetir" in client.get(detail_url(scenario.a, item)).content.decode()
+
+
+def test_the_sample_spreadsheet_imports_as_it_comes(scenario):
+    kwargs = {"organization_id": scenario.a.pk, "table_key": TABLE}
+    client = login(scenario.member)
+    page = client.get(reverse("transfer:import", kwargs=kwargs)).content.decode()
+    example = reverse("transfer:import-example", kwargs=kwargs)
+    assert example in page and "nada é gravado antes disso" in page and "Código (obrigatória)" in page
+    response = client.get(example)
+    assert response.status_code == 200 and "attachment" in response["Content-Disposition"]
+    header, rows = read_csv(response.content)
+    assert header[:2] == ["Código", "Título"] and len(list(rows)) == 2
+    upload(client, scenario.a, response.content.decode("utf-8-sig"))
+    run_pending_jobs()
+    item = transfer(scenario.a)
+    assert (item.state, item.row_count, item.error_count, item.created_count) == ("previewed", 2, 0, 2)
+    assert login(scenario.denied).get(example).status_code == 404
+    assert login(scenario.admin_b).get(example).status_code == 404
+
+
+def test_an_import_starts_from_the_list(scenario):
+    start = reverse("transfer:import-start", kwargs={"organization_id": scenario.a.pk})
+    client = login(scenario.member)
+    listing = client.get(reverse("transfer:list", kwargs={"organization_id": scenario.a.pk})).content.decode()
+    assert "Nenhum arquivo ainda" in listing and f'href="{start}"' in listing
+    target = reverse("transfer:import", kwargs={"organization_id": scenario.a.pk, "table_key": TABLE})
+    assert client.get(start, {"table": TABLE})["Location"] == target
+    assert client.get(start, {"table": "sk_accounts.user"}).status_code == 404
+    denied = login(scenario.denied)
+    assert "Nenhum cadastro para importar" in denied.get(start).content.decode()
+    assert denied.get(start, {"table": TABLE}).status_code == 404
+
+
+def test_the_list_puts_first_what_waits_for_a_decision(scenario):
+    client = login(scenario.member)
+    upload(client, scenario.a, "code;title\nL-1;Um\n")
+    run_pending_jobs()
+    waiting = transfer(scenario.a)
+    upload(client, scenario.a, "code;title\n;Sem código\n")
+    run_pending_jobs()
+    wrong = transfer(scenario.a)
+    page = client.get(reverse("transfer:list", kwargs={"organization_id": scenario.a.pk})).content.decode()
+    first, second = (page.index(detail_url(scenario.a, item)) for item in (waiting, wrong))
+    assert first < second and "Falta aplicar" in page and "1 linha com erro" in page and "Ver erros" in page
+    assert TABLE not in page  # The table goes by its name.
 
 
 def test_oversized_csv_field_fails_job_with_report_and_notification(scenario):

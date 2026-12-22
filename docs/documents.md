@@ -84,7 +84,9 @@ Os logs de progresso do motor (`weasyprint`, `fontTools`) ficam em `WARNING`.
 
 ## Templates de documento
 
-O administrador cadastra os templates da organização em **Configuração › Comunicação › Modelos de documento** (`/o/<org>/admin/documents/templates/`) ([#1185](https://github.com/alaorneto/skeleton/issues/1185)). Um template guarda a página (`PageSpec`), o timbre (logo e papel timbrado), o cabeçalho, o rodapé e o **corpo-padrão**, que já vem preenchido ao emitir um documento.
+O administrador cadastra os templates da organização em **Configuração › Comunicação › Modelos de documento** (`/o/<org>/admin/documents/templates/`) ([#1185](https://github.com/alaorneto/skeleton/issues/1185)). Um template guarda a página (`PageSpec`), o timbre (logo e papel timbrado), o cabeçalho, o rodapé e o **corpo-padrão**, que já vem preenchido ao emitir um documento. Nas telas, um template se chama **modelo**.
+
+A pessoa dá só o nome: o código, que apps e integrações usam para citar o template, nasce do nome (`code_for`) e fica em **Opções avançadas** ([#1489](https://github.com/alaorneto/skeleton/issues/1489)). Duplicar também pede só o nome. **Desativar modelo** fica no pé do formulário; **Excluir modelo**, no menu "…", com confirmação.
 
 ### Quem altera
 
@@ -186,7 +188,7 @@ O job roda no contexto de quem emitiu e confere de novo o acesso ao registro (`f
 
 ### Telas
 
-A página do registro mostra a seção **Documentos**, com os documentos emitidos e o botão "Emitir documento"; a emissão escolhe o template e abre o texto já preenchido com o corpo-padrão dele, que a pessoa pode editar antes de gerar o PDF ([padrão de tela](ui-design.md#documentos-do-registro)). Tabelas derivadas não têm página no núcleo: a app mostra os documentos dos filhos pelo `DocumentService` ([API de serviços](service-api.md#documentservice)).
+A página do registro mostra a seção **Documentos**, com os documentos emitidos e o botão "Emitir documento"; a emissão escolhe o modelo e abre o texto já preenchido com o corpo-padrão dele, que a pessoa pode editar antes de gerar o PDF ([padrão de tela](ui-design.md#documentos-do-registro)). Tabelas derivadas não têm página no núcleo: a app mostra os documentos dos filhos pelo `DocumentService` ([API de serviços](service-api.md#documentservice)).
 
 ### Página, download e aviso
 
@@ -258,7 +260,7 @@ Nenhum outro arquivo é aceito: o modelo é só dado, nunca código, CSS, HTML o
 - Uma tabela oferece os modelos da própria app; `DocumentPolicy.templates` pode citar modelos de outras apps pelo código.
 - As imagens ficam no pacote da app e são lidas quando o PDF é gerado.
 
-Na tela de templates, a seção **Modelos das apps** lista os modelos das apps efetivas. "Usar como base" copia um modelo para um template da organização (página, textos e imagens, gravadas no armazenamento dela) com `based_on` igual ao código do modelo. Daí em diante, a cópia ativa ocupa o lugar do modelo: ela é oferecida no lugar dele, e uma emissão que cita o código do modelo usa a cópia.
+Na tela **Modelos de documento**, a seção **Prontos nos aplicativos** lista os modelos das apps efetivas. "Usar como base" copia um modelo para um template da organização (página, textos e imagens, gravadas no armazenamento dela) com `based_on` igual ao código do modelo. Daí em diante, a cópia ativa ocupa o lugar do modelo: ela é oferecida no lugar dele, e uma emissão que cita o código do modelo usa a cópia.
 
 ### Imagens dos textos do modelo
 

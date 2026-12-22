@@ -6,10 +6,10 @@
   <div class="min-w-0">
     {% include "skeleton/web/components/breadcrumbs.html" %}
     <h1>{{ row.title }}</h1>
-    <p class="page-description">{% translate "Recebido em" %} {{ row.updated_at|moment }}</p>
+    <p class="page-description">{% blocktranslate with when=row.updated_at|moment %}Recebido: {{ when }}{% endblocktranslate %}</p>
   </div>
 </div>
 <div class="card">{% if row.body %}<p class="text-sm/6 text-body">{{ row.body|linebreaksbr }}</p>{% else %}<p class="text-sm/6 text-body-subtle">{% translate "Este aviso não tem mais detalhes." %}</p>{% endif %}
-<div class="form-actions"><a class="btn btn-secondary" href="{% url 'platform:notifications' %}">{% include "skeleton/web/components/icon.html" with name="arrow-left" %}{% translate "Voltar para a caixa" %}</a></div></div>
+<div class="form-actions"><a class="btn btn-secondary" href="{% url 'platform:notifications' %}">{% include "skeleton/web/components/icon.html" with name="arrow-left" %}{% translate "Voltar para a caixa" %}</a>{% if target %}<a class="btn btn-primary" href="{{ target }}">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{{ target_label }}</a>{% endif %}</div></div>
 </div>
 {% endblock %}

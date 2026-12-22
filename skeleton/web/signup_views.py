@@ -66,7 +66,7 @@ class SignupForm(forms.Form):
         widget=forms.TextInput(
             attrs={"placeholder": "empresa-exemplo", "spellcheck": "false", "autocapitalize": "none"}
         ),
-        help_text=gettext_lazy("No endereço: minúsculas, números e hífen."),
+        help_text=gettext_lazy("Minúsculas, números e hífen."),
     )
     bundle = forms.ChoiceField(label=gettext_lazy("Escolha o pacote base"), choices=())
     addons = forms.MultipleChoiceField(label=gettext_lazy("Escolha os add-ons que quiser"), choices=(), required=False)
@@ -78,9 +78,9 @@ class SignupForm(forms.Form):
         help_text=gettext_lazy("O desconto aparece no resumo."),
     )
     accept_terms = forms.BooleanField(
-        label=gettext_lazy("Aceito os termos de contratação dos pacotes escolhidos"),
+        label=gettext_lazy("Aceito os termos de contratação"),
         required=False,
-        help_text=gettext_lazy("Os valores e as datas da contratação são os do resumo acima."),
+        help_text=gettext_lazy("Os valores e as datas são os do resumo."),
     )
 
     def __init__(self, *args, bundles=(), addons=(), billing=False, cards=None, **kwargs):
@@ -107,10 +107,8 @@ class SignupForm(forms.Form):
         slug_check_attrs(self.fields["slug"], url=reverse("web:organization-signup-slug"))
         self.sections = (
             (gettext("Organização"), (("name", 7), ("slug", 5))),
-            (gettext("Pacote base"), ("bundle",)),
-            (gettext("Add-ons"), ("addons",)),
-            (gettext("Voucher"), (("voucher", 4),)),
-            (gettext("Termos"), ("accept_terms",)),
+            (gettext("Pacotes"), ("bundle", "addons")),
+            (gettext("Voucher e termos"), (("voucher", 6), "accept_terms")),
         )
 
 
@@ -118,8 +116,8 @@ def default_bundle(bundles):
     return next((item for item in bundles if item.is_default), bundles[0] if bundles else None)
 
 
-def _members_line(bundle) -> str:
-    """How many members a base package without its own allowance brings, from the per-app amounts (#696)."""
+def _members_limit(*packages) -> int | None:
+    """How many members packages without their own allowance bring, from the per-app amounts (#696)."""
     from skeleton.common.limits import combine
     from skeleton.system.bundles import bundle_apps
     from skeleton.system.limits import MEMBERS, base_for
@@ -127,85 +125,89 @@ def _members_line(bundle) -> str:
 
     amounts = [
         int((limits or {}).get(MEMBERS, 0) or 0)
-        for limits in AppAvailability.objects.filter(app_label__in=bundle_apps(bundle)).values_list("limits", flat=True)
+        for limits in AppAvailability.objects.filter(
+            app_label__in={label for package in packages for label in bundle_apps(package)}
+        ).values_list("limits", flat=True)
     ]
-    limit = combine(base_for(MEMBERS), [amount for amount in amounts if amount])
+    return combine(base_for(MEMBERS), [amount for amount in amounts if amount])
+
+
+def _members_line(bundle) -> str:
+    limit = _members_limit(bundle)
     if limit is None:
-        return gettext("Membros sem limite")
-    return gettext("Inclui até %(limit)s membros") % {"limit": limit}
+        return gettext("Usuários sem limite")
+    return ngettext("%(count)s usuário", "%(count)s usuários", limit) % {"count": limit}
 
 
 def _amount(amount: int, currency: str) -> str:
-    from .templatetags.billing import money
+    from .templatetags.billing import price
 
-    return str(money(amount, currency))
+    return str(price(amount, currency))
 
 
-def _mb(value: int) -> str:
-    from django.utils.formats import number_format
+def _space(value: int) -> str:
+    from .templatetags.billing import space
 
-    from skeleton.system.product_packages import MB
-
-    return gettext("%(mb)s MB") % {"mb": number_format(value // MB, force_grouping=True)}
+    return str(space(value))
 
 
 def _card(bundle, price, *, currency: str, labels: dict[str, str]) -> tuple[str, str]:
-    """``(title, text)`` of a package's card: its price per month, apps, members and MB."""
+    """``(title, text)`` of a package's card: its price per month, what it includes and its apps."""
+    from skeleton.system.product_packages import bundle_apps
+
     base = bundle.kind == "base"
     title = bundle.label
     if currency:
         if price is None:
             title = gettext("%(name)s · sem preço") % {"name": bundle.label}
         else:
-            per_month = _amount(price.unit_amount, currency)
-            pattern = gettext("%(name)s · %(amount)s/mês") if base else gettext("%(name)s · +%(amount)s/mês")
-            title = pattern % {"name": bundle.label, "amount": per_month}
-    from skeleton.system.product_packages import bundle_apps
-
-    apps = [labels.get(label, label) for label in bundle_apps(bundle)]
-    parts = [bundle.description.strip()] if bundle.description and bundle.description.strip() else []
-    if apps:
-        parts.append(gettext("Apps: %(apps)s") % {"apps": ", ".join(apps)})
+            pattern = (
+                gettext("%(name)s · %(amount)s por mês") if base else gettext("%(name)s · mais %(amount)s por mês")
+            )
+            title = pattern % {"name": bundle.label, "amount": _amount(price.unit_amount, currency)}
     members, storage = bundle.included_members, bundle.included_storage_bytes
-    extra_member = getattr(price, "extra_member_amount", None) if base else None
-    extra_mb = getattr(price, "extra_storage_mb_micros", None) if base else None
-    if members is not None:
-        text = (
-            ngettext("%(count)s usuário", "%(count)s usuários", members)
-            if base
-            else ngettext("+%(count)s usuário", "+%(count)s usuários", members)
-        ) % {"count": members}
-        if extra_member is not None and currency:
-            text = gettext("%(text)s (adicional %(amount)s)") % {
-                "text": text,
-                "amount": _amount(extra_member, currency),
-            }
-        parts.append(text)
+    includes = []
+    if members:
+        text = ngettext("%(count)s usuário", "%(count)s usuários", members)
+        includes.append(text % {"count": members})
     elif base:
-        parts.append(_members_line(bundle))
-    if storage is not None:
-        text = _mb(storage) if base else "+" + _mb(storage)
-        if extra_mb is not None and currency:
-            from skeleton.common import money
-
-            text = gettext("%(text)s (adicional %(amount)s %(currency)s por MB)") % {
-                "text": text,
-                "amount": money.format_micros(extra_mb, currency),
-                "currency": currency,
-            }
-        parts.append(text)
+        includes.append(_members_line(bundle))
+    if storage:
+        includes.append(_space(storage))
+    parts = [bundle.description.strip()] if bundle.description and bundle.description.strip() else []
+    if includes:
+        text = f" {gettext('e')} ".join(includes)
+        parts.append(f"{text}." if base else gettext("Mais %(what)s.") % {"what": text})
+    apps = [labels.get(label, label) for label in bundle_apps(bundle)]
+    if apps:
+        parts.append(f"{', '.join(apps)}.")
+    extras = _extra_prices(price, currency) if base and currency else ""
+    if extras:
+        parts.append(extras)
     return title, format_html_join("", '<span class="block">{}</span>', ((part,) for part in parts))
+
+
+def _extra_prices(price, currency: str) -> str:
+    """What goes over the allowance costs, in one line; empty when the base package does not sell it."""
+    from .templatetags.billing import price_gb
+
+    found = []
+    if getattr(price, "extra_member_amount", None) is not None:
+        found.append(gettext("%(amount)s por usuário") % {"amount": _amount(price.extra_member_amount, currency)})
+    if getattr(price, "extra_storage_mb_micros", None) is not None:
+        found.append(gettext("%(amount)s por GB") % {"amount": price_gb(price.extra_storage_mb_micros, currency)})
+    return gettext("O que passar: %(prices)s.") % {"prices": ", ".join(found)} if found else ""
 
 
 def _allowance(members: int | None, storage_bytes: int | None) -> str:
     """The allowance of the chosen packages in one sentence."""
     people = (
-        gettext("usuários sem limite pelo pacote")
+        gettext("usuários sem limite")
         if members is None
         else ngettext("%(count)s usuário", "%(count)s usuários", members) % {"count": members}
     )
-    storage = gettext("o armazenamento padrão da instância") if storage_bytes is None else _mb(storage_bytes)
-    return gettext("Franquia: %(people)s e %(storage)s.") % {"people": people, "storage": storage}
+    storage = gettext("o espaço padrão da instalação") if storage_bytes is None else _space(storage_bytes)
+    return gettext("Inclui %(people)s e %(storage)s.") % {"people": people, "storage": storage}
 
 
 def _app_labels() -> dict[str, str]:
@@ -240,9 +242,10 @@ def _summary(form, bundles, addons, *, billing: bool, currency: str):
     if not billing:
         packages = Packages(base=bundle, addons=tuple(chosen))
         storage = included_storage_bytes(packages)
+        members = included_members(packages)
         return {
             "names": [bundle.label, *(item.label for item in chosen)],
-            "included_members": included_members(packages),
+            "included_members": members if members is not None else _members_limit(bundle, *chosen),
             "included_storage_bytes": storage,
         }
     from skeleton.billing.quote import quote

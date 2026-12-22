@@ -21,14 +21,20 @@ from django.utils.translation import gettext, gettext_lazy
 from django.views.decorators.http import require_POST
 
 from skeleton.service_api import Conflict, Forbidden, InvalidInput, NotFound
+from skeleton.service_api.platform_support import ticket_draft
 from skeleton.web.form_widgets import ChoiceCards
 from skeleton.web.views import tenant_page
 
-from .presentation import ACTION_LABELS, action_buttons, conversation, process_history, ticket_steps
+from .presentation import ACTION_LABELS, action_buttons, conversation, person_status, process_history
 from .service_api import QueueInfo, SupportService
 
 PAGE_SIZE = 25
-STATUS_FILTERS = ("open", "in_progress", "waiting_requester", "resolved", "closed", "cancelled")
+# The tabs of the list (#1491): each groups the situations that ask the same of the person.
+STATUS_TABS: tuple[tuple[str, Any, tuple[str, ...]], ...] = (
+    ("open", gettext_lazy("Abertos"), ("open", "in_progress", "waiting_requester")),
+    ("resolved", gettext_lazy("Resolvidos"), ("resolved",)),
+    ("closed", gettext_lazy("Fechados"), ("closed", "cancelled")),
+)
 
 
 class TicketForm(forms.Form):
@@ -38,8 +44,8 @@ class TicketForm(forms.Form):
         label=gettext_lazy("Prioridade"),
         initial="normal",
         choices=(
-            ("low", gettext_lazy("Baixa")),
             ("normal", gettext_lazy("Normal")),
+            ("low", gettext_lazy("Baixa")),
             ("high", gettext_lazy("Alta")),
             ("urgent", gettext_lazy("Urgente")),
         ),
@@ -58,7 +64,7 @@ class TicketForm(forms.Form):
         label=gettext_lazy("Descrição"),
         max_length=20000,
         widget=forms.Textarea(attrs={"rows": 8}),
-        help_text=gettext_lazy("Conte o que aconteceu, o que esperava e como reproduzir. Aceita Markdown."),
+        help_text=gettext_lazy("Conte o que você fez e o que apareceu. Não cole senhas nem códigos."),
     )
     # A new key per page view: a second submission of the same page returns the first ticket.
     token = forms.UUIDField(widget=forms.HiddenInput)
@@ -96,29 +102,27 @@ def _url(name: str, organization_id: UUID, **kwargs: Any) -> str:
     return reverse(f"skeleton_support:{name}", kwargs={"organization_id": organization_id, **kwargs})
 
 
-def _tabs(request: HttpRequest, status: str | None, mine: bool) -> list[dict[str, Any]]:
-    from .models import Ticket
+def _list_url(status: str | None, mine: bool) -> str:
+    return "?" + "&".join(part for part in (f"status={status}" if status else "", "mine=1" if mine else "") if part)
 
-    labels = dict(Ticket.Status.choices)
-    tabs: list[dict[str, Any]] = [
-        {"label": gettext("Todos"), "url": "?mine=1" if mine else "?", "current": status is None}
-    ]
-    for code in STATUS_FILTERS:
-        tabs.append(
-            {"label": labels[code], "url": f"?status={code}" + ("&mine=1" if mine else ""), "current": status == code}
-        )
+
+def _tabs(status: str | None, mine: bool) -> list[dict[str, Any]]:
+    tabs: list[dict[str, Any]] = [{"label": gettext("Todos"), "url": _list_url(None, mine), "current": status is None}]
+    tabs.extend(
+        {"label": label, "url": _list_url(code, mine), "current": status == code} for code, label, _ in STATUS_TABS
+    )
     return tabs
 
 
 @tenant_page()
 def home(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     service = SupportService()
-    status = request.GET.get("status") or None
-    if status not in STATUS_FILTERS:
-        status = None
+    asked = request.GET.get("status")
+    # An address that names one situation (the former tabs) opens the tab that holds it.
+    status, statuses = next(((code, group) for code, _, group in STATUS_TABS if asked in group), (None, None))
     mine = request.GET.get("mine") == "1"
     page = service.tickets(
-        actor=person(request), status=status, mine=mine, page_size=PAGE_SIZE, cursor=request.GET.get("cursor") or None
+        actor=person(request), status=statuses, mine=mine, page_size=PAGE_SIZE, cursor=request.GET.get("cursor") or None
     )
     next_url = None
     if page.next_cursor:
@@ -130,12 +134,19 @@ def home(request: HttpRequest, organization_id: UUID) -> HttpResponse:
         "skeleton_support/home.html",
         {
             "organization_id": organization_id,
-            "tickets": page.items,
+            "tickets": [
+                {
+                    "ticket": item,
+                    "status": person_status(item.status, opened_by_person=item.opened_by == person(request).pk),
+                }
+                for item in page.items
+            ],
             "next_url": next_url,
-            "tabs": _tabs(request, status, mine),
-            "mine": mine,
-            "mine_url": "?"
-            + "&".join(part for part in (f"status={status}" if status else "", "" if mine else "mine=1") if part),
+            "tabs": _tabs(status, mine),
+            "chips": [
+                {"label": gettext("Todos que posso ver"), "url": _list_url(status, False), "current": not mine},
+                {"label": gettext("Abertos por mim"), "url": _list_url(status, True), "current": mine},
+            ],
             "can_open": bool(service.queues(actor=person(request))),
         },
     )
@@ -147,7 +158,13 @@ def new(request: HttpRequest, organization_id: UUID) -> HttpResponse:
     queues = service.queues(actor=person(request))
     if not queues:
         raise PermissionDenied
-    form = TicketForm(request.POST if request.method == "POST" else None, queues=queues)
+    initial: dict[str, Any] = {}
+    if request.method != "POST" and "draft" in request.GET:
+        # A screen of the core asked for this ticket (#1489): the person checks the text and sends it.
+        draft = ticket_draft(actor=person(request), code=request.GET["draft"], ref=request.GET.get("ref", ""))
+        if draft is not None:
+            initial = {"subject": draft.subject, "body": draft.body}
+    form = TicketForm(request.POST if request.method == "POST" else None, queues=queues, initial=initial)
     if request.method == "POST" and form.is_valid():
         data = form.cleaned_data
         try:
@@ -201,7 +218,7 @@ def _detail(request: HttpRequest, organization_id: UUID, ticket_id: UUID, form: 
             "organization_id": organization_id,
             "ticket": found,
             "conversation": conversation(found, service.messages(actor=person(request), ticket_id=ticket_id)),
-            "steps": ticket_steps(found.status),
+            "status": person_status(found.status, opened_by_person=found.opened_by == person(request).pk),
             "history": process_history(history),
             "form": form,
             "actions": action_buttons(

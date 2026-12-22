@@ -125,9 +125,10 @@ def test_export_contains_only_authorized_records_and_readable_fields(scenario):
     content = csv_content(transfer)
     header, rows = read_csv(content)
     rows = list(rows)
-    assert "body" not in header  # Sensitive, never exported.
-    assert {"sysid", "revision", "code", "title", "owner"} <= set(header)
-    assert [row[header.index("code")] for row in rows] == ["E-1"]
+    assert not {"body", "Texto"} & set(header)  # Sensitive, never exported.
+    # The names of the screens (#1488), which the import reads back.
+    assert {"Identificador", "Versão", "Código", "Título"} <= set(header)
+    assert [row[header.index("Código")] for row in rows] == ["E-1"]
     assert str(mine.pk) in content.decode("utf-8-sig")
     assert "'=HYPERLINK" in content.decode("utf-8-sig")  # Neutralized in the file.
     assert "segredo" not in content.decode("utf-8-sig") and "Outra organização" not in content.decode("utf-8-sig")
@@ -156,7 +157,7 @@ def test_filters_of_the_list_apply_and_invalid_filters_are_refused(scenario):
     run_pending_jobs()
     [transfer] = transfers(scenario.a)
     header, rows = read_csv(csv_content(transfer))
-    assert [row[header.index("code")] for row in rows] == ["F-2"]
+    assert [row[header.index("Código")] for row in rows] == ["F-2"]
 
 
 @pytest.mark.needs_example_app
@@ -233,8 +234,8 @@ def test_the_list_page_shows_only_my_transfers(scenario):
     login(scenario.member).post(export_url(scenario.a))
     run_pending_jobs()
     url = reverse("transfer:list", kwargs={"organization_id": scenario.a.pk})
-    assert "Baixar CSV" in login(scenario.member).get(url).content.decode()
-    assert "Baixar CSV" not in login(scenario.admin_a).get(url).content.decode()
+    assert "/download/" in login(scenario.member).get(url).content.decode()
+    assert "/download/" not in login(scenario.admin_a).get(url).content.decode()
 
 
 @pytest.mark.needs_example_app
@@ -288,4 +289,4 @@ def test_search_export_filters_after_record_authorization(scenario):
     (transfer,) = transfers(scenario.a)
     assert (transfer.state, transfer.row_count) == ("ready", 1)
     header, rows = read_csv(csv_content(transfer))
-    assert [row[header.index("code")] for row in rows] == ["F-1"]
+    assert [row[header.index("Código")] for row in rows] == ["F-1"]

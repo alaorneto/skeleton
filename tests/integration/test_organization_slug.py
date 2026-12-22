@@ -9,6 +9,7 @@ from skeleton.accounts.services import bootstrap_identity, create_identity
 from skeleton.tenancy.context import system_context
 from skeleton.tenancy.models import Organization
 from skeleton.tenancy.services import create_organization
+from tests.site_support import site_settings
 
 pytestmark = pytest.mark.usefixtures("skeleton_db")
 PASSWORD = "Mosaic-47!River-Pebble"
@@ -312,6 +313,10 @@ def test_slug_check_routes(change_scenario, settings):
     assert admin_client.get(own_url, {"slug": b.slug}).json()["status"] == "current"
     assert admin_client.get(own_url, {"slug": a.slug}).json()["status"] == "taken"
     assert member_client.get(own_url, {"slug": "x"}).status_code in (403, 404)
+    free = {"slug": "free-one"}
+    assert "https://" not in admin_client.get(own_url, free).json()["message"]  # No addresses in this instance.
+    site_settings(settings)
+    assert admin_client.get(own_url, free).json()["message"].endswith("https://free-one.example.test")  # (#1489)
     other_url = reverse("web:organization-slug-check", kwargs={"organization_id": a.pk})
     assert admin_client.get(other_url, {"slug": "x"}).status_code in (403, 404)
     assert admin_client.post(own_url, {"slug": "x"}).status_code == 405
@@ -342,6 +347,7 @@ def test_pages_mark_the_input_and_change_the_slug(change_scenario):
     assert f'href="{url}"' in admin.get(settings_url).content.decode()
     page = admin.get(url).content.decode()
     assert f'data-slug-check="{check_url}"' in page and 'data-slug-current="slug-change-b"' in page
+    assert "Outra organização pode pegar o identificador antigo." in page
     token = admin.cookies["csrftoken"].value
     refused = admin.post(url, {"slug": a.slug, "expected_revision": b.revision, "csrfmiddlewaretoken": token})
     assert refused.status_code == 400 and TAKEN in refused.content.decode()

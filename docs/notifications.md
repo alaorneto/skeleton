@@ -111,12 +111,14 @@ As configurações ficam em duas tabelas globais auditadas com revisão: `Instan
 
 ## Configuração da organização
 
-Quem possui a capacidade `notifications.manage` (incluída no papel Administrador) configura os avisos da organização em **Configuração › Comunicação › Notificações** (`/o/<org>/admin/notifications/`, [#785](https://github.com/alaorneto/skeleton/issues/785)). A tela agrupa os avisos recebíveis pela organização em **Da plataforma**, **Da organização** e um grupo para cada aplicativo ativo, sem exibir códigos técnicos. Avisos de uma app só aparecem — e só são entregues — enquanto ela estiver ativa na organização.
+Quem possui a capacidade `notifications.manage` (incluída no papel Administrador) configura os avisos da organização em **Configuração › Comunicação › Notificações** (`/o/<org>/admin/notifications/`, [#785](https://github.com/alaorneto/skeleton/issues/785)). A lista separa **Avisos da organização e dos aplicativos** de **Definidos pela plataforma** e diz, em cada aviso, por onde ele chega por padrão (e-mail, sistema ou os dois), de quem é o texto e a situação, sem exibir códigos técnicos. Avisos de uma app só aparecem — e só são entregues — enquanto ela estiver ativa na organização.
 
 | Contexto do aviso | O que a organização pode fazer |
 |---|---|
 | `platform` | Apenas visualizar estado e texto: nunca desliga nem reescreve |
-| `organization` e `app` | Desligar para todos os membros (com confirmação), se o aviso não for obrigatório e não estiver desligado pela plataforma; personalizar o texto por idioma e restaurar o padrão, salvo quando `org_editable=False` |
+| `organization` e `app` | Desligar para todos os membros, se o aviso não for obrigatório e não estiver desligado pela plataforma; personalizar o texto por idioma e restaurar o padrão, salvo quando `org_editable=False` |
+
+A página do aviso mostra **Quem recebe** ([#1489](https://github.com/alaorneto/skeleton/issues/1489)): quantos membros o recebem por e-mail e no sistema, só no sistema ou só por e-mail, conforme as preferências de cada um (`reach`: só totais, nunca nomes; com menos de 5 membros, só o total, porque a divisão revelaria a escolha de uma pessoa), e **Copiar link**, o endereço das preferências para enviar a quem só quer menos e-mail. **Desligar para todos** vale na hora, sem página de confirmação, e o aviso de sucesso traz **Desfazer**; enquanto desligado, o topo da página diz que ninguém recebe e oferece **Ligar para todos**. As escritas continuam com CSRF, revisão e travas.
 
 Quando desligado na organização, o aviso não cria linha nem gera entrega para nenhum membro dela, sem afetar outras organizações. O texto definido pela organização tem precedência sobre o da plataforma e sobre o de fábrica, valendo apenas para os destinatários dela. Os canais padrão permanecem sob controle da plataforma, pois as preferências individuais valem em todas as organizações da pessoa.
 
@@ -196,7 +198,7 @@ A plataforma mantém uma caixa exclusiva para seus administradores ([#787](https
 - **Quem recebe.** Administradores da plataforma ativos e, quando o tipo declara `platform_capability`, detentores de papéis limitados com essa capacidade (por exemplo, `updates.operate`). Contas de serviço e clientes da plataforma nunca recebem.
 - **Canais.** Caixa (`in_app`) e email, seguindo as preferências da pessoa e os canais padrão da plataforma; modos de resumo diário ou semanal funcionam como envio imediato, e não há web push. O email usa a marca da instância, aponta para `/platform/notifications/<id>/open/`, revalida papel, preferência e estado do tipo no envio, e segue o mesmo calendário de retentativas dos emails de organização.
 - **Caixa.** `PlatformNotificationRecipient` armazena uma linha por pessoa com o texto renderizado no idioma dela, estado de leitura e arquivamento, agrupamento por `group_key` e estado do email. São tabelas operacionais globais, lidas apenas por código e sempre filtradas pela pessoa autenticada.
-- **Telas.** **Plataforma › Avisos › Caixa** (a área Avisos fica logo abaixo da Visão geral no trilho, com esse nome para não ser confundida com as notificações da pessoa) (`/platform/notifications/`), acessível a qualquer papel da plataforma, com abas Não lidas, Todas e Arquivadas, além de ações para marcar como lida ou não lida, arquivar e marcar todas. Abrir um aviso o marca como lido e redireciona para `open_url` (reautorizado), ou exibe o próprio aviso quando não há destino. A linha de outra pessoa responde 404. Quando há avisos não lidos, a área Avisos do trilho da plataforma e a entrada "Plataforma · Administração" do seletor de contexto exibem um ponto indicador sem número, sinalizando atenção em vez de contagem ([#1276](https://github.com/alaorneto/skeleton/issues/1276)).
+- **Telas.** **Plataforma › Avisos › Caixa** (a área Avisos fica logo abaixo da Visão geral no trilho, com esse nome para não ser confundida com as notificações da pessoa) (`/platform/notifications/`), acessível a qualquer papel da plataforma, com abas Não lidos, Todos e Arquivados, além de ações para marcar como lido ou não lido, arquivar e marcar todos. Abrir um aviso pela caixa o marca como lido e redireciona para `open_url` (reautorizado), ou exibe o próprio aviso quando não há destino. Quem chega por um link de fora da caixa (o `{link}` do texto e o botão do email) lê primeiro o aviso, com um botão para o que ele aponta (`?view=notice`, [#1491](https://github.com/alaorneto/skeleton/issues/1491)). A linha de outra pessoa responde 404. Quando há avisos não lidos, a área Avisos do trilho da plataforma e a entrada "Plataforma · Administração" do seletor de contexto exibem um ponto indicador sem número, sinalizando atenção em vez de contagem ([#1276](https://github.com/alaorneto/skeleton/issues/1276)).
 - **Retenção.** O job global `notifications.platform_retention` (diário, às 03:45 UTC) aplica os mesmos prazos das caixas de organização; a eliminação da pessoa apaga imediatamente suas linhas.
 
 ## Alertas da plataforma
@@ -224,7 +226,7 @@ Os payloads contêm apenas números, códigos e identificadores — nunca nomes,
 O administrador da plataforma envia comunicados às organizações em **Plataforma › Avisos › Comunicados** (`/platform/notifications/announcements/`, [#789](https://github.com/alaorneto/skeleton/issues/789)):
 
 1. **Rascunho.** Define título (até 150 caracteres), texto simples (até 2 000 caracteres, sem formatação nem links clicáveis; chaves são tratadas como texto literal), público-alvo (administradores de cada organização ou todos os membros) e organizações destinatárias (todas as ativas ou só algumas, escolhidas numa lista com busca das organizações ativas; uma organização que ficou inativa é recusada pelo nome). O rascunho usa revisão (CAS) e suporta exclusão lógica.
-2. **Revisar e enviar.** A página de confirmação informa quantas organizações e qual público receberão o comunicado. Após o envio, o comunicado não pode mais ser editado nem cancelado, e a página passa a exibir data, autor e quantidade de organizações alcançadas.
+2. **Revisar e enviar.** A página de confirmação mostra o texto e quem recebe: quantas organizações, qual público e por onde. Após o envio, o comunicado não pode mais ser editado nem cancelado, e a página passa a exibir data, autor e quantidade de organizações alcançadas.
 
 Ao enviar, o comunicado é marcado como `sent` e enfileira o job global `notifications.announce_batch`, que percorre as organizações selecionadas em lotes de 500, criando um job `notifications.announce` por organização (executado em `system_context` e transação própria). O público "administradores" é o papel interno `organization_admin` da organização, resolvido pelo fan-out numa única consulta (direto ou via grupo), e não uma verificação por membro. Cada organização recebe o aviso `platform.announcement` — do contexto `platform`, obrigatório na caixa (cada pessoa continua decidindo sobre o email) e com `fixed_text`, pois o conteúdo é o próprio comunicado: nem a plataforma nem a organização reescrevem o texto, e a organização não pode desligá-lo. Reexecutar os jobs não duplica envios graças à `dedupe_key` por comunicado. Os registros ficam em `PlatformAnnouncement`, tabela global auditada gravada apenas por administradores completos da plataforma.
 
@@ -234,8 +236,9 @@ Ao enviar, o comunicado é marcado como `sent` e enfileira o job global `notific
 |---|---|
 | `/notifications/` | Caixa global: exibe as linhas da pessoa em todas as organizações com vínculo ativo, por [autodescoberta](access-control.md#rls-postgresql) |
 | `/o/<org>/notifications/` | Caixa da organização atual |
-| `POST /o/<org>/notifications/<id>/read/`, `unread/`, `archive/` | Marca como lida, não lida ou arquivada; idempotente, protegida por CSRF |
+| `POST /o/<org>/notifications/<id>/read/`, `unread/`, `archive/`, `unarchive/` | Marca como lida ou não lida, arquiva ou devolve à caixa; idempotente, protegida por CSRF. Arquivar oferece **Desfazer** |
 | `POST /o/<org>/notifications/read-all/` | Marca todas as notificações como lidas na organização |
+| `POST /notifications/everywhere/read/` | Marca como lidas as linhas da pessoa em todas as organizações da caixa global ([#1484](https://github.com/alaorneto/skeleton/issues/1484)): uma transação por organização, cada uma com o vínculo e a exigência de MFA dela |
 | `/o/<org>/notifications/<id>/open/` | Marca como lida e reautoriza o alvo (`require_record_action(..., "read")`): com acesso, redireciona para o registro (ou para o `open_url` do tipo, em tabelas derivadas); sem acesso ou com alvo removido, exibe uma página genérica sem título nem snapshot |
 | `GET /api/v1/notifications/` | API de sessão: devolve a página da caixa global (`page`, `page_size`, `archived=0/1`) e a contagem `unread`; cada item traz `title` e `text` renderizados no envio |
 | `POST /api/v1/o/<org>/notifications/actions/` | Executa `{"action": "read" \| "unread" \| "archive" \| "read_all", "ids": [...]}` (de 1 a 100 IDs) |
@@ -243,7 +246,9 @@ Ao enviar, o comunicado é marcado como `sent` e enfileira o job global `notific
 Com token Bearer, a leitura exige o escopo `notifications:read` e as ações, `notifications:write` ([escopos](api.md#autenticação-por-token)); a sessão não usa escopos.
 
 - A linha de outra pessoa responde 404, indistinguível de uma linha inexistente.
-- Toda escrita acontece no tenant da linha; a caixa global é somente leitura.
+- Toda escrita acontece no tenant da linha, inclusive a que marca todas como lidas na caixa global.
+- A caixa global diz a organização de cada aviso. **Caixa de entrada** e **Arquivadas** são o único filtro (`?archived=1` mostra só as arquivadas na página; na API, `archived=1` continua incluindo-as).
+- No celular, o sino com o número de não lidas fica no cabeçalho ([#1484](https://github.com/alaorneto/skeleton/issues/1484)).
 - O cabeçalho exibe o contador de não lidas somando todas as organizações com vínculo ativo, limitado a `99+`, com número constante de consultas graças ao índice parcial `(user_id) WHERE read_at IS NULL AND archived_at IS NULL`.
 - Todas as telas funcionam sem JavaScript, usando formulários HTML comuns.
 - A raiz `notifications/` é reservada ao núcleo e não pode ser capturada por apps.

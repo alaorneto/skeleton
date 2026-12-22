@@ -127,6 +127,16 @@ _ACCESS_WITHOUT_TAB = frozenset({"member-roles", "group-members", "group-roles",
 # The settings area of an organization (#621) as areas with tabs (#1323), the way ``/platform/`` is
 # organized (#1277): the rail shows areas, the sister screens of an area are its tabs. Only the links
 # move here: every target view keeps its own authorization.
+# The steps of an import belong to the same screen of the area (#1488).
+_TRANSFER_ROUTES = (
+    "transfer:list",
+    "transfer:import-start",
+    "transfer:import",
+    "transfer:detail",
+    "transfer:lines",
+    "transfer:errors",
+    "transfer:apply",
+)
 SETTINGS_AREAS: tuple[SettingsArea, ...] = (
     # What concerns the person themself (#1029): open to every member, so "Configuração" always shows.
     # Notifications and the account are the person's own pages, valid in every organization.
@@ -193,7 +203,7 @@ SETTINGS_AREAS: tuple[SettingsArea, ...] = (
                 gettext_lazy("Página pública"),
                 "public_page",
                 "organization_admin",
-                editor_route_names("organization-page-public", "web"),
+                (*editor_route_names("organization-page-public", "web"), "web:organization-page-public-address"),
             ),
             # The configurable internal home (#624).
             SettingsItem(
@@ -425,7 +435,7 @@ SETTINGS_AREAS: tuple[SettingsArea, ...] = (
                 gettext_lazy("Importações e exportações"),
                 "transfers",
                 "audit",
-                ("transfer:list", "transfer:import", "transfer:apply"),
+                _TRANSFER_ROUTES,
                 gettext_lazy("Arquivos que você pediu e o andamento de cada um."),
             ),
             SettingsItem("web:audit", gettext_lazy("Auditoria"), "audit", "audit"),
@@ -530,7 +540,7 @@ SETTINGS_ROUTE_NAMES: frozenset[str] = frozenset(
 
 # Screens of the settings area that also serve whom does not administer: they keep the organization's
 # menu, unless the area is open to the person (#1483).
-_SHARED_ROUTES = frozenset({"web:catalog", "transfer:list", "transfer:import", "transfer:apply"})
+_SHARED_ROUTES = frozenset({"web:catalog", *_TRANSFER_ROUTES})
 
 
 def _gate_open(gate: str, facts: dict[str, Any]) -> bool:
@@ -1122,7 +1132,7 @@ def _signed_in_shell(request: HttpRequest, user: Any, site: Any) -> dict[str, An
 
     values["header_shortcuts"] = shell_shortcuts(request, "skeleton.header", organization_id)
     values["user_menu_shortcuts"] = shell_shortcuts(request, "skeleton.user_menu", organization_id)
-    values["help_url"] = _organization_help_url(request, organization_id)
+    values["help_url"] = organization_help_url(request, organization_id)
     values["current_organization"] = next(
         (item for item in memberships if item["organization_id"] == organization_id),
         {"organization_id": organization_id, "organization_name": None},
@@ -1183,7 +1193,7 @@ def _signed_in_shell(request: HttpRequest, user: Any, site: Any) -> dict[str, An
     return values
 
 
-def _organization_help_url(request: HttpRequest, organization_id: Any) -> str:
+def organization_help_url(request: HttpRequest, organization_id: Any) -> str:
     """The header's Ajuda button inside an organization (#1278): only where the help center is effective."""
     from skeleton.system.help import help_center
 

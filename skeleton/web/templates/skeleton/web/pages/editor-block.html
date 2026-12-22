@@ -2,7 +2,7 @@
 {% load i18n %}{% block title %}{{ form_title }} · {{ site_name }}{% endblock %}
 {% block content %}
 <div>
-<div class="page-header"><div class="min-w-0"><p class="page-eyebrow">{{ editor.title }}</p><h1>{{ form_title }}</h1></div></div>
+<div class="page-header"><div class="min-w-0">{% include "skeleton/web/components/breadcrumbs.html" %}<h1>{{ form_title }}</h1></div></div>
 <form method="post" action="{{ form_action }}" class="card">
   {% csrf_token %}
   {% include "skeleton/web/components/form-errors.html" %}
