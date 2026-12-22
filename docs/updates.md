@@ -349,13 +349,20 @@ Quando uma atualização falha e deixa o site em manutenção, as telas de atual
 
 O agente guarda só o SHA-256 de cada código; a web não guarda nem o código nem a sessão. Um código errado é recusado e registrado, sem bloquear a entrada: com 150 bits, adivinhar não é um risco, e um bloqueio deixaria qualquer pessoa trancar o administrador do lado de fora.
 
-**O que mostra.** O release ativo e a geração, se a manutenção está ligada e em que etapa, a operação pendente com a etapa em que parou, o código do erro, o erro da volta automática quando houve e os últimos eventos. Nunca um caminho do servidor, um segredo ou a saída de um comando.
+**O que mostra.** Antes de entrar, só o aviso "O site está em manutenção." e o campo do código: nada da instalação aparece ([#1493](https://github.com/alaorneto/skeleton/issues/1493)). Depois de entrar:
 
-**O que faz.** Só as ações abaixo, e só as que cabem no estado atual. Cada uma pede confirmação e fica registrada.
+1. **O que aconteceu, numa frase:** o que falhou e quando, em que etapa, se o banco já tinha mudado, se a volta automática terminou e se o site recebeu dados desde então. As horas são em UTC, porque o agente não conhece o fuso da instância; o que o registro não traz fica fora da frase.
+2. **A ação recomendada para este caso**, com o motivo e o botão. É a mesma regra da [volta automática](deployment.md#rollback-automático-999) (`recovery.way_back`), também quando `auto_rollback` está desligado: "Voltar à versão anterior sem restaurar" só quando o banco está como antes, "Restaurar o backup" quando ele mudou, e sempre a restauração quando uma restauração começou e não terminou. Quando nenhuma volta é segura sem a decisão de uma pessoa (o site pode ter recebido dados, o backup é o contínuo da infraestrutura, não há backup), o console explica a escolha em vez de recomendar.
+3. **As outras ações.** Uma que seria recusada neste caso aparece como "Não serve agora", com o motivo.
+4. **Para entender melhor**, recolhido: o final do log da última etapa, as etapas com os códigos, a instalação (núcleo, release ativo, geração e agente) e o diagnóstico.
+
+Nunca um caminho do servidor ou um segredo. A recomendação só orienta: as ações disponíveis, as conferências e as recusas do agente são as mesmas. Para saber se o banco mudou, o agente pode precisar lê-lo; a resposta vale por 60 segundos.
+
+**O que faz.** Só as ações abaixo, e só as que cabem no estado atual. Cada uma passa por uma página que diz o que muda, com o nome da ação no botão, e fica registrada.
 
 | Ação | Quando aparece | O que faz |
 |---|---|---|
-| Voltar à versão anterior | Operação com falha ou interrompida | Desfaz a atualização sem restaurar o backup. Só é aceita quando o banco não mudou. |
+| Voltar à versão anterior sem restaurar | Operação com falha ou interrompida | Desfaz a atualização sem restaurar o backup. Só é aceita quando o banco não mudou. |
 | Restaurar o backup | Operação com falha ou interrompida | Restaura o backup feito no início e volta à versão anterior. |
 | Concluir a atualização | Operação com falha ou interrompida | Retoma de onde parou, depois de corrigida a causa, e termina na versão nova. |
 | Conferir de novo | Manutenção por `active_state_conflict`, ou cuja operação ficou ilegível e foi para a quarentena (#1235), sem operação pendente | Compara de novo o release em uso com o registro ativo. Se conferem, encerra a manutenção; se não, diz o que difere (`active_pointer_conflict`, ou `local_file_drift` com o número de arquivos). |
@@ -364,7 +371,7 @@ O agente guarda só o SHA-256 de cada código; a web não guarda nem o código n
 | Voltar o agente à versão anterior | Há uma versão anterior pronta no volume do agente | Troca o agente pela versão de antes da última atualização dele e reinicia. |
 | Atualizar o agente | As fontes já verificadas têm um agente mais novo compatível | Instala esse agente e reinicia. É a saída quando o defeito está no próprio agente. |
 
-As três primeiras são as mesmas de **Recuperar**, com as mesmas recusas. Se o tráfego já tinha voltado quando a operação falhou, "Voltar à versão anterior" e "Restaurar o backup" pedem que você digite `CONFIRMO`: o que foi gravado depois se perde. Com backup externo (PITR), restaure o banco pela infraestrutura antes e marque essa opção ao voltar.
+As três primeiras são as mesmas de **Recuperar**, com as mesmas recusas. Se o tráfego já tinha voltado quando a operação falhou, "Voltar à versão anterior sem restaurar" e "Restaurar o backup" pedem que você digite `CONFIRMO`: o que foi gravado depois se perde. Com backup externo (PITR), restaure o banco pela infraestrutura antes e marque essa opção ao voltar.
 
 **Aba Resgate.** Lista os códigos válidos pelo identificador (nunca o valor), com a data em que foram gerados e até quando valem, e o histórico do console: código gerado, usado, recusado ou revogado, sessão dada a quem aprovou, ações iniciadas, concluídas, recusadas ou com falha, e quem fez. "Revogar" invalida um código. "Encerrar sessões" termina de uma vez toda sessão aberta no console, inclusive a de quem aprovou; os códigos ainda não usados continuam valendo. Geração, revogação, encerramento de sessões e a sessão de quem aprova também vão ao log de segurança (`deployment.rescue_*`), sempre sem o valor.
 

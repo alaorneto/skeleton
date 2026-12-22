@@ -488,6 +488,43 @@ def back_to_previous(
             log_internal_error(error)
 
 
+def way_back(service: "DeploymentService", operation: JSON, record: JSON) -> tuple[str | None, str]:
+    """The way back to the previous release that loses nothing (#999, #1493): ``(action, why not)``.
+
+    ``abort`` when the database is as before, ``restore`` when it changed and the agent has its
+    backup; None with the reason when no action is safe without a person's decision. The automatic
+    rollback acts on this very answer and the rescue console recommends it.
+    """
+    coordinator = getattr(service, "coordinator", None)
+    if coordinator is not None and settled_elsewhere(service, operation):
+        return None, "settled_elsewhere"
+    stages = {event["stage"] for event in operation["events"]}
+    if operation["traffic_released"]:
+        return None, "traffic_released"
+    if "committed" in stages:
+        return None, "committed"  # New writes may exist.
+    if "maintenance_entering" not in stages:
+        return None, "nothing_stopped"
+    if not recoverable(operation, record, service.state()):
+        return None, "superseded"
+    changed = bool(stages & set(DATABASE_STAGES))
+    if coordinator is not None and changed and coordinator.migration_running():
+        # A lost primary's migrations may still run on their own connection (a network partition):
+        # decide only once that transaction ended (#1001).
+        return None, "migration_in_progress"
+    # A restore that began and did not end leaves the database half written: only another restore.
+    if "restore_started" not in stages and (not changed or database_untouched(service, operation)):
+        # The database was never changed, or its one migration transaction rolled back (#1000):
+        # the previous release, as it was, without a restore.
+        return "abort", ""
+    backup = operation.get("backup")
+    if not backup:
+        return None, "no_backup"
+    if load_json(backup).get("kind") == "external":
+        return None, "external_backup"
+    return "restore", ""
+
+
 def rollback_action(service: "DeploymentService", operation: JSON, record: JSON) -> str | None:
     """What the automatic rollback does for this failed operation (#999): ``abort``, ``restore`` or None.
 
@@ -500,26 +537,12 @@ def rollback_action(service: "DeploymentService", operation: JSON, record: JSON)
     if not service.config.get("auto_rollback", True):
         return None
     coordinator = getattr(service, "coordinator", None)
-    if coordinator is not None and (not coordinator.is_primary or settled_elsewhere(service, operation)):
+    if coordinator is not None and not coordinator.is_primary:
         return None
-    stages = {event["stage"] for event in operation["events"]}
-    if operation["traffic_released"] or "committed" in stages or "maintenance_entering" not in stages:
-        return None
-    if not recoverable(operation, record, service.state()):
-        return None
-    if coordinator is not None and stages & set(DATABASE_STAGES) and coordinator.migration_running():
-        # A lost primary's migrations may still run on their own connection (a network partition):
-        # decide only once that transaction ended; the primary's tick tries again (#1001).
-        coordinator.problem = "migration_in_progress"
-        return None
-    if not stages & set(DATABASE_STAGES) or database_untouched(service, operation):
-        # The database was never changed, or its one migration transaction rolled back (#1000):
-        # the previous release, as it was, without a restore.
-        return "abort"
-    backup = operation.get("backup")
-    if not backup or load_json(backup).get("kind") == "external":
-        return None
-    return "restore"
+    action, reason = way_back(service, operation, record)
+    if coordinator is not None and reason == "migration_in_progress":
+        coordinator.problem = reason  # The primary's tick tries again (#1001).
+    return action
 
 
 def rollback_automatically(service: "DeploymentService", operation: JSON, record: JSON) -> bool:
