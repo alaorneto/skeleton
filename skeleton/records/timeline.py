@@ -68,6 +68,8 @@ def _audit(user: Any, spec: Any, record: Any) -> Iterable[TimelineItem]:
     from skeleton.service_api.audit import AuditService
     from skeleton.service_api.errors import NotFound
 
+    from .changes import readable_changes
+
     try:
         page = AuditService().history(
             actor=user, table_key=spec.model._meta.label_lower, record_id=record.pk, page_size=LIMIT
@@ -75,18 +77,29 @@ def _audit(user: Any, spec: Any, record: Any) -> Iterable[TimelineItem]:
     except NotFound:
         return []
     labels = dict(AuditEvent.Operation.choices)
+    # What changed, before and after (#1488): the entries are already redacted; a creation lists nothing.
+    changes = readable_changes(
+        (
+            (
+                spec.model._meta.label_lower,
+                {item.name: {"old": item.old, "new": item.new, "redacted": item.redacted} for item in entry.changes}
+                if entry.operation == "update"
+                else {},
+            )
+            for entry in page.items
+        ),
+        user=user,
+    )
     return [
         TimelineItem(
             at=entry.occurred_at,
             kind="audit",
             title=str(OPERATION_TITLES.get(entry.operation, labels.get(entry.operation, entry.operation))),
-            detail=", ".join(field_label(spec, change.name) for change in entry.changes)
-            if entry.operation == "update"
-            else "",
+            detail=", ".join(change.field for change in changed),
             actor_id=entry.actor_id,
-            extra={"revision": entry.record_revision},
+            extra={"revision": entry.record_revision, "changes": changed},
         )
-        for entry in page.items
+        for entry, changed in zip(page.items, changes, strict=True)
     ]
 
 
@@ -101,6 +114,7 @@ def _attachments(user: Any, spec: Any, record: Any) -> Iterable[TimelineItem]:
             kind="attachment",
             title=gettext("Anexo adicionado"),
             detail=row.filename,
+            actor_id=row.created_by,
         )
         for row in services.attachments_for(spec, record.pk, user=user)
     ]

@@ -1,12 +1,13 @@
 {% extends 'skeleton/web/base.html' %}
-{% load i18n %}{% block title %}{% translate "Registros" %} · {{ site_name }}{% endblock %}
+{% load i18n skeleton_format %}{% block title %}{% translate "Registros" %} · {{ site_name }}{% endblock %}
 {% block content %}
 <div class="page-header">
   <div class="min-w-0">
     {% include "skeleton/web/components/settings-eyebrow.html" %}
     <h1>{% translate "Registros" %}</h1>
-    <p class="page-description">{% translate "Tabelas que você pode consultar nesta organização, agrupadas por app." %}</p>
+    <p class="page-description">{% translate "Os cadastros dos aplicativos que você pode consultar." %}</p>
   </div>
+  {% if can_import %}<div class="toolbar"><a class="btn btn-secondary" href="{% url 'transfer:import-start' organization_id %}">{% include "skeleton/web/components/icon.html" with name="arrow-up-tray" %}{% translate "Importar planilha" %}</a></div>{% endif %}
 </div>
 {% include "skeleton/web/components/settings-tabs.html" %}
 {% include 'skeleton/web/components/model-groups.html' %}

@@ -97,7 +97,8 @@ def test_the_timeline_says_what_happened_and_the_detail_names_people(scenario):
     items = kinds(scenario.admin_a, scenario.a, note)
     assert [title for kind, title in items if kind == "audit"] == ["Alterou o registro", "Criou o registro"]
     page = login(scenario.admin_a).get(detail_url(scenario.a, note)).content.decode()
-    assert '<p class="history-detail">Título</p>' in page
+    # Before and after, in words (#1488).
+    assert "Título: " in page and "</span>Um <span" in page and "</span> Dois</p>" in page
     assert "owning_group_id" not in page and "Created at" not in page
     member = str(scenario.member.pk)  # Owner and authors are named; the sysid only in a tooltip.
     assert page.count(member) == page.count(f'title="{member}"')

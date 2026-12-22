@@ -17,7 +17,7 @@ from skeleton.access.capabilities import APPS_MANAGE, has_capability
 from skeleton.access.policies import has_table_permission
 from skeleton.common.markdown import MarkdownTooLong, context_images, render_html, to_plain_text
 from skeleton.common.models import SecuredRecord
-from skeleton.records.labels import ACCESS_LABELS, field_label, record_title_field
+from skeleton.records.labels import ACCESS_LABELS, field_label, record_title_field, table_label_of
 from skeleton.records.references import target_queryset
 from skeleton.records.services import SYSTEM_FIELDS, records_data
 from skeleton.system.app_registry import get_app
@@ -613,16 +613,6 @@ def _audit_value(value, redacted):
     return json.dumps(value, ensure_ascii=False, sort_keys=True)
 
 
-def _table_label(model_label: str) -> str:
-    """The table's name from the in-memory registry; the technical label when it is unknown."""
-    from skeleton.system.registry import get_spec
-
-    try:
-        return str(get_spec(model_label).label)
-    except (KeyError, LookupError):
-        return model_label
-
-
 def audit_rows(events):
     """Audit page rows: the REST shape, with the changes as rows Field / Before / After (#287).
 
@@ -643,6 +633,6 @@ def audit_rows(events):
             for name, change in sorted(data["changes"].items())
             if isinstance(change, dict)
         ]
-        data["table_label"] = _table_label(data.get("model_label", ""))
+        data["table_label"] = table_label_of(data.get("model_label", ""))
         rows.append(data)
     return rows

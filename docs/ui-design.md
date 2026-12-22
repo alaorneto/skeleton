@@ -250,6 +250,8 @@ Use estas classes nos templates do núcleo e das apps; elas encapsulam os padrõ
 | `card`, `link-card` (+ `link-card-icon`, `link-card-title`, `link-card-text`) | Superfícies e atalhos navegáveis. Em grades (`<ul class="grid ..."><li>`), todos os `link-card` compartilham a altura mínima de título + duas linhas de descrição e acompanham a linha quando um vizinho cresce. |
 | `table-scroll` | Tabela responsiva que rola dentro do cartão, nunca na página; classes de coluna e célula em [Tabelas](#tabelas). Lista vazia usa `components/empty-row.html` (tabela) ou `components/empty-state.html` (cartão ou lista); veja [Retorno ao usuário](#retorno-ao-usuário). |
 | `pagination` | Componente `skeleton/web/pagination.html` (resumo "Mostrando X–Y de N" e botões Anterior/Próxima). |
+| `components/search-pagination.html` | A paginação de uma lista buscada ([#1488](https://github.com/alaorneto/skeleton/issues/1488)): um `<form method="post">` com o termo em `q` (`search_term`) e botões `page`, para o termo nunca ir para o endereço. A view lê `q` e `page` do `POST`. |
+| `components/consequences.html` | A caixa âmbar "O que muda, e não se desfaz" (`consequences`, uma frase por item), antes do botão que confirma: usada por `components/confirm-card.html` e pela conferência de uma importação ([#1488](https://github.com/alaorneto/skeleton/issues/1488)). |
 | `components/cursor-pagination.html` | Paginação por cursor (`next_url`, `label`): exibe "Carregar mais" apenas quando há próxima página. A view monta `next_url` com `urlencode` preservando os demais parâmetros. |
 | `stat-grid`, `stat` | Indicadores: `<dl class="stat-grid">` com `{% include "skeleton/web/components/stat.html" with label=… value=… hint=… key=… %}` (`key` vira `data-count`). Duas colunas no celular, quatro a partir de 640 px. Opcionais ([#1259](https://github.com/alaorneto/skeleton/issues/1259)): `icon` (ladrilho na cor de identidade), `href` (o cartão inteiro é o link que filtra a lista, com o estado no endereço) e `active` (`aria-current` e o rótulo "Filtrando"). |
 | `table-dense` | Tabela de consulta com linhas mais baixas (`--row-height-dense`). |
@@ -380,7 +382,7 @@ A cor de um botão expressa sua intenção, nunca sua posição na tela ([#769](
 
 - **Hierarquia:** cada tela tem no máximo um primário e até duas secundárias à vista; o restante vai para um menu ("Novo" para criar, "…" para o raro), com a ação destrutiva por último ([#1259](https://github.com/alaorneto/skeleton/issues/1259)).
 
-- **Barra de ações do cabeçalho** (`components/toolbar.html`): cada item define `url`, `label`, `kind` (`primary`, `secondary` ou `danger`) e `icon` (nome já resolvido). No detalhe de registro, "Editar" é `primary`, "Gerenciar acesso" é `secondary` e "Remover" é `danger`.
+- **Barra de ações do cabeçalho** (`components/toolbar.html`): cada item define `url`, `label`, `kind` (`primary`, `secondary` ou `danger`) e `icon` (nome já resolvido). No detalhe de registro, "Editar" é `primary`, "Gerenciar acesso" é `secondary` e "Remover" é `danger` e fica em `more_actions`, o menu "…" da mesma barra (`actions` continua com todas, para templates derivados).
 - **Zona de perigo** (`components/danger-zone.html`, classes `danger-zone`, `danger-zone-title`, `danger-zone-text`): isola ações destrutivas do restante do formulário, explicando a consequência em uma frase e oferecendo o botão `btn-danger-outline` que leva à confirmação: `{% url 'web:leave-organization' organization_id as leave_url %}{% include "skeleton/web/components/danger-zone.html" with heading_id="membership-leave" title=_("Sair da organização") text=_("…") url=leave_url label=_("Sair da organização") %}`. Utilizada em "Seu vínculo" (Configuração › Você), remoção de webhook, desativação de conta de serviço e exclusão de calendário.
 - **Confirmação e reversão em quatro níveis (v6, [#1279](https://github.com/alaorneto/skeleton/issues/1279)):**
   1. **Reversível → Aviso:** executa na hora sem perguntar; mostra aviso com **Desfazer por 8 segundos** e atalho `Ctrl Z` ([#1260](https://github.com/alaorneto/skeleton/issues/1260), [#1275](https://github.com/alaorneto/skeleton/issues/1275)).
@@ -605,16 +607,29 @@ Quando a pessoa precisa abrir no celular um link que a tela mostra (o link públ
 
 A página de detalhe exibe uma **linha do tempo** unificada com eventos de auditoria e anexos do registro, do mais recente ao mais antigo, limitada a 50 itens ([#185](https://github.com/alaorneto/skeleton/issues/185)):
 
-- **Auditoria:** consultada via `AuditService.history`, exigindo administração da organização ou `TablePermission audit` somada à leitura do registro; exibe apenas os nomes das colunas alteradas.
+- **Auditoria:** consultada via `AuditService.history`, exigindo administração da organização ou `TablePermission audit` somada à leitura do registro; numa alteração, mostra o antes e o depois dos quatro primeiros campos ([#1488](https://github.com/alaorneto/skeleton/issues/1488)). Um campo sensível ou pessoal diz só que mudou. "Ver tudo na Auditoria" abre a auditoria filtrada pelo registro e só aparece para quem pode vê-la.
 - **Anexos:** respeitam a autorização do registro alvo.
 
 Novas fontes podem ser conectadas via `skeleton.records.timeline.register_timeline_source`, devolvendo apenas dados que o ator já teria permissão para ver isoladamente.
+
+### Páginas genéricas de um registro
+
+As páginas que o núcleo monta para uma tabela exposta dizem o que é o registro ([#1488](https://github.com/alaorneto/skeleton/issues/1488)). As palavras vêm de `skeleton/records/labels.py`:
+
+- **Nome do registro:** `record_noun` usa o `verbose_name` declarado no `Meta` do modelo ("Criar contato", "Salvar contato"). Sem declaração, as telas dizem "registro", nunca o nome da classe em inglês.
+- **Título e caminho:** "Editar <nome>", "Remover <nome>", com o registro no caminho. A linha sob o título do detalhe é o código (`record_reference`), quando a tabela tem um campo `code` legível.
+- **Lista:** com `search_fields`, o topo traz a busca que diz por onde procura ("Buscar por código e título"). O termo vai por `POST` e nunca para o endereço, inclusive na paginação (`components/search-pagination.html`), e "Exportar CSV" leva a busca que está na tela.
+- **Detalhe:** "Editar" fica à vista e "Remover" vai para o menu "…" (`more_actions` de `components/toolbar.html`).
+- **Escolha de referência:** o título diz o campo ("Escolher responsável") e a descrição, para qual registro. Pessoas aparecem pelo nome.
+- **Registros:** cada cartão do cadastro diz quantos registros a pessoa pode ler, numa consulta só e limitada a mil por tabela ("Mais de 1.000 registros").
+
+Os blocos, os nomes de contexto e os endereços desses templates continuam os mesmos.
 
 ### Documentos do registro
 
 Numa tabela com `DocumentPolicy`, a página de detalhe ganha a seção **Documentos** ([#1188](https://github.com/alaorneto/skeleton/issues/1188)), carregada como região adiada (`{% deferred_region "documents:record-panel" ... %}`) para não pesar no orçamento da página. Ela lista os 10 documentos mais recentes do registro, com o estado e o selo, e mostra "Emitir documento" a quem tem a `issue_action` da política.
 
-"Emitir documento" é uma página própria em dois passos, sem script: primeiro a escolha do template, por cartões que são links (`?template=<código>`; com um template só, o passo é pulado), depois o título, o número e o texto, num `MarkdownTextarea` que já vem com o corpo-padrão do template. O envio grava o documento e leva à página dele, que acompanha a geração com `{% operation_status %}` até o botão "Baixar PDF" ([emissão](documents.md#emissão)).
+"Emitir documento" é uma página própria em dois passos, sem script: primeiro a escolha do modelo, por cartões que são links (`?template=<código>`; com um modelo só, o passo é pulado), depois o título, o número e o texto, num `MarkdownTextarea` que já vem com o corpo-padrão do modelo. O envio grava o documento e leva à página dele, que acompanha a geração com `{% operation_status %}` até o botão "Baixar PDF". A página do documento diz de qual modelo ele veio e quem o emitiu ([emissão](documents.md#emissão)).
 
 ### Título e marca no endereço da organização
 

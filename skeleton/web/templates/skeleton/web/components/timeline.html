@@ -1,9 +1,10 @@
 {% load i18n skeleton_format %}{% comment %}Linha do tempo do registro (#1301): o histórico da biblioteca, num cartão ao lado dos dados em telas largas; data à esquerda, marca e o que aconteceu, com quem fez embaixo.{% endcomment %}<section aria-labelledby="timeline-heading" class="record-history">
   <h2 id="timeline-heading" class="record-history-title">{% translate "Linha do tempo" %}</h2>
   {% if timeline %}<ol class="history">{% for item in timeline %}<li data-timeline-kind="{{ item.kind }}">
-    <p class="history-when">{{ item.at|moment }}{% if item.extra.revision %}<span class="block">{% blocktranslate trimmed with revision=item.extra.revision %}revisão {{ revision }}{% endblocktranslate %}</span>{% endif %}</p>
+    <p class="history-when">{{ item.at|moment }}{% if item.extra.revision %}<span class="block">{% blocktranslate trimmed with revision=item.extra.revision %}versão {{ revision }}{% endblocktranslate %}</span>{% endif %}</p>
     <div class="history-what"><p class="history-title">{{ item.title }}</p>
     {% if item.actor_id %}<p class="history-who">{{ item.actor_id|person:timeline_people }}</p>{% endif %}
-    {% if item.detail %}<p class="history-detail">{{ item.detail }}</p>{% endif %}</div>
+    {% if item.extra.changes %}{% for change in item.extra.changes|slice:":4" %}<p class="history-detail wrap-break-word">{% if change.hidden %}{% blocktranslate with field=change.field %}{{ field }}: mudou{% endblocktranslate %}{% else %}{{ change.field }}: <span class="sr-only">{% translate "de" %} </span>{{ change.old|truncatechars:60 }} <span aria-hidden="true">→</span><span class="sr-only"> {% translate "para" %}</span> {{ change.new|truncatechars:60 }}{% endif %}</p>{% endfor %}{% if item.extra.changes|length > 4 %}<p class="history-detail">{% translate "E outros campos." %}</p>{% endif %}{% elif item.detail %}<p class="history-detail">{{ item.detail }}</p>{% endif %}</div>
   </li>{% endfor %}</ol>{% else %}{% include "skeleton/web/components/empty-state.html" with message=_("Nada para mostrar.") hint=_("O que acontecer com este registro aparece aqui.") icon="audit"|concept_icon %}{% endif %}
+  {% if timeline_audit_url %}<p class="mt-4"><a class="btn btn-ghost btn-sm" href="{{ timeline_audit_url }}">{% include "skeleton/web/components/icon.html" with name="audit"|concept_icon class="size-4" only %}{% translate "Ver tudo na Auditoria" %}</a></p>{% endif %}
 </section>
