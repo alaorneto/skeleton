@@ -66,6 +66,7 @@ def test_reads_for_apps_and_default_deny_for_the_account(billing):
             lambda: service.change_base_package(actor=member, code="plan"),
             lambda: service.add_addon(actor=member, code="notes"),
             lambda: service.next_invoice(actor=member),
+            lambda: service.overdue_invoice(actor=member),
         ):
             with pytest.raises(errors.NotFound):
                 call()

@@ -200,3 +200,64 @@ def test_auto_charge_retries_follow_the_schedule(billing):
         assert [now - invoice.due_at for _, now in calls] == [timedelta(days=1), timedelta(days=3), timedelta(days=5)]
     finally:
         dunning._collectors.clear()
+
+
+def test_the_overdue_invoice_says_how_much_and_until_when(billing):
+    from skeleton.service_api.billing import BillingService
+
+    scenario, clock = billing
+    service = BillingService()
+    invoice = invoice_due(scenario)
+    due = invoice.due_at
+    clock["now"] = due - timedelta(hours=1)
+    with scenario.acting(scenario.admin_a) as admin:
+        assert service.overdue_invoice(actor=admin) is None
+        clock["now"] = due + timedelta(days=1)
+        overdue = service.overdue_invoice(actor=admin)
+        assert (overdue.invoice.sysid, overdue.amount_due) == (invoice.pk, 10000)
+        assert overdue.read_only_at == due + timedelta(days=7) and not overdue.payment_pending
+        clock["now"] = due + timedelta(days=8)  # Already read only: there is no day to come.
+        assert service.overdue_invoice(actor=admin).read_only_at is None
+    clock["now"] = due + timedelta(days=1)
+    with in_a(scenario):
+        platform_extension = due + timedelta(days=20)
+        account = engine.account(lock=True)
+        account.access_override_until = platform_extension
+        account.save(update_fields={"access_override_until"})
+    with scenario.acting(scenario.admin_a) as admin:
+        assert service.overdue_invoice(actor=admin).read_only_at == platform_extension
+    with scenario.acting(scenario.admin_b, scenario.b) as other:  # A/B.
+        assert service.overdue_invoice(actor=other) is None
+
+
+def test_the_billing_page_opens_with_what_is_owed(billing):
+    import re
+
+    def page(client):
+        response = client.get(reverse("billing-overview", kwargs={"organization_id": scenario.a.pk}))
+        return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", response.content.decode())), response.content.decode()
+
+    scenario, clock = billing
+    invoice = invoice_due(scenario)
+    due = invoice.due_at
+    admin = support.login(scenario.admin_a, password=scenario.password)
+    pay = reverse("billing-pay", kwargs={"organization_id": scenario.a.pk, "invoice_id": invoice.pk})
+    clock["now"] = due - timedelta(hours=1)
+    text, html = page(admin)
+    assert "Fatura em aberto" in text and "Vencida" not in text and pay in html
+    clock["now"] = due + timedelta(days=1)
+    with in_a(scenario):
+        dunning.run(now=clock["now"])
+    text, html = page(admin)
+    assert "Fatura em atraso" in text and "Pague R$ 100,00 até" in text and "Vencida" in text
+    assert "a organização fica em somente leitura" in text
+    assert text.index("Faturas") < text.index("Seu pacote")  # What is owed comes before the package.
+    clock["now"] = due + timedelta(days=10)
+    with in_a(scenario):
+        dunning.run(now=clock["now"])
+    assert "Pague R$ 100,00 para voltar a editar" in page(admin)[0]
+    with in_a(scenario):
+        engine.settle_invoice(engine.current_subscription().invoices.get(pk=invoice.pk), now=clock["now"])
+    text, html = page(admin)
+    assert "Tudo pago. A próxima fatura, de R$ 100,00, sai em" in text and pay not in html
+    assert text.index("Seu pacote") < text.index("Emitida em")

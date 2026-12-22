@@ -2,15 +2,15 @@
 {% block content %}
 <div>
 <div class="page-header"><div class="min-w-0"><h1>{% translate "Criar organização" %}</h1>
-<p class="page-description">{% if billing %}{% translate "Escolha o pacote base e os add-ons e veja quanto vai pagar antes de criar. Você vira a administradora da organização e pode convidar a sua equipe depois." %}{% else %}{% translate "Você vira a administradora da organização criada e pode convidar a sua equipe depois." %}{% endif %}</p></div></div>
+<p class="page-description">{% translate "Você administra a organização e pode convidar a equipe depois." %}</p></div></div>
 {% if unavailable %}<p class="message warning mb-5" role="status">{% translate "O cadastro de organizações está indisponível no momento." %}</p>
 {% elif not remaining %}<p class="message warning mb-5" role="status">{% translate "Você já criou o número máximo de organizações." %}</p>
 {% elif not bundles %}<p class="message warning mb-5" role="status">{% translate "Nenhum pacote oferecido no momento." %}</p>
 {% else %}
 <section class="card"><form method="post">{% csrf_token %}{% if form.errors %}<div class="mb-5">{% include "skeleton/web/components/form-errors.html" %}</div>{% endif %}
-{% for group in form|form_layout %}{% if group.fields.0.bound.name == "accept_terms" %}{% include "skeleton/web/signup_summary.html" %}{% endif %}<fieldset class="form-section"><legend>{{ group.title }}</legend><div class="form-stack form-grid">{% for item in group.fields %}{% include "skeleton/web/components/form-field.html" with field=item.bound span=item.span %}{% endfor %}</div></fieldset>{% endfor %}
-{% if not billing %}{% include "skeleton/web/signup_summary.html" %}{% endif %}
-<div class="form-actions"><a class="btn btn-secondary" href="{% url 'web:home' %}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" name="action" value="create" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="plus" class="size-4" only %}{% translate "Criar organização" %}</button></div></form></section>
+{% for group in form|form_layout %}<fieldset class="form-section"><legend>{{ group.title }}</legend><div class="form-stack form-grid">{% for item in group.fields %}{% include "skeleton/web/components/form-field.html" with field=item.bound span=item.span %}{% endfor %}</div></fieldset>{% endfor %}
+{% include "skeleton/web/signup_summary.html" %}
+<div class="form-actions"><a class="btn btn-secondary" href="{% url 'web:home' %}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" name="action" value="preview" class="btn btn-secondary" formnovalidate>{% include "skeleton/web/components/icon.html" with name="refresh" class="size-4" only %}{% translate "Atualizar resumo" %}</button><button type="submit" name="action" value="create" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="plus" class="size-4" only %}{% translate "Criar organização" %}</button></div></form></section>
 {% endif %}
 </div>
 {% endblock %}

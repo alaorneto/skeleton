@@ -1,15 +1,16 @@
 {% extends "skeleton/web/base.html" %}
-{% load i18n %}{% comment %}A confirmação de uma contratação na cobrança (#1040): o que muda na fatura, o aceite dos termos e o botão principal (não vermelho: contratar não apaga nada). O POST vai para a mesma URL.{% endcomment %}{% block title %}{{ title }} · {{ site_name }}{% endblock %}
+{% load i18n %}{% comment %}A confirmação de uma contratação na cobrança (#1040, #1489): o preço, o que muda, o aceite dos termos e o botão principal (não vermelho: contratar não apaga nada). O POST vai para a mesma URL.{% endcomment %}{% block title %}{{ title }} · {{ site_name }}{% endblock %}
 {% block content %}
 <div>
 <div class="page-header">
-  <div class="min-w-0"><p class="page-eyebrow">{% translate "Cobrança" %}</p><h1>{{ title }}</h1>{% if subject_label %}<p class="page-description break-all">{{ subject_label }}</p>{% endif %}</div>
+  <div class="min-w-0">{% include "skeleton/web/components/breadcrumbs.html" %}<h1>{{ title }}</h1>{% if subject_label %}<p class="page-description">{{ subject_label }}</p>{% endif %}</div>
 </div>
 <form method="post" class="card">
   {% csrf_token %}
   {% for name, value in hidden %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
   {% include "skeleton/web/components/error-summary.html" with message=error extra_class="mb-4" %}
-  <p class="confirmation">{{ message }}</p>
+  {% if message %}<p class="confirmation">{{ message }}</p>{% endif %}
+  {% if consequences %}<div class="consequences" role="note"><p class="consequences-title">{% include "skeleton/web/components/icon.html" with name="warning" %}{% translate "O que muda" %}</p><ul>{% for item in consequences %}<li>{{ item }}</li>{% endfor %}</ul></div>{% endif %}
   {% if terms %}<label class="mt-4 flex items-center gap-2 text-sm"><input type="checkbox" name="accept_terms" required> {% translate "Aceito os termos de uso" %}</label>{% endif %}
   <div class="form-actions"><a class="btn btn-secondary" href="{{ cancel_url }}">{% include "skeleton/web/components/icon.html" with name="close" class="size-4" only %}{% translate "Cancelar" %}</a><button type="submit" class="btn btn-primary">{% include "skeleton/web/components/icon.html" with name="check" class="size-4" only %}{{ submit_label }}</button></div>
 </form>
