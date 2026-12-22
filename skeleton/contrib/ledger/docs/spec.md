@@ -2,7 +2,7 @@
 
 O livro contábil (`skeleton_ledger`, `org.skeleton.ledger`) é uma app first-party do núcleo ([extensão](../../../../docs/extending.md#apps-first-party-do-núcleo-skeletoncontrib)). Trata-se de uma **biblioteca** (`kind: "bundled_library"`): ela é instalada junto com a app que depende dela ou via `SKELETON_BUNDLED_APPS=ledger`, não possui disponibilidade nem ativação próprias e fica efetiva em uma organização enquanto houver uma app ativa ali que a utilize.
 
-Como toda biblioteca, o livro **não entrega telas ao usuário** ([#1112](https://github.com/alaorneto/skeleton/issues/1112)): não aparece no menu e não tem páginas de membro. Ele provê as tabelas, o `LedgerService`, as regras de lançamento e os relatórios; lançamentos, títulos, recorrências e relatórios são desenhados pelas apps construídas sobre ele. Suas únicas telas são as de configuração da organização (em Configurações → Apps, para quem tem `apps.manage`).
+Como toda biblioteca, o livro **não entrega telas ao usuário** ([#1112](https://github.com/alaorneto/skeleton/issues/1112)): não aparece no menu e não tem páginas de membro. Ele provê as tabelas, o `LedgerService`, as regras de lançamento e os relatórios; lançamentos, títulos, recorrências e relatórios são desenhados pelas apps construídas sobre ele. Suas únicas telas são as de configuração da organização (em Configuração › Aplicativos, para quem tem `apps.manage`).
 
 O livro contábil não se confunde com a cobrança da plataforma (`skeleton/billing`, usada para cobrar as organizações): ele nunca importa `skeleton.billing` e representa todos os valores monetários com `skeleton.common.money` (inteiros da menor unidade da moeda, nunca `float`).
 

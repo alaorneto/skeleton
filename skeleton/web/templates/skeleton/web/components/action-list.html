@@ -1,0 +1,8 @@
+{% load i18n skeleton_format %}{% comment %}
+Lista de itens com uma ação cada (#1483): `rows=[{title, detail?, url?, icon?, tone?, badge?, badge_domain?,
+action?}]`. `icon` é um conceito; `tone`, warning, danger ou brand; `badge`, um código de status_badge;
+`action`, a de row-action.html. `more={label, url}` leva ao resto e `empty` troca a linha de nada pendente.
+{% endcomment %}{% if rows %}<ul class="pending-list">
+  {% for row in rows %}<li class="pending-item">{% if row.icon %}<span class="pending-icon{% if row.tone %} tone-{{ row.tone }}{% endif %}" aria-hidden="true">{% include "skeleton/web/components/icon.html" with name=row.icon|concept_icon class="size-5" only %}</span>{% endif %}<span class="pending-text">{% if row.url %}<a class="pending-title" href="{{ row.url }}">{{ row.title }}</a>{% else %}<span class="pending-title">{{ row.title }}</span>{% endif %}{% if row.detail %}<span class="pending-detail">{{ row.detail }}</span>{% endif %}</span>{% if row.badge %}{% with domain=row.badge_domain|default:None %}{{ row.badge|status_badge:domain }}{% endwith %}{% endif %}{% if row.action %}{% include "skeleton/web/components/row-action.html" with action=row.action variant="soft" small=True %}{% endif %}</li>
+  {% endfor %}
+</ul>{% if more %}<p class="mt-4"><a class="btn btn-ghost btn-sm" href="{{ more.url }}">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{{ more.label }}</a></p>{% endif %}{% else %}{% include "skeleton/web/components/nothing-pending.html" with message=empty only %}{% endif %}

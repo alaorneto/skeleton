@@ -37,6 +37,8 @@ class OperationsInstance:
     number: str
     status: str
     updated_at: datetime
+    flow_label: str = ""
+    revision: int = 0
 
 
 @dataclass(frozen=True)
@@ -49,6 +51,11 @@ class OperationsTask:
     assignee_id: UUID | None
     due_at: datetime | None
     created_at: datetime
+    flow_label: str = ""
+    step_label: str = ""
+    number: str = ""
+    revision: int = 0
+    queue: str = ""  # The group or role that may take a task without an assignee.
 
 
 @dataclass(frozen=True)
@@ -61,11 +68,18 @@ class OperationsOverview:
     flow_keys: tuple[str, ...]
 
 
-def _instance(row: Any) -> OperationsInstance:
-    return OperationsInstance(row.pk, row.flow_key, row.flow_version, row.number, row.status, row.updated_at)
+def _instance(row: Any, specs: dict[Any, Any]) -> OperationsInstance:
+    label = specs[row.definition_id].label
+    return OperationsInstance(
+        row.pk, row.flow_key, row.flow_version, row.number, row.status, row.updated_at, label, row.revision
+    )
 
 
-def _task(row: Any) -> OperationsTask:
+def _task(row: Any, specs: dict[Any, Any]) -> OperationsTask:
+    from .wording import step_name
+
+    spec = specs[row.instance.definition_id]
+    queue = row.candidate_group or row.candidate_role
     return OperationsTask(
         row.pk,
         row.instance_id,
@@ -75,7 +89,20 @@ def _task(row: Any) -> OperationsTask:
         row.assignee_id,
         row.due_at,
         row.created_at,
+        spec.label,
+        step_name(spec.step(row.step_key)),
+        row.instance.number,
+        row.revision,
+        queue.name if queue is not None else "",
     )
+
+
+def _specifications(definition_ids: Any) -> dict[Any, Any]:
+    """The frozen flow of each row, read once per definition: the names the panel shows."""
+    from .engine import specification_of
+    from .models import FlowDefinition
+
+    return {item.pk: specification_of(item) for item in FlowDefinition.objects.filter(pk__in=set(definition_ids))}
 
 
 def overview(
@@ -105,16 +132,21 @@ def overview(
         due_soon=Count("pk", filter=due_soon),
     )
     failed = instances.filter(status="failed")
-    rows = tasks.select_related("instance")
+    rows = tasks.select_related("instance", "candidate_group", "candidate_role")
 
-    def listing(condition: Q, order: str) -> tuple[OperationsTask, ...]:
-        return tuple(_task(row) for row in rows.filter(condition).order_by(order, "sysid")[:LIST_LIMIT])
+    def listing(condition: Q, order: str) -> list[Any]:
+        return list(rows.filter(condition).order_by(order, "sysid")[:LIST_LIMIT])
 
+    stopped = list(failed.order_by("-updated_at", "sysid")[:LIST_LIMIT])
+    lists = [listing(unassigned, "created_at"), listing(overdue, "due_at"), listing(due_soon, "due_at")]
+    ids = [row.definition_id for row in stopped] + [row.instance.definition_id for found in lists for row in found]
+    specs = _specifications(ids)
+    first, late, soon = (tuple(_task(row, specs) for row in found) for found in lists)
     return OperationsOverview(
         counts=OperationsCounts(failed=failed.count(), **totals),
-        failed=tuple(_instance(row) for row in failed.order_by("-updated_at", "sysid")[:LIST_LIMIT]),
-        unassigned=listing(unassigned, "created_at"),
-        overdue=listing(overdue, "due_at"),
-        due_soon=listing(due_soon, "due_at"),
+        failed=tuple(_instance(row, specs) for row in stopped),
+        unassigned=first,
+        overdue=late,
+        due_soon=soon,
         flow_keys=flow_keys,
     )

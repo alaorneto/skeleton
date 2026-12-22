@@ -17,7 +17,6 @@ from django.utils import timezone
 from django.utils.translation import gettext, ngettext
 from django.views.decorators.http import require_safe
 
-from skeleton.common.icons import CONCEPT_ICONS
 from skeleton.web.fragments import render_fragment
 from skeleton.web.templatetags.skeleton_format import elapsed, moment
 
@@ -30,15 +29,15 @@ FAILED_DAYS = 30
 SEVERITIES = ("danger", "warning", "brand")
 
 
-def _item(concept: str, tone: str, title: str, detail: str, url: str, action: str, **badge: str) -> dict[str, Any]:
+def _item(concept: str, tone: str, title: str, detail: str, url: str, action: str, badge: str = "") -> dict[str, Any]:
+    """One row of ``components/action-list.html``."""
     return {
-        "icon": CONCEPT_ICONS[concept],
+        "icon": concept,
         "tone": tone,
         "title": title,
         "detail": detail,
-        "url": url,
-        "action": action,
-        **badge,
+        "badge": badge,
+        "action": {"label": action, "url": url},
     }
 
 
@@ -68,8 +67,7 @@ def _operation_items(rows: list[Any], plans: list[Any]) -> list[dict[str, Any]]:
             moment(row.created_at),
             reverse("platform:updates-operation", args=(row.sysid,)),
             gettext("Ver a falha"),
-            badge_code="failed",
-            badge_label=gettext("Falhou"),
+            badge="failed",
         )
         for row in _failed_operations(rows)
     ]
@@ -110,8 +108,7 @@ def _job_items() -> tuple[int, list[dict[str, Any]]]:
             names,
             reverse("platform:jobs") + "?state=dead",
             gettext("Ver jobs"),
-            badge_code="dead",
-            badge_label=gettext("Esgotados"),
+            badge="dead",
         )
     ]
 
@@ -143,7 +140,6 @@ def _ticket_items(user: Any) -> tuple[int | None, list[dict[str, Any]]]:
             detail,
             reverse("platform:app-screen", kwargs={"app_label": channel.owner_app, "screen_id": channel.screen_id}),
             gettext("Responder"),
-            **({"badge_code": "failed", "badge_label": gettext("Urgente")} if urgent else {}),
         )
     ]
 
@@ -239,6 +235,21 @@ def _notice_items(request: Any, *, core_plan: bool) -> list[dict[str, Any]]:
     return items
 
 
+def _now(items: list[dict[str, Any]]) -> dict[str, str]:
+    """The headline of ``components/now-panel.html``: how much waits and where to start."""
+    urgent = sum(1 for item in items if item["tone"] == "danger")
+    title = ngettext(
+        "O site está no ar. %(n)s assunto precisa de você",
+        "O site está no ar. %(n)s assuntos precisam de você",
+        len(items),
+    ) % {"n": len(items)}
+    if urgent:
+        title += ", " + ngettext("%(n)s com urgência", "%(n)s com urgência", urgent) % {"n": urgent}
+    first = f"{items[0]['title']} ({items[0]['detail']})" if items[0]["detail"] else items[0]["title"]
+    start = gettext("O mais grave: %(first)s.") if urgent else gettext("Para começar: %(first)s.")
+    return {"title": f"{title}.", "detail": start % {"first": first}}
+
+
 @platform_page
 @require_safe
 def overview(request):
@@ -278,7 +289,7 @@ def overview(request):
             "platform_section": "overview",
             "now": now,
             "items": items,
-            "urgent": sum(1 for item in items if item["tone"] == "danger"),
+            "headline": _now(items) if items else None,
             "core": running_core(),
             "theme_name": active_theme_name(),
             "has_agent": bool(getattr(settings, "SKELETON_AGENT_SOCKET", None)),

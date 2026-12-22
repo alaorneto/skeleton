@@ -1,7 +1,7 @@
-O convite chega por email, com um link que vale por um tempo e uma vez só.
+O convite chega por e-mail, com um link que vale por um tempo e uma vez só.
 
-1. Abra o email do convite e toque no link.
-2. Entre com o email que recebeu o convite. Se ainda não tem conta, crie uma com esse mesmo email.
+1. Abra o e-mail do convite e toque no link.
+2. Entre com o e-mail que recebeu o convite. Se ainda não tem conta, crie uma com esse mesmo e-mail.
 3. Confirme para entrar na organização.
 
 A organização passa a aparecer em **Suas organizações**.

@@ -35,6 +35,7 @@ __all__ = [
     "register_external_admission",
     "register_external_phone_channel",
     "register_external_signup",
+    "register_portal_card",
 ]
 
 
@@ -76,6 +77,19 @@ def register_external_signup(app_label: str, *, form: type, recognizer: Callable
     from skeleton.tenancy.external_signup import register_external_signup as register
 
     register(app_label, form=form, recognizer=recognizer)
+
+
+def register_portal_card(app_label: str, *, description: Any, icon: str = "apps") -> None:
+    """Declare, from the app's ``ready()``, how its card reads on the portal of an organization (since 0.42.0).
+
+    ``description`` says in a few words what the external person does there ("Marcar, ver e
+    cancelar"), as a lazy translation or text; ``icon`` is a concept of the core's icon map. An app
+    that declares nothing shows only its name. The card appears only when the app is active and has
+    a home page (``name="home"``) in ``runtime.portal_urls``.
+    """
+    from skeleton.tenancy.external import register_portal_card as register
+
+    register(app_label, description=description, icon=icon)
 
 
 @dataclass(frozen=True, slots=True)

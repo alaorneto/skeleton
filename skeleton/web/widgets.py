@@ -12,6 +12,7 @@ not logged and also shows the box. The frame around it (card and title) is the d
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from django.template.loader import render_to_string
@@ -22,7 +23,7 @@ from skeleton.tenancy.context import current_context
 
 from .slots import PanelOptions, panel_html
 
-__all__ = ["DASHBOARD_PANELS", "UNAVAILABLE_TEMPLATE", "render_widget"]
+__all__ = ["DASHBOARD_PANELS", "UNAVAILABLE_TEMPLATE", "render_region_widget", "render_widget"]
 
 UNAVAILABLE_TEMPLATE = "skeleton/web/pages/widget-unavailable.html"
 DASHBOARD_PANELS = PanelOptions(
@@ -31,6 +32,17 @@ DASHBOARD_PANELS = PanelOptions(
     failed_event="dashboard.widget_failed",
     source="web:dashboard",
 )
+
+
+_REGION_PANELS = replace(DASHBOARD_PANELS, refusal_shows_box=False)
+
+
+def render_region_widget(request: Any, widget: DashboardWidget) -> SafeString | None:
+    """A widget of a region of the home (#1483): ``None`` when it has nothing for the person or refuses them."""
+    subject = {"organization_id": current_context().organization_id}
+    return panel_html(
+        request, DASHBOARD_SLOT, widget_contribution(widget), subject, options=_REGION_PANELS, extra={"widget": widget}
+    )
 
 
 def render_widget(request: Any, widget: DashboardWidget) -> SafeString:

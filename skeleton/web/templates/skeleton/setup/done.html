@@ -1,8 +1,10 @@
 {% extends "skeleton/setup/base.html" %}
 {% load i18n %}{% block extrahead %}{% if restart != "manual" %}<meta http-equiv="refresh" content="5;url=/">{% endif %}{% endblock %}
 {% block content %}
-<p class="page-description">{% translate "A configuração foi gravada." %}{% if restart != "manual" %} {% translate "O processo está reiniciando em modo normal; em alguns segundos esta página leva à tela de entrada." %}{% endif %}</p>
+<p class="page-description">{% translate "A configuração foi gravada." %}{% if restart != "manual" %} {% translate "O serviço está reiniciando; em instantes esta página leva à tela de entrada." %}{% endif %}</p>
 {% if restart == "manual" %}<p class="mt-4 text-sm/6">{% translate "Reinicie o serviço para sair do modo de configuração:" %}</p>
 {% include "skeleton/setup/restart_commands.html" %}
-{% else %}<p class="mt-4 text-sm/6">{% translate "Depois, entre com o e-mail e a senha do administrador que você criou." %}</p>{% endif %}
+{% else %}<p class="mt-6"><a class="btn btn-primary" href="/">{% include "skeleton/web/components/icon.html" with name="login" class="size-4" only %}{% translate "Ir para o login" %}</a></p>
+<h2 class="mt-8 text-base/6">{% translate "Se a página não abrir em um minuto" %}</h2>
+{% include "skeleton/setup/restart_commands.html" %}{% endif %}
 {% endblock %}

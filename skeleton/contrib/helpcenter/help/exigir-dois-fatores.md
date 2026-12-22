@@ -1,6 +1,6 @@
 Com dois fatores, a pessoa entra com a senha e um código do aplicativo autenticador do celular.
 
-1. Na área de configuração, abra **Dois fatores**.
+1. Na área de configuração, abra **Segurança** e a aba **Dois fatores**.
 2. Escolha de quem exigir: de quem administra ou de todas as pessoas.
 3. Salve.
 

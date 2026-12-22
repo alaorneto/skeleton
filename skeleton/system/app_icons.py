@@ -102,13 +102,18 @@ def _resolve(manifest, entry) -> EntryIcon:
     return resolve_icon(manifest.app_label, entry.icon, entry.icon_svg, root=manifest.root)
 
 
+def _icon_entries(manifest):
+    """What draws an icon of the app in a rail: its menu entries and its settings areas (#1483)."""
+    return (*manifest.navigation, *manifest.administration.settings_areas)
+
+
 def _shared_markups(manifests) -> dict[str, set[str]]:
     from .slots import contributions
 
     owners: dict[str, set[str]] = {}
     roots = {manifest.app_label: manifest.root for manifest in manifests}
     for manifest in manifests:
-        for entry in manifest.navigation:
+        for entry in _icon_entries(manifest):
             icon = _resolve(manifest, entry)
             if icon.markup:
                 owners.setdefault(str(icon.markup), set()).add(manifest.app_label)
@@ -159,7 +164,7 @@ def icon_problems() -> list[tuple[str, str, str]]:
     shared = _shared_markups(manifests)
     problems = []
     for manifest in manifests:
-        for entry in manifest.navigation:
+        for entry in _icon_entries(manifest):
             icon = _resolve(manifest, entry)
             if icon.problem:
                 problems.append((manifest.app_label, entry.label, icon.problem))

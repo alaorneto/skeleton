@@ -4,18 +4,12 @@
 <div class="page-header"><div class="min-w-0"><h1>{% translate "Visão geral" %}</h1><p class="page-description">{{ now|date:"l, d/m"|capfirst }}</p></div></div>
 <div class="with-aside">
 <div class="min-w-0 space-y-6">
-  {% if items %}{% with first=items.0 total=items|length %}<section class="card border-brand-subtle bg-brand-softer" aria-labelledby="overview-now">
-    <p class="text-sm font-medium text-fg-brand">{% blocktranslate with time=now|time:"H:i" %}Agora · {{ time }}{% endblocktranslate %}</p>
-    <div class="mt-1 flex flex-wrap items-center gap-4"><div class="min-w-0 flex-1"><h2 id="overview-now" class="text-lg font-semibold text-heading">{% blocktranslate trimmed count n=total %}O site está no ar. {{ n }} assunto precisa de você{% plural %}O site está no ar. {{ n }} assuntos precisam de você{% endblocktranslate %}{% if urgent %}, {% blocktranslate count n=urgent %}{{ n }} com urgência{% plural %}{{ n }} com urgência{% endblocktranslate %}{% endif %}.</h2>
-    <p class="mt-1 text-sm/6 text-body">{% if urgent %}{% translate "O mais grave:" %}{% else %}{% translate "Para começar:" %}{% endif %} {{ first.title }}{% if first.detail %} ({{ first.detail }}){% endif %}.</p></div>
-    <a class="btn btn-primary" href="{{ first.url }}">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{{ first.action }}</a></div>
-  </section>{% endwith %}
+  {% if items %}{% blocktranslate asvar eyebrow with time=now|time:"H:i" %}Agora · {{ time }}{% endblocktranslate %}
+  {% include "skeleton/web/components/now-panel.html" with eyebrow=eyebrow title=headline.title detail=headline.detail primary=items.0.action %}
   <section class="card" aria-labelledby="overview-pending"><h2 id="overview-pending" class="mb-4">{% translate "Precisa de você" %}</h2>
-    <ul class="pending-list">
-    {% for item in items %}<li class="pending-item flex-wrap"><span class="pending-icon tone-{{ item.tone }}" aria-hidden="true">{% include "skeleton/web/components/icon.html" with name=item.icon class="size-5" %}</span><span class="pending-text"><span class="pending-title">{{ item.title }}</span><span class="pending-detail">{{ item.detail }}</span></span>{% if item.badge_code %}{{ item.badge_code|status_badge:item.badge_label }}{% endif %}<a class="btn btn-soft btn-sm" href="{{ item.url }}">{% include "skeleton/web/components/icon.html" with name="arrow-right" class="size-4" only %}{{ item.action }}</a></li>{% endfor %}
-    </ul>
+    {% include "skeleton/web/components/action-list.html" with rows=items %}
   </section>
-  {% else %}<section class="card" aria-labelledby="overview-pending"><h2 id="overview-pending" class="flex items-center gap-2">{% include "skeleton/web/components/icon.html" with name="check-circle" class="size-5 text-fg-success" %}{% translate "Tudo certo" %}</h2><p class="mt-2 text-sm/6 text-body">{% translate "O site está no ar e nada precisa de você agora." %}</p></section>{% endif %}
+  {% else %}<section class="card" aria-labelledby="overview-pending"><h2 id="overview-pending" class="mb-2">{% translate "Tudo certo" %}</h2>{% include "skeleton/web/components/nothing-pending.html" with message=_("O site está no ar e nada precisa de você agora.") %}</section>{% endif %}
   <p class="text-sm/6 text-body-subtle">{% translate "Administrar a plataforma não dá acesso aos dados das organizações." %}</p>
 </div>
 <div class="space-y-6">

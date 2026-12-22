@@ -15,6 +15,7 @@ from typing import Any
 from uuid import UUID
 
 from django.http import Http404, QueryDict
+from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils.safestring import SafeString
 from django.views.decorators.http import require_safe
@@ -45,17 +46,21 @@ DEFERRED_PANELS = _options()
 @require_safe
 def dashboard_widget(request: Any, organization_id: UUID, name: str) -> Any:
     """``/o/<org>/dashboard/widgets/<name>/``: one deferred widget of the dashboard, with its neutral box."""
-    from .widgets import render_widget
+    from .widgets import render_region_widget, render_widget
 
     widget = get_dashboard_widget(name)
     if widget is None or widget.deferred is not True or request.GET:
         raise Http404
     if name not in {item.name for item in visible_widgets(request.user)}:
         raise Http404  # App off or gate not passed: the same answer as an unknown name.
+    if widget.region:  # Its place in the home is already drawn: "nothing now" is one line there.
+        html = render_region_widget(request, widget) or render_to_string("skeleton/web/components/nothing-pending.html")
+    else:
+        html = render_widget(request, widget)
     return render_fragment(
         request,
         TEMPLATE,
-        {"html": render_widget(request, widget)},
+        {"html": html},
         title=widget.label,
         back_url=reverse("web:dashboard", kwargs={"organization_id": organization_id}),
     )

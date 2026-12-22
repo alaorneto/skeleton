@@ -18,6 +18,7 @@ __all__ = [
     "application_identity",
     "application_manifest",
     "effective_organization_screens",
+    "effective_settings_areas",
     "guard_application_screen",
     "platform_screens",
     "register_admin_handler",
@@ -265,6 +266,29 @@ def effective_organization_screens():
         for screen in sorted(manifest.administration.screens, key=lambda item: (item.order, item.id))
         if screen.scope == "organization"
     ]
+
+
+def effective_settings_areas():
+    """``(sections, areas)`` that the apps effective here declare for the settings rail (#1483).
+
+    ``{"<app_label>.<id>": (manifest, spec)}`` each, in order. An area whose section no effective app
+    declares is left out, and so its screens stay loose: a name nobody declares is never an error.
+    No query beyond the memoized application states.
+    """
+    from .app_registry import all_apps
+    from .applications import application_states
+
+    states = application_states()
+    manifests = [item for item in all_apps() if states.get(item.app_label, {}).get("effective")]
+
+    def collect(kind):
+        found = [(manifest, spec) for manifest in manifests for spec in getattr(manifest.administration, kind)]
+        found.sort(key=lambda item: (item[1].order, item[1].label))
+        return {f"{manifest.app_label}.{spec.id}": (manifest, spec) for manifest, spec in found}
+
+    sections = collect("settings_sections")
+    areas = {name: item for name, item in collect("settings_areas").items() if item[1].section in sections}
+    return sections, areas
 
 
 def platform_screens():

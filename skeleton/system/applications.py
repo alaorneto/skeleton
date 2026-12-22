@@ -622,17 +622,32 @@ def _require_member_switch(app_label, *, enabled):
             raise ValidationError({"enabled": ValidationError(message, code="suite_inactive")})
 
 
-def navigation_for_user(user, *, permissions=None):
+def _passes_extra_gate(gated, *, permissions, capabilities):
+    """The optional gate of a menu entry or of one of its variants (#1483): presentation only."""
+    if gated.capability and gated.capability not in capabilities:
+        return False
+    if gated.permission:
+        table_key, action = gated.permission.split(":", 1)
+        return (table_key, action) in permissions
+    return True
+
+
+def navigation_for_user(user, *, permissions=None, capabilities=None):
     """Menu entries of usable apps whose table the user may act on, in a fixed number of queries.
 
     A first-party library never has a menu entry (#1113): it provides tables, services and APIs
     to the apps built on it, which are the ones that show screens. The same gates as ``authorized_queryset`` (activation of the app and of the model's app,
     exposed ``SecuredRecord``, table permission and token scope), evaluated in batch. A link
     grants nothing: every page revalidates on the server. ``permissions`` is the result of
-    ``table_permissions(user)`` when the caller already read it in this request.
+    ``table_permissions(user)`` when the caller already read it in this request, and
+    ``capabilities`` the one of ``capabilities_for(user)``, read here only when an entry asks one.
 
-    The entries come in the order the suites declare (#1316): each installed suite's members in
-    ``members`` order, then the standalone apps by label; the entries of one app keep their order.
+    An entry may also name a gate of its own and variants (#1483): the first variant the person
+    passes changes the label, the route, the subject or the order, so one screen is "Repasse" for
+    whom manages it and "Meu repasse" for whom only reads. Gates hide; they grant nothing.
+
+    The entries come by ``order`` and, within one order, as the suites declare (#1316): each
+    installed suite's members in ``members`` order, then the standalone apps by label.
     """
     from skeleton.access.policies import table_permissions
     from skeleton.common.models import SecuredRecord
@@ -648,6 +663,12 @@ def navigation_for_user(user, *, permissions=None):
     if not entries:
         return []
     allowed = permissions if permissions is not None else table_permissions(user)
+    if capabilities is None:
+        capabilities = frozenset()
+        if any(gated.capability for _, entry in entries for gated in (entry, *entry.variants)):
+            from skeleton.access.capabilities import capabilities_for
+
+            capabilities = capabilities_for(user)
     from .app_icons import entry_icon, icons_shared_between_apps
     from .navigation_visibility import navigation_visible
 
@@ -666,24 +687,37 @@ def navigation_for_user(user, *, permissions=None):
             continue
         if (spec.model._meta.label_lower, entry.action) not in allowed:
             continue
+        if not _passes_extra_gate(entry, permissions=allowed, capabilities=capabilities):
+            continue
+        variant = next(
+            (
+                item
+                for item in entry.variants
+                if _passes_extra_gate(item, permissions=allowed, capabilities=capabilities)
+            ),
+            None,
+        )
+        url_name = (variant and variant.url_name) or entry.url_name
         # The app may hide its entries from whom has nothing to use in it (#1078): presentation only.
         if manifest.app_label not in visible:
             visible[manifest.app_label] = navigation_visible(manifest.app_label, actor=user)
-        if not visible[manifest.app_label]:
+        if not visible[manifest.app_label] or not navigation_visible(url_name, actor=user):
             continue
         icon = entry_icon(manifest, entry, shared=shared)
         result.append(
             {
                 "app_label": manifest.app_label,
-                "label": entry.label,
-                "url": reverse(entry.url_name, kwargs={"organization_id": current_context().organization_id}),
+                "label": (variant and variant.label) or entry.label,
+                "url_name": url_name,
+                "url": reverse(url_name, kwargs={"organization_id": current_context().organization_id}),
                 # The concept whose icon the menu draws, or the app's own stroke icon (#842).
                 "concept": icon.concept,
                 "icon_svg": icon.markup,
-                "subject": entry.subject,
+                "subject": (variant and variant.subject) or entry.subject,
+                "order": entry.order if variant is None or variant.order is None else variant.order,
             }
         )
-    return in_suite_order(result)
+    return sorted(in_suite_order(result), key=lambda item: item["order"])  # Stable: the suites' order inside one.
 
 
 def in_suite_order(entries):
@@ -734,6 +768,24 @@ def group_by_subject(entries):
     if loose or not merged:
         merged.append({"subject": "", "entries": loose})
     return merged
+
+
+# The subject the core's own entry "Tarefas" stands under; an app of the same subject shares its heading.
+WORK_SUBJECT = "Trabalho"
+
+
+def rail_groups(entries, *, tasks=None):
+    """The organization's rail (#1483): ``(top, groups)`` with the core's "Tarefas" in its place, without a query.
+
+    ``tasks`` is the core's entry, or ``None``. With an app entry of the subject ``WORK_SUBJECT`` it
+    opens that group; alone, it stays beside "Início", because a heading never covers one item.
+    """
+    if tasks is None:
+        return [], group_by_subject(entries) if entries else []
+    shares = any((entry.get("subject") or "").strip().casefold() == WORK_SUBJECT.casefold() for entry in entries)
+    if not shares:
+        return [tasks], group_by_subject(entries) if entries else []
+    return [], group_by_subject([{**tasks, "subject": WORK_SUBJECT}, *entries])
 
 
 def mark_current_entry(entries, path):
@@ -815,7 +867,9 @@ def application_navigation(request):
         "is_admin": is_admin,
         "table_permissions": permissions,
     }
-    entries = mark_current_entry(navigation_for_user(request.user, permissions=permissions), request.path)
+    entries = mark_current_entry(
+        navigation_for_user(request.user, permissions=permissions, capabilities=capabilities), request.path
+    )
     states = application_states()
     # The first steps of an empty organization (#1077): no app (a library follows an app) in use.
     without_apps = not any(state.get("effective") for label, state in states.items() if not is_library(label))

@@ -2,7 +2,7 @@
 
 No session, no CSRF, no tenant chosen by the caller: the route names the organization and the
 webhook, and everything else is refused with the same 404. In order: the declared and registered
-webhook (404), the body size (413), the rate per webhook of the organization and per client
+webhook (404), the body size, 256 KB or what the app registered (413), the rate per webhook of the organization and per client
 address (429), the organization and the enabled app (404, inside ``system_context`` of that
 organization), the verifier (401, nothing written), the idempotency by the provider's event id
 (200, no new job) and, at last, the encrypted record and the app's job (200).
@@ -24,7 +24,6 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
 logger = logging.getLogger("skeleton.integrations.inbound")
-MAX_BODY = 256 * 1024
 REASON = "inbound_webhook:received"
 DEFAULT_RATE_PER_MINUTE = 120
 
@@ -81,16 +80,19 @@ def receive(request, organization_id: UUID, app_label: str, code: str):
     registration = _declared(app_label, code)
     if registration is None:
         return _not_found()
+    limit = registration.max_body_bytes
     try:
         length = int(request.META.get("CONTENT_LENGTH") or 0)
     except ValueError:
-        length = MAX_BODY + 1
-    if length > MAX_BODY:
+        length = limit + 1
+    if length > limit:
         return JsonResponse({"code": "payload_too_large"}, status=413)
     if _rate_limited(organization_id, app_label, code, request):
         return JsonResponse({"code": "rate_limited"}, status=429)
-    body = request.body[: MAX_BODY + 1]
-    if len(body) > MAX_BODY:
+    # Read from the stream: ``request.body`` refuses above DATA_UPLOAD_MAX_MEMORY_SIZE, and this
+    # route has its own limit, which never reads more than one byte past it.
+    body = request.read(limit + 1)
+    if len(body) > limit:
         return JsonResponse({"code": "payload_too_large"}, status=413)
     inbound = InboundRequest(
         organization_id=organization_id,

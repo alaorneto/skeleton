@@ -29,7 +29,6 @@ MODES = {
 }
 DIGEST_MODES = ("daily", "weekly")
 MODE_LABELS = tuple(UserNotificationPreference.Mode.choices)
-CHANNEL_LABELS = tuple(UserNotificationPreference.Channel.choices)
 DEFAULT_DIGEST_HOUR = 8
 
 

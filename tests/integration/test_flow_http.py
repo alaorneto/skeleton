@@ -1,13 +1,17 @@
 """REST and pages of the process flows (#206), with a real session login on PostgreSQL."""
 
 import json
+import re
 from datetime import timedelta
 from uuid import uuid4
 
 import pytest
+from django import forms
+from django.template.loader import render_to_string
 from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.safestring import mark_safe
 
 from skeleton.access.models import MemberRole, Role
 from skeleton.flows import registry as flows
@@ -366,15 +370,19 @@ def test_task_scope_is_one_segmented_selector_and_flow_screens_share_tabs(world,
             selector = header.split('<nav class="segmented"', 1)[1].split("</nav>", 1)[0]
             assert selector.count("aria-current") == 1
             assert f'<a href="{current}" aria-current="true">' in selector
-    tabs = {name: url(name, world) for name in ("tasks", "instances", "operations", "drafts")}
-    for name, target in tabs.items():
-        with subtests.test(screen=name):
-            html = admin.get(target).content.decode()
-            nav = html.split('<nav class="link-tabs"', 1)[1].split("</nav>", 1)[0]
-            assert [link for link in tabs.values() if f'href="{link}"' in nav] == list(tabs.values())
-            assert nav.count('aria-current="page"') == 1 and f'href="{target}" aria-current="page"' in nav
-    member = alice.get(tabs["instances"]).content.decode().split('<nav class="link-tabs"', 1)[1].split("</nav>", 1)[0]
-    assert tabs["operations"] not in member and tabs["drafts"] not in member
+    # The person's work has its own tabs; whoever manages the flows has those of Configuração › Fluxos (#1483).
+    groups = (("tasks", "instances"), ("catalog", "drafts", "operations", "absences"))
+    for names in groups:
+        targets = [url(name, world) for name in names]
+        for name, target in zip(names, targets, strict=True):
+            with subtests.test(screen=name):
+                html = admin.get(target).content.decode()
+                nav = html.split('<nav class="link-tabs"', 1)[1].split("</nav>", 1)[0]
+                assert re.findall(r'href="([^"]+)"', nav) == targets
+                assert nav.count('aria-current="page"') == 1 and f'href="{target}" aria-current="page"' in nav
+    with subtests.test("a member has no way to the administration of flows"):
+        page = alice.get(url("instances", world)).content.decode()
+        assert url("operations", world) not in page and url("drafts", world) not in page
 
 
 @pytest.mark.needs_example_app
@@ -416,8 +424,10 @@ def test_task_page_escapes_field_help_text_and_password_change_keeps_formatted_h
         assert "<a href='https://evil.test'>" not in html
         assert "&lt;a href=&#x27;https://evil.test&#x27;&gt;Clique para validar&lt;/a&gt;" in html
 
-    with subtests.test("django password change help_text stays formatted"):
-        change = alice.get(reverse("account_change_password"))
-        assert change.status_code == 200
-        html = change.content.decode()
-        assert "<ul>" in html and "<li>" in html
+    with subtests.test("help_text marked safe by the server stays formatted"):
+        # The password page shows one plain line since #1490; the shared field still renders safe markup.
+        form = forms.Form()
+        form.fields["secret"] = forms.CharField(help_text=mark_safe("<ul><li>Regra</li></ul>"))
+        html = render_to_string("skeleton/web/components/form-fields.html", {"form": form})
+        assert "<ul><li>Regra</li></ul>" in html
+        assert alice.get(reverse("account_change_password")).status_code == 200

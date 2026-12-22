@@ -10,7 +10,7 @@ Um papel diz o que a pessoa pode fazer. Um grupo reúne pessoas que recebem os m
 
 ## Dar um papel
 
-1. Na área de configuração, abra **Pessoas** e a aba **Papéis de membros**.
+1. Na área de configuração, abra **Pessoas** e use o link **Papéis de membros**.
 2. Escolha a pessoa e o papel, e use **Atribuir papel**.
 
 ## Usar um grupo

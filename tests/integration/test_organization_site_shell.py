@@ -118,7 +118,7 @@ def test_signed_in_without_membership_sees_the_no_access_page(scenario):
     pages = {path: _no_access(client, path) for path in ("/", f"/tables/{NOTE}/", "/tables/nao-existe/")}
     first = pages["/"]
     assert "Você não tem acesso" in first
-    assert f"A conta {scenario.outsider.email} não tem vínculo com Acme Pública." in first
+    assert scenario.outsider.email in first and "Esta conta não faz parte de Acme Pública." in first
     assert "Pedir acesso" not in first  # A does not accept requests.
     assert len({page for page in pages.values()}) == 1, "the page must not depend on the path"
     api = client.get(f"/api/v1/o/{scenario.a.pk}/tables/{NOTE}/records/")

@@ -1,0 +1,12 @@
+{% load i18n skeleton_format %}{% comment %}
+O destaque do topo (#1483): o próximo passo da pessoa, com uma ação principal. `title` (obrigatório),
+`eyebrow` ("Agora"), `detail`, `badges=[{code, domain?}]` e as ações `primary` e `secondary`
+({label, url, icon?, method?, fields?}). Uma ação com `method="post"` é um formulário com CSRF. Um por tela.
+{% endcomment %}{% if title %}<section class="now-panel" aria-label="{{ title }}">
+  <div class="min-w-0 flex-1">{% if eyebrow %}<p class="now-panel-eyebrow">{{ eyebrow }}</p>{% endif %}
+    <h2 class="now-panel-title">{{ title }}</h2>{% if detail %}
+    <p class="now-panel-detail">{{ detail }}</p>{% endif %}{% if badges %}
+    <p class="mt-2 flex flex-wrap gap-2">{% for badge in badges %}{% with domain=badge.domain|default:None %}{{ badge.code|status_badge:domain }}{% endwith %}{% endfor %}</p>{% endif %}
+  </div>{% if primary or secondary %}
+  <div class="now-panel-actions">{% if secondary %}{% include "skeleton/web/components/row-action.html" with action=secondary variant="secondary" %}{% endif %}{% if primary %}{% include "skeleton/web/components/row-action.html" with action=primary variant="primary" %}{% endif %}</div>{% endif %}
+</section>{% endif %}

@@ -228,10 +228,18 @@ MANY_OUTBOUND_HOSTS_CORE_MINIMUM = "0.40.0"
 MAX_MANY_OUTBOUND_HOSTS = 64
 
 
+# Order, extra gates and variants of a menu entry, and the app's own sections and areas of the
+# organization's settings rail (#1483).
+NAVIGATION_PROFILES_CORE_MINIMUM = "0.42.0"
+SETTINGS_AREAS_CORE_MINIMUM = "0.42.0"
+MAX_NAVIGATION_VARIANTS = 10
+MAX_NAVIGATION_ORDER = 10_000
+
+
 def _validate_navigation(m, r, label):
     fields = ("label", "url_name", "table_key", "action")
     if m["manifest_version"] == 2:
-        fields += ("icon", "icon_svg", "subject")
+        fields += ("icon", "icon_svg", "subject", "order", "capability", "permission", "variants")
     for entry in r["navigation"]:
         _object(entry, fields, ("label", "url_name", "table_key"))
         _string(entry["label"], 200)
@@ -245,6 +253,59 @@ def _validate_navigation(m, r, label):
             _fail("Invalid navigation ownership/action.")
         _validate_navigation_icon(m, entry)
         _validate_navigation_subject(m, entry)
+        _validate_navigation_profiles(m, entry, label)
+
+
+def _validate_navigation_order(value):
+    if type(value) is not int or not 0 <= value <= MAX_NAVIGATION_ORDER:
+        _fail(f"navigation order must be an integer from 0 to {MAX_NAVIGATION_ORDER}.")
+
+
+def _validate_navigation_gate(entry):
+    """The optional extra gate (#1483): a capability or a table permission. It only hides or renames."""
+    if "capability" in entry and (
+        not isinstance(entry["capability"], str)
+        or not re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", entry["capability"])
+    ):
+        _fail("navigation capability must be a dotted capability identifier.")
+    if "permission" in entry and (
+        not isinstance(entry["permission"], str)
+        or not re.fullmatch(
+            r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*:(?:read|create|update|delete|restore|manage_access|audit)",
+            entry["permission"],
+        )
+    ):
+        _fail("navigation permission must name a table and action (<app_label>.<model>:<action>).")
+
+
+def _validate_navigation_profiles(m, entry, label):
+    """Order, extra gate and variants of a menu entry (#1483), with their core floor."""
+    if not {"order", "capability", "permission", "variants"} & set(entry):
+        return
+    if "order" in entry:
+        _validate_navigation_order(entry["order"])
+    _validate_navigation_gate(entry)
+    variants = entry.get("variants", [])
+    if not isinstance(variants, list) or len(variants) > MAX_NAVIGATION_VARIANTS:
+        _fail(f"navigation variants must be a list of up to {MAX_NAVIGATION_VARIANTS} items.")
+    for variant in variants:
+        _object(variant, ("capability", "permission", "label", "url_name", "subject", "order"), ())
+        if not {"capability", "permission"} & set(variant):
+            _fail("A navigation variant names the capability or the permission it is for.")
+        _validate_navigation_gate(variant)
+        if "label" in variant:
+            _string(variant["label"], 200)
+        if "url_name" in variant:
+            _string(variant["url_name"], 200)
+            if not variant["url_name"].startswith(label + ":"):
+                _fail("A navigation variant must use a route of the application.")
+        if "order" in variant:
+            _validate_navigation_order(variant["order"])
+        _validate_navigation_subject(m, variant)
+    if not _core_floor_at_least(m["compatibility"]["skeleton"], NAVIGATION_PROFILES_CORE_MINIMUM):
+        _fail(
+            "navigation order, gates and variants require a core minimum of " + NAVIGATION_PROFILES_CORE_MINIMUM + "."
+        )
 
 
 def _validate_navigation_subject(m, entry):
@@ -320,6 +381,13 @@ def _validate_presentation(m, r, label, prefix):
         for screen in screens
     ) and not _core_floor_at_least(m["compatibility"]["skeleton"], ADMIN_SCREEN_SETTINGS_CORE_MINIMUM):
         _fail("Screen routes or custom gates require a core minimum of " + ADMIN_SCREEN_SETTINGS_CORE_MINIMUM + ".")
+    administration = r.get("administration", {})
+    if (
+        administration.get("settings_sections")
+        or administration.get("settings_areas")
+        or any(screen.get("settings_area") is not None for screen in screens)
+    ) and not _core_floor_at_least(m["compatibility"]["skeleton"], SETTINGS_AREAS_CORE_MINIMUM):
+        _fail("Settings sections and areas require a core minimum of " + SETTINGS_AREAS_CORE_MINIMUM + ".")
     if "service_api" in r:
         _validate_service_api(r["service_api"], prefix)
         if not _core_floor_at_least(m["compatibility"]["skeleton"], SERVICE_API_CORE_MINIMUM):
