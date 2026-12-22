@@ -195,7 +195,7 @@ O trilho da plataforma reduz os 23 links anteriores para **10 áreas de trabalho
 | **Gestão** | **Organizações** | Organizações · Política das novas · Domínios |
 | **Gestão** | **Identidade** | Usuários · Provedores de identidade · Pedidos de eliminação |
 | **Gestão** | **Aplicativos** | Instalados · Pacotes · Atualizações · Clientes nativos |
-| **Gestão** | **Cobrança** | Vouchers · Contas de provedor |
+| **Gestão** | **Cobrança** | Contas em atraso · Vouchers · Contas de provedor |
 | **Operação** | **Instância** (número de atualizações disponíveis) | Atualizações do núcleo · Jobs · Nós · Aparência · Fluxos · Configuração |
 | **Operação** | **Dados** | Catálogo de tabelas · Armazenamento · Auditoria global |
 | **Operação** | **Integrações** | Clientes da API · Instâncias remotas |

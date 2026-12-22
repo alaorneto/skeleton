@@ -82,6 +82,7 @@ def test_what_needs_the_administrator_comes_by_severity(platform):
     assert "org.example.notes 2.1.0" in items[0][1] and items[1][1] == "1 job esgotado"
     assert "0.29.0" in items[3][1]
     html = page.content.decode()
+    assert "&lt;time" not in html
     assert "4 assuntos precisam de você, 2 com urgência" in " ".join(html.split())
     assert reverse("platform:updates-operation", args=[failed.pk]) in html
     assert reverse("platform:updates-operation", args=[ready.pk]) in html

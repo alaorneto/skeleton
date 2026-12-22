@@ -18,8 +18,9 @@ from django.utils.translation import gettext, ngettext
 from django.views.decorators.http import require_safe
 
 from skeleton.web.fragments import render_fragment
-from skeleton.web.templatetags.skeleton_format import elapsed, moment
+from skeleton.web.templatetags.skeleton_format import elapsed
 
+from .billing_text import day
 from .guards import platform_page
 from .helpers import _model
 
@@ -64,7 +65,7 @@ def _operation_items(rows: list[Any], plans: list[Any]) -> list[dict[str, Any]]:
             gettext("Atualização de %(target)s falhou") % {"target": row.target}
             if row.target
             else gettext("Uma atualização falhou"),
-            moment(row.created_at),
+            day(row.created_at),
             reverse("platform:updates-operation", args=(row.sysid,)),
             gettext("Ver a falha"),
             badge="failed",
@@ -78,7 +79,7 @@ def _operation_items(rows: list[Any], plans: list[Any]) -> list[dict[str, Any]]:
             gettext("Atualização de %(target)s pronta") % {"target": row.target}
             if row.target
             else gettext("Um plano de atualização está pronto"),
-            gettext("Plano preparado em %(day)s") % {"day": moment(row.created_at)},
+            gettext("Plano preparado em %(day)s") % {"day": day(row.created_at)},
             reverse("platform:updates-operation", args=(row.sysid,)),
             gettext("Revisar e aprovar"),
         )
