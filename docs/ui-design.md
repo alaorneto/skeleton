@@ -845,7 +845,7 @@ Responde à primeira pergunta do dia ([#1484](https://github.com/alaorneto/skele
 
 - **Título:** "Bom dia, Bruno", com a data e o que está aberto. O título de uma app prevalece.
 - **Destaque:** a tarefa atrasada há mais tempo, a não ser que uma app ocupe `now`.
-- **Precisa de você** (`skeleton/web/attention.py`), só para quem passa na porta da tela que resolve cada item: pedidos para entrar (`admission.decide`), a fatura em atraso (`billing.manage`), convites vencidos nos últimos 30 dias (`invitations.manage`) e etapas que ninguém pode assumir (quem administra fluxos). A visão geral de Configuração mostra as mesmas linhas. O bloco aparece também quando uma app ocupa `main`, antes dela, e no início publicado pela organização: uma app não conhece esses assuntos e não pode escondê-los de quem decide.
+- **Precisa de você** (`skeleton/web/attention.py`), só para quem passa na porta da tela que resolve cada item: pedidos para entrar (`admission.decide`), a fatura em atraso (`billing.manage`), convites vencidos nos últimos 30 dias (`invitations.manage`) e etapas que ninguém pode assumir (quem administra fluxos). A visão geral de Configuração mostra as mesmas linhas. O bloco aparece também quando uma app ocupa `main`, antes dela, e no início publicado pela organização: uma app não conhece esses assuntos e não pode escondê-los de quem decide. Com uma app em `main`, o título é **Administração da organização**, porque a app pode ter a própria lista **Precisa de você**.
 - **Próximas tarefas** e **Notificações**. Com itens em **Precisa de você**, os avisos vão para a coluna lateral.
 - **Coluna lateral:** **Continuar de onde parei**, os [acessos recentes](#busca-textual-e-realce) da pessoa numa região adiada (`web:dashboard-recents`), e **Aplicativos**.
 

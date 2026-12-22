@@ -137,9 +137,14 @@ def test_what_an_app_shows_never_hides_what_needs_the_administrator(scenario, mo
     box = {"name": "example.day", "label": "Dia", "html": "O dia no aplicativo"}
     monkeypatch.setattr(home_module, "home_regions", lambda *args: {"now": [], "main": [box], "side": []})
     page = content(login(scenario.admin_a), home(scenario.a))
-    assert 0 < page.index("Precisa de você") < page.index("O dia no aplicativo")
+    # The app may have a list "Precisa de você" of its own: the core's says whose subject it is.
+    assert 0 < page.index("Administração da organização") < page.index("O dia no aplicativo")
+    assert "Precisa de você" not in page
+    assert 'class="card" aria-labelledby="home-main-1"' in page
+    box["bare"] = True  # DashboardWidget(frame=False): a table is its own card.
     page = content(login(scenario.member), home(scenario.a))
-    assert "O dia no aplicativo" in page and "Precisa de você" not in page
+    assert '<section aria-labelledby="home-main-1"' in page
+    assert "O dia no aplicativo" in page and "Administração da organização" not in page
 
 
 def test_a_step_nobody_can_take_goes_to_who_administers_the_flows(scenario):

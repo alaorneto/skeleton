@@ -73,7 +73,8 @@ class DashboardWidget:
     of leaving it for the administrator to publish: ``now`` is the highlight on top (the template
     draws its own panel, no frame), ``main`` the main column and ``side`` the second one. Then
     ``visible(*, actor)`` says whether the box is for this person (it only hides) and ``context``
-    may return ``None``: nothing to show now.
+    may return ``None``: nothing to show now. ``frame=False`` leaves the box of ``main`` or ``side``
+    without the card around it, for a template that draws a table: a table is its own card.
     """
 
     name: str
@@ -88,6 +89,7 @@ class DashboardWidget:
     region: str = ""
     order: int = 100
     visible: Callable[..., bool] | None = None
+    frame: bool = True
 
 
 # The organization dashboard as a slot of the core (#1055); declared in SystemConfig.ready().
@@ -276,7 +278,7 @@ def _region_problems(widget: DashboardWidget) -> list[str]:
         problems.append(f"{widget.name}: order must be an integer")
     if widget.visible is not None and not callable(widget.visible):
         problems.append(f"{widget.name}: visible is not callable")
-    if widget.region or widget.visible is not None or widget.order != 100:
+    if widget.region or widget.visible is not None or widget.order != 100 or not widget.frame:
         from .checks.slots import _core_floor_problem
 
         floor = _core_floor_problem(

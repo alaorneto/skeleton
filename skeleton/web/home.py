@@ -102,7 +102,9 @@ def home_regions(request: Any, organization_id: Any) -> dict[str, list[dict[str,
             continue
         html = _deferred(request, organization_id, widget) if widget.deferred else render_region_widget(request, widget)
         if html is not None:
-            regions[widget.region].append({"name": widget.name, "label": widget.label, "html": html})
+            regions[widget.region].append(
+                {"name": widget.name, "label": widget.label, "html": html, "bare": not widget.frame}
+            )
     return regions
 
 
