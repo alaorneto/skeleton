@@ -11,8 +11,12 @@ secret, in system context, through ``skeleton.service_api.app_secrets.AppSecretS
 
 from __future__ import annotations
 
+import hashlib
+
 from django.core.exceptions import ValidationError
 from django.utils.translation import gettext
+
+from skeleton.common.exceptions import ConcurrentUpdate
 
 from .app_registry import get_app
 from .models import AppSecret, InstanceAppSecret
@@ -52,15 +56,29 @@ def secret_states(app_label: str) -> dict[str, bool]:
     return {name: name in stored for name in declared_names(app_label)}
 
 
-def write_secrets(app_label: str, *, user, values: dict[str, str]) -> tuple[str, ...]:
+def secrets_version(app_label: str) -> str:
+    """A version of the app's secrets here, for the page that writes them: rows and revisions, never a value."""
+    rows = AppSecret.objects.filter(app_label=app_label).order_by("name").values_list("pk", "revision")
+    return hashlib.sha256("\n".join(f"{pk}:{revision}" for pk, revision in rows).encode()).hexdigest()
+
+
+def write_secrets(
+    app_label: str, *, user, values: dict[str, str], expected_version: str | None = None
+) -> tuple[str, ...]:
     """Write the non-empty ``values`` of declared secrets in the current organization; the names changed.
 
     Requires ``apps.manage``. A name that is not declared, a value with control characters or longer
-    than 4096 characters is refused; the plaintext never appears in an error.
+    than 4096 characters is refused; the plaintext never appears in an error. With
+    ``expected_version`` (``secrets_version``) a change since the page was read raises
+    ``ConcurrentUpdate`` and nothing is written.
     """
     from skeleton.access.capabilities import APPS_MANAGE, require_capability
 
     require_capability(user, APPS_MANAGE)
+    if expected_version is not None:
+        list(AppSecret.objects.select_for_update().filter(app_label=app_label).order_by("pk").values_list("pk"))
+        if expected_version != secrets_version(app_label):
+            raise ConcurrentUpdate("The secrets of the app changed.")
     changed = []
     # Only the organization's secrets: one of the instance is the platform's (#1208).
     for name, value in _clean(set(declared_names(app_label)), values):

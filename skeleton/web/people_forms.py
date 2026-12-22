@@ -249,6 +249,36 @@ class GroupPeopleForm(forms.Form):
         )
 
 
+class AppPeopleForm(forms.Form):
+    """Who uses an app: one of its access profiles and up to 50 people (#1486).
+
+    The value of each card is the managed group of the profile, only of this app.
+    """
+
+    def __init__(self, *args: Any, organization_id: Any, profiles: Sequence[Any], **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.profiles = list(profiles)
+        choices = [(str(profile.group.pk), profile.label) for profile in self.profiles]
+        if len(self.profiles) <= CARD_LIMIT:
+            widget: forms.Widget = ChoiceCards(
+                descriptions={str(profile.group.pk): profile.description for profile in self.profiles},
+                icons={str(profile.group.pk): "key" for profile in self.profiles},
+            )
+        else:
+            choices.insert(0, ("", gettext("Selecione")))
+            widget = SearchSelect()
+        self.fields["profile"] = forms.ChoiceField(
+            label=gettext_lazy("O que elas vão fazer"), choices=choices, widget=widget
+        )
+        self.fields["people"] = people_field(
+            organization_id, label=gettext_lazy("Pessoas"), required=True, max_choices=50
+        )
+        self.sections = ((None, ("profile", "people")),)
+
+    def profile(self) -> Any:
+        return next(item for item in self.profiles if str(item.group.pk) == self.cleaned_data["profile"])
+
+
 class RoleForm(forms.Form):
     """The name and the line of a role; its grid of permissions is read apart (``role_views``)."""
 

@@ -368,6 +368,8 @@ SETTINGS_AREAS: tuple[SettingsArea, ...] = (
                     "application-admin",
                     "application-admin-screen",
                     "application-configuration",
+                    "application-people",
+                    "application-secrets",
                     "application-suite-configuration",
                 ),
             ),
@@ -376,7 +378,7 @@ SETTINGS_AREAS: tuple[SettingsArea, ...] = (
                 gettext_lazy("Configuração inicial"),
                 "configuration",
                 "setup_wizard",
-                ("web:organization-setup",),
+                ("web:organization-setup", "web:setup-team"),
                 description=gettext_lazy("Passos iniciais das apps para deixar a organização pronta para uso."),
                 tab=False,  # A step-by-step flow: a button of the apps screen and of the overview.
             ),

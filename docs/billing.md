@@ -395,7 +395,7 @@ O erro transitório do provedor permite repetir a unidade afetada. Os demais pag
   - **Trocar de pacote e add-ons:** "Trocar de pacote", "Contratar" e "Remover" usam as páginas da cobrança e voltam ao consumo (`next`, aceito só com esse endereço da própria organização).
   - **Sem a cobrança:** só leitura, sem preços, pico nem ajustes, com "Para mudar o pacote ou a franquia, fale com quem administra a plataforma."
   - A página fica sob o segmento `billing`, então continua acessível sob restrição de pagamento. A página `/o/<org>/billing/` traz o link "Ver consumo e ajustar usuários e espaço".
-- **Apps da organização (`/o/<org>/apps/`):** apps oferecidas pela plataforma mas ainda não contratadas aparecem como "Não contratada", com o botão **Contratar** direcionando para a cobrança, onde se contrata o pacote ou add-on que as traz (`ApplicationState.contract_required`).
+- **Aplicativos (`/o/<org>/apps/`):** apps oferecidas pela plataforma mas ainda não contratadas aparecem como "Não contratado" (`ApplicationState.contract_required`). Quem tem `billing.view` vê o preço por mês do add-on mais barato que traz a app ou, sem add-on, do pacote base; quem tem `billing.manage` ganha o botão **Contratar**, que abre a confirmação do add-on ou a troca de pacote. Os demais leem só que o aplicativo não está contratado, sem preço nem plano.
 - **API REST:** `/api/v1/o/<org>/billing/`, `/api/v1/o/<org>/billing/consumption/` e `/api/v1/o/<org>/billing/<ação>/` ([API](api.md#recursos)).
 - **API de serviços:** `BillingService` ([API de serviços](service-api.md#billingservice)).
 
