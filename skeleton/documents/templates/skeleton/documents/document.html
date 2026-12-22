@@ -6,16 +6,17 @@
   <div class="min-w-0">
     {% include 'skeleton/web/components/breadcrumbs.html' %}
     <h1>{{ document.title }}</h1>
+    {% if origin %}<p class="page-description">{{ origin }}</p>{% endif %}
     <p class="mt-2">{{ document.state|status_badge }}{% if document.sealed_at %} {{ "sealed"|marker }}{% endif %}</p>
     {% if document.derived_from_id %}<p class="mt-2 text-sm/6 text-body">{{ document.derivation_label }} · <a href="{% url 'documents:document' organization_id document.derived_from_id %}">{% translate "Ver o documento original" %}</a></p>{% endif %}
   </div>
+  {% if document.state == "available" %}<div class="toolbar"><a class="btn btn-primary" href="{% url 'documents:download' organization_id document.pk %}">{% include "skeleton/web/components/icon.html" with name="transfers"|concept_icon class="size-4" only %}{% translate "Baixar PDF" %}</a></div>{% endif %}
 </div>
 <section class="card" aria-labelledby="document-state">
   <h2 id="document-state" class="section-heading">{% translate "Arquivo" %}</h2>
   {% if document.state == "pending" or document.state == "rendering" %}{% translate "Gerando o PDF…" as generating %}<div class="mt-3">{% operation_status "documents:document-status" organization_id document.pk message=generating %}</div>
-  {% elif document.state == "available" %}<p class="mt-2 text-sm/6 text-body">{% blocktranslate count pages=document.page_count %}{{ pages }} página{% plural %}{{ pages }} páginas{% endblocktranslate %} · {{ document.size|filesizeformat }} · {% translate "emitido em" %} {{ document.rendered_at|moment }}</p><div class="form-actions"><a class="btn btn-primary" href="{% url 'documents:download' organization_id document.pk %}">{% include "skeleton/web/components/icon.html" with name="transfers"|concept_icon class="size-4" only %}{% translate "Baixar PDF" %}</a></div>
+  {% elif document.state == "available" %}<dl class="meta-list mt-4">{% if document.number %}<div><dt>{% translate "Número" %}</dt><dd>{{ document.number }}</dd></div>{% endif %}<div><dt>{% translate "Páginas" %}</dt><dd>{{ document.page_count }}</dd></div><div><dt>{% translate "Tamanho" %}</dt><dd>{{ document.size|filesizeformat }}</dd></div><div><dt>{% translate "Emitido em" %}</dt><dd>{{ document.rendered_at|moment }}</dd></div></dl>
   {% else %}<div class="message danger mt-3" role="alert">{% include "skeleton/web/components/icon.html" with name="error" %}<div class="min-w-0">{{ failure }}</div></div>{% endif %}
 </section>
-{% if document.number %}<p class="mt-4 text-sm/6 text-body-subtle">{% translate "Número:" %} {{ document.number }}</p>{% endif %}
 </div>
 {% endblock %}

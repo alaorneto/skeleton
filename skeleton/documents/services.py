@@ -233,11 +233,11 @@ def resolve_template(spec: Any, code: Any) -> Resolved:
     wins over the model itself (#1189).
     """
     if not isinstance(code, str) or not code or len(code) > 120:
-        raise ValidationError({"template": gettext("Escolha um template.")}, code="unknown_template")
+        raise ValidationError({"template": gettext("Escolha um modelo.")}, code="unknown_template")
     allowed = spec.documents.templates
     if allowed is not None and code not in allowed:
         raise ValidationError(
-            {"template": gettext("Este template não serve para este registro.")}, code="unknown_template"
+            {"template": gettext("Este modelo não serve para este registro.")}, code="unknown_template"
         )
     queryset = DocumentTemplate.objects.filter(state=DocumentTemplate.State.ACTIVE)
     if "." in code:

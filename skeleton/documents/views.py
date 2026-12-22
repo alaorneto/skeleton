@@ -754,8 +754,23 @@ def document_page(request, organization_id, document_id):
             "document": document,
             "failure": document_failure(document.error_code) if document.state == document.State.FAILED else "",
             "breadcrumbs": breadcrumbs,
+            "origin": _origin(document, user=request.user),
         },
     )
+
+
+def _origin(document, *, user) -> str:
+    """Which model the document came from and who issued it, in one line."""
+    from skeleton.web.people import people_labels
+
+    from .app_templates import app_document_templates
+
+    model = document.template or app_document_templates().get(document.template_code)
+    parts = [str(model.name)] if model is not None else []
+    person = people_labels([document.requested_by_id], actor=user).get(str(document.requested_by_id))
+    if person:
+        parts.append(gettext("emitido por %(person)s") % {"person": person})
+    return " · ".join(parts)
 
 
 @tenant_page()
@@ -771,7 +786,7 @@ def document_status(request, organization_id, document_id):
         return operation_status_response("failed", document_failure(document.error_code), page)
     if document.state == document.State.RENDERING:
         return operation_status_response("running", gettext("Gerando o PDF…"))
-    return operation_status_response("pending", gettext("Na fila para gerar o PDF…"))
+    return operation_status_response("pending", gettext("Preparando o PDF…"))
 
 
 @tenant_page()
@@ -820,14 +835,14 @@ def _record_url(organization_id: Any, spec: Any, record: Any) -> str:
     )
 
 
-def _record_crumbs(organization_id: Any, spec: Any, record: Any, label: str) -> list[dict[str, str]]:
+def _record_crumbs(organization_id: Any, spec: Any, record: Any, label: str = "") -> list[dict[str, str]]:
     from skeleton.web.presentation import safe_record_label
     from skeleton.web.views import record_breadcrumbs
 
     return [
         *record_breadcrumbs(spec, organization_id),
         {"label": safe_record_label(record, spec), "url": _record_url(organization_id, spec, record)},
-        {"label": label, "url": ""},
+        *([{"label": label, "url": ""}] if label else []),
     ]
 
 
@@ -836,6 +851,7 @@ def _record_crumbs(organization_id: Any, spec: Any, record: Any, label: str) -> 
 def record_panel(request, organization_id, table_key, sysid):
     """The record's documents, for the deferred region of its page (#1188)."""
     from skeleton.web.fragments import render_fragment
+    from skeleton.web.presentation import safe_record_label
 
     from .services import can_issue, document_spec, documents_for, readable_target
 
@@ -852,8 +868,9 @@ def record_panel(request, organization_id, table_key, sysid):
             "rows": rows[:PANEL_ROWS],
             "more": len(rows) > PANEL_ROWS,
             "can_issue": can_issue(spec, record, user=request.user),
+            "breadcrumbs": _record_crumbs(organization_id, spec, record),
         },
-        title=gettext("Documentos"),
+        title=gettext("Documentos de %(record)s") % {"record": safe_record_label(record, spec)},
         back_url=_record_url(organization_id, spec, record),
     )
 
@@ -903,6 +920,8 @@ def issue_page(request, organization_id, table_key, sysid):
 
     The template is chosen first, by links (``?template=``), because the text starts as its body.
     """
+    from skeleton.web.presentation import safe_record_label
+
     from .services import document_spec, issuable_target, issue, offered_templates
 
     spec = document_spec(table_key)
@@ -918,6 +937,7 @@ def issue_page(request, organization_id, table_key, sysid):
         "record": record,
         "offered": offered,
         "chosen": chosen,
+        "record_label": safe_record_label(record, spec),
         "record_url": _record_url(organization_id, spec, record),
         "breadcrumbs": _record_crumbs(organization_id, spec, record, gettext("Emitir documento")),
     }
@@ -946,7 +966,7 @@ def issue_page(request, organization_id, table_key, sysid):
             except ValidationError as error:
                 status = _apply_error(form, error)
             else:
-                messages.success(request, gettext("Documento na fila para gerar o PDF."))
+                messages.success(request, gettext("O PDF fica pronto em instantes."))
                 return redirect("documents:document", organization_id=organization_id, document_id=document.pk)
         else:
             status = 400
